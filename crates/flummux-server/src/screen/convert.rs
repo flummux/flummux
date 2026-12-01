@@ -77,3 +77,37 @@ pub(super) fn modes(m: TermMode) -> TermModes {
         bracketed_paste: m.contains(TermMode::BRACKETED_PASTE),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::vte::ansi::NamedColor;
+
+    #[test]
+    fn named_colours_map_to_palette_or_default() {
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::DimRed)),
+            Color::Indexed(1)
+        );
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::DimBlack)),
+            Color::Indexed(0)
+        );
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::DimWhite)),
+            Color::Indexed(7)
+        );
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::BrightRed)),
+            Color::Indexed(9)
+        );
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::Foreground)),
+            Color::Default
+        );
+        assert_eq!(
+            color(AlacColor::Named(NamedColor::Background)),
+            Color::Default
+        );
+    }
+}
