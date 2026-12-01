@@ -21,6 +21,14 @@ mod policy;
 )]
 mod pty;
 
+// Nothing builds a `State` until the event loop lands, so it and everything it
+// alone uses is dead in non-test builds.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "first consumed by the event loop task (Task 9)")
+)]
+mod state;
+
 pub use command::{Actor, Command, CommandError, CommandKind, Outcome};
 pub use model::{AgentId, ClientId, PaneId, SessionId};
 pub use policy::{Denied, InputPolicy, Policy};

@@ -65,10 +65,13 @@ pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 /// Decides whether `actor` may run a command of `kind`.
 ///
 /// `pane_owner` is `Some` only for `SendInput`, describing the target pane.
-// Called only from `State::dispatch` (Task 7).
+// Called only from `State::dispatch`, which is dead until the event loop (Task 9).
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "consumed by State::dispatch in Task 7")
+    expect(
+        dead_code,
+        reason = "reached only through State::dispatch, first used in Task 9"
+    )
 )]
 pub(crate) fn check(
     policy: &Policy,
