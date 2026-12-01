@@ -1,0 +1,224 @@
+//! Screen content types sent from the server to a client.
+
+use serde::{Deserialize, Serialize};
+use std::ops::BitOr;
+
+/// A terminal size in cells. Both dimensions are always at least one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    /// Width in columns.
+    pub cols: u16,
+    /// Height in rows.
+    pub rows: u16,
+}
+
+impl Size {
+    /// Builds a size, clamping each dimension to at least one so a zero-sized
+    /// terminal can never reach layout or PTY code.
+    pub fn new(cols: u16, rows: u16) -> Size {
+        Size {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        }
+    }
+
+    /// The per-dimension minimum of two sizes.
+    #[must_use]
+    pub fn min(self, other: Size) -> Size {
+        Size {
+            cols: self.cols.min(other.cols),
+            rows: self.rows.min(other.rows),
+        }
+    }
+
+    /// Number of cells covered.
+    pub fn area(self) -> usize {
+        usize::from(self.cols) * usize::from(self.rows)
+    }
+}
+
+/// A cell colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Color {
+    /// The terminal's default foreground or background.
+    Default,
+    /// A palette index.
+    Indexed(u8),
+    /// A true-colour value.
+    Rgb(u8, u8, u8),
+}
+
+/// Text attribute bit set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attrs(u16);
+
+impl Attrs {
+    /// No attributes.
+    pub const EMPTY: Attrs = Attrs(0);
+    /// Bold.
+    pub const BOLD: Attrs = Attrs(1);
+    /// Dim.
+    pub const DIM: Attrs = Attrs(1 << 1);
+    /// Italic.
+    pub const ITALIC: Attrs = Attrs(1 << 2);
+    /// Underline.
+    pub const UNDERLINE: Attrs = Attrs(1 << 3);
+    /// Blink.
+    pub const BLINK: Attrs = Attrs(1 << 4);
+    /// Swapped foreground and background.
+    pub const REVERSE: Attrs = Attrs(1 << 5);
+    /// Hidden text.
+    pub const HIDDEN: Attrs = Attrs(1 << 6);
+    /// Strikethrough.
+    pub const STRIKE: Attrs = Attrs(1 << 7);
+
+    /// Whether every bit of `other` is set.
+    pub fn contains(self, other: Attrs) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Sets every bit of `other`.
+    pub fn insert(&mut self, other: Attrs) {
+        self.0 |= other.0;
+    }
+}
+
+impl BitOr for Attrs {
+    type Output = Attrs;
+
+    fn bitor(self, rhs: Attrs) -> Attrs {
+        Attrs(self.0 | rhs.0)
+    }
+}
+
+/// How a cell occupies the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CellWidth {
+    /// One column.
+    Normal,
+    /// The first column of a double-width character.
+    Wide,
+    /// The trailing column of a double-width character; draws nothing.
+    WideSpacer,
+}
+
+/// One grid cell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cell {
+    /// The base character.
+    pub ch: char,
+    /// Combining characters attached to `ch`.
+    pub zerowidth: Vec<char>,
+    /// Column occupancy.
+    pub width: CellWidth,
+    /// Foreground colour.
+    pub fg: Color,
+    /// Background colour.
+    pub bg: Color,
+    /// Text attributes.
+    pub attrs: Attrs,
+}
+
+impl Cell {
+    /// A space with default colours and no attributes.
+    pub fn blank() -> Cell {
+        Cell {
+            ch: ' ',
+            zerowidth: Vec::new(),
+            width: CellWidth::Normal,
+            fg: Color::Default,
+            bg: Color::Default,
+            attrs: Attrs::EMPTY,
+        }
+    }
+}
+
+impl Default for Cell {
+    fn default() -> Cell {
+        Cell::blank()
+    }
+}
+
+/// Cursor position and visibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    /// Zero-based row.
+    pub row: u16,
+    /// Zero-based column.
+    pub col: u16,
+    /// Whether the cursor is shown.
+    pub visible: bool,
+}
+
+/// Terminal modes the client needs to translate input correctly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermModes {
+    /// Application cursor keys.
+    pub app_cursor: bool,
+    /// Application keypad.
+    pub app_keypad: bool,
+    /// Bracketed paste.
+    pub bracketed_paste: bool,
+}
+
+/// A horizontal run of changed cells.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellRun {
+    /// Zero-based row of the first cell.
+    pub row: u16,
+    /// Zero-based column of the first cell.
+    pub col: u16,
+    /// The cells, left to right.
+    pub cells: Vec<Cell>,
+}
+
+/// A screen update for one client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameUpdate {
+    /// Size of the screen the runs apply to.
+    pub size: Size,
+    /// Whether the runs replace the whole screen rather than patch it.
+    pub full: bool,
+    /// Changed cells.
+    pub runs: Vec<CellRun>,
+    /// Cursor state.
+    pub cursor: Cursor,
+    /// Terminal modes.
+    pub modes: TermModes,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_clamps_to_one() {
+        assert_eq!(Size::new(0, 0), Size { cols: 1, rows: 1 });
+    }
+
+    #[test]
+    fn size_min_is_per_dimension() {
+        assert_eq!(Size::new(80, 10).min(Size::new(40, 50)), Size::new(40, 10));
+    }
+
+    #[test]
+    fn size_area_multiplies() {
+        assert_eq!(Size::new(80, 24).area(), 1920);
+    }
+
+    #[test]
+    fn attrs_combine_and_test() {
+        let mut a = Attrs::BOLD | Attrs::UNDERLINE;
+        assert!(a.contains(Attrs::BOLD));
+        assert!(!a.contains(Attrs::ITALIC));
+        a.insert(Attrs::ITALIC);
+        assert!(a.contains(Attrs::BOLD | Attrs::ITALIC));
+        assert!(Attrs::EMPTY.contains(Attrs::EMPTY));
+    }
+
+    #[test]
+    fn default_cell_is_blank() {
+        assert_eq!(Cell::default(), Cell::blank());
+        assert_eq!(Cell::blank().ch, ' ');
+    }
+}
