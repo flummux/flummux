@@ -86,6 +86,7 @@ Consequences:
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | TOML schema, defaults, loading and validation (serde + `toml`). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe` (see below). |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
@@ -95,11 +96,11 @@ Dependency direction:
                /        |          \
    flummux-client  flummux-server  flummux-mcp     ← independent of each other
                \        |          /
-        flummux-protocol    flummux-config         ← leaves
+   flummux-protocol  flummux-config  flummux-pty    ← leaves
 ```
 
 The client and MCP bridge depend only on `flummux-protocol`. The server also
-depends on `flummux-config`. The front ends never call into the server's code
+depends on `flummux-config` and `flummux-pty`. The front ends never call into the server's code
 or each other's: they talk to the server over the socket. These rules, plus
 the confinement of `alacritty_terminal`, `rmcp` and `crossterm` to their
 crates, are checked in review.
@@ -115,6 +116,19 @@ designed as a stable public library. It is therefore wrapped in an internal
 wrapper module**. The renderer, copy mode and the MCP "read pane" tool all go
 through `Screen`. This lets us swap in our own `vte`-based implementation later
 if needed.
+
+### PTYs: the single `unsafe` exception
+
+`unsafe` is forbidden in every crate except `flummux-pty`, and there it is
+confined to one block in `src/spawn.rs`. A pane's child must be a session
+leader with its PTY as the controlling terminal, so that job control, `SIGHUP`
+on close and `SIGWINCH` on resize work. That has to happen in the child
+between `fork` and `exec`, which on stable Rust needs a `pre_exec` hook, and
+registering one is `unsafe`. The hook makes two raw, async-signal-safe
+syscalls (`setsid` and `TIOCSCTTY`). Everything else (opening the PTY,
+`termios`, sizes) uses `rustix`'s safe wrappers. The quality gate checks the
+confinement: every other crate root has `#![forbid(unsafe_code)]`, and the
+word `unsafe` appears nowhere else in `flummux-pty`.
 
 ### Rendering: the server composes, the client paints
 

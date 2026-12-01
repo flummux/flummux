@@ -37,6 +37,22 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny,cargo-machete
+      - name: unsafe confinement
+        shell: bash
+        run: |
+          status=0
+          for root in crates/*/src/lib.rs crates/*/src/main.rs; do
+              if [ -f "$root" ] && [ "$root" != crates/flummux-pty/src/lib.rs ] &&
+                  ! grep -qxF '#![forbid(unsafe_code)]' "$root"; then
+                  echo "$root: missing #![forbid(unsafe_code)]" >&2
+                  status=1
+              fi
+          done
+          if grep -rnw --exclude=spawn.rs unsafe crates/flummux-pty/src >&2; then
+              echo "flummux-pty: unsafe outside src/spawn.rs" >&2
+              status=1
+          fi
+          exit "$status"
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
