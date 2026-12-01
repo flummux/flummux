@@ -66,6 +66,12 @@ impl EventListener for Replies {
     }
 }
 
+/// Narrowest grid handed to the emulator. `alacritty_terminal` indexes out of
+/// bounds when a double-width character is printed into a one-column grid,
+/// so a hostile program in a one-column pane could otherwise crash the
+/// server. Snapshots are cropped back to the requested size.
+const MIN_EMULATOR_COLS: usize = 2;
+
 /// Grid dimensions as `alacritty_terminal` wants them.
 struct Dims(Size);
 
@@ -77,7 +83,7 @@ impl Dimensions for Dims {
         usize::from(self.0.rows)
     }
     fn columns(&self) -> usize {
-        usize::from(self.0.cols)
+        usize::from(self.0.cols).max(MIN_EMULATOR_COLS)
     }
 }
 
@@ -138,7 +144,9 @@ impl Screen for AlacrittyScreen {
             cells,
             cursor: Cursor {
                 row: u16::try_from(cursor.line.0).unwrap_or(0),
-                col: u16::try_from(cursor.column.0).unwrap_or(0),
+                col: u16::try_from(cursor.column.0)
+                    .unwrap_or(0)
+                    .min(self.size.cols - 1),
                 visible: mode.contains(TermMode::SHOW_CURSOR),
             },
             modes: convert::modes(mode),
@@ -247,5 +255,89 @@ mod tests {
         assert_eq!(s.size(), Size::new(20, 5));
         assert_eq!(snap.size, Size::new(20, 5));
         assert_eq!(snap.cells.len(), 100);
+    }
+
+    fn first(input: &[u8]) -> Cell {
+        cell(&screen(10, 3, input).0.snapshot(), 0, 0).clone()
+    }
+
+    #[test]
+    fn named_and_indexed_colours_convert() {
+        assert_eq!(first(b"\x1b[91mX").fg, Color::Indexed(9));
+        assert_eq!(first(b"\x1b[38;5;200mX").fg, Color::Indexed(200));
+        assert_eq!(first(b"\x1b[44mX").bg, Color::Indexed(4));
+    }
+
+    #[test]
+    fn default_colours_stay_default_and_reset() {
+        let c = first(b"X");
+        assert_eq!((c.fg, c.bg), (Color::Default, Color::Default));
+        let c = first(b"\x1b[1;31;44m\x1b[0mX");
+        assert_eq!(
+            (c.fg, c.bg, c.attrs),
+            (Color::Default, Color::Default, Attrs::EMPTY)
+        );
+    }
+
+    #[test]
+    fn each_sgr_attribute_sets_its_own_flag() {
+        for (sgr, attr) in [
+            ("1", Attrs::BOLD),
+            ("2", Attrs::DIM),
+            ("3", Attrs::ITALIC),
+            ("4", Attrs::UNDERLINE),
+            ("7", Attrs::REVERSE),
+            ("8", Attrs::HIDDEN),
+            ("9", Attrs::STRIKE),
+        ] {
+            let c = first(format!("\x1b[{sgr}mX").as_bytes());
+            assert_eq!(c.attrs, attr, "SGR {sgr}");
+        }
+    }
+
+    #[test]
+    fn hostile_input_never_panics() {
+        let mut corpus: Vec<Vec<u8>> = vec![
+            b"\x1b[999999999;999999999H".to_vec(),
+            b"\x1b[999999999A\x1b[999999999B\x1b[999999999C\x1b[999999999D".to_vec(),
+            b"\x1b[999999999L\x1b[999999999M\x1b[999999999@\x1b[999999999P".to_vec(),
+            b"\x1b[999999999S\x1b[999999999T\x1b[999999999X".to_vec(),
+            b"\x1b[999999999;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1;1r".to_vec(),
+            vec![0xff, 0xfe, 0xc0, 0x80, 0xe2, 0x82, b'a', 0xf0, 0x9f],
+            b"\x1b]0;unterminated title".to_vec(),
+            b"\x1bP1$rno terminator".to_vec(),
+            "界界界a".as_bytes().to_vec(),
+            b"\x1b[".to_vec(),
+            b"\x1b[38;2;1".to_vec(),
+            b"\x1b[?1049h\x1b[?1049l\x1b[?1049h".to_vec(),
+            b"\x1b[6n\x1b[c\x1b[>c\x1b[5n".to_vec(),
+        ];
+        let mut state: u64 = 0x2545_F491_4F6C_DD1D;
+        for _ in 0..64 {
+            let chunk = (0..256)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    state.to_be_bytes()[0]
+                })
+                .collect();
+            corpus.push(chunk);
+        }
+        let sizes = [
+            Size::new(1, 1),
+            Size::new(2, 1),
+            Size::new(1, 5),
+            Size::new(40, 10),
+            Size::new(3, 3),
+        ];
+        let mut s = new_screen(Size::new(10, 3));
+        for (i, input) in corpus.iter().enumerate() {
+            s.resize(sizes[i % sizes.len()]);
+            s.feed(input);
+            let snap = s.snapshot();
+            assert_eq!(snap.cells.len(), snap.size.area());
+            assert!(snap.cursor.row < snap.size.rows && snap.cursor.col < snap.size.cols);
+        }
     }
 }
