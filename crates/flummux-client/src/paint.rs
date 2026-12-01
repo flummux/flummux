@@ -2,9 +2,7 @@
 
 use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
-use crossterm::style::{
-    Attribute, Color as TermColor, Print, SetAttribute, SetBackgroundColor, SetForegroundColor,
-};
+use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
 use flummux_protocol::{Attrs, Cell, CellRun, CellWidth, Color, FrameUpdate, TermModes};
 use std::io::{self, Write};
@@ -45,23 +43,24 @@ impl Style {
     }
 }
 
-fn term_color(color: Color) -> TermColor {
+/// Writes a colour as raw SGR; `layer` is 38 for foreground, 48 for
+/// background. Written by hand rather than with crossterm's colour commands
+/// because those silently emit nothing when the host sets `NO_COLOR`, and a
+/// multiplexer must relay its children's colours regardless. Default needs no
+/// sequence: callers reset first.
+fn write_color<W: Write>(out: &mut W, layer: u8, color: Color) -> io::Result<()> {
     match color {
-        Color::Default => TermColor::Reset,
-        Color::Indexed(i) => TermColor::AnsiValue(i),
-        Color::Rgb(r, g, b) => TermColor::Rgb { r, g, b },
+        Color::Default => Ok(()),
+        Color::Indexed(i) => write!(out, "\x1b[{layer};5;{i}m"),
+        Color::Rgb(r, g, b) => write!(out, "\x1b[{layer};2;{r};{g};{b}m"),
     }
 }
 
 /// Moves from the terminal's plain state to `style`. Callers reset first:
 /// a full reset is the one sequence that reliably clears every attribute.
 fn queue_style<W: Write>(out: &mut W, style: Style) -> io::Result<()> {
-    if style.fg != Color::Default {
-        queue!(out, SetForegroundColor(term_color(style.fg)))?;
-    }
-    if style.bg != Color::Default {
-        queue!(out, SetBackgroundColor(term_color(style.bg)))?;
-    }
+    write_color(out, 38, style.fg)?;
+    write_color(out, 48, style.bg)?;
     for (flag, code) in SGR_ATTRIBUTES {
         if style.attrs.contains(flag) {
             write!(out, "\x1b[{code}m")?;
@@ -267,6 +266,49 @@ mod tests {
             ));
             assert!(out.contains(code), "{code:?} missing in {out:?}");
         }
+    }
+
+    /// Colours are raw SGR, not crossterm's `NO_COLOR`-aware commands, so the
+    /// exact bytes below hold whatever the host environment says.
+    #[test]
+    fn colours_are_exact_sgr_regardless_of_no_color() {
+        let both = |fg, bg| Cell {
+            fg,
+            bg,
+            ..cell('x')
+        };
+        let out = render(&frame(
+            false,
+            vec![(
+                0,
+                0,
+                vec![
+                    both(Color::Indexed(9), Color::Indexed(4)),
+                    both(Color::Rgb(1, 2, 3), Color::Rgb(4, 5, 6)),
+                    both(Color::Indexed(4), Color::Default),
+                ],
+            )],
+        ));
+        let expected = "\x1b[0m\x1b[1;1H\x1b[0m\x1b[38;5;9m\x1b[48;5;4mx\
+                        \x1b[0m\x1b[38;2;1;2;3m\x1b[48;2;4;5;6mx\
+                        \x1b[0m\x1b[38;5;4mx\x1b[0m";
+        assert!(out.contains(expected), "{out:?}");
+    }
+
+    #[test]
+    fn first_frame_with_default_modes_emits_no_mode_sequences() {
+        let out = render(&frame(false, vec![]));
+        for seq in ["\x1b[?1", "\x1b=", "\x1b>", "\x1b[?2004"] {
+            assert!(!out.contains(seq), "{seq:?} in {out:?}");
+        }
+    }
+
+    #[test]
+    fn reset_modes_from_default_state_still_emits_offs() {
+        let mut out = Vec::new();
+        Painter::new().reset_modes(&mut out).expect("vec write");
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out, "\x1b[?1l\x1b>\x1b[?2004l");
     }
 
     #[test]
