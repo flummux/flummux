@@ -501,6 +501,48 @@ mod tests {
         assert_eq!(rig.spawned.lock().unwrap().len(), 1);
     }
 
+    /// Stalls client 1 (its outbox fills with frames it never reads), sends
+    /// `event`, then drains the backlog and asserts the outbox is closed: the
+    /// server dropped the client rather than leaving it connected with its
+    /// `Detached` lost.
+    async fn stalled_client_after(event: StateMsg) -> Rig {
+        let rig = Rig::start();
+        let mut rx = rig.create(1).await;
+        for _ in 0..OUTBOX {
+            rig.output(b"x").await;
+        }
+        rig.send(event).await;
+        for _ in 0..OUTBOX {
+            assert!(matches!(recv(&mut rx).await, ServerMessage::Frame(_)));
+        }
+        let end = timeout(GUARD, rx.recv()).await.expect("outbox closes");
+        assert_eq!(end, None);
+        rig
+    }
+
+    /// Connects client `n`, sends `msg` and checks the reply.
+    async fn assert_new_client_reply(rig: &Rig, n: u64, msg: ClientMessage, reply: ServerMessage) {
+        let mut rx = rig.connect(n, OUTBOX).await;
+        rig.request(n, msg).await;
+        assert_eq!(recv(&mut rx).await, reply);
+    }
+
+    #[tokio::test]
+    async fn stalled_client_is_dropped_when_its_session_exits() {
+        stalled_client_after(StateMsg::Pane(PaneEvent::Exited { pane: PANE })).await;
+    }
+
+    #[tokio::test]
+    async fn stalled_client_is_dropped_when_it_detaches() {
+        let client = ClientId(1);
+        let msg = ClientMessage::Input(b"\x02d".to_vec());
+        let rig = stalled_client_after(StateMsg::ClientRequest { client, msg }).await;
+        // The session outlives its last viewer.
+        let name = "w".to_owned();
+        let attached = ServerMessage::Attached { name };
+        assert_new_client_reply(&rig, 2, attach_session("w", SIZE), attached).await;
+    }
+
     #[tokio::test]
     async fn unknown_client_gone_does_not_end_an_empty_server() {
         let rig = Rig::start();
@@ -509,10 +551,9 @@ mod tests {
             client: ClientId(7),
         })
         .await;
-        let mut rx = rig.connect(1, OUTBOX).await;
-        rig.request(1, new_session(false)).await;
         let name = "w".to_owned();
-        assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+        let created = ServerMessage::SessionCreated { name };
+        assert_new_client_reply(&rig, 1, new_session(false), created).await;
     }
 
     #[tokio::test]
