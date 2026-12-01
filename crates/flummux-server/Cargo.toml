@@ -11,13 +11,13 @@ publish.workspace = true
 alacritty_terminal = { workspace = true }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-pty = { path = "../flummux-pty" }
+rustix = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true

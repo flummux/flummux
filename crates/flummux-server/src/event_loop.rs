@@ -7,13 +7,16 @@ use tokio::sync::mpsc;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
 use crate::model::ClientId;
-use crate::pty::PaneEvent;
+use crate::policy::Policy;
+use crate::pty::{PaneEvent, PtySpawner};
 use crate::state::State;
 
 /// How many messages may queue for the state task.
 pub(crate) const INBOX: usize = 1024;
 /// How many messages may queue for one client before frames are dropped.
 pub(crate) const OUTBOX: usize = 64;
+/// How many pane events may queue before pane readers wait.
+const PANE_EVENTS: usize = 64;
 
 /// Something for the state task to handle.
 #[derive(Debug)]
@@ -68,6 +71,34 @@ pub(crate) async fn run_state(mut state: State, mut rx: mpsc::Receiver<StateMsg>
             return;
         }
     }
+}
+
+/// A state whose panes run on real PTYs and report to `inbox`, for
+/// [`run_state`] to consume.
+pub(crate) fn pty_state(
+    policy: Policy,
+    default_command: Vec<String>,
+    pane_env: Vec<(String, String)>,
+    inbox: &mpsc::Sender<StateMsg>,
+) -> State {
+    let spawner = PtySpawner::new(forward_pane_events(inbox.clone()));
+    State::new(policy, Box::new(spawner), default_command, pane_env)
+}
+
+/// A channel for pane events whose contents are passed on to the state in
+/// order. It waits when the state's inbox is full, so a pane printing faster
+/// than the state can keep up is slowed down rather than buffered without
+/// bound. The state never sends to panes on this path, so it cannot stall.
+fn forward_pane_events(inbox: mpsc::Sender<StateMsg>) -> mpsc::Sender<PaneEvent> {
+    let (tx, mut rx) = mpsc::channel(PANE_EVENTS);
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            if inbox.send(StateMsg::Pane(event)).await.is_err() {
+                break;
+            }
+        }
+    });
+    tx
 }
 
 /// The actor a client's requests run as.
