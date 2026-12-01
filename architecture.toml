@@ -1,0 +1,63 @@
+# Architecture rules, enforced by `cargo archcheck` (part of the quality gate).
+#
+# Changing this file is a design decision: discuss it before editing.
+#
+# [crates.<name>]
+#   Every workspace crate must be listed. `allow` is the complete set of
+#   workspace crates it may depend on (any dependency kind: normal, dev, build).
+#   An unlisted crate, or a dependency not in `allow`, fails the check.
+#   `planned = true` declares a crate that does not exist yet. Remove it when
+#   the crate is created (the check enforces this).
+#
+# [external.<name>]
+#   A third-party crate confined to specific workspace crates. `crates` lists
+#   who may depend on it. Optional `paths` further confines where its name may
+#   appear in source, as path prefixes relative to the workspace root.
+
+# Leaves: depend on no other workspace crate.
+[crates.flummux-protocol]
+planned = true
+allow = []
+
+[crates.flummux-config]
+planned = true
+allow = []
+
+# Front ends and the server are independent of one another. They only share
+# the protocol. The TUI and the MCP bridge talk to the server over the socket,
+# never through each other's code.
+[crates.flummux-server]
+planned = true
+allow = ["flummux-protocol", "flummux-config"]
+
+[crates.flummux-client]
+planned = true
+allow = ["flummux-protocol"]
+
+[crates.flummux-mcp]
+planned = true
+allow = ["flummux-protocol"]
+
+# The composition root: the only crate that knows about every role.
+[crates.flummux]
+planned = true
+allow = [
+    "flummux-server",
+    "flummux-client",
+    "flummux-mcp",
+    "flummux-protocol",
+    "flummux-config",
+]
+
+[external.alacritty_terminal]
+crates = ["flummux-server"]
+paths = ["crates/flummux-server/src/screen"]
+
+[external.rmcp]
+crates = ["flummux-mcp"]
+
+[external.crossterm]
+crates = ["flummux-client"]
+
+[external.anyhow]
+crates = ["flummux"]

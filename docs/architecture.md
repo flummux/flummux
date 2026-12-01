@@ -1,0 +1,203 @@
+# flummux architecture
+
+Status: agreed baseline (2026-12-01). Changes to anything in this document are
+design decisions and should be discussed before implementation.
+
+## Goals
+
+flummux is a terminal multiplexer written in Rust. It runs inside any terminal
+emulator, as tmux does, and has first-class MCP support so that AI agents can
+drive it: open sessions, windows and panes, type into panes, and read their
+output.
+
+1. **tmux-like daily use.** Sessions survive detach/reattach; windows, split
+   panes, a prefix key, copy mode and a status bar. tmux muscle memory should
+   mostly carry over. It does not need to be a 1:1 clone.
+2. **First-class MCP.** Agents are real clients of the multiplexer, subject to a
+   policy that is safe by default.
+3. **Publishable quality.** The code is intended for public release. See
+   [`CLAUDE.md`](../CLAUDE.md) for the enforced quality rules.
+
+### Non-goals
+
+- Being a terminal emulator.
+- Windows support. Only macOS and Linux are targeted.
+- Reading `.tmux.conf`. Configuration is TOML.
+- Filtering the shell commands an agent types into a pane (see [Safety](#safety)).
+
+## Processes
+
+All roles are one binary, `flummux`, talking to one server over one Unix
+socket protocol.
+
+```
+                    ┌──────────────────────────────┐
+ flummux (TUI) ───► │                              │
+ flummux <cmd> ───► │   flummux server (daemon)    │ ──► PTYs ──► shells
+ flummux mcp   ───► │  sessions/windows/panes,     │
+   ▲                │  VT state, layouts, policy   │
+   └─ agent (stdio) └──────────────────────────────┘
+```
+
+| Role | Lifetime | Responsibility |
+|---|---|---|
+| **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
+| **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
+| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server. |
+
+The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
+`$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
+boundary, the same model tmux uses. A named-socket option (like `tmux -L`)
+allows several independent servers.
+
+## The command layer
+
+Everything that changes multiplexer state is a `Command`, dispatched through a
+**single** entry point in the server. That covers keybindings, CLI commands,
+config-driven actions and MCP tools.
+
+Every command carries an **actor**:
+
+```rust
+enum Actor {
+    Human { client: ClientId },
+    Agent { id: AgentId, origin_pane: Option<PaneId> },
+}
+```
+
+Consequences:
+
+- **Policy is enforced in exactly one place.** No front end can bypass it.
+- **MCP tools are thin.** A tool is a schema plus a mapping to a `Command`. The
+  tool layer depends only on the command layer, never on the transport. This
+  keeps a future non-stdio transport possible without designing for it now.
+- **Parity.** Anything a human can do, an agent can do if policy allows, and
+  the reverse.
+- **Attribution.** Agent-originated changes can be shown in the UI (for
+  example by marking panes an agent created or is typing into) and logged.
+
+## Workspace layout
+
+| Crate | Responsibility |
+|---|---|
+| `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
+| `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
+| `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
+| `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
+| `flummux-config` | TOML schema, defaults, loading and validation (serde + `toml`). |
+| `flummux` (bin) | CLI entry point that selects the role. |
+
+Dependency direction:
+
+```
+                 flummux (bin: composition root)
+               /        |          \
+   flummux-client  flummux-server  flummux-mcp     ← independent of each other
+               \        |          /
+        flummux-protocol    flummux-config         ← leaves
+```
+
+The client and MCP bridge depend only on `flummux-protocol`. The server also
+depends on `flummux-config`. The front ends never call into the server's code
+or each other's: they talk to the server over the socket. These rules, plus
+the confinement of `alacritty_terminal`, `rmcp` and `crossterm` to their
+crates, are machine-checked from [`architecture.toml`](../architecture.toml) by
+`cargo archcheck`.
+
+## Key technical decisions
+
+### Terminal emulation: `alacritty_terminal` behind our own trait
+
+Each pane's PTY output is parsed into a screen grid with scrollback. We use
+`alacritty_terminal`, which is mature and well-tested, but its API is not
+designed as a stable public library. It is therefore wrapped in an internal
+`Screen` trait, and **no type from `alacritty_terminal` may appear outside that
+wrapper module**. The renderer, copy mode and the MCP "read pane" tool all go
+through `Screen`. This lets us swap in our own `vte`-based implementation later
+if needed.
+
+### Rendering: the server composes, the client paints
+
+Attached clients can have different sizes. For each client, the server lays out
+that client's view (panes, borders, status bar) into a cell grid and sends only
+the cells that changed since the last frame. The client turns those cells into
+escape sequences for the host terminal with `crossterm`. Clients stay thin and
+hold no layout logic.
+
+### Concurrency: tokio, with an actor owning the state
+
+`rmcp` requires `tokio`, and we use it throughout.
+
+- One task owns all multiplexer state (sessions, windows, panes, layouts) and
+  handles messages one at a time. This state needs no locks.
+- Each PTY reader and each client connection is a separate task that sends
+  messages to the state task.
+- Blocking work (PTY syscalls if needed) runs off the async runtime.
+
+This rules out a whole class of deadlock and race bugs.
+
+### MCP transport: stdio bridge
+
+Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
+"args": ["mcp"]}`). The bridge connects to the server over the Unix socket.
+
+- Supported by every MCP client.
+- No network port. The socket's file permissions are the access control.
+- One bridge per agent gives each agent its own identity.
+- An agent running inside a flummux pane inherits `FLUMMUX_PANE`, so tools such
+  as "split the pane I'm in" need no setup.
+
+**Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
+stderr or a file. This is enforced by lint (see `CLAUDE.md`).
+
+## Safety
+
+Agents can do two different kinds of thing, and they are governed separately.
+
+### 1. Multiplexer actions
+
+Examples are splitting a pane, opening a window, resizing, killing a pane or
+killing a session.
+
+- **Safe mode (default):** only non-destructive actions are allowed, plus any
+  extra actions the user lists in config.
+- **Destructive actions** (kill, detach other clients, …) can only be unlocked
+  inside an explicit `[dangerous]` config table.
+
+### 2. Typing into panes
+
+This is a separate permission with modes such as:
+
+- only into panes the agent created itself (the default candidate)
+- ask the user to confirm
+- unrestricted, available only under `[dangerous]`
+
+flummux does **not** try to filter the *shell commands* an agent types.
+Aliases, scripts, `eval` or typing one character at a time defeat any such
+filter, so a deny-list would give a false sense of security. Command-level
+safety is the job of the agent's own permission system.
+
+Sketch of the config shape (details to be designed in milestone 3):
+
+```toml
+[agents]
+allow = ["rename-window"]          # extra actions beyond the safe defaults
+input = "own-panes"                # "own-panes" | "confirm"
+
+[dangerous]
+allow = ["kill-pane", "kill-session"]
+input = "any"
+```
+
+## Milestones
+
+1. **Server, a single pane, attach and detach.** Proves the PTY handling,
+   terminal state, protocol and rendering work end to end.
+2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings.**
+3. **TOML config:** keybindings, options, policy sections.
+4. **CLI commands and the MCP bridge**, with policy enforcement and agent
+   attribution.
+5. **Copy mode, status bar, scrollback search, polish.**
+
+Each milestone gets its own detailed plan before implementation starts.
