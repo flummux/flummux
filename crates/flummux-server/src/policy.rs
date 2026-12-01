@@ -118,6 +118,12 @@ mod tests {
         CommandKind::SendInput,
     ];
 
+    const CLIENT_CONTROL: [CommandKind; 3] = [
+        CommandKind::AttachClient,
+        CommandKind::DetachClient,
+        CommandKind::ResizeClient,
+    ];
+
     fn agent(n: u64) -> Actor {
         Actor::Agent {
             id: AgentId(n),
@@ -140,6 +146,16 @@ mod tests {
         let denied = check(&Policy::safe(), &agent(1), kind, None);
         assert_eq!(denied.map_err(|d| d.kind), Err(kind));
         assert_eq!(check(&dangerous(kind), &agent(1), kind, None), Ok(()));
+        // Listing is per kind: other kinds, listed or not, must not leak through.
+        for other in CLIENT_CONTROL.into_iter().filter(|other| *other != kind) {
+            let result = check(&dangerous(kind), &agent(1), other, None);
+            assert_eq!(result.map_err(|d| d.kind), Err(other));
+        }
+        for unrelated in [CommandKind::NewSession, CommandKind::SendInput] {
+            let policy = dangerous(unrelated);
+            let result = check(&policy, &agent(1), kind, None);
+            assert_eq!(result.map_err(|d| d.kind), Err(kind));
+        }
     }
 
     #[test]
@@ -220,5 +236,7 @@ mod tests {
         assert_eq!(CommandKind::AttachClient.to_string(), "attach-client");
         assert_eq!(CommandKind::NewSession.to_string(), "new-session");
         assert_eq!(CommandKind::SendInput.to_string(), "send-input");
+        assert_eq!(CommandKind::DetachClient.to_string(), "detach-client");
+        assert_eq!(CommandKind::ResizeClient.to_string(), "resize-client");
     }
 }
