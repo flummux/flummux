@@ -28,6 +28,12 @@ pub(crate) struct SpawnSpec {
 }
 
 /// An instruction for a running pane.
+///
+/// Queue discipline: the state loop must only ever `try_send` on a pane's
+/// request queue, never `.await` a send. The reader task can be blocked on the
+/// state inbox while the loop is busy, and the writer on a child that is not
+/// reading; an awaited send from the loop could close that cycle and stall the
+/// whole server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PaneRequest {
     /// Bytes to type into the pane.
@@ -40,8 +46,13 @@ pub(crate) enum PaneRequest {
 /// closes, which hangs up the child, so teardown needs no explicit kill.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
-    /// Requests for the pane's writer task.
+    /// Requests for the pane's writer task. Use `try_send` only (see
+    /// [`PaneRequest`]).
     pub(crate) tx: mpsc::Sender<PaneRequest>,
+    /// Dropped with the handle. The writer watches it separately from the
+    /// queue, because it may be stuck writing to a child that is not reading
+    /// and so never get to see the queue close.
+    _alive: oneshot::Sender<()>,
 }
 
 /// Something a pane reports back.
@@ -131,7 +142,8 @@ impl PaneSpawner for PtySpawner {
         let (reader, writer) = pty.split();
         let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        tokio::spawn(write_task(writer, rx, hangup_tx));
+        let (alive_tx, alive_rx) = oneshot::channel();
+        tokio::spawn(write_task(writer, rx, alive_rx, hangup_tx));
         tokio::spawn(read_task(
             pane,
             reader,
@@ -139,7 +151,10 @@ impl PaneSpawner for PtySpawner {
             self.events.clone(),
             hangup_rx,
         ));
-        Ok(PaneHandle { tx })
+        Ok(PaneHandle {
+            tx,
+            _alive: alive_tx,
+        })
     }
 }
 
@@ -150,13 +165,33 @@ impl PaneSpawner for PtySpawner {
 async fn write_task(
     mut writer: PtyWriter,
     mut requests: mpsc::Receiver<PaneRequest>,
+    mut handle_dropped: oneshot::Receiver<()>,
     hangup: oneshot::Sender<()>,
 ) {
     let _hangup = hangup;
-    while let Some(request) = requests.recv().await {
-        let result = match request {
-            PaneRequest::Write(bytes) => writer.write_all(&bytes).await.map_err(|e| e.to_string()),
-            PaneRequest::Resize(size) => writer.resize(pty_size(size)).map_err(|e| e.to_string()),
+    loop {
+        // Dropping the handle abandons queued requests and an in-flight write
+        // alike: the pane is going away, so nobody wants them delivered.
+        let request = tokio::select! {
+            biased;
+            _ = &mut handle_dropped => break,
+            request = requests.recv() => request,
+        };
+        let Some(request) = request else { break };
+        let apply = async {
+            match request {
+                PaneRequest::Write(bytes) => {
+                    writer.write_all(&bytes).await.map_err(|e| e.to_string())
+                }
+                PaneRequest::Resize(size) => {
+                    writer.resize(pty_size(size)).map_err(|e| e.to_string())
+                }
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            _ = &mut handle_dropped => break,
+            result = apply => result,
         };
         if let Err(err) = result {
             tracing::warn!(%err, "pane request failed; closing the pane's input");
@@ -166,6 +201,11 @@ async fn write_task(
 }
 
 /// Forwards output until EOF or hang-up, then reports the exit.
+///
+/// Sending to `events` waits when the state inbox is full. That backpressure
+/// is intentional and bounded by the inbox: a flooding child stalls its own
+/// pane, not the server. A stalled send is not interrupted by the handle being
+/// dropped; the pane ends once the inbox drains.
 async fn read_task(
     pane: PaneId,
     mut reader: PtyReader,
@@ -293,6 +333,19 @@ mod tests {
     #[tokio::test]
     async fn dropping_handle_ends_the_pane() {
         let (handle, mut rx) = start(spec(&["/bin/cat"]));
+        drop(handle);
+        collect_until_exit(&mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn dropping_handle_ends_a_pane_blocked_in_a_write() {
+        // `sleep` never reads. Raw mode makes the line discipline queue input
+        // instead of discarding the overflow, so the writer blocks once it is
+        // full. Output is awaited first so the flood cannot beat `stty`.
+        let (handle, mut rx) = start(sh("stty raw -echo; printf R; sleep 60"));
+        collect(&mut rx, Some("R")).await;
+        let flood = PaneRequest::Write(vec![b'x'; 1024 * 1024]);
+        handle.tx.send(flood).await.expect("pane is listening");
         drop(handle);
         collect_until_exit(&mut rx).await;
     }
