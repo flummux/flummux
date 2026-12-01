@@ -1,0 +1,226 @@
+//! Where a flummux server's socket, lock and log files live.
+//!
+//! The socket's directory permissions are the authentication boundary (the
+//! same model tmux uses), so the directory is created private and verified
+//! before use.
+
+use std::ffi::OsStr;
+use std::fs::DirBuilder;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Path, PathBuf};
+
+/// Name used when the user does not pick one.
+pub const DEFAULT_SOCKET_NAME: &str = "default";
+
+/// Files belonging to one named server, all inside one private directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketPaths {
+    /// The private directory holding every other path.
+    pub dir: PathBuf,
+    /// The Unix socket clients connect to.
+    pub socket: PathBuf,
+    /// Lock file that makes server start-up exclusive.
+    pub lock: PathBuf,
+    /// Server log file.
+    pub log: PathBuf,
+}
+
+/// Why socket paths could not be resolved or the directory trusted.
+#[derive(Debug, thiserror::Error)]
+pub enum SocketError {
+    /// The socket name is empty, too long or could escape the directory.
+    #[error("invalid socket name {0:?}")]
+    InvalidName(String),
+    /// A filesystem operation failed.
+    #[error("socket directory I/O error: {0}")]
+    Io(#[from] io::Error),
+    /// The path exists but is not a directory.
+    #[error("{0} is not a directory")]
+    NotADirectory(PathBuf),
+    /// The directory belongs to another user.
+    #[error("{0} is not owned by the current user")]
+    WrongOwner(PathBuf),
+    /// Group or other users have access to the directory.
+    #[error("{} is too permissive (mode {mode:o})", .path.display())]
+    TooPermissive {
+        /// The offending directory.
+        path: PathBuf,
+        /// Its permission bits.
+        mode: u32,
+    },
+}
+
+/// Resolve the paths for server `name` from explicit inputs.
+///
+/// # Errors
+/// [`SocketError::InvalidName`] if `name` is unusable.
+pub fn resolve(
+    name: &str,
+    xdg_runtime_dir: Option<&OsStr>,
+    tmpdir: Option<&OsStr>,
+    uid: u32,
+) -> Result<SocketPaths, SocketError> {
+    validate_name(name)?;
+    let dir = match xdg_runtime_dir.filter(|v| !v.is_empty()) {
+        Some(xdg) => Path::new(xdg).join("flummux"),
+        None => {
+            Path::new(tmpdir.unwrap_or_else(|| OsStr::new("/tmp"))).join(format!("flummux-{uid}"))
+        }
+    };
+    Ok(SocketPaths {
+        socket: dir.join(name),
+        lock: dir.join(format!("{name}.lock")),
+        log: dir.join(format!("{name}.log")),
+        dir,
+    })
+}
+
+/// Resolve the paths for server `name` from the process environment.
+///
+/// # Errors
+/// [`SocketError::InvalidName`] if `name` is unusable.
+pub fn from_env(name: &str) -> Result<SocketPaths, SocketError> {
+    resolve(
+        name,
+        std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+        std::env::var_os("TMPDIR").as_deref(),
+        rustix::process::getuid().as_raw(),
+    )
+}
+
+/// Create `dir` privately, or verify an existing one is safe to use.
+///
+/// # Errors
+/// Any [`SocketError`] describing why the directory cannot be trusted.
+pub fn ensure_private_dir(dir: &Path, uid: u32) -> Result<(), SocketError> {
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => return Ok(()),
+        // Fall through to verify whatever is already there.
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    // `symlink_metadata` so a symlink planted in a shared /tmp is rejected
+    // rather than followed to a directory the attacker controls.
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() {
+        return Err(SocketError::NotADirectory(dir.to_path_buf()));
+    }
+    if meta.uid() != uid {
+        return Err(SocketError::WrongOwner(dir.to_path_buf()));
+    }
+    let mode = meta.mode() & 0o777;
+    if mode & 0o077 != 0 {
+        return Err(SocketError::TooPermissive {
+            path: dir.to_path_buf(),
+            mode,
+        });
+    }
+    Ok(())
+}
+
+/// Reject names that are empty, overlong or could leave the directory.
+fn validate_name(name: &str) -> Result<(), SocketError> {
+    if name.is_empty() || name.len() > 64 || name.contains('/') || name == "." || name == ".." {
+        return Err(SocketError::InvalidName(name.to_owned()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn os(s: &str) -> &OsStr {
+        OsStr::from_bytes(s.as_bytes())
+    }
+
+    fn me() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
+    #[test]
+    fn prefers_xdg_runtime_dir() {
+        let p = resolve("default", Some(os("/run/user/1")), Some(os("/x")), 501).unwrap();
+        assert_eq!(p.dir, Path::new("/run/user/1/flummux"));
+    }
+
+    #[test]
+    fn falls_back_to_tmpdir_with_uid() {
+        let p = resolve("default", None, Some(os("/x")), 501).unwrap();
+        assert_eq!(p.dir, Path::new("/x/flummux-501"));
+        let p = resolve("default", None, None, 501).unwrap();
+        assert_eq!(p.dir, Path::new("/tmp/flummux-501"));
+    }
+
+    #[test]
+    fn empty_xdg_is_ignored() {
+        let p = resolve("default", Some(os("")), Some(os("/x")), 501).unwrap();
+        assert_eq!(p.dir, Path::new("/x/flummux-501"));
+    }
+
+    #[test]
+    fn rejects_bad_names() {
+        let long = "a".repeat(65);
+        for bad in ["", "a/b", ".", "..", long.as_str()] {
+            assert!(
+                matches!(
+                    resolve(bad, None, None, 1),
+                    Err(SocketError::InvalidName(_))
+                ),
+                "{bad:?}"
+            );
+        }
+        assert!(resolve(&"a".repeat(64), None, None, 1).is_ok());
+    }
+
+    #[test]
+    fn paths_share_dir() {
+        let p = resolve("work", None, Some(os("/x")), 7).unwrap();
+        for f in [&p.socket, &p.lock, &p.log] {
+            assert_eq!(f.parent(), Some(p.dir.as_path()));
+        }
+        assert_eq!(p.socket.file_name(), Some(os("work")));
+        assert_eq!(p.lock.file_name(), Some(os("work.lock")));
+        assert_eq!(p.log.file_name(), Some(os("work.log")));
+    }
+
+    fn tempdir_with_mode(mode: u32) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn creates_dir_with_0700() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("flummux");
+        ensure_private_dir(&dir, me()).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        ensure_private_dir(&dir, me()).unwrap();
+    }
+
+    #[test]
+    fn rejects_group_readable_dir() {
+        let tmp = tempdir_with_mode(0o750);
+        let err = ensure_private_dir(tmp.path(), me()).unwrap_err();
+        assert!(
+            matches!(err, SocketError::TooPermissive { mode: 0o750, .. }),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_owner_and_non_directory() {
+        let tmp = tempdir_with_mode(0o700);
+        let err = ensure_private_dir(tmp.path(), me().wrapping_add(1)).unwrap_err();
+        assert!(matches!(err, SocketError::WrongOwner(_)), "{err:?}");
+        let file = tmp.path().join("f");
+        std::fs::write(&file, b"").unwrap();
+        let err = ensure_private_dir(&file, me()).unwrap_err();
+        assert!(matches!(err, SocketError::NotADirectory(_)), "{err:?}");
+    }
+}
