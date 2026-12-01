@@ -2,14 +2,72 @@
 
 use std::fmt;
 
-/// Identifies a pane for the lifetime of the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PaneId(pub(crate) u32);
+use flummux_protocol::Size;
 
-impl fmt::Display for PaneId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "%{}", self.0)
-    }
+use crate::pty::PaneHandle;
+use crate::screen::Screen;
+
+/// Declares an id newtype that displays as `prefix` followed by the number.
+macro_rules! id_type {
+    ($(#[$meta:meta])* $name:ident($inner:ty), $prefix:literal) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(pub(crate) $inner);
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, concat!($prefix, "{}"), self.0)
+            }
+        }
+    };
+}
+
+id_type!(
+    /// Identifies a pane for the lifetime of the server.
+    PaneId(u32),
+    "%"
+);
+id_type!(
+    /// Identifies a session for the lifetime of the server.
+    SessionId(u32),
+    "$"
+);
+id_type!(
+    /// Identifies a connected client (a human's terminal).
+    ClientId(u64),
+    "client "
+);
+id_type!(
+    /// Identifies an agent (an MCP connection).
+    AgentId(u64),
+    "agent "
+);
+
+/// A pane: a process on a PTY and the screen its output builds.
+// Fields are first read by `State` in Task 7.
+#[expect(dead_code, reason = "consumed by State in Task 7")]
+pub(crate) struct Pane {
+    /// This pane's id.
+    pub(crate) id: PaneId,
+    /// The agent that created it, which may type into it in safe mode.
+    pub(crate) owner: Option<AgentId>,
+    /// The way to talk to the running process.
+    pub(crate) handle: PaneHandle,
+    /// What the pane currently shows.
+    pub(crate) screen: Box<dyn Screen>,
+}
+
+/// A named session. Milestone 1 has exactly one pane per session.
+#[expect(dead_code, reason = "consumed by State in Task 7")]
+pub(crate) struct Session {
+    /// This session's id.
+    pub(crate) id: SessionId,
+    /// The name clients attach by.
+    pub(crate) name: String,
+    /// The session's only pane.
+    pub(crate) pane: Pane,
+    /// The size the pane is laid out at.
+    pub(crate) size: Size,
 }
 
 #[cfg(test)]
