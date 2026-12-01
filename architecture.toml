@@ -26,7 +26,6 @@ allow = []
 # the protocol. The TUI and the MCP bridge talk to the server over the socket,
 # never through each other's code.
 [crates.flummux-server]
-planned = true
 allow = ["flummux-protocol", "flummux-config"]
 
 [crates.flummux-client]
