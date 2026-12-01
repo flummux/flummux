@@ -1,0 +1,107 @@
+# flummux
+
+A tmux-like terminal multiplexer in Rust with first-class MCP support. It is
+intended for public release, so code is written to that standard.
+
+- Design: [`docs/architecture.md`](docs/architecture.md). Read it before
+  changing structure. Deviations are design decisions: raise them with the
+  user, don't make them silently.
+- Platforms: macOS and Linux only. Config: TOML.
+
+## Quality rules
+
+These are rules, not suggestions. The automated ones are enforced. The manual
+ones are checked in review.
+
+### Enforced automatically
+
+| Rule | Enforced by |
+|---|---|
+| Code is formatted with rustfmt (`rustfmt.toml`) | CI |
+| Formatting, clippy (pedantic, `-D warnings`), tests, rustdoc warnings, **code duplication**, supply chain, unused deps all pass | CI (`.github/workflows/ci.yml`) |
+| Nothing is merged unless CI passes on macOS and Linux | Required status checks on `main` |
+
+**Code duplication** is checked by jscpd (`.jscpd.json`). It rejects exact
+copies, copies with renamed identifiers, and functions whose syntax trees are
+at least 90% similar. If it reports a clone, extract the shared logic (a
+function, a generic, a trait, or a macro as a last resort). Never get around it
+by tweaking code until the detector stops matching, by raising thresholds or by
+adding ignores without the user's explicit approval.
+
+**Architecture boundaries.** The TUI client, the MCP bridge and the server are
+independent: each depends only on shared leaf crates (`flummux-protocol`,
+`flummux-config`), and only the `flummux` binary knows about all of them. If a
+change needs one of them to call another, move the shared logic down into a
+leaf crate or send it over the protocol. Third-party crates stay confined to
+the crate that wraps them, and every crate inherits the workspace lints.
+Adding a crate or a dependency between crates is a design decision: raise it,
+don't make it silently.
+
+**No suppressing failures.** Do not add `#[allow(...)]`, raise lint
+thresholds, mark tests `#[ignore]`, or use `--no-verify` to get a change
+through. If a lint is genuinely wrong for a specific site, use
+`#[expect(lint, reason = "...")]` with a real reason. A bare `allow` without a
+reason is itself a lint error.
+
+### Manual rules
+
+**Errors and panics**
+- No `unwrap()` outside tests. `expect()` only for invariants that are truly
+  impossible to violate, with a message saying why.
+- Library crates define typed errors with `thiserror`. Only the `flummux`
+  binary crate uses `anyhow`.
+- A client misbehaving, a PTY dying or a malformed message must never crash the
+  server. Handle it and log it.
+
+**I/O**
+- Never write to stdout except in the client's renderer and the MCP stdio
+  transport. In `flummux mcp`, stdout is the protocol wire. Log with `tracing`
+  to stderr or a file.
+
+**Architecture**
+- Every state change goes through the `Command` dispatch with an `Actor`.
+  Policy checks live only there. No front end (keybinding, CLI, MCP) changes
+  state directly.
+- No `alacritty_terminal` type appears outside the `Screen` wrapper module.
+- `unsafe` is forbidden workspace-wide. Lifting this for one module needs the
+  user's approval and a `// SAFETY:` comment on every block.
+- Changing the wire protocol means bumping the protocol version and keeping the
+  handshake able to reject mismatched peers cleanly.
+
+**Tests**
+- Every bug fix comes with a regression test that fails without the fix.
+- Every `Command` has tests, including a policy test for the agent actor: it is
+  allowed in safe mode, or denied in safe mode and allowed only under
+  `[dangerous]`.
+- Tests are deterministic: no sleeps for synchronisation, no dependence on the
+  host's shell config or terminal.
+
+**Size and clarity**
+- Functions stay under 80 lines (clippy `too_many_lines`). Split large modules
+  rather than growing them.
+- Every public item has a doc comment (`missing_docs`). Comments explain *why*,
+  not *what*.
+
+**Dependencies**
+- Don't add a dependency for something a few lines of code can do. When you add
+  one, say why in the commit message. Licenses must be in the `deny.toml`
+  allowlist.
+
+## Commands
+
+CI (`.github/workflows/ci.yml`) runs every automated check on macOS and Linux.
+Run them locally before opening a pull request:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+npx --yes jscpd@5.4.3 --no-tips --exit-code 1
+cargo deny check
+cargo machete
+cargo test -p <crate>       # fast inner loop
+```
+
+Required tools: stable Rust (pinned in `rust-toolchain.toml`), `cargo-deny`,
+`cargo-machete`, Node.js (for `npx jscpd`).

@@ -1,0 +1,12 @@
+{
+  "path": ["crates"],
+  "format": ["rust"],
+  "minTokens": 50,
+  "minLines": 5,
+  "mode": "mild",
+  "ignoreIdentifiers": "consistent",
+  "similarity": 0.9,
+  "gitignore": true,
+  "ignore": ["**/target/**"],
+  "reporters": ["console"]
+}

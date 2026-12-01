@@ -1,0 +1,6 @@
+/target
+/report
+.DS_Store
+
+# Local git hooks: never committed
+/.githooks/
