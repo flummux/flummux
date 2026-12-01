@@ -64,9 +64,12 @@ pub fn resolve(
     validate_name(name)?;
     let dir = match xdg_runtime_dir.filter(|v| !v.is_empty()) {
         Some(xdg) => Path::new(xdg).join("flummux"),
-        None => {
-            Path::new(tmpdir.unwrap_or_else(|| OsStr::new("/tmp"))).join(format!("flummux-{uid}"))
-        }
+        None => Path::new(
+            tmpdir
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| OsStr::new("/tmp")),
+        )
+        .join(format!("flummux-{uid}")),
     };
     Ok(SocketPaths {
         socket: dir.join(name),
@@ -120,8 +123,21 @@ pub fn ensure_private_dir(dir: &Path, uid: u32) -> Result<(), SocketError> {
 }
 
 /// Reject names that are empty, overlong or could leave the directory.
+///
+/// Names ending in `.lock` or `.log` are also rejected: the lock and log
+/// files are `<name>.lock` and `<name>.log`, so a server called `foo.lock`
+/// would put its socket on top of server `foo`'s lock file.
 fn validate_name(name: &str) -> Result<(), SocketError> {
-    if name.is_empty() || name.len() > 64 || name.contains('/') || name == "." || name == ".." {
+    if name.is_empty()
+        || name.len() > 64
+        || name.contains('/')
+        || name == "."
+        || name == ".."
+        || Path::new(name).extension().is_some_and(|ext| {
+            // Case-insensitive: macOS filesystems are, so `foo.LOCK` collides too.
+            ext.eq_ignore_ascii_case("lock") || ext.eq_ignore_ascii_case("log")
+        })
+    {
         return Err(SocketError::InvalidName(name.to_owned()));
     }
     Ok(())
@@ -159,6 +175,25 @@ mod tests {
     fn empty_xdg_is_ignored() {
         let p = resolve("default", Some(os("")), Some(os("/x")), 501).unwrap();
         assert_eq!(p.dir, Path::new("/x/flummux-501"));
+    }
+
+    #[test]
+    fn empty_tmpdir_falls_back_to_tmp() {
+        let p = resolve("default", None, Some(os("")), 501).unwrap();
+        assert_eq!(p.dir, Path::new("/tmp/flummux-501"));
+    }
+
+    #[test]
+    fn rejects_names_colliding_with_lock_and_log_files() {
+        for bad in ["foo.lock", "foo.log"] {
+            assert!(
+                matches!(
+                    resolve(bad, None, None, 1),
+                    Err(SocketError::InvalidName(_))
+                ),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
