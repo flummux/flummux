@@ -264,12 +264,15 @@ impl State {
             .ok_or(CommandError::ClientNotFound(client))?;
         if let Some(old) = entry.attached.take() {
             let reason = DetachReason::Requested;
-            if entry
-                .tx
-                .try_send(ServerMessage::Detached { reason })
-                .is_err()
-            {
-                tracing::warn!(%client, "could not tell the client it was detached");
+            match entry.tx.try_send(ServerMessage::Detached { reason }) {
+                Ok(()) => {}
+                // Normal on disconnect: the client's connection is already gone.
+                Err(TrySendError::Closed(_)) => {
+                    tracing::debug!(%client, "detached client already disconnected");
+                }
+                Err(TrySendError::Full(_)) => {
+                    tracing::warn!(%client, "could not tell the client it was detached");
+                }
             }
             self.recompute_size(old);
         }
@@ -318,11 +321,21 @@ impl State {
         if session.size == size {
             return;
         }
-        session.size = size;
-        session.pane.screen.resize(size);
-        // `try_send` only: the state loop must never wait on a pane.
-        if let Err(err) = session.pane.handle.tx.try_send(PaneRequest::Resize(size)) {
-            tracing::warn!(pane = %session.pane.id, %err, "could not resize the pane");
+        // `try_send` only: the state loop must never wait on a pane. Commit
+        // the new size only once the pane has it, so the screen and the PTY
+        // never disagree; a full queue leaves the old size in place and the
+        // next recompute retries because the sizes still differ.
+        match session.pane.handle.tx.try_send(PaneRequest::Resize(size)) {
+            Ok(()) => {
+                session.size = size;
+                session.pane.screen.resize(size);
+            }
+            Err(TrySendError::Full(_)) => {
+                tracing::warn!(pane = %session.pane.id, "pane queue full; resize deferred");
+            }
+            Err(TrySendError::Closed(_)) => {
+                tracing::debug!(pane = %session.pane.id, "pane is gone; not resizing");
+            }
         }
     }
 }
@@ -661,5 +674,31 @@ mod tests {
             h.run(agent(7), detach),
             Err(CommandError::Denied(_))
         ));
+    }
+
+    #[test]
+    fn resize_is_retried_after_a_full_queue_and_screen_stays_in_step() {
+        let mut h = Harness::new(Policy::safe(), 1);
+        let _rx = h.client(1, 80, 24);
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.run(human(1), type_into(0)).unwrap();
+        let small = Size::new(30, 5);
+        let resize = || Command::ResizeClient {
+            client: ClientId(1),
+            size: small,
+        };
+        h.run(human(1), resize()).unwrap();
+        // Nothing was delivered, so neither the session nor its screen moved.
+        let session = &h.state.sessions[&SessionId(0)];
+        assert_eq!(session.size, Size::new(80, 24));
+        assert_eq!(session.pane.screen.size(), Size::new(80, 24));
+        assert_eq!(h.requests(0), [PaneRequest::Write(b"x".to_vec())]);
+        // With room in the queue, the same size is sent and committed.
+        h.run(human(1), resize()).unwrap();
+        let session = &h.state.sessions[&SessionId(0)];
+        assert_eq!(session.size, small);
+        assert_eq!(session.pane.screen.size(), small);
+        assert_eq!(h.requests(0), [PaneRequest::Resize(small)]);
     }
 }
