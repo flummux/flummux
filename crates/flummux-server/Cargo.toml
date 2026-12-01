@@ -10,7 +10,14 @@ publish.workspace = true
 [dependencies]
 alacritty_terminal = { workspace = true }
 flummux-protocol = { path = "../flummux-protocol" }
+flummux-pty = { path = "../flummux-pty" }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true
