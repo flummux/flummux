@@ -12,7 +12,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
 
 /// A copy of everything visible on a screen at one instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,10 +134,20 @@ impl Screen for AlacrittyScreen {
         for row in 0..self.size.rows {
             for col in 0..self.size.cols {
                 let point = Point::new(Line(i32::from(row)), Column(usize::from(col)));
-                cells.push(convert::cell(&grid[point]));
+                let mut cell = convert::cell(&grid[point]);
+                // The emulator grid can be wider than the requested size (see
+                // MIN_EMULATOR_COLS). A double-width cell in the last visible
+                // column would lose its spacer to the crop, and the protocol
+                // requires every `Wide` to be followed by a `WideSpacer`.
+                if cell.width == CellWidth::Wide && col + 1 == self.size.cols {
+                    cell = Cell::blank();
+                }
+                cells.push(cell);
             }
         }
         let mode = *self.term.mode();
+        // CPR/DSR replies come straight from the emulator, so in a one-column
+        // pane the reported column can be 2 even though the cursor is clamped.
         let cursor = grid.cursor.point;
         Snapshot {
             size: self.size,
@@ -146,7 +156,7 @@ impl Screen for AlacrittyScreen {
                 row: u16::try_from(cursor.line.0).unwrap_or(0),
                 col: u16::try_from(cursor.column.0)
                     .unwrap_or(0)
-                    .min(self.size.cols - 1),
+                    .min(self.size.cols.saturating_sub(1)),
                 visible: mode.contains(TermMode::SHOW_CURSOR),
             },
             modes: convert::modes(mode),
@@ -257,6 +267,35 @@ mod tests {
         assert_eq!(snap.cells.len(), 100);
     }
 
+    /// Protocol invariant: every `Wide` cell is followed, in its row, by a
+    /// `WideSpacer`.
+    fn assert_wide_cells_have_spacers(s: &Snapshot) {
+        for row in 0..s.size.rows {
+            for col in 0..s.size.cols {
+                if cell(s, row, col).width == CellWidth::Wide {
+                    assert!(col + 1 < s.size.cols, "Wide in last column, row {row}");
+                    assert_eq!(cell(s, row, col + 1).width, CellWidth::WideSpacer);
+                }
+                if cell(s, row, col).width == CellWidth::WideSpacer {
+                    assert!(col > 0 && cell(s, row, col - 1).width == CellWidth::Wide);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_wide_char_leaves_no_orphan_spacer() {
+        let snap = screen(2, 2, "a界".as_bytes()).0.snapshot();
+        assert_wide_cells_have_spacers(&snap);
+    }
+
+    #[test]
+    fn wide_char_in_one_column_screen_has_no_orphan_wide_cell() {
+        let snap = screen(1, 2, "界".as_bytes()).0.snapshot();
+        assert_eq!(snap.cells.len(), snap.size.area());
+        assert_wide_cells_have_spacers(&snap);
+    }
+
     fn first(input: &[u8]) -> Cell {
         cell(&screen(10, 3, input).0.snapshot(), 0, 0).clone()
     }
@@ -338,6 +377,7 @@ mod tests {
             let snap = s.snapshot();
             assert_eq!(snap.cells.len(), snap.size.area());
             assert!(snap.cursor.row < snap.size.rows && snap.cursor.col < snap.size.cols);
+            assert_wide_cells_have_spacers(&snap);
         }
     }
 }
