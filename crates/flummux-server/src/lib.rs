@@ -21,6 +21,14 @@ mod policy;
 )]
 mod pty;
 
+// Nothing consumes the renderer until the event loop lands, so it is dead in
+// non-test builds. The expectation fails to compile once it is used.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "first consumed by the event loop task (Task 9)")
+)]
+mod render;
+
 // Nothing builds a `State` until the event loop lands, so it and everything it
 // alone uses is dead in non-test builds.
 #[cfg_attr(
