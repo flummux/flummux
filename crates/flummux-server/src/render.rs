@@ -36,7 +36,7 @@ pub(crate) fn compose(client: Size, pane: &Snapshot) -> Grid {
         dst.clone_from_slice(src);
         // Clipping can strand a `Wide` without its spacer; the protocol
         // requires them together, so blank it as the snapshot code does.
-        if copied < pane_cols && dst[copied - 1].width == CellWidth::Wide {
+        if copied > 0 && copied < pane_cols && dst[copied - 1].width == CellWidth::Wide {
             dst[copied - 1] = Cell::blank();
         }
     }
@@ -223,6 +223,13 @@ mod tests {
             let _ = diff(Some(&g), &g);
             let _ = diff(None, &g);
         }
+        // `Size::new` clamps, but wire data is deserialised unclamped, so
+        // composing into a zero-width client must still not panic.
+        let pane = snapshot(Size::new(3, 2), &["xyz"]);
+        for rows in 0..=3 {
+            let g = compose(Size { cols: 0, rows }, &pane);
+            assert_eq!(g.cells.len(), 0);
+        }
     }
 
     fn sizes() -> impl Iterator<Item = (u16, u16, u16, u16)> {
@@ -237,13 +244,43 @@ mod tests {
         })
     }
 
+    /// Asserts `u` holds exactly the runs `(row, col, len)`, in order, and that
+    /// each carries the cells of the same span of the NEW grid `new`.
+    fn assert_runs(u: &FrameUpdate, new: &Grid, expected: &[(u16, u16, usize)]) {
+        let got: Vec<_> = u
+            .runs
+            .iter()
+            .map(|r| (r.row, r.col, r.cells.len()))
+            .collect();
+        assert_eq!(got, expected);
+        for r in &u.runs {
+            let start = index(new, r.row, r.col);
+            assert_eq!(r.cells, new.cells[start..start + r.cells.len()]);
+        }
+    }
+
+    /// Changes only the foreground colour of one cell.
+    fn recolour(g: &mut Grid, row: u16, col: u16) {
+        let i = index(g, row, col);
+        g.cells[i].fg = flummux_protocol::Color::Indexed(1);
+    }
+
+    /// Writes a wide character at `col` and its spacer after it.
+    fn put_wide(g: &mut Grid, row: u16, col: u16) {
+        let i = index(g, row, col);
+        g.cells[i].ch = '世';
+        g.cells[i].width = CellWidth::Wide;
+        g.cells[i + 1].width = CellWidth::WideSpacer;
+    }
+
     #[test]
     fn first_frame_is_full() {
-        let g = grid(Size::new(5, 3), &["hi"]);
+        let mut g = grid(Size::new(5, 3), &["hi", "", "yo"]);
+        g.modes.bracketed_paste = true;
         let u = diff(None, &g);
         assert!(u.full);
-        assert_eq!(u.runs.len(), 3);
-        assert!(u.runs.iter().all(|r| r.col == 0 && r.cells.len() == 5));
+        assert_runs(&u, &g, &[(0, 0, 5), (1, 0, 5), (2, 0, 5)]);
+        assert_eq!((u.cursor, u.modes), (g.cursor, g.modes));
     }
 
     #[test]
@@ -255,11 +292,22 @@ mod tests {
 
     #[test]
     fn identical_grids_send_no_runs() {
-        let g = grid(Size::new(5, 3), &["hi"]);
-        let u = diff(Some(&g), &g);
+        let a = grid(Size::new(5, 3), &["hi"]);
+        let mut b = a.clone();
+        let u = diff(Some(&a), &b);
         assert!(!u.full);
-        assert_eq!(u.runs.len(), 0);
-        assert_eq!(u.cursor, g.cursor);
+        assert_runs(&u, &b, &[]);
+        assert_eq!(u.cursor, a.cursor);
+        // Cursor and modes ride along even when no cell changed.
+        b.cursor = Cursor {
+            row: 2,
+            col: 3,
+            visible: false,
+        };
+        b.modes.app_cursor = true;
+        let u = diff(Some(&a), &b);
+        assert_runs(&u, &b, &[]);
+        assert_eq!((u.cursor, u.modes), (b.cursor, b.modes));
     }
 
     #[test]
@@ -269,10 +317,7 @@ mod tests {
         for c in 2..5 {
             set(&mut b, 1, c, 'x');
         }
-        let u = diff(Some(&a), &b);
-        assert_eq!(u.runs.len(), 1);
-        assert_eq!((u.runs[0].row, u.runs[0].col), (1, 2));
-        assert_eq!(u.runs[0].cells.len(), 3);
+        assert_runs(&diff(Some(&a), &b), &b, &[(1, 2, 3)]);
     }
 
     #[test]
@@ -281,22 +326,59 @@ mod tests {
         let mut b = a.clone();
         set(&mut b, 0, 1, 'x');
         set(&mut b, 0, 7, 'y');
-        assert_eq!(diff(Some(&a), &b).runs.len(), 2);
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 1, 1), (0, 7, 1)]);
     }
 
     #[test]
     fn diff_never_splits_wide_char() {
         let a = wide_grid();
-        // Only the spacer changes.
+        // Only the spacer changes, then only the wide cell.
+        for col in [3, 2] {
+            let mut b = a.clone();
+            recolour(&mut b, 0, col);
+            assert_runs(&diff(Some(&a), &b), &b, &[(0, 2, 2)]);
+        }
+    }
+
+    #[test]
+    fn widened_run_merges_with_an_abutting_change() {
+        let a = wide_grid();
         let mut b = a.clone();
-        b.cells[3].fg = flummux_protocol::Color::Indexed(1);
-        let u = diff(Some(&a), &b);
-        assert_eq!((u.runs[0].col, u.runs[0].cells.len()), (2, 2));
-        // Only the wide cell changes.
+        set(&mut b, 0, 1, 'x');
+        recolour(&mut b, 0, 3);
+        // Cell 1 changed itself, 2 is pulled in by the spacer: one run.
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 1, 3)]);
+    }
+
+    #[test]
+    fn new_wide_over_normal_cells_is_sent_whole() {
+        let a = grid(Size::new(6, 1), &["abcdef"]);
         let mut b = a.clone();
-        b.cells[2].fg = flummux_protocol::Color::Indexed(1);
-        let u = diff(Some(&a), &b);
-        assert_eq!(u.runs.len(), 1);
-        assert_eq!((u.runs[0].col, u.runs[0].cells.len()), (2, 2));
+        put_wide(&mut b, 0, 2);
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 2, 2)]);
+    }
+
+    #[test]
+    fn wide_pair_at_the_last_columns_is_sent_whole() {
+        // A spacer in column 0 is unreachable: snapshots put every spacer
+        // after its Wide and `compose` only crops on the right.
+        let mut a = grid(Size::new(6, 1), &[]);
+        put_wide(&mut a, 0, 4);
+        let mut b = a.clone();
+        recolour(&mut b, 0, 5);
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 4, 2)]);
+        let mut b = a.clone();
+        recolour(&mut b, 0, 4);
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 4, 2)]);
+    }
+
+    #[test]
+    fn widened_span_does_not_leak_across_rows() {
+        let mut a = grid(Size::new(6, 2), &[]);
+        put_wide(&mut a, 0, 4);
+        let mut b = a.clone();
+        recolour(&mut b, 0, 5);
+        recolour(&mut b, 1, 0);
+        assert_runs(&diff(Some(&a), &b), &b, &[(0, 4, 2), (1, 0, 1)]);
     }
 }
