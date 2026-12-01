@@ -1,0 +1,22 @@
+//! Wire protocol between the flummux server and its front ends.
+//!
+//! Messages are postcard-encoded and length-prefixed. The first message in
+//! each direction is the version handshake, whose encoding is frozen so that
+//! mismatched peers can always reject each other cleanly.
+#![forbid(unsafe_code)]
+
+mod codec;
+mod frame;
+mod handshake;
+mod message;
+
+pub use codec::{CodecError, read_message, write_message};
+pub use frame::{Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, Size, TermModes};
+pub use handshake::{HandshakeError, client_handshake, server_handshake};
+pub use message::{ClientMessage, DetachReason, ServerMessage};
+
+/// Version of the wire protocol. Bump on any incompatible change.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Largest accepted message body in bytes; guards against hostile lengths.
+pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

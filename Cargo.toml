@@ -1,12 +1,19 @@
 [workspace]
 resolver = "3"
-members = []
+members = ["crates/flummux-protocol"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+thiserror = "2"
+tokio = "1.54"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

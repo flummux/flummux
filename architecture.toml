@@ -16,7 +16,6 @@
 
 # Leaves: depend on no other workspace crate.
 [crates.flummux-protocol]
-planned = true
 allow = []
 
 [crates.flummux-config]
