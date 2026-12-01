@@ -1,41 +1,35 @@
 //! The flummux server.
 #![forbid(unsafe_code)]
 
-// Nothing outside this module consumes `Screen` until the pane task lands, so
-// the whole module is dead in non-test builds. The expectation fails to
-// compile once it is used, which forces its removal.
+mod command;
+// `run_state` is first started by `serve()` in Task 10, so until then the
+// loop is dead in non-test builds. An expected item still counts as used for
+// what it reaches, so this one expectation keeps the state, renderer and key
+// decoder live. Remove it once `serve()` starts the loop.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "Screen is first consumed by the pane task")
+    expect(dead_code, reason = "run_state is first started by serve() in Task 10")
 )]
-mod screen;
-
-mod command;
+mod event_loop;
+mod keys;
 mod model;
 mod policy;
-// Nothing consumes the spawner until the event loop lands, so most of it is
-// dead in non-test builds. The expectation fails to compile once it is used.
+// Nothing creates a `PtySpawner` until `serve()` does, so the real PTY side of
+// this module is dead in non-test builds. Remove this once `serve()` uses it.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "first consumed by the event loop task (Task 9)")
+    expect(
+        dead_code,
+        reason = "PtySpawner is first created by serve() in Task 10"
+    )
 )]
 mod pty;
-
-// Nothing consumes the renderer until the event loop lands, so it is dead in
-// non-test builds. The expectation fails to compile once it is used.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first consumed by the event loop task (Task 9)")
-)]
 mod render;
-
-// Nothing builds a `State` until the event loop lands, so it and everything it
-// alone uses is dead in non-test builds.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "first consumed by the event loop task (Task 9)")
-)]
+mod screen;
 mod state;
+
+#[cfg(test)]
+mod testing;
 
 pub use command::{Actor, Command, CommandError, CommandKind, Outcome};
 pub use model::{AgentId, ClientId, PaneId, SessionId};

@@ -35,6 +35,12 @@ pub(crate) trait Screen: Send {
     /// Resizes the grid.
     fn resize(&mut self, size: Size);
     /// Current grid size.
+    // The server tracks a session's size itself; only tests read it back to
+    // check the screen and the session agree.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests read a screen's size back")
+    )]
     fn size(&self) -> Size;
     /// Copies out the visible screen.
     fn snapshot(&self) -> Snapshot;
