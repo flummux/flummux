@@ -9,11 +9,15 @@ mod codec;
 mod frame;
 mod handshake;
 mod message;
+mod socket;
 
 pub use codec::{CodecError, read_message, write_message};
 pub use frame::{Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, Size, TermModes};
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
 pub use message::{ClientMessage, DetachReason, ServerMessage};
+pub use socket::{
+    DEFAULT_SOCKET_NAME, SocketError, SocketPaths, ensure_private_dir, from_env, resolve,
+};
 
 /// Version of the wire protocol. Bump on any incompatible change.
 pub const PROTOCOL_VERSION: u32 = 1;
