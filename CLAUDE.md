@@ -20,6 +20,7 @@ ones are checked in review.
 | Every edited `.rs` file is formatted with rustfmt | Claude PostToolUse hook (`.claude/hooks/rustfmt-on-edit.sh`) |
 | Crates depend only on what `architecture.toml` allows; confined third-party crates stay in their crate/module; every crate inherits the workspace lints | `cargo archcheck`: Claude PostToolUse hook on manifest/`architecture.toml`/`.rs` edits (`.claude/hooks/archcheck-on-edit.sh`), and the gate |
 | Formatting, clippy (pedantic, `-D warnings`), tests, rustdoc warnings, **code duplication**, supply chain, unused deps all pass | The gate: `.claude/scripts/check.sh` |
+| `unsafe` appears only in `crates/flummux-pty/src/spawn.rs`; every other crate root has `#![forbid(unsafe_code)]` | The gate's "unsafe confinement" step |
 | Nothing is merged or pushed unless the gate passes | Claude PreToolUse hook (`.claude/hooks/merge-gate.sh`). CI runs the same checks except `archcheck`. |
 
 **Code duplication** is checked by jscpd (`.jscpd.json`). It rejects exact
@@ -65,8 +66,12 @@ reason is itself a lint error.
   Policy checks live only there. No front end (keybinding, CLI, MCP) changes
   state directly.
 - No `alacritty_terminal` type appears outside the `Screen` wrapper module.
-- `unsafe` is forbidden workspace-wide. Lifting this for one module needs the
-  user's approval and a `// SAFETY:` comment on every block.
+- `unsafe` is forbidden everywhere except `crates/flummux-pty/src/spawn.rs`,
+  whose `pre_exec` hook makes a pane's child a session leader with the PTY as
+  its controlling terminal (approved by the user, 2026-12-01). Every other
+  crate root starts with `#![forbid(unsafe_code)]`. Lifting this for any other
+  module needs the user's approval, and every `unsafe` block needs a
+  `// SAFETY:` comment.
 - Changing the wire protocol means bumping the protocol version and keeping the
   handshake able to reject mismatched peers cleanly.
 

@@ -27,6 +27,26 @@ require() {
     fi
 }
 
+# `unsafe` is allowed only in crates/flummux-pty/src/spawn.rs. Every other
+# crate root must forbid it. CI runs the same script body (.github/workflows/ci.yml).
+unsafe_confinement() {
+    (
+        status=0
+        for root in crates/*/src/lib.rs crates/*/src/main.rs; do
+            if [ -f "$root" ] && [ "$root" != crates/flummux-pty/src/lib.rs ] &&
+                ! grep -qxF '#![forbid(unsafe_code)]' "$root"; then
+                echo "$root: missing #![forbid(unsafe_code)]" >&2
+                status=1
+            fi
+        done
+        if grep -rnw --exclude=spawn.rs unsafe crates/flummux-pty/src >&2; then
+            echo "flummux-pty: unsafe outside src/spawn.rs" >&2
+            status=1
+        fi
+        exit "$status"
+    )
+}
+
 require cargo "https://rustup.rs"
 require cargo-archcheck "cargo install --path ~/Programming/cargo-archcheck --locked"
 require cargo-deny "cargo install --locked cargo-deny"
@@ -35,6 +55,7 @@ require jq "brew install jq"
 require npx "install Node.js"
 
 step "architecture (cargo archcheck)" cargo archcheck
+step "unsafe confinement" unsafe_confinement
 
 members=$(cargo metadata --format-version 1 --no-deps --offline | jq '.packages | length')
 if ((members == 0)); then
