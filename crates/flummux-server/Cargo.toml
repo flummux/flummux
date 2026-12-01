@@ -1,0 +1,16 @@
+[package]
+name = "flummux-server"
+version = "0.1.0"
+description = "The flummux server: owns sessions, panes and PTYs"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+flummux-protocol = { path = "../flummux-protocol" }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/flummux-protocol"]
+members = ["crates/flummux-protocol", "crates/flummux-server"]
 
 [workspace.package]
 edition = "2024"
@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 thiserror = "2"
 tokio = "1.54"
+alacritty_terminal = "0.26"
+tracing = "0.1"
 tempfile = "3"
 rustix = { version = "1", features = ["process", "fs"] }
 
