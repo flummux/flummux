@@ -1,0 +1,16 @@
+[package]
+name = "flummux-client"
+version = "0.1.0"
+description = "Terminal client: raw-mode guard and frame painter for the flummux multiplexer"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crossterm = { workspace = true }
+flummux-protocol = { path = "../flummux-protocol" }
+tracing = { workspace = true }
+
+[lints]
+workspace = true

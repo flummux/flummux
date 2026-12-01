@@ -34,7 +34,6 @@ allow = []
 allow = ["flummux-protocol", "flummux-config", "flummux-pty"]
 
 [crates.flummux-client]
-planned = true
 allow = ["flummux-protocol"]
 
 [crates.flummux-mcp]
