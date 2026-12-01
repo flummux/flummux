@@ -28,6 +28,9 @@ pub(crate) struct State {
     next_pane: u32,
     next_session: u32,
     last_used: Option<SessionId>,
+    /// Clients to drop at the end of the current event: their connection
+    /// closed, or a message ending their attachment could not be queued.
+    gone: Vec<ClientId>,
 }
 
 impl State {
@@ -53,6 +56,7 @@ impl State {
             next_pane: 0,
             next_session: 0,
             last_used: None,
+            gone: Vec::new(),
         }
     }
 
@@ -273,8 +277,7 @@ impl State {
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
         if let Some(old) = entry.attached.take() {
-            let reason = DetachReason::Requested;
-            events::offer(client, &entry.tx, ServerMessage::Detached { reason });
+            self.send_detached(client, DetachReason::Requested);
             self.recompute_size(old);
         }
         Ok(Outcome::Detached)

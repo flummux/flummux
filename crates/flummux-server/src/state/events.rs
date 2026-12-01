@@ -121,29 +121,65 @@ impl State {
     }
 
     /// Tells every attached client the server is going away.
-    pub(crate) fn notify_shutdown(&self) {
+    pub(crate) fn notify_shutdown(&mut self) {
         self.notify_detached(None, DetachReason::ServerExiting);
     }
 
     /// Sends `Detached { reason }` to the clients attached to `session`, or
     /// to every attached client when `session` is `None`.
-    fn notify_detached(&self, session: Option<SessionId>, reason: DetachReason) {
-        let attached = self
+    fn notify_detached(&mut self, session: Option<SessionId>, reason: DetachReason) {
+        let attached: Vec<ClientId> = self
             .clients
             .iter()
-            .filter(|(_, c)| c.attached.is_some() && session.is_none_or(|s| c.attached == Some(s)));
-        for (&id, client) in attached {
-            offer(id, &client.tx, ServerMessage::Detached { reason });
+            .filter(|(_, c)| c.attached.is_some() && session.is_none_or(|s| c.attached == Some(s)))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in attached {
+            self.send_detached(id, reason);
         }
     }
 
+    /// Tells `client` its attachment ended. Unlike other replies this must
+    /// not be lost: the server already considers the client detached, so a
+    /// client that missed it would wait for frames that never come, with no
+    /// pane to type into. If it cannot be queued the client is dropped
+    /// instead, which closes its connection and tells it the same thing.
+    /// Other replies (`Error`, `Attached`, ...) leave the client in a state it
+    /// can recover from, so they stay best effort.
+    pub(super) fn send_detached(&mut self, client: ClientId, reason: DetachReason) {
+        let Some(entry) = self.clients.get(&client) else {
+            return;
+        };
+        if offer(client, &entry.tx, ServerMessage::Detached { reason }) != Delivery::Sent {
+            self.gone.push(client);
+        }
+    }
+
+    /// Removes the clients marked gone during this event. Removal can mark
+    /// a client gone again (detaching it while its outbox is closed), so
+    /// marks for clients already removed are discarded afterwards rather
+    /// than acted on twice. Returns whether any client was removed.
+    fn reap_gone(&mut self) -> bool {
+        let gone = std::mem::take(&mut self.gone);
+        let mut removed = false;
+        for id in gone {
+            if self.clients.contains_key(&id) {
+                self.remove_client(id);
+                removed = true;
+            }
+        }
+        let clients = &self.clients;
+        self.gone.retain(|id| clients.contains_key(id));
+        removed
+    }
+
     /// Sends a frame to every attached client whose session changed or who
-    /// needs a full redraw. Clients whose connection is gone are removed;
-    /// returns whether any were.
+    /// needs a full redraw, then removes the clients found gone during this
+    /// event (closed outboxes, undeliverable `Detached`). Returns whether any
+    /// were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
         // One snapshot per session per pass, shared by all its viewers.
         let mut snapshots: HashMap<SessionId, Snapshot> = HashMap::new();
-        let mut gone = Vec::new();
         for (&id, client) in &mut self.clients {
             let Some(session) = client.attached.and_then(|s| self.sessions.get(&s)) else {
                 continue;
@@ -155,17 +191,13 @@ impl State {
                 .entry(session.id)
                 .or_insert_with(|| session.pane.screen.snapshot());
             if send_frame(id, client, snapshot) == Delivery::Closed {
-                gone.push(id);
+                self.gone.push(id);
             }
         }
         for session in self.sessions.values_mut() {
             session.dirty = false;
         }
-        let removed = !gone.is_empty();
-        for id in gone {
-            self.remove_client(id);
-        }
-        removed
+        self.reap_gone()
     }
 }
 
