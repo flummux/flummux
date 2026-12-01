@@ -5,7 +5,9 @@ use std::fmt;
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
+use crate::keys::PrefixDecoder;
 use crate::pty::PaneHandle;
+use crate::render::Grid;
 use crate::screen::Screen;
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
@@ -45,13 +47,6 @@ id_type!(
 );
 
 /// A pane: a process on a PTY and the screen its output builds.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "built by State, which the event loop first creates in Task 9"
-    )
-)]
 pub(crate) struct Pane {
     /// This pane's id.
     pub(crate) id: PaneId,
@@ -64,13 +59,6 @@ pub(crate) struct Pane {
 }
 
 /// A named session. Milestone 1 has exactly one pane per session.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "built by State, which the event loop first creates in Task 9"
-    )
-)]
 pub(crate) struct Session {
     /// This session's id.
     pub(crate) id: SessionId,
@@ -80,16 +68,11 @@ pub(crate) struct Session {
     pub(crate) pane: Pane,
     /// The size the pane is laid out at.
     pub(crate) size: Size,
+    /// Whether the screen changed since frames were last sent.
+    pub(crate) dirty: bool,
 }
 
 /// A connected client as the state sees it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "built by State, which the event loop first creates in Task 9"
-    )
-)]
 pub(crate) struct ClientEntry {
     /// Where messages for this client go. Only ever `try_send` to it.
     pub(crate) tx: mpsc::Sender<ServerMessage>,
@@ -99,6 +82,11 @@ pub(crate) struct ClientEntry {
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff.
     pub(crate) needs_full: bool,
+    /// The last frame the client was sent, which the next one is diffed
+    /// against.
+    pub(crate) last_frame: Option<Grid>,
+    /// Its prefix key state, kept between reads.
+    pub(crate) keys: PrefixDecoder,
 }
 
 #[cfg(test)]
