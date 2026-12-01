@@ -166,3 +166,47 @@ pub enum CommandError {
     #[error(transparent)]
     Spawn(#[from] SpawnError),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_matches_variant() {
+        let size = Size::new(80, 24);
+        let client = ClientId(1);
+        let cases = [
+            (
+                Command::NewSession {
+                    name: None,
+                    command: None,
+                    cwd: None,
+                    size,
+                },
+                CommandKind::NewSession,
+            ),
+            (
+                Command::AttachClient {
+                    client,
+                    target: None,
+                },
+                CommandKind::AttachClient,
+            ),
+            (Command::DetachClient { client }, CommandKind::DetachClient),
+            (
+                Command::ResizeClient { client, size },
+                CommandKind::ResizeClient,
+            ),
+            (
+                Command::SendInput {
+                    pane: PaneId(0),
+                    bytes: Vec::new(),
+                },
+                CommandKind::SendInput,
+            ),
+        ];
+        for (command, kind) in cases {
+            assert_eq!(command.kind(), kind);
+        }
+    }
+}
