@@ -10,7 +10,9 @@
 )]
 mod screen;
 
+mod command;
 mod model;
+mod policy;
 // Nothing consumes the spawner until the event loop lands, so most of it is
 // dead in non-test builds. The expectation fails to compile once it is used.
 #[cfg_attr(
@@ -19,5 +21,7 @@ mod model;
 )]
 mod pty;
 
-pub use model::PaneId;
+pub use command::{Actor, Command, CommandError, CommandKind, Outcome};
+pub use model::{AgentId, ClientId, PaneId, SessionId};
+pub use policy::{Denied, InputPolicy, Policy};
 pub use pty::SpawnError;
