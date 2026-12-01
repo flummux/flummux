@@ -161,6 +161,7 @@ dependencies = [
  "alacritty_terminal",
  "flummux-protocol",
  "flummux-pty",
+ "rustix",
  "tempfile",
  "thiserror",
  "tokio",

@@ -1,0 +1,323 @@
+//! The server's front door: single-instance locking, the Unix socket, and a
+//! task per connection that feeds the state actor.
+
+use std::fs::{File, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use flummux_protocol::{
+    ClientMessage, HandshakeError, ServerMessage, SocketError, SocketPaths, ensure_private_dir,
+    read_message, server_handshake, write_message,
+};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+use crate::event_loop::{INBOX, OUTBOX, StateMsg, pty_state, run_state};
+use crate::model::ClientId;
+use crate::policy::Policy;
+
+/// How long a new connection has to say `Hello`. Only a guard so a silent
+/// connection cannot hold a task and a descriptor forever.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long to pause after a failed `accept`.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
+/// How to run a server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeOptions {
+    /// Where the socket, lock and log files live.
+    pub paths: SocketPaths,
+    /// What sessions run when a client names no command.
+    pub default_command: Vec<String>,
+    /// What agents may do.
+    pub policy: Policy,
+}
+
+impl ServeOptions {
+    /// Options for a server at `paths` that runs `$SHELL` (or `/bin/sh`) and
+    /// applies the safe agent policy.
+    pub fn new(paths: SocketPaths) -> Self {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|shell| !shell.is_empty())
+            .unwrap_or_else(|| "/bin/sh".to_owned());
+        ServeOptions {
+            paths,
+            default_command: vec![shell],
+            policy: Policy::safe(),
+        }
+    }
+}
+
+/// How [`serve`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeOutcome {
+    /// The server ran until it had nothing left, or was told to stop.
+    Finished,
+    /// Another server holds the lock for these paths; nothing was changed.
+    AlreadyRunning,
+}
+
+/// Why [`serve`] could not run.
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    /// The socket directory is missing, unsafe or unusable.
+    #[error(transparent)]
+    Socket(#[from] SocketError),
+    /// The lock file could not be opened or locked.
+    #[error("cannot take the server lock")]
+    Lock(#[source] io::Error),
+    /// The socket could not be created.
+    #[error("cannot listen on the server socket")]
+    Bind(#[source] io::Error),
+}
+
+/// Runs a server on `opts.paths` until no sessions or clients remain, or
+/// until SIGTERM or SIGINT. SIGHUP is ignored.
+///
+/// Only one server runs per set of paths: the lock file decides which, and
+/// only its holder touches the socket.
+///
+/// # Errors
+///
+/// [`ServeError`] if the directory is unsafe or the lock or socket cannot be
+/// set up. Nothing a client or pane does makes this fail.
+pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
+    let ServeOptions {
+        paths,
+        default_command,
+        policy,
+    } = opts;
+    ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
+    let Some(lock) = take_lock(&paths.lock)? else {
+        tracing::info!(socket = %paths.socket.display(), "a server is already running");
+        return Ok(ServeOutcome::AlreadyRunning);
+    };
+    let (listener, claim) = listen(&paths.socket, lock)?;
+    tracing::info!(socket = %paths.socket.display(), "listening");
+    let (inbox, rx) = mpsc::channel(INBOX);
+    let env = pane_env(&paths.socket);
+    let state = pty_state(policy, default_command, env, &inbox);
+    let signals = tokio::spawn(forward_signals(inbox.clone()));
+    tokio::select! {
+        () = run_state(state, rx) => {}
+        () = accept_loop(&listener, inbox) => {}
+    }
+    signals.abort();
+    // Stop accepting before the socket goes, then let the lock go last.
+    drop(listener);
+    drop(claim);
+    tracing::info!("server finished");
+    Ok(ServeOutcome::Finished)
+}
+
+/// Holds the server lock while the socket exists. Dropping it removes the
+/// socket first and only then releases the lock, so a server starting next
+/// never sees our socket without being able to take the lock.
+struct Claim {
+    socket: PathBuf,
+    /// Closing the descriptor releases the `flock`. The file itself stays:
+    /// deleting it would let another server lock a fresh file while this one
+    /// still held the old.
+    _lock: File,
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        match std::fs::remove_file(&self.socket) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(%err, "cannot remove the server socket"),
+        }
+    }
+}
+
+/// Takes the exclusive lock at `path`, or `None` if another server holds it.
+fn take_lock(path: &Path) -> Result<Option<File>, ServeError> {
+    // std opens with close-on-exec, so panes never inherit the lock: a pane
+    // outliving the server must not keep the next one from starting.
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(ServeError::Lock)?;
+    // `flock` rather than `fcntl` locks: it belongs to this open file, so even
+    // a second server in the same process is refused.
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(Errno::WOULDBLOCK) => Ok(None),
+        Err(err) => Err(ServeError::Lock(err.into())),
+    }
+}
+
+/// Replaces whatever is at `socket` (a crashed server's leftover: the lock
+/// proves nobody is serving it) with a new listening socket.
+fn listen(socket: &Path, lock: File) -> Result<(UnixListener, Claim), ServeError> {
+    match std::fs::remove_file(socket) {
+        Ok(()) => tracing::info!(socket = %socket.display(), "replaced a stale socket"),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(ServeError::Bind(err)),
+    }
+    let listener = UnixListener::bind(socket).map_err(ServeError::Bind)?;
+    let claim = Claim {
+        socket: socket.to_path_buf(),
+        _lock: lock,
+    };
+    // The socket is briefly created with the umask's mode, but it sits in a
+    // directory only we can enter, so nobody else can reach it meanwhile. The
+    // umask is process-wide and inherited by panes, so it is left alone.
+    std::fs::set_permissions(socket, Permissions::from_mode(0o600)).map_err(ServeError::Bind)?;
+    Ok((listener, claim))
+}
+
+/// Variables every pane gets, so programs in it can find this server.
+fn pane_env(socket: &Path) -> Vec<(String, String)> {
+    let flummux = format!("{},{}", socket.display(), std::process::id());
+    vec![
+        ("TERM".to_owned(), "xterm-256color".to_owned()),
+        ("FLUMMUX".to_owned(), flummux),
+    ]
+}
+
+/// Turns SIGTERM and SIGINT into an orderly shutdown and swallows SIGHUP.
+///
+/// SIGHUP is handled rather than set to "ignore", because an ignored signal
+/// stays ignored across `exec`: panes would inherit it and survive the hang-up
+/// that ends them.
+async fn forward_signals(inbox: mpsc::Sender<StateMsg>) {
+    let handlers = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+        signal(SignalKind::hangup()),
+    );
+    let (Ok(mut term), Ok(mut int), Ok(mut hup)) = handlers else {
+        tracing::warn!("cannot install signal handlers; signals will not stop the server cleanly");
+        return;
+    };
+    loop {
+        tokio::select! {
+            _ = term.recv() => break,
+            _ = int.recv() => break,
+            got = hup.recv() => match got {
+                Some(()) => tracing::debug!("SIGHUP ignored"),
+                // The runtime is shutting down.
+                None => return,
+            },
+        }
+    }
+    tracing::info!("signal received; shutting down");
+    if inbox.send(StateMsg::Shutdown).await.is_err() {
+        tracing::debug!("state already stopped");
+    }
+}
+
+/// Accepts connections forever, giving each a new id and its own task.
+async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>) {
+    let mut next = 0;
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let client = ClientId(next);
+                next += 1;
+                tokio::spawn(connection(client, stream, inbox.clone()));
+            }
+            Err(err) => {
+                tracing::warn!(%err, "accept failed");
+                // Errors such as running out of descriptors recur at once;
+                // pausing keeps them from becoming a hot loop.
+                tokio::time::sleep(ACCEPT_BACKOFF).await;
+            }
+        }
+    }
+}
+
+/// Runs one connection: the handshake, then requests in and replies out
+/// until either side stops. Only a client that completes the handshake is
+/// registered with the state.
+async fn connection(client: ClientId, mut stream: UnixStream, inbox: mpsc::Sender<StateMsg>) {
+    match timeout(HANDSHAKE_TIMEOUT, server_handshake(&mut stream)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(HandshakeError::Closed)) => {
+            tracing::debug!(%client, "closed before the handshake");
+            return;
+        }
+        Ok(Err(err)) => {
+            tracing::warn!(%client, %err, "handshake failed; closing");
+            return;
+        }
+        Err(_) => {
+            tracing::warn!(%client, "handshake timed out; closing");
+            return;
+        }
+    }
+    let (tx, outbox) = mpsc::channel(OUTBOX);
+    if inbox
+        .send(StateMsg::ClientConnected { client, tx })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    tracing::debug!(%client, "connected");
+    let (read, write) = stream.into_split();
+    // Whichever direction ends first ends the connection: the other half is
+    // dropped with it, which closes the socket.
+    tokio::select! {
+        () = read_requests(client, read, &inbox) => {}
+        () = write_replies(client, write, outbox) => {}
+    }
+    if inbox.send(StateMsg::ClientGone { client }).await.is_err() {
+        tracing::debug!(%client, "state already stopped");
+    }
+}
+
+/// Passes requests to the state until the client leaves or sends something
+/// unreadable.
+async fn read_requests(client: ClientId, mut read: OwnedReadHalf, inbox: &mpsc::Sender<StateMsg>) {
+    loop {
+        match read_message::<_, ClientMessage>(&mut read).await {
+            Ok(Some(msg)) => {
+                if inbox
+                    .send(StateMsg::ClientRequest { client, msg })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Ok(None) => {
+                tracing::debug!(%client, "disconnected");
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(%client, %err, "unreadable message; closing the connection");
+                return;
+            }
+        }
+    }
+}
+
+/// Writes the client's outbox to it. Ends when the state drops the outbox,
+/// after everything already queued has been written, or when a write fails.
+async fn write_replies(
+    client: ClientId,
+    mut write: OwnedWriteHalf,
+    mut outbox: mpsc::Receiver<ServerMessage>,
+) {
+    while let Some(msg) = outbox.recv().await {
+        if let Err(err) = write_message(&mut write, &msg).await {
+            tracing::debug!(%client, %err, "write failed; closing the connection");
+            return;
+        }
+    }
+    tracing::debug!(%client, "dropped by the server; closing the connection");
+}

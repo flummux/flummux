@@ -36,10 +36,6 @@ pub(crate) struct State {
 impl State {
     /// An empty state. `default_command` runs in sessions that name no
     /// command; `pane_env` is added to every pane's environment.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "first called by serve() in Task 10")
-    )]
     pub(crate) fn new(
         policy: Policy,
         spawner: Box<dyn PaneSpawner>,
