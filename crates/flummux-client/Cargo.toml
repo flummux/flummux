@@ -10,7 +10,12 @@ publish.workspace = true
 [dependencies]
 crossterm = { workspace = true }
 flummux-protocol = { path = "../flummux-protocol" }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "rt", "signal", "sync"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [lints]
 workspace = true
