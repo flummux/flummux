@@ -1,0 +1,79 @@
+//! Conversions from `alacritty_terminal` cell types to protocol types.
+
+use alacritty_terminal::term::TermMode;
+use alacritty_terminal::term::cell::{Cell as AlacCell, Flags};
+use alacritty_terminal::vte::ansi::Color as AlacColor;
+use flummux_protocol::{Attrs, Cell, CellWidth, Color, TermModes};
+
+/// First dim named colour (`DimBlack`) in alacritty's numbering.
+const DIM_BASE: usize = 259;
+/// Last dim named colour (`DimWhite`).
+const DIM_LAST: usize = 266;
+
+pub(super) fn color(c: AlacColor) -> Color {
+    match c {
+        AlacColor::Spec(rgb) => Color::Rgb(rgb.r, rgb.g, rgb.b),
+        AlacColor::Indexed(i) => Color::Indexed(i),
+        AlacColor::Named(n) => match n as usize {
+            // Dim variants keep their base index; the DIM attribute carries
+            // the dimming. Foreground, background and cursor colours are the
+            // terminal defaults.
+            i @ 0..=15 => Color::Indexed(index_u8(i)),
+            i @ DIM_BASE..=DIM_LAST => Color::Indexed(index_u8(i - DIM_BASE)),
+            _ => Color::Default,
+        },
+    }
+}
+
+/// Narrows a palette index already known to be below 256.
+fn index_u8(i: usize) -> u8 {
+    u8::try_from(i).unwrap_or(0)
+}
+
+fn attrs(flags: Flags) -> Attrs {
+    let table = [
+        (Flags::BOLD, Attrs::BOLD),
+        (Flags::DIM, Attrs::DIM),
+        (Flags::ITALIC, Attrs::ITALIC),
+        (Flags::ALL_UNDERLINES, Attrs::UNDERLINE),
+        (Flags::INVERSE, Attrs::REVERSE),
+        (Flags::HIDDEN, Attrs::HIDDEN),
+        (Flags::STRIKEOUT, Attrs::STRIKE),
+    ];
+    let mut out = Attrs::EMPTY;
+    for (flag, attr) in table {
+        if flags.intersects(flag) {
+            out.insert(attr);
+        }
+    }
+    out
+}
+
+fn width(flags: Flags) -> CellWidth {
+    if flags.contains(Flags::WIDE_CHAR) {
+        CellWidth::Wide
+    } else if flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+        CellWidth::WideSpacer
+    } else {
+        CellWidth::Normal
+    }
+}
+
+pub(super) fn cell(c: &AlacCell) -> Cell {
+    Cell {
+        ch: c.c,
+        zerowidth: c.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
+        width: width(c.flags),
+        fg: color(c.fg),
+        bg: color(c.bg),
+        attrs: attrs(c.flags),
+    }
+}
+
+pub(super) fn modes(m: TermMode) -> TermModes {
+    TermModes {
+        app_cursor: m.contains(TermMode::APP_CURSOR),
+        app_keypad: m.contains(TermMode::APP_KEYPAD),
+        bracketed_paste: m.contains(TermMode::BRACKETED_PASTE),
+    }
+}
