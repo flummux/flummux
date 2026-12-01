@@ -6,10 +6,13 @@ use flummux_protocol::{DetachReason, ServerMessage, Size};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use crate::command::{Actor, Command, CommandError, Outcome};
+use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId};
 use crate::policy::{self, PaneOwner, Policy};
 use crate::pty::{PaneRequest, PaneSpawner, SpawnSpec};
 use crate::screen::new_screen;
+
+mod events;
 
 /// The longest session name, in bytes.
 const MAX_NAME_BYTES: usize = 64;
@@ -30,6 +33,10 @@ pub(crate) struct State {
 impl State {
     /// An empty state. `default_command` runs in sessions that name no
     /// command; `pane_env` is added to every pane's environment.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "first called by serve() in Task 10")
+    )]
     pub(crate) fn new(
         policy: Policy,
         spawner: Box<dyn PaneSpawner>,
@@ -90,6 +97,8 @@ impl State {
                 size: Size::new(size.cols, size.rows),
                 attached: None,
                 needs_full: true,
+                last_frame: None,
+                keys: PrefixDecoder::default(),
             },
         );
     }
@@ -183,6 +192,7 @@ impl State {
             name: name.clone(),
             pane,
             size,
+            dirty: false,
         };
         self.sessions.insert(id, session);
         self.last_used = Some(id);
@@ -264,16 +274,7 @@ impl State {
             .ok_or(CommandError::ClientNotFound(client))?;
         if let Some(old) = entry.attached.take() {
             let reason = DetachReason::Requested;
-            match entry.tx.try_send(ServerMessage::Detached { reason }) {
-                Ok(()) => {}
-                // Normal on disconnect: the client's connection is already gone.
-                Err(TrySendError::Closed(_)) => {
-                    tracing::debug!(%client, "detached client already disconnected");
-                }
-                Err(TrySendError::Full(_)) => {
-                    tracing::warn!(%client, "could not tell the client it was detached");
-                }
-            }
+            events::offer(client, &entry.tx, ServerMessage::Detached { reason });
             self.recompute_size(old);
         }
         Ok(Outcome::Detached)
@@ -329,6 +330,15 @@ impl State {
             Ok(()) => {
                 session.size = size;
                 session.pane.screen.resize(size);
+                session.dirty = true;
+                // Every viewer's picture changes, not just the resizing
+                // client's, and a diff against the old layout could leave
+                // stale cells behind.
+                for client in self.clients.values_mut() {
+                    if client.attached == Some(id) {
+                        client.needs_full = true;
+                    }
+                }
             }
             Err(TrySendError::Full(_)) => {
                 tracing::warn!(pane = %session.pane.id, "pane queue full; resize deferred");
@@ -342,36 +352,9 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
-
     use super::*;
     use crate::model::AgentId;
-    use crate::pty::{PaneHandle, SpawnError};
-
-    type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
-    type Receivers = Arc<Mutex<HashMap<PaneId, mpsc::Receiver<PaneRequest>>>>;
-
-    /// Records spawns and keeps each pane's request receiver for the test.
-    struct FakeSpawner {
-        capacity: usize,
-        spawned: Spawned,
-        receivers: Receivers,
-    }
-
-    impl PaneSpawner for FakeSpawner {
-        fn spawn(
-            &mut self,
-            pane: PaneId,
-            spec: SpawnSpec,
-            size: Size,
-        ) -> Result<PaneHandle, SpawnError> {
-            let (tx, rx) = mpsc::channel(self.capacity);
-            let (handle, _alive_rx) = PaneHandle::new(tx);
-            self.spawned.lock().unwrap().push((pane, spec, size));
-            self.receivers.lock().unwrap().insert(pane, rx);
-            Ok(handle)
-        }
-    }
+    use crate::testing::{Receivers, Spawned, fake_state};
 
     struct Harness {
         state: State,
@@ -381,15 +364,7 @@ mod tests {
 
     impl Harness {
         fn new(policy: Policy, capacity: usize) -> Harness {
-            let spawned = Spawned::default();
-            let receivers = Receivers::default();
-            let fake = FakeSpawner {
-                capacity,
-                spawned: Arc::clone(&spawned),
-                receivers: Arc::clone(&receivers),
-            };
-            let env = vec![("TERM".to_owned(), "xterm".to_owned())];
-            let state = State::new(policy, Box::new(fake), vec!["/bin/sh".to_owned()], env);
+            let (state, spawned, receivers) = fake_state(policy, capacity);
             Harness {
                 state,
                 spawned,
