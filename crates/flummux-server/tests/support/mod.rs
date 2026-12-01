@@ -1,0 +1,252 @@
+//! A server on a private temporary socket, and a client that speaks the wire
+//! protocol and keeps a copy of the screen it is sent.
+
+use std::os::unix::fs::MetadataExt;
+use std::time::Duration;
+
+use flummux_protocol::{
+    Cell, CellWidth, ClientMessage, FrameUpdate, ServerMessage, Size, SocketPaths,
+    client_handshake, read_message, resolve, write_message,
+};
+use flummux_server::{ServeError, ServeOptions, ServeOutcome, serve};
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+/// Only a guard against hangs: every wait ends on a condition.
+pub(crate) const GUARD: Duration = Duration::from_secs(10);
+/// The terminal size every test client reports.
+pub(crate) const SIZE: Size = Size { cols: 80, rows: 24 };
+/// Unix socket paths are limited to about 104 bytes on macOS.
+const MAX_SOCKET_PATH: usize = 100;
+
+/// Socket paths inside a fresh private temporary directory.
+pub(crate) fn temp_paths() -> (TempDir, SocketPaths) {
+    // Under /tmp with a short prefix: macOS's per-user `$TMPDIR` is long
+    // enough to push the socket path towards the limit.
+    let dir = tempfile::Builder::new()
+        .prefix("fx")
+        .tempdir_in("/tmp")
+        .expect("create a temporary directory");
+    let uid = std::fs::metadata(dir.path()).expect("stat tempdir").uid();
+    let paths = resolve("t", None, Some(dir.path().as_os_str()), uid).expect("valid name");
+    let len = paths.socket.as_os_str().len();
+    assert!(len < MAX_SOCKET_PATH, "socket path too long: {len} bytes");
+    (dir, paths)
+}
+
+/// The options every test server runs with: panes default to `/bin/sh`.
+pub(crate) fn options(paths: &SocketPaths) -> ServeOptions {
+    ServeOptions {
+        default_command: vec!["/bin/sh".into()],
+        ..ServeOptions::new(paths.clone())
+    }
+}
+
+/// A `serve()` call running in the background.
+pub(crate) struct TestServer {
+    /// Where it listens.
+    pub(crate) paths: SocketPaths,
+    /// The running `serve()`.
+    pub(crate) task: JoinHandle<Result<ServeOutcome, ServeError>>,
+    _dir: TempDir,
+}
+
+impl TestServer {
+    /// Starts a server in a new temporary directory.
+    pub(crate) fn start() -> TestServer {
+        let (dir, paths) = temp_paths();
+        TestServer::start_in(dir, paths)
+    }
+
+    /// Starts a server on `paths`, which live in `dir`.
+    pub(crate) fn start_in(dir: TempDir, paths: SocketPaths) -> TestServer {
+        let task = tokio::spawn(serve(options(&paths)));
+        TestServer {
+            paths,
+            task,
+            _dir: dir,
+        }
+    }
+
+    /// Waits for `serve()` to return on its own.
+    pub(crate) async fn finished(self) -> ServeOutcome {
+        let joined = timeout(GUARD, self.task).await.expect("serve returns");
+        joined.expect("no panic").expect("serve succeeds")
+    }
+}
+
+/// Connects to `paths.socket` without a handshake, retrying until the server
+/// has bound it (the server starts in the background).
+pub(crate) async fn connect_raw(paths: &SocketPaths) -> UnixStream {
+    let attempt = async {
+        loop {
+            match UnixStream::connect(&paths.socket).await {
+                Ok(stream) => return stream,
+                // Not bound yet, or still the stale file the server replaces.
+                Err(_) => tokio::task::yield_now().await,
+            }
+        }
+    };
+    timeout(GUARD, attempt).await.expect("server accepts")
+}
+
+/// The next message from `stream`, or `None` at a clean end of stream.
+pub(crate) async fn next_message(stream: &mut UnixStream) -> Option<ServerMessage> {
+    let msg = timeout(GUARD, read_message(stream)).await;
+    msg.expect("message in time").expect("well-formed message")
+}
+
+/// A command that runs `script` in a shell with no startup files.
+pub(crate) fn sh(script: &str) -> Vec<String> {
+    vec!["/bin/sh".into(), "-c".into(), script.into()]
+}
+
+/// What a client has drawn from the frames it was sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FrameState {
+    /// The grid size.
+    pub(crate) size: Size,
+    /// Row-major cells.
+    pub(crate) cells: Vec<Cell>,
+}
+
+impl FrameState {
+    fn new(size: Size) -> FrameState {
+        FrameState {
+            size,
+            cells: vec![Cell::blank(); size.area()],
+        }
+    }
+
+    /// Applies a full frame or a diff.
+    pub(crate) fn apply(&mut self, update: &FrameUpdate) {
+        if update.full || update.size != self.size {
+            *self = FrameState::new(update.size);
+        }
+        let cols = usize::from(self.size.cols);
+        for run in &update.runs {
+            let start = usize::from(run.row) * cols + usize::from(run.col);
+            for (offset, cell) in run.cells.iter().enumerate() {
+                if let Some(slot) = self.cells.get_mut(start + offset) {
+                    *slot = cell.clone();
+                }
+            }
+        }
+    }
+
+    /// The visible text, one line per row.
+    pub(crate) fn text(&self) -> String {
+        let cols = usize::from(self.size.cols).max(1);
+        let rows = self.cells.chunks(cols).map(|row| {
+            row.iter()
+                .filter(|c| c.width != CellWidth::WideSpacer)
+                .map(|c| c.ch)
+                .collect::<String>()
+        });
+        rows.collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// A connected client that has completed the handshake.
+pub(crate) struct TestClient {
+    stream: UnixStream,
+    screen: FrameState,
+}
+
+impl TestClient {
+    /// Connects and does the handshake.
+    pub(crate) async fn connect(paths: &SocketPaths) -> TestClient {
+        let mut stream = connect_raw(paths).await;
+        let shaken = timeout(GUARD, client_handshake(&mut stream)).await;
+        shaken
+            .expect("handshake in time")
+            .expect("handshake succeeds");
+        TestClient {
+            stream,
+            screen: FrameState::new(SIZE),
+        }
+    }
+
+    /// Connects and creates an attached session running `command`.
+    pub(crate) async fn create(paths: &SocketPaths, command: Vec<String>) -> TestClient {
+        let mut client = TestClient::connect(paths).await;
+        let msg = ClientMessage::NewSession {
+            name: None,
+            command: Some(command),
+            cwd: None,
+            size: SIZE,
+            attach: true,
+        };
+        client.send(&msg).await;
+        client
+            .expect(ServerMessage::Attached { name: "0".into() })
+            .await;
+        client
+    }
+
+    /// Connects and attaches to the most recent session.
+    pub(crate) async fn attach(paths: &SocketPaths) -> TestClient {
+        let mut client = TestClient::connect(paths).await;
+        let msg = ClientMessage::AttachSession {
+            target: None,
+            size: SIZE,
+        };
+        client.send(&msg).await;
+        client
+            .expect(ServerMessage::Attached { name: "0".into() })
+            .await;
+        client
+    }
+
+    /// Sends one message.
+    pub(crate) async fn send(&mut self, msg: &ClientMessage) {
+        let sent = timeout(GUARD, write_message(&mut self.stream, msg)).await;
+        sent.expect("send in time").expect("send succeeds");
+    }
+
+    /// The next message; the connection must still be open.
+    pub(crate) async fn recv(&mut self) -> ServerMessage {
+        next_message(&mut self.stream)
+            .await
+            .expect("connection open")
+    }
+
+    /// Skips frames, then checks the next message is `want`.
+    pub(crate) async fn expect(&mut self, want: ServerMessage) {
+        loop {
+            match self.recv().await {
+                ServerMessage::Frame(update) => self.screen.apply(&update),
+                other => return assert_eq!(other, want),
+            }
+        }
+    }
+
+    /// Applies frames until `text` is on screen.
+    pub(crate) async fn wait_for_text(&mut self, text: &str) -> FrameState {
+        while !self.screen.text().contains(text) {
+            match self.recv().await {
+                ServerMessage::Frame(update) => self.screen.apply(&update),
+                other => panic!("waiting for {text:?}, got {other:?}"),
+            }
+        }
+        self.screen.clone()
+    }
+
+    /// The next frame, which must be a full one, applied.
+    pub(crate) async fn full_frame(&mut self) -> FrameState {
+        match self.recv().await {
+            ServerMessage::Frame(update) if update.full => self.screen.apply(&update),
+            other => panic!("expected a full frame, got {other:?}"),
+        }
+        self.screen.clone()
+    }
+
+    /// Closes the connection cleanly.
+    pub(crate) async fn close(mut self) {
+        let shut = timeout(GUARD, self.stream.shutdown()).await;
+        shut.expect("shutdown in time").expect("shutdown succeeds");
+    }
+}
