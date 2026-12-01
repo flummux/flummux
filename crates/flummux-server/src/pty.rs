@@ -55,6 +55,21 @@ pub(crate) struct PaneHandle {
     _alive: oneshot::Sender<()>,
 }
 
+impl PaneHandle {
+    /// A handle that sends requests on `tx`. Also returns the receiver that
+    /// resolves (with an error) when the handle drops, for the writer task.
+    pub(crate) fn new(tx: mpsc::Sender<PaneRequest>) -> (PaneHandle, oneshot::Receiver<()>) {
+        let (alive_tx, alive_rx) = oneshot::channel();
+        (
+            PaneHandle {
+                tx,
+                _alive: alive_tx,
+            },
+            alive_rx,
+        )
+    }
+}
+
 /// Something a pane reports back.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PaneEvent {
@@ -142,7 +157,7 @@ impl PaneSpawner for PtySpawner {
         let (reader, writer) = pty.split();
         let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let (alive_tx, alive_rx) = oneshot::channel();
+        let (handle, alive_rx) = PaneHandle::new(tx);
         tokio::spawn(write_task(writer, rx, alive_rx, hangup_tx));
         tokio::spawn(read_task(
             pane,
@@ -151,10 +166,7 @@ impl PaneSpawner for PtySpawner {
             self.events.clone(),
             hangup_rx,
         ));
-        Ok(PaneHandle {
-            tx,
-            _alive: alive_tx,
-        })
+        Ok(handle)
     }
 }
 

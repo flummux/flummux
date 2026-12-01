@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ServerMessage, Size};
+use tokio::sync::mpsc;
 
 use crate::pty::PaneHandle;
 use crate::screen::Screen;
@@ -44,8 +45,13 @@ id_type!(
 );
 
 /// A pane: a process on a PTY and the screen its output builds.
-// Fields are first read by `State` in Task 7.
-#[expect(dead_code, reason = "consumed by State in Task 7")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "built by State, which the event loop first creates in Task 9"
+    )
+)]
 pub(crate) struct Pane {
     /// This pane's id.
     pub(crate) id: PaneId,
@@ -58,7 +64,13 @@ pub(crate) struct Pane {
 }
 
 /// A named session. Milestone 1 has exactly one pane per session.
-#[expect(dead_code, reason = "consumed by State in Task 7")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "built by State, which the event loop first creates in Task 9"
+    )
+)]
 pub(crate) struct Session {
     /// This session's id.
     pub(crate) id: SessionId,
@@ -68,6 +80,25 @@ pub(crate) struct Session {
     pub(crate) pane: Pane,
     /// The size the pane is laid out at.
     pub(crate) size: Size,
+}
+
+/// A connected client as the state sees it.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "built by State, which the event loop first creates in Task 9"
+    )
+)]
+pub(crate) struct ClientEntry {
+    /// Where messages for this client go. Only ever `try_send` to it.
+    pub(crate) tx: mpsc::Sender<ServerMessage>,
+    /// The client's terminal size.
+    pub(crate) size: Size,
+    /// The session it shows, if any.
+    pub(crate) attached: Option<SessionId>,
+    /// Whether its next frame must be a full one rather than a diff.
+    pub(crate) needs_full: bool,
 }
 
 #[cfg(test)]
