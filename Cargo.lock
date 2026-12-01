@@ -206,6 +206,8 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "flummux-protocol",
+ "thiserror",
+ "tokio",
  "tracing",
 ]
 
