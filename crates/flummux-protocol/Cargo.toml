@@ -9,11 +9,13 @@ publish.workspace = true
 
 [dependencies]
 postcard = { workspace = true }
+rustix = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
