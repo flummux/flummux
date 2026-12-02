@@ -453,7 +453,10 @@ impl State {
                         tracing::trace!(?key, "key after the prefix is not bound");
                         continue;
                     };
-                    command_for(&binding, client, focus)
+                    let Some(command) = command_for(binding, client, focus) else {
+                        continue;
+                    };
+                    command
                 }
             };
             // A failed forward (a full pane queue) must not stop a later

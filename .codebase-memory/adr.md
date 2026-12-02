@@ -11,6 +11,8 @@ Config loading (flummux-config): `load` stats the path before opening it (openin
 
 Config bindings (flummux-config): `Config::bindings` flattens defaults, `[actions]` and `[bindings]` into `BindingSpec`s without parsing key or command names (the server does). One table (`actions.rs`) maps each action variant to command, repeat and default keys; the four directions come from one `(name, flag)` list. A user variant replaces that variant's defaults. `send-prefix` defaults to `options.prefix` unvalidated (the server rejects bad prefixes). `select-window` accepts any `u32` variant. Errors list valid names in table order, and user entries follow TOML key order (sorted).
 
+Command lines (server `bindings/parse.rs`): a hand-written tokenizer (whitespace, single or double quotes, no escapes; `''` is an empty word) and a `SPECS` table, one `Spec` per command naming its flags. A command takes at most one flag (switch, valued, or direction), and a second one is a `BadArgument`: every command's flags are mutually exclusive, so conflict detection is one rule in `scan`, not per command. Combined short flags (`-hv`) are unknown flags. `command_for` returns `None` for `SendPrefix` and `SourceFile`, which the key handler runs itself.
+
 ## PATTERNS
 - Every state change is a `Command` with an `Actor` through `State::dispatch`, the only caller of `policy::check`.
 - The state loop never awaits a peer: outboxes and pane queues get `try_send`. A full outbox drops frames and forces a full redraw; an unqueueable `Detached` drops the client; an unqueueable resize is deferred.

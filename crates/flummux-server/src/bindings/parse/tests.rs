@@ -1,0 +1,118 @@
+use super::*;
+
+fn path(p: &str) -> PathBuf {
+    PathBuf::from(p)
+}
+
+#[test]
+fn parses_every_form() {
+    use Binding::{Detach, NewWindow, SelectPane, SelectWindow, SplitPane, ZoomPane};
+    let table = [
+        ("split-window", SplitPane(Axis::TopBottom)),
+        ("split-window -v", SplitPane(Axis::TopBottom)),
+        ("split-window -h", SplitPane(Axis::LeftRight)),
+        ("select-window -t :=3", SelectWindow(WindowTarget::Index(3))),
+        ("select-window -t 3", SelectWindow(WindowTarget::Index(3))),
+        ("select-window -t :3", SelectWindow(WindowTarget::Index(3))),
+        ("next-window", SelectWindow(WindowTarget::Next)),
+        ("previous-window", SelectWindow(WindowTarget::Previous)),
+        ("last-window", SelectWindow(WindowTarget::Last)),
+        ("last-pane", SelectPane(PaneTarget::Last)),
+        ("select-pane -t :.+", SelectPane(PaneTarget::Next)),
+        ("select-pane -t :.-", SelectPane(PaneTarget::Previous)),
+        ("select-pane -l", SelectPane(PaneTarget::Last)),
+        (
+            "select-pane -U",
+            SelectPane(PaneTarget::Towards(Direction::Up)),
+        ),
+        (
+            "select-pane -R",
+            SelectPane(PaneTarget::Towards(Direction::Right)),
+        ),
+        ("resize-pane -L", Binding::ResizePane(Direction::Left, 1)),
+        ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
+        (
+            "resize-pane -D 1000",
+            Binding::ResizePane(Direction::Down, 1000),
+        ),
+        ("resize-pane -Z", ZoomPane),
+        ("new-window", NewWindow),
+        ("send-prefix", Binding::SendPrefix),
+        ("source-file", Binding::SourceFile(None)),
+        (
+            "source-file '/a b.toml'",
+            Binding::SourceFile(Some(path("/a b.toml"))),
+        ),
+        (
+            "source-file \"/c d.toml\"",
+            Binding::SourceFile(Some(path("/c d.toml"))),
+        ),
+        ("  detach-client  ", Detach),
+    ];
+    for (line, binding) in table {
+        assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+    }
+}
+
+#[test]
+fn errors_read_like_tmux() {
+    let message = |line: &str| parse_command(line).unwrap_err().to_string();
+    assert_eq!(message("split-windw"), "unknown command: split-windw");
+    assert_eq!(
+        message("split-window -x"),
+        "unknown flag -x for split-window"
+    );
+    let bad = |command, argument: &str| CommandLineError::BadArgument {
+        command,
+        argument: argument.to_owned(),
+    };
+    assert_eq!(
+        parse_command("resize-pane -U 0"),
+        Err(bad("resize-pane", "0"))
+    );
+    assert_eq!(
+        parse_command("resize-pane -U 1001"),
+        Err(bad("resize-pane", "1001"))
+    );
+    assert_eq!(
+        parse_command("select-window -t"),
+        Err(CommandLineError::MissingArgument {
+            command: "select-window",
+            flag: "-t"
+        })
+    );
+    assert_eq!(
+        parse_command("select-pane -t :.x"),
+        Err(bad("select-pane", ":.x"))
+    );
+    assert_eq!(
+        parse_command("source-file 'a"),
+        Err(CommandLineError::UnterminatedQuote)
+    );
+    assert_eq!(parse_command(""), Err(CommandLineError::Empty));
+    assert_eq!(parse_command("   "), Err(CommandLineError::Empty));
+    assert!(matches!(
+        parse_command("split-window -h -v"),
+        Err(CommandLineError::BadArgument {
+            command: "split-window",
+            ..
+        })
+    ));
+    assert!(matches!(
+        parse_command("resize-pane -U -D"),
+        Err(CommandLineError::BadArgument { .. })
+    ));
+    assert!(matches!(
+        parse_command("next-window extra"),
+        Err(CommandLineError::BadArgument { .. })
+    ));
+}
+
+#[test]
+fn tokenizer_groups_quoted_words() {
+    assert_eq!(
+        tokenize("a  'b c' \"d e\" f'g h'i"),
+        Ok(vec!["a".into(), "b c".into(), "d e".into(), "fg hi".into()])
+    );
+    assert_eq!(tokenize("'' x"), Ok(vec![String::new(), "x".into()]));
+}

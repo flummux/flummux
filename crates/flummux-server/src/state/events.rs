@@ -78,8 +78,8 @@ impl State {
     }
 
     /// What `key`, typed after the prefix, is bound to.
-    pub(crate) fn binding(&self, key: Key) -> Option<Binding> {
-        self.keys.get(key).copied()
+    pub(crate) fn binding(&self, key: Key) -> Option<&Binding> {
+        self.keys.get(key)
     }
 
     /// Where `client`'s keystrokes go: the active pane of the active window
