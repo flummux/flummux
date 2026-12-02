@@ -6,7 +6,7 @@ use flummux_protocol::{DetachReason, Size};
 
 use super::State;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{ClientId, Session, SessionId, Window, WindowId};
+use crate::model::{ClientId, Session, SessionId, Window};
 
 /// The longest session name, in bytes.
 const MAX_NAME_BYTES: usize = 64;
@@ -27,9 +27,8 @@ impl State {
         let size = Size::new(size.cols, size.rows);
         let pane = self.spawn_pane(actor, command, cwd.clone(), size)?;
         let id = SessionId(self.next_session);
-        let window = WindowId(self.next_window);
         self.next_session += 1;
-        self.next_window += 1;
+        let window = self.take_window_id();
         let session = Session {
             id,
             name: name.clone(),
@@ -153,14 +152,14 @@ mod tests {
     use super::super::harness::{CWD, Harness, agent, human, new_session, session_name};
     use super::*;
     use crate::command::Command;
-    use crate::model::PaneId;
+    use crate::model::{PaneId, WindowId};
     use crate::pty::PaneRequest;
 
     #[test]
     fn new_session_has_window_zero_with_its_pane_active() {
         let mut h = Harness::safe();
         h.create(None);
-        let session = &h.state.sessions[&SessionId(0)];
+        let session = h.session(0);
         assert_eq!(session.windows.len(), 1);
         let window = session.active_window().unwrap();
         assert_eq!((window.id, window.index), (WindowId(0), 0));
@@ -171,7 +170,7 @@ mod tests {
         assert_eq!(h.pane(0).size, Size::new(80, 24));
         assert_eq!(session.cwd.as_deref(), Some(Path::new(CWD)));
         h.create(None);
-        let second = h.state.sessions[&SessionId(1)].active_window().unwrap();
+        let second = h.session(1).active_window().unwrap();
         assert_eq!((second.id, second.index), (WindowId(1), 0));
     }
 
@@ -283,7 +282,7 @@ mod tests {
         h.requests(0);
         h.state.remove_client(ClientId(2));
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
-        assert!(h.state.session_for_pane(PaneId(0)).is_some());
+        assert!(h.state.locate(PaneId(0)).is_some());
         assert!(!h.state.is_empty());
         h.state.remove_client(ClientId(1));
         h.state.remove_client(ClientId(1));

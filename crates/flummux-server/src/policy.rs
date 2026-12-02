@@ -75,17 +75,19 @@ pub(crate) fn check(
         return Ok(());
     };
     match kind {
-        CommandKind::NewSession => Ok(()),
+        CommandKind::NewSession | CommandKind::SplitPane | CommandKind::NewWindow => Ok(()),
         CommandKind::AttachClient | CommandKind::DetachClient | CommandKind::ResizeClient => {
-            if policy.dangerous.contains(&kind) {
-                Ok(())
-            } else {
-                Err(Denied {
-                    kind,
-                    reason: "agents may not control clients unless allowed under [dangerous]",
-                })
-            }
+            dangerous_only(
+                policy,
+                kind,
+                "agents may not control clients unless allowed under [dangerous]",
+            )
         }
+        CommandKind::SelectPane | CommandKind::SelectWindow => dangerous_only(
+            policy,
+            kind,
+            "agents may not move a human's focus unless allowed under [dangerous]",
+        ),
         CommandKind::SendInput => {
             let own = pane_owner == Some(PaneOwner(Some(*id)));
             if policy.input == InputPolicy::Any || own {
@@ -100,23 +102,44 @@ pub(crate) fn check(
     }
 }
 
+/// Allows `kind` only if the policy lists it under `[dangerous]`.
+fn dangerous_only(policy: &Policy, kind: CommandKind, reason: &'static str) -> Result<(), Denied> {
+    if policy.dangerous.contains(&kind) {
+        Ok(())
+    } else {
+        Err(Denied { kind, reason })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{ClientId, PaneId};
 
-    const ALL: [CommandKind; 5] = [
+    const ALL: [CommandKind; 9] = [
         CommandKind::NewSession,
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
         CommandKind::SendInput,
+        CommandKind::SplitPane,
+        CommandKind::NewWindow,
+        CommandKind::SelectPane,
+        CommandKind::SelectWindow,
     ];
 
-    const CLIENT_CONTROL: [CommandKind; 3] = [
+    const DANGEROUS_ONLY: [CommandKind; 5] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
+        CommandKind::SelectPane,
+        CommandKind::SelectWindow,
+    ];
+
+    const SAFE: [CommandKind; 3] = [
+        CommandKind::NewSession,
+        CommandKind::SplitPane,
+        CommandKind::NewWindow,
     ];
 
     fn agent(n: u64) -> Actor {
@@ -136,17 +159,17 @@ mod tests {
         Policy::with_dangerous([kind], InputPolicy::OwnPanes)
     }
 
-    /// A client-control command is denied when safe and allowed once listed.
-    fn assert_client_control_is_dangerous(kind: CommandKind) {
+    /// A dangerous-only command is denied when safe and allowed once listed.
+    fn assert_dangerous_only(kind: CommandKind) {
         let denied = check(&Policy::safe(), &agent(1), kind, None);
         assert_eq!(denied.map_err(|d| d.kind), Err(kind));
         assert_eq!(check(&dangerous(kind), &agent(1), kind, None), Ok(()));
         // Listing is per kind: other kinds, listed or not, must not leak through.
-        for other in CLIENT_CONTROL.into_iter().filter(|other| *other != kind) {
+        for other in DANGEROUS_ONLY.into_iter().filter(|other| *other != kind) {
             let result = check(&dangerous(kind), &agent(1), other, None);
             assert_eq!(result.map_err(|d| d.kind), Err(other));
         }
-        for unrelated in [CommandKind::NewSession, CommandKind::SendInput] {
+        for unrelated in SAFE.into_iter().chain([CommandKind::SendInput]) {
             let policy = dangerous(unrelated);
             let result = check(&policy, &agent(1), kind, None);
             assert_eq!(result.map_err(|d| d.kind), Err(kind));
@@ -168,18 +191,42 @@ mod tests {
     }
 
     #[test]
-    fn agent_attach_client_denied_in_safe_mode_allowed_when_dangerous() {
-        assert_client_control_is_dangerous(CommandKind::AttachClient);
+    fn agent_split_and_new_window_allowed_in_safe_mode() {
+        for kind in [CommandKind::SplitPane, CommandKind::NewWindow] {
+            assert_eq!(check(&Policy::safe(), &agent(1), kind, None), Ok(()));
+        }
+    }
+
+    /// One `assert_dangerous_only` test per kind, so each kind's policy test
+    /// is named after it.
+    macro_rules! dangerous_only_tests {
+        ($($name:ident: $kind:ident,)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    assert_dangerous_only(CommandKind::$kind);
+                }
+            )*
+        };
+    }
+
+    dangerous_only_tests! {
+        agent_attach_client_denied_in_safe_mode_allowed_when_dangerous: AttachClient,
+        agent_detach_client_denied_in_safe_mode_allowed_when_dangerous: DetachClient,
+        agent_resize_client_denied_in_safe_mode_allowed_when_dangerous: ResizeClient,
+        agent_select_pane_denied_in_safe_mode_allowed_when_dangerous: SelectPane,
+        agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
     }
 
     #[test]
-    fn agent_detach_client_denied_in_safe_mode_allowed_when_dangerous() {
-        assert_client_control_is_dangerous(CommandKind::DetachClient);
-    }
-
-    #[test]
-    fn agent_resize_client_denied_in_safe_mode_allowed_when_dangerous() {
-        assert_client_control_is_dangerous(CommandKind::ResizeClient);
+    fn focus_moves_are_denied_with_their_own_reason() {
+        for kind in [CommandKind::SelectPane, CommandKind::SelectWindow] {
+            let denied = check(&Policy::safe(), &agent(1), kind, None);
+            assert_eq!(
+                denied.map_err(|d| d.reason),
+                Err("agents may not move a human's focus unless allowed under [dangerous]")
+            );
+        }
     }
 
     #[test]
@@ -233,5 +280,9 @@ mod tests {
         assert_eq!(CommandKind::SendInput.to_string(), "send-input");
         assert_eq!(CommandKind::DetachClient.to_string(), "detach-client");
         assert_eq!(CommandKind::ResizeClient.to_string(), "resize-client");
+        assert_eq!(CommandKind::SplitPane.to_string(), "split-window");
+        assert_eq!(CommandKind::NewWindow.to_string(), "new-window");
+        assert_eq!(CommandKind::SelectPane.to_string(), "select-pane");
+        assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
     }
 }

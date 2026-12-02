@@ -227,7 +227,11 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
     match outcome {
         Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated { name }),
         Outcome::Attached { name, .. } => Some(ServerMessage::Attached { name }),
-        Outcome::Detached | Outcome::Resized | Outcome::InputSent => None,
+        Outcome::Detached
+        | Outcome::Resized
+        | Outcome::InputSent
+        | Outcome::PaneCreated { .. }
+        | Outcome::WindowCreated { .. } => None,
     }
 }
 

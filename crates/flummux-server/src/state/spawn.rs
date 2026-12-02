@@ -6,11 +6,37 @@ use flummux_protocol::Size;
 
 use super::State;
 use crate::command::{Actor, CommandError};
-use crate::model::{Pane, PaneId};
+use crate::model::{Pane, PaneId, SessionId};
 use crate::pty::SpawnSpec;
 use crate::screen::new_screen;
 
+/// What a pane added to an existing session runs, and where.
+pub(super) struct Start {
+    /// The program and arguments; the default command when `None`.
+    pub(super) command: Option<Vec<String>>,
+    /// The working directory; the session's when `None`.
+    pub(super) cwd: Option<PathBuf>,
+}
+
 impl State {
+    /// The id the next pane to start will get.
+    pub(super) fn next_pane_id(&self) -> PaneId {
+        PaneId(self.next_pane)
+    }
+
+    /// Starts a pane for `session` at `size`, in the session's working
+    /// directory unless `start` names one.
+    pub(super) fn spawn_in(
+        &mut self,
+        actor: &Actor,
+        session: SessionId,
+        start: Start,
+        size: Size,
+    ) -> Result<Pane, CommandError> {
+        let session_cwd = self.session(session)?.cwd.clone();
+        self.spawn_pane(actor, start.command, start.cwd.or(session_cwd), size)
+    }
+
     /// Starts `command` (the default command when `None`) in `cwd` at `size`,
     /// owned by `actor` if it is an agent. The pane id is used up only when
     /// the process starts.
@@ -21,7 +47,7 @@ impl State {
         cwd: Option<PathBuf>,
         size: Size,
     ) -> Result<Pane, CommandError> {
-        let id = PaneId(self.next_pane);
+        let id = self.next_pane_id();
         let mut env = self.pane_env.clone();
         env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
         let spec = SpawnSpec {
@@ -52,7 +78,7 @@ mod tests {
     use super::super::harness::{CWD, Harness, agent, new_session, type_into};
     use super::*;
     use crate::command::Command;
-    use crate::model::{SessionId, WindowId};
+    use crate::model::WindowId;
     use crate::pty::SpawnError;
 
     #[test]
@@ -91,7 +117,7 @@ mod tests {
         assert!(h.spawned.lock().unwrap().is_empty());
         h.create(None);
         assert_eq!(h.spawned.lock().unwrap()[0].0, PaneId(0));
-        let session = &h.state.sessions[&SessionId(0)];
+        let session = h.session(0);
         assert_eq!(session.active, WindowId(0));
     }
 

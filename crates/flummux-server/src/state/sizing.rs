@@ -164,6 +164,11 @@ mod tests {
         assert_eq!(h.pane(0).size, Size::new(80, 24));
         assert_eq!(h.pane(0).screen.size(), Size::new(80, 24));
         assert!(h.resize_pending(0));
+        // A render while the queue is still full retries, fails again and
+        // must leave the retry pending.
+        h.state.render_dirty();
+        assert!(h.resize_pending(0));
+        assert_eq!(h.pane(0).size, Size::new(80, 24));
         assert_eq!(h.requests(0), [PaneRequest::Write(b"x".to_vec())]);
         h.state.render_dirty();
         assert_eq!(h.requests(0), [PaneRequest::Resize(SMALL)]);

@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
-use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, WindowId};
+use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
 use crate::policy::{self, PaneOwner, Policy};
 use crate::pty::PaneSpawner;
 
@@ -18,6 +18,9 @@ mod panes;
 mod sessions;
 mod sizing;
 mod spawn;
+mod windows;
+
+use spawn::Start;
 
 /// Where a pane lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +92,9 @@ impl State {
             _ => None,
         };
         policy::check(&self.policy, actor, cmd.kind(), pane_owner).map_err(CommandError::Denied)?;
+        if let Some(kind) = cmd.focus_kind() {
+            policy::check(&self.policy, actor, kind, None).map_err(CommandError::Denied)?;
+        }
         match cmd {
             Command::NewSession {
                 name,
@@ -100,6 +106,19 @@ impl State {
             Command::DetachClient { client } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes } => self.send_input(pane, bytes),
+            Command::SplitPane {
+                pane,
+                axis,
+                command,
+                cwd,
+                focus,
+            } => self.split_pane(actor, pane, axis, Start { command, cwd }, focus),
+            Command::NewWindow {
+                session,
+                command,
+                cwd,
+                focus,
+            } => self.new_window(actor, session, Start { command, cwd }, focus),
         }
     }
 
@@ -167,29 +186,67 @@ impl State {
         })
     }
 
-    /// The session that owns `pane`.
-    pub(crate) fn session_for_pane(&self, pane: PaneId) -> Option<SessionId> {
-        self.locate(pane).map(|loc| loc.session)
-    }
-
     /// Who owns `pane`; unowned when it does not exist, so an agent probing
     /// unknown ids is refused by policy rather than told what exists.
     fn owner_of(&self, pane: PaneId) -> PaneOwner {
-        let owner = self.locate(pane).and_then(|loc| {
-            let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
-            window.panes.get(&pane)?.owner
-        });
+        let owner = self
+            .locate(pane)
+            .and_then(|loc| self.window(loc)?.panes.get(&pane)?.owner);
         PaneOwner(owner)
+    }
+
+    /// Session `id`.
+    fn session(&self, id: SessionId) -> Result<&Session, CommandError> {
+        self.sessions
+            .get(&id)
+            .ok_or(CommandError::UnknownSession(id))
+    }
+
+    /// Session `id`, for changing.
+    fn session_mut(&mut self, id: SessionId) -> Result<&mut Session, CommandError> {
+        self.sessions
+            .get_mut(&id)
+            .ok_or(CommandError::UnknownSession(id))
+    }
+
+    /// The window at `loc`.
+    fn window(&self, loc: PaneLoc) -> Option<&Window> {
+        self.sessions.get(&loc.session)?.windows.get(&loc.window)
+    }
+
+    /// The window at `loc`, for changing.
+    fn window_mut(&mut self, loc: PaneLoc) -> Option<&mut Window> {
+        self.sessions
+            .get_mut(&loc.session)?
+            .windows
+            .get_mut(&loc.window)
     }
 
     /// The live pane `pane`, for changing.
     fn pane_mut(&mut self, pane: PaneId) -> Option<&mut Pane> {
         let loc = self.locate(pane)?;
-        self.sessions
-            .get_mut(&loc.session)?
-            .windows
-            .get_mut(&loc.window)?
-            .panes
-            .get_mut(&pane)
+        self.window_mut(loc)?.panes.get_mut(&pane)
+    }
+
+    /// Uses up the next window id.
+    fn take_window_id(&mut self) -> WindowId {
+        let id = WindowId(self.next_window);
+        self.next_window += 1;
+        id
+    }
+
+    /// Marks `session` as needing new frames.
+    fn mark_dirty(&mut self, session: SessionId) {
+        if let Some(session) = self.sessions.get_mut(&session) {
+            session.dirty = true;
+        }
+    }
+}
+
+/// Moves focus to `to`, remembering where it was if it actually moved.
+fn move_focus<T: Copy + PartialEq>(active: &mut T, last: &mut Option<T>, to: T) {
+    if *active != to {
+        *last = Some(*active);
+        *active = to;
     }
 }
