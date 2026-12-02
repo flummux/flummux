@@ -16,9 +16,6 @@ pub(crate) struct PtyPair {
 /// Opens a PTY pair whose descriptors are all close-on-exec from creation, so
 /// a child spawned concurrently on another thread never inherits them.
 pub(crate) fn open(size: PtySize) -> Result<PtyPair, Errno> {
-    // This is what `rustix::pty::openpt` does on Linux. On macOS `openpt` goes
-    // through `posix_openpt`, which cannot set `O_CLOEXEC`, and setting it
-    // afterwards would leave a window for another thread's fork to inherit it.
     let master = rustix::fs::open(
         "/dev/ptmx",
         OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,

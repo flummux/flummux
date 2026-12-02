@@ -35,7 +35,8 @@ pub enum ClientMessage {
         /// The client's terminal size.
         size: Size,
     },
-    /// Raw input bytes for the focused pane.
+    /// Raw bytes typed at the client's terminal. The server acts on its own
+    /// key bindings and forwards the rest to the attached pane.
     Input(Vec<u8>),
     /// The client's terminal was resized.
     Resize(Size),

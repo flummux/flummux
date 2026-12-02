@@ -15,7 +15,7 @@ use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
@@ -103,12 +103,13 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
         tracing::info!(socket = %paths.socket.display(), "a server is already running");
         return Ok(ServeOutcome::AlreadyRunning);
     };
+    let handlers = SignalHandlers::install();
     let (listener, claim) = listen(&paths.socket, lock)?;
     tracing::info!(socket = %paths.socket.display(), "listening");
     let (inbox, rx) = mpsc::channel(INBOX);
     let env = pane_env(&paths.socket);
     let state = pty_state(policy, default_command, env, &inbox);
-    let signals = tokio::spawn(forward_signals(inbox.clone()));
+    let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let pending = Pending::default();
     let (live, drained) = mpsc::channel(1);
     tokio::select! {
@@ -172,8 +173,6 @@ fn take_lock(path: &Path) -> Result<Option<File>, ServeError> {
         .mode(0o600)
         .open(path)
         .map_err(ServeError::Lock)?;
-    // `flock` rather than `fcntl` locks: it belongs to this open file, so even
-    // a second server in the same process is refused.
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(file)),
         Err(Errno::WOULDBLOCK) => Ok(None),
@@ -194,9 +193,6 @@ fn listen(socket: &Path, lock: File) -> Result<(UnixListener, Claim), ServeError
         socket: socket.to_path_buf(),
         _lock: lock,
     };
-    // The socket is briefly created with the umask's mode, but it sits in a
-    // directory only we can enter, so nobody else can reach it meanwhile. The
-    // umask is process-wide and inherited by panes, so it is left alone.
     std::fs::set_permissions(socket, Permissions::from_mode(0o600)).map_err(ServeError::Bind)?;
     Ok((listener, claim))
 }
@@ -210,19 +206,45 @@ fn pane_env(socket: &Path) -> Vec<(String, String)> {
     ]
 }
 
+/// Handlers for the signals the server reacts to.
+///
+/// Installed before the socket is bound, so no client can reach a server
+/// that a SIGTERM would still kill outright.
+struct SignalHandlers {
+    term: Signal,
+    int: Signal,
+    hup: Signal,
+}
+
+impl SignalHandlers {
+    /// Installs the handlers, or returns `None` (and logs why) if the runtime
+    /// refuses any of them.
+    fn install() -> Option<SignalHandlers> {
+        let handlers = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::hangup()),
+        );
+        if let (Ok(term), Ok(int), Ok(hup)) = handlers {
+            return Some(SignalHandlers { term, int, hup });
+        }
+        tracing::warn!("cannot install signal handlers; signals will not stop the server cleanly");
+        None
+    }
+}
+
 /// Turns SIGTERM and SIGINT into an orderly shutdown and swallows SIGHUP.
 ///
 /// SIGHUP is handled rather than set to "ignore", because an ignored signal
 /// stays ignored across `exec`: panes would inherit it and survive the hang-up
 /// that ends them.
-async fn forward_signals(inbox: mpsc::Sender<StateMsg>) {
-    let handlers = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-        signal(SignalKind::hangup()),
-    );
-    let (Ok(mut term), Ok(mut int), Ok(mut hup)) = handlers else {
-        tracing::warn!("cannot install signal handlers; signals will not stop the server cleanly");
+async fn forward_signals(handlers: Option<SignalHandlers>, inbox: mpsc::Sender<StateMsg>) {
+    let Some(SignalHandlers {
+        mut term,
+        mut int,
+        mut hup,
+    }) = handlers
+    else {
         return;
     };
     loop {
@@ -255,8 +277,6 @@ async fn accept_loop(
             Ok((stream, _)) => {
                 let client = ClientId(next);
                 next += 1;
-                // Counted before the task exists, so the state never sees a
-                // moment with an accepted but uncounted connection.
                 let guard = pending.enter(&inbox);
                 tokio::spawn(connection(
                     client,

@@ -52,7 +52,8 @@ pub(crate) enum PaneRequest {
 }
 
 /// The way to talk to a running pane. Dropping it ends the pane: the master
-/// closes, which hangs up the child, so teardown needs no explicit kill.
+/// closes, which hangs up the child, and a child that ignores the hang-up is
+/// killed after [`TEARDOWN_GRACE`].
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
     /// Requests for the pane's writer task. Use `try_send` only (see

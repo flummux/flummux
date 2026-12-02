@@ -49,8 +49,10 @@ fn attrs(flags: Flags) -> Attrs {
     out
 }
 
-/// A leading spacer pads the end of a row when a wide character wrapped to the
-/// next one. It has no `Wide` before it, so it is exposed as a blank normal cell.
+/// How a cell occupies the grid.
+///
+/// A leading spacer, which pads the end of a row when a wide character wrapped
+/// to the next one, has no `Wide` before it, so it is a normal cell.
 fn width(flags: Flags) -> CellWidth {
     if flags.contains(Flags::WIDE_CHAR) {
         CellWidth::Wide
