@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use flummux_protocol::{Color, DetachReason, ServerMessage};
+use flummux_protocol::{DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
@@ -14,7 +14,7 @@ use crate::bindings::Binding;
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{PULSE_TICKS, PaneView, View, border_style, compose, diff};
+use crate::render::{PULSE_TICKS, PaneView, Pulse, View, compose, diff};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,8 +240,9 @@ impl State {
             panes.push(PaneView {
                 rect,
                 snapshot: pane.screen.snapshot(),
-                border: pane.highlight.map(|highlight| {
-                    border_style(self.pulse, Color::Default, highlight.age(self.tick))
+                border: pane.highlight.map(|highlight| Pulse {
+                    options: self.pulse,
+                    age: highlight.age(self.tick),
                 }),
             });
         }
@@ -286,9 +287,12 @@ impl State {
         }
     }
 
-    /// Whether a highlight pulses in any session's visible window.
+    /// Whether the state needs ticks: a highlight pulses in some session's
+    /// visible window, or a pane resize is waiting for room in its pane's
+    /// queue, which each render retries.
     pub(crate) fn is_animating(&self) -> bool {
         self.pulsing_sessions().next().is_some()
+            || self.sessions.values().any(|session| session.resize_pending)
     }
 
     /// The sessions whose visible window has a highlight still pulsing.

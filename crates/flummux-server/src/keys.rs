@@ -55,6 +55,8 @@ enum State {
     Ss3 { meta: bool },
     /// Inside a multi-byte character: the bytes so far and how many remain.
     Utf8 { buf: Vec<u8>, need: usize },
+    /// Inside a multi-byte character that is not a key: how many bytes remain.
+    Skip { need: usize },
 }
 
 /// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
@@ -106,8 +108,9 @@ impl PrefixDecoder {
             State::Prefix => self.prefix(byte, out),
             State::Esc { meta } => self.esc(meta, byte),
             State::Csi { params, meta } => self.csi(params, meta, byte, out),
-            State::Ss3 { meta } => ss3(meta, byte, out),
+            State::Ss3 { meta } => self.ss3(meta, byte, out),
             State::Utf8 { buf, need } => self.utf8(buf, need, byte, out),
+            State::Skip { need } => self.skip(need, byte, out),
         }
     }
 
@@ -120,13 +123,16 @@ impl PrefixDecoder {
     }
 
     fn prefix(&mut self, byte: u8, out: &mut Output) {
-        match byte {
-            PREFIX => out.forward.push(PREFIX),
-            0x1b => self.state = State::Esc { meta: false },
-            0xC2..=0xDF => self.state = utf8_start(byte, 1),
-            0xE0..=0xEF => self.state = utf8_start(byte, 2),
-            0xF0..=0xF4 => self.state = utf8_start(byte, 3),
-            _ => out.key(Key::Char(char::from(byte))),
+        match (byte, utf8_need(byte)) {
+            (PREFIX, _) => out.forward.push(PREFIX),
+            (0x1b, _) => self.state = State::Esc { meta: false },
+            (_, Some(need)) => {
+                self.state = State::Utf8 {
+                    buf: vec![byte],
+                    need,
+                };
+            }
+            (_, None) => out.key(Key::Char(char::from(byte))),
         }
     }
 
@@ -139,7 +145,7 @@ impl PrefixDecoder {
             b'O' => State::Ss3 { meta },
             0x1b => State::Esc { meta: true },
             PREFIX => State::Prefix,
-            _ => State::Normal,
+            _ => utf8_need(byte).map_or(State::Normal, |need| State::Skip { need }),
         };
     }
 
@@ -159,6 +165,26 @@ impl PrefixDecoder {
         params.push(byte);
         if params.len() < MAX_CSI_LEN {
             self.state = State::Csi { params, meta };
+        }
+    }
+
+    fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output) {
+        if byte < 0x20 {
+            self.normal(byte, out);
+            return;
+        }
+        if let Some(dir) = arrow_direction(byte)
+            && let Some(modifier) = with_meta(meta, Modifier::None)
+        {
+            out.key(Key::Arrow(dir, modifier));
+        }
+    }
+
+    fn skip(&mut self, need: usize, byte: u8, out: &mut Output) {
+        if byte & 0xC0 != 0x80 {
+            self.normal(byte, out);
+        } else if need > 1 {
+            self.state = State::Skip { need: need - 1 };
         }
     }
 
@@ -182,18 +208,14 @@ impl PrefixDecoder {
     }
 }
 
-fn utf8_start(lead: u8, need: usize) -> State {
-    State::Utf8 {
-        buf: vec![lead],
-        need,
-    }
-}
-
-fn ss3(meta: bool, byte: u8, out: &mut Output) {
-    if let Some(dir) = arrow_direction(byte)
-        && let Some(modifier) = with_meta(meta, Modifier::None)
-    {
-        out.key(Key::Arrow(dir, modifier));
+/// How many continuation bytes follow `lead`, if it starts a multi-byte
+/// character.
+fn utf8_need(lead: u8) -> Option<usize> {
+    match lead {
+        0xC2..=0xDF => Some(1),
+        0xE0..=0xEF => Some(2),
+        0xF0..=0xF4 => Some(3),
+        _ => None,
     }
 }
 

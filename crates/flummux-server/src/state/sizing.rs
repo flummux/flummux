@@ -159,6 +159,17 @@ mod tests {
     }
 
     #[test]
+    fn deferred_pane_resize_keeps_ticks_coming_until_it_lands() {
+        let (mut h, _rx) = shrunk_with_a_full_queue();
+        assert!(h.state.is_animating(), "a deferred resize needs ticks");
+        assert_eq!(h.requests(0), [PaneRequest::Write(b"x".to_vec())]);
+        h.state.tick();
+        h.state.render_dirty();
+        assert_eq!(h.pane(0).size, SMALL);
+        assert!(!h.state.is_animating(), "nothing is left to retry");
+    }
+
+    #[test]
     fn deferred_pane_resize_is_retried_on_next_render() {
         let (mut h, _rx) = shrunk_with_a_full_queue();
         assert_eq!(h.pane(0).size, Size::new(80, 24));

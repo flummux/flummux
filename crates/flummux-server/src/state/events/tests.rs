@@ -1,9 +1,9 @@
-use flummux_protocol::{Attrs, Size};
+use flummux_protocol::{Attrs, Color, Size};
 
 use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
 use super::*;
 use crate::command::{Axis, WindowTarget};
-use crate::render::{BorderStyle, PulseOptions};
+use crate::render::PulseOptions;
 
 #[test]
 fn focus_is_the_attached_sessions_active_pane() {
@@ -49,17 +49,20 @@ fn split_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
     (h, rx)
 }
 
-/// The border style `pane` is drawn with in session `$0`'s view.
-fn border(h: &Harness, pane: PaneId) -> Option<BorderStyle> {
+/// The pulse `pane`'s border is drawn with in session `$0`'s view.
+fn border(h: &Harness, pane: PaneId) -> Option<Pulse> {
     let view = h.state.view(SessionId(0)).unwrap();
     let rects = h.window_of(0).visible_rects();
     let index = rects.iter().position(|(id, _)| *id == pane).unwrap();
     view.panes[index].border
 }
 
-/// The pulse's style `age` ticks after a highlight began.
-fn pulse_at(age: u64) -> BorderStyle {
-    border_style(PulseOptions::default(), Color::Default, age)
+/// The pulse `age` ticks after a highlight began.
+fn pulse_at(age: u64) -> Pulse {
+    Pulse {
+        options: PulseOptions::default(),
+        age,
+    }
 }
 
 #[test]
@@ -85,7 +88,7 @@ fn ticks_pulse_a_highlight_then_settle() {
     assert!(!h.state.is_animating(), "the pulse ends after PULSE_TICKS");
     h.state.tick();
     assert!(!h.take_dirty(0), "a steady highlight needs no redraw");
-    let steady = border(&h, P1).unwrap();
+    let steady = border(&h, P1).unwrap().style(Color::Default);
     assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
 }
 

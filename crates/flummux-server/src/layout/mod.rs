@@ -139,7 +139,7 @@ struct Bounds {
 
 impl Bounds {
     /// `first` cells for the first child, kept within what both children need.
-    fn clamp(self, first: u32) -> u16 {
+    fn clamp(self, first: u64) -> u16 {
         let most = self.avail - self.min_second;
         u16::try_from(first)
             .map_or(most, |first| first.min(most))
@@ -226,9 +226,9 @@ impl Node {
             min_first: extent(first.min_size(), *axis),
             min_second: extent(second.min_size(), *axis),
         };
-        let scaled = (u32::from(*first_cells) * u32::from(bounds.avail) * 2
-            + u32::from(*reference))
-            / (u32::from(*reference) * 2);
+        let scaled = (u64::from(*first_cells) * u64::from(bounds.avail) * 2
+            + u64::from(*reference))
+            / (u64::from(*reference) * 2);
         let first_len = bounds.clamp(scaled);
         let second_len = bounds.avail - first_len;
         Some(Division {

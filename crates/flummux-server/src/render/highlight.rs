@@ -32,6 +32,23 @@ impl Default for PulseOptions {
     }
 }
 
+/// A highlight's pulse at one moment, before it is drawn over a border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pulse {
+    /// The pulse effects and highlight colour.
+    pub(crate) options: PulseOptions,
+    /// Ticks since the highlight began.
+    pub(crate) age: u64,
+}
+
+impl Pulse {
+    /// The style of a border cell whose colour without the highlight is
+    /// `base`.
+    pub(crate) fn style(self, base: Color) -> BorderStyle {
+        border_style(self.options, base, self.age)
+    }
+}
+
 /// Ticks in one pulse cycle.
 pub(crate) const PULSE_PERIOD: u64 = 10;
 
@@ -46,7 +63,7 @@ pub(crate) const PULSE_TICKS: u64 = 30;
 ///
 /// The wave is a triangle: at the start of each period the border is fully
 /// highlighted, half a period later fully base, and back again.
-pub(crate) fn border_style(options: PulseOptions, base: Color, age: u64) -> BorderStyle {
+fn border_style(options: PulseOptions, base: Color, age: u64) -> BorderStyle {
     let steady = BorderStyle {
         fg: options.highlight,
         attrs: Attrs::EMPTY,
