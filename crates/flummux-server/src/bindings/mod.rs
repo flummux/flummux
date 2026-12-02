@@ -4,10 +4,14 @@ mod parse;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
+
+use flummux_config::{BindingSpec, Config, Origin};
 
 use crate::command::{Axis, Command, Direction, PaneTarget, WindowTarget};
-use crate::keys::{Key, KeyCode, Mods};
+use crate::keys::{Key, KeyNameError};
 use crate::model::{ClientId, Focus};
+use crate::settings::SettingsError;
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,61 +36,156 @@ pub(crate) enum Binding {
     SourceFile(Option<PathBuf>),
 }
 
-/// The keys that follow the prefix and what each one does.
+/// A bound key: what it does and whether it repeats without the prefix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Bound {
+    /// What the key does.
+    pub(crate) binding: Binding,
+    /// Whether further keys may follow without the prefix.
+    pub(crate) repeat: bool,
+}
+
+/// The prefix keys and what each key typed after them does.
 #[derive(Debug, Clone)]
-pub(crate) struct KeyTable(HashMap<Key, Binding>);
+pub(crate) struct KeyTable {
+    /// The prefix keys as bytes. The first is the one `send-prefix` sends.
+    prefixes: Vec<u8>,
+    /// What each key is bound to.
+    bound: HashMap<Key, Bound>,
+    /// How long after a repeatable key the next one needs no prefix.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "read once the decoder repeats keys")
+    )]
+    repeat_time: Duration,
+}
+
+/// The prefix key named by `text`, or `None` for `none` where `optional`.
+fn parse_prefix(text: &str, option: &str, optional: bool) -> Result<Option<u8>, SettingsError> {
+    let at = format!("[options] {option}");
+    if text == "none" {
+        return if optional {
+            Ok(None)
+        } else {
+            Err(SettingsError {
+                at,
+                message: "a prefix key is required".into(),
+            })
+        };
+    }
+    let key: Key = text.parse().map_err(|e: KeyNameError| SettingsError {
+        at: at.clone(),
+        message: e.to_string(),
+    })?;
+    key.single_byte().map(Some).ok_or(SettingsError {
+        at,
+        message: format!("{text:?} is not a key that sends one byte"),
+    })
+}
+
+/// The key and binding `spec` stands for, or `None` for an unbind.
+fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> {
+    let at = || spec.origin.to_string();
+    let key = spec.key.parse::<Key>().map_err(|e| SettingsError {
+        at: at(),
+        message: e.to_string(),
+    })?;
+    let binding = spec
+        .command
+        .as_deref()
+        .map(parse::parse_command)
+        .transpose()
+        .map_err(|e| SettingsError {
+            at: at(),
+            message: e.to_string(),
+        })?;
+    Ok((key, binding))
+}
 
 impl KeyTable {
-    /// The bindings tmux has by default, for those commands that exist.
-    pub(crate) fn tmux_defaults() -> KeyTable {
-        let mut table = HashMap::new();
-        let chars = [
-            ('"', Binding::SplitPane(Axis::TopBottom)),
-            ('%', Binding::SplitPane(Axis::LeftRight)),
-            ('c', Binding::NewWindow),
-            ('n', Binding::SelectWindow(WindowTarget::Next)),
-            ('p', Binding::SelectWindow(WindowTarget::Previous)),
-            ('l', Binding::SelectWindow(WindowTarget::Last)),
-            ('o', Binding::SelectPane(PaneTarget::Next)),
-            (';', Binding::SelectPane(PaneTarget::Last)),
-            ('z', Binding::ZoomPane),
-            ('d', Binding::Detach),
-        ];
-        for (c, binding) in chars {
-            table.insert(Key::plain(KeyCode::Char(c)), binding);
-        }
-        for (digit, n) in ('0'..='9').zip(0u32..) {
-            let binding = Binding::SelectWindow(WindowTarget::Index(n));
-            table.insert(Key::plain(KeyCode::Char(digit)), binding);
-        }
-        let directions = [
-            Direction::Up,
-            Direction::Down,
-            Direction::Left,
-            Direction::Right,
-        ];
-        for dir in directions {
-            let towards = Binding::SelectPane(PaneTarget::Towards(dir));
-            let arrow = |mods| Key {
-                code: KeyCode::Arrow(dir),
-                mods,
+    /// The built-in configuration's key table.
+    #[expect(
+        clippy::expect_used,
+        reason = "the built-in defaults are valid, which defaults_match_m2 pins"
+    )]
+    pub(crate) fn defaults() -> KeyTable {
+        let config = Config::default();
+        let specs = config
+            .bindings()
+            .expect("the built-in defaults are valid: pinned by defaults_match_m2");
+        KeyTable::from_specs(
+            &config.options.prefix,
+            &config.options.prefix2,
+            config.options.repeat_time,
+            &specs,
+        )
+        .expect("the built-in defaults are valid: pinned by defaults_match_m2")
+    }
+
+    /// Builds the table from the prefix options and `specs`, applied in order
+    /// so that later ones replace earlier ones on the same key.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] naming the option or binding that is invalid, or the
+    /// second of two user bindings on one key.
+    pub(crate) fn from_specs(
+        prefix: &str,
+        prefix2: &str,
+        repeat_time_ms: u32,
+        specs: &[BindingSpec],
+    ) -> Result<KeyTable, SettingsError> {
+        let mut prefixes = Vec::from_iter(parse_prefix(prefix, "prefix", false)?);
+        prefixes.extend(parse_prefix(prefix2, "prefix2", true)?);
+        let mut bound = HashMap::new();
+        let mut written_by: HashMap<Key, &Origin> = HashMap::new();
+        for spec in specs {
+            let (key, binding) = resolve(spec)?;
+            if spec.origin.is_user()
+                && let Some(first) = written_by.insert(key, &spec.origin)
+            {
+                return Err(SettingsError {
+                    at: spec.origin.to_string(),
+                    message: format!("key {:?} is already bound by {first}", spec.key),
+                });
+            }
+            match binding {
+                Some(binding) => bound.insert(
+                    key,
+                    Bound {
+                        binding,
+                        repeat: spec.repeat,
+                    },
+                ),
+                None => bound.remove(&key),
             };
-            table.insert(arrow(Mods::default()), towards);
-            table.insert(arrow(Mods::CTRL), Binding::ResizePane(dir, 1));
-            table.insert(arrow(Mods::META), Binding::ResizePane(dir, 5));
         }
-        KeyTable(table)
+        Ok(KeyTable {
+            prefixes,
+            bound,
+            repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
+        })
     }
 
     /// What `key` does, if it is bound.
-    pub(crate) fn get(&self, key: Key) -> Option<&Binding> {
-        self.0.get(&key)
+    pub(crate) fn get(&self, key: &Key) -> Option<&Bound> {
+        self.bound.get(key)
+    }
+
+    /// Whether `byte` is one of the prefix keys.
+    pub(crate) fn is_prefix(&self, byte: u8) -> bool {
+        self.prefixes.contains(&byte)
+    }
+
+    /// The byte `send-prefix` sends: the first prefix key.
+    pub(crate) fn prefix(&self) -> u8 {
+        self.prefixes.first().copied().unwrap_or_default()
     }
 
     /// How many keys are bound.
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.0.len()
+        self.bound.len()
     }
 }
 

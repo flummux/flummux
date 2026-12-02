@@ -12,6 +12,7 @@ mod policy;
 mod pty;
 mod render;
 mod screen;
+mod settings;
 mod state;
 
 #[cfg(test)]
@@ -24,3 +25,4 @@ pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 pub use policy::{Denied, InputPolicy, Policy};
 pub use pty::SpawnError;
+pub use settings::SettingsError;

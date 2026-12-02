@@ -10,7 +10,7 @@ use flummux_protocol::{DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
-use crate::bindings::Binding;
+use crate::bindings::Bound;
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
@@ -73,13 +73,24 @@ impl State {
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         self.clients
             .get_mut(&client)
-            .map(|entry| entry.keys.feed(bytes))
+            .map(|entry| entry.keys.feed(bytes, &self.keys))
             .unwrap_or_default()
     }
 
     /// What `key`, typed after the prefix, is bound to.
-    pub(crate) fn binding(&self, key: Key) -> Option<&Binding> {
-        self.keys.get(key)
+    pub(crate) fn binding(&self, key: Key) -> Option<&Bound> {
+        self.keys.get(&key)
+    }
+
+    /// The byte `send-prefix` types: the first prefix key.
+    pub(crate) fn prefix_byte(&self) -> u8 {
+        self.keys.prefix()
+    }
+
+    /// Replaces the key table.
+    #[cfg(test)]
+    pub(crate) fn set_keys(&mut self, keys: crate::bindings::KeyTable) {
+        self.keys = keys;
     }
 
     /// Where `client`'s keystrokes go: the active pane of the active window

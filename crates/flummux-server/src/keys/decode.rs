@@ -1,7 +1,8 @@
 //! Splits a client's raw input into bytes for the pane and keys typed after
 //! the prefix.
 
-use super::{InputAction, Key, KeyCode, Mods, PREFIX};
+use super::{InputAction, Key, KeyCode, Mods};
+use crate::bindings::KeyTable;
 use crate::command::Direction;
 
 /// Most parameter bytes a control sequence may carry before it is abandoned.
@@ -75,13 +76,22 @@ enum State {
 }
 
 /// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
-#[derive(Debug, Default)]
-struct Output {
+#[derive(Debug)]
+struct Output<'a> {
+    keys: &'a KeyTable,
     actions: Vec<InputAction>,
     forward: Vec<u8>,
 }
 
-impl Output {
+impl<'a> Output<'a> {
+    fn new(keys: &'a KeyTable) -> Self {
+        Output {
+            keys,
+            actions: Vec::new(),
+            forward: Vec::new(),
+        }
+    }
+
     fn key(&mut self, key: Key) {
         self.flush();
         self.actions.push(InputAction::Key(key));
@@ -108,16 +118,17 @@ pub(crate) struct PrefixDecoder {
 }
 
 impl PrefixDecoder {
-    /// Decodes `bytes`, coalescing adjacent forwarded bytes into one action.
-    pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<InputAction> {
-        let mut out = Output::default();
+    /// Decodes `bytes` under `keys`' prefixes, coalescing adjacent forwarded
+    /// bytes into one action.
+    pub(crate) fn feed(&mut self, bytes: &[u8], keys: &KeyTable) -> Vec<InputAction> {
+        let mut out = Output::new(keys);
         for &byte in bytes {
             self.step(byte, &mut out);
         }
         out.finish()
     }
 
-    fn step(&mut self, byte: u8, out: &mut Output) {
+    fn step(&mut self, byte: u8, out: &mut Output<'_>) {
         match std::mem::take(&mut self.state) {
             State::Normal => self.normal(byte, out),
             State::Prefix => self.prefix(byte, out),
@@ -129,24 +140,23 @@ impl PrefixDecoder {
         }
     }
 
-    fn normal(&mut self, byte: u8, out: &mut Output) {
-        if byte == PREFIX {
+    fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
+        if out.keys.is_prefix(byte) {
             self.state = State::Prefix;
         } else {
             out.forward.push(byte);
         }
     }
 
-    fn prefix(&mut self, byte: u8, out: &mut Output) {
+    fn prefix(&mut self, byte: u8, out: &mut Output<'_>) {
         match byte {
-            PREFIX => out.forward.push(PREFIX),
             ESC => self.state = State::Esc { meta: false },
             _ => self.character(byte, false, out),
         }
     }
 
     /// A character key: the start of a multi-byte one, or a single byte.
-    fn character(&mut self, byte: u8, meta: bool, out: &mut Output) {
+    fn character(&mut self, byte: u8, meta: bool, out: &mut Output<'_>) {
         if let Some(need) = utf8_need(byte) {
             self.state = State::Utf8 {
                 buf: vec![byte],
@@ -158,7 +168,7 @@ impl PrefixDecoder {
         }
     }
 
-    fn esc(&mut self, meta: bool, byte: u8, out: &mut Output) {
+    fn esc(&mut self, meta: bool, byte: u8, out: &mut Output<'_>) {
         match byte {
             b'[' => {
                 self.state = State::Csi {
@@ -168,7 +178,7 @@ impl PrefixDecoder {
             }
             b'O' => self.state = State::Ss3 { meta },
             ESC => self.state = State::Esc { meta: true },
-            PREFIX => self.state = State::Prefix,
+            _ if out.keys.is_prefix(byte) => self.state = State::Prefix,
             _ if meta => {
                 self.state = utf8_need(byte).map_or(State::Normal, |need| State::Skip { need });
             }
@@ -176,7 +186,7 @@ impl PrefixDecoder {
         }
     }
 
-    fn csi(&mut self, mut params: Vec<u8>, meta: bool, byte: u8, out: &mut Output) {
+    fn csi(&mut self, mut params: Vec<u8>, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte < 0x20 {
             self.normal(byte, out);
             return;
@@ -193,7 +203,7 @@ impl PrefixDecoder {
         }
     }
 
-    fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output) {
+    fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte < 0x20 {
             self.normal(byte, out);
             return;
@@ -203,7 +213,7 @@ impl PrefixDecoder {
         }
     }
 
-    fn skip(&mut self, need: usize, byte: u8, out: &mut Output) {
+    fn skip(&mut self, need: usize, byte: u8, out: &mut Output<'_>) {
         if byte & 0xC0 != 0x80 {
             self.normal(byte, out);
         } else if need > 1 {
@@ -211,7 +221,7 @@ impl PrefixDecoder {
         }
     }
 
-    fn utf8(&mut self, mut buf: Vec<u8>, need: usize, meta: bool, byte: u8, out: &mut Output) {
+    fn utf8(&mut self, mut buf: Vec<u8>, need: usize, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte & 0xC0 != 0x80 {
             self.normal(byte, out);
             return;
