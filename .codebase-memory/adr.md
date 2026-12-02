@@ -9,6 +9,8 @@ Crates and boundaries are in docs/architecture.md and architecture.toml. The ser
 
 Config loading (flummux-config): `load` stats the path before opening it (opening a FIFO blocks), accepts only regular files of at most 1 MiB, and reads through `take(MAX + 1)` so a file that grows after the stat is still refused. `ConfigError` path variants do not print the path; the caller prefixes it once. `XDG_CONFIG_HOME` counts only when absolute, and HOME is the fallback on macOS too.
 
+Config bindings (flummux-config): `Config::bindings` flattens defaults, `[actions]` and `[bindings]` into `BindingSpec`s without parsing key or command names (the server does). One table (`actions.rs`) maps each action variant to command, repeat and default keys; the four directions come from one `(name, flag)` list. A user variant replaces that variant's defaults. `send-prefix` defaults to `options.prefix` unvalidated (the server rejects bad prefixes). `select-window` accepts any `u32` variant. Errors list valid names in table order, and user entries follow TOML key order (sorted).
+
 ## PATTERNS
 - Every state change is a `Command` with an `Actor` through `State::dispatch`, the only caller of `policy::check`.
 - The state loop never awaits a peer: outboxes and pane queues get `try_send`. A full outbox drops frames and forces a full redraw; an unqueueable `Detached` drops the client; an unqueueable resize is deferred.

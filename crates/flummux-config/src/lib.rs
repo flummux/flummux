@@ -5,12 +5,15 @@
 //! it mean (keys, commands, styles) is the server's business.
 #![forbid(unsafe_code)]
 
+mod actions;
+mod bindings;
 mod load;
 mod locate;
 mod schema;
 #[cfg(test)]
 mod tests;
 
+pub use bindings::{BindingSpec, Origin};
 pub use load::{ConfigError, load, parse};
 pub use locate::{ConfigSource, locate};
 pub use schema::{Agents, BorderLines, Config, InputMode, Options, PulseEffect};
