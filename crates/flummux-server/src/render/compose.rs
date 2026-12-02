@@ -3,7 +3,7 @@
 use flummux_protocol::{Cell, CellWidth, Color, Cursor, Size};
 
 use super::Grid;
-use super::highlight::BorderStyle;
+use super::highlight::Pulse;
 use crate::command::Axis;
 use crate::layout::{Rect, Separator};
 use crate::screen::Snapshot;
@@ -17,8 +17,8 @@ pub(crate) struct PaneView {
     pub(crate) rect: Rect,
     /// What the pane currently shows.
     pub(crate) snapshot: Snapshot,
-    /// A highlight that overrides the active border colour around this pane.
-    pub(crate) border: Option<BorderStyle>,
+    /// A highlight that pulses over the border colour around this pane.
+    pub(crate) border: Option<Pulse>,
 }
 
 /// Everything needed to draw one window.
@@ -137,7 +137,8 @@ fn draw_borders(cells: &mut [Cell], client: Size, view: &View) {
                 if is_active_border(view, sep.axis, col, row) {
                     cell.fg = ACTIVE_BORDER;
                 }
-                if let Some(style) = highlight_at(&view.panes, col, row) {
+                if let Some(pulse) = highlight_at(&view.panes, col, row) {
+                    let style = pulse.style(cell.fg);
                     cell.fg = style.fg;
                     cell.attrs = style.attrs;
                 }
@@ -182,7 +183,7 @@ fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> 
 
 /// The style of the last highlighted pane whose grown rectangle covers the
 /// cell at `col`, `row`.
-fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<BorderStyle> {
+fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<Pulse> {
     panes
         .iter()
         .rev()

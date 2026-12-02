@@ -185,6 +185,7 @@ fn assert_exact_cover(layout: &Layout) {
         .chain(layout.separators().into_iter().map(|s| s.rect));
     for rect in rects {
         assert!(rect.cols >= 1 && rect.rows >= 1, "{rect:?}");
+        assert!(rect.right() <= cols && rect.bottom() <= rows, "{rect:?}");
         for row in rect.row..rect.bottom() {
             for col in rect.col..rect.right() {
                 assert!(rect.contains(col, row));

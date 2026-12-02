@@ -195,16 +195,25 @@ fn the_half_border_uses_the_window_not_the_clipped_client() {
     assert_eq!(green(&g, 0..3, |row| (row, 3)), [0, 1, 2]);
 }
 
-const HIGHLIGHT: BorderStyle = BorderStyle {
-    fg: Color::Indexed(3),
-    attrs: Attrs::BOLD,
-};
-const OTHER: BorderStyle = BorderStyle {
-    fg: Color::Indexed(5),
-    attrs: Attrs::DIM,
-};
+const HIGHLIGHT_FG: Color = Color::Indexed(3);
+const OTHER_FG: Color = Color::Indexed(5);
 
-fn side_by_side(left: Option<BorderStyle>, right: Option<BorderStyle>) -> View {
+/// A pulse in `colour` at `age`: at age 0 it is fully highlighted and bold.
+const fn pulse(colour: Color, age: u64) -> Pulse {
+    Pulse {
+        options: PulseOptions {
+            colour: true,
+            brightness: true,
+            highlight: colour,
+        },
+        age,
+    }
+}
+
+const HIGHLIGHT: Pulse = pulse(HIGHLIGHT_FG, 0);
+const OTHER: Pulse = pulse(OTHER_FG, 0);
+
+fn side_by_side(left: Option<Pulse>, right: Option<Pulse>) -> View {
     let mut view = View {
         panes: vec![
             pane(r(0, 0, 3, 5), snap(3, 5, &[])),
@@ -223,7 +232,7 @@ fn highlighted_pane_border_overrides_active_green() {
     let g = compose(Size::new(7, 5), &side_by_side(None, Some(HIGHLIGHT)));
     for row in 0..5 {
         let cell = at(&g, row, 3);
-        assert_eq!((cell.fg, cell.attrs), (HIGHLIGHT.fg, HIGHLIGHT.attrs));
+        assert_eq!((cell.fg, cell.attrs), (HIGHLIGHT_FG, Attrs::BOLD));
     }
     let g = compose(Size::new(7, 5), &side_by_side(None, None));
     assert!((0..=2).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
@@ -233,7 +242,17 @@ fn highlighted_pane_border_overrides_active_green() {
 #[test]
 fn highlight_applies_to_the_active_pane_itself() {
     let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), None));
-    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
+}
+
+#[test]
+fn pulse_fades_to_each_border_cells_own_colour() {
+    let g = compose(
+        Size::new(7, 5),
+        &side_by_side(Some(pulse(HIGHLIGHT_FG, 5)), None),
+    );
+    assert!((0..=2).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+    assert!((3..5).all(|row| at(&g, row, 3).fg == Color::Default));
 }
 
 #[test]
@@ -241,8 +260,8 @@ fn highlight_stays_inside_its_own_grown_rect() {
     let mut view = three(0);
     view.panes[2].border = Some(HIGHLIGHT);
     let g = compose(Size::new(7, 5), &view);
-    assert_eq!(at(&g, 3, 3).fg, HIGHLIGHT.fg);
-    assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT.fg));
+    assert_eq!(at(&g, 3, 3).fg, HIGHLIGHT_FG);
+    assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT_FG));
     assert_eq!(at(&g, 0, 3).fg, ACTIVE_BORDER);
     assert_eq!(at(&g, 0, 3).attrs, Attrs::EMPTY);
     assert_eq!(at(&g, 1, 3).fg, ACTIVE_BORDER);
@@ -251,9 +270,9 @@ fn highlight_stays_inside_its_own_grown_rect() {
 #[test]
 fn later_highlighted_pane_wins_a_shared_cell() {
     let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), Some(OTHER)));
-    assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER.fg));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
     let g = compose(Size::new(7, 5), &side_by_side(Some(OTHER), Some(HIGHLIGHT)));
-    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
 }
 
 #[test]
