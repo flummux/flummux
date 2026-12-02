@@ -97,7 +97,14 @@ struct AlacrittyScreen {
 impl AlacrittyScreen {
     fn new(size: Size) -> Self {
         let replies = Replies::default();
-        let term = Term::new(Config::default(), &Dims(size), replies.clone());
+        let config = Config {
+            // No scrollback until copy mode needs it. History is out of reach
+            // of `cap_zerowidth`, so it would keep every combining mark a cell
+            // gathered before scrolling off. See the TODO there.
+            scrolling_history: 0,
+            ..Config::default()
+        };
+        let term = Term::new(config, &Dims(size), replies.clone());
         AlacrittyScreen {
             term,
             parser: Processor::new(),
@@ -130,6 +137,13 @@ impl AlacrittyScreen {
     /// daemon's memory without bound. Marks attach to the cell before the
     /// cursor, so one read overshoots by at most its own size before this trims
     /// it.
+    ///
+    /// TODO: revisit when `alacritty_terminal` is next updated. 0.26.0 has no
+    /// per-cell limit, but upstream's development branch fixes "unbounded
+    /// per-cell memory usage for zero-width cells". Once a release with that
+    /// fix is pinned, this workaround (and `convert::cap_zerowidth`) can go,
+    /// and scrollback (disabled in `AlacrittyScreen::new` because history
+    /// escapes this cap) can be turned back on.
     fn cap_zerowidth(&mut self) {
         let grid = self.term.grid_mut();
         for line in 0..grid.screen_lines() {
@@ -237,20 +251,45 @@ mod tests {
             .to_owned()
     }
 
+    /// An `e` carrying far more combining marks than one cell may keep.
+    fn overmarked_cell() -> Vec<u8> {
+        let mut input = b"e".to_vec();
+        for _ in 0..(flummux_protocol::MAX_ZEROWIDTH * 100) {
+            input.extend_from_slice("\u{301}".as_bytes());
+        }
+        input
+    }
+
     #[test]
     fn emulator_keeps_a_bounded_number_of_combining_marks() {
         // The frame copy is capped separately; this checks what the emulator
         // itself retains, which is what daemon memory depends on.
         let mut s = AlacrittyScreen::new(Size::new(10, 3));
-        let mut input = b"e".to_vec();
-        for _ in 0..(flummux_protocol::MAX_ZEROWIDTH * 100) {
-            input.extend_from_slice("\u{301}".as_bytes());
-        }
-        s.feed(&input);
+        s.feed(&overmarked_cell());
         let kept = s.term.grid()[Point::new(Line(0), Column(0))]
             .zerowidth()
             .map_or(0, <[char]>::len);
         assert_eq!(kept, flummux_protocol::MAX_ZEROWIDTH);
+    }
+
+    #[test]
+    fn scrolled_off_cells_keep_a_bounded_number_of_combining_marks() {
+        let mut s = AlacrittyScreen::new(Size::new(10, 3));
+        let mut input = overmarked_cell();
+        // Scroll the marked cell off the top within the same read.
+        input.extend_from_slice(b"\r\n\r\n\r\n\r\n");
+        s.feed(&input);
+        let grid = s.term.grid();
+        let history = i32::try_from(grid.history_size()).expect("history fits i32");
+        let rows = i32::try_from(grid.screen_lines()).expect("rows fit i32");
+        for line in -history..rows {
+            for col in 0..grid.columns() {
+                let marks = grid[Point::new(Line(line), Column(col))]
+                    .zerowidth()
+                    .map_or(0, <[char]>::len);
+                assert!(marks <= flummux_protocol::MAX_ZEROWIDTH, "line {line}");
+            }
+        }
     }
 
     #[test]

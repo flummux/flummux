@@ -238,15 +238,28 @@ async fn write_task<W: PaneWriter>(
     }
 }
 
+/// What the read task needs from a pane's output side. A trait only so tests
+/// can supply output that never runs dry; production has one implementation.
+trait PaneReader: Send {
+    /// Reads some output into `buf`, returning how much; 0 means EOF.
+    fn read(&mut self, buf: &mut [u8]) -> impl Future<Output = std::io::Result<usize>> + Send;
+}
+
+impl PaneReader for PtyReader {
+    async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        AsyncReadExt::read(self, buf).await
+    }
+}
+
 /// Forwards output until EOF or hang-up, then reports the exit.
 ///
 /// Sending to `events` waits when the state inbox is full. That backpressure
 /// is intentional and bounded by the inbox: a flooding child stalls its own
 /// pane, not the server. A stalled send is not interrupted by the handle being
 /// dropped; the pane ends once the inbox drains.
-async fn read_task(
+async fn read_task<R: PaneReader>(
     pane: PaneId,
-    mut reader: PtyReader,
+    mut reader: R,
     mut child: Child,
     events: mpsc::Sender<PaneEvent>,
     mut hangup: oneshot::Receiver<()>,
@@ -258,6 +271,9 @@ async fn read_task(
         let read = tokio::select! {
             read = async {
                 match drain_until {
+                    // `timeout_at` polls the read first, so a descendant that
+                    // never stops writing would otherwise outrun the deadline.
+                    Some(deadline) if Instant::now() >= deadline => Ok(0),
                     Some(deadline) => timeout_at(deadline, reader.read(&mut buf))
                         .await
                         .unwrap_or(Ok(0)),
@@ -451,6 +467,39 @@ mod tests {
     async fn exits_when_a_background_job_keeps_the_pty_open() {
         let (_handle, mut rx) = start(sh("sleep 5 & printf done"));
         assert!(collect_until_exit(&mut rx).await.contains("done"));
+    }
+
+    /// A reader that always has output ready, like a PTY whose descendant
+    /// writes faster than the server drains it.
+    struct Flooding;
+
+    impl PaneReader for Flooding {
+        fn read(&mut self, buf: &mut [u8]) -> impl Future<Output = std::io::Result<usize>> + Send {
+            buf.fill(b'y');
+            std::future::ready(Ok(buf.len()))
+        }
+    }
+
+    #[tokio::test]
+    async fn exits_when_a_descendant_never_stops_writing() {
+        let child = tokio::process::Command::new("/usr/bin/true")
+            .spawn()
+            .expect("spawn succeeds");
+        let (events, mut rx) = mpsc::channel(64);
+        let (_hangup_tx, hangup_rx) = oneshot::channel();
+        tokio::spawn(read_task(PANE, Flooding, child, events, hangup_rx));
+        // Output is discarded: the flood never ends, so keeping it would
+        // exhaust memory before the guard could report the hang.
+        let after_output = async {
+            loop {
+                match rx.recv().await {
+                    Some(PaneEvent::Output { .. }) => {}
+                    other => return other,
+                }
+            }
+        };
+        let last = timeout(GUARD, after_output).await.expect("the pane exits");
+        assert_eq!(last, Some(PaneEvent::Exited { pane: PANE }));
     }
 
     #[tokio::test]
