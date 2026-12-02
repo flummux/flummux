@@ -20,8 +20,8 @@ pub(crate) enum Access {
     Dangerous,
     /// Governed by `[agents] input`, not by the lists.
     Input,
-    /// Denied whatever the config says.
-    Never,
+    /// Denied unless the config requests it, and never allowed outright.
+    ConfirmOnly,
 }
 
 /// The default access class of `kind`. The only place a kind's class is written.
@@ -38,7 +38,7 @@ pub(crate) fn access(kind: CommandKind) -> Access {
         | CommandKind::SelectPane
         | CommandKind::SelectWindow => Access::Dangerous,
         CommandKind::SendInput => Access::Input,
-        CommandKind::SourceFile => Access::Never,
+        CommandKind::SourceFile => Access::ConfirmOnly,
     }
 }
 
@@ -96,7 +96,7 @@ impl Policy {
     ///
     /// # Errors
     /// An unknown kind, a kind in two lists, `send-input` in a list, or a kind
-    /// agents may never be granted in `allow` or `request`.
+    /// that can only be requested (`source-file`) in `allow`.
     pub(crate) fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
         let lists = [
             ("allow", Rule::Allow, &agents.allow),
@@ -172,9 +172,9 @@ fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, Setting
         Access::Input => Err(error(format!(
             "\"{name}\" is governed by `input` in [agents], not by this list"
         ))),
-        Access::Never if rule != Rule::Deny => {
-            Err(error(format!("agents may never be granted \"{name}\"")))
-        }
+        Access::ConfirmOnly if rule == Rule::Allow => Err(error(format!(
+            "\"{name}\" can only be requested, not allowed"
+        ))),
         _ => Ok(kind),
     }
 }
@@ -208,7 +208,6 @@ pub(crate) fn check(
     };
     let denied = |reason| Err(Denied { kind, reason });
     match (access(kind), policy.rules.get(&kind)) {
-        (Access::Never, _) => denied("agents may never run this command"),
         (Access::Input, _) => {
             let own = pane_owner == Some(PaneOwner(Some(*id)));
             match policy.input {
@@ -221,6 +220,9 @@ pub(crate) fn check(
         (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(()),
         (_, Some(Rule::Request)) => denied(NEEDS_CONFIRMATION),
         (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
+        (Access::ConfirmOnly, None) => denied(
+            "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
+        ),
         (_, None) => denied(dangerous_reason(kind)),
     }
 }

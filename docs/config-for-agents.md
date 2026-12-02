@@ -17,8 +17,9 @@ checked against the code. The long-form reference is
    on every load.
 3. Never set `warning = false` on your own initiative. The warning is how the
    user sees what agents are allowed to do.
-4. `source-file` is never available to agents. Do not list it in `allow` or
-   `request`: that is an error. Do not try to reload the config as an agent.
+4. `source-file` is denied to agents by default and can only be put in
+   `request`, never in `allow` (that is an error). Do not add it to `request`
+   unless the user asks. Do not try to reload the config as an agent.
 5. Change only what the user asked about. Do not reformat or "tidy" the rest.
    Keep their comments.
 6. Validate every edit before telling the user it works (see
@@ -202,7 +203,7 @@ may run a kind is decided by the list it is in, else its default.
 | `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane` | allowed |
 | `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window` | denied |
 | `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
-| `source-file` | never allowed. `allow` or `request` is an error; `deny` is accepted and does nothing. |
+| `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
 `zoom-pane` is a kind name, not a command line. Its command line is
 `resize-pane -Z`. The kind of `split-window` is `split-window`.
@@ -320,14 +321,15 @@ allow = ["select-pane"]
 Only write this after the user says yes, then tell them it triggers the
 warning `agents may run dangerous actions: select-pane`.
 
-### Incorrect: granting what can never be granted
+### Incorrect: allowing what can only be requested
 
 ```toml-invalid
 [agents]
 allow = ["source-file"]
 ```
 
-This is an error, whoever asks. Agents may never run `source-file`.
+This is an error, whoever asks. `source-file` can only be requested, never
+allowed: agents may not run it unconfirmed.
 
 ### Correct: tighten access
 

@@ -53,8 +53,13 @@ fn permissive() -> Policy {
 }
 
 #[test]
-fn agent_source_file_is_always_denied() {
-    for policy in [Policy::safe(), permissive()] {
+fn agent_source_file_is_denied_in_every_configuration() {
+    let requested = Policy::from_config(&Agents {
+        request: vec!["source-file".to_owned()],
+        ..Agents::default()
+    })
+    .unwrap();
+    for policy in [Policy::safe(), permissive(), requested] {
         let mut h = Harness::new(policy, 16);
         h.state.reload.source = Some(source("/etc/flummux.toml"));
         let denied = h.run(agent(1), source_file(None));

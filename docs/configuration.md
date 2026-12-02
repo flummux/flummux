@@ -252,9 +252,11 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes
   allowed, others need confirmation, and are denied until the prompt exists)
   or `"any"`.
-- Agents can never run `source-file`, because reloading can change the policy.
-  Listing it in `allow` or `request` is an error; listing it in `deny` is
-  accepted and changes nothing.
+- `source-file` is denied by default and can only be put in `request`, never
+  in `allow`: reloading can change the policy, so agents must never run it
+  unconfirmed. Listing it in `allow` is an error. It is denied until the
+  confirmation prompt exists, and is then confirmed by the user each time.
+  Listing it in `deny` is accepted. It never produces a warning.
 - A dangerous kind in `allow`, or `input = "any"`, produces a warning each time
   the config is loaded, for example `agents may run dangerous actions:
   select-pane, detach-client (set warning = false in [agents] to hide this)`.
@@ -276,7 +278,7 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `select-pane` | dangerous: denied |
 | `select-window` | dangerous: denied |
 | `send-input` | governed by `input`, not by the lists |
-| `source-file` | never: denied whatever the config says |
+| `source-file` | confirm-only: denied; may be put in `request`, never in `allow` |
 
 ## Reloading
 
