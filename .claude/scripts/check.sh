@@ -27,7 +27,8 @@ require() {
     fi
 }
 
-# `unsafe` is allowed only in crates/flummux-pty/src/spawn.rs. Every other
+# `unsafe` is allowed only in crates/flummux-pty/src/spawn.rs (two blocks:
+# the pre_exec hook and AsyncFd::register). Every other
 # crate root must forbid it. CI runs the same script body (.github/workflows/ci.yml).
 unsafe_confinement() {
     (

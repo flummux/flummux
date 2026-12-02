@@ -1,20 +1,36 @@
 //! Starting the child on the slave side of a PTY.
 //!
-//! This module holds the workspace's single `unsafe` block. It is needed
-//! because only a `pre_exec` hook can run `setsid` and `TIOCSCTTY` in the
-//! child between `fork` and `exec`, and std's own `setsid` is unstable.
+//! This module holds the workspace's only two `unsafe` blocks. One registers a
+//! `pre_exec` hook, needed because only such a hook can run `setsid` and
+//! `TIOCSCTTY` in the child between `fork` and `exec`, and std's own `setsid`
+//! is unstable. The other registers the master with tokio's reactor, because
+//! tokio's checked constructor is deprecated in favour of an `unsafe` one.
 #![expect(
     unsafe_code,
-    reason = "pre_exec is the only way to make the child a session leader with the PTY as its controlling terminal"
+    reason = "pre_exec is the only way to make the child a session leader with the PTY as its controlling terminal, and tokio's non-deprecated AsyncFd registration is an unsafe fn"
 )]
 
 use std::io;
 use std::os::fd::OwnedFd;
 use std::process::Stdio;
 
+use tokio::io::unix::AsyncFd;
 use tokio::process::{Child, Command};
 
 use crate::{PtyCommand, PtyError};
+
+/// Registers the master with the tokio reactor.
+///
+/// Must be called inside a tokio runtime, like `AsyncFd::register`.
+pub(crate) fn register(master: OwnedFd) -> io::Result<AsyncFd<OwnedFd>> {
+    // SAFETY: `register` requires the descriptor to stay open and unchanged
+    // for the `AsyncFd`'s whole life, and `as_raw_fd` to keep returning it.
+    // The `AsyncFd` owns the `OwnedFd`, which is never exposed mutably, never
+    // converted back into a raw descriptor and never closed except by its
+    // own drop together with the `AsyncFd`; `OwnedFd::as_raw_fd` always
+    // returns the same descriptor, which is valid because `OwnedFd` owns it.
+    unsafe { AsyncFd::register(master) }.map_err(io::Error::from)
+}
 
 /// Spawns `cmd` with `slave` as its stdin, stdout and stderr, as a session
 /// leader whose controlling terminal is the slave.

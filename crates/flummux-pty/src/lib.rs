@@ -4,9 +4,10 @@
 //! leader with the PTY as its controlling terminal, and returns the master as
 //! an async reader and writer.
 //!
-//! This is the one workspace crate that does not forbid `unsafe_code`: making
-//! the child a session leader needs a `pre_exec` hook, and that hook lives in
-//! the `spawn` module alone. Everything else here uses safe `rustix` calls.
+//! This is the one workspace crate that does not forbid `unsafe_code`. Two
+//! blocks, both in the `spawn` module alone, need it: the `pre_exec` hook that
+//! makes the child a session leader, and registering the master with tokio's
+//! reactor. Everything else here uses safe `rustix` calls.
 
 mod io;
 mod open;
@@ -110,19 +111,10 @@ pub fn spawn(cmd: &PtyCommand, size: PtySize) -> Result<(Pty, Child), PtyError> 
     let pair = open::open(size).map_err(PtyError::Open)?;
     // Registering the master before spawning means a failure here cannot
     // leave a child running with nobody holding its terminal.
-    let master = register(pair.master)
+    let master = spawn::register(pair.master)
         .map_err(|err| PtyError::Open(Errno::from_io_error(&err).unwrap_or(Errno::IO)))?;
     let child = spawn::spawn_on(pair.slave, program, cmd)?;
     Ok((Pty { master }, child))
-}
-
-/// Registers the master with the tokio reactor.
-#[expect(
-    deprecated,
-    reason = "tokio deprecated the checked constructor because an arbitrary AsRawFd type may close or swap its descriptor while registered; an OwnedFd cannot, so it meets register's I/O-safety contract, and this keeps the crate to its one approved pre_exec block"
-)]
-fn register(master: OwnedFd) -> std::io::Result<AsyncFd<OwnedFd>> {
-    AsyncFd::new(master)
 }
 
 #[cfg(test)]
