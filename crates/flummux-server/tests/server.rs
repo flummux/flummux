@@ -13,6 +13,7 @@ use flummux_protocol::{
 use flummux_server::{ServeOutcome, serve};
 use support::{GUARD, TestClient, TestServer, connect_raw, next_message, options, sh, temp_paths};
 use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 /// Prints `hello` and waits for a line, so the pane stays up.
@@ -113,14 +114,19 @@ async fn malformed_openings_close_only_that_connection() {
     client.expect(ServerMessage::Detached { reason }).await;
 }
 
-#[tokio::test]
-async fn session_exit_ends_server_and_removes_socket() {
-    let server = TestServer::start();
-    let mut client = TestClient::create(&server.paths, sh("read _")).await;
+/// Ends the `read _` session `client` is attached to, then disconnects.
+async fn end_session_and_leave(mut client: TestClient) {
     client.send(&ClientMessage::Input(b"\n".to_vec())).await;
     let reason = DetachReason::SessionExited;
     client.expect(ServerMessage::Detached { reason }).await;
     client.close().await;
+}
+
+#[tokio::test]
+async fn session_exit_ends_server_and_removes_socket() {
+    let server = TestServer::start();
+    let client = TestClient::create(&server.paths, sh("read _")).await;
+    end_session_and_leave(client).await;
     let socket = server.paths.socket.clone();
     assert_eq!(server.finished().await, ServeOutcome::Finished);
     assert!(!socket.exists(), "socket removed");
@@ -171,4 +177,32 @@ async fn pane_sees_flummux_env() {
     let want = format!("%0|xterm-256color|{socket},{pid}");
     // The line is shorter than the 80 columns of `SIZE`, so it fits on one row.
     client.wait_for_text(&want).await;
+}
+
+/// Leaves a connection that has not said `Hello` open while the last
+/// registered client's session ends and the client goes away. The silent
+/// connection was accepted first, so the server has counted it by the time
+/// the second one is up.
+async fn last_client_leaves_while_another_connects() -> (TestServer, UnixStream) {
+    let server = TestServer::start();
+    let late = connect_raw(&server.paths).await;
+    let client = TestClient::create(&server.paths, sh("read _")).await;
+    end_session_and_leave(client).await;
+    (server, late)
+}
+
+#[tokio::test]
+async fn connection_mid_handshake_keeps_the_server_alive() {
+    let (server, late) = last_client_leaves_while_another_connects().await;
+    let client = TestClient::handshake(late).await;
+    let mut client = TestClient::create_on(client, sh(HELLO)).await;
+    client.wait_for_text("hello").await;
+    reattach_sees_hello(&server).await;
+}
+
+#[tokio::test]
+async fn connection_that_never_registers_does_not_hold_the_server() {
+    let (server, late) = last_client_leaves_while_another_connects().await;
+    drop(late);
+    assert_eq!(server.finished().await, ServeOutcome::Finished);
 }
