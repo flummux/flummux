@@ -66,6 +66,22 @@ pub(crate) struct Pane {
     pub(crate) screen: Box<dyn Screen>,
     /// The size its PTY and screen last accepted.
     pub(crate) size: Size,
+    /// Whether its borders are highlighted, and since when.
+    pub(crate) highlight: Option<Highlight>,
+}
+
+/// A pane's highlight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Highlight {
+    /// The state tick at which it was set.
+    pub(crate) started: u64,
+}
+
+impl Highlight {
+    /// How many ticks it has lasted at state tick `now`.
+    pub(crate) fn age(self, now: u64) -> u64 {
+        now.saturating_sub(self.started)
+    }
 }
 
 /// A window: panes arranged by a layout, one of them active.

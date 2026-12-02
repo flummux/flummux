@@ -3,9 +3,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::watch;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::{InputAction, Key};
@@ -22,6 +25,8 @@ pub(crate) const OUTBOX: usize = 64;
 const PANE_EVENTS: usize = 64;
 /// The size a client is registered with until it attaches with its real one.
 const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
+/// How often the state is sent a [`StateMsg::Tick`] while something pulses.
+const TICK: Duration = Duration::from_millis(100);
 
 /// Something for the state task to handle.
 #[derive(Debug)]
@@ -58,6 +63,18 @@ pub(crate) enum StateMsg {
     /// lets a server that was waiting on that connection re-check whether it
     /// may exit.
     ConnectionEnded,
+    /// Time passed: advances highlight pulses. Sent only while the state
+    /// reports that something pulses.
+    Tick,
+    /// Highlights a pane or clears its highlight. Nothing in the server
+    /// sets highlights yet, so only tests send this.
+    #[cfg(test)]
+    Highlight {
+        /// The pane.
+        pane: crate::model::PaneId,
+        /// Whether to highlight it or clear its highlight.
+        on: bool,
+    },
     /// The server is stopping.
     Shutdown,
 }
@@ -128,10 +145,14 @@ enum Flow {
 /// Even then it waits for connections that are still [`Pending`], and for
 /// registrations already in the inbox, since those clients are about to
 /// appear in the state.
+///
+/// After each message `animating` is set to whether something pulses, for
+/// [`tick_while_animating`]; receivers are woken only when that changes.
 pub(crate) async fn run_state(
     mut state: State,
     mut rx: mpsc::Receiver<StateMsg>,
     pending: Pending,
+    animating: watch::Sender<bool>,
 ) {
     // Remembered across wake-ups: a removal emptied the state, and the server
     // is waiting for pending connections to decide whether to exit.
@@ -142,6 +163,42 @@ pub(crate) async fn run_state(
         }
         if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate) {
             return;
+        }
+        let now = state.is_animating();
+        animating.send_if_modified(|was| std::mem::replace(was, now) != now);
+    }
+}
+
+/// Sends `inbox` a [`StateMsg::Tick`] every [`TICK`] while `animating` is
+/// true, and nothing at all while it is false. Returns once the inbox or
+/// `animating` closes.
+///
+/// Ticks are offered with `try_send`: a tick that finds the inbox full is
+/// dropped, which only slows the pulse, while waiting could hold up the
+/// messages that do need handling.
+pub(crate) async fn tick_while_animating(
+    inbox: mpsc::Sender<StateMsg>,
+    mut animating: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            on = animating.wait_for(|on| *on) => if on.is_err() { return },
+            () = inbox.closed() => return,
+        }
+        let mut ticks = tokio::time::interval_at(Instant::now() + TICK, TICK);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = ticks.tick() => {}
+                changed = animating.changed() => match changed {
+                    Ok(()) if *animating.borrow_and_update() => continue,
+                    Ok(()) => break,
+                    Err(_) => return,
+                },
+            }
+            if let Err(TrySendError::Closed(_)) = inbox.try_send(StateMsg::Tick) {
+                return;
+            }
         }
     }
 }
@@ -279,6 +336,15 @@ impl State {
                 Flow::Continue
             }
             StateMsg::ConnectionEnded => Flow::Continue,
+            StateMsg::Tick => {
+                self.tick();
+                Flow::Continue
+            }
+            #[cfg(test)]
+            StateMsg::Highlight { pane, on } => {
+                self.set_highlight(pane, on);
+                Flow::Continue
+            }
             StateMsg::Shutdown => {
                 self.notify_shutdown();
                 Flow::Stop
@@ -406,6 +472,7 @@ mod tests {
     use crate::model::PaneId;
     use crate::policy::Policy;
     use crate::pty::PaneRequest;
+    use crate::render::PULSE_TICKS;
     use crate::testing::{Receivers, Spawned, fake_state};
 
     /// Only a guard against hangs: every wait below ends on a condition.
@@ -420,6 +487,10 @@ mod tests {
         pending: Pending,
         spawned: Spawned,
         receivers: Receivers,
+        /// What the state last reported about pulsing highlights.
+        animating: watch::Receiver<bool>,
+        /// How many ticks the ticker has passed to the state.
+        ticks: Arc<AtomicUsize>,
     }
 
     impl Rig {
@@ -436,13 +507,17 @@ mod tests {
                 tx.try_send(msg).expect("inbox has room");
             }
             let pending = Pending::default();
-            let task = tokio::spawn(run_state(state, rx, pending.clone()));
+            let (flag, animating) = watch::channel(false);
+            let ticks = spawn_counted_ticker(tx.clone(), animating.clone());
+            let task = tokio::spawn(run_state(state, rx, pending.clone(), flag));
             Rig {
                 tx,
                 task,
                 pending,
                 spawned,
                 receivers,
+                animating,
+                ticks,
             }
         }
 
@@ -511,6 +586,27 @@ mod tests {
             finished.expect("run_state returns").expect("no panic");
             drop(self.tx);
         }
+    }
+
+    /// Runs the ticker for the state behind `inbox`, passing its ticks on
+    /// through a tap that counts them.
+    fn spawn_counted_ticker(
+        inbox: mpsc::Sender<StateMsg>,
+        animating: watch::Receiver<bool>,
+    ) -> Arc<AtomicUsize> {
+        let (tap, mut ticks) = mpsc::channel(INBOX);
+        tokio::spawn(tick_while_animating(tap, animating));
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        tokio::spawn(async move {
+            while let Some(tick) = ticks.recv().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if inbox.send(tick).await.is_err() {
+                    break;
+                }
+            }
+        });
+        count
     }
 
     fn new_session(attach: bool) -> ClientMessage {
@@ -906,5 +1002,51 @@ mod tests {
         rig.request(2, new_session(false)).await;
         let name = "w".to_owned();
         assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+    }
+
+    /// Asserts nothing reaches a client for a long stretch of virtual time.
+    /// With time paused the clock jumps ahead whenever every task is idle,
+    /// so this ends early only if a timer (the ticker's) makes the state
+    /// send something.
+    async fn assert_quiet(rx: &mut mpsc::Receiver<ServerMessage>, why: &str) {
+        let quiet = timeout(Duration::from_secs(60), rx.recv()).await;
+        assert!(quiet.is_err(), "{why}: got {quiet:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ticker_runs_only_while_animating() {
+        let mut rig = Rig::start();
+        let mut rx = rig.create(1).await;
+        assert_quiet(&mut rx, "no frames before anything is highlighted").await;
+        assert_eq!(rig.ticks.load(Ordering::SeqCst), 0);
+        assert!(!rig.animating.has_changed().unwrap());
+
+        rig.send(StateMsg::Highlight {
+            pane: PANE,
+            on: true,
+        })
+        .await;
+        frame(&mut rx).await;
+        assert!(rig.animating.has_changed().unwrap());
+        assert!(*rig.animating.borrow_and_update());
+        rig.output(b"x").await;
+        frame(&mut rx).await;
+        assert!(
+            !rig.animating.has_changed().unwrap(),
+            "the flag is only sent when it changes"
+        );
+        let start = Instant::now();
+        for _ in 0..PULSE_TICKS {
+            frame(&mut rx).await;
+        }
+        assert_eq!(start.elapsed(), TICK * u32::try_from(PULSE_TICKS).unwrap());
+        assert_quiet(&mut rx, "a steady highlight is not redrawn").await;
+        let ticks = rig.ticks.load(Ordering::SeqCst);
+        assert_eq!(
+            ticks,
+            usize::try_from(PULSE_TICKS).unwrap(),
+            "no ticks after the pulse"
+        );
+        assert!(!*rig.animating.borrow_and_update());
     }
 }

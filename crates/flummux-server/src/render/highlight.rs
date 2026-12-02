@@ -13,10 +13,6 @@ pub(crate) struct BorderStyle {
 
 /// Which pulse effects are on and what colour a highlight is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the state's highlight pulse")
-)]
 pub(crate) struct PulseOptions {
     /// Fade or alternate the border colour between base and highlight.
     pub(crate) colour: bool,
@@ -37,20 +33,12 @@ impl Default for PulseOptions {
 }
 
 /// Ticks in one pulse cycle.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the state's highlight pulse")
-)]
 pub(crate) const PULSE_PERIOD: u64 = 10;
 
 /// Ticks from fully highlighted to fully base.
 const HALF_PERIOD: u64 = PULSE_PERIOD / 2;
 
 /// Ticks a new highlight pulses before it turns steady.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the state's highlight pulse")
-)]
 pub(crate) const PULSE_TICKS: u64 = 30;
 
 /// The border style of a highlight `age` ticks after it began, over a `base`
@@ -58,10 +46,6 @@ pub(crate) const PULSE_TICKS: u64 = 30;
 ///
 /// The wave is a triangle: at the start of each period the border is fully
 /// highlighted, half a period later fully base, and back again.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the state's highlight pulse")
-)]
 pub(crate) fn border_style(options: PulseOptions, base: Color, age: u64) -> BorderStyle {
     let steady = BorderStyle {
         fg: options.highlight,
