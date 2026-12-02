@@ -110,11 +110,11 @@ pub struct Agents {
     pub allow: Vec<String>,
     /// Command kinds that need the user's confirmation.
     pub request: Vec<String>,
-    /// Command kinds agents may never run.
+    /// Command kinds agents are refused.
     pub deny: Vec<String>,
     /// Which panes agents may send input to.
     pub input: InputMode,
-    /// Warn when the file grants agents dangerous actions.
+    /// Warn when the file grants agents dangerous actions or `input = "any"`.
     pub warning: bool,
 }
 

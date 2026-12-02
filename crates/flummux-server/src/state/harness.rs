@@ -260,12 +260,8 @@ impl Harness {
     /// Runs `pane` and then `window`, which move client 1's focus to `%1`
     /// in `@0` and then to window `@1` (holding `%2`), as an agent. In safe
     /// mode both are denied, spawn nothing and leave the focus on `%0` in
-    /// `@0`; once `[dangerous]` lists the focus moves, both run.
-    pub(super) fn assert_agent_focus_moves_need_dangerous(
-        &mut self,
-        pane: Command,
-        window: Command,
-    ) {
+    /// `@0`; once `[agents] allow` lists the focus moves, both run.
+    pub(super) fn assert_agent_focus_moves_need_allow(&mut self, pane: Command, window: Command) {
         let spawned = self.spawned.lock().unwrap().len();
         let pane_denied = self.run(agent(7), pane.clone());
         assert_eq!(denied_kind(&pane_denied), Some(CommandKind::SelectPane));

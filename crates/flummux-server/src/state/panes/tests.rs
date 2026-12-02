@@ -129,7 +129,7 @@ fn agent_split_pane_is_owned_by_the_agent() {
 fn agent_focus_moves_need_dangerous() {
     let (mut h, _rx) = Harness::viewing(16);
     let (pane, window) = (split(0, Axis::LeftRight, true), new_window(0, true));
-    h.assert_agent_focus_moves_need_dangerous(pane, window);
+    h.assert_agent_focus_moves_need_allow(pane, window);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, SpawnError, SpawnSpec};
-use crate::settings::ServerConfig;
+use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
@@ -74,4 +74,12 @@ pub(crate) fn fake_state(
 pub(crate) fn config_from(toml: &str) -> ServerConfig {
     let config = flummux_config::parse(toml).expect("valid test configuration");
     ServerConfig::resolve(&config, Some("/bin/sh")).expect("resolvable test configuration")
+}
+
+/// A reload failure for the file at `path`.
+pub(crate) fn load_error(path: &str) -> LoadError {
+    LoadError::Settings {
+        path: path.into(),
+        source: SettingsError::option("prefix", "bad"),
+    }
 }

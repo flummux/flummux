@@ -316,3 +316,14 @@ fn renumbering_keeps_the_last_window() {
         .unwrap();
     assert_eq!(h.session(0).active, WindowId(2));
 }
+
+#[test]
+fn indices_at_the_top_of_the_range_do_not_overflow() {
+    let mut h = Harness::with_options(|o| o.renumber_windows = true);
+    h.state.config.windows.base_index = u32::MAX - 1;
+    h.create(None);
+    h.new_window(0, false);
+    h.new_window(0, false);
+    h.state.pane_exited(P0);
+    assert_eq!(h.session(0).windows.len(), 2);
+}

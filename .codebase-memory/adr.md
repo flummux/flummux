@@ -16,6 +16,8 @@ Crates and boundaries are in docs/architecture.md and architecture.toml. The ser
 - One `[agents]` table: lists override per-kind defaults, `access(kind)` is the one class table. Warn on dangerous grants (user's choice: allowing is legitimate but must be visible; `warning=false` silences). Requests are denied until a prompt exists.
 - Agents never run source-file: reload can rewrite policy, so an agent that edits a file and reloads would grant itself anything.
 - Reload: dispatch queues an Effect, a blocking task reads, the state applies whole (a slow disk cannot stall state; a bad file changes nothing). Declarative: the file over defaults, not accumulated, so the file is the truth; decoders reset so no stale prefix fires.
+- Shutdown: tokio's runtime waits for a started `spawn_blocking`, so a reload read hung on a FIFO swapped in between stat and open would stop the server exiting. Accepted: winning that race needs write access to the config path, which already controls the config.
+- Known gap: an agent with a shell in its own pane can edit the config (adding grants, `warning = false`) and wait for the human's next reload. Agents share the user's uid, so no file-level defence exists. The reload logs the warning.
 - Deferred: root-table bindings and escape-time (every byte needs decoding), history-limit (scrollback off), unbuilt-feature options.
 
 ## PATTERNS

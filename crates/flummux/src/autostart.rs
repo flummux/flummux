@@ -64,7 +64,7 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
     let Some(source) = config else {
         return Ok(());
     };
-    let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::msg)?;
+    let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::new)?;
     for warning in loaded.warnings() {
         let _ = writeln!(io::stderr(), "flummux: warning: {warning}");
     }
