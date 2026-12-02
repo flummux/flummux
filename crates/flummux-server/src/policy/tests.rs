@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{ClientId, PaneId};
+use flummux_config::Agents;
 
 const DANGEROUS_ONLY: [CommandKind; 5] = [
     CommandKind::AttachClient,
@@ -31,7 +32,7 @@ fn human() -> Actor {
 }
 
 fn dangerous(kind: CommandKind) -> Policy {
-    Policy::with_dangerous([kind], InputPolicy::OwnPanes)
+    Policy::with_dangerous([kind], InputMode::OwnPanes)
 }
 
 /// A dangerous-only command is denied when safe and allowed once listed.
@@ -112,7 +113,7 @@ fn focus_moves_are_denied_with_their_own_reason() {
         let denied = check(&Policy::safe(), &agent(1), kind, None);
         assert_eq!(
             denied.map_err(|d| d.reason),
-            Err("agents may not move a human's focus unless allowed under [dangerous]")
+            Err("agents may not move a human's focus unless allowed in [agents] allow")
         );
     }
 }
@@ -149,7 +150,7 @@ fn agent_input_to_other_pane_denied_in_safe_mode() {
 
 #[test]
 fn agent_input_anywhere_allowed_under_dangerous_any() {
-    let policy = Policy::with_dangerous([], InputPolicy::Any);
+    let policy = Policy::with_dangerous([], InputMode::Any);
     for owner in [None, Some(AgentId(2))] {
         let result = check(
             &policy,
@@ -174,4 +175,163 @@ fn command_kind_names_are_kebab_case() {
     assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
     assert_eq!(CommandKind::ResizePane.to_string(), "resize-pane");
     assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
+}
+
+fn agents(allow: &[&str], request: &[&str], deny: &[&str]) -> Agents {
+    let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+    Agents {
+        allow: owned(allow),
+        request: owned(request),
+        deny: owned(deny),
+        ..Agents::default()
+    }
+}
+
+fn from_lists(allow: &[&str], request: &[&str], deny: &[&str]) -> Result<Policy, SettingsError> {
+    Policy::from_config(&agents(allow, request, deny))
+}
+
+fn reason(policy: &Policy, kind: CommandKind) -> Result<&'static str, ()> {
+    match check(policy, &agent(1), kind, None) {
+        Ok(()) => Err(()),
+        Err(denied) => Ok(denied.reason),
+    }
+}
+
+#[test]
+fn names_round_trip() {
+    for kind in CommandKind::ALL {
+        assert_eq!(CommandKind::from_name(&kind.to_string()), Some(kind));
+    }
+    assert_eq!(CommandKind::from_name("kill-pane"), None);
+}
+
+#[test]
+fn empty_config_is_safe() {
+    let policy = Policy::from_config(&Agents::default()).unwrap();
+    assert_eq!(policy.warnings(), [] as [String; 0]);
+    for kind in CommandKind::ALL {
+        let owner = (kind == CommandKind::SendInput).then_some(PaneOwner(None));
+        assert_eq!(
+            check(&policy, &agent(1), kind, owner),
+            check(&Policy::safe(), &agent(1), kind, owner),
+        );
+    }
+}
+
+#[test]
+fn allow_grants_dangerous_with_warning() {
+    let policy = from_lists(&["select-pane", "detach-client"], &[], &[]).unwrap();
+    assert_eq!(
+        check(&policy, &agent(1), CommandKind::SelectPane, None),
+        Ok(())
+    );
+    assert_eq!(
+        policy.warnings(),
+        [
+            "agents may run dangerous actions: select-pane, detach-client (set warning = false in [agents] to hide this)"
+        ]
+    );
+    let mut quiet = agents(&["select-pane", "detach-client"], &[], &[]);
+    quiet.warning = false;
+    let quiet = Policy::from_config(&quiet).unwrap();
+    assert_eq!(quiet.warnings(), [] as [String; 0]);
+    assert_eq!(quiet.rules, policy.rules);
+}
+
+#[test]
+fn allowing_a_safe_kind_does_not_warn() {
+    let policy = from_lists(&["split-window"], &[], &[]).unwrap();
+    assert_eq!(policy.warnings(), [] as [String; 0]);
+}
+
+#[test]
+fn deny_tightens_safe_kind() {
+    let policy = from_lists(&[], &[], &["split-window"]).unwrap();
+    let denied = check(&policy, &agent(1), CommandKind::SplitPane, None);
+    assert_eq!(denied.map_err(|d| d.kind), Err(CommandKind::SplitPane));
+    assert!(
+        reason(&policy, CommandKind::SplitPane)
+            .unwrap()
+            .contains("[agents] deny")
+    );
+    assert_eq!(
+        check(&policy, &human(), CommandKind::SplitPane, None),
+        Ok(())
+    );
+}
+
+#[test]
+fn request_is_denied_until_prompt_exists() {
+    for name in ["select-pane", "split-window"] {
+        let policy = from_lists(&[], &[name], &[]).unwrap();
+        let kind = CommandKind::from_name(name).unwrap();
+        assert_eq!(
+            reason(&policy, kind),
+            Ok("needs the user's confirmation, which flummux cannot ask for yet")
+        );
+        assert_eq!(policy.warnings(), [] as [String; 0]);
+    }
+}
+
+#[test]
+fn kind_in_two_lists_is_an_error() {
+    let err = from_lists(&["select-pane"], &[], &["select-pane"]).unwrap_err();
+    assert_eq!(err.at, "[agents]");
+    assert!(err.message.contains("select-pane"));
+    assert!(err.message.contains("allow") && err.message.contains("deny"));
+}
+
+#[test]
+fn send_input_is_governed_by_input() {
+    for lists in [
+        (&["send-input"][..], &[][..], &[][..]),
+        (&[][..], &["send-input"][..], &[][..]),
+        (&[][..], &[][..], &["send-input"][..]),
+    ] {
+        let err = from_lists(lists.0, lists.1, lists.2).unwrap_err();
+        assert!(err.message.contains("input"), "{err}");
+    }
+}
+
+#[test]
+fn unknown_kind_is_an_error() {
+    let err = from_lists(&[], &["kill-pane"], &[]).unwrap_err();
+    assert_eq!(err.at, "[agents] request");
+    assert_eq!(err.message, "unknown command kind \"kill-pane\"");
+}
+
+#[test]
+fn input_modes() {
+    let unowned = Some(PaneOwner(None));
+    let own = Some(PaneOwner(Some(AgentId(1))));
+    let with_input = |input| {
+        Policy::from_config(&Agents {
+            input,
+            ..Agents::default()
+        })
+        .unwrap()
+    };
+
+    let any = with_input(InputMode::Any);
+    assert_eq!(
+        check(&any, &agent(1), CommandKind::SendInput, unowned),
+        Ok(())
+    );
+    assert_eq!(
+        any.warnings(),
+        ["agents may type into any pane (set warning = false in [agents] to hide this)"]
+    );
+
+    let confirm = with_input(InputMode::Confirm);
+    assert_eq!(
+        check(&confirm, &agent(1), CommandKind::SendInput, own),
+        Ok(())
+    );
+    let denied = check(&confirm, &agent(1), CommandKind::SendInput, unowned);
+    assert_eq!(
+        denied.map_err(|d| d.reason),
+        Err("needs the user's confirmation, which flummux cannot ask for yet")
+    );
+    assert_eq!(confirm.warnings(), [] as [String; 0]);
 }
