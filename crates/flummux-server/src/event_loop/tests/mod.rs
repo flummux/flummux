@@ -9,10 +9,10 @@ use flummux_config::{BindingSpec, Config, Origin};
 use super::*;
 use crate::bindings::KeyTable;
 use crate::model::PaneId;
-use crate::policy::Policy;
 use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
-use crate::testing::{ManualClock, Receivers, Spawned, fake_state};
+use crate::settings::ServerConfig;
+use crate::testing::{ManualClock, Receivers, Spawned, fake_state, test_config};
 
 /// Only a guard against hangs: every wait below ends on a condition.
 const GUARD: Duration = Duration::from_secs(10);
@@ -51,8 +51,11 @@ impl Rig {
     }
 
     fn run(keys: KeyTable, queued: Vec<StateMsg>) -> Rig {
-        let (mut state, spawned, receivers, clock) = fake_state(Policy::safe(), 16);
-        state.set_keys(keys);
+        let config = ServerConfig {
+            keys,
+            ..test_config()
+        };
+        let (state, spawned, receivers, clock) = fake_state(config, 16);
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");

@@ -15,8 +15,8 @@ use crate::clock::SystemClock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
-use crate::policy::Policy;
 use crate::pty::{PaneEvent, PtySpawner};
+use crate::settings::ServerConfig;
 use crate::state::State;
 
 /// How many messages may queue for the state task.
@@ -251,19 +251,12 @@ fn may_exit(
 /// A state whose panes run on real PTYs and report to `inbox`, for
 /// [`run_state`] to consume.
 pub(crate) fn pty_state(
-    policy: Policy,
-    default_command: Vec<String>,
+    config: ServerConfig,
     pane_env: Vec<(String, String)>,
     inbox: &mpsc::Sender<StateMsg>,
 ) -> State {
     let spawner = PtySpawner::new(forward_pane_events(inbox.clone()));
-    State::new(
-        policy,
-        Box::new(spawner),
-        default_command,
-        pane_env,
-        Box::new(SystemClock),
-    )
+    State::new(config, Box::new(spawner), pane_env, Box::new(SystemClock))
 }
 
 /// A channel for pane events whose contents are passed on to the state in

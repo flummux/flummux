@@ -4,11 +4,12 @@
 use std::os::unix::fs::MetadataExt;
 use std::time::Duration;
 
+use flummux_config::{Config, Options};
 use flummux_protocol::{
     Cell, CellWidth, ClientMessage, FrameUpdate, ServerMessage, Size, SocketPaths,
     client_handshake, read_message, resolve, write_message,
 };
-use flummux_server::{ServeError, ServeOptions, ServeOutcome, serve};
+use flummux_server::{ServeError, ServeOptions, ServeOutcome, ServerConfig, serve};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
@@ -39,8 +40,15 @@ pub(crate) fn temp_paths() -> (TempDir, SocketPaths) {
 
 /// The options every test server runs with: panes default to `/bin/sh`.
 pub(crate) fn options(paths: &SocketPaths) -> ServeOptions {
+    options_with(paths, |_| ())
+}
+
+/// Like [`options`], with the `[options]` table changed by `edit` first.
+pub(crate) fn options_with(paths: &SocketPaths, edit: impl FnOnce(&mut Options)) -> ServeOptions {
+    let mut config = Config::default();
+    edit(&mut config.options);
     ServeOptions {
-        default_command: vec!["/bin/sh".into()],
+        config: ServerConfig::resolve(&config, Some("/bin/sh")).expect("valid test options"),
         ..ServeOptions::new(paths.clone())
     }
 }
@@ -57,13 +65,25 @@ pub(crate) struct TestServer {
 impl TestServer {
     /// Starts a server in a new temporary directory.
     pub(crate) fn start() -> TestServer {
+        TestServer::start_with(|_| ())
+    }
+
+    /// Starts a server in a new temporary directory, with the `[options]`
+    /// table changed by `edit`.
+    pub(crate) fn start_with(edit: impl FnOnce(&mut Options)) -> TestServer {
         let (dir, paths) = temp_paths();
-        TestServer::start_in(dir, paths)
+        let opts = options_with(&paths, edit);
+        TestServer::start_options(dir, paths, opts)
     }
 
     /// Starts a server on `paths`, which live in `dir`.
     pub(crate) fn start_in(dir: TempDir, paths: SocketPaths) -> TestServer {
-        let task = tokio::spawn(serve(options(&paths)));
+        let opts = options(&paths);
+        TestServer::start_options(dir, paths, opts)
+    }
+
+    fn start_options(dir: TempDir, paths: SocketPaths, opts: ServeOptions) -> TestServer {
+        let task = tokio::spawn(serve(opts));
         TestServer {
             paths,
             task,
