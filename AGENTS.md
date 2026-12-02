@@ -64,14 +64,9 @@ reason is itself a lint error.
   Policy checks live only there. No front end (keybinding, CLI, MCP) changes
   state directly.
 - No `alacritty_terminal` type appears outside the `Screen` wrapper module.
-- `unsafe` is forbidden everywhere except `crates/flummux-pty/src/spawn.rs`,
-  which has two blocks: the `pre_exec` hook that makes a pane's child a
-  session leader with the PTY as its controlling terminal, and tokio's
-  `AsyncFd::register` for the PTY master, whose checked constructor is
-  deprecated (both approved by the user, 2026-12-01 and 2026-12-02). Every other
-  crate root starts with `#![forbid(unsafe_code)]`. Lifting this for any other
-  module needs the user's approval, and every `unsafe` block needs a
-  `// SAFETY:` comment.
+- A new `unsafe` block, or `unsafe` anywhere outside
+  `crates/flummux-pty/src/spawn.rs`, needs the user's approval. Every
+  `unsafe` block has a `// SAFETY:` comment.
 - Changing the wire protocol means bumping the protocol version and keeping the
   handshake able to reject mismatched peers cleanly.
 
@@ -86,8 +81,13 @@ reason is itself a lint error.
 **Size and clarity**
 - Functions stay under 80 lines (clippy `too_many_lines`). Split large modules
   rather than growing them.
-- Every public item has a doc comment (`missing_docs`). Comments explain *why*,
-  not *what*.
+- Every public item has a doc comment (`missing_docs`), and doc comments
+  stay true when the code changes.
+- No comments that narrate what the code does: if it is hard to follow,
+  refactor it (name a constant, extract a function). A comment that records
+  why a choice was made belongs in the commit message; a hack it would justify gets
+  fixed instead. Comments that explain a constraint the code must keep (an
+  ordering, a platform quirk, a `SAFETY` argument) stay.
 
 **Dependencies**
 - Don't add a dependency for something a few lines of code can do. When you add
