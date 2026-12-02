@@ -1,10 +1,8 @@
 //! The pane layout of a window: a binary tree of splits and its geometry.
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by select-pane and resize-pane")
-)]
 mod navigate;
+
+pub(crate) use navigate::cycle;
 
 use std::mem;
 
@@ -154,9 +152,7 @@ struct Division<'a> {
     axis: Axis,
     first: &'a Node,
     second: &'a Node,
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by resize-pane"))]
     bounds: Bounds,
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by resize-pane"))]
     first_len: u16,
     /// The first child, the separator and the second child.
     rects: [Rect; 3],
@@ -351,7 +347,8 @@ impl Layout {
         (panes, seps)
     }
 
-    fn whole(&self) -> Rect {
+    /// The whole window, as a rectangle at the origin.
+    pub(crate) fn whole(&self) -> Rect {
         let Size { cols, rows } = self.size();
         Rect {
             col: 0,

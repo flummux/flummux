@@ -4,9 +4,9 @@ use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use super::State;
-use crate::command::{Actor, Axis, Command, CommandError, Outcome};
+use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome};
 use crate::model::{AgentId, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
-use crate::policy::Policy;
+use crate::policy::{Denied, InputPolicy, Policy};
 use crate::pty::{PaneRequest, SpawnSpec};
 use crate::testing::{Receivers, Spawned, fake_state};
 
@@ -197,6 +197,64 @@ impl Harness {
             Ok(Outcome::WindowCreated { window, pane }) => (window, pane),
             other => panic!("new-window failed: {other:?}"),
         }
+    }
+
+    /// Runs each `select-window` or `select-pane` command in turn as client
+    /// 1's human, asserting that it reports the paired outcome and that
+    /// client 1's focus is then on the window or pane it names.
+    pub(super) fn assert_selects(&mut self, steps: &[(Command, Outcome)]) {
+        for (cmd, expected) in steps {
+            let outcome = self.run(human(1), cmd.clone());
+            assert_eq!(
+                outcome.as_ref().ok(),
+                Some(expected),
+                "{cmd:?}: {outcome:?}"
+            );
+            let focus = self.state.focus(ClientId(1)).unwrap();
+            let focused = match *expected {
+                Outcome::WindowSelected { window } => focus.window == window,
+                Outcome::PaneSelected { pane } => focus.pane == pane,
+                _ => false,
+            };
+            assert!(focused, "{cmd:?} left client 1's focus at {focus:?}");
+        }
+    }
+
+    /// Runs `pane` and then `window`, which move client 1's focus to `%1`
+    /// in `@0` and then to window `@1` (holding `%2`), as an agent. In safe
+    /// mode both are denied, spawn nothing and leave the focus on `%0` in
+    /// `@0`; once `[dangerous]` lists the focus moves, both run.
+    pub(super) fn assert_agent_focus_moves_need_dangerous(
+        &mut self,
+        pane: Command,
+        window: Command,
+    ) {
+        let spawned = self.spawned.lock().unwrap().len();
+        let pane_denied = self.run(agent(7), pane.clone());
+        assert_eq!(denied_kind(&pane_denied), Some(CommandKind::SelectPane));
+        let window_denied = self.run(agent(7), window.clone());
+        assert_eq!(denied_kind(&window_denied), Some(CommandKind::SelectWindow));
+        assert_eq!(self.spawned.lock().unwrap().len(), spawned);
+        let focus = self.state.focus(ClientId(1)).unwrap();
+        assert_eq!((focus.window, focus.pane), (WindowId(0), PaneId(0)));
+
+        self.state.policy = Policy::with_dangerous(
+            [CommandKind::SelectPane, CommandKind::SelectWindow],
+            InputPolicy::OwnPanes,
+        );
+        self.run(agent(7), pane).unwrap();
+        assert_eq!(self.focus_of(0), (P1, Some(P0)));
+        self.run(agent(7), window).unwrap();
+        let focus = self.state.focus(ClientId(1)).unwrap();
+        assert_eq!((focus.window, focus.pane), (WindowId(1), P2));
+    }
+}
+
+/// The kind of command policy refused, if it did.
+fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
+    match result {
+        Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
+        _ => None,
     }
 }
 

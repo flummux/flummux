@@ -36,10 +36,7 @@ impl State {
         let new = self.next_pane_id();
         let window = self.window(loc).ok_or(CommandError::PaneNotFound(pane))?;
         let mut layout = window.layout.clone();
-        layout.split(pane, new, axis).map_err(|err| match err {
-            LayoutError::TooSmall(id) => CommandError::PaneTooSmall(id),
-            LayoutError::PaneNotFound(id) => CommandError::PaneNotFound(id),
-        })?;
+        layout.split(pane, new, axis).map_err(layout_error)?;
         let rect = layout.rect_of(new).ok_or(CommandError::PaneNotFound(new))?;
         let spawned = self.spawn_in(actor, loc.session, start, rect.size())?;
         let window = self
@@ -51,8 +48,7 @@ impl State {
         if focus {
             set_active(window, new);
         }
-        self.sync_panes(loc.session);
-        self.mark_dirty(loc.session);
+        self.relayout(loc.session);
         Ok(Outcome::PaneCreated { pane: new })
     }
 
@@ -79,9 +75,16 @@ impl State {
         window.panes.remove(&pane);
         window.zoomed = false;
         refocus(window, pane, &order);
-        self.sync_panes(loc.session);
-        self.mark_dirty(loc.session);
+        self.relayout(loc.session);
         false
+    }
+}
+
+/// The error a refused layout change is reported as.
+pub(super) fn layout_error(err: LayoutError) -> CommandError {
+    match err {
+        LayoutError::TooSmall(id) => CommandError::PaneTooSmall(id),
+        LayoutError::PaneNotFound(id) => CommandError::PaneNotFound(id),
     }
 }
 
@@ -120,10 +123,7 @@ mod tests {
         CWD, Harness, P0, P1, P2, P3, agent, drain, human, new_window, split, type_into,
     };
     use super::*;
-    use crate::command::{Command, CommandKind};
-    use crate::model::{ClientId, WindowId};
-    use crate::policy::{Denied, InputPolicy, Policy};
-    use crate::pty::SpawnError;
+    use crate::{command::Command, policy::Policy, pty::SpawnError};
 
     #[test]
     fn send_input_writes_to_pane() {
@@ -245,36 +245,11 @@ mod tests {
         h.assert_agent_owns(7, 1);
     }
 
-    fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
-        match result {
-            Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
-            _ => None,
-        }
-    }
-
     #[test]
     fn agent_focus_moves_need_dangerous() {
         let (mut h, _rx) = Harness::viewing(16);
-        let split_denied = h.run(agent(7), split(0, Axis::LeftRight, true));
-        assert_eq!(denied_kind(&split_denied), Some(CommandKind::SelectPane));
-        let window_denied = h.run(agent(7), new_window(0, true));
-        assert_eq!(denied_kind(&window_denied), Some(CommandKind::SelectWindow));
-        assert_eq!(h.spawned.lock().unwrap().len(), 1);
-        let focus = h.state.focus(ClientId(1)).unwrap();
-        assert_eq!((focus.window, focus.pane), (WindowId(0), P0));
-
-        h.state.policy = Policy::with_dangerous(
-            [CommandKind::SelectPane, CommandKind::SelectWindow],
-            InputPolicy::OwnPanes,
-        );
-        h.run(agent(7), split(0, Axis::LeftRight, true)).unwrap();
-        assert_eq!(h.state.focus(ClientId(1)).unwrap().pane, P1);
-        let Ok(Outcome::WindowCreated { window, pane }) = h.run(agent(7), new_window(0, true))
-        else {
-            panic!("new-window under [dangerous] failed");
-        };
-        let focus = h.state.focus(ClientId(1)).unwrap();
-        assert_eq!((focus.window, focus.pane), (window, pane));
+        let (pane, window) = (split(0, Axis::LeftRight, true), new_window(0, true));
+        h.assert_agent_focus_moves_need_dangerous(pane, window);
     }
 
     #[test]

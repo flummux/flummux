@@ -107,6 +107,18 @@ fn other(axis: Axis) -> Axis {
     }
 }
 
+/// The item after `from` in `items`, or before it if not `forward`,
+/// wrapping. `None` if `from` is missing or the only item.
+pub(crate) fn cycle<T: Copy + PartialEq>(items: &[T], from: T, forward: bool) -> Option<T> {
+    let at = items.iter().position(|&item| item == from)?;
+    let to = if forward {
+        (at + 1) % items.len()
+    } else {
+        (at + items.len() - 1) % items.len()
+    };
+    (to != at).then(|| items[to])
+}
+
 impl Layout {
     /// The pane to move to from `pane` in `dir`, wrapping at the window edge.
     /// Of the panes in the way, the one sharing most of `pane`'s side wins,
@@ -148,14 +160,7 @@ impl Layout {
     }
 
     fn step(&self, pane: PaneId, forward: bool) -> Option<PaneId> {
-        let panes = self.panes();
-        let at = panes.iter().position(|&id| id == pane)?;
-        let to = if forward {
-            (at + 1) % panes.len()
-        } else {
-            (at + panes.len() - 1) % panes.len()
-        };
-        (to != at).then(|| panes[to])
+        cycle(&self.panes(), pane, forward)
     }
 
     /// Moves a border of `pane` `cells` cells in `dir`: the one after it if

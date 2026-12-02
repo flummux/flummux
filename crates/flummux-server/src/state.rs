@@ -11,6 +11,7 @@ use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Wind
 use crate::policy::{self, PaneOwner, Policy};
 use crate::pty::PaneSpawner;
 
+mod arrange;
 mod events;
 #[cfg(test)]
 mod harness;
@@ -119,6 +120,14 @@ impl State {
                 cwd,
                 focus,
             } => self.new_window(actor, session, Start { command, cwd }, focus),
+            Command::SelectWindow { session, target } => self.select_window(session, target),
+            Command::SelectPane { window, target } => self.select_pane(window, target),
+            Command::ResizePane {
+                pane,
+                direction,
+                cells,
+            } => self.resize_pane(pane, direction, cells),
+            Command::ZoomPane { window } => self.zoom_pane(window),
         }
     }
 
@@ -186,6 +195,14 @@ impl State {
         })
     }
 
+    /// Window `id` and the session it is in, for changing.
+    fn window_by_id_mut(&mut self, id: WindowId) -> Result<(SessionId, &mut Window), CommandError> {
+        self.sessions
+            .values_mut()
+            .find_map(|session| Some((session.id, session.windows.get_mut(&id)?)))
+            .ok_or(CommandError::WindowNotFound(id))
+    }
+
     /// Who owns `pane`; unowned when it does not exist, so an agent probing
     /// unknown ids is refused by policy rather than told what exists.
     fn owner_of(&self, pane: PaneId) -> PaneOwner {
@@ -233,6 +250,13 @@ impl State {
         let id = WindowId(self.next_window);
         self.next_window += 1;
         id
+    }
+
+    /// Fits `session`'s panes to their layouts after one of its windows
+    /// changed, and marks it as needing new frames.
+    fn relayout(&mut self, session: SessionId) {
+        self.sync_panes(session);
+        self.mark_dirty(session);
     }
 
     /// Marks `session` as needing new frames.

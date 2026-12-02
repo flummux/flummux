@@ -16,7 +16,9 @@ mod state;
 #[cfg(test)]
 mod testing;
 
-pub use command::{Actor, Axis, Command, CommandError, CommandKind, Direction, Outcome};
+pub use command::{
+    Actor, Axis, Command, CommandError, CommandKind, Direction, Outcome, PaneTarget, WindowTarget,
+};
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 pub use policy::{Denied, InputPolicy, Policy};
