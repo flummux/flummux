@@ -9,7 +9,7 @@ Crates and boundaries are in docs/architecture.md and architecture.toml. The ser
 
 Config (flummux-config): `load` stats the path before opening it (opening a FIFO blocks), accepts only regular files of at most 1 MiB, and reads through `take(MAX + 1)` so a file that grows after the stat is still refused. `Config::bindings` flattens defaults, `[actions]` and `[bindings]` into `BindingSpec`s without parsing key or command names (the server does).
 
-Command lines (server `bindings/parse.rs`): a hand-written tokenizer (whitespace, single or double quotes, no escapes; `''` is an empty word) and a `SPECS` table, one `Spec` per command. A command takes at most one flag, and a second is a `BadArgument`: flags are mutually exclusive, so conflict detection is one rule in `scan`. Combined short flags (`-hv`) are unknown. `command_for` returns `None` for `SendPrefix` and `SourceFile`: the key handler runs them.
+Command lines (server `bindings/parse.rs`): a hand-written tokenizer (whitespace, single or double quotes, no escapes; `''` is an empty word) and a `SPECS` table, one `Spec` per command. A command takes at most one flag, and a second is a `BadArgument`: flags are mutually exclusive, so conflict detection is one rule in `scan`. Combined short flags (`-hv`) are unknown. `command_for` is `None` only for `SendPrefix`. `source-file` is two-phase: dispatch queues an `Effect`, a blocking task reads the file, the state applies the result whole.
 
 Key table (`bindings/mod.rs`): two user specs on one resolved `Key` (any spelling) are an error naming both, so aliases cannot silently win.
 

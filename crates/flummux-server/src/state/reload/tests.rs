@@ -1,0 +1,153 @@
+use std::path::PathBuf;
+
+use flummux_config::{Agents, ConfigSource, InputMode};
+
+use super::super::harness::{Harness, WindowId, agent, human};
+use super::*;
+use crate::command::{Axis, Command, CommandKind, PaneTarget};
+use crate::policy::Policy;
+use crate::testing::config_from;
+
+fn source(path: &str) -> ConfigSource {
+    ConfigSource {
+        path: path.into(),
+        required: true,
+    }
+}
+
+fn source_file(path: Option<&str>) -> Command {
+    Command::SourceFile {
+        path: path.map(PathBuf::from),
+    }
+}
+
+fn reloading(own: Option<&str>, home: Option<&str>) -> Harness {
+    let mut h = Harness::safe();
+    h.state.reload = ReloadEnv {
+        source: own.map(source),
+        home: home.map(PathBuf::from),
+        shell: Some("/bin/sh".into()),
+    };
+    h
+}
+
+fn permissive() -> Policy {
+    let allow = CommandKind::ALL
+        .into_iter()
+        .filter(|kind| !matches!(kind, CommandKind::SourceFile | CommandKind::SendInput))
+        .map(|kind| kind.to_string())
+        .collect();
+    let agents = Agents {
+        allow,
+        input: InputMode::Any,
+        ..Agents::default()
+    };
+    Policy::from_config(&agents).unwrap()
+}
+
+#[test]
+fn agent_source_file_is_always_denied() {
+    for policy in [Policy::safe(), permissive()] {
+        let mut h = Harness::new(policy, 16);
+        h.state.reload.source = Some(source("/etc/flummux.toml"));
+        let denied = h.run(agent(1), source_file(None));
+        assert!(
+            matches!(denied, Err(CommandError::Denied(d)) if d.kind == CommandKind::SourceFile),
+            "{denied:?}"
+        );
+        let explicit = h.run(agent(1), source_file(Some("/x.toml")));
+        assert!(matches!(explicit, Err(CommandError::Denied(_))));
+        assert_eq!(h.state.take_effects(), []);
+        assert!(h.run(human(1), source_file(None)).is_ok());
+    }
+}
+
+#[test]
+fn source_file_queues_a_load() {
+    let mut h = reloading(Some("/etc/flummux.toml"), None);
+    let before = h.state.config.clone();
+    let outcome = h.run(human(1), source_file(None)).unwrap();
+    assert_eq!(outcome, Outcome::ReloadQueued);
+    assert_eq!(
+        h.state.take_effects(),
+        [Effect::LoadConfig(source("/etc/flummux.toml"))]
+    );
+    assert_eq!(h.state.take_effects(), []);
+    assert_eq!(h.state.config, before);
+}
+
+#[test]
+fn path_rules() {
+    let mut h = reloading(Some("/own.toml"), Some("/h"));
+    let queued = |h: &mut Harness, path: Option<&str>| {
+        h.run(human(1), source_file(path)).unwrap();
+        h.state.take_effects()
+    };
+    assert_eq!(
+        queued(&mut h, Some("~/x.toml")),
+        [Effect::LoadConfig(source("/h/x.toml"))]
+    );
+    assert_eq!(
+        queued(&mut h, Some("/abs/y.toml")),
+        [Effect::LoadConfig(source("/abs/y.toml"))]
+    );
+    assert_eq!(
+        queued(&mut h, None),
+        [Effect::LoadConfig(source("/own.toml"))]
+    );
+    let relative = h.run(human(1), source_file(Some("x.toml"))).unwrap_err();
+    assert_eq!(
+        relative.to_string(),
+        "source-file needs an absolute path: x.toml"
+    );
+    assert_eq!(h.state.take_effects(), []);
+
+    let mut bare = reloading(None, None);
+    let missing = bare.run(human(1), source_file(None)).unwrap_err();
+    assert_eq!(missing.to_string(), "no config file to reload");
+    let homeless = bare
+        .run(human(1), source_file(Some("~/x.toml")))
+        .unwrap_err();
+    assert_eq!(
+        homeless.to_string(),
+        "source-file needs an absolute path: ~/x.toml"
+    );
+    assert_eq!(bare.state.take_effects(), []);
+}
+
+#[test]
+fn apply_replaces_policy() {
+    let mut h = Harness::viewing_split(&[(0, Axis::LeftRight, false)]).0;
+    let select = Command::SelectPane {
+        window: WindowId(0),
+        target: PaneTarget::Next,
+    };
+    assert!(h.run(agent(7), select.clone()).is_err());
+    h.state
+        .apply_config(config_from("[agents]\nallow = [\"select-pane\"]\n"));
+    assert!(h.run(agent(7), select).is_ok());
+}
+
+#[test]
+fn failed_reload_changes_nothing() {
+    let mut h = Harness::safe();
+    h.state
+        .apply_config(config_from("[options]\nprefix = \"C-a\"\n"));
+    let before = h.state.config.clone();
+    h.state
+        .config_loaded(Err("/c.toml: [options] prefix: bad".into()));
+    assert_eq!(h.state.config, before);
+}
+
+#[test]
+fn existing_windows_keep_indices() {
+    let mut h = Harness::with_session();
+    h.new_window(0, true);
+    h.state
+        .apply_config(config_from("[options]\nbase-index = 1\n"));
+    let indices =
+        |h: &Harness| -> Vec<u32> { h.session(0).windows.values().map(|w| w.index).collect() };
+    assert_eq!(indices(&h), [0, 1]);
+    h.new_window(0, true);
+    assert_eq!(indices(&h), [0, 1, 2]);
+}

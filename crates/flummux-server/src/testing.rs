@@ -10,7 +10,7 @@ pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, SpawnError, SpawnSpec};
 use crate::settings::ServerConfig;
-use crate::state::State;
+use crate::state::{ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
@@ -60,6 +60,18 @@ pub(crate) fn fake_state(
     };
     let env = vec![("FLUMMUX".to_owned(), "sock,1".to_owned())];
     let clock = ManualClock::default();
-    let state = State::new(config, Box::new(fake), env, Box::new(clock.clone()));
+    let state = State::new(
+        config,
+        Box::new(fake),
+        env,
+        Box::new(clock.clone()),
+        ReloadEnv::default(),
+    );
     (state, spawned, receivers, clock)
+}
+
+/// The configuration `toml` describes, resolved with `/bin/sh` as the shell.
+pub(crate) fn config_from(toml: &str) -> ServerConfig {
+    let config = flummux_config::parse(toml).expect("valid test configuration");
+    ServerConfig::resolve(&config, Some("/bin/sh")).expect("resolvable test configuration")
 }

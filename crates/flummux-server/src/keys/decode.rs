@@ -139,10 +139,6 @@ impl PrefixDecoder {
     }
 
     /// Forgets a half-typed key and any repeat in progress.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used when a reload resets the decoders")
-    )]
     pub(crate) fn reset(&mut self) {
         *self = PrefixDecoder::default();
     }

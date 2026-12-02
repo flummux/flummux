@@ -21,7 +21,6 @@ pub(crate) enum Access {
     /// Governed by `[agents] input`, not by the lists.
     Input,
     /// Denied whatever the config says.
-    #[expect(dead_code, reason = "no kind is Never until source-file exists")]
     Never,
 }
 
@@ -39,6 +38,7 @@ pub(crate) fn access(kind: CommandKind) -> Access {
         | CommandKind::SelectPane
         | CommandKind::SelectWindow => Access::Dangerous,
         CommandKind::SendInput => Access::Input,
+        CommandKind::SourceFile => Access::Never,
     }
 }
 

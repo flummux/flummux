@@ -1,4 +1,5 @@
 use super::*;
+use flummux_protocol::Cell;
 
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>, input: &[u8]) {
@@ -14,18 +15,21 @@ async fn prefix_d_from_client_detaches_it() {
     assert_input_detaches(&rig, &mut rx, b"\x02d").await;
 }
 
-/// Whether `update` draws `ch` at `row`, `col`.
-fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
-    update.runs.iter().any(|run| {
-        let cell = col
-            .checked_sub(run.col)
-            .and_then(|first| run.cells.get(usize::from(first)));
-        run.row == row && cell.is_some_and(|c| c.ch == ch)
+/// The cell `update` draws at `row`, `col`, if it draws one.
+pub(super) fn cell_at(update: &FrameUpdate, row: u16, col: u16) -> Option<&Cell> {
+    update.runs.iter().find_map(|run| {
+        let first = col.checked_sub(run.col)?;
+        run.cells.get(usize::from(first)).filter(|_| run.row == row)
     })
 }
 
+/// Whether `update` draws `ch` at `row`, `col`.
+fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
+    cell_at(update, row, col).is_some_and(|cell| cell.ch == ch)
+}
+
 /// Asserts that nothing has been written to `pane` so far.
-fn assert_no_write(pane: &mut mpsc::Receiver<PaneRequest>) {
+pub(super) fn assert_no_write(pane: &mut mpsc::Receiver<PaneRequest>) {
     while let Ok(request) = pane.try_recv() {
         assert!(matches!(request, PaneRequest::Resize(_)), "{request:?}");
     }
