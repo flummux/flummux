@@ -2,12 +2,15 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::ExitStatus;
+use std::time::Duration;
 
 use flummux_protocol::Size;
 use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::model::PaneId;
 
@@ -15,6 +18,12 @@ use crate::model::PaneId;
 const MAX_CHUNK: usize = 64 * 1024;
 /// How many requests may queue for a pane before senders wait.
 const REQUEST_QUEUE: usize = 256;
+/// How long to keep collecting output after the pane's process has exited, for
+/// a descendant that still holds the slave open.
+const EXIT_DRAIN: Duration = Duration::from_millis(250);
+/// How long a pane's process gets to react to the hang-up once its handle is
+/// dropped, before it is killed.
+const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// What to run in a pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,12 +179,33 @@ impl PaneSpawner for PtySpawner {
     }
 }
 
+/// What the write task needs from a pane's input side. A trait only so tests
+/// can stall a write at a known point; production has one implementation.
+trait PaneWriter: Send {
+    /// Writes all of `bytes`, waiting while the child is not reading.
+    fn write_all(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), String>> + Send;
+    /// Changes the terminal size.
+    fn resize(&self, size: PtySize) -> Result<(), String>;
+}
+
+impl PaneWriter for PtyWriter {
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), String> {
+        AsyncWriteExt::write_all(self, bytes)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    fn resize(&self, size: PtySize) -> Result<(), String> {
+        PtyWriter::resize(self, size).map_err(|e| e.to_string())
+    }
+}
+
 /// Applies requests until the handle is dropped or the PTY stops accepting
 /// them. Dropping `hangup` on the way out tells the reader to let go of the
 /// master: it holds the other half, so without that the master would stay open
 /// and the child would never see a hang-up.
-async fn write_task(
-    mut writer: PtyWriter,
+async fn write_task<W: PaneWriter>(
+    mut writer: W,
     mut requests: mpsc::Receiver<PaneRequest>,
     mut handle_dropped: oneshot::Receiver<()>,
     hangup: oneshot::Sender<()>,
@@ -192,12 +222,8 @@ async fn write_task(
         let Some(request) = request else { break };
         let apply = async {
             match request {
-                PaneRequest::Write(bytes) => {
-                    writer.write_all(&bytes).await.map_err(|e| e.to_string())
-                }
-                PaneRequest::Resize(size) => {
-                    writer.resize(pty_size(size)).map_err(|e| e.to_string())
-                }
+                PaneRequest::Write(bytes) => writer.write_all(&bytes).await,
+                PaneRequest::Resize(size) => writer.resize(pty_size(size)),
             }
         };
         let result = tokio::select! {
@@ -226,11 +252,29 @@ async fn read_task(
     mut hangup: oneshot::Receiver<()>,
 ) {
     let mut buf = vec![0; MAX_CHUNK];
+    let mut drain_until = None;
+    let mut cancelled = false;
     loop {
         let read = tokio::select! {
-            read = reader.read(&mut buf) => read,
+            read = async {
+                match drain_until {
+                    Some(deadline) => timeout_at(deadline, reader.read(&mut buf))
+                        .await
+                        .unwrap_or(Ok(0)),
+                    None => reader.read(&mut buf).await,
+                }
+            } => read,
             // Only ever resolves with `Err`: the sender is dropped, never used.
-            _ = &mut hangup => break,
+            _ = &mut hangup => {
+                cancelled = true;
+                break;
+            }
+            // The slave can stay open after the process exits (a background
+            // job holds it), so EOF alone cannot be relied on to end the pane.
+            _ = child.wait(), if drain_until.is_none() => {
+                drain_until = Some(Instant::now() + EXIT_DRAIN);
+                continue;
+            }
         };
         match read {
             Ok(0) => break,
@@ -240,6 +284,7 @@ async fn read_task(
                     bytes: buf[..n].to_vec(),
                 };
                 if events.send(output).await.is_err() {
+                    cancelled = true;
                     break;
                 }
             }
@@ -252,18 +297,30 @@ async fn read_task(
     // Release the master before waiting, so a child that is still running is
     // hung up on rather than waited for forever.
     drop(reader);
-    if let Err(err) = child.wait().await {
+    if let Err(err) = reap(&mut child, cancelled).await {
         tracing::warn!(%pane, %err, "waiting for the pane's process failed");
     }
     // The receiver being gone means the server is shutting down.
     let _ = events.send(PaneEvent::Exited { pane }).await;
 }
 
+/// Waits for the pane's process. When the pane was cancelled nobody wants its
+/// output, so a process that outlasts the hang-up and [`TEARDOWN_GRACE`] (one
+/// that ignores `SIGHUP`) is killed rather than waited for forever.
+async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus> {
+    if !cancelled {
+        return child.wait().await;
+    }
+    if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
+        return status;
+    }
+    child.start_kill()?;
+    child.wait().await
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
-
-    use tokio::time::timeout;
 
     use super::*;
 
@@ -349,15 +406,57 @@ mod tests {
         collect_until_exit(&mut rx).await;
     }
 
+    /// A writer whose first write signals that it started and then never
+    /// completes, like a write to a child that is not reading.
+    struct Stalled(Option<oneshot::Sender<()>>);
+
+    impl PaneWriter for Stalled {
+        async fn write_all(&mut self, _: &[u8]) -> Result<(), String> {
+            if let Some(started) = self.0.take() {
+                let _ = started.send(());
+            }
+            std::future::pending().await
+        }
+
+        fn resize(&self, _: PtySize) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
     #[tokio::test]
     async fn dropping_handle_ends_a_pane_blocked_in_a_write() {
-        // `sleep` never reads. Raw mode makes the line discipline queue input
-        // instead of discarding the overflow, so the writer blocks once it is
-        // full. Output is awaited first so the flood cannot beat `stty`.
-        let (handle, mut rx) = start(sh("stty raw -echo; printf R; sleep 60"));
+        let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
+        let (handle, alive_rx) = PaneHandle::new(tx);
+        let (hangup_tx, hangup_rx) = oneshot::channel();
+        let (started_tx, started_rx) = oneshot::channel();
+        let task = tokio::spawn(write_task(
+            Stalled(Some(started_tx)),
+            rx,
+            alive_rx,
+            hangup_tx,
+        ));
+        let write = PaneRequest::Write(vec![0]);
+        handle.tx.send(write).await.expect("task is listening");
+        // Dropping any earlier could let the task skip the write altogether.
+        started_rx.await.expect("the write started");
+        drop(handle);
+        timeout(GUARD, task)
+            .await
+            .expect("the task ends")
+            .expect("the task does not panic");
+        assert!(hangup_rx.await.is_err(), "the reader is told to let go");
+    }
+
+    #[tokio::test]
+    async fn exits_when_a_background_job_keeps_the_pty_open() {
+        let (_handle, mut rx) = start(sh("sleep 5 & printf done"));
+        assert!(collect_until_exit(&mut rx).await.contains("done"));
+    }
+
+    #[tokio::test]
+    async fn dropping_handle_ends_a_pane_that_ignores_hangup() {
+        let (handle, mut rx) = start(sh("trap '' HUP; printf R; while :; do sleep 1; done"));
         collect(&mut rx, Some("R")).await;
-        let flood = PaneRequest::Write(vec![b'x'; 1024 * 1024]);
-        handle.tx.send(flood).await.expect("pane is listening");
         drop(handle);
         collect_until_exit(&mut rx).await;
     }
@@ -384,10 +483,8 @@ mod tests {
 
     #[tokio::test]
     async fn missing_binary_is_an_error_not_a_panic() {
-        let (events, mut rx) = mpsc::channel(8);
+        let (events, _rx) = mpsc::channel(8);
         let result = PtySpawner::new(events).spawn(PANE, spec(&["/nonexistent"]), SIZE);
-        if let Ok(_handle) = result {
-            collect_until_exit(&mut rx).await;
-        }
+        assert!(matches!(result, Err(SpawnError::Pty(_))), "{result:?}");
     }
 }
