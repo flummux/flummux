@@ -213,6 +213,37 @@ pub enum CommandKind {
     ZoomPane,
 }
 
+impl CommandKind {
+    /// Every kind, in declaration order.
+    pub const ALL: [CommandKind; 11] = {
+        use CommandKind::{
+            AttachClient, DetachClient, NewSession, NewWindow, ResizeClient, ResizePane,
+            SelectPane, SelectWindow, SendInput, SplitPane, ZoomPane,
+        };
+        [
+            NewSession,
+            AttachClient,
+            DetachClient,
+            ResizeClient,
+            SendInput,
+            SplitPane,
+            NewWindow,
+            SelectPane,
+            SelectWindow,
+            ResizePane,
+            ZoomPane,
+        ]
+    };
+
+    /// The kind whose [`Display`](fmt::Display) name is `name`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<CommandKind> {
+        CommandKind::ALL
+            .into_iter()
+            .find(|kind| kind.to_string() == name)
+    }
+}
+
 impl fmt::Display for CommandKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
