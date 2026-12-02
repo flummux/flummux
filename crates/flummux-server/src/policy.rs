@@ -217,12 +217,12 @@ pub(crate) fn check(
                 InputMode::OwnPanes => denied("agents may only type into panes they created"),
             }
         }
+        (Access::ConfirmOnly, Some(Rule::Allow) | None) => denied(
+            "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
+        ),
         (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(()),
         (_, Some(Rule::Request)) => denied(NEEDS_CONFIRMATION),
         (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
-        (Access::ConfirmOnly, None) => denied(
-            "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
-        ),
         (_, None) => denied(dangerous_reason(kind)),
     }
 }
