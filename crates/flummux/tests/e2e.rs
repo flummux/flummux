@@ -42,6 +42,18 @@ impl Harness {
         }
     }
 
+    /// The directory standing in for `$XDG_CONFIG_HOME`.
+    fn config_home(&self) -> PathBuf {
+        self.dir.path().join("xdg")
+    }
+
+    /// Writes `text` as the default config file.
+    fn write_default_config(&self, text: &str) {
+        let dir = self.config_home().join("flummux");
+        std::fs::create_dir_all(&dir).expect("create the config directory");
+        std::fs::write(dir.join("config.toml"), text).expect("write the config");
+    }
+
     fn socket_path(&self) -> PathBuf {
         self.dir.path().join("flummux").join(&self.socket)
     }
@@ -53,6 +65,7 @@ impl Harness {
         let mut env: Vec<(OsString, OsString)> = vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("HOME".into(), path.clone()),
+            ("XDG_CONFIG_HOME".into(), self.config_home().into()),
             ("XDG_RUNTIME_DIR".into(), path),
             ("SHELL".into(), "/bin/sh".into()),
             ("TERM".into(), "xterm-256color".into()),
@@ -275,4 +288,77 @@ async fn server_does_not_stay_in_the_starting_directory() {
     attached.read_until("READY").await;
     attached.end_session().await;
     h.server_exits().await;
+}
+
+const NEW_DETACHED: &[&str] = &["new", "-d", "--", "/bin/sh", "-c", READY_THEN_CAT];
+
+#[tokio::test]
+async fn bad_config_is_reported_before_start() {
+    let h = Harness::new("c1");
+    h.write_default_config("[options]\nprefx = 1\n");
+    let mut term = h.run(NEW_DETACHED, &[]);
+    assert_eq!(term.finish().await.code(), Some(1));
+    let out = term.output();
+    assert!(out.contains("config.toml"), "{out}");
+    assert!(out.contains("prefx"), "{out}");
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn explicit_missing_file_is_an_error() {
+    let h = Harness::new("c2");
+    let mut term = h.run(&["-f", "/nonexistent.toml", "new", "-d"], &[]);
+    assert_eq!(term.finish().await.code(), Some(1));
+    assert!(
+        term.output().contains("/nonexistent.toml"),
+        "{}",
+        term.output()
+    );
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn relative_f_is_resolved_against_client_cwd() {
+    let h = Harness::new("c3");
+    std::fs::write(
+        h.dir.path().join("cfg.toml"),
+        "[options]\ndefault-command = \"printf ok; sleep 30\"\n",
+    )
+    .expect("write the config");
+    let mut term = h.run(&["-f", "cfg.toml", "new"], &[]);
+    term.read_until("ok").await;
+    term.write(DETACH).await;
+    assert!(term.finish().await.success());
+}
+
+#[tokio::test]
+async fn missing_default_config_is_fine() {
+    let h = Harness::new("c4");
+    let mut term = h.run(NEW_DETACHED, &[]);
+    assert!(term.finish().await.success());
+    assert_eq!(term.output(), "");
+}
+
+#[tokio::test]
+async fn dangerous_allow_warns_but_starts() {
+    let h = Harness::new("c5");
+    h.write_default_config("[agents]\nallow = [\"select-pane\"]\n");
+    let mut term = h.run(NEW_DETACHED, &[]);
+    assert!(term.finish().await.success());
+    let out = term.output();
+    assert!(
+        out.contains("agents may run dangerous actions: select-pane"),
+        "{out}"
+    );
+    assert!(out.contains("warning = false"), "{out}");
+    assert!(out.contains("flummux: warning: "), "{out}");
+}
+
+#[tokio::test]
+async fn warning_false_silences_the_warning() {
+    let h = Harness::new("c6");
+    h.write_default_config("[agents]\nallow = [\"select-pane\"]\nwarning = false\n");
+    let mut term = h.run(NEW_DETACHED, &[]);
+    assert!(term.finish().await.success());
+    assert_eq!(term.output(), "");
 }
