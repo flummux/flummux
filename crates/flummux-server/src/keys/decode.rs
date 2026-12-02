@@ -1,6 +1,8 @@
 //! Splits a client's raw input into bytes for the pane and keys typed after
 //! the prefix.
 
+use std::time::Instant;
+
 use super::{InputAction, Key, KeyCode, Mods};
 use crate::bindings::KeyTable;
 use crate::command::Direction;
@@ -73,20 +75,24 @@ enum State {
     },
     /// Inside a multi-byte character that is not a key: how many bytes remain.
     Skip { need: usize },
+    /// A repeatable key was typed; keys typed until `until` need no prefix.
+    Repeat { until: Instant },
 }
 
 /// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
 #[derive(Debug)]
 struct Output<'a> {
     keys: &'a KeyTable,
+    now: Instant,
     actions: Vec<InputAction>,
     forward: Vec<u8>,
 }
 
 impl<'a> Output<'a> {
-    fn new(keys: &'a KeyTable) -> Self {
+    fn new(keys: &'a KeyTable, now: Instant) -> Self {
         Output {
             keys,
+            now,
             actions: Vec::new(),
             forward: Vec::new(),
         }
@@ -115,21 +121,38 @@ impl<'a> Output<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct PrefixDecoder {
     state: State,
+    /// The bytes of a key typed in repeat mode, kept so that a key that is not
+    /// a repeatable binding can still reach the pane as it was typed.
+    typed: Option<Vec<u8>>,
 }
 
 impl PrefixDecoder {
-    /// Decodes `bytes` under `keys`' prefixes, coalescing adjacent forwarded
-    /// bytes into one action.
-    pub(crate) fn feed(&mut self, bytes: &[u8], keys: &KeyTable) -> Vec<InputAction> {
-        let mut out = Output::new(keys);
+    /// Decodes `bytes`, which arrived at `now`, under `keys`' prefixes,
+    /// coalescing adjacent forwarded bytes into one action. A repeat that ran
+    /// out before `now` is over.
+    pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
+        let mut out = Output::new(keys, now);
         for &byte in bytes {
             self.step(byte, &mut out);
         }
         out.finish()
     }
 
+    /// Forgets a half-typed key and any repeat in progress.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "used when a reload resets the decoders")
+    )]
+    pub(crate) fn reset(&mut self) {
+        *self = PrefixDecoder::default();
+    }
+
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
-        match std::mem::take(&mut self.state) {
+        let state = std::mem::take(&mut self.state);
+        if let (Some(typed), false) = (&mut self.typed, matches!(state, State::Repeat { .. })) {
+            typed.push(byte);
+        }
+        match state {
             State::Normal => self.normal(byte, out),
             State::Prefix => self.prefix(byte, out),
             State::Esc { meta } => self.esc(meta, byte, out),
@@ -137,7 +160,51 @@ impl PrefixDecoder {
             State::Ss3 { meta } => self.ss3(meta, byte, out),
             State::Utf8 { buf, need, meta } => self.utf8(buf, need, meta, byte, out),
             State::Skip { need } => self.skip(need, byte, out),
+            State::Repeat { until } => self.repeat(until, byte, out),
         }
+    }
+
+    fn repeat(&mut self, until: Instant, byte: u8, out: &mut Output<'_>) {
+        if out.now > until {
+            self.normal(byte, out);
+        } else if out.keys.is_prefix(byte) {
+            self.state = State::Prefix;
+        } else {
+            self.typed = Some(vec![byte]);
+            self.prefix(byte, out);
+        }
+    }
+
+    /// A finished key: a command key, or, in repeat mode, the bytes typed if
+    /// the key does not repeat.
+    fn emit(&mut self, key: Key, out: &mut Output<'_>) {
+        let repeats = out.keys.repeats(&key);
+        match self.typed.take() {
+            Some(typed) if !repeats => out.forward.extend(typed),
+            _ => out.key(key),
+        }
+        if repeats {
+            self.state = State::Repeat {
+                until: out.now + out.keys.repeat_time(),
+            };
+        }
+    }
+
+    /// A key that ended without being one: what was typed of it reaches the
+    /// pane when it was typed in repeat mode.
+    fn dropped(&mut self, out: &mut Output<'_>) {
+        if let Some(typed) = self.typed.take() {
+            out.forward.extend(typed);
+        }
+    }
+
+    /// A key cut short by `byte`, which is then read as ordinary input.
+    fn abort(&mut self, byte: u8, out: &mut Output<'_>) {
+        if let Some(mut typed) = self.typed.take() {
+            typed.pop();
+            out.forward.extend(typed);
+        }
+        self.normal(byte, out);
     }
 
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
@@ -164,7 +231,7 @@ impl PrefixDecoder {
                 meta,
             };
         } else {
-            out.key(char_key(char::from(byte), meta));
+            self.emit(char_key(char::from(byte), meta), out);
         }
     }
 
@@ -178,52 +245,63 @@ impl PrefixDecoder {
             }
             b'O' => self.state = State::Ss3 { meta },
             ESC => self.state = State::Esc { meta: true },
-            _ if out.keys.is_prefix(byte) => self.state = State::Prefix,
-            _ if meta => {
-                self.state = utf8_need(byte).map_or(State::Normal, |need| State::Skip { need });
-            }
+            _ if out.keys.is_prefix(byte) => self.abort(byte, out),
+            _ if meta => self.skip_character(byte, out),
             _ => self.character(byte, true, out),
+        }
+    }
+
+    fn skip_character(&mut self, byte: u8, out: &mut Output<'_>) {
+        if let Some(need) = utf8_need(byte) {
+            self.state = State::Skip { need };
+        } else {
+            self.dropped(out);
         }
     }
 
     fn csi(&mut self, mut params: Vec<u8>, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte < 0x20 {
-            self.normal(byte, out);
+            self.abort(byte, out);
             return;
         }
         if (0x40..=0x7E).contains(&byte) {
-            if let Some(key) = csi_key(&params, byte, meta) {
-                out.key(key);
+            match csi_key(&params, byte, meta) {
+                Some(key) => self.emit(key, out),
+                None => self.dropped(out),
             }
             return;
         }
         params.push(byte);
         if params.len() < MAX_CSI_LEN {
             self.state = State::Csi { params, meta };
+        } else {
+            self.dropped(out);
         }
     }
 
     fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte < 0x20 {
-            self.normal(byte, out);
-            return;
-        }
-        if let Some(code) = lookup(FINAL_KEYS, &byte) {
-            out.key(with_meta(code, Mods::default(), meta));
+            self.abort(byte, out);
+        } else if let Some(code) = lookup(FINAL_KEYS, &byte) {
+            self.emit(with_meta(code, Mods::default(), meta), out);
+        } else {
+            self.dropped(out);
         }
     }
 
     fn skip(&mut self, need: usize, byte: u8, out: &mut Output<'_>) {
         if byte & 0xC0 != 0x80 {
-            self.normal(byte, out);
+            self.abort(byte, out);
         } else if need > 1 {
             self.state = State::Skip { need: need - 1 };
+        } else {
+            self.dropped(out);
         }
     }
 
     fn utf8(&mut self, mut buf: Vec<u8>, need: usize, meta: bool, byte: u8, out: &mut Output<'_>) {
         if byte & 0xC0 != 0x80 {
-            self.normal(byte, out);
+            self.abort(byte, out);
             return;
         }
         buf.push(byte);
@@ -237,7 +315,9 @@ impl PrefixDecoder {
             .ok()
             .and_then(|s| s.chars().next())
         {
-            out.key(char_key(c, meta));
+            self.emit(char_key(c, meta), out);
+        } else {
+            self.dropped(out);
         }
     }
 }

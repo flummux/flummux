@@ -34,7 +34,7 @@ pub(super) struct Harness {
 
 impl Harness {
     pub(super) fn new(policy: Policy, capacity: usize) -> Harness {
-        let (state, spawned, receivers) = fake_state(policy, capacity);
+        let (state, spawned, receivers, _clock) = fake_state(policy, capacity);
         Harness {
             state,
             spawned,
