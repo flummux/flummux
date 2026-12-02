@@ -10,7 +10,8 @@ use flummux_protocol::{Color, DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
-use crate::keys::InputAction;
+use crate::bindings::Binding;
+use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
 use crate::render::{PULSE_TICKS, PaneView, View, border_style, compose, diff};
@@ -74,6 +75,11 @@ impl State {
             .get_mut(&client)
             .map(|entry| entry.keys.feed(bytes))
             .unwrap_or_default()
+    }
+
+    /// What `key`, typed after the prefix, is bound to.
+    pub(crate) fn binding(&self, key: Key) -> Option<Binding> {
+        self.keys.get(key).copied()
     }
 
     /// Where `client`'s keystrokes go: the active pane of the active window

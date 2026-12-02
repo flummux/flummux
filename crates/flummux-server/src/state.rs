@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
+use crate::bindings::KeyTable;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
@@ -56,6 +57,8 @@ pub(crate) struct State {
     tick: u64,
     /// How highlighted borders pulse.
     pulse: PulseOptions,
+    /// What the keys after the prefix do.
+    keys: KeyTable,
 }
 
 impl State {
@@ -81,6 +84,7 @@ impl State {
             gone: Vec::new(),
             tick: 0,
             pulse: PulseOptions::default(),
+            keys: KeyTable::tmux_defaults(),
         }
     }
 
