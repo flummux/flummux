@@ -31,7 +31,8 @@ Terminal
 - Client colours are raw SGR: crossterm's colour commands obey NO_COLOR, and a multiplexer must relay its children's colours.
 
 Input
-- Prefix key: an unbound key after the prefix is swallowed whole (multi-byte characters and escape sequences too), as in tmux, so no stray byte reaches the pane. A control byte abandons a pending sequence, so `C-b` always recovers. `C-b ESC ESC [A` is Meta-arrow.
+- Prefix key: an unbound key after the prefix is swallowed whole (multi-byte characters and escape sequences too), as in tmux, so no stray byte reaches the pane. A control byte abandons a pending sequence, so `C-b` always recovers. `C-b ESC ESC [A` is Meta-arrow; `C-b ESC x` is `M-x` (milestone 3; escape-time is deferred, so a lone Escape cannot be told from Meta and is not bindable).
+- Keys (server `keys`): `Key { code, mods }`. Ctrl on a `Char` folds into the control character, so `Enter`, `Tab`, `BSpace`, `Space` and `C-Space` are `Char('\r')`, `Char('\t')`, `Char('\x7f')`, `Char(' ')` and `Char('\0')`, and aliases (`C-m`/`Enter`) are equal by `==`. Names, aliases and CSI `~` codes are data tables. The xterm modifier parameter m means bits m-1 (shift 1, meta 2, ctrl 4). `ESC ESC [1;5A` is `C-M-Up` (M2 swallowed it, having no such key); `ESC <multibyte char>` is a Meta key, and only `ESC ESC <char>` is still swallowed.
 - Input goes to the active pane when it arrives, not the pane the client last saw, as in tmux.
 
 Layout and windows
