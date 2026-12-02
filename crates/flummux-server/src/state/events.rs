@@ -6,14 +6,14 @@
 
 use std::collections::HashMap;
 
-use flummux_protocol::{DetachReason, ServerMessage};
+use flummux_protocol::{Color, DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
 use crate::keys::InputAction;
-use crate::model::{ClientEntry, ClientId, Focus, PaneId, SessionId};
+use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{PaneView, View, compose, diff};
+use crate::render::{PULSE_TICKS, PaneView, View, border_style, compose, diff};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,7 +234,9 @@ impl State {
             panes.push(PaneView {
                 rect,
                 snapshot: pane.screen.snapshot(),
-                border: None,
+                border: pane.highlight.map(|highlight| {
+                    border_style(self.pulse, Color::Default, highlight.age(self.tick))
+                }),
             });
         }
         Some(View {
@@ -242,6 +244,61 @@ impl State {
             separators: window.visible_separators(),
             active,
         })
+    }
+
+    /// Highlights `pane`'s borders, restarting the pulse if it already was,
+    /// or clears its highlight.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "set by pane triggers such as the bell, which come in a later milestone"
+        )
+    )]
+    pub(crate) fn set_highlight(&mut self, pane: PaneId, on: bool) {
+        let Some(loc) = self.locate(pane) else {
+            tracing::debug!(%pane, "highlight for an unknown pane dropped");
+            return;
+        };
+        let highlight = on.then_some(Highlight { started: self.tick });
+        if let Some(target) = self.pane_mut(pane) {
+            target.highlight = highlight;
+        }
+        if self.sessions.get(&loc.session).map(|s| s.active) == Some(loc.window) {
+            self.mark_dirty(loc.session);
+        }
+    }
+
+    /// Counts one tick, marking for redraw every session whose pulse it
+    /// moves on: those still pulsing before it, including the ones it turns
+    /// steady.
+    pub(crate) fn tick(&mut self) {
+        let moved: Vec<SessionId> = self.pulsing_sessions().collect();
+        self.tick += 1;
+        for session in moved {
+            self.mark_dirty(session);
+        }
+    }
+
+    /// Whether a highlight pulses in any session's visible window.
+    pub(crate) fn is_animating(&self) -> bool {
+        self.pulsing_sessions().next().is_some()
+    }
+
+    /// The sessions whose visible window has a highlight still pulsing.
+    fn pulsing_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.sessions
+            .values()
+            .filter(|session| {
+                session.active_window().is_some_and(|window| {
+                    window
+                        .panes
+                        .values()
+                        .filter_map(|pane| pane.highlight)
+                        .any(|highlight| highlight.age(self.tick) < PULSE_TICKS)
+                })
+            })
+            .map(|session| session.id)
     }
 
     /// One round of frames for every client that needs one.
@@ -306,11 +363,12 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::Size;
+    use flummux_protocol::{Attrs, Size};
 
-    use super::super::harness::{Command, Harness, WindowId, human};
+    use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
     use super::*;
-    use crate::command::Axis;
+    use crate::command::{Axis, WindowTarget};
+    use crate::render::{BorderStyle, PulseOptions};
 
     #[test]
     fn focus_is_the_attached_sessions_active_pane() {
@@ -346,5 +404,125 @@ mod tests {
         assert_eq!(shown.rect.size(), Size::new(80, 24));
         assert_eq!(shown.snapshot.cells[0].ch, 'z');
         assert_eq!((view.separators.len(), view.active), (0, 0));
+    }
+
+    /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0`
+    /// active and nothing waiting to be drawn.
+    fn split_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+        h.take_dirty(0);
+        (h, rx)
+    }
+
+    /// The border style `pane` is drawn with in session `$0`'s view.
+    fn border(h: &Harness, pane: PaneId) -> Option<BorderStyle> {
+        let view = h.state.view(SessionId(0)).unwrap();
+        let rects = h.window_of(0).visible_rects();
+        let index = rects.iter().position(|(id, _)| *id == pane).unwrap();
+        view.panes[index].border
+    }
+
+    /// The pulse's style `age` ticks after a highlight began.
+    fn pulse_at(age: u64) -> BorderStyle {
+        border_style(PulseOptions::default(), Color::Default, age)
+    }
+
+    #[test]
+    fn ticks_pulse_a_highlight_then_settle() {
+        let (mut h, _rx) = split_pair();
+        for _ in 0..7 {
+            h.state.tick();
+        }
+        assert!(
+            !h.take_dirty(0),
+            "ticks with nothing highlighted draw nothing"
+        );
+        h.state.set_highlight(P1, true);
+        assert!(h.take_dirty(0), "a new highlight is drawn");
+        assert_eq!(border(&h, P1), Some(pulse_at(0)));
+        for age in 1..=PULSE_TICKS {
+            assert!(h.state.is_animating(), "still pulsing before tick {age}");
+            h.state.tick();
+            assert!(h.take_dirty(0), "tick {age} redraws the pulse");
+            assert_eq!(border(&h, P1), Some(pulse_at(age)), "age {age}");
+            assert_eq!(border(&h, P0), None);
+        }
+        assert!(!h.state.is_animating(), "the pulse ends after PULSE_TICKS");
+        h.state.tick();
+        assert!(!h.take_dirty(0), "a steady highlight needs no redraw");
+        let steady = border(&h, P1).unwrap();
+        assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
+    }
+
+    #[test]
+    fn rehighlighting_restarts_the_pulse() {
+        let (mut h, _rx) = split_pair();
+        h.state.set_highlight(P1, true);
+        for _ in 1..PULSE_TICKS {
+            h.state.tick();
+        }
+        h.state.set_highlight(P1, true);
+        assert_eq!(border(&h, P1), Some(pulse_at(0)));
+        for _ in 1..PULSE_TICKS {
+            h.state.tick();
+        }
+        assert!(
+            h.state.is_animating(),
+            "the restarted pulse runs its full time"
+        );
+        h.state.tick();
+        assert!(!h.state.is_animating());
+    }
+
+    #[test]
+    fn highlight_in_a_hidden_window_does_not_animate() {
+        let (mut h, _rx) = Harness::viewing(16);
+        h.new_window(0, true);
+        h.take_dirty(0);
+        h.state.set_highlight(P0, true);
+        assert!(!h.state.is_animating());
+        assert!(!h.take_dirty(0), "a hidden highlight draws nothing");
+        h.state.tick();
+        assert!(!h.take_dirty(0), "a hidden pulse draws nothing");
+        let back = Command::SelectWindow {
+            session: SessionId(0),
+            target: WindowTarget::Last,
+        };
+        h.run(human(1), back).unwrap();
+        assert!(h.state.is_animating(), "it pulses once its window is shown");
+    }
+
+    #[test]
+    fn clearing_a_highlight_restores_plain_borders() {
+        let (mut h, _rx) = split_pair();
+        h.state.set_highlight(PaneId(99), true);
+        h.state.set_highlight(P1, true);
+        for _ in 0..3 {
+            h.state.tick();
+        }
+        h.take_dirty(0);
+        h.state.set_highlight(P1, false);
+        assert!(h.take_dirty(0), "clearing a highlight is drawn");
+        assert!(!h.state.is_animating());
+        let view = h.state.view(SessionId(0)).unwrap();
+        assert!(view.panes.iter().all(|pane| pane.border.is_none()));
+        h.state.tick();
+        assert!(!h.take_dirty(0));
+    }
+
+    #[test]
+    fn zoomed_view_carries_the_active_panes_highlight() {
+        let (mut h, _rx) = split_pair();
+        h.state.set_highlight(P0, true);
+        h.state.tick();
+        h.run(
+            human(1),
+            Command::ZoomPane {
+                window: WindowId(0),
+            },
+        )
+        .unwrap();
+        let view = h.state.view(SessionId(0)).unwrap();
+        assert_eq!(view.panes[0].border, Some(pulse_at(1)));
     }
 }

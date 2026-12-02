@@ -67,6 +67,7 @@ impl State {
             handle,
             screen: new_screen(size),
             size,
+            highlight: None,
         })
     }
 }

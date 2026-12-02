@@ -10,6 +10,7 @@ use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
 use crate::policy::{self, PaneOwner, Policy};
 use crate::pty::PaneSpawner;
+use crate::render::PulseOptions;
 
 mod arrange;
 mod events;
@@ -50,6 +51,11 @@ pub(crate) struct State {
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
     gone: Vec<ClientId>,
+    /// How many ticks the state has counted: the clock that highlight
+    /// pulses are timed by.
+    tick: u64,
+    /// How highlighted borders pulse.
+    pulse: PulseOptions,
 }
 
 impl State {
@@ -73,6 +79,8 @@ impl State {
             next_session: 0,
             usage: Vec::new(),
             gone: Vec::new(),
+            tick: 0,
+            pulse: PulseOptions::default(),
         }
     }
 
