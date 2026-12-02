@@ -19,7 +19,6 @@
 allow = []
 
 [crates.flummux-config]
-planned = true
 allow = []
 
 # PTY allocation and child spawning. The one crate that may use `unsafe`, and
@@ -60,6 +59,9 @@ crates = ["flummux-mcp"]
 
 [external.crossterm]
 crates = ["flummux-client"]
+
+[external.toml]
+crates = ["flummux-config"]
 
 [external.anyhow]
 crates = ["flummux"]

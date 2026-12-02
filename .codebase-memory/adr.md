@@ -2,10 +2,12 @@
 flummux is a tmux-like terminal multiplexer in Rust with first-class MCP support, so AI agents can drive it under a safe-by-default policy. macOS and Linux; TOML config; public release. Design baseline: docs/architecture.md. This record holds the reasons behind choices the code no longer explains.
 
 ## STACK
-tokio throughout (rmcp needs it); alacritty_terminal 0.26, confined to the server's `screen` module; rustix for syscalls; crossterm only in the client; postcard on the wire; thiserror in libraries, anyhow only in the binary.
+tokio throughout (rmcp needs it); alacritty_terminal 0.26, confined to the server's `screen` module; rustix for syscalls; crossterm only in the client; postcard on the wire; toml 1.x (parse and serde features only) confined to flummux-config, with no toml type in its public API except private fields; thiserror in libraries, anyhow only in the binary.
 
 ## ARCHITECTURE
 Crates and boundaries are in docs/architecture.md and architecture.toml. The server is one state task that owns all state and handles one message at a time; connection, PTY reader and writer tasks reach it over bounded channels. `unsafe` lives only in flummux-pty spawn.rs.
+
+Config loading (flummux-config): `load` stats the path before opening it (opening a FIFO blocks), accepts only regular files of at most 1 MiB, and reads through `take(MAX + 1)` so a file that grows after the stat is still refused. `ConfigError` path variants do not print the path; the caller prefixes it once. `XDG_CONFIG_HOME` counts only when absolute, and HOME is the fallback on macOS too.
 
 ## PATTERNS
 - Every state change is a `Command` with an `Actor` through `State::dispatch`, the only caller of `policy::check`.
