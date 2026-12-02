@@ -19,7 +19,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-use crate::event_loop::{INBOX, OUTBOX, StateMsg, pty_state, run_state};
+use crate::event_loop::{INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state};
 use crate::model::ClientId;
 use crate::policy::Policy;
 
@@ -106,9 +106,10 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let env = pane_env(&paths.socket);
     let state = pty_state(policy, default_command, env, &inbox);
     let signals = tokio::spawn(forward_signals(inbox.clone()));
+    let pending = Pending::default();
     tokio::select! {
-        () = run_state(state, rx) => {}
-        () = accept_loop(&listener, inbox) => {}
+        () = run_state(state, rx, pending.clone()) => {}
+        () = accept_loop(&listener, inbox, &pending) => {}
     }
     signals.abort();
     // Stop accepting before the socket goes, then let the lock go last.
@@ -221,14 +222,17 @@ async fn forward_signals(inbox: mpsc::Sender<StateMsg>) {
 }
 
 /// Accepts connections forever, giving each a new id and its own task.
-async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>) {
+async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>, pending: &Pending) {
     let mut next = 0;
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {
                 let client = ClientId(next);
                 next += 1;
-                tokio::spawn(connection(client, stream, inbox.clone()));
+                // Counted before the task exists, so the state never sees a
+                // moment with an accepted but uncounted connection.
+                let guard = pending.enter(&inbox);
+                tokio::spawn(connection(client, stream, inbox.clone(), guard));
             }
             Err(err) => {
                 tracing::warn!(%err, "accept failed");
@@ -242,8 +246,14 @@ async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>) {
 
 /// Runs one connection: the handshake, then requests in and replies out
 /// until either side stops. Only a client that completes the handshake is
-/// registered with the state.
-async fn connection(client: ClientId, mut stream: UnixStream, inbox: mpsc::Sender<StateMsg>) {
+/// registered with the state. `pending` is released once registration is in
+/// the inbox, or on any early return.
+async fn connection(
+    client: ClientId,
+    mut stream: UnixStream,
+    inbox: mpsc::Sender<StateMsg>,
+    pending: PendingGuard,
+) {
     match timeout(HANDSHAKE_TIMEOUT, server_handshake(&mut stream)).await {
         Ok(Ok(())) => {}
         Ok(Err(HandshakeError::Closed)) => {
@@ -267,6 +277,7 @@ async fn connection(client: ClientId, mut stream: UnixStream, inbox: mpsc::Sende
     {
         return;
     }
+    drop(pending);
     tracing::debug!(%client, "connected");
     let (read, write) = stream.into_split();
     // Whichever direction ends first ends the connection: the other half is

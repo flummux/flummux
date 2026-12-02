@@ -1,6 +1,9 @@
 //! The state actor: one task owns the [`State`] and handles every client
 //! request and pane event in turn, so the state needs no locks.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 use tokio::sync::mpsc;
 
@@ -42,8 +45,60 @@ pub(crate) enum StateMsg {
     },
     /// A pane printed something or exited.
     Pane(PaneEvent),
+    /// A connection that was counted as pending ended. Only a wake-up: it
+    /// lets a server that was waiting on that connection re-check whether it
+    /// may exit.
+    ConnectionEnded,
     /// The server is stopping.
     Shutdown,
+}
+
+/// How many connections are accepted but not yet known to the state.
+///
+/// A connection that is still handshaking, or whose `ClientConnected` is
+/// still in the inbox, cannot keep the server alive by being in the state, so
+/// it is counted here instead.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Pending(Arc<AtomicUsize>);
+
+impl Pending {
+    /// Counts a new connection until the returned guard is dropped. Take it
+    /// before the connection's task starts, so there is no moment in which the
+    /// connection is accepted but uncounted.
+    pub(crate) fn enter(&self, inbox: &mpsc::Sender<StateMsg>) -> PendingGuard {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PendingGuard {
+            count: Arc::clone(&self.0),
+            inbox: inbox.clone(),
+        }
+    }
+
+    /// How many connections are pending now.
+    fn count(&self) -> usize {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// One pending connection. Drop it only once its `ClientConnected` has been
+/// sent (or the connection is over): then a count of zero guarantees every
+/// registration is already in the inbox.
+#[derive(Debug)]
+pub(crate) struct PendingGuard {
+    count: Arc<AtomicUsize>,
+    inbox: mpsc::Sender<StateMsg>,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, Ordering::SeqCst);
+        // Wakes a loop that was waiting on this connection. `try_send`, so a
+        // dropping task never waits: if the inbox is full the loop has
+        // messages to handle and re-checks after each, and if it is closed
+        // there is nobody to wake.
+        if self.inbox.try_send(StateMsg::ConnectionEnded).is_err() {
+            tracing::trace!("no wake-up sent for an ended connection");
+        }
+    }
 }
 
 /// What the loop does after handling a message.
@@ -61,14 +116,66 @@ enum Flow {
 ///
 /// The server only exits when an event leaves the state empty, never merely
 /// because it starts empty: the first client connects after the loop starts.
-pub(crate) async fn run_state(mut state: State, mut rx: mpsc::Receiver<StateMsg>) {
+/// Even then it waits for connections that are still [`Pending`], and for
+/// registrations already in the inbox, since those clients are about to
+/// appear in the state.
+pub(crate) async fn run_state(
+    mut state: State,
+    mut rx: mpsc::Receiver<StateMsg>,
+    pending: Pending,
+) {
+    // Remembered across wake-ups: a removal emptied the state, and the server
+    // is waiting for pending connections to decide whether to exit.
+    let mut candidate = false;
     while let Some(msg) = rx.recv().await {
-        let flow = state.handle(msg);
-        // Rendering can find closed outboxes and remove those clients too.
-        let dropped = state.render_dirty();
-        let removed = flow == Flow::Removed || dropped;
-        if flow == Flow::Stop || (removed && state.is_empty()) {
+        if apply(&mut state, msg, &mut candidate) == Flow::Stop {
             return;
+        }
+        if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate) {
+            return;
+        }
+    }
+}
+
+/// Handles one message and renders. Sets `candidate` if it emptied the state.
+fn apply(state: &mut State, msg: StateMsg, candidate: &mut bool) -> Flow {
+    let flow = state.handle(msg);
+    // Rendering can find closed outboxes and remove those clients too.
+    let dropped = state.render_dirty();
+    if flow == Flow::Removed || dropped {
+        *candidate = state.is_empty();
+    }
+    if flow == Flow::Stop {
+        Flow::Stop
+    } else {
+        Flow::Continue
+    }
+}
+
+/// Whether a server whose state was emptied may now exit. Clears `candidate`
+/// if the state has filled again.
+///
+/// A pending connection counts as a client. At zero, everything that ever
+/// registered is already in the inbox, so draining it settles the question.
+fn may_exit(
+    state: &mut State,
+    rx: &mut mpsc::Receiver<StateMsg>,
+    pending: &Pending,
+    candidate: &mut bool,
+) -> bool {
+    loop {
+        if !state.is_empty() {
+            *candidate = false;
+            return false;
+        }
+        if pending.count() > 0 {
+            return false;
+        }
+        let Ok(msg) = rx.try_recv() else {
+            return true;
+        };
+        if apply(state, msg, candidate) == Flow::Stop {
+            return true;
         }
     }
 }
@@ -150,6 +257,7 @@ impl State {
                     Flow::Continue
                 }
             }
+            StateMsg::ConnectionEnded => Flow::Continue,
             StateMsg::Shutdown => {
                 self.notify_shutdown();
                 Flow::Stop
@@ -279,18 +387,30 @@ mod tests {
     struct Rig {
         tx: mpsc::Sender<StateMsg>,
         task: JoinHandle<()>,
+        pending: Pending,
         spawned: Spawned,
         receivers: Receivers,
     }
 
     impl Rig {
         fn start() -> Rig {
+            Rig::start_with(Vec::new())
+        }
+
+        /// Starts with `queued` already in the inbox, so the state task finds
+        /// them in this order whatever the scheduling.
+        fn start_with(queued: Vec<StateMsg>) -> Rig {
             let (state, spawned, receivers) = fake_state(Policy::safe(), 16);
             let (tx, rx) = mpsc::channel(INBOX);
-            let task = tokio::spawn(run_state(state, rx));
+            for msg in queued {
+                tx.try_send(msg).expect("inbox has room");
+            }
+            let pending = Pending::default();
+            let task = tokio::spawn(run_state(state, rx, pending.clone()));
             Rig {
                 tx,
                 task,
+                pending,
                 spawned,
                 receivers,
             }
@@ -343,6 +463,15 @@ mod tests {
         fn pane(&self, pane: PaneId) -> mpsc::Receiver<PaneRequest> {
             let mut receivers = self.receivers.lock().unwrap();
             receivers.remove(&pane).expect("pane was spawned")
+        }
+
+        /// Waits until the state task has handled everything sent so far (or
+        /// has ended): its inbox only regains room as it receives messages,
+        /// and it handles each one before it looks at the next.
+        async fn settle(&self) {
+            while !self.tx.is_closed() && self.tx.capacity() < self.tx.max_capacity() {
+                tokio::task::yield_now().await;
+            }
         }
 
         /// Waits for the state task to return on its own: the inbox stays
@@ -595,5 +724,65 @@ mod tests {
         let reason = DetachReason::ServerExiting;
         assert_eq!(recv(&mut rx).await, ServerMessage::Detached { reason });
         rig.ends().await;
+    }
+
+    /// Client `n` connects, and a request it makes is answered: only a
+    /// running state task can do that.
+    async fn assert_running(rig: &Rig, n: u64) {
+        let mut rx = rig.connect(n, OUTBOX).await;
+        rig.request(n, attach_session("nope", SIZE)).await;
+        assert!(matches!(recv(&mut rx).await, ServerMessage::Error { .. }));
+    }
+
+    #[tokio::test]
+    async fn pending_connection_keeps_an_emptied_server_alive() {
+        let rig = Rig::start();
+        let guard = rig.pending.enter(&rig.tx);
+        let _rx = rig.create(1).await;
+        rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
+            .await;
+        rig.send(StateMsg::ClientGone {
+            client: ClientId(1),
+        })
+        .await;
+        // The state is empty now, but a connection may yet register.
+        rig.settle().await;
+        assert_running(&rig, 2).await;
+        rig.send(StateMsg::ClientGone {
+            client: ClientId(2),
+        })
+        .await;
+        rig.settle().await;
+        assert_running(&rig, 3).await;
+        rig.send(StateMsg::ClientGone {
+            client: ClientId(3),
+        })
+        .await;
+        rig.settle().await;
+        // The connection ends without registering: its wake-up lets the
+        // server act on the removal it was holding back on.
+        drop(guard);
+        rig.ends().await;
+    }
+
+    #[tokio::test]
+    async fn registration_queued_behind_the_last_removal_keeps_the_server_alive() {
+        let (tx, rx) = mpsc::channel(OUTBOX);
+        let gone = ClientId(1);
+        let rig = Rig::start_with(vec![
+            StateMsg::ClientConnected {
+                client: gone,
+                tx: mpsc::channel(OUTBOX).0,
+            },
+            StateMsg::ClientGone { client: gone },
+            StateMsg::ClientConnected {
+                client: ClientId(2),
+                tx,
+            },
+        ]);
+        let mut rx = rx;
+        rig.request(2, new_session(false)).await;
+        let name = "w".to_owned();
+        assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
     }
 }
