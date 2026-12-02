@@ -74,11 +74,10 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
     use tokio::sync::mpsc;
 
-    use super::super::harness::{Harness, P0, P1, P2, agent, human};
+    use super::super::harness::{Command, Harness, P0, P1, P2, PaneRequest, agent, human};
     use super::*;
-    use crate::command::{Axis, Command, WindowTarget};
+    use crate::command::{Axis, WindowTarget};
     use crate::model::SessionId;
-    use crate::pty::PaneRequest;
 
     const W0: WindowId = WindowId(0);
     const NOTHING: [PaneRequest; 0] = [];

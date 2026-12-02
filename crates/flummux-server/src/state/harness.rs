@@ -4,10 +4,14 @@ use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use super::State;
-use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome};
-use crate::model::{AgentId, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
-use crate::policy::{Denied, InputPolicy, Policy};
-use crate::pty::{PaneRequest, SpawnSpec};
+pub(super) use crate::command::Command;
+use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome};
+use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
+pub(super) use crate::model::{PaneId, WindowId};
+pub(super) use crate::policy::Policy;
+use crate::policy::{Denied, InputPolicy};
+use crate::pty::SpawnSpec;
+pub(super) use crate::pty::{PaneRequest, SpawnError};
 use crate::testing::{Receivers, Spawned, fake_state};
 
 /// The working directory sessions are created in.
@@ -40,6 +44,13 @@ impl Harness {
 
     pub(super) fn safe() -> Harness {
         Harness::new(Policy::safe(), 16)
+    }
+
+    /// A [`Harness::safe`] with one unnamed session, `$0`, and its pane `%0`.
+    pub(super) fn with_session() -> Harness {
+        let mut h = Harness::safe();
+        h.create(None);
+        h
     }
 
     /// Client 1 (80x24) attached to session `a`, whose pane queue holds

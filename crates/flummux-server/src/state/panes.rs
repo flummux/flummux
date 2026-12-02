@@ -120,15 +120,14 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        CWD, Harness, P0, P1, P2, P3, agent, drain, human, new_window, split, type_into,
+        CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
+        split, type_into,
     };
     use super::*;
-    use crate::{command::Command, policy::Policy, pty::SpawnError};
 
     #[test]
     fn send_input_writes_to_pane() {
-        let mut h = Harness::safe();
-        h.create(None);
+        let mut h = Harness::with_session();
         assert!(matches!(
             h.run(human(0), type_into(0)),
             Ok(Outcome::InputSent)
