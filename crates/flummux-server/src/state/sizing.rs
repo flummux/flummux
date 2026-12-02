@@ -95,7 +95,7 @@ impl State {
 mod tests {
     use super::super::harness::{Harness, human, type_into};
     use super::*;
-    use crate::command::Outcome;
+    use crate::command::{Axis, Outcome};
     use crate::model::{ClientId, PaneId};
     use flummux_protocol::ServerMessage;
     use tokio::sync::mpsc;
@@ -173,6 +173,26 @@ mod tests {
         h.state.render_dirty();
         assert_eq!(h.requests(0), [PaneRequest::Resize(SMALL)]);
         assert_eq!(h.pane(0).size, SMALL);
+        assert!(!h.resize_pending(0));
+    }
+
+    #[test]
+    fn one_deferred_pane_does_not_hold_back_its_siblings() {
+        let (mut h, _rx) = Harness::viewing(1);
+        h.split(0, Axis::LeftRight, false);
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
+        h.run(human(1), type_into(0)).unwrap();
+        h.resize(1, Size::new(60, 10)).unwrap();
+        // `%0` comes first and is deferred; `%1` must be resized anyway.
+        assert_eq!(h.requests(1), [PaneRequest::Resize(Size::new(29, 10))]);
+        assert_eq!(h.pane(1).size, Size::new(29, 10));
+        assert_eq!(h.pane(1).screen.size(), Size::new(29, 10));
+        assert_eq!(h.pane(0).size, Size::new(40, 24));
+        assert_eq!(h.requests(0), [PaneRequest::Write(b"x".to_vec())]);
+        assert!(h.resize_pending(0));
+        h.state.render_dirty();
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(30, 10))]);
+        assert_eq!(h.pane(0).size, Size::new(30, 10));
         assert!(!h.resize_pending(0));
     }
 

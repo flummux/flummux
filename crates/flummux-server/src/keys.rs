@@ -46,12 +46,13 @@ enum State {
     Normal,
     /// The prefix was seen; the next key is a multiplexer key.
     Prefix,
-    /// An escape after the prefix.
-    Esc,
+    /// An escape after the prefix. `meta` when it followed another escape,
+    /// which is how terminals that send Meta as an escape prefix send it.
+    Esc { meta: bool },
     /// Inside `ESC [`, holding the parameter bytes so far.
-    Csi(Vec<u8>),
+    Csi { params: Vec<u8>, meta: bool },
     /// Inside `ESC O`.
-    Ss3,
+    Ss3 { meta: bool },
     /// Inside a multi-byte character: the bytes so far and how many remain.
     Utf8 { buf: Vec<u8>, need: usize },
 }
@@ -103,9 +104,9 @@ impl PrefixDecoder {
         match std::mem::take(&mut self.state) {
             State::Normal => self.normal(byte, out),
             State::Prefix => self.prefix(byte, out),
-            State::Esc => self.esc(byte),
-            State::Csi(params) => self.csi(params, byte, out),
-            State::Ss3 => ss3(byte, out),
+            State::Esc { meta } => self.esc(meta, byte),
+            State::Csi { params, meta } => self.csi(params, meta, byte, out),
+            State::Ss3 { meta } => ss3(meta, byte, out),
             State::Utf8 { buf, need } => self.utf8(buf, need, byte, out),
         }
     }
@@ -121,7 +122,7 @@ impl PrefixDecoder {
     fn prefix(&mut self, byte: u8, out: &mut Output) {
         match byte {
             PREFIX => out.forward.push(PREFIX),
-            0x1b => self.state = State::Esc,
+            0x1b => self.state = State::Esc { meta: false },
             0xC2..=0xDF => self.state = utf8_start(byte, 1),
             0xE0..=0xEF => self.state = utf8_start(byte, 2),
             0xF0..=0xF4 => self.state = utf8_start(byte, 3),
@@ -129,18 +130,27 @@ impl PrefixDecoder {
         }
     }
 
-    fn esc(&mut self, byte: u8) {
+    fn esc(&mut self, meta: bool, byte: u8) {
         self.state = match byte {
-            b'[' => State::Csi(Vec::new()),
-            b'O' => State::Ss3,
+            b'[' => State::Csi {
+                params: Vec::new(),
+                meta,
+            },
+            b'O' => State::Ss3 { meta },
+            0x1b => State::Esc { meta: true },
+            PREFIX => State::Prefix,
             _ => State::Normal,
         };
     }
 
-    fn csi(&mut self, mut params: Vec<u8>, byte: u8, out: &mut Output) {
+    fn csi(&mut self, mut params: Vec<u8>, meta: bool, byte: u8, out: &mut Output) {
+        if byte < 0x20 {
+            self.normal(byte, out);
+            return;
+        }
         if (0x40..=0x7E).contains(&byte) {
             if let Some(dir) = arrow_direction(byte)
-                && let Some(modifier) = csi_modifier(&params)
+                && let Some(modifier) = csi_modifier(&params).and_then(|m| with_meta(meta, m))
             {
                 out.key(Key::Arrow(dir, modifier));
             }
@@ -148,7 +158,7 @@ impl PrefixDecoder {
         }
         params.push(byte);
         if params.len() < MAX_CSI_LEN {
-            self.state = State::Csi(params);
+            self.state = State::Csi { params, meta };
         }
     }
 
@@ -179,9 +189,20 @@ fn utf8_start(lead: u8, need: usize) -> State {
     }
 }
 
-fn ss3(byte: u8, out: &mut Output) {
-    if let Some(dir) = arrow_direction(byte) {
-        out.key(Key::Arrow(dir, Modifier::None));
+fn ss3(meta: bool, byte: u8, out: &mut Output) {
+    if let Some(dir) = arrow_direction(byte)
+        && let Some(modifier) = with_meta(meta, Modifier::None)
+    {
+        out.key(Key::Arrow(dir, modifier));
+    }
+}
+
+/// `modifier` with Meta added by an escape prefix, if that is a key.
+fn with_meta(meta: bool, modifier: Modifier) -> Option<Modifier> {
+    match (meta, modifier) {
+        (false, modifier) => Some(modifier),
+        (true, Modifier::None | Modifier::Meta) => Some(Modifier::Meta),
+        (true, Modifier::Ctrl) => None,
     }
 }
 
@@ -321,6 +342,47 @@ mod tests {
         // The interrupting byte is ordinary input, so a prefix still counts.
         assert_eq!(feed(b"\x02\xe2\x82\x02d"), [key(Key::Char('d'))]);
         assert_eq!(feed(b"\x02\xe0\x80\x80x"), [forward(b"x")]);
+    }
+
+    #[test]
+    fn four_byte_char_split_across_three_reads_is_one_key() {
+        let mut keys = PrefixDecoder::default();
+        assert_eq!(keys.feed(b"\x02\xf0\x9f"), []);
+        assert_eq!(keys.feed(b"\x98"), []);
+        assert_eq!(keys.feed(b"\x80"), [key(Key::Char('😀'))]);
+        assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    }
+
+    #[test]
+    fn escape_prefixed_arrow_after_prefix_is_a_meta_arrow() {
+        let meta_up = key(Key::Arrow(Direction::Up, Modifier::Meta));
+        assert_eq!(feed(b"\x02\x1b\x1b[A"), std::slice::from_ref(&meta_up));
+        assert_eq!(feed(b"\x02\x1b\x1bOA"), std::slice::from_ref(&meta_up));
+        assert_eq!(feed(b"\x02\x1b\x1b[Ax"), [meta_up.clone(), forward(b"x")]);
+        let mut keys = PrefixDecoder::default();
+        for &byte in b"\x02\x1b\x1b[" {
+            assert_eq!(keys.feed(&[byte]), []);
+        }
+        assert_eq!(keys.feed(b"A"), [meta_up]);
+        // Meta with another modifier is no bound key.
+        assert_eq!(feed(b"\x02\x1b\x1b[1;5Ax"), [forward(b"x")]);
+    }
+
+    #[test]
+    fn prefix_after_escape_starts_a_new_key() {
+        assert_eq!(feed(b"\x02\x1b\x02d"), [key(Key::Char('d'))]);
+        assert_eq!(feed(b"\x02\x1b\x02\x02"), [forward(b"\x02")]);
+    }
+
+    #[test]
+    fn byte_after_two_escapes_is_swallowed() {
+        assert_eq!(feed(b"\x02\x1b\x1bxy"), [forward(b"y")]);
+    }
+
+    #[test]
+    fn control_byte_aborts_a_sequence_after_prefix() {
+        assert_eq!(feed(b"\x02\x1b[\x03"), [forward(b"\x03")]);
+        assert_eq!(feed(b"\x02\x1b[1;\x02d"), [key(Key::Char('d'))]);
     }
 
     #[test]
