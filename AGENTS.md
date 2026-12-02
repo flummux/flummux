@@ -65,8 +65,10 @@ reason is itself a lint error.
   state directly.
 - No `alacritty_terminal` type appears outside the `Screen` wrapper module.
 - `unsafe` is forbidden everywhere except `crates/flummux-pty/src/spawn.rs`,
-  whose `pre_exec` hook makes a pane's child a session leader with the PTY as
-  its controlling terminal (approved by the user, 2026-12-01). Every other
+  which has two blocks: the `pre_exec` hook that makes a pane's child a
+  session leader with the PTY as its controlling terminal, and tokio's
+  `AsyncFd::register` for the PTY master, whose checked constructor is
+  deprecated (both approved by the user, 2026-12-01 and 2026-12-02). Every other
   crate root starts with `#![forbid(unsafe_code)]`. Lifting this for any other
   module needs the user's approval, and every `unsafe` block needs a
   `// SAFETY:` comment.

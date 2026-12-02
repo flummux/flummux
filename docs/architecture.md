@@ -86,7 +86,7 @@ Consequences:
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | TOML schema, defaults, loading and validation (serde + `toml`). |
-| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe` (see below). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in two blocks (see below). |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
@@ -117,18 +117,26 @@ wrapper module**. The renderer, copy mode and the MCP "read pane" tool all go
 through `Screen`. This lets us swap in our own `vte`-based implementation later
 if needed.
 
-### PTYs: the single `unsafe` exception
+### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
-confined to one block in `src/spawn.rs`. A pane's child must be a session
-leader with its PTY as the controlling terminal, so that job control, `SIGHUP`
-on close and `SIGWINCH` on resize work. That has to happen in the child
-between `fork` and `exec`, which on stable Rust needs a `pre_exec` hook, and
-registering one is `unsafe`. The hook makes two raw, async-signal-safe
-syscalls (`setsid` and `TIOCSCTTY`). Everything else (opening the PTY,
-`termios`, sizes) uses `rustix`'s safe wrappers. The quality gate checks the
-confinement: every other crate root has `#![forbid(unsafe_code)]`, and the
-word `unsafe` appears nowhere else in `flummux-pty`.
+confined to two small blocks, both in `src/spawn.rs`.
+
+1. A pane's child must be a session leader with its PTY as the controlling
+   terminal, so that job control, `SIGHUP` on close and `SIGWINCH` on resize
+   work. That has to happen in the child between `fork` and `exec`, which on
+   stable Rust needs a `pre_exec` hook, and registering one is `unsafe`. The
+   hook makes two raw, async-signal-safe syscalls (`setsid` and `TIOCSCTTY`).
+2. Registering the PTY master with tokio's reactor. Tokio deprecated the
+   checked `AsyncFd::new` as unsound without I/O safety, and its replacement,
+   `AsyncFd::register`, is `unsafe`: the descriptor must stay open and
+   unchanged for the `AsyncFd`'s life. An `OwnedFd` owned by the `AsyncFd`
+   meets that.
+
+Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
+wrappers. The quality gate checks the confinement: every other crate root has
+`#![forbid(unsafe_code)]`, and the word `unsafe` appears nowhere else in
+`flummux-pty`.
 
 ### Rendering: the server composes, the client paints
 
