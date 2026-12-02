@@ -71,9 +71,10 @@ impl State {
     /// Runs `bytes` through `client`'s prefix decoder. Empty for unknown
     /// clients.
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
+        let now = self.clock.now();
         self.clients
             .get_mut(&client)
-            .map(|entry| entry.keys.feed(bytes, &self.keys))
+            .map(|entry| entry.keys.feed(bytes, now, &self.keys))
             .unwrap_or_default()
     }
 

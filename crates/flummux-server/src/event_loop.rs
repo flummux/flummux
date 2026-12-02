@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::bindings::{Binding, command_for};
+use crate::clock::SystemClock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
@@ -256,7 +257,13 @@ pub(crate) fn pty_state(
     inbox: &mpsc::Sender<StateMsg>,
 ) -> State {
     let spawner = PtySpawner::new(forward_pane_events(inbox.clone()));
-    State::new(policy, Box::new(spawner), default_command, pane_env)
+    State::new(
+        policy,
+        Box::new(spawner),
+        default_command,
+        pane_env,
+        Box::new(SystemClock),
+    )
 }
 
 /// A channel for pane events whose contents are passed on to the state in

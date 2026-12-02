@@ -6,6 +6,7 @@ use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use crate::bindings::KeyTable;
+use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
@@ -59,6 +60,8 @@ pub(crate) struct State {
     pulse: PulseOptions,
     /// What the keys after the prefix do.
     keys: KeyTable,
+    /// Where input arrival times come from.
+    clock: Box<dyn Clock>,
 }
 
 impl State {
@@ -69,6 +72,7 @@ impl State {
         spawner: Box<dyn PaneSpawner>,
         default_command: Vec<String>,
         pane_env: Vec<(String, String)>,
+        clock: Box<dyn Clock>,
     ) -> State {
         State {
             sessions: BTreeMap::new(),
@@ -85,6 +89,7 @@ impl State {
             tick: 0,
             pulse: PulseOptions::default(),
             keys: KeyTable::defaults(),
+            clock,
         }
     }
 
