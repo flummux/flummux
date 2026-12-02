@@ -159,7 +159,11 @@ pub(crate) struct TestClient {
 impl TestClient {
     /// Connects and does the handshake.
     pub(crate) async fn connect(paths: &SocketPaths) -> TestClient {
-        let mut stream = connect_raw(paths).await;
+        TestClient::handshake(connect_raw(paths).await).await
+    }
+
+    /// Does the handshake on a connection made earlier with [`connect_raw`].
+    pub(crate) async fn handshake(mut stream: UnixStream) -> TestClient {
         let shaken = timeout(GUARD, client_handshake(&mut stream)).await;
         shaken
             .expect("handshake in time")
@@ -172,7 +176,11 @@ impl TestClient {
 
     /// Connects and creates an attached session running `command`.
     pub(crate) async fn create(paths: &SocketPaths, command: Vec<String>) -> TestClient {
-        let mut client = TestClient::connect(paths).await;
+        TestClient::create_on(TestClient::connect(paths).await, command).await
+    }
+
+    /// Creates an attached session running `command`.
+    pub(crate) async fn create_on(mut client: TestClient, command: Vec<String>) -> TestClient {
         let msg = ClientMessage::NewSession {
             name: None,
             command: Some(command),
