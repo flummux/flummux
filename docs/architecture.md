@@ -219,7 +219,8 @@ input = "any"
 
 1. **Server, a single pane, attach and detach (done).** Proves the PTY
    handling, terminal state, protocol and rendering work end to end.
-2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings.**
+2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings
+   (done).**
 3. **TOML config:** keybindings, options, policy sections.
 4. **CLI commands and the MCP bridge**, with policy enforcement and agent
    attribution.
