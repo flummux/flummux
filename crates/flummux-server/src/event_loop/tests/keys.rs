@@ -104,3 +104,54 @@ async fn detach_works_when_the_pane_queue_is_full() {
     }
     assert_input_detaches(&rig, &mut rx, b"x\x02d").await;
 }
+
+/// A key table with `prefix` and `prefix2` and the default bindings, plus
+/// `[bindings]` entries from the user.
+fn keyed(prefix: &str, prefix2: &str, extra: &[(&str, &str)]) -> KeyTable {
+    let mut config = Config::default();
+    config.options.prefix = prefix.into();
+    let mut specs = config.bindings().expect("the defaults flatten");
+    for &(key, command) in extra {
+        specs.push(BindingSpec {
+            key: key.into(),
+            command: Some(command.into()),
+            repeat: false,
+            origin: Origin::Binding { key: key.into() },
+        });
+    }
+    KeyTable::from_specs(prefix, prefix2, 500, &specs).expect("valid configuration")
+}
+
+#[tokio::test]
+async fn prefix_twice_sends_prefix() {
+    let rig = Rig::start();
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x02\x02").await;
+    assert_eq!(next_write(&mut pane).await, b"\x02");
+}
+
+#[tokio::test]
+async fn prefix2_also_works() {
+    let rig = Rig::start_keyed(keyed("C-b", "C-a", &[]));
+    let (_rx, mut first) = rig.create_with_pane().await;
+    rig.input(1, b"\x01cz").await;
+    rig.settle().await;
+    let mut second = rig.pane(PaneId(1));
+    assert_eq!(next_write(&mut second).await, b"z");
+    assert_no_write(&mut first);
+    rig.input(1, b"\x01\x02").await;
+    assert_eq!(next_write(&mut second).await, b"\x02");
+}
+
+#[tokio::test]
+async fn prefix_key_can_be_rebound() {
+    let keys = keyed("C-a", "none", &[("C-a", "last-window")]);
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut first) = rig.create_with_pane().await;
+    rig.input(1, b"\x01c\x01\x01x").await;
+    rig.settle().await;
+    let mut second = rig.pane(PaneId(1));
+    assert_eq!(next_write(&mut first).await, b"x");
+    assert_no_write(&mut first);
+    assert_no_write(&mut second);
+}
