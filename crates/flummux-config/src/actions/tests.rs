@@ -12,6 +12,10 @@ fn specs(text: &str) -> Vec<Row> {
         .collect()
 }
 
+fn row(key: &str, command: &str, repeat: bool) -> Row {
+    (key.into(), Some(command.into()), repeat)
+}
+
 fn has(list: &[Row], key: &str, command: &str, repeat: bool) -> bool {
     list.contains(&(key.into(), Some(command.into()), repeat))
 }
@@ -36,33 +40,37 @@ fn defaults_cover_m2_keys() {
         all.iter()
             .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
     );
-    let list = specs("");
-    let expected = [
-        ("%", "split-window -h", false),
-        ("\"", "split-window -v", false),
-        ("c", "new-window", false),
-        ("d", "detach-client", false),
-        ("C-b", "send-prefix", false),
-        ("n", "next-window", false),
-        ("p", "previous-window", false),
-        ("l", "last-window", false),
-        ("0", "select-window -t :=0", false),
-        ("9", "select-window -t :=9", false),
-        ("Up", "select-pane -U", false),
-        ("Right", "select-pane -R", false),
-        ("o", "select-pane -t :.+", false),
-        (";", "last-pane", false),
-        ("C-Up", "resize-pane -U", true),
-        ("C-Left", "resize-pane -L", true),
-        ("M-Up", "resize-pane -U 5", true),
-        ("M-Left", "resize-pane -L 5", true),
-        ("z", "resize-pane -Z", false),
+    let mut expected: Vec<Row> = vec![
+        row("c", "new-window", false),
+        row("d", "detach-client", false),
+        row("C-b", "send-prefix", false),
+        row("%", "split-window -h", false),
+        row("\"", "split-window -v", false),
+        row("n", "next-window", false),
+        row("p", "previous-window", false),
+        row("l", "last-window", false),
     ];
-    for (key, command, repeat) in expected {
-        assert!(has(&list, key, command, repeat), "{key} {command}");
+    expected
+        .extend((0..10).map(|n| row(&n.to_string(), &format!("select-window -t :={n}"), false)));
+    for (name, flag) in [("Up", "U"), ("Down", "D"), ("Left", "L"), ("Right", "R")] {
+        expected.push(row(name, &format!("select-pane -{flag}"), false));
+        expected.push(row(
+            &format!("C-{name}"),
+            &format!("resize-pane -{flag}"),
+            true,
+        ));
+        expected.push(row(
+            &format!("M-{name}"),
+            &format!("resize-pane -{flag} 5"),
+            true,
+        ));
     }
-    assert!(!has_command(&list, "source-file"));
-    assert!(!has_command(&list, "select-pane -t :.-"));
+    expected.extend([
+        row("o", "select-pane -t :.+", false),
+        row(";", "last-pane", false),
+        row("z", "resize-pane -Z", false),
+    ]);
+    assert_eq!(specs(""), expected);
 }
 
 #[test]
