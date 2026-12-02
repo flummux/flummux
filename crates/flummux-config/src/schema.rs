@@ -10,8 +10,8 @@ pub struct Config {
     pub options: Options,
     /// The `[agents]` table.
     pub agents: Agents,
-    actions: toml::Table,
-    bindings: toml::Table,
+    pub(crate) actions: toml::Table,
+    pub(crate) bindings: toml::Table,
 }
 
 /// The `[options]` table.
