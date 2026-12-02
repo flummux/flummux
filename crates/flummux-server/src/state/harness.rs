@@ -8,11 +8,12 @@ pub(super) use crate::command::Command;
 use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
+use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
-use crate::policy::{Denied, InputPolicy};
 use crate::pty::SpawnSpec;
 pub(super) use crate::pty::{PaneRequest, SpawnError};
 use crate::testing::{Receivers, Spawned, fake_state};
+use flummux_config::InputMode;
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -258,7 +259,7 @@ impl Harness {
 
         self.state.policy = Policy::with_dangerous(
             [CommandKind::SelectPane, CommandKind::SelectWindow],
-            InputPolicy::OwnPanes,
+            InputMode::OwnPanes,
         );
         self.run(agent(7), pane).unwrap();
         assert_eq!(self.focus_of(0), (P1, Some(P0)));

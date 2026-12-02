@@ -1,27 +1,67 @@
 //! The safe-by-default policy for agents. This is the only place that decides
 //! whether an actor may run a command; `State::dispatch` is its only caller.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
+
+use flummux_config::{Agents, InputMode};
 
 use crate::command::{Actor, CommandKind};
 use crate::model::AgentId;
+use crate::settings::SettingsError;
 
-/// Which panes an agent may type into.
+const NEEDS_CONFIRMATION: &str = "needs the user's confirmation, which flummux cannot ask for yet";
+
+/// What an agent may do with a kind when the config says nothing about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputPolicy {
-    /// Only panes the agent created.
-    OwnPanes,
-    /// Any pane.
-    Any,
+pub(crate) enum Access {
+    /// Allowed.
+    Safe,
+    /// Denied unless the config allows it.
+    Dangerous,
+    /// Governed by `[agents] input`, not by the lists.
+    Input,
+    /// Denied whatever the config says.
+    #[expect(dead_code, reason = "no kind is Never until source-file exists")]
+    Never,
+}
+
+/// The default access class of `kind`. The only place a kind's class is written.
+pub(crate) fn access(kind: CommandKind) -> Access {
+    match kind {
+        CommandKind::NewSession
+        | CommandKind::SplitPane
+        | CommandKind::NewWindow
+        | CommandKind::ResizePane
+        | CommandKind::ZoomPane => Access::Safe,
+        CommandKind::AttachClient
+        | CommandKind::DetachClient
+        | CommandKind::ResizeClient
+        | CommandKind::SelectPane
+        | CommandKind::SelectWindow => Access::Dangerous,
+        CommandKind::SendInput => Access::Input,
+    }
+}
+
+/// How the config overrides a kind's default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rule {
+    /// Agents may run it.
+    Allow,
+    /// Agents need the user's confirmation.
+    Request,
+    /// Agents may not run it.
+    Deny,
 }
 
 /// What agents may do. Humans are never restricted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
-    /// Destructive command kinds agents are allowed to run.
-    dangerous: BTreeSet<CommandKind>,
+    /// Overrides of the defaults in [`access`].
+    rules: BTreeMap<CommandKind, Rule>,
     /// Which panes agents may type into.
-    input: InputPolicy,
+    input: InputMode,
+    /// What the config grants that the user should be told about.
+    warnings: Vec<String>,
 }
 
 impl Policy {
@@ -29,21 +69,110 @@ impl Policy {
     #[must_use]
     pub fn safe() -> Policy {
         Policy {
-            dangerous: BTreeSet::new(),
-            input: InputPolicy::OwnPanes,
+            rules: BTreeMap::new(),
+            input: InputMode::OwnPanes,
+            warnings: Vec::new(),
         }
     }
 
-    /// A policy that additionally lets agents run `kinds` and applies `input`.
+    /// A policy that additionally lets agents run `kinds` and applies `input`,
+    /// without warnings.
     #[must_use]
     pub fn with_dangerous(
         kinds: impl IntoIterator<Item = CommandKind>,
-        input: InputPolicy,
+        input: InputMode,
     ) -> Policy {
         Policy {
-            dangerous: kinds.into_iter().collect(),
+            rules: kinds.into_iter().map(|kind| (kind, Rule::Allow)).collect(),
             input,
+            warnings: Vec::new(),
         }
+    }
+
+    /// Builds the policy from the `[agents]` table.
+    ///
+    /// # Errors
+    /// An unknown kind, a kind in two lists, `send-input` in a list, or a kind
+    /// agents may never be granted in `allow` or `request`.
+    pub fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
+        let lists = [
+            ("allow", Rule::Allow, &agents.allow),
+            ("request", Rule::Request, &agents.request),
+            ("deny", Rule::Deny, &agents.deny),
+        ];
+        let mut rules: BTreeMap<CommandKind, (&str, Rule)> = BTreeMap::new();
+        let mut allowed = Vec::new();
+        for (list, rule, names) in lists {
+            for name in names {
+                let kind = list_entry(list, rule, name)?;
+                if let Some((first, _)) = rules.insert(kind, (list, rule))
+                    && first != list
+                {
+                    return Err(SettingsError {
+                        at: "[agents]".to_owned(),
+                        message: format!("command kind \"{name}\" is in both {first} and {list}"),
+                    });
+                }
+                if rule == Rule::Allow
+                    && access(kind) == Access::Dangerous
+                    && !allowed.contains(&name.as_str())
+                {
+                    allowed.push(name.as_str());
+                }
+            }
+        }
+        let mut warnings = Vec::new();
+        if !allowed.is_empty() {
+            warnings.push(format!(
+                "agents may run dangerous actions: {}",
+                allowed.join(", ")
+            ));
+        }
+        if agents.input == InputMode::Any {
+            warnings.push("agents may type into any pane".to_owned());
+        }
+        let hint = "(set warning = false in [agents] to hide this)";
+        Ok(Policy {
+            rules: rules
+                .into_iter()
+                .map(|(kind, (_, rule))| (kind, rule))
+                .collect(),
+            input: agents.input,
+            warnings: if agents.warning {
+                warnings
+                    .into_iter()
+                    .map(|w| format!("{w} {hint}"))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+    }
+
+    /// What the config grants that the user should be told about.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
+
+/// Resolves a name in the `list` list to a kind the list may hold.
+fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, SettingsError> {
+    let at = format!("[agents] {list}");
+    let error = |message: String| SettingsError {
+        at: at.clone(),
+        message,
+    };
+    let kind = CommandKind::from_name(name)
+        .ok_or_else(|| error(format!("unknown command kind \"{name}\"")))?;
+    match access(kind) {
+        Access::Input => Err(error(format!(
+            "\"{name}\" is governed by `input` in [agents], not by this list"
+        ))),
+        Access::Never if rule != Rule::Deny => {
+            Err(error(format!("agents may never be granted \"{name}\"")))
+        }
+        _ => Ok(kind),
     }
 }
 
@@ -74,44 +203,32 @@ pub(crate) fn check(
     let Actor::Agent { id, .. } = actor else {
         return Ok(());
     };
-    match kind {
-        CommandKind::NewSession
-        | CommandKind::SplitPane
-        | CommandKind::NewWindow
-        | CommandKind::ResizePane
-        | CommandKind::ZoomPane => Ok(()),
-        CommandKind::AttachClient | CommandKind::DetachClient | CommandKind::ResizeClient => {
-            dangerous_only(
-                policy,
-                kind,
-                "agents may not control clients unless allowed under [dangerous]",
-            )
-        }
-        CommandKind::SelectPane | CommandKind::SelectWindow => dangerous_only(
-            policy,
-            kind,
-            "agents may not move a human's focus unless allowed under [dangerous]",
-        ),
-        CommandKind::SendInput => {
+    let denied = |reason| Err(Denied { kind, reason });
+    match (access(kind), policy.rules.get(&kind)) {
+        (Access::Never, _) => denied("agents may never run this command"),
+        (Access::Input, _) => {
             let own = pane_owner == Some(PaneOwner(Some(*id)));
-            if policy.input == InputPolicy::Any || own {
-                Ok(())
-            } else {
-                Err(Denied {
-                    kind,
-                    reason: "agents may only type into panes they created",
-                })
+            match policy.input {
+                InputMode::Any => Ok(()),
+                _ if own => Ok(()),
+                InputMode::Confirm => denied(NEEDS_CONFIRMATION),
+                InputMode::OwnPanes => denied("agents may only type into panes they created"),
             }
         }
+        (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(()),
+        (_, Some(Rule::Request)) => denied(NEEDS_CONFIRMATION),
+        (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
+        (_, None) => denied(dangerous_reason(kind)),
     }
 }
 
-/// Allows `kind` only if the policy lists it under `[dangerous]`.
-fn dangerous_only(policy: &Policy, kind: CommandKind, reason: &'static str) -> Result<(), Denied> {
-    if policy.dangerous.contains(&kind) {
-        Ok(())
-    } else {
-        Err(Denied { kind, reason })
+/// Why a dangerous kind the config did not allow is refused.
+fn dangerous_reason(kind: CommandKind) -> &'static str {
+    match kind {
+        CommandKind::SelectPane | CommandKind::SelectWindow => {
+            "agents may not move a human's focus unless allowed in [agents] allow"
+        }
+        _ => "agents may not control clients unless allowed in [agents] allow",
     }
 }
 
