@@ -236,7 +236,7 @@ mod tests {
         for pane in [P0, P1] {
             let mut l = two(Axis::LeftRight);
             l.resize_pane(pane, Direction::Right, 5).unwrap();
-            assert_eq!(cols(&l), [45, 34]);
+            assert_eq!(cols(&l), [45, 34], "resizing {pane:?}");
         }
     }
 
@@ -288,5 +288,25 @@ mod tests {
         l.set_size(size(40, 24));
         l.set_size(size(80, 24));
         assert_eq!(cols(&l), [45, 34]);
+    }
+
+    #[test]
+    fn resize_at_another_size_resets_the_reference() {
+        let mut l = two(Axis::LeftRight);
+        l.set_size(size(40, 24));
+        l.resize_pane(P0, Direction::Right, 5).unwrap();
+        assert_eq!(cols(&l), [25, 14]);
+        l.set_size(size(80, 24));
+        assert_eq!(cols(&l), [51, 28]);
+    }
+
+    #[test]
+    fn border_after_the_pane_beats_a_nearer_border_before_it() {
+        let mut l = Layout::new(P0, size(80, 24));
+        l.split(P0, P2, Axis::LeftRight).unwrap();
+        l.split(P0, P1, Axis::LeftRight).unwrap();
+        assert_eq!(cols(&l), [20, 19, 39]);
+        l.resize_pane(P1, Direction::Right, 5).unwrap();
+        assert_eq!(l.rect_of(P2).map(|rect| rect.cols), Some(34));
     }
 }
