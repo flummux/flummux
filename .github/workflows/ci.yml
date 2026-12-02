@@ -9,20 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  # cargo fmt/clippy/test fail on a workspace with no members, so the gate only
-  # runs once the first crate exists.
-  workspace:
-    runs-on: ubuntu-latest
-    outputs:
-      members: ${{ steps.count.outputs.members }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: count
-        run: echo "members=$(cargo metadata --format-version 1 --no-deps | jq '.packages | length')" >> "$GITHUB_OUTPUT"
-
   gate:
-    needs: workspace
-    if: needs.workspace.outputs.members != '0'
     strategy:
       fail-fast: false
       matrix:
