@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/flummux",
     "crates/flummux-client",
+    "crates/flummux-config",
     "crates/flummux-protocol",
     "crates/flummux-pty",
     "crates/flummux-server",
@@ -18,6 +19,7 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 thiserror = "2"
+toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 tokio = "1.54"
 alacritty_terminal = "0.26"
 tracing = "0.1"

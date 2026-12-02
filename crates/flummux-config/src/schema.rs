@@ -1,0 +1,131 @@
+//! The shape of the configuration file and its defaults.
+
+use serde::Deserialize;
+
+/// A parsed configuration file laid over the defaults.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// The `[options]` table.
+    pub options: Options,
+    /// The `[agents]` table.
+    pub agents: Agents,
+    actions: toml::Table,
+    bindings: toml::Table,
+}
+
+/// The `[options]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Options {
+    /// Prefix key.
+    pub prefix: String,
+    /// Second prefix key, or `none`.
+    pub prefix2: String,
+    /// Milliseconds a repeatable binding stays live; 0 turns repeat off.
+    pub repeat_time: u32,
+    /// Index of the first window.
+    pub base_index: u32,
+    /// Renumber windows when one closes.
+    pub renumber_windows: bool,
+    /// Shell for new panes; empty means `$SHELL`, else `/bin/sh`.
+    pub default_shell: String,
+    /// Command for new panes; empty runs the shell.
+    pub default_command: String,
+    /// `TERM` inside panes.
+    pub default_terminal: String,
+    /// Style of inactive pane borders.
+    pub pane_border_style: String,
+    /// Style of the active pane's border.
+    pub pane_active_border_style: String,
+    /// Characters used to draw pane borders.
+    pub pane_border_lines: BorderLines,
+    /// Colour of the pane highlight pulse.
+    pub pane_highlight_colour: String,
+    /// Effects the pane highlight pulse applies.
+    pub pane_highlight_pulse: Vec<PulseEffect>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            prefix: "C-b".into(),
+            prefix2: "none".into(),
+            repeat_time: 500,
+            base_index: 0,
+            renumber_windows: false,
+            default_shell: String::new(),
+            default_command: String::new(),
+            default_terminal: "xterm-256color".into(),
+            pane_border_style: "default".into(),
+            pane_active_border_style: "fg=green".into(),
+            pane_border_lines: BorderLines::Single,
+            pane_highlight_colour: "yellow".into(),
+            pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
+        }
+    }
+}
+
+/// Line-drawing set for pane borders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BorderLines {
+    /// Thin single lines.
+    Single,
+    /// Double lines.
+    Double,
+    /// Heavy lines.
+    Heavy,
+    /// ASCII `|-+`.
+    Simple,
+}
+
+/// One effect of the pane highlight pulse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PulseEffect {
+    /// Flash the highlight colour.
+    Colour,
+    /// Brighten the pane.
+    Brightness,
+}
+
+/// Which panes an agent may type into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputMode {
+    /// Only panes the agent owns.
+    OwnPanes,
+    /// Own panes freely, others after the user confirms.
+    Confirm,
+    /// Any pane.
+    Any,
+}
+
+/// The `[agents]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Agents {
+    /// Command kinds agents may run.
+    pub allow: Vec<String>,
+    /// Command kinds that need the user's confirmation.
+    pub request: Vec<String>,
+    /// Command kinds agents may never run.
+    pub deny: Vec<String>,
+    /// Which panes agents may send input to.
+    pub input: InputMode,
+    /// Warn when the file grants agents dangerous actions.
+    pub warning: bool,
+}
+
+impl Default for Agents {
+    fn default() -> Self {
+        Self {
+            allow: Vec::new(),
+            request: Vec::new(),
+            deny: Vec::new(),
+            input: InputMode::OwnPanes,
+            warning: true,
+        }
+    }
+}
