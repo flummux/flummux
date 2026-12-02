@@ -72,9 +72,10 @@ reason is itself a lint error.
 
 **Tests**
 - Every bug fix comes with a regression test that fails without the fix.
-- Every `Command` has tests, including a policy test for the agent actor: it is
-  allowed in safe mode, or denied in safe mode and allowed only under
-  `[dangerous]`.
+- Every `Command` has tests, including a policy test for the agent actor that
+  pins its default in `[agents]`: a safe kind is allowed by default, a
+  dangerous kind is denied by default and allowed when listed in `allow`, and
+  a confirm-only kind (`source-file`) is denied and can never be allowed.
 - Tests are deterministic: no sleeps for synchronisation, no dependence on the
   host's shell config or terminal.
 
