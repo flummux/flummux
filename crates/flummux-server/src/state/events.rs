@@ -14,7 +14,7 @@ use crate::bindings::Bound;
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{PULSE_TICKS, PaneView, Pulse, View, compose, diff};
+use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,7 +253,7 @@ impl State {
                 rect,
                 snapshot: pane.screen.snapshot(),
                 border: pane.highlight.map(|highlight| Pulse {
-                    options: self.pulse,
+                    options: self.look.pulse,
                     age: highlight.age(self.tick),
                 }),
             });
@@ -336,12 +336,13 @@ impl State {
             .collect();
         // One view per session per pass, shared by all its viewers.
         let mut views: HashMap<SessionId, Option<View>> = HashMap::new();
+        let look = self.look;
         for (id, session) in wanted {
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
             };
-            if send_frame(id, client, view) == Delivery::Closed {
+            if send_frame(id, client, view, &look) == Delivery::Closed {
                 self.gone.push(id);
             }
         }
@@ -358,8 +359,8 @@ impl State {
 /// client's next frame is a full redraw, so a stalled client catches up in
 /// one step once it drains instead of replaying everything it missed.
 /// `last_frame` stays as it was because the client never saw the new one.
-fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
-    let grid = compose(client.size, view);
+fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) -> Delivery {
+    let grid = compose(client.size, view, look);
     let prev = if client.needs_full {
         None
     } else {

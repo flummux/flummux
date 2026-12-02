@@ -3,7 +3,7 @@ use flummux_protocol::{Attrs, Color, Size};
 use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
 use super::*;
 use crate::command::{Axis, WindowTarget};
-use crate::render::PulseOptions;
+use crate::render::{BorderStyle, PulseOptions};
 
 #[test]
 fn focus_is_the_attached_sessions_active_pane() {
@@ -88,7 +88,7 @@ fn ticks_pulse_a_highlight_then_settle() {
     assert!(!h.state.is_animating(), "the pulse ends after PULSE_TICKS");
     h.state.tick();
     assert!(!h.take_dirty(0), "a steady highlight needs no redraw");
-    let steady = border(&h, P1).unwrap().style(Color::Default);
+    let steady = border(&h, P1).unwrap().style(BorderStyle::PLAIN);
     assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
 }
 
