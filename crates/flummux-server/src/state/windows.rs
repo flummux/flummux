@@ -40,9 +40,11 @@ impl State {
     /// windows left the session ends. Returns whether it ended.
     pub(super) fn remove_window(&mut self, loc: PaneLoc) -> bool {
         let Some(session) = self.sessions.get_mut(&loc.session) else {
+            tracing::warn!(session = %loc.session, "closing a window of a missing session");
             return false;
         };
         let Some(removed) = session.windows.remove(&loc.window) else {
+            tracing::warn!(window = %loc.window, "closing a missing window");
             return false;
         };
         if session.windows.is_empty() {
