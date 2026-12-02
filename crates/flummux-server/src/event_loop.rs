@@ -10,8 +10,9 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::bindings::command_for;
 use crate::command::{Actor, Command, CommandError, Outcome};
-use crate::keys::{InputAction, Key};
+use crate::keys::InputAction;
 use crate::model::ClientId;
 use crate::policy::Policy;
 use crate::pty::{PaneEvent, PtySpawner};
@@ -439,15 +440,20 @@ impl State {
     fn input(&mut self, client: ClientId, bytes: &[u8]) -> Result<(), CommandError> {
         let mut first_error = None;
         for action in self.feed_keys(client, bytes) {
+            let Some(focus) = self.focus(client) else {
+                continue;
+            };
             let cmd = match action {
-                InputAction::Forward(bytes) => match self.focus(client).map(|f| f.pane) {
-                    Some(pane) => Command::SendInput { pane, bytes },
-                    None => continue,
+                InputAction::Forward(bytes) => Command::SendInput {
+                    pane: focus.pane,
+                    bytes,
                 },
-                InputAction::Key(Key::Char('d')) => Command::DetachClient { client },
                 InputAction::Key(key) => {
-                    tracing::trace!(?key, "key after the prefix is not bound yet");
-                    continue;
+                    let Some(binding) = self.binding(key) else {
+                        tracing::trace!(?key, "key after the prefix is not bound");
+                        continue;
+                    };
+                    command_for(&binding, client, focus)
                 }
             };
             // A failed forward (a full pane queue) must not stop a later
@@ -564,6 +570,20 @@ mod tests {
             self.join(n, new_session(true)).await.0
         }
 
+        /// Connects client 1 to a new session and takes the first pane's
+        /// request queue.
+        async fn create_with_pane(
+            &self,
+        ) -> (mpsc::Receiver<ServerMessage>, mpsc::Receiver<PaneRequest>) {
+            let rx = self.create(1).await;
+            (rx, self.pane(PANE))
+        }
+
+        /// Types `bytes` as client `n`.
+        async fn input(&self, n: u64, bytes: &[u8]) {
+            self.request(n, ClientMessage::Input(bytes.to_vec())).await;
+        }
+
         /// Takes `pane`'s request queue from the fake spawner.
         fn pane(&self, pane: PaneId) -> mpsc::Receiver<PaneRequest> {
             let mut receivers = self.receivers.lock().unwrap();
@@ -676,8 +696,7 @@ mod tests {
     #[tokio::test]
     async fn terminal_replies_go_back_to_the_pane() {
         let rig = Rig::start();
-        let _rx = rig.create(1).await;
-        let mut pane = rig.pane(PANE);
+        let (_rx, mut pane) = rig.create_with_pane().await;
         rig.output(b"\x1b[6n").await;
         assert_eq!(next_write(&mut pane).await, b"\x1b[1;1R");
     }
@@ -698,6 +717,62 @@ mod tests {
         let rig = Rig::start();
         let mut rx = rig.create(1).await;
         assert_input_detaches(&rig, &mut rx, b"\x02d").await;
+    }
+
+    /// Whether `update` draws `ch` at `row`, `col`.
+    fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
+        update.runs.iter().any(|run| {
+            let first = usize::from(col.wrapping_sub(run.col));
+            run.row == row && col >= run.col && run.cells.get(first).is_some_and(|c| c.ch == ch)
+        })
+    }
+
+    /// Asserts that nothing has been written to `pane` so far.
+    fn assert_no_write(pane: &mut mpsc::Receiver<PaneRequest>) {
+        while let Ok(request) = pane.try_recv() {
+            assert!(matches!(request, PaneRequest::Resize(_)), "{request:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn prefix_percent_splits_the_active_pane() {
+        let rig = Rig::start();
+        let (mut rx, mut first) = rig.create_with_pane().await;
+        rig.input(1, b"\x02%").await;
+        loop {
+            let update = frame(&mut rx).await;
+            if draws(&update, 0, 10, '│') {
+                break;
+            }
+        }
+        let spawned = rig.spawned.lock().unwrap().clone();
+        assert_eq!(spawned.len(), 2);
+        assert_eq!(spawned[1].0, PaneId(1));
+        assert_eq!(spawned[1].2, Size { cols: 9, rows: 5 });
+        assert_no_write(&mut first);
+    }
+
+    #[tokio::test]
+    async fn unbound_prefix_key_is_swallowed() {
+        let rig = Rig::start();
+        let (_rx, mut pane) = rig.create_with_pane().await;
+        rig.input(1, b"\x02x").await;
+        rig.input(1, b"y").await;
+        assert_eq!(next_write(&mut pane).await, b"y");
+    }
+
+    #[tokio::test]
+    async fn typing_goes_to_the_newly_focused_pane() {
+        let rig = Rig::start();
+        let (_rx, mut first) = rig.create_with_pane().await;
+        rig.input(1, b"\x02%ab").await;
+        rig.settle().await;
+        let mut second = rig.pane(PaneId(1));
+        assert_eq!(next_write(&mut second).await, b"ab");
+        assert_no_write(&mut first);
+        rig.input(1, b"\x02;c").await;
+        assert_eq!(next_write(&mut first).await, b"c");
+        assert_no_write(&mut second);
     }
 
     #[tokio::test]
