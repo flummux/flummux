@@ -14,8 +14,13 @@ use crate::settings::ServerConfig;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Read and resolve this file on a blocking task, then report back with
-    /// `StateMsg::ConfigLoaded`.
-    LoadConfig(ConfigSource),
+    /// `StateMsg::ConfigLoaded` carrying the same `seq`.
+    LoadConfig {
+        /// Which request this is: only the latest one's result is used.
+        seq: u64,
+        /// The file to read.
+        source: ConfigSource,
+    },
 }
 
 /// What the server knows about its own configuration file and environment.
@@ -56,7 +61,9 @@ impl State {
     /// result arrives through [`State::config_loaded`].
     pub(super) fn source_file(&mut self, path: Option<&Path>) -> Result<Outcome, CommandError> {
         let source = self.reload.resolve(path)?;
-        self.effects.push(Effect::LoadConfig(source));
+        self.reloads_issued += 1;
+        let seq = self.reloads_issued;
+        self.effects.push(Effect::LoadConfig { seq, source });
         Ok(Outcome::ReloadQueued)
     }
 
@@ -70,9 +77,18 @@ impl State {
         self.reload.shell.clone()
     }
 
-    /// Handles the result of an [`Effect::LoadConfig`]. A failed load is
-    /// logged and changes nothing.
-    pub(crate) fn config_loaded(&mut self, result: Result<ServerConfig, String>) {
+    /// Handles the result of load `seq`. Only the latest request counts, so
+    /// a slow older read cannot replace a newer one's configuration. A
+    /// failed load is logged and changes nothing.
+    pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, String>) {
+        if seq != self.reloads_issued {
+            tracing::debug!(
+                seq,
+                latest = self.reloads_issued,
+                "stale configuration dropped"
+            );
+            return;
+        }
         match result {
             Ok(config) => self.apply_config(config),
             Err(error) => tracing::warn!("configuration not reloaded: {error}"),

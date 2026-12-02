@@ -5,6 +5,12 @@ use super::keys::{assert_no_write, cell_at};
 use super::*;
 use crate::testing::config_from;
 
+/// A reload result. No reload was requested through a command, so the
+/// current request is number 0.
+fn loaded(result: Result<ServerConfig, String>) -> StateMsg {
+    StateMsg::ConfigLoaded { seq: 0, result }
+}
+
 /// Every message queued for a client so far, frames only.
 fn frames(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<FrameUpdate> {
     std::iter::from_fn(|| rx.try_recv().ok())
@@ -19,14 +25,18 @@ fn frames(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<FrameUpdate> {
 async fn apply_replaces_keys_and_look() {
     let rig = Rig::start();
     let (mut rx, mut first, mut second) = rig.create_split().await;
+    let (mut rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
     frames(&mut rx);
+    frames(&mut rx2);
     let config =
         config_from("[options]\nprefix = \"C-a\"\npane-active-border-style = \"fg=blue\"\n");
-    rig.send(StateMsg::ConfigLoaded(Ok(config))).await;
+    rig.send(loaded(Ok(config))).await;
     rig.settle().await;
     let redraw = frames(&mut rx);
     let last = redraw.last().expect("a redraw was sent");
     assert!(last.full, "a reload redraws in full");
+    let other = frames(&mut rx2);
+    assert!(other.last().is_some_and(|f| f.full), "every client redraws");
     let blue =
         |row| cell_at(last, row, 10).is_some_and(|c| (c.ch, c.fg) == ('│', Color::Indexed(4)));
     assert!((0..SIZE.rows).any(blue), "no blue border");
@@ -47,7 +57,7 @@ async fn reload_resets_pending_prefix_and_repeat() {
     rig.input(1, b"\x02").await;
     rig.input(2, b"\x02\x1b[1;5A").await;
     let config = config_from("[actions.resize-pane]\nup = []\n");
-    rig.send(StateMsg::ConfigLoaded(Ok(config))).await;
+    rig.send(loaded(Ok(config))).await;
     rig.input(1, b"c").await;
     assert_eq!(next_write(&mut pane).await, b"c");
     rig.input(2, b"\x1b[1;5A").await;
@@ -55,12 +65,37 @@ async fn reload_resets_pending_prefix_and_repeat() {
     assert_eq!(rig.spawned.lock().unwrap().len(), 1, "no window opened");
 }
 
+/// Everything queued for a pane so far.
+fn queued(pane: &mut mpsc::Receiver<PaneRequest>) -> Vec<PaneRequest> {
+    std::iter::from_fn(|| pane.try_recv().ok()).collect()
+}
+
+#[tokio::test]
+async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
+    const C_LEFT: &[u8] = b"\x1b[1;5D";
+    let rig = Rig::start();
+    let (_rx, mut first, mut second) = rig.create_split().await;
+    let (_rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
+    rig.input(2, b"\x02").await;
+    rig.input(2, C_LEFT).await;
+    rig.settle().await;
+    assert!(!queued(&mut second).is_empty(), "the border moved");
+    queued(&mut first);
+    rig.send(loaded(Ok(config_from(
+        "[options]\npane-border-style = \"fg=red\"\n",
+    ))))
+    .await;
+    rig.input(2, C_LEFT).await;
+    rig.settle().await;
+    assert_eq!(queued(&mut second), [PaneRequest::Write(C_LEFT.to_vec())]);
+    assert_eq!(queued(&mut first), []);
+}
+
 #[tokio::test]
 async fn failed_reload_keeps_the_running_keys() {
     let rig = Rig::start();
     let (_rx, mut pane) = rig.create_with_pane().await;
-    rig.send(StateMsg::ConfigLoaded(Err("/c.toml: bad".into())))
-        .await;
+    rig.send(loaded(Err("/c.toml: bad".into()))).await;
     rig.input(1, b"\x02cz").await;
     rig.settle().await;
     let mut second = rig.pane(PaneId(1));
