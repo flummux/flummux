@@ -35,8 +35,6 @@ pub(crate) trait Screen: Send {
     /// Resizes the grid.
     fn resize(&mut self, size: Size);
     /// Current grid size.
-    // The server tracks a session's size itself; only tests read it back to
-    // check the screen and the session agree.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "only tests read a screen's size back")
@@ -98,9 +96,6 @@ impl AlacrittyScreen {
     fn new(size: Size) -> Self {
         let replies = Replies::default();
         let config = Config {
-            // No scrollback until copy mode needs it. History is out of reach
-            // of `cap_zerowidth`, so it would keep every combining mark a cell
-            // gathered before scrolling off. See the TODO there.
             scrolling_history: 0,
             ..Config::default()
         };

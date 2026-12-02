@@ -42,8 +42,6 @@ impl PrefixDecoder {
                     flush(&mut forward, &mut actions);
                     actions.push(InputAction::Detach);
                 }
-                // Unbound keys are swallowed, as tmux does, so a mistyped
-                // binding never leaks a stray byte into the pane.
                 _ => {}
             }
         }

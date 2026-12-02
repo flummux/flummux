@@ -108,7 +108,6 @@ async fn malformed_openings_close_only_that_connection() {
     // A length prefix that ends early, then a garbage body.
     rejected(&server, false, &[0, 0]).await;
     rejected(&server, true, &[0, 0, 0, 2, 0xff, 0xff]).await;
-    // The established client is unaffected.
     client.send(&ClientMessage::Input(b"\x02d".to_vec())).await;
     let reason = DetachReason::Requested;
     client.expect(ServerMessage::Detached { reason }).await;

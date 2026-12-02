@@ -37,8 +37,8 @@ async fn clients_are_told_the_server_is_exiting() {
         let _ = done.send(outcome);
     });
     let mut client = TestClient::create(&paths, sh("read _")).await;
-    // The signal handlers are installed before the first connection is
-    // served, so by now the signal cannot kill the process.
+    // The signal handlers are installed before the socket is bound, so by
+    // now the signal cannot kill the process.
     kill_process(getpid(), Signal::TERM).expect("signal ourselves");
     let reason = DetachReason::ServerExiting;
     client.expect(ServerMessage::Detached { reason }).await;

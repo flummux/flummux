@@ -64,7 +64,7 @@ pub enum SocketError {
     },
 }
 
-/// Resolve the paths for server `name` from explicit inputs.
+/// Resolves the paths for server `name` from explicit inputs.
 ///
 /// # Errors
 /// [`SocketError::InvalidName`] if `name` is unusable, or
@@ -98,10 +98,11 @@ pub fn resolve(
     })
 }
 
-/// Resolve the paths for server `name` from the process environment.
+/// Resolves the paths for server `name` from the process environment.
 ///
 /// # Errors
-/// [`SocketError::InvalidName`] if `name` is unusable.
+/// [`SocketError::InvalidName`] if `name` is unusable, or
+/// [`SocketError::PathTooLong`] if the resulting socket path cannot be bound.
 pub fn from_env(name: &str) -> Result<SocketPaths, SocketError> {
     resolve(
         name,
@@ -111,14 +112,13 @@ pub fn from_env(name: &str) -> Result<SocketPaths, SocketError> {
     )
 }
 
-/// Create `dir` privately, or verify an existing one is safe to use.
+/// Creates `dir` privately, or verifies that an existing one is safe to use.
 ///
 /// # Errors
 /// Any [`SocketError`] describing why the directory cannot be trusted.
 pub fn ensure_private_dir(dir: &Path, uid: u32) -> Result<(), SocketError> {
     match DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => return Ok(()),
-        // Fall through to verify whatever is already there.
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
@@ -141,7 +141,7 @@ pub fn ensure_private_dir(dir: &Path, uid: u32) -> Result<(), SocketError> {
     Ok(())
 }
 
-/// Reject names that are empty, overlong or could leave the directory.
+/// Rejects names that are empty, overlong or could leave the directory.
 ///
 /// Names ending in `.lock` or `.log` are also rejected: the lock and log
 /// files are `<name>.lock` and `<name>.log`, so a server called `foo.lock`
@@ -235,12 +235,11 @@ mod tests {
         let base = "/".to_owned() + &"d".repeat(60);
         let err = resolve(&"n".repeat(64), Some(os(&base)), None, 1).unwrap_err();
         assert!(matches!(err, SocketError::PathTooLong { .. }), "{err:?}");
-        // Exactly at the limit is fine.
-        let dir_len = "/flummux/".len();
-        let name = "n".repeat(MAX_SOCKET_PATH - base.len() - dir_len);
-        assert!(resolve(&name, Some(os(&base)), None, 1).is_ok());
-        let name = "n".repeat(MAX_SOCKET_PATH - base.len() - dir_len + 1);
-        assert!(resolve(&name, Some(os(&base)), None, 1).is_err());
+        let room = MAX_SOCKET_PATH - base.len() - "/flummux/".len();
+        let at_limit = "n".repeat(room);
+        assert!(resolve(&at_limit, Some(os(&base)), None, 1).is_ok());
+        let over_limit = "n".repeat(room + 1);
+        assert!(resolve(&over_limit, Some(os(&base)), None, 1).is_err());
     }
 
     #[test]
