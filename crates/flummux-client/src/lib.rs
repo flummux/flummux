@@ -3,7 +3,9 @@
 #![forbid(unsafe_code)]
 
 mod attached;
+mod exit_line;
 mod paint;
 mod terminal;
 
 pub use attached::{AttachOutcome, AttachTarget, ClientError, attach};
+pub use exit_line::{report_exit, write_exit_line};
