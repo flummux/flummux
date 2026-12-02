@@ -28,6 +28,9 @@ use crate::policy::Policy;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to pause after a failed `accept`.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+/// How long a finished server waits for connections to write their last
+/// messages. Bounded so a stuck peer cannot keep a dead server alive.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// How to run a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,16 +110,34 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let state = pty_state(policy, default_command, env, &inbox);
     let signals = tokio::spawn(forward_signals(inbox.clone()));
     let pending = Pending::default();
+    let (live, drained) = mpsc::channel(1);
     tokio::select! {
         () = run_state(state, rx, pending.clone()) => {}
-        () = accept_loop(&listener, inbox, &pending) => {}
+        () = accept_loop(&listener, inbox, &pending, &live) => {}
     }
     signals.abort();
     // Stop accepting before the socket goes, then let the lock go last.
     drop(listener);
     drop(claim);
+    drain(live, drained).await;
     tracing::info!("server finished");
     Ok(ServeOutcome::Finished)
+}
+
+/// Waits, for a bounded time, until every connection task has ended.
+///
+/// The state's last act on shutdown is queueing a farewell for each client;
+/// the connection tasks write it. Returning before they have would let the
+/// runtime drop them first, and clients would see a lost server instead of
+/// the server exiting.
+async fn drain(live: mpsc::Sender<()>, mut drained: mpsc::Receiver<()>) {
+    // Only the connections' clones may keep the channel open.
+    drop(live);
+    // Nothing is ever sent: the receiver sees the end once every sender is
+    // gone, which is when the last connection task finishes.
+    if timeout(DRAIN_TIMEOUT, drained.recv()).await.is_err() {
+        tracing::warn!("connections still open after the shutdown grace period");
+    }
 }
 
 /// Holds the server lock while the socket exists. Dropping it removes the
@@ -222,7 +243,12 @@ async fn forward_signals(inbox: mpsc::Sender<StateMsg>) {
 }
 
 /// Accepts connections forever, giving each a new id and its own task.
-async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>, pending: &Pending) {
+async fn accept_loop(
+    listener: &UnixListener,
+    inbox: mpsc::Sender<StateMsg>,
+    pending: &Pending,
+    live: &mpsc::Sender<()>,
+) {
     let mut next = 0;
     loop {
         match listener.accept().await {
@@ -232,7 +258,13 @@ async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>, pen
                 // Counted before the task exists, so the state never sees a
                 // moment with an accepted but uncounted connection.
                 let guard = pending.enter(&inbox);
-                tokio::spawn(connection(client, stream, inbox.clone(), guard));
+                tokio::spawn(connection(
+                    client,
+                    stream,
+                    inbox.clone(),
+                    guard,
+                    live.clone(),
+                ));
             }
             Err(err) => {
                 tracing::warn!(%err, "accept failed");
@@ -247,12 +279,14 @@ async fn accept_loop(listener: &UnixListener, inbox: mpsc::Sender<StateMsg>, pen
 /// Runs one connection: the handshake, then requests in and replies out
 /// until either side stops. Only a client that completes the handshake is
 /// registered with the state. `pending` is released once registration is in
-/// the inbox, or on any early return.
+/// the inbox, or on any early return. `_live` is only held, so that
+/// [`serve`] can tell when the task has ended.
 async fn connection(
     client: ClientId,
     mut stream: UnixStream,
     inbox: mpsc::Sender<StateMsg>,
     pending: PendingGuard,
+    _live: mpsc::Sender<()>,
 ) {
     match timeout(HANDSHAKE_TIMEOUT, server_handshake(&mut stream)).await {
         Ok(Ok(())) => {}
