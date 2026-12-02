@@ -16,10 +16,12 @@ use rustix::io::Errno;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{Signal, SignalKind, signal};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::timeout;
 
-use crate::event_loop::{INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state};
+use crate::event_loop::{
+    INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state, tick_while_animating,
+};
 use crate::model::ClientId;
 use crate::policy::Policy;
 
@@ -110,10 +112,12 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let env = pane_env(&paths.socket);
     let state = pty_state(policy, default_command, env, &inbox);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
+    let (animating, animating_rx) = watch::channel(false);
+    tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
     let pending = Pending::default();
     let (live, drained) = mpsc::channel(1);
     tokio::select! {
-        () = run_state(state, rx, pending.clone()) => {}
+        () = run_state(state, rx, pending.clone(), animating) => {}
         () = accept_loop(&listener, inbox, &pending, &live) => {}
     }
     signals.abort();

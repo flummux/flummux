@@ -142,6 +142,13 @@ impl Harness {
         &self.state.sessions[&SessionId(n)]
     }
 
+    /// Whether session `$n` has changes waiting to be drawn, clearing the
+    /// flag so the next check sees only what happens after this one.
+    pub(super) fn take_dirty(&mut self, n: u32) -> bool {
+        let session = self.state.sessions.get_mut(&SessionId(n)).unwrap();
+        std::mem::take(&mut session.dirty)
+    }
+
     /// The window `%pane` is in.
     pub(super) fn window_of(&self, pane: u32) -> &Window {
         let loc = self.state.locate(PaneId(pane)).unwrap();
