@@ -315,6 +315,7 @@ dependencies = [
  "anyhow",
  "clap",
  "flummux-client",
+ "flummux-config",
  "flummux-protocol",
  "flummux-pty",
  "flummux-server",

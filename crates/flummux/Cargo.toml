@@ -11,6 +11,7 @@ publish.workspace = true
 anyhow = { workspace = true }
 clap = { workspace = true }
 flummux-client = { path = "../flummux-client" }
+flummux-config = { path = "../flummux-config" }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-server = { path = "../flummux-server" }
 rustix = { workspace = true }
