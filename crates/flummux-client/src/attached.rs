@@ -252,7 +252,11 @@ fn handle_server<O: Write>(
                 DetachReason::ServerExiting => AttachOutcome::ServerExiting,
             }));
         }
-        ServerMessage::Error { message } => return Err(ClientError::Server(message)),
+        // After attaching, the server reports refused input or resizes with
+        // Error and carries on; ending the session over one would be wrong.
+        ServerMessage::Error { message } => {
+            tracing::warn!(%message, "server reported a non-fatal error");
+        }
         other => tracing::warn!(?other, "ignoring unexpected server message"),
     }
     Ok(None)
@@ -532,6 +536,16 @@ mod tests {
         let run = drive_script(vec![attached(), hi_frame()]).await;
         assert_eq!(run.result.unwrap(), AttachOutcome::LostServer);
         assert!(run.out.contains("\x1b[?2004l"), "{:?}", run.out);
+    }
+
+    #[tokio::test]
+    async fn error_after_attach_is_not_fatal() {
+        let error = ServerMessage::Error {
+            message: "pane busy".into(),
+        };
+        let run = drive_script(vec![attached(), error, hi_frame(), detach()]).await;
+        assert!(run.out.contains("hi"), "{:?}", run.out);
+        assert!(matches!(run.result, Ok(AttachOutcome::Detached { .. })));
     }
 
     #[tokio::test]
