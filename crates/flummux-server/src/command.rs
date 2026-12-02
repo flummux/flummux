@@ -10,6 +10,39 @@ use crate::model::{AgentId, ClientId, PaneId, SessionId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
 
+/// How a split arranges its two panes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Axis {
+    /// Side by side, divided by a vertical separator (tmux `split-window -h`).
+    LeftRight,
+    /// One above the other, divided by a horizontal separator.
+    TopBottom,
+}
+
+/// A direction to move in from a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// Towards the top of the window.
+    Up,
+    /// Towards the bottom of the window.
+    Down,
+    /// Towards the left edge of the window.
+    Left,
+    /// Towards the right edge of the window.
+    Right,
+}
+
+impl Direction {
+    /// The axis along which this direction moves.
+    #[must_use]
+    pub fn axis(self) -> Axis {
+        match self {
+            Self::Left | Self::Right => Axis::LeftRight,
+            Self::Up | Self::Down => Axis::TopBottom,
+        }
+    }
+}
+
 /// Who is asking for a state change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
