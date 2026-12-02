@@ -238,6 +238,7 @@ impl State {
             panes.push(PaneView {
                 rect,
                 snapshot: pane.screen.snapshot(),
+                border: None,
             });
         }
         Some(View {
