@@ -155,3 +155,30 @@ async fn prefix_key_can_be_rebound() {
     assert_no_write(&mut first);
     assert_no_write(&mut second);
 }
+
+/// Drains `pane` and counts the resizes it was asked for.
+fn resizes(pane: &mut mpsc::Receiver<PaneRequest>) -> usize {
+    std::iter::from_fn(|| pane.try_recv().ok())
+        .filter(|request| matches!(request, PaneRequest::Resize(_)))
+        .count()
+}
+
+#[tokio::test]
+async fn repeatable_key_needs_no_prefix_within_repeat_time() {
+    let rig = Rig::start();
+    let _rx = rig.create(1).await;
+    rig.input(1, b"\x02\"").await;
+    rig.settle().await;
+    let mut split = rig.pane(PaneId(1));
+    resizes(&mut split);
+    rig.input(1, b"\x02\x1b[1;5A").await;
+    rig.settle().await;
+    rig.clock.advance(Duration::from_millis(100));
+    rig.input(1, b"\x1b[1;5B").await;
+    rig.settle().await;
+    assert_eq!(resizes(&mut split), 2);
+    rig.clock.advance(Duration::from_millis(501));
+    rig.input(1, b"\x1b[1;5B").await;
+    rig.settle().await;
+    assert_eq!(resizes(&mut split), 0);
+}

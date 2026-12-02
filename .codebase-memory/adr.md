@@ -19,7 +19,7 @@ Key table (`bindings/mod.rs`): two user specs on one resolved `Key` (any spellin
 - Every state change is a `Command` with an `Actor` through `State::dispatch`, the only caller of `policy::check`.
 - The state loop never awaits a peer: outboxes and pane queues get `try_send`. A full outbox drops frames and forces a full redraw; an unqueueable `Detached` drops the client; an unqueueable resize is deferred.
 - Commands resolve every target before changing anything, so an error changes nothing.
-- Trait seams (`Screen`, `PaneSpawner`, `PaneReader`/`PaneWriter`) exist for tests and to confine third-party types.
+- Trait seams (`Screen`, `PaneSpawner`, `PaneReader`/`PaneWriter`, `Clock`) exist for tests and to confine third-party types.
 
 ## TRADEOFFS
 Wire and process
@@ -38,6 +38,7 @@ Input
 - Prefix key: an unbound key after the prefix is swallowed whole (multi-byte characters and escape sequences too), as in tmux, so no stray byte reaches the pane. A control byte abandons a pending sequence, so `C-b` always recovers. `C-b ESC ESC [A` is Meta-arrow; `C-b ESC x` is `M-x` (milestone 3; escape-time is deferred, so a lone Escape cannot be told from Meta and is not bindable).
 - Keys (server `keys`): `Key { code, mods }`. Ctrl on a `Char` folds into the control character, so `Enter`, `Tab`, `BSpace`, `Space` and `C-Space` are `Char('\r')`, `Char('\t')`, `Char('\x7f')`, `Char(' ')` and `Char('\0')`, and aliases (`C-m`/`Enter`) are equal by `==`. Names, aliases and CSI `~` codes are data tables. The xterm modifier parameter m means bits m-1 (shift 1, meta 2, ctrl 4). `ESC ESC [1;5A` is `C-M-Up` (M2 swallowed it, having no such key); `ESC <multibyte char>` is a Meta key, and only `ESC ESC <char>` is still swallowed.
 - Input goes to the active pane when it arrives, not the pane the client last saw, as in tmux.
+- repeat-time (decoder `Repeat { until }`): judged when input arrives, by the first byte of the next key, so a key split across reads uses its first byte's time; no timer. The new deadline is the arrival time of the read that completed the repeat key. In repeat mode the decoder keeps the raw bytes of the key being typed, so a key that is not a repeatable binding (or a malformed sequence) reaches the pane exactly as typed. The expiry check is `now > until`. `Clock` is owned by `State`, read once per input message.
 
 Layout and windows
 - Splits store a proportion, not a cell count, so a layout clamped by a small window regains its shape. A resize that cannot move a border records nothing. Removing a pane may re-flow clamped ancestors rather than give all space to the sibling; accepted (PR #3), as fixing it discards proportions.

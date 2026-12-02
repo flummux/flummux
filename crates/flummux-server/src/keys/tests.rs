@@ -1,3 +1,6 @@
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
 use flummux_config::Config;
 
 use super::*;
@@ -7,8 +10,17 @@ fn table() -> KeyTable {
     KeyTable::defaults()
 }
 
+fn t0() -> Instant {
+    static T0: OnceLock<Instant> = OnceLock::new();
+    *T0.get_or_init(Instant::now)
+}
+
+fn ms(n: u64) -> Instant {
+    t0() + Duration::from_millis(n)
+}
+
 fn feed(bytes: &[u8]) -> Vec<InputAction> {
-    PrefixDecoder::default().feed(bytes, &table())
+    PrefixDecoder::default().feed(bytes, t0(), &table())
 }
 
 fn forward(bytes: &[u8]) -> InputAction {
@@ -38,11 +50,11 @@ fn the_prefixes_come_from_the_table() {
     let specs = Config::default().bindings().expect("the defaults flatten");
     let keys = KeyTable::from_specs("C-a", "`", 500, &specs).expect("valid prefixes");
     let mut decoder = PrefixDecoder::default();
-    assert_eq!(decoder.feed(b"\x02", &keys), [forward(b"\x02")]);
-    assert_eq!(decoder.feed(b"\x01c", &keys), [key("c")]);
-    assert_eq!(decoder.feed(b"`c", &keys), [key("c")]);
-    assert_eq!(decoder.feed(b"\x01`", &keys), [key("`")]);
-    assert_eq!(decoder.feed(b"`\x01", &keys), [key("C-a")]);
+    assert_eq!(decoder.feed(b"\x02", t0(), &keys), [forward(b"\x02")]);
+    assert_eq!(decoder.feed(b"\x01c", t0(), &keys), [key("c")]);
+    assert_eq!(decoder.feed(b"`c", t0(), &keys), [key("c")]);
+    assert_eq!(decoder.feed(b"\x01`", t0(), &keys), [key("`")]);
+    assert_eq!(decoder.feed(b"`\x01", t0(), &keys), [key("C-a")]);
 }
 
 #[test]
@@ -53,8 +65,8 @@ fn prefix_then_char_is_a_key() {
 #[test]
 fn prefix_split_across_reads() {
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02", &table()), []);
-    assert_eq!(keys.feed(b"d", &table()), [key("d")]);
+    assert_eq!(keys.feed(b"\x02", t0(), &table()), []);
+    assert_eq!(keys.feed(b"d", t0(), &table()), [key("d")]);
 }
 
 #[test]
@@ -77,7 +89,7 @@ fn assert_decodes(input: &[u8], expected: &str) {
     let mut keys = PrefixDecoder::default();
     let one_at_a_time: Vec<_> = input
         .iter()
-        .flat_map(|&b| keys.feed(&[b], &table()))
+        .flat_map(|&b| keys.feed(&[b], t0(), &table()))
         .collect();
     assert_eq!(one_at_a_time, [key(expected)], "{input:?} byte by byte");
 }
@@ -138,10 +150,10 @@ fn sequence_split_across_reads() {
     let mut keys = PrefixDecoder::default();
     let bytes = b"\x02\x1b[1;5A";
     for &byte in &bytes[..6] {
-        assert_eq!(keys.feed(&[byte], &table()), []);
+        assert_eq!(keys.feed(&[byte], t0(), &table()), []);
     }
-    assert_eq!(keys.feed(&bytes[6..], &table()), [key("C-Up")]);
-    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
+    assert_eq!(keys.feed(&bytes[6..], t0(), &table()), [key("C-Up")]);
+    assert_eq!(keys.feed(b"z", t0(), &table()), [forward(b"z")]);
 }
 
 #[test]
@@ -162,16 +174,16 @@ fn overlong_csi_is_abandoned() {
     bytes.extend([b'1'; 17]);
     bytes.push(b'A');
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(&bytes, &table()), [forward(b"1A")]);
-    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
+    assert_eq!(keys.feed(&bytes, t0(), &table()), [forward(b"1A")]);
+    assert_eq!(keys.feed(b"z", t0(), &table()), [forward(b"z")]);
 }
 
 #[test]
 fn multibyte_char_after_prefix_is_one_key() {
     assert_eq!(feed("\x02é".as_bytes()), [key("é")]);
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02\xc3", &table()), []);
-    assert_eq!(keys.feed(b"\xa9", &table()), [key("é")]);
+    assert_eq!(keys.feed(b"\x02\xc3", t0(), &table()), []);
+    assert_eq!(keys.feed(b"\xa9", t0(), &table()), [key("é")]);
     assert_eq!(feed("\x02€x".as_bytes()), [key("€"), forward(b"x")]);
 }
 
@@ -186,10 +198,10 @@ fn broken_utf8_after_prefix_never_reaches_the_pane() {
 #[test]
 fn four_byte_char_split_across_three_reads_is_one_key() {
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02\xf0\x9f", &table()), []);
-    assert_eq!(keys.feed(b"\x98", &table()), []);
-    assert_eq!(keys.feed(b"\x80", &table()), [key("😀")]);
-    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
+    assert_eq!(keys.feed(b"\x02\xf0\x9f", t0(), &table()), []);
+    assert_eq!(keys.feed(b"\x98", t0(), &table()), []);
+    assert_eq!(keys.feed(b"\x80", t0(), &table()), [key("😀")]);
+    assert_eq!(keys.feed(b"z", t0(), &table()), [forward(b"z")]);
 }
 
 #[test]
@@ -200,9 +212,9 @@ fn escape_prefixed_arrow_after_prefix_is_a_meta_arrow() {
     assert_eq!(feed(b"\x02\x1b\x1b[Ax"), [meta_up.clone(), forward(b"x")]);
     let mut keys = PrefixDecoder::default();
     for &byte in b"\x02\x1b\x1b[" {
-        assert_eq!(keys.feed(&[byte], &table()), []);
+        assert_eq!(keys.feed(&[byte], t0(), &table()), []);
     }
-    assert_eq!(keys.feed(b"A", &table()), [meta_up]);
+    assert_eq!(keys.feed(b"A", t0(), &table()), [meta_up]);
     assert_eq!(feed(b"\x02\x1b\x1b[1;5Ax"), [key("C-M-Up"), forward(b"x")]);
 }
 
@@ -245,4 +257,105 @@ fn control_byte_aborts_an_ss3_sequence_after_prefix() {
 #[test]
 fn escape_sequences_without_prefix_are_forwarded() {
     assert_eq!(feed(b"\x1b[A"), [forward(b"\x1b[A")]);
+}
+
+const C_UP: &[u8] = b"\x1b[1;5A";
+
+/// A decoder that has just seen `C-b C-Up` at `t0`, under a table whose
+/// repeat time is `repeat_time` ms.
+fn after_repeatable(repeat_time: u32) -> (PrefixDecoder, KeyTable) {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    let keys = KeyTable::from_specs("C-b", "none", repeat_time, &specs).expect("valid table");
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x02\x1b[1;5A", ms(0), &keys), [key("C-Up")]);
+    (decoder, keys)
+}
+
+/// What `decoder` makes of `bytes` arriving `at` ms after `t0`.
+fn at(
+    decoder: &mut PrefixDecoder,
+    keys: &KeyTable,
+    ms_after: u64,
+    bytes: &[u8],
+) -> Vec<InputAction> {
+    decoder.feed(bytes, ms(ms_after), keys)
+}
+
+/// Asserts that `bytes`, arriving `ms_after` after `C-b C-Up` under a repeat
+/// time of `repeat_time`, decode to `expected`.
+fn assert_after_repeatable(
+    repeat_time: u32,
+    ms_after: u64,
+    bytes: &[u8],
+    expected: &[InputAction],
+) {
+    let (mut d, keys) = after_repeatable(repeat_time);
+    assert_eq!(at(&mut d, &keys, ms_after, bytes), expected);
+}
+
+#[test]
+fn repeat_key_within_time_needs_no_prefix() {
+    assert_after_repeatable(500, 400, C_UP, &[key("C-Up")]);
+}
+
+#[test]
+fn repeat_deadline_extends_from_last_key() {
+    let (mut d, keys) = after_repeatable(500);
+    for ms_after in [400, 800] {
+        assert_eq!(at(&mut d, &keys, ms_after, C_UP), [key("C-Up")]);
+    }
+}
+
+#[test]
+fn repeat_expires() {
+    assert_after_repeatable(500, 501, C_UP, &[forward(C_UP)]);
+}
+
+#[test]
+fn non_repeat_key_ends_repeat_and_reaches_pane() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 10, b"x"), [forward(b"x")]);
+    assert_eq!(at(&mut d, &keys, 20, C_UP), [forward(C_UP)]);
+}
+
+#[test]
+fn non_repeat_binding_does_not_enter_repeat() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 10, b"\x02c"), [key("c")]);
+    assert_eq!(at(&mut d, &keys, 20, b"c"), [forward(b"c")]);
+}
+
+#[test]
+fn split_key_uses_first_byte_time() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 400, b"\x1b"), []);
+    assert_eq!(at(&mut d, &keys, 600, b"[1;5A"), [key("C-Up")]);
+}
+
+#[test]
+fn repeat_time_zero_disables() {
+    assert_after_repeatable(0, 0, C_UP, &[forward(C_UP)]);
+}
+
+#[test]
+fn prefix_during_repeat_starts_a_new_prefix() {
+    assert_after_repeatable(500, 10, b"\x02c", &[key("c")]);
+}
+
+#[test]
+fn aborted_repeat_key_forwards_what_was_typed() {
+    for typed in [&b"\x1b[99~"[..], b"\x1b[\x03", b"\x1bOz", b"\x1b[1;9A"] {
+        let (mut d, keys) = after_repeatable(500);
+        assert_eq!(at(&mut d, &keys, 10, typed), [forward(typed)], "{typed:?}");
+    }
+}
+
+#[test]
+fn reset_drops_a_prefix_and_a_repeat() {
+    let (mut d, keys) = after_repeatable(500);
+    d.reset();
+    assert_eq!(at(&mut d, &keys, 10, C_UP), [forward(C_UP)]);
+    at(&mut d, &keys, 20, b"\x02");
+    d.reset();
+    assert_eq!(at(&mut d, &keys, 30, b"c"), [forward(b"c")]);
 }

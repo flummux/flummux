@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use flummux_protocol::Size;
 use tokio::sync::mpsc;
 
+pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::policy::Policy;
 use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, SpawnError, SpawnSpec};
@@ -40,8 +41,11 @@ impl PaneSpawner for FakeSpawner {
 }
 
 /// A state whose panes are fakes with request queues of `capacity`, running
-/// `/bin/sh` by default with `TERM=xterm`.
-pub(crate) fn fake_state(policy: Policy, capacity: usize) -> (State, Spawned, Receivers) {
+/// `/bin/sh` by default with `TERM=xterm`, and the clock the state reads.
+pub(crate) fn fake_state(
+    policy: Policy,
+    capacity: usize,
+) -> (State, Spawned, Receivers, ManualClock) {
     let spawned = Spawned::default();
     let receivers = Receivers::default();
     let fake = FakeSpawner {
@@ -50,6 +54,13 @@ pub(crate) fn fake_state(policy: Policy, capacity: usize) -> (State, Spawned, Re
         receivers: Arc::clone(&receivers),
     };
     let env = vec![("TERM".to_owned(), "xterm".to_owned())];
-    let state = State::new(policy, Box::new(fake), vec!["/bin/sh".to_owned()], env);
-    (state, spawned, receivers)
+    let clock = ManualClock::default();
+    let state = State::new(
+        policy,
+        Box::new(fake),
+        vec!["/bin/sh".to_owned()],
+        env,
+        Box::new(clock.clone()),
+    );
+    (state, spawned, receivers, clock)
 }

@@ -12,7 +12,7 @@ use crate::model::PaneId;
 use crate::policy::Policy;
 use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
-use crate::testing::{Receivers, Spawned, fake_state};
+use crate::testing::{ManualClock, Receivers, Spawned, fake_state};
 
 /// Only a guard against hangs: every wait below ends on a condition.
 const GUARD: Duration = Duration::from_secs(10);
@@ -30,6 +30,8 @@ struct Rig {
     animating: watch::Receiver<bool>,
     /// How many ticks the ticker has passed to the state.
     ticks: Arc<AtomicUsize>,
+    /// The clock the state reads input arrival times from.
+    clock: ManualClock,
 }
 
 impl Rig {
@@ -49,7 +51,7 @@ impl Rig {
     }
 
     fn run(keys: KeyTable, queued: Vec<StateMsg>) -> Rig {
-        let (mut state, spawned, receivers) = fake_state(Policy::safe(), 16);
+        let (mut state, spawned, receivers, clock) = fake_state(Policy::safe(), 16);
         state.set_keys(keys);
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
@@ -67,6 +69,7 @@ impl Rig {
             receivers,
             animating,
             ticks,
+            clock,
         }
     }
 

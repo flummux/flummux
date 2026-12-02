@@ -53,10 +53,6 @@ pub(crate) struct KeyTable {
     /// What each key is bound to.
     bound: HashMap<Key, Bound>,
     /// How long after a repeatable key the next one needs no prefix.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "read once the decoder repeats keys")
-    )]
     repeat_time: Duration,
 }
 
@@ -180,6 +176,16 @@ impl KeyTable {
     /// The byte `send-prefix` sends: the first prefix key.
     pub(crate) fn prefix(&self) -> u8 {
         self.prefixes.first().copied().unwrap_or_default()
+    }
+
+    /// How long after a repeatable key the next one needs no prefix.
+    pub(crate) fn repeat_time(&self) -> Duration {
+        self.repeat_time
+    }
+
+    /// Whether `key` is bound to a binding that repeats without the prefix.
+    pub(crate) fn repeats(&self, key: &Key) -> bool {
+        !self.repeat_time.is_zero() && self.get(key).is_some_and(|bound| bound.repeat)
     }
 
     /// How many keys are bound.
