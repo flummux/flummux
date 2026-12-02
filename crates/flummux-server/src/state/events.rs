@@ -126,17 +126,12 @@ impl State {
         }
     }
 
-    /// Ends the session that owns `pane`, telling its clients why first.
-    /// Returns whether a session was removed.
-    pub(crate) fn pane_exited(&mut self, pane: PaneId) -> bool {
-        let Some(session) = self.session_for_pane(pane) else {
-            tracing::debug!(%pane, "exit of an unknown pane ignored");
-            return false;
-        };
+    /// Ends `session` because nothing in it is left running, telling its
+    /// clients why first.
+    pub(super) fn end_session(&mut self, session: SessionId) {
         // `remove_session` forgets the attachments, so notify before it.
         self.notify_detached(Some(session), DetachReason::SessionExited);
         self.remove_session(session);
-        true
     }
 
     /// Tells every attached client the server is going away.

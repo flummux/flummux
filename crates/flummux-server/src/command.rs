@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use flummux_protocol::Size;
 
-use crate::model::{AgentId, ClientId, PaneId, SessionId};
+use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
 
@@ -100,6 +100,30 @@ pub enum Command {
         /// The bytes to send.
         bytes: Vec<u8>,
     },
+    /// Split a pane in two, starting a new pane right of or below it.
+    SplitPane {
+        /// The pane to split.
+        pane: PaneId,
+        /// How the two panes are arranged.
+        axis: Axis,
+        /// The program and arguments; the default command when `None`.
+        command: Option<Vec<String>>,
+        /// The working directory; the session's when `None`.
+        cwd: Option<PathBuf>,
+        /// Whether the new pane becomes the window's active pane.
+        focus: bool,
+    },
+    /// Open a window in a session, with one new pane.
+    NewWindow {
+        /// The session to open it in.
+        session: SessionId,
+        /// The program and arguments; the default command when `None`.
+        command: Option<Vec<String>>,
+        /// The working directory; the session's when `None`.
+        cwd: Option<PathBuf>,
+        /// Whether the new window becomes the session's active window.
+        focus: bool,
+    },
 }
 
 /// The kind of a [`Command`], used by policy and config.
@@ -115,6 +139,14 @@ pub enum CommandKind {
     ResizeClient,
     /// [`Command::SendInput`].
     SendInput,
+    /// [`Command::SplitPane`].
+    SplitPane,
+    /// [`Command::NewWindow`].
+    NewWindow,
+    /// Moving a window's focus to another pane.
+    SelectPane,
+    /// Moving a session's focus to another window.
+    SelectWindow,
 }
 
 impl fmt::Display for CommandKind {
@@ -125,20 +157,49 @@ impl fmt::Display for CommandKind {
             CommandKind::DetachClient => "detach-client",
             CommandKind::ResizeClient => "resize-client",
             CommandKind::SendInput => "send-input",
+            CommandKind::SplitPane => "split-window",
+            CommandKind::NewWindow => "new-window",
+            CommandKind::SelectPane => "select-pane",
+            CommandKind::SelectWindow => "select-window",
         })
     }
 }
 
+/// Defines [`Command::kind`], mapping each listed variant to the
+/// [`CommandKind`] of the same name.
+macro_rules! kind_by_name {
+    ($($variant:ident),* $(,)?) => {
+        impl Command {
+            /// The kind of this command.
+            #[must_use]
+            pub fn kind(&self) -> CommandKind {
+                match self {
+                    $(Command::$variant { .. } => CommandKind::$variant,)*
+                }
+            }
+        }
+    };
+}
+
+kind_by_name!(
+    NewSession,
+    AttachClient,
+    DetachClient,
+    ResizeClient,
+    SendInput,
+    SplitPane,
+    NewWindow,
+);
+
 impl Command {
-    /// The kind of this command.
+    /// The focus move this command makes besides its own change, which the
+    /// actor needs permission for as well.
     #[must_use]
-    pub fn kind(&self) -> CommandKind {
+    pub fn focus_kind(&self) -> Option<CommandKind> {
         match self {
-            Command::NewSession { .. } => CommandKind::NewSession,
-            Command::AttachClient { .. } => CommandKind::AttachClient,
-            Command::DetachClient { .. } => CommandKind::DetachClient,
-            Command::ResizeClient { .. } => CommandKind::ResizeClient,
-            Command::SendInput { .. } => CommandKind::SendInput,
+            Command::SplitPane { focus: true, .. } => Some(CommandKind::SelectPane),
+            Command::NewWindow { focus: true, .. } => Some(CommandKind::SelectWindow),
+            _ => None,
         }
     }
 }
@@ -166,6 +227,18 @@ pub enum Outcome {
     Resized,
     /// Input was queued for the pane.
     InputSent,
+    /// A pane was split.
+    PaneCreated {
+        /// The new pane.
+        pane: PaneId,
+    },
+    /// A window was opened.
+    WindowCreated {
+        /// The new window.
+        window: WindowId,
+        /// Its pane.
+        pane: PaneId,
+    },
 }
 
 /// Why a command failed. Messages are user-facing.
@@ -192,6 +265,12 @@ pub enum CommandError {
     /// No pane has this id.
     #[error("can't find pane: {0}")]
     PaneNotFound(PaneId),
+    /// No session has this id.
+    #[error("can't find session: {0}")]
+    UnknownSession(SessionId),
+    /// The pane has too few cells to split.
+    #[error("pane {0} is too small to split")]
+    PaneTooSmall(PaneId),
     /// The pane's input queue is full.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
@@ -237,9 +316,58 @@ mod tests {
                 },
                 CommandKind::SendInput,
             ),
+            (split(true), CommandKind::SplitPane),
+            (new_window(true), CommandKind::NewWindow),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);
         }
+    }
+
+    fn split(focus: bool) -> Command {
+        Command::SplitPane {
+            pane: PaneId(0),
+            axis: Axis::LeftRight,
+            command: None,
+            cwd: None,
+            focus,
+        }
+    }
+
+    fn new_window(focus: bool) -> Command {
+        Command::NewWindow {
+            session: SessionId(0),
+            command: None,
+            cwd: None,
+            focus,
+        }
+    }
+
+    #[test]
+    fn focus_kind_only_for_focusing_splits_and_windows() {
+        assert_eq!(split(true).focus_kind(), Some(CommandKind::SelectPane));
+        assert_eq!(
+            new_window(true).focus_kind(),
+            Some(CommandKind::SelectWindow)
+        );
+        assert_eq!(split(false).focus_kind(), None);
+        assert_eq!(new_window(false).focus_kind(), None);
+        let input = Command::SendInput {
+            pane: PaneId(0),
+            bytes: Vec::new(),
+        };
+        assert_eq!(input.focus_kind(), None);
+    }
+
+    #[test]
+    fn new_errors_read_like_tmux() {
+        assert_eq!(
+            CommandError::UnknownSession(SessionId(9)).to_string(),
+            "can't find session: $9"
+        );
+        assert_eq!(
+            CommandError::PaneTooSmall(PaneId(2)).to_string(),
+            "pane %2 is too small to split"
+        );
     }
 }
