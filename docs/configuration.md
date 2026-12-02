@@ -4,6 +4,10 @@ flummux reads one TOML file. Anything you set overrides its default, and
 anything you leave out keeps its default. An empty file, or no file, means the
 defaults below.
 
+This is the reference. For examples organised by task, see the
+[config guide](config-guide.md). If you are an AI agent asked to edit a config,
+read [config-for-agents.md](config-for-agents.md).
+
 ## Where the file is
 
 1. `flummux -f FILE ...`. A relative path is taken against the directory you
@@ -224,7 +228,10 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
   `request` or `deny`), else its default: safe kinds are allowed, dangerous
   kinds (controlling a client, moving a human's focus) are denied. So `request`
   and `deny` can also tighten safe kinds.
-- An unknown name, or a kind in more than one list, is an error naming both.
+- An unknown name is an error naming the name. A kind in more than one list is
+  an error naming both lists.
+- The kinds are below. `zoom-pane` is a kind name, not a command line: its
+  command is `resize-pane -Z`.
 - `request` means the user must confirm. The confirmation prompt does not exist
   yet, so requests are denied with the reason `needs the user's confirmation,
   which flummux cannot ask for yet`.
@@ -240,6 +247,23 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
   select-pane, detach-client (set warning = false in [agents] to hide this)`.
   `warning = false` turns it off. The client that starts the server prints it to
   stderr and carries on; the server logs it at start and on every reload.
+
+### Kinds and their defaults
+
+| Kind | Default for agents |
+|---|---|
+| `new-session` | safe: allowed |
+| `split-window` | safe: allowed |
+| `new-window` | safe: allowed |
+| `resize-pane` | safe: allowed |
+| `zoom-pane` | safe: allowed |
+| `attach-client` | dangerous: denied |
+| `detach-client` | dangerous: denied |
+| `resize-client` | dangerous: denied |
+| `select-pane` | dangerous: denied |
+| `select-window` | dangerous: denied |
+| `send-input` | governed by `input`, not by the lists |
+| `source-file` | never: denied whatever the config says |
 
 ## Reloading
 

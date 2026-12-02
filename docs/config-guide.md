@@ -1,0 +1,363 @@
+# Configuring flummux
+
+This guide shows how to configure flummux by task. Every example is a complete
+file you can save and use. The full list of options, keys and defaults is in
+the [reference](configuration.md). If you want an AI agent to edit your config,
+point it at [config-for-agents.md](config-for-agents.md).
+
+## The basics
+
+flummux reads one TOML file. Anything you set overrides its default, and
+anything you leave out keeps its default. You only write what you want to
+change.
+
+**Where the file lives.** flummux looks in these places, in order:
+
+1. The file named by `-f`: `flummux -f ~/work/flummux.toml`. It must exist.
+2. `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is an
+   absolute path.
+3. `~/.config/flummux/config.toml`, on macOS too.
+
+If the default file does not exist, flummux uses the defaults. That is not an
+error. A missing `-f` file is.
+
+**When it is read.** The server reads the file when it starts. `-f` only
+matters for the command that starts the server. If a server is already
+running, `-f` is ignored, as in tmux. To try another file, start a second
+server with `-L name`, which has its own socket. There is no command to stop a
+server yet: it exits by itself when its last session has ended and no client is
+attached.
+
+**Bad files are refused.** Before starting a server, `flummux` checks the file
+and prints the problem. It does not start a server with a bad config. See
+[Reading a config error](#reading-a-config-error).
+
+**Reloading.** Bind `source-file` to a key (see
+[A reload key](#a-reload-key)) and press it to re-read the file. A reload
+replaces the whole configuration: afterwards the config is your file over the
+defaults, not the old config plus your file. If the new file is bad, nothing
+changes and the error goes to the server's log file. New options apply to
+windows and panes you create afterwards.
+
+## Two ways to bind keys
+
+All bindings fire after the prefix key (`C-b` by default). There are two
+layers, and both end up as a key bound to a command line.
+
+**`[actions]`: an action to keys.** Use this for the normal case. The action
+is named, and you say which keys run it:
+
+```toml
+[actions.split-window]
+horizontal = "|"
+```
+
+A value is one key or a list of keys. `[]` removes every key from the action.
+
+**`[bindings]`: a key to a command line.** Use this when no action fits, or
+when you want a command with an argument, or a repeatable key:
+
+```toml
+[bindings]
+"|" = "split-window -h"
+"C-Up" = { command = "resize-pane -U 5", repeat = true }
+"z" = "none"
+```
+
+`"none"` unbinds the key. `repeat = true` lets you press further keys without
+the prefix for `repeat-time` milliseconds.
+
+### How the two layers combine
+
+Start from the defaults. For each action variant you set, your keys replace
+that variant's default keys. Variants you do not mention keep theirs. Then each
+`[bindings]` entry is applied over the result, key by key.
+
+A worked case. The defaults split with `%` (side by side) and `"` (stacked).
+You write:
+
+```toml
+[actions.split-window]
+horizontal = "|"
+
+[bindings]
+"-" = "split-window -v"
+```
+
+- `horizontal = "|"` replaces `%`. `%` no longer splits. To keep both, write
+  `["%", "|"]`.
+- `vertical` is not mentioned, so `"` still stacks panes.
+- `"-"` is added by `[bindings]`. It is a second key for the same command as
+  `vertical`, which is allowed.
+
+A key you bind twice is an error. That includes two spellings of one key, such
+as `"C-i"` and `"Tab"`. The error names both places.
+
+## Examples
+
+### Make it feel like my tmux
+
+A `C-a` prefix, windows from 1, windows renumbered when one closes, and the
+usual split keys. The prefix is a one-byte key, so `C-a` is fine and `C-Up` is
+not.
+
+```toml
+[options]
+prefix = "C-a"
+base-index = 1
+renumber-windows = true
+
+[actions.split-window]
+horizontal = "|"
+vertical = "-"
+```
+
+`send-prefix` follows `prefix`, so pressing `C-a` twice sends `C-a` to the
+program in the pane, as tmux does.
+
+### A `C-a` prefix with `|` and `-` splits
+
+The smallest version of the above, for people who only want the prefix and the
+split keys:
+
+```toml
+[options]
+prefix = "C-a"
+
+[actions.split-window]
+horizontal = ["|", "%"]
+vertical = ["-", '"']
+```
+
+Each list keeps the old key too, so muscle memory still works. Single quotes
+around `'"'` keep the double quote from ending the string.
+
+### Vim-style pane movement and resizing
+
+`h j k l` move between panes, and `H J K L` resize them. The resize keys repeat,
+so you press the prefix once and then `H H H`.
+
+```toml
+[actions.select-pane]
+left = "h"
+down = "j"
+up = "k"
+right = "l"
+
+[actions.select-window]
+last = "C-l"
+
+[actions.resize-pane]
+left = "H"
+down = "J"
+up = "K"
+right = "L"
+```
+
+`l` was bound to `last-window` by default, so the example moves that action to
+`C-l`. The arrow keys no longer move panes. To keep them, write
+`left = ["h", "Left"]`, and so on.
+
+### A calmer look
+
+Grey borders, double lines and no pulse when focus moves:
+
+```toml
+[options]
+pane-border-style = "fg=colour240"
+pane-active-border-style = "fg=colour250"
+pane-border-lines = "double"
+pane-highlight-pulse = []
+```
+
+`pane-highlight-pulse` lists the effects of the flash that marks a pane. An
+empty list turns the flash off. The other values are `"colour"` and
+`"brightness"`. `pane-border-lines` can also be `single`, `heavy` or `simple`
+(plain ASCII, for terminals without line-drawing characters).
+
+### Number windows from 1 and renumber on close
+
+```toml
+[options]
+base-index = 1
+renumber-windows = true
+```
+
+New windows count from 1, so the `1` key selects the first window. When a
+window closes, the rest are renumbered in order from `base-index`, so there are
+no gaps.
+
+### Unbind a key
+
+To take a key away from an action, set the action to `[]`:
+
+```toml
+[actions]
+detach-client = []
+```
+
+To free one key without removing the action's other keys, unbind the key in
+the raw layer:
+
+```toml
+[bindings]
+"d" = "none"
+"z" = "none"
+```
+
+### A reload key
+
+`source-file` is unbound by default. Bind it to re-read your config without
+restarting:
+
+```toml
+[actions]
+source-file = "r"
+```
+
+The same thing in the raw layer is `"r" = "source-file"`. With a path,
+`source-file ~/other.toml` reads that file instead (the path must be absolute
+after `~/` is expanded). A reload resets every client's input, so a half-typed
+prefix is dropped.
+
+## Letting agents do more
+
+AI agents are subject to a policy that is safe by default. They may create
+sessions, windows and panes, resize and zoom panes, and type into panes they
+created. They may not move your focus or control your terminal. `[agents]`
+changes that. You have three lists, which name command kinds:
+
+- `allow`: agents may run these.
+- `request`: agents need your confirmation.
+- `deny`: agents may never run these, even kinds they have by default.
+
+The kind names and their defaults are in the
+[reference](configuration.md#agent-policy).
+
+### Let my agent move focus
+
+By default an agent cannot change which pane or window you are looking at,
+because that interrupts you. To allow it:
+
+```toml
+[agents]
+allow = ["select-pane", "select-window"]
+```
+
+This is a dangerous grant, so every time the config loads you see a warning:
+`agents may run dangerous actions: select-pane, select-window (set warning =
+false in [agents] to hide this)`. The warning is there to keep the grant in
+view. Set `warning = false` only if you have decided you no longer need it.
+
+### Agents may only create panes
+
+Tighten the other direction. This allows splitting and nothing else that is
+safe, and keeps the default for the rest:
+
+```toml
+[agents]
+deny = ["new-session", "new-window", "resize-pane", "zoom-pane"]
+```
+
+Agents can still run `split-window`, and still type into their own panes
+(`send-input` is set by `input`, below). `deny` can tighten any kind that is
+allowed by default.
+
+### Agents may type anywhere
+
+`input` says which panes agents may type into: `"own-panes"` (the default),
+`"confirm"`, or `"any"`.
+
+```toml
+[agents]
+input = "any"
+```
+
+With `"any"` an agent can type into every pane, including the ones where you
+are logged in. Anything it types runs as you. Treat this as handing over your
+shell. flummux warns you each time the config loads: `agents may type into any
+pane (set warning = false in [agents] to hide this)`. The `warning = false`
+setting hides the message and not the risk.
+
+### Why `request` and `input = "confirm"` deny for now
+
+`request` and `"confirm"` mean "ask the user". flummux has no confirmation
+prompt yet, so it cannot ask. Rather than allow silently, it denies the action
+with the reason `needs the user's confirmation, which flummux cannot ask for
+yet`. The settings are valid today and take effect when the prompt exists.
+
+### Why `source-file` can never be granted
+
+Reloading can change the policy. An agent that could edit a file and reload it
+could grant itself anything. So `source-file` is never available to agents.
+Listing it in `allow` or `request` is an error. Listing it in `deny` is
+accepted and changes nothing.
+
+## Reading a config error
+
+An error names the file, then the table and key, then the problem. Fix the
+named line and run `flummux` again. These are real messages.
+
+**An unknown key name.**
+
+```toml-invalid
+[actions.split-window]
+horizontal = "Ctl-a"
+```
+
+```
+flummux: /home/me/.config/flummux/config.toml: [actions.split-window] horizontal: unknown key "Ctl-a"
+```
+
+`Ctl-a` is not a key. Control is `C-`: write `"C-a"`. The names are in the
+reference under "Key names".
+
+**A key bound twice.**
+
+```toml-invalid
+[bindings]
+"C-i" = "split-window -h"
+"Tab" = "new-window"
+```
+
+```
+flummux: /home/me/.config/flummux/config.toml: [bindings] "Tab": key "Tab" is already bound by [bindings] "C-i"
+```
+
+`C-i` and `Tab` are the same key. Keep one.
+
+**A kind in two lists.**
+
+```toml-invalid
+[agents]
+allow = ["select-pane"]
+deny = ["select-pane"]
+```
+
+```
+flummux: /home/me/.config/flummux/config.toml: [agents]: command kind "select-pane" is in both allow and deny
+```
+
+Decide what you want and remove it from one list.
+
+Unknown options are errors too, so a typo such as `repeat_time` (the name has
+a hyphen: `repeat-time`) is reported with the list of valid names rather than
+ignored.
+
+## Known limitations
+
+These are deliberately not built yet.
+
+- Bindings without the prefix (`bind -n`) and key tables other than the prefix
+  table. Every byte of input would need decoding, and they need `escape-time`.
+- `escape-time`. `Escape` cannot be bound after the prefix, and a lone Escape
+  typed within the repeat window is held until the next key.
+- `default-size`, `window-size`, `aggressive-resize`: sizes come from the
+  attaching client.
+- `history-limit`: scrollback is disabled.
+- `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
+  options: the features do not exist.
+- `pane-base-index`: nothing shows pane indices.
+- The confirmation prompt, so `request` and `input = "confirm"` deny for now.
+- Scripting commands and the MCP bridge arrive in milestone 4. Today the
+  config is the way to set up flummux.
