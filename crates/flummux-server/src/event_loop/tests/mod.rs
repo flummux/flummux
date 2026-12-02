@@ -63,7 +63,7 @@ impl Rig {
         let pending = Pending::default();
         let (flag, animating) = watch::channel(false);
         let ticks = spawn_counted_ticker(tx.clone(), animating.clone());
-        let task = tokio::spawn(run_state(state, rx, pending.clone(), flag));
+        let task = tokio::spawn(run_state(state, rx, pending.clone(), flag, tx.downgrade()));
         Rig {
             tx,
             task,
@@ -126,6 +126,21 @@ impl Rig {
     ) -> (mpsc::Receiver<ServerMessage>, mpsc::Receiver<PaneRequest>) {
         let rx = self.create(1).await;
         (rx, self.pane(PANE))
+    }
+
+    /// Like [`Rig::create_with_pane`], then splits the pane left/right and
+    /// takes the new pane's request queue too.
+    async fn create_split(
+        &self,
+    ) -> (
+        mpsc::Receiver<ServerMessage>,
+        mpsc::Receiver<PaneRequest>,
+        mpsc::Receiver<PaneRequest>,
+    ) {
+        let (rx, first) = self.create_with_pane().await;
+        self.input(1, b"\x02%").await;
+        self.settle().await;
+        (rx, first, self.pane(PaneId(1)))
     }
 
     /// Types `bytes` as client `n`.
@@ -226,4 +241,5 @@ mod clients;
 mod keys;
 mod lifecycle;
 mod pulse;
+mod reload;
 mod session;

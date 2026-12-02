@@ -339,3 +339,20 @@ async fn serve_uses_configured_prefix() {
         .wait_until(|s| s.text().contains("hello") && !s.text().contains("WIN1"))
         .await;
 }
+
+#[tokio::test]
+async fn reload_via_binding() {
+    let (dir, paths) = temp_paths();
+    let file = dir.path().join("config.toml");
+    std::fs::write(&file, "[bindings]\nr = \"source-file\"\n").expect("write the config");
+    let server = TestServer::start_from_file(dir, paths, &file);
+    let (_server, mut client) = hello_session_on(server).await;
+    std::fs::write(
+        &file,
+        "[options]\nprefix = \"C-a\"\n\n[bindings]\nr = \"source-file\"\n",
+    )
+    .expect("rewrite the config");
+    prefixed(&mut client, 'r').await;
+    client.wait_for_redraw().await;
+    open_window_by(&mut client, '\x01').await;
+}

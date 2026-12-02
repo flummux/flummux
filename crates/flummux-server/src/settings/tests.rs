@@ -1,4 +1,4 @@
-use flummux_config::{Config, Options, PulseEffect};
+use flummux_config::{Config, ConfigSource, Options, PulseEffect};
 
 use super::*;
 
@@ -103,4 +103,46 @@ fn warnings_are_exposed() {
 fn defaults_resolve() {
     let resolved = ServerConfig::resolve(&Config::default(), Some("/bin/sh")).unwrap();
     assert_eq!(resolved, ServerConfig::defaults(Some("/bin/sh")));
+}
+
+fn load_text(text: &str) -> (String, Result<ServerConfig, String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, text).unwrap();
+    let source = ConfigSource {
+        path: path.clone(),
+        required: true,
+    };
+    let loaded = load_server_config(&source, Some("/bin/sh"));
+    (path.display().to_string(), loaded)
+}
+
+#[test]
+fn load_server_config_reads_and_resolves() {
+    let (_, loaded) = load_text("[options]\nbase-index = 1\n");
+    assert_eq!(loaded.unwrap().windows.base_index, 1);
+}
+
+#[test]
+fn load_server_config_errors_name_the_file_once() {
+    let (path, syntax) = load_text("[options\n");
+    let syntax = syntax.unwrap_err();
+    assert!(syntax.starts_with(&format!("{path}: ")), "{syntax}");
+    assert_eq!(syntax.matches(&path).count(), 1, "{syntax}");
+
+    let (path, setting) = load_text("[options]\ndefault-terminal = \"\"\n");
+    assert_eq!(
+        setting.unwrap_err(),
+        format!("{path}: [options] default-terminal: the terminal name cannot be empty")
+    );
+
+    let missing = ConfigSource {
+        path: "/nonexistent/flummux.toml".into(),
+        required: true,
+    };
+    let err = load_server_config(&missing, None).unwrap_err();
+    assert!(
+        err.starts_with("/nonexistent/flummux.toml: cannot read: "),
+        "{err}"
+    );
 }
