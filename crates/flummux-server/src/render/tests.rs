@@ -3,7 +3,7 @@ use flummux_protocol::{Cursor, Size, TermModes};
 
 /// Builds a grid of blanks with text written from the start of each row.
 fn grid(size: Size, rows: &[&str]) -> Grid {
-    let mut g = compose(size, &View::single(snapshot(size, rows)));
+    let mut g = compose(size, &View::single(snapshot(size, rows)), &Look::default());
     g.cursor.visible = true;
     g
 }
