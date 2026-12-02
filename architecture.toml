@@ -42,7 +42,6 @@ allow = ["flummux-protocol"]
 
 # The composition root: the only crate that knows about every role.
 [crates.flummux]
-planned = true
 allow = [
     "flummux-server",
     "flummux-client",
