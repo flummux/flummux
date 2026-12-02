@@ -62,6 +62,8 @@ pub(crate) struct State {
     reload: ReloadEnv,
     /// Work for the event loop, queued by commands.
     effects: Vec<Effect>,
+    /// How many reloads have been requested; the latest is the one in force.
+    reloads_issued: u64,
 }
 
 impl State {
@@ -89,6 +91,7 @@ impl State {
             clock,
             reload,
             effects: Vec::new(),
+            reloads_issued: 0,
         }
     }
 

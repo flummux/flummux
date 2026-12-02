@@ -79,7 +79,12 @@ pub(crate) enum StateMsg {
         on: bool,
     },
     /// A configuration file was read and resolved, or could not be.
-    ConfigLoaded(Result<ServerConfig, String>),
+    ConfigLoaded {
+        /// The request it answers.
+        seq: u64,
+        /// The configuration, or why there is none.
+        result: Result<ServerConfig, String>,
+    },
     /// The server is stopping.
     Shutdown,
 }
@@ -272,8 +277,8 @@ fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
             return;
         };
         match effect {
-            Effect::LoadConfig(source) => {
-                tokio::spawn(load_config(source, state.shell_env(), inbox));
+            Effect::LoadConfig { seq, source } => {
+                tokio::spawn(load_config(seq, source, state.shell_env(), inbox));
             }
         }
     }
@@ -281,14 +286,23 @@ fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
 
 /// Reads and resolves `source` on a blocking task and posts the result to
 /// `inbox`, unless the server has stopped listening.
-async fn load_config(source: ConfigSource, shell: Option<String>, inbox: mpsc::Sender<StateMsg>) {
+async fn load_config(
+    seq: u64,
+    source: ConfigSource,
+    shell: Option<String>,
+    inbox: mpsc::Sender<StateMsg>,
+) {
     let loaded =
         tokio::task::spawn_blocking(move || load_server_config(&source, shell.as_deref())).await;
     let result = loaded.unwrap_or_else(|err| {
         tracing::error!(%err, "the configuration loader failed");
         Err(format!("the configuration loader failed: {err}"))
     });
-    if inbox.send(StateMsg::ConfigLoaded(result)).await.is_err() {
+    if inbox
+        .send(StateMsg::ConfigLoaded { seq, result })
+        .await
+        .is_err()
+    {
         tracing::debug!("the server stopped before a configuration finished loading");
     }
 }
@@ -394,8 +408,8 @@ impl State {
                 self.tick();
                 Flow::Continue
             }
-            StateMsg::ConfigLoaded(result) => {
-                self.config_loaded(result);
+            StateMsg::ConfigLoaded { seq, result } => {
+                self.config_loaded(seq, result);
                 Flow::Continue
             }
             #[cfg(test)]

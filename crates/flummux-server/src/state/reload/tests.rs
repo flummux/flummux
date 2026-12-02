@@ -15,6 +15,13 @@ fn source(path: &str) -> ConfigSource {
     }
 }
 
+fn load(seq: u64, path: &str) -> Effect {
+    Effect::LoadConfig {
+        seq,
+        source: source(path),
+    }
+}
+
 fn source_file(path: Option<&str>) -> Command {
     Command::SourceFile {
         path: path.map(PathBuf::from),
@@ -68,10 +75,7 @@ fn source_file_queues_a_load() {
     let before = h.state.config.clone();
     let outcome = h.run(human(1), source_file(None)).unwrap();
     assert_eq!(outcome, Outcome::ReloadQueued);
-    assert_eq!(
-        h.state.take_effects(),
-        [Effect::LoadConfig(source("/etc/flummux.toml"))]
-    );
+    assert_eq!(h.state.take_effects(), [load(1, "/etc/flummux.toml")]);
     assert_eq!(h.state.take_effects(), []);
     assert_eq!(h.state.config, before);
 }
@@ -83,18 +87,12 @@ fn path_rules() {
         h.run(human(1), source_file(path)).unwrap();
         h.state.take_effects()
     };
-    assert_eq!(
-        queued(&mut h, Some("~/x.toml")),
-        [Effect::LoadConfig(source("/h/x.toml"))]
-    );
+    assert_eq!(queued(&mut h, Some("~/x.toml")), [load(1, "/h/x.toml")]);
     assert_eq!(
         queued(&mut h, Some("/abs/y.toml")),
-        [Effect::LoadConfig(source("/abs/y.toml"))]
+        [load(2, "/abs/y.toml")]
     );
-    assert_eq!(
-        queued(&mut h, None),
-        [Effect::LoadConfig(source("/own.toml"))]
-    );
+    assert_eq!(queued(&mut h, None), [load(3, "/own.toml")]);
     let relative = h.run(human(1), source_file(Some("x.toml"))).unwrap_err();
     assert_eq!(
         relative.to_string(),
@@ -135,7 +133,7 @@ fn failed_reload_changes_nothing() {
         .apply_config(config_from("[options]\nprefix = \"C-a\"\n"));
     let before = h.state.config.clone();
     h.state
-        .config_loaded(Err("/c.toml: [options] prefix: bad".into()));
+        .config_loaded(0, Err("/c.toml: [options] prefix: bad".into()));
     assert_eq!(h.state.config, before);
 }
 
@@ -150,4 +148,28 @@ fn existing_windows_keep_indices() {
     assert_eq!(indices(&h), [0, 1]);
     h.new_window(0, true);
     assert_eq!(indices(&h), [0, 1, 2]);
+}
+
+#[test]
+fn only_the_latest_reload_counts() {
+    let mut h = reloading(Some("/own.toml"), None);
+    h.run(human(1), source_file(None)).unwrap();
+    h.run(human(1), source_file(None)).unwrap();
+    let seqs: Vec<u64> = h
+        .state
+        .take_effects()
+        .into_iter()
+        .map(|Effect::LoadConfig { seq, .. }| seq)
+        .collect();
+    assert_eq!(seqs, [1, 2]);
+    let older = config_from("[options]\nbase-index = 5\n");
+    let newer = config_from("[options]\nbase-index = 7\n");
+    h.state.config_loaded(2, Ok(newer.clone()));
+    h.state.config_loaded(1, Ok(older.clone()));
+    assert_eq!(h.state.config, newer);
+
+    h.run(human(1), source_file(None)).unwrap();
+    h.state.config_loaded(3, Err("/own.toml: bad".into()));
+    h.state.config_loaded(2, Ok(older.clone()));
+    assert_eq!(h.state.config, newer, "an older success must not win");
 }
