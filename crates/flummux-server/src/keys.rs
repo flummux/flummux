@@ -1,65 +1,213 @@
 //! The prefix key: splits a client's raw input into bytes for the pane and
-//! multiplexer actions, like tmux's `C-b`.
+//! multiplexer keys, like tmux's `C-b`.
+
+use crate::command::Direction;
 
 /// The prefix key, `C-b`.
 pub(crate) const PREFIX: u8 = 0x02;
+
+/// Most parameter bytes a control sequence may carry before it is abandoned.
+const MAX_CSI_LEN: usize = 16;
+
+/// The modifier held with an arrow key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Modifier {
+    /// No modifier.
+    None,
+    /// Control.
+    Ctrl,
+    /// Meta (alt).
+    Meta,
+}
+
+/// A key typed after the prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    /// A character; control bytes are the control character itself.
+    Char(char),
+    /// An arrow key with its modifier.
+    Arrow(Direction, Modifier),
+}
 
 /// What a client's input asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InputAction {
     /// Bytes to type into the attached pane.
     Forward(Vec<u8>),
-    /// Detach the client (`C-b d`).
-    Detach,
+    /// A key typed after the prefix.
+    Key(Key),
+}
+
+/// Where the decoder is within a key.
+#[derive(Debug, Default)]
+enum State {
+    /// Between keys.
+    #[default]
+    Normal,
+    /// The prefix was seen; the next key is a multiplexer key.
+    Prefix,
+    /// An escape after the prefix.
+    Esc,
+    /// Inside `ESC [`, holding the parameter bytes so far.
+    Csi(Vec<u8>),
+    /// Inside `ESC O`.
+    Ss3,
+    /// Inside a multi-byte character: the bytes so far and how many remain.
+    Utf8 { buf: Vec<u8>, need: usize },
+}
+
+/// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
+#[derive(Debug, Default)]
+struct Output {
+    actions: Vec<InputAction>,
+    forward: Vec<u8>,
+}
+
+impl Output {
+    fn key(&mut self, key: Key) {
+        self.flush();
+        self.actions.push(InputAction::Key(key));
+    }
+
+    fn flush(&mut self) {
+        if !self.forward.is_empty() {
+            self.actions
+                .push(InputAction::Forward(std::mem::take(&mut self.forward)));
+        }
+    }
+
+    fn finish(mut self) -> Vec<InputAction> {
+        self.flush();
+        self.actions
+    }
 }
 
 /// Decodes one client's input. Terminals deliver keys in arbitrary chunks, so
-/// a prefix at the end of one read applies to the first byte of the next.
+/// a key may start in one read and end in the next.
 #[derive(Debug, Default)]
 pub(crate) struct PrefixDecoder {
-    /// The last byte seen was an unconsumed prefix.
-    pending: bool,
+    state: State,
 }
 
 impl PrefixDecoder {
     /// Decodes `bytes`, coalescing adjacent forwarded bytes into one action.
     pub(crate) fn feed(&mut self, bytes: &[u8]) -> Vec<InputAction> {
-        let mut actions = Vec::new();
-        let mut forward = Vec::new();
+        let mut out = Output::default();
         for &byte in bytes {
-            if !self.pending {
-                if byte == PREFIX {
-                    self.pending = true;
-                } else {
-                    forward.push(byte);
-                }
-                continue;
-            }
-            self.pending = false;
-            match byte {
-                PREFIX => forward.push(PREFIX),
-                b'd' => {
-                    flush(&mut forward, &mut actions);
-                    actions.push(InputAction::Detach);
-                }
-                _ => {}
-            }
+            self.step(byte, &mut out);
         }
-        flush(&mut forward, &mut actions);
-        actions
+        out.finish()
+    }
+
+    fn step(&mut self, byte: u8, out: &mut Output) {
+        match std::mem::take(&mut self.state) {
+            State::Normal => self.normal(byte, out),
+            State::Prefix => self.prefix(byte, out),
+            State::Esc => self.esc(byte),
+            State::Csi(params) => self.csi(params, byte, out),
+            State::Ss3 => ss3(byte, out),
+            State::Utf8 { buf, need } => self.utf8(buf, need, byte, out),
+        }
+    }
+
+    fn normal(&mut self, byte: u8, out: &mut Output) {
+        if byte == PREFIX {
+            self.state = State::Prefix;
+        } else {
+            out.forward.push(byte);
+        }
+    }
+
+    fn prefix(&mut self, byte: u8, out: &mut Output) {
+        match byte {
+            PREFIX => out.forward.push(PREFIX),
+            0x1b => self.state = State::Esc,
+            0xC2..=0xDF => self.state = utf8_start(byte, 1),
+            0xE0..=0xEF => self.state = utf8_start(byte, 2),
+            0xF0..=0xF4 => self.state = utf8_start(byte, 3),
+            _ => out.key(Key::Char(char::from(byte))),
+        }
+    }
+
+    fn esc(&mut self, byte: u8) {
+        self.state = match byte {
+            b'[' => State::Csi(Vec::new()),
+            b'O' => State::Ss3,
+            _ => State::Normal,
+        };
+    }
+
+    fn csi(&mut self, mut params: Vec<u8>, byte: u8, out: &mut Output) {
+        if (0x40..=0x7E).contains(&byte) {
+            if let Some(dir) = arrow_direction(byte)
+                && let Some(modifier) = csi_modifier(&params)
+            {
+                out.key(Key::Arrow(dir, modifier));
+            }
+            return;
+        }
+        params.push(byte);
+        if params.len() < MAX_CSI_LEN {
+            self.state = State::Csi(params);
+        }
+    }
+
+    fn utf8(&mut self, mut buf: Vec<u8>, need: usize, byte: u8, out: &mut Output) {
+        if byte & 0xC0 != 0x80 {
+            self.normal(byte, out);
+            return;
+        }
+        buf.push(byte);
+        if need > 1 {
+            self.state = State::Utf8 {
+                buf,
+                need: need - 1,
+            };
+        } else if let Some(c) = std::str::from_utf8(&buf)
+            .ok()
+            .and_then(|s| s.chars().next())
+        {
+            out.key(Key::Char(c));
+        }
     }
 }
 
-/// Moves any pending forwarded bytes into `actions` as one `Forward`.
-fn flush(forward: &mut Vec<u8>, actions: &mut Vec<InputAction>) {
-    if !forward.is_empty() {
-        actions.push(InputAction::Forward(std::mem::take(forward)));
+fn utf8_start(lead: u8, need: usize) -> State {
+    State::Utf8 {
+        buf: vec![lead],
+        need,
+    }
+}
+
+fn ss3(byte: u8, out: &mut Output) {
+    if let Some(dir) = arrow_direction(byte) {
+        out.key(Key::Arrow(dir, Modifier::None));
+    }
+}
+
+fn arrow_direction(final_byte: u8) -> Option<Direction> {
+    match final_byte {
+        b'A' => Some(Direction::Up),
+        b'B' => Some(Direction::Down),
+        b'C' => Some(Direction::Right),
+        b'D' => Some(Direction::Left),
+        _ => None,
+    }
+}
+
+fn csi_modifier(params: &[u8]) -> Option<Modifier> {
+    match params {
+        b"" | b"1" => Some(Modifier::None),
+        b"1;5" => Some(Modifier::Ctrl),
+        b"1;3" => Some(Modifier::Meta),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::Direction;
 
     fn feed(bytes: &[u8]) -> Vec<InputAction> {
         PrefixDecoder::default().feed(bytes)
@@ -69,17 +217,13 @@ mod tests {
         InputAction::Forward(bytes.to_vec())
     }
 
-    #[test]
-    fn plain_bytes_forward() {
-        assert_eq!(feed(b"ls\r"), [forward(b"ls\r")]);
+    fn key(k: Key) -> InputAction {
+        InputAction::Key(k)
     }
 
     #[test]
-    fn prefix_d_detaches() {
-        assert_eq!(
-            feed(b"a\x02db"),
-            [forward(b"a"), InputAction::Detach, forward(b"b")]
-        );
+    fn plain_bytes_forward() {
+        assert_eq!(feed(b"ls\r"), [forward(b"ls\r")]);
     }
 
     #[test]
@@ -90,14 +234,97 @@ mod tests {
     }
 
     #[test]
-    fn unbound_key_after_prefix_is_dropped() {
-        assert_eq!(feed(b"\x02x"), []);
+    fn prefix_then_char_is_a_key() {
+        assert_eq!(
+            feed(b"a\x02%b"),
+            [forward(b"a"), key(Key::Char('%')), forward(b"b")]
+        );
     }
 
     #[test]
     fn prefix_split_across_reads() {
         let mut keys = PrefixDecoder::default();
         assert_eq!(keys.feed(b"\x02"), []);
-        assert_eq!(keys.feed(b"d"), [InputAction::Detach]);
+        assert_eq!(keys.feed(b"d"), [key(Key::Char('d'))]);
+    }
+
+    #[test]
+    fn prefix_arrow_forms() {
+        let cases: [(&[u8], Key); 4] = [
+            (b"\x02\x1b[A", Key::Arrow(Direction::Up, Modifier::None)),
+            (b"\x02\x1bOB", Key::Arrow(Direction::Down, Modifier::None)),
+            (
+                b"\x02\x1b[1;5C",
+                Key::Arrow(Direction::Right, Modifier::Ctrl),
+            ),
+            (
+                b"\x02\x1b[1;3D",
+                Key::Arrow(Direction::Left, Modifier::Meta),
+            ),
+        ];
+        for (bytes, expected) in cases {
+            assert_eq!(feed(bytes), [key(expected)], "{bytes:?}");
+        }
+        assert_eq!(
+            feed(b"\x02\x1b[1B"),
+            [key(Key::Arrow(Direction::Down, Modifier::None))]
+        );
+    }
+
+    #[test]
+    fn sequence_split_across_reads() {
+        let mut keys = PrefixDecoder::default();
+        let bytes = b"\x02\x1b[1;5A";
+        for &byte in &bytes[..6] {
+            assert_eq!(keys.feed(&[byte]), []);
+        }
+        assert_eq!(
+            keys.feed(&bytes[6..]),
+            [key(Key::Arrow(Direction::Up, Modifier::Ctrl))]
+        );
+        assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    }
+
+    #[test]
+    fn unknown_sequence_after_prefix_is_swallowed_whole() {
+        assert_eq!(feed(b"\x02\x1b[15~x"), [forward(b"x")]);
+        assert_eq!(feed(b"\x02\x1bqx"), [forward(b"x")]);
+        assert_eq!(feed(b"\x02\x1b[1;2Ax"), [forward(b"x")]);
+        assert_eq!(feed(b"\x02\x1bOPx"), [forward(b"x")]);
+    }
+
+    #[test]
+    fn overlong_csi_is_abandoned() {
+        let mut bytes = b"\x02\x1b[".to_vec();
+        bytes.extend([b'1'; 17]);
+        bytes.push(b'A');
+        let mut keys = PrefixDecoder::default();
+        assert_eq!(keys.feed(&bytes), [forward(b"1A")]);
+        assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    }
+
+    #[test]
+    fn multibyte_char_after_prefix_is_one_key() {
+        assert_eq!(feed("\x02é".as_bytes()), [key(Key::Char('é'))]);
+        let mut keys = PrefixDecoder::default();
+        assert_eq!(keys.feed(b"\x02\xc3"), []);
+        assert_eq!(keys.feed(b"\xa9"), [key(Key::Char('é'))]);
+        assert_eq!(
+            feed("\x02€x".as_bytes()),
+            [key(Key::Char('€')), forward(b"x")]
+        );
+    }
+
+    #[test]
+    fn broken_utf8_after_prefix_never_reaches_the_pane() {
+        assert_eq!(feed(b"\x02\xc3x"), [forward(b"x")]);
+        // The interrupting byte is ordinary input, so a prefix still counts.
+        assert_eq!(feed(b"\x02\xe2\x82\x02d"), [key(Key::Char('d'))]);
+        assert_eq!(feed(b"\x02\xe0\x80\x80x"), [forward(b"x")]);
+    }
+
+    #[test]
+    fn escape_sequences_without_prefix_are_forwarded() {
+        assert_eq!(feed(b"\x1b[A"), [forward(b"\x1b[A")]);
     }
 }
