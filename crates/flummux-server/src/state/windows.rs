@@ -141,10 +141,10 @@ mod tests {
     use flummux_protocol::{DetachReason, ServerMessage, Size};
     use tokio::sync::mpsc;
 
-    use super::super::harness::{CWD, Harness, P0, P1, P2, P3, agent, drain, human, new_window};
+    use super::super::harness::{
+        CWD, Command, Harness, P0, P1, P2, P3, SpawnError, agent, drain, human, new_window,
+    };
     use super::*;
-    use crate::command::Command;
-    use crate::pty::SpawnError;
 
     const W0: WindowId = WindowId(0);
     const W1: WindowId = WindowId(1);

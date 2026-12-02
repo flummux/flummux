@@ -308,10 +308,9 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
 mod tests {
     use flummux_protocol::Size;
 
-    use super::super::harness::{Harness, human};
+    use super::super::harness::{Command, Harness, WindowId, human};
     use super::*;
-    use crate::command::{Axis, Command};
-    use crate::model::WindowId;
+    use crate::command::Axis;
 
     #[test]
     fn focus_is_the_attached_sessions_active_pane() {

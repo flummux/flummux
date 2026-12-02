@@ -149,16 +149,15 @@ mod tests {
 
     use flummux_protocol::ServerMessage;
 
-    use super::super::harness::{CWD, Harness, agent, human, new_session, session_name};
+    use super::super::harness::{
+        CWD, Command, Harness, PaneId, PaneRequest, WindowId, agent, human, new_session,
+        session_name,
+    };
     use super::*;
-    use crate::command::Command;
-    use crate::model::{PaneId, WindowId};
-    use crate::pty::PaneRequest;
 
     #[test]
     fn new_session_has_window_zero_with_its_pane_active() {
-        let mut h = Harness::safe();
-        h.create(None);
+        let mut h = Harness::with_session();
         let session = h.session(0);
         assert_eq!(session.windows.len(), 1);
         let window = session.active_window().unwrap();
