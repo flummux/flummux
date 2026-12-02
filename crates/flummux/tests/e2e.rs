@@ -91,15 +91,15 @@ impl Harness {
         timeout(GUARD, gone).await.expect("the server exits");
     }
 
+    /// Everything the server has logged so far.
+    fn server_log(&self) -> String {
+        let file = format!("{}.log", self.socket);
+        std::fs::read_to_string(self.dir.path().join("flummux").join(file)).unwrap_or_default()
+    }
+
     /// The pid the server logged when it started, if it did.
     fn server_pid(&self) -> Option<i32> {
-        let log = std::fs::read_to_string(
-            self.dir
-                .path()
-                .join("flummux")
-                .join(format!("{}.log", self.socket)),
-        )
-        .ok()?;
+        let log = self.server_log();
         let line = log.lines().rev().find(|l| l.contains("server starting"))?;
         line.split("pid=")
             .nth(1)?
@@ -244,4 +244,23 @@ async fn nested_attach_is_refused() {
         .await;
     assert_eq!(term.finish().await.code(), Some(1));
     assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn server_does_not_stay_in_the_starting_directory() {
+    let h = Harness::new("t5");
+    // The client starts in the harness directory, so a server that kept it
+    // would log that path.
+    let mut create = h.run(
+        &["new", "-d", "-s", "bg", "--", "/bin/sh", "-c", "exec cat"],
+        &[],
+    );
+    assert!(create.finish().await.success());
+    let log = h.server_log();
+    assert!(log.lines().any(|l| l.ends_with("cwd=/")), "{log}");
+
+    let mut attached = h.run(&["attach", "-t", "bg"], &[]);
+    attached.write(b"\x04").await;
+    attached.read_until("[exited]").await;
+    h.server_exits().await;
 }

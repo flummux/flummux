@@ -145,7 +145,7 @@ pub enum CommandError {
     #[error("duplicate session: {0}")]
     DuplicateSession(String),
     /// The requested name cannot be used.
-    #[error("invalid session name: {0}")]
+    #[error("invalid session name: {0:?}")]
     InvalidSessionName(String),
     /// There is nothing to attach to.
     #[error("no sessions")]

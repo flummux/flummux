@@ -178,6 +178,21 @@ impl State {
     /// event (closed outboxes, undeliverable `Detached`). Returns whether any
     /// were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
+        let mut removed = false;
+        // Removing a client can resize its session, which marks every other
+        // viewer as needing a redraw; render again so that redraw is not left
+        // waiting for the next event.
+        loop {
+            self.render_pass();
+            if !self.reap_gone() {
+                return removed;
+            }
+            removed = true;
+        }
+    }
+
+    /// One round of frames for every client that needs one.
+    fn render_pass(&mut self) {
         // One snapshot per session per pass, shared by all its viewers.
         let mut snapshots: HashMap<SessionId, Snapshot> = HashMap::new();
         for (&id, client) in &mut self.clients {
@@ -197,7 +212,6 @@ impl State {
         for session in self.sessions.values_mut() {
             session.dirty = false;
         }
-        self.reap_gone()
     }
 }
 

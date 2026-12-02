@@ -13,6 +13,11 @@ use std::path::{Path, PathBuf};
 /// Name used when the user does not pick one.
 pub const DEFAULT_SOCKET_NAME: &str = "default";
 
+/// Longest socket path in bytes. `sun_path` holds 104 bytes on macOS and 108
+/// on Linux, including the terminating NUL; the smaller limit is used on both
+/// so a path that works on one platform works on the other.
+const MAX_SOCKET_PATH: usize = 103;
+
 /// Files belonging to one named server, all inside one private directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SocketPaths {
@@ -32,6 +37,14 @@ pub enum SocketError {
     /// The socket name is empty, too long or could escape the directory.
     #[error("invalid socket name {0:?}")]
     InvalidName(String),
+    /// The socket's full path does not fit in a Unix socket address.
+    #[error("socket path {} is {len} bytes; at most {MAX_SOCKET_PATH} fit", .path.display())]
+    PathTooLong {
+        /// The path that is too long.
+        path: PathBuf,
+        /// Its length in bytes.
+        len: usize,
+    },
     /// A filesystem operation failed.
     #[error("socket directory I/O error: {0}")]
     Io(#[from] io::Error),
@@ -54,7 +67,8 @@ pub enum SocketError {
 /// Resolve the paths for server `name` from explicit inputs.
 ///
 /// # Errors
-/// [`SocketError::InvalidName`] if `name` is unusable.
+/// [`SocketError::InvalidName`] if `name` is unusable, or
+/// [`SocketError::PathTooLong`] if the resulting socket path cannot be bound.
 pub fn resolve(
     name: &str,
     xdg_runtime_dir: Option<&OsStr>,
@@ -71,8 +85,13 @@ pub fn resolve(
         )
         .join(format!("flummux-{uid}")),
     };
+    let socket = dir.join(name);
+    let len = socket.as_os_str().len();
+    if len > MAX_SOCKET_PATH {
+        return Err(SocketError::PathTooLong { path: socket, len });
+    }
     Ok(SocketPaths {
-        socket: dir.join(name),
+        socket,
         lock: dir.join(format!("{name}.lock")),
         log: dir.join(format!("{name}.log")),
         dir,
@@ -209,6 +228,19 @@ mod tests {
             );
         }
         assert!(resolve(&"a".repeat(64), None, None, 1).is_ok());
+    }
+
+    #[test]
+    fn rejects_socket_paths_longer_than_sun_path() {
+        let base = "/".to_owned() + &"d".repeat(60);
+        let err = resolve(&"n".repeat(64), Some(os(&base)), None, 1).unwrap_err();
+        assert!(matches!(err, SocketError::PathTooLong { .. }), "{err:?}");
+        // Exactly at the limit is fine.
+        let dir_len = "/flummux/".len();
+        let name = "n".repeat(MAX_SOCKET_PATH - base.len() - dir_len);
+        assert!(resolve(&name, Some(os(&base)), None, 1).is_ok());
+        let name = "n".repeat(MAX_SOCKET_PATH - base.len() - dir_len + 1);
+        assert!(resolve(&name, Some(os(&base)), None, 1).is_err());
     }
 
     #[test]

@@ -204,6 +204,9 @@ impl State {
             || name.len() > MAX_NAME_BYTES
             || name.contains(':')
             || name.contains('.')
+            // The exit line prints the name to the user's terminal, where a
+            // control character would be interpreted as an escape sequence.
+            || name.chars().any(char::is_control)
         {
             return Err(CommandError::InvalidSessionName(name));
         }
@@ -487,7 +490,15 @@ mod tests {
             },
         );
         assert!(matches!(again, Err(CommandError::DuplicateSession(n)) if n == "a"));
-        for bad in ["a:b", "a.b", "", &"x".repeat(65)] {
+        for bad in [
+            "a:b",
+            "a.b",
+            "",
+            "a\x1b[2J",
+            "a\nb",
+            "\u{9b}",
+            &"x".repeat(65),
+        ] {
             let cmd = Command::NewSession {
                 name: Some(bad.into()),
                 command: None,

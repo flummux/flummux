@@ -3,7 +3,7 @@
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell as AlacCell, Flags};
 use alacritty_terminal::vte::ansi::Color as AlacColor;
-use flummux_protocol::{Attrs, Cell, CellWidth, Color, TermModes};
+use flummux_protocol::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH, TermModes};
 
 /// First dim named colour (`DimBlack`) in alacritty's numbering.
 const DIM_BASE: usize = 259;
@@ -61,10 +61,14 @@ fn width(flags: Flags) -> CellWidth {
     }
 }
 
+/// Converts one cell, keeping at most [`MAX_ZEROWIDTH`] combining marks. The
+/// emulator keeps every mark it is fed (an upstream limit), and copying them
+/// all would let one cell make every frame too big to send.
 pub(super) fn cell(c: &AlacCell) -> Cell {
+    let marks = c.zerowidth().unwrap_or_default();
     Cell {
         ch: c.c,
-        zerowidth: c.zerowidth().map(<[char]>::to_vec).unwrap_or_default(),
+        zerowidth: marks[..marks.len().min(MAX_ZEROWIDTH)].to_vec(),
         width: width(c.flags),
         fg: color(c.fg),
         bg: color(c.bg),
@@ -84,6 +88,17 @@ pub(super) fn modes(m: TermMode) -> TermModes {
 mod tests {
     use super::*;
     use alacritty_terminal::vte::ansi::NamedColor;
+
+    #[test]
+    fn combining_marks_are_capped() {
+        let mut alac = AlacCell::default();
+        for _ in 0..(MAX_ZEROWIDTH * 100) {
+            alac.push_zerowidth('\u{301}');
+        }
+        assert_eq!(cell(&alac).zerowidth.len(), MAX_ZEROWIDTH);
+        alac.c = 'e';
+        assert_eq!(cell(&alac).ch, 'e');
+    }
 
     #[test]
     fn named_colours_map_to_palette_or_default() {

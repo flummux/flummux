@@ -130,7 +130,17 @@ fn run_server(paths: SocketPaths) -> anyhow::Result<ExitCode> {
         Ok(_) | Err(rustix::io::Errno::PERM) => {}
         Err(err) => tracing::warn!(%err, "cannot start a new session"),
     }
-    tracing::info!(pid = std::process::id(), "server starting");
+    // The server outlives the client that started it, so it must not keep that
+    // client's directory in use (it could not be unmounted or removed). Panes
+    // get their directory from the client's request, not from here. Skipped for
+    // a relative socket path, which would stop resolving.
+    if paths.socket.is_absolute()
+        && let Err(err) = rustix::process::chdir("/")
+    {
+        tracing::warn!(%err, "cannot leave the starting directory");
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    tracing::info!(pid = std::process::id(), cwd = %cwd.display(), "server starting");
     let outcome = Runtime::new()?.block_on(serve(ServeOptions::new(paths)))?;
     // Another server already running is the expected result of a start-up
     // race between two clients, not a failure.
