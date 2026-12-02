@@ -13,8 +13,7 @@ use super::State;
 use crate::keys::InputAction;
 use crate::model::{ClientEntry, ClientId, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{compose, diff};
-use crate::screen::Snapshot;
+use crate::render::{View, compose, diff};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,8 +192,8 @@ impl State {
 
     /// One round of frames for every client that needs one.
     fn render_pass(&mut self) {
-        // One snapshot per session per pass, shared by all its viewers.
-        let mut snapshots: HashMap<SessionId, Snapshot> = HashMap::new();
+        // One view per session per pass, shared by all its viewers.
+        let mut views: HashMap<SessionId, View> = HashMap::new();
         for (&id, client) in &mut self.clients {
             let Some(session) = client.attached.and_then(|s| self.sessions.get(&s)) else {
                 continue;
@@ -202,10 +201,10 @@ impl State {
             if !session.dirty && !client.needs_full {
                 continue;
             }
-            let snapshot = snapshots
+            let view = views
                 .entry(session.id)
-                .or_insert_with(|| session.pane.screen.snapshot());
-            if send_frame(id, client, snapshot) == Delivery::Closed {
+                .or_insert_with(|| View::single(session.pane.screen.snapshot()));
+            if send_frame(id, client, view) == Delivery::Closed {
                 self.gone.push(id);
             }
         }
@@ -215,15 +214,15 @@ impl State {
     }
 }
 
-/// Composes `snapshot` for `client` and offers it the difference from its
+/// Composes `view` for `client` and offers it the difference from its
 /// last frame.
 ///
 /// A frame that does not fit is dropped rather than waited for, and the
 /// client's next frame is a full redraw, so a stalled client catches up in
 /// one step once it drains instead of replaying everything it missed.
 /// `last_frame` stays as it was because the client never saw the new one.
-fn send_frame(id: ClientId, client: &mut ClientEntry, snapshot: &Snapshot) -> Delivery {
-    let grid = compose(client.size, snapshot);
+fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
+    let grid = compose(client.size, view);
     let prev = if client.needs_full {
         None
     } else {
