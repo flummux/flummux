@@ -72,12 +72,6 @@ impl EventListener for Replies {
     }
 }
 
-/// Narrowest grid handed to the emulator. `alacritty_terminal` indexes out of
-/// bounds when a double-width character is printed into a one-column grid,
-/// so a hostile program in a one-column pane could otherwise crash the
-/// server. Snapshots are cropped back to the requested size.
-const MIN_EMULATOR_COLS: usize = 2;
-
 /// Grid dimensions as `alacritty_terminal` wants them.
 struct Dims(Size);
 
@@ -89,7 +83,7 @@ impl Dimensions for Dims {
         usize::from(self.0.rows)
     }
     fn columns(&self) -> usize {
-        usize::from(self.0.cols).max(MIN_EMULATOR_COLS)
+        usize::from(self.0.cols)
     }
 }
 
@@ -113,9 +107,67 @@ impl AlacrittyScreen {
     }
 }
 
+/// Reduces `bytes` to ASCII, turning each non-ASCII UTF-8 character into one
+/// `?`. `alacritty_terminal` indexes out of bounds when a double-width
+/// character is printed into a one-column grid, so a hostile program in a
+/// one-column pane could otherwise crash the server. ASCII is always one cell
+/// wide, and a stateless filter (keep the lead byte, drop the continuation
+/// bytes) needs no width table and survives a character split across reads.
+fn ascii_only(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .iter()
+        .filter_map(|&b| match b {
+            0..=0x7f => Some(b),
+            0x80..=0xbf => None,
+            0xc0..=0xff => Some(b'?'),
+        })
+        .collect()
+}
+
+impl AlacrittyScreen {
+    /// Enforces the per-cell combining-mark limit on the visible grid. The
+    /// emulator stores every mark it is fed, so a pane could otherwise grow the
+    /// daemon's memory without bound. Marks attach to the cell before the
+    /// cursor, so one read overshoots by at most its own size before this trims
+    /// it.
+    fn cap_zerowidth(&mut self) {
+        let grid = self.term.grid_mut();
+        for line in 0..grid.screen_lines() {
+            let Ok(line) = i32::try_from(line) else { break };
+            for col in 0..grid.columns() {
+                convert::cap_zerowidth(&mut grid[Point::new(Line(line), Column(col))]);
+            }
+        }
+    }
+}
+
+/// Blanks any half of a wide character whose partner is missing from the row.
+/// Erases and overwrites can remove one half, and the protocol requires every
+/// `Wide` to be followed by its `WideSpacer`.
+fn blank_unpaired_halves(row: &mut [Cell]) {
+    let widths: Vec<CellWidth> = row.iter().map(|c| c.width).collect();
+    for (i, cell) in row.iter_mut().enumerate() {
+        let left_is_wide = i > 0 && widths[i - 1] == CellWidth::Wide;
+        let right_is_spacer = widths.get(i + 1) == Some(&CellWidth::WideSpacer);
+        let orphan = match widths[i] {
+            CellWidth::Wide => !right_is_spacer,
+            CellWidth::WideSpacer => !left_is_wide,
+            CellWidth::Normal => false,
+        };
+        if orphan {
+            *cell = Cell::blank();
+        }
+    }
+}
+
 impl Screen for AlacrittyScreen {
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.parser.advance(&mut self.term, bytes);
+        if self.size.cols == 1 {
+            self.parser.advance(&mut self.term, &ascii_only(bytes));
+        } else {
+            self.parser.advance(&mut self.term, bytes);
+        }
+        self.cap_zerowidth();
         std::mem::take(
             &mut *self
                 .replies
@@ -140,20 +192,12 @@ impl Screen for AlacrittyScreen {
         for row in 0..self.size.rows {
             for col in 0..self.size.cols {
                 let point = Point::new(Line(i32::from(row)), Column(usize::from(col)));
-                let mut cell = convert::cell(&grid[point]);
-                // The emulator grid can be wider than the requested size (see
-                // MIN_EMULATOR_COLS). A double-width cell in the last visible
-                // column would lose its spacer to the crop, and the protocol
-                // requires every `Wide` to be followed by a `WideSpacer`.
-                if cell.width == CellWidth::Wide && col + 1 == self.size.cols {
-                    cell = Cell::blank();
-                }
-                cells.push(cell);
+                cells.push(convert::cell(&grid[point]));
             }
+            let row_start = cells.len() - usize::from(self.size.cols);
+            blank_unpaired_halves(&mut cells[row_start..]);
         }
         let mode = *self.term.mode();
-        // CPR/DSR replies come straight from the emulator, so in a one-column
-        // pane the reported column can be 2 even though the cursor is clamped.
         let cursor = grid.cursor.point;
         Snapshot {
             size: self.size,
@@ -194,6 +238,22 @@ mod tests {
     }
 
     #[test]
+    fn emulator_keeps_a_bounded_number_of_combining_marks() {
+        // The frame copy is capped separately; this checks what the emulator
+        // itself retains, which is what daemon memory depends on.
+        let mut s = AlacrittyScreen::new(Size::new(10, 3));
+        let mut input = b"e".to_vec();
+        for _ in 0..(flummux_protocol::MAX_ZEROWIDTH * 100) {
+            input.extend_from_slice("\u{301}".as_bytes());
+        }
+        s.feed(&input);
+        let kept = s.term.grid()[Point::new(Line(0), Column(0))]
+            .zerowidth()
+            .map_or(0, <[char]>::len);
+        assert_eq!(kept, flummux_protocol::MAX_ZEROWIDTH);
+    }
+
+    #[test]
     fn plain_text_lands_in_grid() {
         let (s, _) = screen(10, 3, b"hello");
         let snap = s.snapshot();
@@ -208,11 +268,17 @@ mod tests {
         );
     }
 
+    /// Feeds `input` to a `cols`x3 screen and checks the first rows' text.
+    fn assert_rows(cols: u16, input: &[u8], expected: &[&str]) {
+        let snap = screen(cols, 3, input).0.snapshot();
+        for (row, text) in (0..).zip(expected) {
+            assert_eq!(text_row(&snap, row), *text, "row {row}");
+        }
+    }
+
     #[test]
     fn newline_moves_down() {
-        let snap = screen(10, 3, b"a\r\nb").0.snapshot();
-        assert_eq!(text_row(&snap, 0), "a");
-        assert_eq!(text_row(&snap, 1), "b");
+        assert_rows(10, b"a\r\nb", &["a", "b"]);
     }
 
     #[test]
@@ -296,10 +362,30 @@ mod tests {
     }
 
     #[test]
-    fn wide_char_in_one_column_screen_has_no_orphan_wide_cell() {
+    fn wide_char_in_one_column_screen_is_shown_as_a_question_mark() {
         let snap = screen(1, 2, "界".as_bytes()).0.snapshot();
         assert_eq!(snap.cells.len(), snap.size.area());
         assert_wide_cells_have_spacers(&snap);
+        assert_eq!(text_row(&snap, 0), "?");
+    }
+
+    #[test]
+    fn text_wraps_in_a_one_column_screen() {
+        assert_rows(1, b"ab", &["a", "b"]);
+    }
+
+    #[test]
+    fn erasing_the_spacer_leaves_no_orphan_wide_cell() {
+        let snap = screen(10, 2, "界\x1b[1;2H\x1b[X".as_bytes()).0.snapshot();
+        assert_wide_cells_have_spacers(&snap);
+        assert_eq!(cell(&snap, 0, 0).ch, ' ');
+    }
+
+    #[test]
+    fn erasing_the_wide_half_leaves_no_orphan_spacer() {
+        let snap = screen(10, 2, "界\x1b[1;1H\x1b[X".as_bytes()).0.snapshot();
+        assert_wide_cells_have_spacers(&snap);
+        assert_eq!(cell(&snap, 0, 1).width, CellWidth::Normal);
     }
 
     fn first(input: &[u8]) -> Cell {

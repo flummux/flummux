@@ -27,7 +27,9 @@ pub(crate) struct State {
     pane_env: Vec<(String, String)>,
     next_pane: u32,
     next_session: u32,
-    last_used: Option<SessionId>,
+    /// Sessions in the order they were last created or attached, most recent
+    /// last, so the one to fall back to when a session ends is known.
+    usage: Vec<SessionId>,
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
     gone: Vec<ClientId>,
@@ -51,7 +53,7 @@ impl State {
             pane_env,
             next_pane: 0,
             next_session: 0,
-            last_used: None,
+            usage: Vec::new(),
             gone: Vec::new(),
         }
     }
@@ -123,9 +125,13 @@ impl State {
                 client.attached = None;
             }
         }
-        if self.last_used == Some(id) {
-            self.last_used = self.sessions.keys().next_back().copied();
-        }
+        self.usage.retain(|used| *used != id);
+    }
+
+    /// Marks `id` as the most recently used session.
+    fn touch(&mut self, id: SessionId) {
+        self.usage.retain(|used| *used != id);
+        self.usage.push(id);
     }
 
     /// True when there are no sessions and no clients.
@@ -195,7 +201,7 @@ impl State {
             dirty: false,
         };
         self.sessions.insert(id, session);
-        self.last_used = Some(id);
+        self.touch(id);
         Ok(Outcome::SessionCreated { session: id, name })
     }
 
@@ -243,7 +249,7 @@ impl State {
             self.recompute_size(old);
         }
         self.recompute_size(session);
-        self.last_used = Some(session);
+        self.touch(session);
         let name = self
             .sessions
             .get(&session)
@@ -257,10 +263,7 @@ impl State {
             return Err(CommandError::NoSessions);
         }
         match target {
-            None => self
-                .last_used
-                .filter(|id| self.sessions.contains_key(id))
-                .ok_or(CommandError::NoSessions),
+            None => self.usage.last().copied().ok_or(CommandError::NoSessions),
             Some(name) => self
                 .sessions
                 .values()
@@ -522,6 +525,23 @@ mod tests {
         h.attach(1, Some("a")).unwrap();
         h.detach(1);
         assert_eq!(session_name(&h.attach(1, None).unwrap()), "a");
+    }
+
+    #[test]
+    fn attach_without_target_falls_back_to_the_most_recently_used_survivor() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        let Outcome::SessionCreated { session: a, .. } = h.create(Some("a")) else {
+            panic!("expected a created session");
+        };
+        h.create(Some("b"));
+        h.create(Some("c"));
+        h.attach(1, Some("b")).unwrap();
+        h.attach(1, Some("a")).unwrap();
+        h.detach(1);
+        h.state.remove_session(a);
+        // `c` has the highest id, but `b` was used more recently.
+        assert_eq!(session_name(&h.attach(1, None).unwrap()), "b");
     }
 
     #[test]

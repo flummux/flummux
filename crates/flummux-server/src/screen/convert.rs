@@ -76,6 +76,23 @@ pub(super) fn cell(c: &AlacCell) -> Cell {
     }
 }
 
+/// Trims `cell` to [`MAX_ZEROWIDTH`] combining marks. The emulator has no cap
+/// of its own (fixed upstream after 0.26.0) and `Cell` offers no way to
+/// truncate, so the cell is rebuilt. A cell this abusive loses its underline
+/// colour and hyperlink; the character, colours and flags are kept.
+pub(super) fn cap_zerowidth(cell: &mut AlacCell) {
+    let Some(marks) = cell.zerowidth().filter(|m| m.len() > MAX_ZEROWIDTH) else {
+        return;
+    };
+    let kept = marks[..MAX_ZEROWIDTH].to_vec();
+    let mut capped = AlacCell::default();
+    (capped.c, capped.fg, capped.bg, capped.flags) = (cell.c, cell.fg, cell.bg, cell.flags);
+    for mark in kept {
+        capped.push_zerowidth(mark);
+    }
+    *cell = capped;
+}
+
 pub(super) fn modes(m: TermMode) -> TermModes {
     TermModes {
         app_cursor: m.contains(TermMode::APP_CURSOR),
