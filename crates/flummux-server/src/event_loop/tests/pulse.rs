@@ -1,0 +1,47 @@
+use super::*;
+
+/// Asserts nothing reaches a client for a long stretch of virtual time.
+/// With time paused the clock jumps ahead whenever every task is idle,
+/// so this ends early only if a timer (the ticker's) makes the state
+/// send something.
+async fn assert_quiet(rx: &mut mpsc::Receiver<ServerMessage>, why: &str) {
+    let quiet = timeout(Duration::from_secs(60), rx.recv()).await;
+    assert!(quiet.is_err(), "{why}: got {quiet:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn ticker_runs_only_while_animating() {
+    let mut rig = Rig::start();
+    let mut rx = rig.create(1).await;
+    assert_quiet(&mut rx, "no frames before anything is highlighted").await;
+    assert_eq!(rig.ticks.load(Ordering::SeqCst), 0);
+    assert!(!rig.animating.has_changed().unwrap());
+
+    rig.send(StateMsg::Highlight {
+        pane: PANE,
+        on: true,
+    })
+    .await;
+    frame(&mut rx).await;
+    assert!(rig.animating.has_changed().unwrap());
+    assert!(*rig.animating.borrow_and_update());
+    rig.output(b"x").await;
+    frame(&mut rx).await;
+    assert!(
+        !rig.animating.has_changed().unwrap(),
+        "the flag is only sent when it changes"
+    );
+    let start = Instant::now();
+    for _ in 0..PULSE_TICKS {
+        frame(&mut rx).await;
+    }
+    assert_eq!(start.elapsed(), TICK * u32::try_from(PULSE_TICKS).unwrap());
+    assert_quiet(&mut rx, "a steady highlight is not redrawn").await;
+    let ticks = rig.ticks.load(Ordering::SeqCst);
+    assert_eq!(
+        ticks,
+        usize::try_from(PULSE_TICKS).unwrap(),
+        "no ticks after the pulse"
+    );
+    assert!(!*rig.animating.borrow_and_update());
+}
