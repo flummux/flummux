@@ -1,11 +1,16 @@
 //! Per-client frame composition and cell diffing.
 //!
-//! A client sees one pane drawn at the origin of its terminal. The server keeps
-//! the last [`Grid`] it sent to each client and ships only what changed.
+//! A client sees its session's window: panes joined by borders, composed into
+//! one [`Grid`]. The server keeps the last grid it sent to each client and
+//! ships only what changed.
 
-use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate, Size};
+mod compose;
+
+use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
 use crate::screen::Snapshot;
+
+pub(crate) use compose::{View, compose};
 
 /// A client-sized picture of what that client's terminal should show.
 ///
@@ -17,39 +22,6 @@ pub(crate) type Grid = Snapshot;
 fn row_of(grid: &Grid, row: usize) -> &[Cell] {
     let cols = usize::from(grid.size.cols);
     &grid.cells[row * cols..(row + 1) * cols]
-}
-
-/// Draws `pane` at the origin of a `client`-sized grid.
-///
-/// Cells outside the pane are blank and pane cells beyond the client are
-/// clipped. The cursor is hidden when it falls outside the client.
-pub(crate) fn compose(client: Size, pane: &Snapshot) -> Grid {
-    let cols = usize::from(client.cols);
-    let rows = usize::from(client.rows);
-    let pane_cols = usize::from(pane.size.cols);
-    let pane_rows = usize::from(pane.size.rows);
-    let mut cells = vec![Cell::blank(); client.area()];
-    for row in 0..rows.min(pane_rows) {
-        let copied = cols.min(pane_cols);
-        let src = &pane.cells[row * pane_cols..row * pane_cols + copied];
-        let dst = &mut cells[row * cols..row * cols + copied];
-        dst.clone_from_slice(src);
-        // Clipping can strand a `Wide` without its spacer; the protocol
-        // requires them together, so blank it as the snapshot code does.
-        if copied > 0 && copied < pane_cols && dst[copied - 1].width == CellWidth::Wide {
-            dst[copied - 1] = Cell::blank();
-        }
-    }
-    let mut cursor = pane.cursor;
-    if cursor.col >= client.cols || cursor.row >= client.rows {
-        cursor.visible = false;
-    }
-    Grid {
-        size: client,
-        cells,
-        cursor,
-        modes: pane.modes,
-    }
 }
 
 /// Describes how to get from `prev` to `next`.
@@ -132,17 +104,17 @@ fn changed_runs(row: usize, old: &[Cell], new: &[Cell], runs: &mut Vec<CellRun>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::{Cursor, TermModes};
+    use flummux_protocol::{Cursor, Size, TermModes};
 
     /// Builds a grid of blanks with text written from the start of each row.
     fn grid(size: Size, rows: &[&str]) -> Grid {
-        let mut g = compose(size, &snapshot(size, rows));
+        let mut g = compose(size, &View::single(snapshot(size, rows)));
         g.cursor.visible = true;
         g
     }
 
     /// Builds a snapshot of blanks with text written from the start of each row.
-    fn snapshot(size: Size, rows: &[&str]) -> Snapshot {
+    pub(super) fn snapshot(size: Size, rows: &[&str]) -> Snapshot {
         let mut cells = vec![Cell::blank(); size.area()];
         let cols = usize::from(size.cols);
         for (r, text) in rows.iter().enumerate().take(usize::from(size.rows)) {
@@ -166,7 +138,7 @@ mod tests {
         usize::from(row) * usize::from(g.size.cols) + usize::from(col)
     }
 
-    fn at(g: &Grid, row: u16, col: u16) -> &Cell {
+    pub(super) fn at(g: &Grid, row: u16, col: u16) -> &Cell {
         &g.cells[index(g, row, col)]
     }
 
@@ -175,7 +147,7 @@ mod tests {
         g.cells[i].ch = ch;
     }
 
-    fn text(g: &Grid, row: u16) -> String {
+    pub(super) fn text(g: &Grid, row: u16) -> String {
         (0..g.size.cols).map(|c| at(g, row, c).ch).collect()
     }
 
@@ -186,67 +158,6 @@ mod tests {
         g.cells[2].width = CellWidth::Wide;
         g.cells[3].width = CellWidth::WideSpacer;
         g
-    }
-
-    #[test]
-    fn compose_pads_outside_the_pane() {
-        let pane = snapshot(Size::new(4, 2), &["ab"]);
-        let g = compose(Size::new(6, 3), &pane);
-        assert_eq!(text(&g, 0), "ab    ");
-        assert_eq!(*at(&g, 0, 4), Cell::blank());
-        assert_eq!(*at(&g, 0, 5), Cell::blank());
-        assert!((0..6).all(|c| *at(&g, 2, c) == Cell::blank()));
-    }
-
-    #[test]
-    fn compose_hides_cursor_outside_client() {
-        let mut pane = snapshot(Size::new(8, 4), &[]);
-        pane.cursor = Cursor {
-            row: 1,
-            col: 6,
-            visible: true,
-        };
-        assert!(!compose(Size::new(4, 4), &pane).cursor.visible);
-        assert!(compose(Size::new(8, 4), &pane).cursor.visible);
-    }
-
-    #[test]
-    fn compose_never_leaves_a_dangling_wide_when_cropping() {
-        let mut pane = snapshot(Size::new(4, 1), &[]);
-        pane.cells[1].width = CellWidth::Wide;
-        pane.cells[2].width = CellWidth::WideSpacer;
-        let g = compose(Size::new(2, 1), &pane);
-        assert_eq!(*at(&g, 0, 1), Cell::blank());
-    }
-
-    #[test]
-    fn compose_and_diff_survive_every_small_size() {
-        for (pc, pr, cc, cr) in sizes() {
-            let pane = snapshot(Size::new(pc, pr), &["xyz"]);
-            let g = compose(Size::new(cc, cr), &pane);
-            assert_eq!(g.cells.len(), g.size.area());
-            let _ = diff(Some(&g), &g);
-            let _ = diff(None, &g);
-        }
-        // `Size::new` clamps, but wire data is deserialised unclamped, so
-        // composing into a zero-width client must still not panic.
-        let pane = snapshot(Size::new(3, 2), &["xyz"]);
-        for rows in 0..=3 {
-            let g = compose(Size { cols: 0, rows }, &pane);
-            assert_eq!(g.cells.len(), 0);
-        }
-    }
-
-    fn sizes() -> impl Iterator<Item = (u16, u16, u16, u16)> {
-        let r = 1..=4u16;
-        r.clone().flat_map(move |a| {
-            let r = r.clone();
-            r.clone().flat_map(move |b| {
-                let r = r.clone();
-                r.clone()
-                    .flat_map(move |c| r.clone().map(move |d| (a, b, c, d)))
-            })
-        })
     }
 
     /// Asserts `u` holds exactly the runs `(row, col, len)`, in order, and that

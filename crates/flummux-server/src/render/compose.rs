@@ -1,0 +1,403 @@
+//! Composes a window's panes and the borders between them into one grid.
+
+use flummux_protocol::{Cell, CellWidth, Color, Cursor, Size};
+
+use super::Grid;
+use crate::command::Axis;
+use crate::layout::{Rect, Separator};
+use crate::screen::Snapshot;
+
+/// The colour of border cells next to the active pane (palette green).
+pub(crate) const ACTIVE_BORDER: Color = Color::Indexed(2);
+
+/// One pane's place in the window and what it shows.
+pub(crate) struct PaneView {
+    /// Where the pane sits in the window.
+    pub(crate) rect: Rect,
+    /// What the pane currently shows.
+    pub(crate) snapshot: Snapshot,
+}
+
+/// Everything needed to draw one window.
+pub(crate) struct View {
+    /// The panes to draw.
+    pub(crate) panes: Vec<PaneView>,
+    /// The borders between them.
+    pub(crate) separators: Vec<Separator>,
+    /// The index in `panes` of the pane that has focus.
+    pub(crate) active: usize,
+}
+
+impl View {
+    /// A window of one pane drawn at the origin, with no borders.
+    pub(crate) fn single(snapshot: Snapshot) -> Self {
+        Self {
+            panes: vec![PaneView {
+                rect: Rect {
+                    col: 0,
+                    row: 0,
+                    cols: snapshot.size.cols,
+                    rows: snapshot.size.rows,
+                },
+                snapshot,
+            }],
+            separators: Vec::new(),
+            active: 0,
+        }
+    }
+}
+
+/// Draws `view` into a `client`-sized grid.
+///
+/// Panes are clipped to their rectangle and to the client, and cells their
+/// snapshot does not cover are blank. The cursor is the active pane's, hidden
+/// when it falls outside its pane or the client.
+pub(crate) fn compose(client: Size, view: &View) -> Grid {
+    let mut cells = vec![Cell::blank(); client.area()];
+    for pane in &view.panes {
+        blit_pane(&mut cells, client, pane);
+    }
+    let active = view.panes.get(view.active);
+    draw_borders(&mut cells, client, view, active.map(|p| p.rect));
+    Grid {
+        size: client,
+        cells,
+        cursor: active.map_or_else(hidden_cursor, |p| pane_cursor(client, p)),
+        modes: active.map(|p| p.snapshot.modes).unwrap_or_default(),
+    }
+}
+
+/// A cursor that is not drawn.
+fn hidden_cursor() -> Cursor {
+    Cursor {
+        row: 0,
+        col: 0,
+        visible: false,
+    }
+}
+
+/// The pane's cursor in window coordinates.
+fn pane_cursor(client: Size, pane: &PaneView) -> Cursor {
+    let local = pane.snapshot.cursor;
+    let row = pane.rect.row.saturating_add(local.row);
+    let col = pane.rect.col.saturating_add(local.col);
+    let inside = local.row < pane.rect.rows
+        && local.col < pane.rect.cols
+        && local.row < pane.snapshot.size.rows
+        && local.col < pane.snapshot.size.cols
+        && row < client.rows
+        && col < client.cols;
+    Cursor {
+        row,
+        col,
+        visible: local.visible && inside,
+    }
+}
+
+/// Copies the part of a pane's snapshot that fits its rectangle and the client.
+fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
+    let (rect, snap) = (pane.rect, &pane.snapshot);
+    let client_cols = usize::from(client.cols);
+    let snap_cols = usize::from(snap.size.cols);
+    let visible_cols = client.cols.saturating_sub(rect.col);
+    let width = usize::from(rect.cols.min(snap.size.cols).min(visible_cols));
+    let height = rect
+        .rows
+        .min(snap.size.rows)
+        .min(client.rows.saturating_sub(rect.row));
+    if width == 0 {
+        return;
+    }
+    for row in 0..usize::from(height) {
+        let src = &snap.cells[row * snap_cols..row * snap_cols + width];
+        let start = (usize::from(rect.row) + row) * client_cols + usize::from(rect.col);
+        let dst = &mut cells[start..start + width];
+        dst.clone_from_slice(src);
+        // A `Wide` in the last copied column lost its spacer; the protocol
+        // requires them together.
+        if dst[width - 1].width == CellWidth::Wide {
+            dst[width - 1] = Cell::blank();
+        }
+    }
+}
+
+/// Draws every separator cell, coloured when it touches the active pane.
+fn draw_borders(cells: &mut [Cell], client: Size, view: &View, active: Option<Rect>) {
+    let highlight = active.map(grown);
+    for sep in &view.separators {
+        for row in sep.rect.row..sep.rect.bottom().min(client.rows) {
+            for col in sep.rect.col..sep.rect.right().min(client.cols) {
+                let index = usize::from(row) * usize::from(client.cols) + usize::from(col);
+                let mut cell = Cell::blank();
+                cell.ch = glyph(&view.separators, sep.axis, col, row);
+                if highlight.is_some_and(|h| h.contains(col, row)) {
+                    cell.fg = ACTIVE_BORDER;
+                }
+                cells[index] = cell;
+            }
+        }
+    }
+}
+
+/// `rect` extended by one cell on every side.
+fn grown(rect: Rect) -> Rect {
+    let col = rect.col.saturating_sub(1);
+    let row = rect.row.saturating_sub(1);
+    Rect {
+        col,
+        row,
+        cols: rect.right().saturating_add(1) - col,
+        rows: rect.bottom().saturating_add(1) - row,
+    }
+}
+
+/// Whether any separator covers the cell at `col`, `row`.
+fn is_border(separators: &[Separator], col: Option<u16>, row: Option<u16>) -> bool {
+    match (col, row) {
+        (Some(c), Some(r)) => separators.iter().any(|s| s.rect.contains(c, r)),
+        _ => false,
+    }
+}
+
+/// The box-drawing character for the border cell at `col`, `row`, chosen by
+/// which neighbours are border cells. A cell with none uses its separator's
+/// axis.
+fn glyph(separators: &[Separator], axis: Axis, col: u16, row: u16) -> char {
+    let up = is_border(separators, Some(col), row.checked_sub(1));
+    let down = is_border(separators, Some(col), row.checked_add(1));
+    let left = is_border(separators, col.checked_sub(1), Some(row));
+    let right = is_border(separators, col.checked_add(1), Some(row));
+    match (up, down, left, right) {
+        (false, false, false, false) => match axis {
+            Axis::LeftRight => '│',
+            Axis::TopBottom => '─',
+        },
+        (_, _, false, false) => '│',
+        (false, false, _, _) => '─',
+        (true, true, true, true) => '┼',
+        (true, true, false, true) => '├',
+        (true, true, true, false) => '┤',
+        (false, true, true, true) => '┬',
+        (true, false, true, true) => '┴',
+        (false, true, false, true) => '┌',
+        (false, true, true, false) => '┐',
+        (true, false, false, true) => '└',
+        (true, false, true, false) => '┘',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{at, snapshot, text};
+    use super::super::*;
+    use super::*;
+    use flummux_protocol::TermModes;
+
+    fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
+        Rect {
+            col,
+            row,
+            cols,
+            rows,
+        }
+    }
+
+    fn snap(cols: u16, rows: u16, text: &[&str]) -> Snapshot {
+        snapshot(Size::new(cols, rows), text)
+    }
+
+    fn pane(rect: Rect, snapshot: Snapshot) -> PaneView {
+        PaneView { rect, snapshot }
+    }
+
+    fn sep(rect: Rect, axis: Axis) -> Separator {
+        Separator { rect, axis }
+    }
+
+    /// A left pane beside two stacked panes; `active` indexes them in that
+    /// order.
+    fn three(active: usize) -> View {
+        View {
+            panes: vec![
+                pane(r(0, 0, 3, 5), snap(3, 5, &[])),
+                pane(r(4, 0, 3, 2), snap(3, 2, &[])),
+                pane(r(4, 3, 3, 2), snap(3, 2, &[])),
+            ],
+            separators: vec![
+                sep(r(3, 0, 1, 5), Axis::LeftRight),
+                sep(r(4, 2, 3, 1), Axis::TopBottom),
+            ],
+            active,
+        }
+    }
+
+    fn one(rect: Rect, snapshot: Snapshot) -> View {
+        View {
+            panes: vec![pane(rect, snapshot)],
+            separators: Vec::new(),
+            active: 0,
+        }
+    }
+
+    #[test]
+    fn one_pane_view_pads_and_clips_like_m1() {
+        let g = compose(Size::new(6, 3), &View::single(snap(4, 2, &["ab"])));
+        assert_eq!(text(&g, 0), "ab    ");
+        assert!((0..6).all(|c| *at(&g, 2, c) == Cell::blank()));
+
+        let mut pane = snap(8, 4, &[]);
+        pane.cursor = Cursor {
+            row: 1,
+            col: 6,
+            visible: true,
+        };
+        let hidden = compose(Size::new(4, 4), &View::single(pane.clone()));
+        assert!(!hidden.cursor.visible);
+        assert!(compose(Size::new(8, 4), &View::single(pane)).cursor.visible);
+
+        let mut pane = snap(4, 1, &[]);
+        pane.cells[1].width = CellWidth::Wide;
+        pane.cells[2].width = CellWidth::WideSpacer;
+        let g = compose(Size::new(2, 1), &View::single(pane));
+        assert_eq!(*at(&g, 0, 1), Cell::blank());
+
+        for (pc, pr, cc, cr) in sizes() {
+            let g = compose(Size::new(cc, cr), &View::single(snap(pc, pr, &["xyz"])));
+            assert_eq!(g.cells.len(), g.size.area());
+            let _ = diff(Some(&g), &g);
+            let _ = diff(None, &g);
+        }
+        // Wire data is deserialised unclamped, so a zero-width client must
+        // still not panic.
+        for rows in 0..=3 {
+            let g = compose(Size { cols: 0, rows }, &View::single(snap(3, 2, &["xyz"])));
+            assert_eq!(g.cells.len(), 0);
+        }
+    }
+
+    fn sizes() -> impl Iterator<Item = (u16, u16, u16, u16)> {
+        let r = 1..=4u16;
+        r.clone().flat_map(move |a| {
+            let r = r.clone();
+            r.clone().flat_map(move |b| {
+                let r = r.clone();
+                r.clone()
+                    .flat_map(move |c| r.clone().map(move |d| (a, b, c, d)))
+            })
+        })
+    }
+
+    #[test]
+    fn side_by_side_panes_with_a_border() {
+        let view = View {
+            panes: vec![
+                pane(r(0, 0, 5, 2), snap(5, 2, &["ab"])),
+                pane(r(6, 0, 4, 2), snap(4, 2, &["cd"])),
+            ],
+            separators: vec![sep(r(5, 0, 1, 2), Axis::LeftRight)],
+            active: 0,
+        };
+        let g = compose(Size::new(10, 2), &view);
+        assert_eq!(text(&g, 0), "ab   │cd  ");
+        assert_eq!(at(&g, 1, 5).ch, '│');
+    }
+
+    #[test]
+    fn junctions_join_separators() {
+        let g = compose(Size::new(7, 5), &three(0));
+        assert_eq!(at(&g, 2, 3).ch, '├');
+        assert!((4..7).all(|c| at(&g, 2, c).ch == '─'));
+        assert_eq!(at(&g, 0, 3).ch, '│');
+    }
+
+    #[test]
+    fn isolated_separator_cell_uses_its_axis() {
+        let mut view = one(r(0, 0, 1, 1), snap(1, 1, &[]));
+        view.separators = vec![sep(r(1, 0, 1, 1), Axis::LeftRight)];
+        assert_eq!(at(&compose(Size::new(3, 1), &view), 0, 1).ch, '│');
+        view.separators = vec![sep(r(0, 1, 1, 1), Axis::TopBottom)];
+        assert_eq!(at(&compose(Size::new(1, 3), &view), 1, 0).ch, '─');
+    }
+
+    #[test]
+    fn active_border_is_green_only_next_to_active_pane() {
+        let g = compose(Size::new(7, 5), &three(2));
+        assert!((2..5).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+        assert!((4..7).all(|col| at(&g, 2, col).fg == ACTIVE_BORDER));
+        assert_eq!(at(&g, 3, 0).fg, Color::Default);
+        assert_eq!(at(&g, 0, 3).fg, Color::Default);
+    }
+
+    #[test]
+    fn cursor_is_offset_into_the_active_pane() {
+        let mut s = snap(3, 5, &[]);
+        s.cursor = Cursor {
+            row: 1,
+            col: 2,
+            visible: true,
+        };
+        let g = compose(Size::new(7, 5), &one(r(4, 0, 3, 5), s));
+        assert_eq!(
+            g.cursor,
+            Cursor {
+                row: 1,
+                col: 6,
+                visible: true
+            }
+        );
+    }
+
+    #[test]
+    fn snapshot_larger_than_rect_is_clipped_and_cursor_hidden() {
+        let mut s = snap(6, 2, &["abcdef"]);
+        s.cursor = Cursor {
+            row: 0,
+            col: 4,
+            visible: true,
+        };
+        let mut view = one(r(0, 0, 3, 2), s);
+        view.separators = vec![sep(r(3, 0, 1, 2), Axis::LeftRight)];
+        let g = compose(Size::new(6, 2), &view);
+        assert_eq!(text(&g, 0), "abc│  ");
+        assert!(!g.cursor.visible);
+    }
+
+    #[test]
+    fn wide_char_clipped_at_pane_edge_never_overwrites_border() {
+        let mut s = snap(4, 1, &[]);
+        s.cells[2].ch = '世';
+        s.cells[2].width = CellWidth::Wide;
+        s.cells[3].width = CellWidth::WideSpacer;
+        let mut view = one(r(0, 0, 3, 1), s);
+        view.separators = vec![sep(r(3, 0, 1, 1), Axis::LeftRight)];
+        let g = compose(Size::new(4, 1), &view);
+        assert_eq!(*at(&g, 0, 2), Cell::blank());
+        assert_eq!(at(&g, 0, 3).ch, '│');
+    }
+
+    #[test]
+    fn snapshot_smaller_than_rect_is_padded() {
+        let g = compose(Size::new(4, 2), &one(r(0, 0, 4, 2), snap(2, 1, &["ab"])));
+        assert_eq!(*at(&g, 0, 2), Cell::blank());
+        assert_eq!(*at(&g, 1, 0), Cell::blank());
+        assert_eq!(at(&g, 0, 1).ch, 'b');
+    }
+
+    #[test]
+    fn modes_come_from_the_active_pane() {
+        let mut inactive = snap(2, 1, &[]);
+        inactive.modes = TermModes {
+            app_cursor: true,
+            ..TermModes::default()
+        };
+        let view = View {
+            panes: vec![
+                pane(r(0, 0, 2, 1), snap(2, 1, &[])),
+                pane(r(3, 0, 2, 1), inactive),
+            ],
+            separators: vec![sep(r(2, 0, 1, 1), Axis::LeftRight)],
+            active: 0,
+        };
+        assert!(!compose(Size::new(5, 1), &view).modes.app_cursor);
+    }
+}
