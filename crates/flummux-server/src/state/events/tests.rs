@@ -1,0 +1,162 @@
+use flummux_protocol::{Attrs, Size};
+
+use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
+use super::*;
+use crate::command::{Axis, WindowTarget};
+use crate::render::{BorderStyle, PulseOptions};
+
+#[test]
+fn focus_is_the_attached_sessions_active_pane() {
+    let mut h = Harness::safe();
+    h.create(Some("a"));
+    h.create(Some("b"));
+    assert_eq!(h.state.focus(ClientId(1)), None);
+    let _rx = h.client(1, 80, 24);
+    assert_eq!(h.state.focus(ClientId(1)), None);
+    h.attach(1, Some("b")).unwrap();
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(1),
+        pane: PaneId(1),
+    };
+    assert_eq!(h.state.focus(ClientId(1)), Some(focus));
+}
+
+#[test]
+fn zoomed_view_is_the_active_pane_over_the_whole_window() {
+    let (mut h, _rx) =
+        Harness::viewing_split(&[(0, Axis::LeftRight, false), (0, Axis::TopBottom, true)]);
+    h.state.pane_output(PaneId(2), b"zoomed");
+    let zoom = Command::ZoomPane {
+        window: WindowId(0),
+    };
+    h.run(human(1), zoom).unwrap();
+    let view = h.state.view(SessionId(0)).unwrap();
+    let [shown] = &view.panes[..] else {
+        panic!("a zoomed view shows one pane: {:?}", view.panes.len());
+    };
+    assert_eq!((shown.rect.col, shown.rect.row), (0, 0));
+    assert_eq!(shown.rect.size(), Size::new(80, 24));
+    assert_eq!(shown.snapshot.cells[0].ch, 'z');
+    assert_eq!((view.separators.len(), view.active), (0, 0));
+}
+
+/// Client 1 viewing session `$0` split into `%0 | %1`, with `%0`
+/// active and nothing waiting to be drawn.
+fn split_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+    h.take_dirty(0);
+    (h, rx)
+}
+
+/// The border style `pane` is drawn with in session `$0`'s view.
+fn border(h: &Harness, pane: PaneId) -> Option<BorderStyle> {
+    let view = h.state.view(SessionId(0)).unwrap();
+    let rects = h.window_of(0).visible_rects();
+    let index = rects.iter().position(|(id, _)| *id == pane).unwrap();
+    view.panes[index].border
+}
+
+/// The pulse's style `age` ticks after a highlight began.
+fn pulse_at(age: u64) -> BorderStyle {
+    border_style(PulseOptions::default(), Color::Default, age)
+}
+
+#[test]
+fn ticks_pulse_a_highlight_then_settle() {
+    let (mut h, _rx) = split_pair();
+    for _ in 0..7 {
+        h.state.tick();
+    }
+    assert!(
+        !h.take_dirty(0),
+        "ticks with nothing highlighted draw nothing"
+    );
+    h.state.set_highlight(P1, true);
+    assert!(h.take_dirty(0), "a new highlight is drawn");
+    assert_eq!(border(&h, P1), Some(pulse_at(0)));
+    for age in 1..=PULSE_TICKS {
+        assert!(h.state.is_animating(), "still pulsing before tick {age}");
+        h.state.tick();
+        assert!(h.take_dirty(0), "tick {age} redraws the pulse");
+        assert_eq!(border(&h, P1), Some(pulse_at(age)), "age {age}");
+        assert_eq!(border(&h, P0), None);
+    }
+    assert!(!h.state.is_animating(), "the pulse ends after PULSE_TICKS");
+    h.state.tick();
+    assert!(!h.take_dirty(0), "a steady highlight needs no redraw");
+    let steady = border(&h, P1).unwrap();
+    assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
+}
+
+#[test]
+fn rehighlighting_restarts_the_pulse() {
+    let (mut h, _rx) = split_pair();
+    h.state.set_highlight(P1, true);
+    for _ in 1..PULSE_TICKS {
+        h.state.tick();
+    }
+    h.state.set_highlight(P1, true);
+    assert_eq!(border(&h, P1), Some(pulse_at(0)));
+    for _ in 1..PULSE_TICKS {
+        h.state.tick();
+    }
+    assert!(
+        h.state.is_animating(),
+        "the restarted pulse runs its full time"
+    );
+    h.state.tick();
+    assert!(!h.state.is_animating());
+}
+
+#[test]
+fn highlight_in_a_hidden_window_does_not_animate() {
+    let (mut h, _rx) = Harness::viewing(16);
+    h.new_window(0, true);
+    h.take_dirty(0);
+    h.state.set_highlight(P0, true);
+    assert!(!h.state.is_animating());
+    assert!(!h.take_dirty(0), "a hidden highlight draws nothing");
+    h.state.tick();
+    assert!(!h.take_dirty(0), "a hidden pulse draws nothing");
+    let back = Command::SelectWindow {
+        session: SessionId(0),
+        target: WindowTarget::Last,
+    };
+    h.run(human(1), back).unwrap();
+    assert!(h.state.is_animating(), "it pulses once its window is shown");
+}
+
+#[test]
+fn clearing_a_highlight_restores_plain_borders() {
+    let (mut h, _rx) = split_pair();
+    h.state.set_highlight(PaneId(99), true);
+    h.state.set_highlight(P1, true);
+    for _ in 0..3 {
+        h.state.tick();
+    }
+    h.take_dirty(0);
+    h.state.set_highlight(P1, false);
+    assert!(h.take_dirty(0), "clearing a highlight is drawn");
+    assert!(!h.state.is_animating());
+    let view = h.state.view(SessionId(0)).unwrap();
+    assert!(view.panes.iter().all(|pane| pane.border.is_none()));
+    h.state.tick();
+    assert!(!h.take_dirty(0));
+}
+
+#[test]
+fn zoomed_view_carries_the_active_panes_highlight() {
+    let (mut h, _rx) = split_pair();
+    h.state.set_highlight(P0, true);
+    h.state.tick();
+    h.run(
+        human(1),
+        Command::ZoomPane {
+            window: WindowId(0),
+        },
+    )
+    .unwrap();
+    let view = h.state.view(SessionId(0)).unwrap();
+    assert_eq!(view.panes[0].border, Some(pulse_at(1)));
+}

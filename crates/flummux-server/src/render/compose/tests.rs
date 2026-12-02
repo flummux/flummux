@@ -1,0 +1,288 @@
+use super::super::tests::{at, snapshot, text};
+use super::super::*;
+use super::*;
+use flummux_protocol::{Attrs, TermModes};
+
+fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
+    Rect {
+        col,
+        row,
+        cols,
+        rows,
+    }
+}
+
+fn snap(cols: u16, rows: u16, text: &[&str]) -> Snapshot {
+    snapshot(Size::new(cols, rows), text)
+}
+
+fn pane(rect: Rect, snapshot: Snapshot) -> PaneView {
+    PaneView {
+        rect,
+        snapshot,
+        border: None,
+    }
+}
+
+fn sep(rect: Rect, axis: Axis) -> Separator {
+    Separator { rect, axis }
+}
+
+/// A left pane beside two stacked panes; `active` indexes them in that
+/// order.
+fn three(active: usize) -> View {
+    View {
+        panes: vec![
+            pane(r(0, 0, 3, 5), snap(3, 5, &[])),
+            pane(r(4, 0, 3, 2), snap(3, 2, &[])),
+            pane(r(4, 3, 3, 2), snap(3, 2, &[])),
+        ],
+        separators: vec![
+            sep(r(3, 0, 1, 5), Axis::LeftRight),
+            sep(r(4, 2, 3, 1), Axis::TopBottom),
+        ],
+        active,
+    }
+}
+
+fn one(rect: Rect, snapshot: Snapshot) -> View {
+    View {
+        panes: vec![pane(rect, snapshot)],
+        separators: Vec::new(),
+        active: 0,
+    }
+}
+
+#[test]
+fn one_pane_view_pads_and_clips_like_m1() {
+    let g = compose(Size::new(6, 3), &View::single(snap(4, 2, &["ab"])));
+    assert_eq!(text(&g, 0), "ab    ");
+    assert!((0..6).all(|c| *at(&g, 2, c) == Cell::blank()));
+
+    let mut pane = snap(8, 4, &[]);
+    pane.cursor = Cursor {
+        row: 1,
+        col: 6,
+        visible: true,
+    };
+    let hidden = compose(Size::new(4, 4), &View::single(pane.clone()));
+    assert!(!hidden.cursor.visible);
+    assert!(compose(Size::new(8, 4), &View::single(pane)).cursor.visible);
+
+    let mut pane = snap(4, 1, &[]);
+    pane.cells[1].width = CellWidth::Wide;
+    pane.cells[2].width = CellWidth::WideSpacer;
+    let g = compose(Size::new(2, 1), &View::single(pane));
+    assert_eq!(*at(&g, 0, 1), Cell::blank());
+
+    for (pc, pr, cc, cr) in sizes() {
+        let g = compose(Size::new(cc, cr), &View::single(snap(pc, pr, &["xyz"])));
+        assert_eq!(g.cells.len(), g.size.area());
+        let _ = diff(Some(&g), &g);
+        let _ = diff(None, &g);
+    }
+    // Wire data is deserialised unclamped, so a zero-width client must
+    // still not panic.
+    for rows in 0..=3 {
+        let g = compose(Size { cols: 0, rows }, &View::single(snap(3, 2, &["xyz"])));
+        assert_eq!(g.cells.len(), 0);
+    }
+}
+
+fn sizes() -> impl Iterator<Item = (u16, u16, u16, u16)> {
+    let r = 1..=4u16;
+    r.clone().flat_map(move |a| {
+        let r = r.clone();
+        r.clone().flat_map(move |b| {
+            let r = r.clone();
+            r.clone()
+                .flat_map(move |c| r.clone().map(move |d| (a, b, c, d)))
+        })
+    })
+}
+
+#[test]
+fn side_by_side_panes_with_a_border() {
+    let view = View {
+        panes: vec![
+            pane(r(0, 0, 5, 2), snap(5, 2, &["ab"])),
+            pane(r(6, 0, 4, 2), snap(4, 2, &["cd"])),
+        ],
+        separators: vec![sep(r(5, 0, 1, 2), Axis::LeftRight)],
+        active: 0,
+    };
+    let g = compose(Size::new(10, 2), &view);
+    assert_eq!(text(&g, 0), "ab   │cd  ");
+    assert_eq!(at(&g, 1, 5).ch, '│');
+}
+
+#[test]
+fn junctions_join_separators() {
+    let g = compose(Size::new(7, 5), &three(0));
+    assert_eq!(at(&g, 2, 3).ch, '├');
+    assert!((4..7).all(|c| at(&g, 2, c).ch == '─'));
+    assert_eq!(at(&g, 0, 3).ch, '│');
+}
+
+#[test]
+fn isolated_separator_cell_uses_its_axis() {
+    let mut view = one(r(0, 0, 1, 1), snap(1, 1, &[]));
+    view.separators = vec![sep(r(1, 0, 1, 1), Axis::LeftRight)];
+    assert_eq!(at(&compose(Size::new(3, 1), &view), 0, 1).ch, '│');
+    view.separators = vec![sep(r(0, 1, 1, 1), Axis::TopBottom)];
+    assert_eq!(at(&compose(Size::new(1, 3), &view), 1, 0).ch, '─');
+}
+
+#[test]
+fn active_border_is_green_only_next_to_active_pane() {
+    let g = compose(Size::new(7, 5), &three(2));
+    assert!((2..5).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+    assert!((4..7).all(|col| at(&g, 2, col).fg == ACTIVE_BORDER));
+    assert_eq!(at(&g, 3, 0).fg, Color::Default);
+    assert_eq!(at(&g, 0, 3).fg, Color::Default);
+}
+
+const HIGHLIGHT: BorderStyle = BorderStyle {
+    fg: Color::Indexed(3),
+    attrs: Attrs::BOLD,
+};
+const OTHER: BorderStyle = BorderStyle {
+    fg: Color::Indexed(5),
+    attrs: Attrs::DIM,
+};
+
+fn side_by_side(left: Option<BorderStyle>, right: Option<BorderStyle>) -> View {
+    let mut view = View {
+        panes: vec![
+            pane(r(0, 0, 3, 5), snap(3, 5, &[])),
+            pane(r(4, 0, 3, 5), snap(3, 5, &[])),
+        ],
+        separators: vec![sep(r(3, 0, 1, 5), Axis::LeftRight)],
+        active: 0,
+    };
+    view.panes[0].border = left;
+    view.panes[1].border = right;
+    view
+}
+
+#[test]
+fn highlighted_pane_border_overrides_active_green() {
+    let g = compose(Size::new(7, 5), &side_by_side(None, Some(HIGHLIGHT)));
+    for row in 0..5 {
+        let cell = at(&g, row, 3);
+        assert_eq!((cell.fg, cell.attrs), (HIGHLIGHT.fg, HIGHLIGHT.attrs));
+    }
+    let g = compose(Size::new(7, 5), &side_by_side(None, None));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+    assert!((0..5).all(|row| at(&g, row, 3).attrs == Attrs::EMPTY));
+}
+
+#[test]
+fn highlight_applies_to_the_active_pane_itself() {
+    let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), None));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+}
+
+#[test]
+fn highlight_stays_inside_its_own_grown_rect() {
+    let mut view = three(0);
+    view.panes[2].border = Some(HIGHLIGHT);
+    let g = compose(Size::new(7, 5), &view);
+    assert_eq!(at(&g, 3, 3).fg, HIGHLIGHT.fg);
+    assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT.fg));
+    assert_eq!(at(&g, 0, 3).fg, ACTIVE_BORDER);
+    assert_eq!(at(&g, 0, 3).attrs, Attrs::EMPTY);
+    assert_eq!(at(&g, 1, 3).fg, ACTIVE_BORDER);
+}
+
+#[test]
+fn later_highlighted_pane_wins_a_shared_cell() {
+    let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), Some(OTHER)));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER.fg));
+    let g = compose(Size::new(7, 5), &side_by_side(Some(OTHER), Some(HIGHLIGHT)));
+    assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+}
+
+#[test]
+fn highlight_without_borders_draws_nothing() {
+    let mut highlighted = View::single(snap(4, 2, &["ab"]));
+    highlighted.panes[0].border = Some(HIGHLIGHT);
+    let plain = View::single(snap(4, 2, &["ab"]));
+    assert_eq!(
+        compose(Size::new(4, 2), &highlighted),
+        compose(Size::new(4, 2), &plain)
+    );
+}
+
+#[test]
+fn cursor_is_offset_into_the_active_pane() {
+    let mut s = snap(3, 5, &[]);
+    s.cursor = Cursor {
+        row: 1,
+        col: 2,
+        visible: true,
+    };
+    let g = compose(Size::new(7, 5), &one(r(4, 0, 3, 5), s));
+    assert_eq!(
+        g.cursor,
+        Cursor {
+            row: 1,
+            col: 6,
+            visible: true
+        }
+    );
+}
+
+#[test]
+fn snapshot_larger_than_rect_is_clipped_and_cursor_hidden() {
+    let mut s = snap(6, 2, &["abcdef"]);
+    s.cursor = Cursor {
+        row: 0,
+        col: 4,
+        visible: true,
+    };
+    let mut view = one(r(0, 0, 3, 2), s);
+    view.separators = vec![sep(r(3, 0, 1, 2), Axis::LeftRight)];
+    let g = compose(Size::new(6, 2), &view);
+    assert_eq!(text(&g, 0), "abc│  ");
+    assert!(!g.cursor.visible);
+}
+
+#[test]
+fn wide_char_clipped_at_pane_edge_never_overwrites_border() {
+    let mut s = snap(4, 1, &[]);
+    s.cells[2].ch = '世';
+    s.cells[2].width = CellWidth::Wide;
+    s.cells[3].width = CellWidth::WideSpacer;
+    let mut view = one(r(0, 0, 3, 1), s);
+    view.separators = vec![sep(r(3, 0, 1, 1), Axis::LeftRight)];
+    let g = compose(Size::new(4, 1), &view);
+    assert_eq!(*at(&g, 0, 2), Cell::blank());
+    assert_eq!(at(&g, 0, 3).ch, '│');
+}
+
+#[test]
+fn snapshot_smaller_than_rect_is_padded() {
+    let g = compose(Size::new(4, 2), &one(r(0, 0, 4, 2), snap(2, 1, &["ab"])));
+    assert_eq!(*at(&g, 0, 2), Cell::blank());
+    assert_eq!(*at(&g, 1, 0), Cell::blank());
+    assert_eq!(at(&g, 0, 1).ch, 'b');
+}
+
+#[test]
+fn modes_come_from_the_active_pane() {
+    let mut inactive = snap(2, 1, &[]);
+    inactive.modes = TermModes {
+        app_cursor: true,
+        ..TermModes::default()
+    };
+    let view = View {
+        panes: vec![
+            pane(r(0, 0, 2, 1), snap(2, 1, &[])),
+            pane(r(3, 0, 2, 1), inactive),
+        ],
+        separators: vec![sep(r(2, 0, 1, 1), Axis::LeftRight)],
+        active: 0,
+    };
+    assert!(!compose(Size::new(5, 1), &view).modes.app_cursor);
+}
