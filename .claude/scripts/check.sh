@@ -27,9 +27,9 @@ require() {
     fi
 }
 
-# `unsafe` is allowed only in crates/flummux-pty/src/spawn.rs (two blocks:
-# the pre_exec hook and AsyncFd::register). Every other
-# crate root must forbid it. CI runs the same script body (.github/workflows/ci.yml).
+# `unsafe` is allowed only in crates/flummux-pty/src/spawn.rs, and every other
+# crate root must forbid it. .github/workflows/ci.yml repeats this body, so
+# change both together.
 unsafe_confinement() {
     (
         status=0
@@ -52,24 +52,18 @@ require cargo "https://rustup.rs"
 require cargo-archcheck "cargo install --path ~/Programming/cargo-archcheck --locked"
 require cargo-deny "cargo install --locked cargo-deny"
 require cargo-machete "cargo install --locked cargo-machete"
-require jq "brew install jq"
 require npx "install Node.js"
 
 step "architecture (cargo archcheck)" cargo archcheck
 step "unsafe confinement" unsafe_confinement
 
-members=$(cargo metadata --format-version 1 --no-deps --offline | jq '.packages | length')
-if ((members == 0)); then
-    printf '\nNo workspace crates yet: skipping the cargo build checks.\n'
-else
-    step "rustfmt" cargo fmt --all --check
-    step "clippy" cargo clippy --workspace --all-targets --all-features -- -D warnings
-    step "tests" cargo test --workspace --all-features
-    step "rustdoc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
-    step "duplication (jscpd)" npx --yes "jscpd@${JSCPD_VERSION}" --no-tips --exit-code 1
-    step "supply chain (cargo-deny)" cargo deny check
-    step "unused dependencies (cargo-machete)" cargo machete
-fi
+step "rustfmt" cargo fmt --all --check
+step "clippy" cargo clippy --workspace --all-targets --all-features -- -D warnings
+step "tests" cargo test --workspace --all-features
+step "rustdoc" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+step "duplication (jscpd)" npx --yes "jscpd@${JSCPD_VERSION}" --no-tips --exit-code 1
+step "supply chain (cargo-deny)" cargo deny check
+step "unused dependencies (cargo-machete)" cargo machete
 
 if ((${#failed[@]})); then
     printf '\nGate FAILED: %s\n' "${failed[*]}" >&2

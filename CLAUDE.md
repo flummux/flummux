@@ -6,6 +6,11 @@ intended for public release, so code is written to that standard.
 - Design: [`docs/architecture.md`](docs/architecture.md). Read it before
   changing structure. Deviations are design decisions: raise them with the
   user, don't make them silently.
+- Decision record: the codebase-memory ADR (`manage_adr`, project `flummux`)
+  holds the reasons behind implementation choices that the code no longer
+  explains. Read it before reworking something that looks odd; record new
+  choices there, not in code comments. A git pre-commit hook exports it to
+  `.codebase-memory/adr.md`.
 - Platforms: macOS and Linux only. Config: TOML.
 
 ## Quality rules
@@ -31,11 +36,12 @@ by tweaking code until the detector stops matching, by raising thresholds or by
 adding ignores without the user's explicit approval.
 
 **Architecture boundaries** live in `architecture.toml`, checked by
-`cargo archcheck` (a separate tool, source in `~/Programming/cargo-archcheck`). The TUI client, the MCP bridge and the server are
-independent: each depends only on shared leaf crates (`flummux-protocol`,
-`flummux-config`), and only the `flummux` binary knows about all of them. If
-the check fails, fix the code: move shared logic down into a leaf crate or
-send it over the protocol. Never widen an `allow` list, add a crate, or
+`cargo archcheck` (a separate tool, source in
+`~/Programming/cargo-archcheck`). The TUI client, the MCP bridge and the
+server are independent: each depends only on shared leaf crates
+(`flummux-protocol`, `flummux-config`), and only the `flummux` binary knows
+about all of them. If the check fails, fix the code: move shared logic down
+into a leaf crate or send it over the protocol. Never widen an `allow` list, add a crate, or
 un-confine a dependency in `architecture.toml` without the user's explicit
 approval. When creating a planned crate, add it to the workspace `members` and
 remove its `planned = true`.
@@ -66,14 +72,9 @@ reason is itself a lint error.
   Policy checks live only there. No front end (keybinding, CLI, MCP) changes
   state directly.
 - No `alacritty_terminal` type appears outside the `Screen` wrapper module.
-- `unsafe` is forbidden everywhere except `crates/flummux-pty/src/spawn.rs`,
-  which has two blocks: the `pre_exec` hook that makes a pane's child a
-  session leader with the PTY as its controlling terminal, and tokio's
-  `AsyncFd::register` for the PTY master, whose checked constructor is
-  deprecated (both approved by the user, 2026-12-01 and 2026-12-02). Every other
-  crate root starts with `#![forbid(unsafe_code)]`. Lifting this for any other
-  module needs the user's approval, and every `unsafe` block needs a
-  `// SAFETY:` comment.
+- A new `unsafe` block, or `unsafe` anywhere outside
+  `crates/flummux-pty/src/spawn.rs`, needs the user's approval. Every
+  `unsafe` block has a `// SAFETY:` comment.
 - Changing the wire protocol means bumping the protocol version and keeping the
   handshake able to reject mismatched peers cleanly.
 
@@ -88,8 +89,13 @@ reason is itself a lint error.
 **Size and clarity**
 - Functions stay under 80 lines (clippy `too_many_lines`). Split large modules
   rather than growing them.
-- Every public item has a doc comment (`missing_docs`). Comments explain *why*,
-  not *what*.
+- Every public item has a doc comment (`missing_docs`), and doc comments
+  stay true when the code changes.
+- No comments that narrate what the code does: if it is hard to follow,
+  refactor it (name a constant, extract a function). A comment that records
+  why a choice was made belongs in the ADR; a hack it would justify gets
+  fixed instead. Comments that explain a constraint the code must keep (an
+  ordering, a platform quirk, a `SAFETY` argument) stay.
 
 **Dependencies**
 - Don't add a dependency for something a few lines of code can do. When you add
@@ -104,5 +110,7 @@ cargo archcheck             # architecture boundaries only
 cargo test -p <crate>       # fast inner loop
 ```
 
-Required tools: stable Rust (pinned in `rust-toolchain.toml`), `cargo-archcheck`, `cargo-deny`,
-`cargo-machete`, Node.js (for `npx jscpd`).
+Required tools: stable Rust (pinned in `rust-toolchain.toml`),
+`cargo-archcheck`, `cargo-deny`, `cargo-machete`, `jq`, Node.js (for
+`npx jscpd`). For the ADR export, `codebase-memory-mcp` and, once per clone,
+`git config core.hooksPath .githooks`.
