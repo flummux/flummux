@@ -1,0 +1,267 @@
+# Configuration
+
+flummux reads one TOML file. Anything you set overrides its default, and
+anything you leave out keeps its default. An empty file, or no file, means the
+defaults below.
+
+## Where the file is
+
+1. `flummux -f FILE ...`. A relative path is taken against the directory you
+   ran `flummux` in. The file must exist.
+2. Otherwise `$XDG_CONFIG_HOME/flummux/config.toml`, if `$XDG_CONFIG_HOME` is
+   an absolute path.
+3. Otherwise `~/.config/flummux/config.toml` (on macOS too).
+
+A missing default file means the defaults. Only regular files up to 1 MiB are
+read; a directory, a FIFO or a device is an error.
+
+`-f` only matters when your command starts the server. If a server is already
+running, `-f` is ignored, as in tmux.
+
+## When it is read
+
+The server reads the file when it starts, and again on `source-file` (bind it
+under `[actions]` or `[bindings]`; it is unbound by default).
+
+A bad file is refused. Before starting a server, `flummux` checks the file and
+prints the error to your terminal, then exits without starting one. The error
+names the file, the table and the key:
+
+```
+flummux: /home/me/.config/flummux/config.toml: [actions.split-window] horizontal: unknown key "Ctl-a"
+```
+
+The server also refuses to start on a bad file. If a reload fails, the running
+configuration is unchanged and the error is logged (to the server's log file).
+
+## The defaults
+
+An empty file is equivalent to:
+
+```toml
+[options]
+prefix = "C-b"
+prefix2 = "none"
+repeat-time = 500                    # ms; 0 turns repeat off
+base-index = 0
+renumber-windows = false
+default-shell = ""                   # "" means $SHELL, else /bin/sh
+default-command = ""                 # "" runs default-shell; else `default-shell -c <command>`
+default-terminal = "xterm-256color"  # TERM in panes
+pane-border-style = "default"
+pane-active-border-style = "fg=green"
+pane-border-lines = "single"         # single | double | heavy | simple
+pane-highlight-colour = "yellow"     # the colour of the pulse that marks a pane
+pane-highlight-pulse = ["colour", "brightness"]
+
+[actions]                            # action = key, or [keys]; [] unbinds
+new-window = "c"
+detach-client = "d"
+send-prefix = "C-b"                  # defaults to whatever `prefix` is
+source-file = []
+
+[actions.split-window]
+horizontal = "%"                     # split-window -h
+vertical = '"'                       # split-window -v
+
+[actions.select-window]
+next = "n"
+previous = "p"
+last = "l"
+0 = "0"                              # ... through 9 = "9"; any u32 is a variant
+
+[actions.select-pane]
+up = "Up"
+down = "Down"
+left = "Left"
+right = "Right"
+next = "o"
+previous = []
+last = ";"
+
+[actions.resize-pane]                # resize variants repeat, as tmux's bind -r
+up = "C-Up"                          # down/left/right likewise: 1 cell
+up-fast = "M-Up"                     # down-fast/left-fast/right-fast: 5 cells
+zoom = "z"                           # resize-pane -Z
+
+[bindings]                           # raw tmux layer: key = command line
+# "|" = "split-window -h"
+# "C-Up" = { command = "resize-pane -U", repeat = true }
+# "z" = "none"                       # unbind
+
+[agents]
+allow = []
+request = []
+deny = []
+input = "own-panes"
+warning = true
+```
+
+Unknown tables and keys are errors, not ignored.
+
+## Bindings
+
+There are two layers, and both end up as a key bound to a command line.
+
+- `[actions]` binds an action to keys: `[actions.split-window] horizontal =
+  "|"`. A value is one key or a list of keys; `[]` unbinds the action.
+- `[bindings]` binds a key to a command line directly: `"|" = "split-window
+  -h"`. The table form `{ command = "...", repeat = true }` makes the binding
+  repeatable. `"none"` unbinds the key.
+
+All bindings are in the prefix table: they fire after the prefix key.
+Bindings without the prefix are not supported (see "Not supported yet").
+
+### Precedence
+
+Setting an action variant replaces that variant's default keys.
+`horizontal = "|"` means `%` no longer splits; write `["%", "|"]` to keep both.
+Variants you do not mention keep their defaults. `[bindings]` entries and action
+keys are applied over the defaults, key by key.
+
+A key bound twice by you is an error naming both places. That includes two
+spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
+`"Enter"`. The defaults never conflict with each other.
+
+### Command lines
+
+Words are separated by whitespace; single or double quotes group them (there
+are no escapes). A command takes at most one flag.
+
+| Command line | Meaning |
+|---|---|
+| `detach-client` | Detach this client |
+| `new-window` | Open a window |
+| `send-prefix` | Send the prefix key to the pane |
+| `next-window`, `previous-window`, `last-window` | Move between windows |
+| `last-pane` | Select the previously active pane |
+| `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
+| `select-window -t [:][=]N` | Select window number `N` |
+| `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
+| `select-pane -t :.+` / `-t :.-` | Next or previous pane |
+| `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
+| `resize-pane -Z` | Toggle zoom |
+| `source-file [PATH]` | Reload the config |
+
+Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
+split-window`.
+
+### Key names
+
+Names follow tmux:
+
+- a single character
+- `C-a` to `C-z` and `C-Space`; `M-x` for any character
+- `Up Down Left Right Home End PPage NPage IC DC`, `F1` to `F12`, `BTab Space
+  Enter Tab BSpace`; `PageUp`, `PageDown`, `Insert` and `Delete` are aliases
+- `C-`, `M-` and `S-` in any order on named keys
+
+Ctrl on a character folds into the control byte, so `C-m` is `Enter`.
+`Escape` cannot be bound after the prefix: telling it apart from Meta needs
+`escape-time`, which is not built yet.
+
+### The prefix
+
+`prefix` and `prefix2` must each be a one-byte key (a character or `C-letter`);
+`prefix2 = "none"` disables the second one. `prefix = "C-Up"` or `"none"` is an
+error.
+
+The prefix is itself a binding: pressing it twice runs `send-prefix`, which is
+bound to whatever `prefix` is. Rebind `send-prefix` (say, `C-a` to
+`last-window`) and that is what it does. Binding the prefix key itself replaces
+`send-prefix`, as in tmux.
+
+### repeat-time
+
+After a repeatable binding fires, further keys are accepted without the prefix
+until `repeat-time` milliseconds after the last repeat key. A key that is not a
+repeatable binding ends repeat mode and goes to the pane. `repeat-time = 0`
+turns repeating off.
+
+The time is checked when the next input arrives, not by a timer. Known
+limitation: a lone Escape typed within the repeat window is held until the
+next key, because `escape-time` is not built.
+
+## Options
+
+| Option | Meaning |
+|---|---|
+| `prefix`, `prefix2` | See above |
+| `repeat-time` | See above |
+| `base-index` | Number given to a new session's first window; applies to every window created after it is set |
+| `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
+| `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
+| `default-command` | Empty runs the shell; otherwise runs `default-shell -c <command>` |
+| `default-terminal` | `TERM` in panes; not empty |
+| `pane-border-style`, `pane-active-border-style` | Styles, see below |
+| `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
+| `pane-highlight-colour` | Colour of the pulse |
+| `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
+
+### Styles
+
+Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
+`none`, `bold`, `dim`, `italics`, `underscore`, `blink`, `reverse`, `hidden`,
+`strikethrough`. A colour is `default`, one of the eight names (`black`, `red`,
+`green`, `yellow`, `blue`, `magenta`, `cyan`, `white`), `bright<name>`,
+`colourN` or `colorN` (0 to 255), or `#rrggbb`. An unknown word is an error.
+
+### Border lines
+
+| Value | Characters |
+|---|---|
+| `single` | `│─┼├┤┬┴┌┐└┘` |
+| `double` | `║═╬╠╣╦╩╔╗╚╝` |
+| `heavy` | `┃━╋┣┫┳┻┏┓┗┛` |
+| `simple` | `\|-+`, `+` at every junction |
+
+## Agent policy
+
+`[agents]` decides what AI agents may do.
+
+- Kinds are named as the commands are (`split-window`, `select-pane`,
+  `zoom-pane`, ...). Each kind's rule is the list it appears in (`allow`,
+  `request` or `deny`), else its default: safe kinds are allowed, dangerous
+  kinds (controlling a client, moving a human's focus) are denied. So `request`
+  and `deny` can also tighten safe kinds.
+- An unknown name, or a kind in more than one list, is an error naming both.
+- `request` means the user must confirm. The confirmation prompt does not exist
+  yet, so requests are denied with the reason `needs the user's confirmation,
+  which flummux cannot ask for yet`.
+- `send-input` is governed by `input`, not the lists; naming it in a list is an
+  error. `input` is `"own-panes"` (the default), `"confirm"` (own panes
+  allowed, others need confirmation, and are denied until the prompt exists)
+  or `"any"`.
+- Agents can never run `source-file`, because reloading can change the policy.
+  Listing it in `allow` or `request` is an error; listing it in `deny` is
+  accepted and changes nothing.
+- A dangerous kind in `allow`, or `input = "any"`, produces a warning each time
+  the config is loaded, for example `agents may run dangerous actions:
+  select-pane, detach-client (set warning = false in [agents] to hide this)`.
+  `warning = false` turns it off. The client that starts the server prints it to
+  stderr and carries on; the server logs it at start and on every reload.
+
+## Reloading
+
+`source-file` re-reads the file the server started with; `source-file PATH`
+reads another (`~/` is expanded, and the path must be absolute). The file is
+read off the server's main loop, so a slow disk does not stall it.
+
+Reload is declarative: afterwards the configuration is that file over the
+defaults, not the old configuration plus the file (tmux accumulates). Every
+client's input is reset, so a half-typed prefix or a repeat is dropped, and
+every client is redrawn. New options affect new windows and panes; existing
+windows keep their indices, and agents keep the panes they own. If the file is
+bad, nothing changes and the error is logged.
+
+## Not supported yet
+
+- Bindings without the prefix (`bind -n`), and key tables other than the prefix
+  table: every input byte would need decoding, and they need `escape-time`
+- `escape-time`
+- `default-size` (detached sessions are sized by the attaching client),
+  `window-size`, `aggressive-resize`
+- `history-limit` (scrollback is disabled)
+- `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
+  options (the features are not built)
+- `pane-base-index` (nothing shows pane indices)

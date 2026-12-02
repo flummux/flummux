@@ -85,7 +85,7 @@ Consequences:
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
-| `flummux-config` | TOML schema, defaults, loading and validation (serde + `toml`). |
+| `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in two blocks (see below). |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
@@ -182,37 +182,39 @@ Agents can do two different kinds of thing, and they are governed separately.
 Examples are splitting a pane, opening a window, resizing, killing a pane or
 killing a session.
 
-- **Safe mode (default):** only non-destructive actions are allowed, plus any
-  extra actions the user lists in config.
-- **Destructive actions** (kill, detach other clients, …) can only be unlocked
-  inside an explicit `[dangerous]` config table.
-- Moving a human's focus (selecting a pane or window, or splitting or opening
-  a window that takes focus) redirects their keystrokes, so it is treated like
-  controlling a client: `[dangerous]` only.
+- **Safe by default:** non-destructive actions are allowed to agents.
+- **Dangerous actions** (client control such as detaching, and moving a
+  human's focus by selecting a pane or window) are denied until the user lists
+  them in `[agents] allow`. Moving focus redirects a human's keystrokes, so it
+  is treated like controlling a client.
+- Allowing a dangerous action produces a warning whenever the config is
+  loaded, unless `warning = false`. `request` asks for the user's confirmation,
+  which is denied until the prompt exists. `deny` refuses a kind outright.
+- Agents can never run `source-file`: a reload can change this policy.
 
 ### 2. Typing into panes
 
-This is a separate permission with modes such as:
+This is a separate permission, `input` in `[agents]`:
 
-- only into panes the agent created itself (the default candidate)
-- ask the user to confirm
-- unrestricted, available only under `[dangerous]`
+- `"own-panes"`: only into panes the agent created itself (the default)
+- `"confirm"`: own panes, and others after the user confirms
+- `"any"`: unrestricted (produces the warning)
 
 flummux does **not** try to filter the *shell commands* an agent types.
 Aliases, scripts, `eval` or typing one character at a time defeat any such
 filter, so a deny-list would give a false sense of security. Command-level
 safety is the job of the agent's own permission system.
 
-Sketch of the config shape (details to be designed in milestone 3):
+The config shape is one table; see [configuration.md](configuration.md) for
+the full reference:
 
 ```toml
 [agents]
-allow = ["rename-window"]          # extra actions beyond the safe defaults
-input = "own-panes"                # "own-panes" | "confirm"
-
-[dangerous]
-allow = ["kill-pane", "kill-session"]
-input = "any"
+allow = ["select-pane"]            # dangerous kinds here trigger the warning
+request = []                       # needs the user's confirmation
+deny = []                          # refused, even kinds agents have by default
+input = "own-panes"                # "own-panes" | "confirm" | "any"
+warning = true                     # warn when agents are granted dangerous actions
 ```
 
 ## Milestones
