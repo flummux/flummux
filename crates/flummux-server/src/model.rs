@@ -73,10 +73,6 @@ pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,
     /// Its position in the session's window list.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by new-window and select-window")
-    )]
     pub(crate) index: u32,
     /// Where each pane sits.
     pub(crate) layout: Layout,
@@ -85,10 +81,6 @@ pub(crate) struct Window {
     /// The pane that has focus.
     pub(crate) active: PaneId,
     /// The pane that had focus before it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and select-pane")
-    )]
     pub(crate) last_active: Option<PaneId>,
     /// Whether the active pane fills the whole window.
     pub(crate) zoomed: bool,
@@ -135,18 +127,10 @@ pub(crate) struct Session {
     /// The window clients see.
     pub(crate) active: WindowId,
     /// The window that was active before it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by new-window and select-window")
-    )]
     pub(crate) last_window: Option<WindowId>,
     /// The size its windows are laid out at: the smallest attached client.
     pub(crate) size: Size,
     /// Where new panes start.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and new-window")
-    )]
     pub(crate) cwd: Option<PathBuf>,
     /// Whether a pane resize could not be queued and must be retried.
     pub(crate) resize_pending: bool,

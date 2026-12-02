@@ -82,10 +82,6 @@ pub(crate) struct Separator {
     pub(crate) axis: Axis,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by split-window and pane exit")
-)]
 /// Why a layout change was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LayoutError {
@@ -97,10 +93,6 @@ pub(crate) enum LayoutError {
     TooSmall(PaneId),
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by split-window and pane exit")
-)]
 /// The result of [`Layout::remove`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Removal {
@@ -115,10 +107,6 @@ pub(crate) enum Removal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
     Pane(PaneId),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     Split {
         axis: Axis,
         first_cells: u16,
@@ -202,10 +190,6 @@ impl Node {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     fn contains(&self, pane: PaneId) -> bool {
         match self {
             Self::Pane(id) => *id == pane,
@@ -265,10 +249,6 @@ impl Node {
         })
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     fn split(&mut self, target: PaneId, new: PaneId, axis: Axis, cells: u16) -> bool {
         match self {
             Self::Pane(id) if *id == target => {
@@ -289,10 +269,6 @@ impl Node {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     fn remove(&mut self, pane: PaneId) -> bool {
         let Self::Split { first, second, .. } = self else {
             return false;
@@ -339,10 +315,6 @@ impl Layout {
         self.root.min_size()
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     /// Splits `target`, putting `new` right of or below it.
     pub(crate) fn split(
         &mut self,
@@ -361,10 +333,6 @@ impl Layout {
         Ok(())
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     /// Removes `pane`, giving its space to its sibling.
     pub(crate) fn remove(&mut self, pane: PaneId) -> Removal {
         match &self.root {
@@ -398,10 +366,6 @@ impl Layout {
         self.place().0
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     /// The rectangle of `pane`, if it is in the layout.
     pub(crate) fn rect_of(&self, pane: PaneId) -> Option<Rect> {
         self.rects()
@@ -409,10 +373,6 @@ impl Layout {
             .find_map(|(id, rect)| (id == pane).then_some(rect))
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "used by split-window and pane exit")
-    )]
     /// Every pane, in tree order.
     pub(crate) fn panes(&self) -> Vec<PaneId> {
         self.rects().into_iter().map(|(id, _)| id).collect()

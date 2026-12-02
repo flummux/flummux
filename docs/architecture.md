@@ -186,6 +186,9 @@ killing a session.
   extra actions the user lists in config.
 - **Destructive actions** (kill, detach other clients, …) can only be unlocked
   inside an explicit `[dangerous]` config table.
+- Moving a human's focus (selecting a pane or window, or splitting or opening
+  a window that takes focus) redirects their keystrokes, so it is treated like
+  controlling a client: `[dangerous]` only.
 
 ### 2. Typing into panes
 
