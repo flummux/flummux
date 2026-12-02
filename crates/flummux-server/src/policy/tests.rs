@@ -284,13 +284,18 @@ fn kind_in_two_lists_is_an_error() {
 
 #[test]
 fn send_input_is_governed_by_input() {
-    for lists in [
-        (&["send-input"][..], &[][..], &[][..]),
-        (&[][..], &["send-input"][..], &[][..]),
-        (&[][..], &[][..], &["send-input"][..]),
-    ] {
-        let err = from_lists(lists.0, lists.1, lists.2).unwrap_err();
-        assert!(err.message.contains("input"), "{err}");
+    let lists = [
+        ("allow", (&["send-input"][..], &[][..], &[][..])),
+        ("request", (&[][..], &["send-input"][..], &[][..])),
+        ("deny", (&[][..], &[][..], &["send-input"][..])),
+    ];
+    for (list, (allow, request, deny)) in lists {
+        let err = from_lists(allow, request, deny).unwrap_err();
+        assert_eq!(err.at, format!("[agents] {list}"));
+        assert_eq!(
+            err.message,
+            "\"send-input\" is governed by `input` in [agents], not by this list"
+        );
     }
 }
 
