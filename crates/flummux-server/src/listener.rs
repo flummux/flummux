@@ -7,6 +7,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use flummux_config::ConfigSource;
 use flummux_protocol::{
     ClientMessage, HandshakeError, ServerMessage, SocketError, SocketPaths, ensure_private_dir,
     read_message, server_handshake, write_message,
@@ -23,7 +24,7 @@ use crate::event_loop::{
     INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state, tick_while_animating,
 };
 use crate::model::ClientId;
-use crate::policy::Policy;
+use crate::settings::ServerConfig;
 
 /// How long a new connection has to say `Hello`. Only a guard so a silent
 /// connection cannot hold a task and a descriptor forever.
@@ -39,24 +40,21 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 pub struct ServeOptions {
     /// Where the socket, lock and log files live.
     pub paths: SocketPaths,
-    /// What sessions run when a client names no command.
-    pub default_command: Vec<String>,
-    /// What agents may do.
-    pub policy: Policy,
+    /// The resolved configuration.
+    pub config: ServerConfig,
+    /// The file `config` came from, which `source-file` without a path
+    /// reads again; `None` when it did not come from a file.
+    pub config_source: Option<ConfigSource>,
 }
 
 impl ServeOptions {
-    /// Options for a server at `paths` that runs `$SHELL` (or `/bin/sh`) and
-    /// applies the safe agent policy.
+    /// Options for a server at `paths` with the built-in configuration, whose
+    /// panes run `$SHELL` (or `/bin/sh`).
     pub fn new(paths: SocketPaths) -> Self {
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|shell| !shell.is_empty())
-            .unwrap_or_else(|| "/bin/sh".to_owned());
         ServeOptions {
             paths,
-            default_command: vec![shell],
-            policy: Policy::safe(),
+            config: ServerConfig::defaults(std::env::var("SHELL").ok().as_deref()),
+            config_source: None,
         }
     }
 }
@@ -95,11 +93,7 @@ pub enum ServeError {
 /// [`ServeError`] if the directory is unsafe or the lock or socket cannot be
 /// set up. Nothing a client or pane does makes this fail.
 pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
-    let ServeOptions {
-        paths,
-        default_command,
-        policy,
-    } = opts;
+    let ServeOptions { paths, config, .. } = opts;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     let Some(lock) = take_lock(&paths.lock)? else {
         tracing::info!(socket = %paths.socket.display(), "a server is already running");
@@ -110,7 +104,10 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     tracing::info!(socket = %paths.socket.display(), "listening");
     let (inbox, rx) = mpsc::channel(INBOX);
     let env = pane_env(&paths.socket);
-    let state = pty_state(policy, default_command, env, &inbox);
+    for warning in config.warnings() {
+        tracing::warn!("{warning}");
+    }
+    let state = pty_state(config, env, &inbox);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let (animating, animating_rx) = watch::channel(false);
     tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
@@ -204,10 +201,7 @@ fn listen(socket: &Path, lock: File) -> Result<(UnixListener, Claim), ServeError
 /// Variables every pane gets, so programs in it can find this server.
 fn pane_env(socket: &Path) -> Vec<(String, String)> {
     let flummux = format!("{},{}", socket.display(), std::process::id());
-    vec![
-        ("TERM".to_owned(), "xterm-256color".to_owned()),
-        ("FLUMMUX".to_owned(), flummux),
-    ]
+    vec![("FLUMMUX".to_owned(), flummux)]
 }
 
 /// Handlers for the signals the server reacts to.

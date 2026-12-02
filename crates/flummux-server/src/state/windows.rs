@@ -16,7 +16,7 @@ impl State {
         focus: bool,
     ) -> Result<Outcome, CommandError> {
         let target = self.session(session)?;
-        let index = lowest_free_index(target);
+        let index = lowest_free_index(target, self.config.windows.base_index);
         let size = target.size;
         let pane = self.spawn_in(actor, session, start, size)?;
         let pane_id = pane.id;
@@ -52,8 +52,10 @@ impl State {
     /// Removes the window at `loc`, whose last pane exited. If it was
     /// active, the session falls back to its last window, otherwise the
     /// nearest lower index, otherwise the nearest higher one; with no
-    /// windows left the session ends. Returns whether it ended.
+    /// windows left the session ends. With `renumber-windows` the rest are
+    /// then renumbered from `base-index`. Returns whether it ended.
     pub(super) fn remove_window(&mut self, loc: PaneLoc) -> bool {
+        let options = self.config.windows;
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             tracing::warn!(session = %loc.session, "closing a window of a missing session");
             return false;
@@ -78,15 +80,31 @@ impl State {
                 session.active = next;
             }
         }
+        if options.renumber {
+            renumber(session, options.base_index);
+        }
         session.dirty = true;
         false
     }
 }
 
-/// The smallest index no window of `session` has.
-fn lowest_free_index(session: &Session) -> u32 {
+/// Gives the windows of `session` consecutive indices from `base`, keeping
+/// their order.
+fn renumber(session: &mut Session, base: u32) {
+    let mut order: Vec<(u32, WindowId)> =
+        session.windows.values().map(|w| (w.index, w.id)).collect();
+    order.sort_unstable();
+    for (index, (_, id)) in (base..).zip(order) {
+        if let Some(window) = session.windows.get_mut(&id) {
+            window.index = index;
+        }
+    }
+}
+
+/// The smallest index from `base` up that no window of `session` has.
+fn lowest_free_index(session: &Session, base: u32) -> u32 {
     let used: BTreeSet<u32> = session.windows.values().map(|w| w.index).collect();
-    let mut free = 0;
+    let mut free = base;
     while used.contains(&free) {
         free += 1;
     }

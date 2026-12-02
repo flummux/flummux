@@ -74,24 +74,18 @@ impl State {
         let now = self.clock.now();
         self.clients
             .get_mut(&client)
-            .map(|entry| entry.keys.feed(bytes, now, &self.keys))
+            .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
             .unwrap_or_default()
     }
 
     /// What `key`, typed after the prefix, is bound to.
     pub(crate) fn binding(&self, key: Key) -> Option<&Bound> {
-        self.keys.get(&key)
+        self.config.keys.get(&key)
     }
 
     /// The byte `send-prefix` types: the first prefix key.
     pub(crate) fn prefix_byte(&self) -> u8 {
-        self.keys.prefix()
-    }
-
-    /// Replaces the key table.
-    #[cfg(test)]
-    pub(crate) fn set_keys(&mut self, keys: crate::bindings::KeyTable) {
-        self.keys = keys;
+        self.config.keys.prefix()
     }
 
     /// Where `client`'s keystrokes go: the active pane of the active window
@@ -253,7 +247,7 @@ impl State {
                 rect,
                 snapshot: pane.screen.snapshot(),
                 border: pane.highlight.map(|highlight| Pulse {
-                    options: self.look.pulse,
+                    options: self.config.look.pulse,
                     age: highlight.age(self.tick),
                 }),
             });
@@ -336,7 +330,7 @@ impl State {
             .collect();
         // One view per session per pass, shared by all its viewers.
         let mut views: HashMap<SessionId, Option<View>> = HashMap::new();
-        let look = self.look;
+        let look = self.config.look;
         for (id, session) in wanted {
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
