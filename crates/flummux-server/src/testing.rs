@@ -30,6 +30,7 @@ impl PaneSpawner for FakeSpawner {
         spec: SpawnSpec,
         size: Size,
     ) -> Result<PaneHandle, SpawnError> {
+        spec.check()?;
         let (tx, rx) = mpsc::channel(self.capacity);
         let (handle, _alive_rx) = PaneHandle::new(tx);
         self.spawned.lock().unwrap().push((pane, spec, size));

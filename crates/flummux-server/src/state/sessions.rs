@@ -1,0 +1,307 @@
+//! Creating sessions and attaching clients to them.
+
+use std::path::PathBuf;
+
+use flummux_protocol::{DetachReason, Size};
+
+use super::State;
+use crate::command::{Actor, CommandError, Outcome};
+use crate::model::{ClientId, Session, SessionId, Window, WindowId};
+
+/// The longest session name, in bytes.
+const MAX_NAME_BYTES: usize = 64;
+
+impl State {
+    pub(super) fn new_session(
+        &mut self,
+        actor: &Actor,
+        name: Option<String>,
+        command: Option<Vec<String>>,
+        cwd: Option<PathBuf>,
+        size: Size,
+    ) -> Result<Outcome, CommandError> {
+        let name = match name {
+            Some(name) => self.validate_name(name)?,
+            None => self.default_name(),
+        };
+        let size = Size::new(size.cols, size.rows);
+        let pane = self.spawn_pane(actor, command, cwd.clone(), size)?;
+        let id = SessionId(self.next_session);
+        let window = WindowId(self.next_window);
+        self.next_session += 1;
+        self.next_window += 1;
+        let session = Session {
+            id,
+            name: name.clone(),
+            windows: [(window, Window::new(window, 0, pane))].into(),
+            active: window,
+            last_window: None,
+            size,
+            cwd,
+            resize_pending: false,
+            dirty: false,
+        };
+        self.sessions.insert(id, session);
+        self.touch(id);
+        Ok(Outcome::SessionCreated { session: id, name })
+    }
+
+    fn validate_name(&self, name: String) -> Result<String, CommandError> {
+        if name.is_empty()
+            || name.len() > MAX_NAME_BYTES
+            || name.contains(':')
+            || name.contains('.')
+            // The exit line prints the name to the user's terminal, where a
+            // control character would be interpreted as an escape sequence.
+            || name.chars().any(char::is_control)
+        {
+            return Err(CommandError::InvalidSessionName(name));
+        }
+        if self.sessions.values().any(|s| s.name == name) {
+            return Err(CommandError::DuplicateSession(name));
+        }
+        Ok(name)
+    }
+
+    /// The smallest non-negative integer no session is named after (one of
+    /// `0..=len` is always free), so names freed by exited sessions are reused
+    /// like tmux does.
+    fn default_name(&self) -> String {
+        (0..=self.sessions.len())
+            .map(|n| n.to_string())
+            .find(|n| self.sessions.values().all(|s| &s.name != n))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn attach_client(
+        &mut self,
+        client: ClientId,
+        target: Option<String>,
+    ) -> Result<Outcome, CommandError> {
+        if !self.clients.contains_key(&client) {
+            return Err(CommandError::ClientNotFound(client));
+        }
+        let session = self.find_session(target)?;
+        let old = self.clients.get_mut(&client).and_then(|c| {
+            c.needs_full = true;
+            c.attached.replace(session)
+        });
+        if let Some(old) = old.filter(|old| *old != session) {
+            self.recompute_size(old);
+        }
+        self.recompute_size(session);
+        self.touch(session);
+        let name = self
+            .sessions
+            .get(&session)
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        Ok(Outcome::Attached { session, name })
+    }
+
+    fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
+        if self.sessions.is_empty() {
+            return Err(CommandError::NoSessions);
+        }
+        match target {
+            None => self.usage.last().copied().ok_or(CommandError::NoSessions),
+            Some(name) => self
+                .sessions
+                .values()
+                .find(|s| s.name == name)
+                .map(|s| s.id)
+                .ok_or(CommandError::SessionNotFound(name)),
+        }
+    }
+
+    pub(super) fn detach_client(&mut self, client: ClientId) -> Result<Outcome, CommandError> {
+        let entry = self
+            .clients
+            .get_mut(&client)
+            .ok_or(CommandError::ClientNotFound(client))?;
+        if let Some(old) = entry.attached.take() {
+            self.send_detached(client, DetachReason::Requested);
+            self.recompute_size(old);
+        }
+        Ok(Outcome::Detached)
+    }
+
+    pub(super) fn resize_client(
+        &mut self,
+        client: ClientId,
+        size: Size,
+    ) -> Result<Outcome, CommandError> {
+        let entry = self
+            .clients
+            .get_mut(&client)
+            .ok_or(CommandError::ClientNotFound(client))?;
+        entry.size = Size::new(size.cols, size.rows);
+        entry.needs_full = true;
+        if let Some(session) = entry.attached {
+            self.recompute_size(session);
+        }
+        Ok(Outcome::Resized)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use flummux_protocol::ServerMessage;
+
+    use super::super::harness::{CWD, Harness, agent, human, new_session, session_name};
+    use super::*;
+    use crate::command::Command;
+    use crate::model::PaneId;
+    use crate::pty::PaneRequest;
+
+    #[test]
+    fn new_session_has_window_zero_with_its_pane_active() {
+        let mut h = Harness::safe();
+        h.create(None);
+        let session = &h.state.sessions[&SessionId(0)];
+        assert_eq!(session.windows.len(), 1);
+        let window = session.active_window().unwrap();
+        assert_eq!((window.id, window.index), (WindowId(0), 0));
+        assert_eq!(window.active, PaneId(0));
+        assert_eq!(window.last_active, None);
+        assert!(!window.zoomed);
+        assert_eq!(session.last_window, None);
+        assert_eq!(h.pane(0).size, Size::new(80, 24));
+        assert_eq!(session.cwd.as_deref(), Some(Path::new(CWD)));
+        h.create(None);
+        let second = h.state.sessions[&SessionId(1)].active_window().unwrap();
+        assert_eq!((second.id, second.index), (WindowId(1), 0));
+    }
+
+    #[test]
+    fn session_names_default_to_lowest_free_integer() {
+        let mut h = Harness::safe();
+        let first = h.create(None);
+        let second = h.create(None);
+        assert_eq!(session_name(&first), "0");
+        assert_eq!(session_name(&second), "1");
+        let Outcome::SessionCreated { session, .. } = first else {
+            panic!("expected a created session");
+        };
+        h.state.remove_session(session);
+        assert_eq!(session_name(&h.create(None)), "0");
+    }
+
+    #[test]
+    fn duplicate_and_invalid_names_are_rejected() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        let again = h.run(human(0), new_session(Some("a")));
+        assert!(matches!(again, Err(CommandError::DuplicateSession(n)) if n == "a"));
+        for bad in [
+            "a:b",
+            "a.b",
+            "",
+            "a\x1b[2J",
+            "a\nb",
+            "\u{9b}",
+            &"x".repeat(65),
+        ] {
+            let result = h.run(human(0), new_session(Some(bad)));
+            assert!(matches!(result, Err(CommandError::InvalidSessionName(_))));
+        }
+        assert_eq!(h.spawned.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn attach_without_target_uses_last_used() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        h.create(Some("a"));
+        h.create(Some("b"));
+        let outcome = h.attach(1, None).unwrap();
+        assert_eq!(session_name(&outcome), "b");
+        h.attach(1, Some("a")).unwrap();
+        h.detach(1);
+        assert_eq!(session_name(&h.attach(1, None).unwrap()), "a");
+    }
+
+    #[test]
+    fn attach_without_target_falls_back_to_the_most_recently_used_survivor() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        let Outcome::SessionCreated { session: a, .. } = h.create(Some("a")) else {
+            panic!("expected a created session");
+        };
+        h.create(Some("b"));
+        h.create(Some("c"));
+        h.attach(1, Some("b")).unwrap();
+        h.attach(1, Some("a")).unwrap();
+        h.detach(1);
+        h.state.remove_session(a);
+        // `c` has the highest id, but `b` was used more recently.
+        assert_eq!(session_name(&h.attach(1, None).unwrap()), "b");
+    }
+
+    #[test]
+    fn attach_to_missing_session_errors() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        assert!(matches!(h.attach(1, None), Err(CommandError::NoSessions)));
+        assert!(matches!(
+            h.attach(1, Some("x")),
+            Err(CommandError::NoSessions)
+        ));
+        h.create(Some("a"));
+        assert!(matches!(
+            h.attach(1, Some("x")),
+            Err(CommandError::SessionNotFound(n)) if n == "x"
+        ));
+        assert!(matches!(
+            h.attach(9, Some("a")),
+            Err(CommandError::ClientNotFound(ClientId(9)))
+        ));
+    }
+
+    #[test]
+    fn detach_sends_detached_requested() {
+        let (mut h, mut rx) = Harness::viewing(16);
+        h.detach(1);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            ServerMessage::Detached {
+                reason: DetachReason::Requested
+            }
+        );
+    }
+
+    #[test]
+    fn removing_attached_client_detaches_it() {
+        let mut h = Harness::safe();
+        let _a = h.client(1, 80, 24);
+        let _b = h.client(2, 40, 10);
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.attach(2, Some("a")).unwrap();
+        h.requests(0);
+        h.state.remove_client(ClientId(2));
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
+        assert!(h.state.session_for_pane(PaneId(0)).is_some());
+        assert!(!h.state.is_empty());
+        h.state.remove_client(ClientId(1));
+        h.state.remove_client(ClientId(1));
+        assert!(!h.state.is_empty());
+        h.state.remove_session(SessionId(0));
+        assert!(h.state.is_empty());
+    }
+
+    #[test]
+    fn dispatch_denies_agent_detach_in_safe_mode() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        let detach = Command::DetachClient {
+            client: ClientId(1),
+        };
+        assert!(matches!(
+            h.run(agent(7), detach),
+            Err(CommandError::Denied(_))
+        ));
+    }
+}
