@@ -8,7 +8,7 @@ use flummux_protocol::{ClientMessage, ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use crate::command::{Actor, Command, CommandError, Outcome};
-use crate::keys::InputAction;
+use crate::keys::{InputAction, Key};
 use crate::model::ClientId;
 use crate::policy::Policy;
 use crate::pty::{PaneEvent, PtySpawner};
@@ -370,7 +370,11 @@ impl State {
                     Some(pane) => Command::SendInput { pane, bytes },
                     None => continue,
                 },
-                InputAction::Detach => Command::DetachClient { client },
+                InputAction::Key(Key::Char('d')) => Command::DetachClient { client },
+                InputAction::Key(key) => {
+                    tracing::trace!(?key, "key after the prefix is not bound yet");
+                    continue;
+                }
             };
             // A failed forward (a full pane queue) must not stop a later
             // detach, so the first error is reported once every action has run.
