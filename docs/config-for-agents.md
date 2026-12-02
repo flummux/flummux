@@ -54,6 +54,8 @@ These are the rules agents most often get wrong.
 | A key bound twice by the user is an error | Two actions, an action and a binding, or two bindings. Overriding a default is not. |
 | Unknown tables and keys are errors | Typos are never ignored. Option names use hyphens: `repeat-time`. |
 | `prefix` and `prefix2` must be one byte | A character or `C-letter`. `"C-Up"` and `"none"` are errors for `prefix`. `prefix2 = "none"` is valid. |
+| Choose a control-key prefix | A printable prefix that occurs inside terminal escape sequences (`[`, `O`, `;`, digits) breaks arrow and function keys in panes. |
+| `send-prefix` can take a default key from another action | Its default key is the `prefix`. It is applied after `new-window` (`c`) and `detach-client` (`d`), so `prefix = "c"` or `"d"` takes that action's default key. For every other default key the action keeps the key and `send-prefix` has none. Keys the user binds always win. |
 | All bindings are in the prefix table | They fire after the prefix. There is no `bind -n`. |
 | A reload is declarative | After `source-file`, the config is the file over the defaults. |
 
@@ -68,7 +70,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
-| `base-index` | integer | `0` | a non-negative integer |
+| `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
 | `default-command` | string | `""` | `""` runs the shell; else `default-shell -c <command>` |
@@ -77,7 +79,7 @@ TOML. Names are exact.
 | `pane-active-border-style` | string | `"fg=green"` | a style |
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
 | `pane-highlight-colour` | string | `"yellow"` | a colour |
-| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` turns the pulse off |
+| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` makes the highlight steady instead of pulsing |
 
 ### `[actions]`
 
@@ -115,7 +117,7 @@ horizontal = "|"
 
 ### `[bindings]`
 
-Key to command line. Two value forms:
+Key to command line. Three value forms:
 
 | Form | Example | Meaning |
 |---|---|---|
@@ -131,7 +133,7 @@ Quote keys that are not bare TOML keys: `"|"`, `"C-Up"`.
 |---|---|---|---|
 | `allow` | array of kind names | `[]` | agents may run these |
 | `request` | array of kind names | `[]` | need the user's confirmation. Denied for now. |
-| `deny` | array of kind names | `[]` | agents may never run these |
+| `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 

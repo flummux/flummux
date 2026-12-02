@@ -125,7 +125,8 @@ keys are applied over the defaults, key by key.
 
 A key bound twice by you is an error naming both places. That includes two
 spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
-`"Enter"`. The defaults never conflict with each other.
+`"Enter"`. The defaults do not conflict with each other while `prefix` is
+`C-b`. A prefix that is also a default key changes that: see "The prefix".
 
 ### Command lines
 
@@ -170,10 +171,22 @@ Ctrl on a character folds into the control byte, so `C-m` is `Enter`.
 `prefix2 = "none"` disables the second one. `prefix = "C-Up"` or `"none"` is an
 error.
 
-The prefix is itself a binding: pressing it twice runs `send-prefix`, which is
-bound to whatever `prefix` is. Rebind `send-prefix` (say, `C-a` to
-`last-window`) and that is what it does. Binding the prefix key itself replaces
-`send-prefix`, as in tmux.
+Choose a control key. A printable prefix that also occurs inside terminal
+escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
+keys in panes, because those keys send sequences that contain it.
+
+The prefix is also bound after itself: pressing it twice runs `send-prefix`,
+whose default key is whatever `prefix` is. That default can collide with
+another default key. `send-prefix` is applied after `new-window` (`c`) and
+`detach-client` (`d`), so with `prefix = "c"` or `"d"` it takes the key and
+that action loses its default. Every other default is applied after
+`send-prefix`: with `prefix = "n"`, `"%"` or `"z"`, say, the other action keeps
+the key and pressing the prefix twice does nothing special. To get the
+behaviour back, bind `send-prefix` to a key of your own, or rebind the action
+that lost its key. Keys you bind yourself always win over the defaults, so
+binding the prefix key to something else replaces `send-prefix` there, as in
+tmux. `[actions] send-prefix = "C-a"` sends the prefix on `C-a` after the
+prefix instead.
 
 ### repeat-time
 
@@ -192,7 +205,7 @@ next key, because `escape-time` is not built.
 |---|---|
 | `prefix`, `prefix2` | See above |
 | `repeat-time` | See above |
-| `base-index` | Number given to a new session's first window; applies to every window created after it is set |
+| `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
 | `default-command` | Empty runs the shell; otherwise runs `default-shell -c <command>` |
