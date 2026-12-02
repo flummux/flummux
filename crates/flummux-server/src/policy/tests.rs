@@ -384,3 +384,13 @@ fn source_file_is_denied_by_default_and_needs_a_request() {
         Ok("agents may not run this command: denied in [agents] deny")
     );
 }
+
+#[test]
+fn a_forced_allow_rule_still_denies_source_file() {
+    let policy = Policy::with_dangerous([CommandKind::SourceFile], InputMode::OwnPanes);
+    assert_eq!(
+        reason(&policy, CommandKind::SourceFile),
+        reason(&from_lists(&[], &[], &[]).unwrap(), CommandKind::SourceFile)
+    );
+    assert!(reason(&policy, CommandKind::SourceFile).is_ok());
+}
