@@ -1,15 +1,14 @@
 //! Composes a window's panes and the borders between them into one grid.
 
-use flummux_protocol::{Cell, CellWidth, Color, Cursor, Size};
+use flummux_protocol::{Cell, CellWidth, Cursor, Size};
 
 use super::Grid;
+use super::glyphs::{Neighbours, glyph};
 use super::highlight::Pulse;
+use super::style::Look;
 use crate::command::Axis;
 use crate::layout::{Rect, Separator};
 use crate::screen::Snapshot;
-
-/// The colour of border cells next to the active pane (palette green).
-pub(crate) const ACTIVE_BORDER: Color = Color::Indexed(2);
 
 /// One pane's place in the window and what it shows.
 pub(crate) struct PaneView {
@@ -55,15 +54,15 @@ impl View {
 /// Draws `view` into a `client`-sized grid.
 ///
 /// Panes are clipped to their rectangle and to the client, and cells their
-/// snapshot does not cover are blank. The cursor is the active pane's, hidden
+/// snapshot does not cover are blank. Borders are drawn as `look` says. The cursor is the active pane's, hidden
 /// when it falls outside its pane or the client.
-pub(crate) fn compose(client: Size, view: &View) -> Grid {
+pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
     let mut cells = vec![Cell::blank(); client.area()];
     for pane in &view.panes {
         blit_pane(&mut cells, client, pane);
     }
     let active = view.panes.get(view.active);
-    draw_borders(&mut cells, client, view);
+    draw_borders(&mut cells, client, view, look);
     Grid {
         size: client,
         cells,
@@ -126,22 +125,26 @@ fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
     }
 }
 
-/// Draws every separator cell, coloured when it belongs to the active pane.
-fn draw_borders(cells: &mut [Cell], client: Size, view: &View) {
+/// Draws every separator cell in the active style when it belongs to the
+/// active pane and the ordinary style otherwise.
+fn draw_borders(cells: &mut [Cell], client: Size, view: &View, look: &Look) {
     for sep in &view.separators {
         for row in sep.rect.row..sep.rect.bottom().min(client.rows) {
             for col in sep.rect.col..sep.rect.right().min(client.cols) {
                 let index = usize::from(row) * usize::from(client.cols) + usize::from(col);
                 let mut cell = Cell::blank();
-                cell.ch = glyph(&view.separators, sep.axis, col, row);
-                if is_active_border(view, sep.axis, col, row) {
-                    cell.fg = ACTIVE_BORDER;
-                }
+                cell.ch = border_glyph(&view.separators, look, sep.axis, col, row);
+                let mut style = if is_active_border(view, sep.axis, col, row) {
+                    look.active_border
+                } else {
+                    look.border
+                };
                 if let Some(pulse) = highlight_at(&view.panes, col, row) {
-                    let style = pulse.style(cell.fg);
-                    cell.fg = style.fg;
-                    cell.attrs = style.attrs;
+                    style = pulse.style(style);
                 }
+                cell.fg = style.fg;
+                cell.bg = style.bg;
+                cell.attrs = style.attrs;
                 cells[index] = cell;
             }
         }
@@ -211,31 +214,27 @@ fn is_border(separators: &[Separator], col: Option<u16>, row: Option<u16>) -> bo
     }
 }
 
-/// The box-drawing character for the border cell at `col`, `row`, chosen by
-/// which neighbours are border cells. A cell with none uses its separator's
-/// axis.
-fn glyph(separators: &[Separator], axis: Axis, col: u16, row: u16) -> char {
-    let up = is_border(separators, Some(col), row.checked_sub(1));
-    let down = is_border(separators, Some(col), row.checked_add(1));
-    let left = is_border(separators, col.checked_sub(1), Some(row));
-    let right = is_border(separators, col.checked_add(1), Some(row));
-    match (up, down, left, right) {
-        (false, false, false, false) => match axis {
-            Axis::LeftRight => '│',
-            Axis::TopBottom => '─',
-        },
-        (_, _, false, false) => '│',
-        (false, false, _, _) => '─',
-        (true, true, true, true) => '┼',
-        (true, true, false, true) => '├',
-        (true, true, true, false) => '┤',
-        (false, true, true, true) => '┬',
-        (true, false, true, true) => '┴',
-        (false, true, false, true) => '┌',
-        (false, true, true, false) => '┐',
-        (true, false, false, true) => '└',
-        (true, false, true, false) => '┘',
-    }
+/// The glyph for the border cell at `col`, `row`, chosen by which
+/// neighbours are border cells.
+fn border_glyph(separators: &[Separator], look: &Look, axis: Axis, col: u16, row: u16) -> char {
+    let near = Neighbours::NONE
+        .with(
+            Neighbours::UP,
+            is_border(separators, Some(col), row.checked_sub(1)),
+        )
+        .with(
+            Neighbours::DOWN,
+            is_border(separators, Some(col), row.checked_add(1)),
+        )
+        .with(
+            Neighbours::LEFT,
+            is_border(separators, col.checked_sub(1), Some(row)),
+        )
+        .with(
+            Neighbours::RIGHT,
+            is_border(separators, col.checked_add(1), Some(row)),
+        );
+    glyph(look.lines, near, axis)
 }
 
 #[cfg(test)]

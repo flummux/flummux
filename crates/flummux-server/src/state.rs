@@ -12,7 +12,7 @@ use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
 use crate::policy::{self, PaneOwner, Policy};
 use crate::pty::PaneSpawner;
-use crate::render::PulseOptions;
+use crate::render::Look;
 
 mod arrange;
 mod events;
@@ -56,8 +56,8 @@ pub(crate) struct State {
     /// How many ticks the state has counted: the clock that highlight
     /// pulses are timed by.
     tick: u64,
-    /// How highlighted borders pulse.
-    pulse: PulseOptions,
+    /// How borders are drawn, including how highlights pulse.
+    look: Look,
     /// What the keys after the prefix do.
     keys: KeyTable,
     /// Where input arrival times come from.
@@ -87,7 +87,7 @@ impl State {
             usage: Vec::new(),
             gone: Vec::new(),
             tick: 0,
-            pulse: PulseOptions::default(),
+            look: Look::default(),
             keys: KeyTable::defaults(),
             clock,
         }

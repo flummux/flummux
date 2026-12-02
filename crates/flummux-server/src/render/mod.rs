@@ -5,14 +5,21 @@
 //! ships only what changed.
 
 mod compose;
+mod glyphs;
 mod highlight;
+mod style;
 
 use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
 use crate::screen::Snapshot;
 
 pub(crate) use compose::{PaneView, View, compose};
-pub(crate) use highlight::{PULSE_TICKS, Pulse, PulseOptions};
+#[cfg(test)]
+pub(crate) use highlight::PulseOptions;
+pub(crate) use highlight::{PULSE_TICKS, Pulse};
+#[cfg(test)]
+pub(crate) use style::BorderStyle;
+pub(crate) use style::Look;
 
 /// A client-sized picture of what that client's terminal should show.
 ///
