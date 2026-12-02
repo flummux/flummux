@@ -37,6 +37,14 @@ if [ -z "$content" ]; then
     exit 0
 fi
 
-mkdir -p "$(dirname "$adr_file")"
-printf '%s\n' "$content" >"$adr_file.tmp" && mv "$adr_file.tmp" "$adr_file"
-git add -- "$adr_file"
+if ! { mkdir -p "$(dirname "$adr_file")" &&
+    printf '%s\n' "$content" >"$adr_file.tmp" &&
+    mv "$adr_file.tmp" "$adr_file"; }; then
+    rm -f "$adr_file.tmp"
+    note "cannot write $adr_file; not refreshed"
+    exit 0
+fi
+if ! git add -- "$adr_file"; then
+    note "cannot stage $adr_file (excluded by a sparse checkout?); commit it by hand"
+fi
+exit 0
