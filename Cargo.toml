@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/flummux",
     "crates/flummux-client",
     "crates/flummux-protocol",
     "crates/flummux-pty",
@@ -22,6 +23,9 @@ alacritty_terminal = "0.26"
 tracing = "0.1"
 crossterm = "0.29"
 tempfile = "3"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
 
 [workspace.lints.rust]
