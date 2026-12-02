@@ -38,6 +38,13 @@ pub(crate) enum StateMsg {
         /// What it says.
         msg: ClientMessage,
     },
+    /// A client's connection wrote out an outbox that had been full. Only a
+    /// wake-up: frames dropped while it was full left the client needing a
+    /// redraw, and without this nothing would send one until the next event.
+    OutboxDrained {
+        /// Whose outbox emptied.
+        client: ClientId,
+    },
     /// A client's connection ended.
     ClientGone {
         /// Who left.
@@ -256,6 +263,11 @@ impl State {
                 } else {
                     Flow::Continue
                 }
+            }
+            StateMsg::OutboxDrained { client } => {
+                // Rendering after every message is what acts on it.
+                tracing::trace!(%client, "outbox drained");
+                Flow::Continue
             }
             StateMsg::ConnectionEnded => Flow::Continue,
             StateMsg::Shutdown => {
@@ -580,6 +592,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn absurd_wire_sizes_are_bounded_and_the_loop_survives() {
+        let rig = Rig::start();
+        let huge = Size {
+            cols: u16::MAX,
+            rows: u16::MAX,
+        };
+        let cap = Size::new(u16::MAX, u16::MAX);
+        let join = ClientMessage::NewSession {
+            name: Some("w".into()),
+            command: None,
+            cwd: None,
+            size: huge,
+            attach: true,
+        };
+        let (mut rx, first) = rig.join(1, join).await;
+        assert_eq!(first.size, cap);
+        assert_eq!(rig.spawned.lock().unwrap()[0].2, cap);
+        // Resizing and attaching a second client at the same size are bounded
+        // too, and frames keep flowing.
+        rig.request(1, ClientMessage::Resize(huge)).await;
+        let _b = rig.join(2, attach_session("w", huge)).await;
+        rig.output(b"ok").await;
+        let update = frame(&mut rx).await;
+        assert_eq!(update.size, cap);
+        assert!(update.runs.len() <= usize::from(cap.rows));
+    }
+
+    #[tokio::test]
+    async fn dropped_last_frame_is_redrawn_once_the_outbox_drains() {
+        let rig = Rig::start();
+        let mut rx = rig.connect(1, 2).await;
+        rig.request(1, new_session(true)).await;
+        // The outbox holds two messages; the third (a frame) is dropped.
+        rig.output(b"a").await;
+        rig.output(b"b").await;
+        rig.settle().await;
+        let backlog: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(backlog.len(), 2);
+        // The pane is quiet from here on, as after the end of a burst.
+        rig.send(StateMsg::OutboxDrained {
+            client: ClientId(1),
+        })
+        .await;
+        let redraw = frame(&mut rx).await;
+        assert!(redraw.full);
+        assert!(redraw.runs.iter().any(|r| text(r).contains("ab")));
+    }
+
+    /// Client 1 at [`SIZE`] attached to `w`, then client 2 attached to it at a
+    /// smaller size, which shrinks the session.
+    async fn rig_with_smaller_second_client() -> (
+        Rig,
+        mpsc::Receiver<ServerMessage>,
+        mpsc::Receiver<ServerMessage>,
+    ) {
+        let rig = Rig::start();
+        let a = rig.create(1).await;
+        let (b, _) = rig.join(2, attach_session("w", Size::new(10, 3))).await;
+        (rig, a, b)
+    }
+
+    #[tokio::test]
+    async fn clients_resized_by_a_reaped_client_are_redrawn_without_another_event() {
+        let (rig, mut a, b) = rig_with_smaller_second_client().await;
+        // The shrink to B's size reaches A as a full frame.
+        assert!(frame(&mut a).await.full);
+        rig.output(b"x").await;
+        assert!(!frame(&mut a).await.full);
+        // B vanishes without a word; rendering finds its outbox closed and
+        // removes it, which grows the session back to A's size.
+        drop(b);
+        rig.output(b"y").await;
+        assert!(!frame(&mut a).await.full);
+        assert!(frame(&mut a).await.full, "the regrown layout is redrawn");
+    }
+
+    #[tokio::test]
     async fn stalled_client_gets_full_redraw_and_does_not_block_others() {
         let rig = Rig::start();
         let mut a = rig.create(1).await;
@@ -602,10 +691,7 @@ mod tests {
 
     #[tokio::test]
     async fn shrinking_a_session_redraws_every_attached_client() {
-        let rig = Rig::start();
-        let mut a = rig.create(1).await;
-        let small = Size::new(10, 3);
-        let _b = rig.join(2, attach_session("w", small)).await;
+        let (rig, mut a, _b) = rig_with_smaller_second_client().await;
         rig.output(b"z").await;
         let update = frame(&mut a).await;
         assert!(update.full, "a diff could leave the old layout's cells");
