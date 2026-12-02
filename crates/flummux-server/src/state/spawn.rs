@@ -75,16 +75,14 @@ impl State {
 mod tests {
     use std::path::Path;
 
-    use super::super::harness::{CWD, Harness, agent, new_session, type_into};
+    use super::super::harness::{
+        CWD, Command, Harness, SpawnError, WindowId, agent, new_session, type_into,
+    };
     use super::*;
-    use crate::command::Command;
-    use crate::model::WindowId;
-    use crate::pty::SpawnError;
 
     #[test]
     fn new_session_spawns_default_command_with_pane_env() {
-        let mut h = Harness::safe();
-        h.create(None);
+        let h = Harness::with_session();
         let spawned = h.spawned.lock().unwrap();
         let (pane, spec, size) = &spawned[0];
         assert_eq!(*pane, PaneId(0));
