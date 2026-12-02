@@ -1,5 +1,7 @@
 //! The pane layout of a window: a binary tree of splits and its geometry.
 
+mod navigate;
+
 use std::mem;
 
 use flummux_protocol::Size;
@@ -124,6 +126,36 @@ fn extent(size: Size, axis: Axis) -> u16 {
     }
 }
 
+/// The room a split has to place its separator.
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    /// Cells along the axis, less the separator.
+    avail: u16,
+    min_first: u16,
+    min_second: u16,
+}
+
+impl Bounds {
+    /// `first` cells for the first child, kept within what both children need.
+    fn clamp(self, first: u32) -> u16 {
+        let most = self.avail - self.min_second;
+        u16::try_from(first)
+            .map_or(most, |first| first.min(most))
+            .max(self.min_first)
+    }
+}
+
+/// A split laid out within a rectangle.
+struct Division<'a> {
+    axis: Axis,
+    first: &'a Node,
+    second: &'a Node,
+    bounds: Bounds,
+    first_len: u16,
+    /// The first child, the separator and the second child.
+    rects: [Rect; 3],
+}
+
 impl Node {
     fn min_size(&self) -> Size {
         match self {
@@ -160,6 +192,23 @@ impl Node {
     }
 
     fn place(&self, rect: Rect, panes: &mut Vec<(PaneId, Rect)>, seps: &mut Vec<Separator>) {
+        let Some(div) = self.divide(rect) else {
+            if let Self::Pane(id) = self {
+                panes.push((*id, rect));
+            }
+            return;
+        };
+        let [a, sep, b] = div.rects;
+        div.first.place(a, panes, seps);
+        seps.push(Separator {
+            rect: sep,
+            axis: div.axis,
+        });
+        div.second.place(b, panes, seps);
+    }
+
+    /// Where a split divides `rect`, or `None` for a pane.
+    fn divide(&self, rect: Rect) -> Option<Division<'_>> {
         let Self::Split {
             axis,
             first_cells,
@@ -168,28 +217,30 @@ impl Node {
             second,
         } = self
         else {
-            if let Self::Pane(id) = self {
-                panes.push((*id, rect));
-            }
-            return;
+            return None;
         };
-        let avail = u32::from(extent(rect.size(), *axis) - SEPARATOR);
-        let min_first = u32::from(extent(first.min_size(), *axis));
-        let min_second = u32::from(extent(second.min_size(), *axis));
-        let scaled = (u32::from(*first_cells) * avail * 2 + u32::from(*reference))
+        let bounds = Bounds {
+            avail: extent(rect.size(), *axis) - SEPARATOR,
+            min_first: extent(first.min_size(), *axis),
+            min_second: extent(second.min_size(), *axis),
+        };
+        let scaled = (u32::from(*first_cells) * u32::from(bounds.avail) * 2
+            + u32::from(*reference))
             / (u32::from(*reference) * 2);
-        let first_len = scaled.min(avail - min_second).max(min_first);
-        let first_len = u16::try_from(first_len).unwrap_or(u16::MAX);
-        let second_len = extent(rect.size(), *axis) - SEPARATOR - first_len;
-        let a = rect.span(*axis, 0, first_len);
-        let sep = rect.span(*axis, first_len, SEPARATOR);
-        let b = rect.span(*axis, first_len + SEPARATOR, second_len);
-        first.place(a, panes, seps);
-        seps.push(Separator {
-            rect: sep,
+        let first_len = bounds.clamp(scaled);
+        let second_len = bounds.avail - first_len;
+        Some(Division {
             axis: *axis,
-        });
-        second.place(b, panes, seps);
+            first,
+            second,
+            bounds,
+            first_len,
+            rects: [
+                rect.span(*axis, 0, first_len),
+                rect.span(*axis, first_len, SEPARATOR),
+                rect.span(*axis, first_len + SEPARATOR, second_len),
+            ],
+        })
     }
 
     fn split(&mut self, target: PaneId, new: PaneId, axis: Axis, cells: u16) -> bool {
@@ -290,14 +341,18 @@ impl Layout {
 
     fn place(&self) -> (Vec<(PaneId, Rect)>, Vec<Separator>) {
         let (mut panes, mut seps) = (Vec::new(), Vec::new());
-        let whole = Rect {
+        self.root.place(self.whole(), &mut panes, &mut seps);
+        (panes, seps)
+    }
+
+    fn whole(&self) -> Rect {
+        let Size { cols, rows } = self.size();
+        Rect {
             col: 0,
             row: 0,
-            cols: self.size().cols,
-            rows: self.size().rows,
-        };
-        self.root.place(whole, &mut panes, &mut seps);
-        (panes, seps)
+            cols,
+            rows,
+        }
     }
 
     /// Every pane's rectangle, in tree order.
@@ -331,11 +386,11 @@ mod tests {
     use crate::command::Axis;
     use crate::model::PaneId;
 
-    const P0: PaneId = PaneId(0);
-    const P1: PaneId = PaneId(1);
-    const P2: PaneId = PaneId(2);
+    pub(super) const P0: PaneId = PaneId(0);
+    pub(super) const P1: PaneId = PaneId(1);
+    pub(super) const P2: PaneId = PaneId(2);
 
-    fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
+    pub(super) fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
         Rect {
             col,
             row,
@@ -344,17 +399,17 @@ mod tests {
         }
     }
 
-    fn size(cols: u16, rows: u16) -> Size {
+    pub(super) fn size(cols: u16, rows: u16) -> Size {
         Size { cols, rows }
     }
 
-    fn two(axis: Axis) -> Layout {
+    pub(super) fn two(axis: Axis) -> Layout {
         let mut layout = Layout::new(P0, size(80, 24));
         layout.split(P0, P1, axis).unwrap();
         layout
     }
 
-    fn three() -> Layout {
+    pub(super) fn three() -> Layout {
         let mut layout = two(Axis::LeftRight);
         layout.split(P1, P2, Axis::TopBottom).unwrap();
         layout
