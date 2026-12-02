@@ -362,6 +362,7 @@ impl State {
     /// Runs input through the client's prefix decoder and acts on each key
     /// in order, so bytes typed after a detach go nowhere.
     fn input(&mut self, client: ClientId, bytes: &[u8]) -> Result<(), CommandError> {
+        let mut first_error = None;
         for action in self.feed_keys(client, bytes) {
             let cmd = match action {
                 InputAction::Forward(bytes) => match self.attached_pane(client) {
@@ -370,9 +371,13 @@ impl State {
                 },
                 InputAction::Detach => Command::DetachClient { client },
             };
-            self.dispatch(&human(client), cmd)?;
+            // A failed forward (a full pane queue) must not stop a later
+            // detach, so the first error is reported once every action has run.
+            if let Err(err) = self.dispatch(&human(client), cmd) {
+                first_error.get_or_insert(err);
+            }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 }
 
@@ -568,14 +573,33 @@ mod tests {
         assert_eq!(next_write(&mut pane).await, b"\x1b[1;1R");
     }
 
+    /// Sends `input` as client 1 and checks the client is detached by request.
+    async fn assert_input_detaches(
+        rig: &Rig,
+        rx: &mut mpsc::Receiver<ServerMessage>,
+        input: &[u8],
+    ) {
+        rig.request(1, ClientMessage::Input(input.to_vec())).await;
+        let reason = DetachReason::Requested;
+        assert_eq!(recv(rx).await, ServerMessage::Detached { reason });
+    }
+
     #[tokio::test]
     async fn prefix_d_from_client_detaches_it() {
         let rig = Rig::start();
         let mut rx = rig.create(1).await;
-        rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
-            .await;
-        let reason = DetachReason::Requested;
-        assert_eq!(recv(&mut rx).await, ServerMessage::Detached { reason });
+        assert_input_detaches(&rig, &mut rx, b"\x02d").await;
+    }
+
+    #[tokio::test]
+    async fn detach_works_when_the_pane_queue_is_full() {
+        let rig = Rig::start();
+        let mut rx = rig.create(1).await;
+        // The fake pane's queue holds 16 requests and nothing drains it.
+        for _ in 0..16 {
+            rig.request(1, ClientMessage::Input(b"x".to_vec())).await;
+        }
+        assert_input_detaches(&rig, &mut rx, b"x\x02d").await;
     }
 
     #[tokio::test]
