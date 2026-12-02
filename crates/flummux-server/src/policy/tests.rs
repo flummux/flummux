@@ -343,18 +343,44 @@ fn input_modes() {
 }
 
 #[test]
-fn source_file_is_never_grantable() {
-    for (allow, request, deny, granted) in [
+fn source_file_may_be_requested_or_denied_but_not_allowed() {
+    for (allow, request, deny, accepted) in [
         (&["source-file"][..], &[][..], &[][..], false),
-        (&[][..], &["source-file"][..], &[][..], false),
+        (&[][..], &["source-file"][..], &[][..], true),
         (&[][..], &[][..], &["source-file"][..], true),
     ] {
         let result = from_lists(allow, request, deny);
-        assert_eq!(result.is_ok(), granted, "{allow:?} {request:?} {deny:?}");
+        assert_eq!(result.is_ok(), accepted, "{allow:?} {request:?} {deny:?}");
     }
-    let policy = from_lists(&[], &[], &["source-file"]).unwrap();
+    let error = from_lists(&["source-file"], &[], &[]).unwrap_err();
+    assert_eq!(error.at, "[agents] allow");
     assert_eq!(
-        reason(&policy, CommandKind::SourceFile),
-        Ok("agents may never run this command")
+        error.message,
+        "\"source-file\" can only be requested, not allowed"
+    );
+}
+
+#[test]
+fn source_file_is_denied_by_default_and_needs_a_request() {
+    let default = from_lists(&[], &[], &[]).unwrap();
+    assert_eq!(
+        reason(&default, CommandKind::SourceFile),
+        Ok(
+            "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request"
+        )
+    );
+    assert_eq!(default.warnings(), [] as [String; 0]);
+
+    let requested = from_lists(&[], &["source-file"], &[]).unwrap();
+    assert_eq!(
+        reason(&requested, CommandKind::SourceFile),
+        Ok("needs the user's confirmation, which flummux cannot ask for yet")
+    );
+    assert_eq!(requested.warnings(), [] as [String; 0]);
+
+    let denied = from_lists(&[], &[], &["source-file"]).unwrap();
+    assert_eq!(
+        reason(&denied, CommandKind::SourceFile),
+        Ok("agents may not run this command: denied in [agents] deny")
     );
 }
