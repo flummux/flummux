@@ -1,0 +1,170 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::{
+    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, load, locate,
+    parse,
+};
+
+fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+    move |name| {
+        pairs
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| OsString::from(v))
+    }
+}
+
+fn path_of(source: Option<ConfigSource>) -> (PathBuf, bool) {
+    let s = source.expect("a path");
+    (s.path, s.required)
+}
+
+#[test]
+fn empty_file_is_the_defaults() {
+    let config = parse("").expect("empty parses");
+    assert_eq!(config, Config::default());
+    assert_eq!(config.options.prefix, "C-b");
+    assert_eq!(config.options.repeat_time, 500);
+    assert_eq!(config.options.pane_active_border_style, "fg=green");
+    assert_eq!(config.options.pane_border_lines, BorderLines::Single);
+    assert_eq!(
+        config.options.pane_highlight_pulse,
+        [PulseEffect::Colour, PulseEffect::Brightness]
+    );
+}
+
+#[test]
+fn set_option_overrides_only_itself() {
+    let config = parse("[options]\nrepeat-time = 0").expect("parses");
+    assert_eq!(config.options.repeat_time, 0);
+    assert_eq!(config.options.prefix, "C-b");
+}
+
+#[test]
+fn unknown_option_is_a_syntax_error() {
+    let err = parse("[options]\nprefx = \"C-a\"").expect_err("rejected");
+    let ConfigError::Syntax(message) = err else {
+        panic!("expected Syntax, got {err:?}");
+    };
+    assert!(message.contains("prefx"), "{message}");
+    assert!(message.contains("line 2"), "{message}");
+}
+
+#[test]
+fn unknown_table_is_an_error() {
+    assert!(parse("[agent]\n").is_err());
+}
+
+#[test]
+fn agents_table_defaults() {
+    let agents = parse("").expect("parses").agents;
+    assert!(agents.allow.is_empty() && agents.request.is_empty() && agents.deny.is_empty());
+    assert_eq!(agents.input, InputMode::OwnPanes);
+    assert!(agents.warning);
+    assert_eq!(agents, Agents::default());
+
+    let agents = parse("[agents]\ninput = \"confirm\"\nwarning = false")
+        .expect("parses")
+        .agents;
+    assert_eq!(agents.input, InputMode::Confirm);
+    assert!(!agents.warning);
+}
+
+#[test]
+fn old_dangerous_tables_are_rejected() {
+    assert!(parse("[dangerous]\nallow = []").is_err());
+    assert!(parse("[agents.danger]\nx = true").is_err());
+}
+
+#[test]
+fn locate_prefers_explicit() {
+    let got = locate(Some(Path::new("/x.toml")), env(&[("HOME", "/h")]));
+    assert_eq!(path_of(got), (PathBuf::from("/x.toml"), true));
+}
+
+#[test]
+fn locate_uses_absolute_xdg() {
+    let got = locate(None, env(&[("XDG_CONFIG_HOME", "/c"), ("HOME", "/h")]));
+    assert_eq!(
+        path_of(got),
+        (PathBuf::from("/c/flummux/config.toml"), false)
+    );
+}
+
+#[test]
+fn locate_ignores_relative_xdg_and_falls_back_to_home() {
+    let got = locate(None, env(&[("XDG_CONFIG_HOME", "rel"), ("HOME", "/h")]));
+    assert_eq!(
+        path_of(got),
+        (PathBuf::from("/h/.config/flummux/config.toml"), false)
+    );
+}
+
+#[test]
+fn locate_without_variables_is_none() {
+    assert_eq!(locate(None, env(&[])), None);
+}
+
+fn source(path: &Path, required: bool) -> ConfigSource {
+    ConfigSource {
+        path: path.to_path_buf(),
+        required,
+    }
+}
+
+#[test]
+fn missing_default_file_is_defaults() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let got = load(&source(&dir.path().join("none.toml"), false)).expect("defaults");
+    assert_eq!(got, Config::default());
+}
+
+#[test]
+fn missing_required_file_is_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let err = load(&source(&dir.path().join("none.toml"), true)).expect_err("missing");
+    assert!(matches!(err, ConfigError::Read { .. }), "{err:?}");
+}
+
+#[test]
+fn loads_a_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("c.toml");
+    std::fs::write(&path, "[options]\nbase-index = 1").expect("write");
+    let got = load(&source(&path, true)).expect("loads");
+    assert_eq!(got.options.base_index, 1);
+}
+
+#[test]
+fn refuses_non_regular_file() {
+    let err = load(&source(Path::new("/dev/null"), true)).expect_err("refused");
+    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let err = load(&source(dir.path(), true)).expect_err("refused");
+    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
+}
+
+fn load_file_of_len(len: usize) -> Result<Config, ConfigError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("sized.toml");
+    std::fs::write(&path, vec![b'#'; len]).expect("write");
+    load(&source(&path, true))
+}
+
+#[test]
+fn refuses_oversized_file() {
+    let err = load_file_of_len(1024 * 1024 + 1).expect_err("refused");
+    assert!(matches!(err, ConfigError::TooLarge(_)), "{err:?}");
+}
+
+#[test]
+fn accepts_a_file_of_exactly_the_limit() {
+    assert!(load_file_of_len(1024 * 1024).is_ok());
+}
+
+#[test]
+fn error_messages_omit_the_path() {
+    let err = ConfigError::NotAFile(PathBuf::from("/secret/x"));
+    assert!(!err.to_string().contains("/secret"));
+}
