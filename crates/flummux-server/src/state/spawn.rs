@@ -1,0 +1,108 @@
+//! Starting a pane's process: the one path every new pane takes.
+
+use std::path::PathBuf;
+
+use flummux_protocol::Size;
+
+use super::State;
+use crate::command::{Actor, CommandError};
+use crate::model::{Pane, PaneId};
+use crate::pty::SpawnSpec;
+use crate::screen::new_screen;
+
+impl State {
+    /// Starts `command` (the default command when `None`) in `cwd` at `size`,
+    /// owned by `actor` if it is an agent. The pane id is used up only when
+    /// the process starts.
+    pub(super) fn spawn_pane(
+        &mut self,
+        actor: &Actor,
+        command: Option<Vec<String>>,
+        cwd: Option<PathBuf>,
+        size: Size,
+    ) -> Result<Pane, CommandError> {
+        let id = PaneId(self.next_pane);
+        let mut env = self.pane_env.clone();
+        env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
+        let spec = SpawnSpec {
+            argv: command.unwrap_or_else(|| self.default_command.clone()),
+            cwd,
+            env,
+        };
+        let handle = self.spawner.spawn(id, spec, size)?;
+        self.next_pane += 1;
+        let owner = match actor {
+            Actor::Agent { id, .. } => Some(*id),
+            Actor::Human { .. } => None,
+        };
+        Ok(Pane {
+            id,
+            owner,
+            handle,
+            screen: new_screen(size),
+            size,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::super::harness::{CWD, Harness, agent, new_session, type_into};
+    use super::*;
+    use crate::command::Command;
+    use crate::model::{SessionId, WindowId};
+    use crate::pty::SpawnError;
+
+    #[test]
+    fn new_session_spawns_default_command_with_pane_env() {
+        let mut h = Harness::safe();
+        h.create(None);
+        let spawned = h.spawned.lock().unwrap();
+        let (pane, spec, size) = &spawned[0];
+        assert_eq!(*pane, PaneId(0));
+        assert_eq!(spec.argv, ["/bin/sh"]);
+        assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
+        assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
+        assert!(spec.env.contains(&("TERM".into(), "xterm".into())));
+        assert_eq!(*size, Size::new(80, 24));
+    }
+
+    #[test]
+    fn failed_spawn_uses_up_no_ids() {
+        let mut h = Harness::safe();
+        let Command::NewSession {
+            name, cwd, size, ..
+        } = new_session(None)
+        else {
+            unreachable!("new_session builds a NewSession");
+        };
+        let empty = Command::NewSession {
+            name,
+            command: Some(Vec::new()),
+            cwd,
+            size,
+        };
+        assert!(matches!(
+            h.run(agent(1), empty),
+            Err(CommandError::Spawn(SpawnError::EmptyCommand))
+        ));
+        assert!(h.spawned.lock().unwrap().is_empty());
+        h.create(None);
+        assert_eq!(h.spawned.lock().unwrap()[0].0, PaneId(0));
+        let session = &h.state.sessions[&SessionId(0)];
+        assert_eq!(session.active, WindowId(0));
+    }
+
+    #[test]
+    fn agent_created_pane_is_owned_by_agent() {
+        let mut h = Harness::safe();
+        h.run(agent(7), new_session(None)).unwrap();
+        assert!(h.run(agent(7), type_into(0)).is_ok());
+        assert!(matches!(
+            h.run(agent(8), type_into(0)),
+            Err(CommandError::Denied(_))
+        ));
+    }
+}

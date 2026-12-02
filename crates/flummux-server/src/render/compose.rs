@@ -28,6 +28,7 @@ pub(crate) struct View {
     pub(crate) active: usize,
 }
 
+#[cfg(test)]
 impl View {
     /// A window of one pane drawn at the origin, with no borders.
     pub(crate) fn single(snapshot: Snapshot) -> Self {

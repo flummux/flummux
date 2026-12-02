@@ -10,7 +10,7 @@ use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
 use crate::screen::Snapshot;
 
-pub(crate) use compose::{View, compose};
+pub(crate) use compose::{PaneView, View, compose};
 
 /// A client-sized picture of what that client's terminal should show.
 ///

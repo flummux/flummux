@@ -11,9 +11,9 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
 use crate::keys::InputAction;
-use crate::model::{ClientEntry, ClientId, PaneId, SessionId};
+use crate::model::{ClientEntry, ClientId, Focus, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{View, compose, diff};
+use crate::render::{PaneView, View, compose, diff};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,26 +76,46 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// The pane of the session `client` is attached to.
-    pub(crate) fn attached_pane(&self, client: ClientId) -> Option<PaneId> {
-        let session = self.clients.get(&client)?.attached?;
-        self.sessions.get(&session).map(|s| s.pane.id)
+    /// Where `client`'s keystrokes go: the active pane of the active window
+    /// of the session it is attached to.
+    pub(crate) fn focus(&self, client: ClientId) -> Option<Focus> {
+        let session = self.sessions.get(&self.clients.get(&client)?.attached?)?;
+        let window = session.active_window()?;
+        Some(Focus {
+            session: session.id,
+            window: window.id,
+            pane: window.active,
+        })
     }
 
     /// Feeds a pane's output to its screen and writes the terminal's replies
-    /// (such as cursor position reports) back to the pane.
+    /// (such as cursor position reports) back to the pane. Only output in a
+    /// session's active window changes what its clients see.
     pub(crate) fn pane_output(&mut self, pane: PaneId, bytes: &[u8]) {
-        let Some(session) = self.sessions.values_mut().find(|s| s.pane.id == pane) else {
-            // Output can race the session's removal; there is nothing to draw.
+        let Some(loc) = self.locate(pane) else {
+            // Output can race the pane's removal; there is nothing to draw.
             tracing::debug!(%pane, "output from an unknown pane dropped");
             return;
         };
-        let replies = session.pane.screen.feed(bytes);
-        session.dirty = true;
+        let Some(session) = self.sessions.get_mut(&loc.session) else {
+            return;
+        };
+        let shown = session.active == loc.window;
+        let Some(target) = session
+            .windows
+            .get_mut(&loc.window)
+            .and_then(|w| w.panes.get_mut(&pane))
+        else {
+            return;
+        };
+        let replies = target.screen.feed(bytes);
+        if shown {
+            session.dirty = true;
+        }
         if replies.is_empty() {
             return;
         }
-        match session.pane.handle.tx.try_send(PaneRequest::Write(replies)) {
+        match target.handle.tx.try_send(PaneRequest::Write(replies)) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 tracing::warn!(%pane, "pane queue full; terminal reply dropped");
@@ -177,6 +197,7 @@ impl State {
     /// event (closed outboxes, undeliverable `Detached`). Returns whether any
     /// were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
+        self.retry_resizes();
         let mut removed = false;
         // Removing a client can resize its session, which marks every other
         // viewer as needing a redraw; render again so that redraw is not left
@@ -190,20 +211,60 @@ impl State {
         }
     }
 
-    /// One round of frames for every client that needs one.
-    fn render_pass(&mut self) {
-        // One view per session per pass, shared by all its viewers.
-        let mut views: HashMap<SessionId, View> = HashMap::new();
-        for (&id, client) in &mut self.clients {
-            let Some(session) = client.attached.and_then(|s| self.sessions.get(&s)) else {
+    /// Offers again every pane resize that found its pane's queue full.
+    fn retry_resizes(&mut self) {
+        let pending: Vec<SessionId> = self
+            .sessions
+            .values_mut()
+            .filter_map(|s| std::mem::take(&mut s.resize_pending).then_some(s.id))
+            .collect();
+        for session in pending {
+            self.sync_panes(session);
+        }
+    }
+
+    /// What `session`'s clients see: its active window's panes, laid out.
+    pub(crate) fn view(&self, session: SessionId) -> Option<View> {
+        let window = self.sessions.get(&session)?.active_window()?;
+        let mut panes = Vec::new();
+        let mut active = 0;
+        for (id, rect) in window.layout.rects() {
+            let Some(pane) = window.panes.get(&id) else {
                 continue;
             };
-            if !session.dirty && !client.needs_full {
-                continue;
+            if id == window.active {
+                active = panes.len();
             }
-            let view = views
-                .entry(session.id)
-                .or_insert_with(|| View::single(session.pane.screen.snapshot()));
+            panes.push(PaneView {
+                rect,
+                snapshot: pane.screen.snapshot(),
+            });
+        }
+        Some(View {
+            panes,
+            separators: window.layout.separators(),
+            active,
+        })
+    }
+
+    /// One round of frames for every client that needs one.
+    fn render_pass(&mut self) {
+        let wanted: Vec<(ClientId, SessionId)> = self
+            .clients
+            .iter()
+            .filter_map(|(&id, client)| {
+                let session = client.attached?;
+                let dirty = self.sessions.get(&session)?.dirty;
+                (dirty || client.needs_full).then_some((id, session))
+            })
+            .collect();
+        // One view per session per pass, shared by all its viewers.
+        let mut views: HashMap<SessionId, Option<View>> = HashMap::new();
+        for (id, session) in wanted {
+            let view = views.entry(session).or_insert_with(|| self.view(session));
+            let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
+                continue;
+            };
             if send_frame(id, client, view) == Delivery::Closed {
                 self.gone.push(id);
             }
@@ -244,4 +305,28 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
         Delivery::Closed => {}
     }
     delivery
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::harness::Harness;
+    use super::*;
+    use crate::model::WindowId;
+
+    #[test]
+    fn focus_is_the_attached_sessions_active_pane() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        h.create(Some("b"));
+        assert_eq!(h.state.focus(ClientId(1)), None);
+        let _rx = h.client(1, 80, 24);
+        assert_eq!(h.state.focus(ClientId(1)), None);
+        h.attach(1, Some("b")).unwrap();
+        let focus = Focus {
+            session: SessionId(1),
+            window: WindowId(1),
+            pane: PaneId(1),
+        };
+        assert_eq!(h.state.focus(ClientId(1)), Some(focus));
+    }
 }
