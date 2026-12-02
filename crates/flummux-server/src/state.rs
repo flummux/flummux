@@ -28,7 +28,8 @@ pub(crate) struct State {
     next_pane: u32,
     next_session: u32,
     /// Sessions in the order they were last created or attached, most recent
-    /// last, so the one to fall back to when a session ends is known.
+    /// last, so an attach that names no session picks the most recent one
+    /// still alive.
     usage: Vec<SessionId>,
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
@@ -223,8 +224,8 @@ impl State {
     }
 
     /// The smallest non-negative integer no session is named after (one of
-    /// `0..=len` is always free), so names
-    /// freed by exited sessions are reused like tmux does.
+    /// `0..=len` is always free), so names freed by exited sessions are reused
+    /// like tmux does.
     fn default_name(&self) -> String {
         (0..=self.sessions.len())
             .map(|n| n.to_string())

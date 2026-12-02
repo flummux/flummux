@@ -20,6 +20,8 @@ pub(crate) const INBOX: usize = 1024;
 pub(crate) const OUTBOX: usize = 64;
 /// How many pane events may queue before pane readers wait.
 const PANE_EVENTS: usize = 64;
+/// The size a client is registered with until it attaches with its real one.
+const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 
 /// Something for the state task to handle.
 #[derive(Debug)]
@@ -235,8 +237,7 @@ impl State {
     fn handle(&mut self, msg: StateMsg) -> Flow {
         match msg {
             StateMsg::ClientConnected { client, tx } => {
-                // A placeholder until the client attaches with its real size.
-                self.add_client(client, tx, Size::new(80, 24));
+                self.add_client(client, tx, UNATTACHED_SIZE);
                 Flow::Continue
             }
             StateMsg::ClientRequest { client, msg } => {
@@ -550,7 +551,7 @@ mod tests {
         let (_rx, first) = rig.join(1, new_session(true)).await;
         assert_eq!(first.size, SIZE);
         assert_eq!(first.runs.len(), usize::from(SIZE.rows));
-        // The pane starts at the client's size, not the placeholder.
+        // The pane starts at the client's size, not `UNATTACHED_SIZE`.
         assert_eq!(rig.spawned.lock().unwrap()[0].2, SIZE);
     }
 
@@ -633,8 +634,6 @@ mod tests {
         let (mut rx, first) = rig.join(1, join).await;
         assert_eq!(first.size, cap);
         assert_eq!(rig.spawned.lock().unwrap()[0].2, cap);
-        // Resizing and attaching a second client at the same size are bounded
-        // too, and frames keep flowing.
         rig.request(1, ClientMessage::Resize(huge)).await;
         let _b = rig.join(2, attach_session("w", huge)).await;
         rig.output(b"ok").await;
@@ -680,8 +679,10 @@ mod tests {
     #[tokio::test]
     async fn clients_resized_by_a_reaped_client_are_redrawn_without_another_event() {
         let (rig, mut a, b) = rig_with_smaller_second_client().await;
-        // The shrink to B's size reaches A as a full frame.
-        assert!(frame(&mut a).await.full);
+        assert!(
+            frame(&mut a).await.full,
+            "the shrink to B's size is redrawn"
+        );
         rig.output(b"x").await;
         assert!(!frame(&mut a).await.full);
         // B vanishes without a word; rendering finds its outbox closed and
@@ -697,7 +698,6 @@ mod tests {
         let rig = Rig::start();
         let mut a = rig.create(1).await;
         let (mut b, _) = rig.join(2, attach_session("w", SIZE)).await;
-        // A is never drained while 200 changes go out; B sees every one.
         for _ in 0..200 {
             rig.output(b"x").await;
             assert!(!frame(&mut b).await.full);

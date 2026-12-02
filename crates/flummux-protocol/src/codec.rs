@@ -46,7 +46,6 @@ where
         .ok_or(CodecError::TooLarge {
             len: u32::try_from(body.len()).unwrap_or(u32::MAX),
         })?;
-    // One buffer, one write: avoids interleaving if the writer is shared.
     let mut buf = Vec::with_capacity(body.len() + 4);
     buf.extend_from_slice(&len.to_be_bytes());
     buf.extend_from_slice(&body);
