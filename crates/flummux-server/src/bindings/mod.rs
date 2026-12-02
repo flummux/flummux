@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use flummux_config::{BindingSpec, Origin};
 
-use crate::command::{Axis, Command, Direction, PaneTarget, WindowTarget};
+use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, WindowTarget};
 use crate::keys::{Key, KeyNameError};
 use crate::model::{ClientId, Focus};
 use crate::settings::SettingsError;
@@ -95,6 +95,15 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
             at: at(),
             message: e.to_string(),
         })?;
+    if let Some(Binding::SourceFile(Some(path))) = &binding
+        && !path.is_absolute()
+        && !path.starts_with("~")
+    {
+        return Err(SettingsError {
+            at: at(),
+            message: CommandError::RelativeConfigPath(path.clone()).to_string(),
+        });
+    }
     Ok((key, binding))
 }
 

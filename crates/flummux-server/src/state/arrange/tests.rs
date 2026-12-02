@@ -250,7 +250,7 @@ fn dispatch_denies_agent_select_pane_and_window_in_safe_mode() {
         session: SessionId(0),
         target: WindowTarget::Next,
     };
-    h.assert_agent_focus_moves_need_dangerous(select(PaneTarget::Id(P1)), window);
+    h.assert_agent_focus_moves_need_allow(select(PaneTarget::Id(P1)), window);
 }
 
 #[test]

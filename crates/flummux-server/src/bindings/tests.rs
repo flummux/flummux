@@ -261,3 +261,17 @@ fn source_file_binding_runs_source_file() {
         assert_eq!(command_for(&binding, ClientId(9), focus), Some(expected));
     }
 }
+
+#[test]
+fn source_file_binding_needs_an_absolute_path() {
+    let err = build("C-b", vec![user("r", Some("source-file x.toml"))]).expect_err("relative");
+    assert_eq!(err.at, "[bindings] \"r\"");
+    assert_eq!(err.message, "source-file needs an absolute path: x.toml");
+    for ok in [
+        "source-file",
+        "source-file /etc/f.toml",
+        "source-file ~/f.toml",
+    ] {
+        build("C-b", vec![user("r", Some(ok))]).expect(ok);
+    }
+}

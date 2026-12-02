@@ -18,7 +18,7 @@ use flummux_protocol::{
     ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, client_handshake,
     ensure_private_dir, from_env, read_message, write_message,
 };
-use flummux_server::{ServeOptions, ServeOutcome, load_server_config, serve};
+use flummux_server::{LoadError, ServeOptions, ServeOutcome, load_server_config, serve};
 use tokio::runtime::Runtime;
 
 /// Set inside every pane; its presence means we are already in a session.
@@ -152,7 +152,7 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
         Ok(options) => options,
         Err(err) => {
             tracing::error!("{err}");
-            bail!(err);
+            return Err(err.into());
         }
     };
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -169,7 +169,7 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
 fn server_options(
     paths: SocketPaths,
     config: Option<ConfigSource>,
-) -> Result<ServeOptions, String> {
+) -> Result<ServeOptions, LoadError> {
     let mut options = ServeOptions::new(paths);
     if let Some(source) = config {
         options.config = load_server_config(&source, options.shell.as_deref())?;

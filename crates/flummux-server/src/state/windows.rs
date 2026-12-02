@@ -94,9 +94,9 @@ fn renumber(session: &mut Session, base: u32) {
     let mut order: Vec<(u32, WindowId)> =
         session.windows.values().map(|w| (w.index, w.id)).collect();
     order.sort_unstable();
-    for (index, (_, id)) in (base..).zip(order) {
+    for (offset, (_, id)) in (0u32..).zip(order) {
         if let Some(window) = session.windows.get_mut(&id) {
-            window.index = index;
+            window.index = base.saturating_add(offset);
         }
     }
 }
@@ -106,7 +106,10 @@ fn lowest_free_index(session: &Session, base: u32) -> u32 {
     let used: BTreeSet<u32> = session.windows.values().map(|w| w.index).collect();
     let mut free = base;
     while used.contains(&free) {
-        free += 1;
+        match free.checked_add(1) {
+            Some(next) => free = next,
+            None => break,
+        }
     }
     free
 }

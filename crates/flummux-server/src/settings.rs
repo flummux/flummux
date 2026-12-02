@@ -1,5 +1,7 @@
 //! The configuration the server runs with, resolved from a `Config`.
 
+use std::path::PathBuf;
+
 use flummux_config::{Config, ConfigError, ConfigSource};
 
 use crate::bindings::KeyTable;
@@ -8,6 +10,10 @@ use crate::render::Look;
 
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";
+
+/// The highest `base-index`, as in tmux, which keeps window indices from
+/// overflowing.
+const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -73,6 +79,12 @@ impl ServerConfig {
         shell_env: Option<&str>,
     ) -> Result<ServerConfig, SettingsError> {
         let options = &config.options;
+        if options.base_index > MAX_BASE_INDEX {
+            return Err(SettingsError::option(
+                "base-index",
+                format!("cannot exceed {MAX_BASE_INDEX}"),
+            ));
+        }
         let specs = config.bindings().map_err(binding_error)?;
         Ok(ServerConfig {
             keys: KeyTable::from_specs(
@@ -113,19 +125,49 @@ impl ServerConfig {
     }
 }
 
+/// Why a configuration file could not be loaded.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    /// The file could not be read or parsed.
+    #[error("{}: {source}", path.display())]
+    Config {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        source: ConfigError,
+    },
+    /// The file parsed but a setting in it cannot be used.
+    #[error("{}: {source}", path.display())]
+    Settings {
+        /// The file.
+        path: PathBuf,
+        /// The setting at fault.
+        source: SettingsError,
+    },
+    /// The task reading the file panicked or was cancelled.
+    #[error("the configuration loader failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
+}
+
 /// Reads the file `source` names and resolves it, as the server does at start
 /// and on `source-file`. `shell_env` is `$SHELL`.
 ///
 /// # Errors
 ///
-/// A message of the form `{path}: {problem}`, ready to show the user.
+/// [`LoadError`], which displays as `{path}: {problem}`, ready to show the
+/// user.
 pub fn load_server_config(
     source: &ConfigSource,
     shell_env: Option<&str>,
-) -> Result<ServerConfig, String> {
-    let path = source.path.display();
-    let config = flummux_config::load(source).map_err(|e| format!("{path}: {e}"))?;
-    ServerConfig::resolve(&config, shell_env).map_err(|e| format!("{path}: {e}"))
+) -> Result<ServerConfig, LoadError> {
+    let config = flummux_config::load(source).map_err(|e| LoadError::Config {
+        path: source.path.clone(),
+        source: e,
+    })?;
+    ServerConfig::resolve(&config, shell_env).map_err(|e| LoadError::Settings {
+        path: source.path.clone(),
+        source: e,
+    })
 }
 
 /// A binding table the schema cannot flatten, as a settings error.

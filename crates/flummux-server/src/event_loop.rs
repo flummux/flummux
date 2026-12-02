@@ -17,7 +17,7 @@ use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::pty::{PaneEvent, PtySpawner};
-use crate::settings::{ServerConfig, load_server_config};
+use crate::settings::{LoadError, ServerConfig, load_server_config};
 use crate::state::{Effect, ReloadEnv, State};
 
 /// How many messages may queue for the state task.
@@ -83,7 +83,7 @@ pub(crate) enum StateMsg {
         /// The request it answers.
         seq: u64,
         /// The configuration, or why there is none.
-        result: Result<ServerConfig, String>,
+        result: Result<ServerConfig, LoadError>,
     },
     /// The server is stopping.
     Shutdown,
@@ -294,10 +294,7 @@ async fn load_config(
 ) {
     let loaded =
         tokio::task::spawn_blocking(move || load_server_config(&source, shell.as_deref())).await;
-    let result = loaded.unwrap_or_else(|err| {
-        tracing::error!(%err, "the configuration loader failed");
-        Err(format!("the configuration loader failed: {err}"))
-    });
+    let result = loaded.map_err(LoadError::from).and_then(|result| result);
     if inbox
         .send(StateMsg::ConfigLoaded { seq, result })
         .await

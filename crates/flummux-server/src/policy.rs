@@ -55,7 +55,7 @@ pub(crate) enum Rule {
 
 /// What agents may do. Humans are never restricted.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Policy {
+pub(crate) struct Policy {
     /// Overrides of the defaults in [`access`].
     rules: BTreeMap<CommandKind, Rule>,
     /// Which panes agents may type into.
@@ -65,9 +65,11 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// The default: agents may create sessions and type into their own panes.
+    /// The default: agents may create sessions and windows, split, resize and
+    /// zoom panes, and type into their own panes. Everything else is refused.
+    #[cfg(test)]
     #[must_use]
-    pub fn safe() -> Policy {
+    pub(crate) fn safe() -> Policy {
         Policy {
             rules: BTreeMap::new(),
             input: InputMode::OwnPanes,
@@ -77,8 +79,9 @@ impl Policy {
 
     /// A policy that additionally lets agents run `kinds` and applies `input`,
     /// without warnings.
+    #[cfg(test)]
     #[must_use]
-    pub fn with_dangerous(
+    pub(crate) fn with_dangerous(
         kinds: impl IntoIterator<Item = CommandKind>,
         input: InputMode,
     ) -> Policy {
@@ -94,7 +97,7 @@ impl Policy {
     /// # Errors
     /// An unknown kind, a kind in two lists, `send-input` in a list, or a kind
     /// agents may never be granted in `allow` or `request`.
-    pub fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
+    pub(crate) fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
         let lists = [
             ("allow", Rule::Allow, &agents.allow),
             ("request", Rule::Request, &agents.request),
@@ -151,7 +154,7 @@ impl Policy {
 
     /// What the config grants that the user should be told about.
     #[must_use]
-    pub fn warnings(&self) -> &[String] {
+    pub(crate) fn warnings(&self) -> &[String] {
         &self.warnings
     }
 }
