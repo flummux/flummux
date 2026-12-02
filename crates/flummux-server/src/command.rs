@@ -43,6 +43,35 @@ impl Direction {
     }
 }
 
+/// Which window of a session to select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WindowTarget {
+    /// The window with this index.
+    Index(u32),
+    /// The window with the next higher index, wrapping to the lowest.
+    Next,
+    /// The window with the next lower index, wrapping to the highest.
+    Previous,
+    /// The window that was active before the current one.
+    Last,
+}
+
+/// Which pane of a window to select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaneTarget {
+    /// This pane, which must be in the window.
+    Id(PaneId),
+    /// The pane next to the active one in this direction, wrapping at the
+    /// window's edges.
+    Towards(Direction),
+    /// The pane after the active one in layout order, wrapping.
+    Next,
+    /// The pane before the active one in layout order, wrapping.
+    Previous,
+    /// The pane that was active before the current one.
+    Last,
+}
+
 /// Who is asking for a state change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
@@ -124,6 +153,35 @@ pub enum Command {
         /// Whether the new window becomes the session's active window.
         focus: bool,
     },
+    /// Make another window of a session the active one.
+    SelectWindow {
+        /// The session whose active window changes.
+        session: SessionId,
+        /// The window to select.
+        target: WindowTarget,
+    },
+    /// Make another pane of a window the active one, unzooming the window
+    /// if that pane is not the active pane.
+    SelectPane {
+        /// The window whose active pane changes.
+        window: WindowId,
+        /// The pane to select.
+        target: PaneTarget,
+    },
+    /// Move a border of a pane, unzooming its window.
+    ResizePane {
+        /// The pane to resize.
+        pane: PaneId,
+        /// Which way to move its border.
+        direction: Direction,
+        /// How many cells to move it by.
+        cells: u16,
+    },
+    /// Toggle whether a window's active pane fills the whole window.
+    ZoomPane {
+        /// The window to zoom or unzoom.
+        window: WindowId,
+    },
 }
 
 /// The kind of a [`Command`], used by policy and config.
@@ -143,10 +201,16 @@ pub enum CommandKind {
     SplitPane,
     /// [`Command::NewWindow`].
     NewWindow,
-    /// Moving a window's focus to another pane.
+    /// Moving a window's focus to another pane: [`Command::SelectPane`], or
+    /// a focusing [`Command::SplitPane`].
     SelectPane,
-    /// Moving a session's focus to another window.
+    /// Moving a session's focus to another window: [`Command::SelectWindow`],
+    /// or a focusing [`Command::NewWindow`].
     SelectWindow,
+    /// [`Command::ResizePane`].
+    ResizePane,
+    /// [`Command::ZoomPane`].
+    ZoomPane,
 }
 
 impl fmt::Display for CommandKind {
@@ -161,6 +225,8 @@ impl fmt::Display for CommandKind {
             CommandKind::NewWindow => "new-window",
             CommandKind::SelectPane => "select-pane",
             CommandKind::SelectWindow => "select-window",
+            CommandKind::ResizePane => "resize-pane",
+            CommandKind::ZoomPane => "zoom-pane",
         })
     }
 }
@@ -189,6 +255,10 @@ kind_by_name!(
     SendInput,
     SplitPane,
     NewWindow,
+    SelectWindow,
+    SelectPane,
+    ResizePane,
+    ZoomPane,
 );
 
 impl Command {
@@ -239,6 +309,23 @@ pub enum Outcome {
         /// Its pane.
         pane: PaneId,
     },
+    /// A session's active window is this one.
+    WindowSelected {
+        /// The selected window.
+        window: WindowId,
+    },
+    /// A window's active pane is this one.
+    PaneSelected {
+        /// The selected pane.
+        pane: PaneId,
+    },
+    /// A pane's border was moved.
+    PaneResized,
+    /// A window's zoom was toggled.
+    ZoomToggled {
+        /// Whether the window is now zoomed.
+        zoomed: bool,
+    },
 }
 
 /// Why a command failed. Messages are user-facing.
@@ -268,6 +355,18 @@ pub enum CommandError {
     /// No session has this id.
     #[error("can't find session: {0}")]
     UnknownSession(SessionId),
+    /// No window has this id.
+    #[error("can't find window: {0}")]
+    WindowNotFound(WindowId),
+    /// The session has no window with this index.
+    #[error("can't find window: {0}")]
+    WindowIndexNotFound(u32),
+    /// The session has no window that was active before the current one.
+    #[error("no last window")]
+    NoLastWindow,
+    /// The window has no pane that was active before the current one.
+    #[error("no last pane")]
+    NoLastPane,
     /// The pane has too few cells to split.
     #[error("pane {0} is too small to split")]
     PaneTooSmall(PaneId),
@@ -318,6 +417,34 @@ mod tests {
             ),
             (split(true), CommandKind::SplitPane),
             (new_window(true), CommandKind::NewWindow),
+            (
+                Command::SelectWindow {
+                    session: SessionId(0),
+                    target: WindowTarget::Next,
+                },
+                CommandKind::SelectWindow,
+            ),
+            (
+                Command::SelectPane {
+                    window: WindowId(0),
+                    target: PaneTarget::Last,
+                },
+                CommandKind::SelectPane,
+            ),
+            (
+                Command::ResizePane {
+                    pane: PaneId(0),
+                    direction: Direction::Left,
+                    cells: 1,
+                },
+                CommandKind::ResizePane,
+            ),
+            (
+                Command::ZoomPane {
+                    window: WindowId(0),
+                },
+                CommandKind::ZoomPane,
+            ),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);
@@ -369,5 +496,15 @@ mod tests {
             CommandError::PaneTooSmall(PaneId(2)).to_string(),
             "pane %2 is too small to split"
         );
+        assert_eq!(
+            CommandError::WindowNotFound(WindowId(3)).to_string(),
+            "can't find window: @3"
+        );
+        assert_eq!(
+            CommandError::WindowIndexNotFound(3).to_string(),
+            "can't find window: 3"
+        );
+        assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
+        assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");
     }
 }

@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use super::{PaneLoc, Start, State, move_focus};
-use crate::command::{Actor, CommandError, Outcome};
+use crate::command::{Actor, CommandError, Outcome, WindowTarget};
+use crate::layout::cycle;
 use crate::model::{Session, SessionId, Window, WindowId};
 
 impl State {
@@ -32,6 +33,20 @@ impl State {
             window,
             pane: pane_id,
         })
+    }
+
+    pub(super) fn select_window(
+        &mut self,
+        session: SessionId,
+        target: WindowTarget,
+    ) -> Result<Outcome, CommandError> {
+        let found = self.session_mut(session)?;
+        let window = resolve_window(found, target)?;
+        if window != found.active {
+            select(found, window);
+            found.dirty = true;
+        }
+        Ok(Outcome::WindowSelected { window })
     }
 
     /// Removes the window at `loc`, whose last pane exited. If it was
@@ -93,6 +108,28 @@ fn nearest_index(session: &Session, index: u32) -> Option<WindowId> {
         .map(|w| w.id)
 }
 
+/// The window of `session` that `target` names. Stepping through a
+/// one-window session stays on its window.
+fn resolve_window(session: &Session, target: WindowTarget) -> Result<WindowId, CommandError> {
+    let step = |forward| {
+        let mut windows: Vec<&Window> = session.windows.values().collect();
+        windows.sort_by_key(|window| window.index);
+        let order: Vec<WindowId> = windows.iter().map(|window| window.id).collect();
+        cycle(&order, session.active, forward).unwrap_or(session.active)
+    };
+    match target {
+        WindowTarget::Index(index) => session
+            .windows
+            .values()
+            .find(|window| window.index == index)
+            .map(|window| window.id)
+            .ok_or(CommandError::WindowIndexNotFound(index)),
+        WindowTarget::Next => Ok(step(true)),
+        WindowTarget::Previous => Ok(step(false)),
+        WindowTarget::Last => session.last_window.ok_or(CommandError::NoLastWindow),
+    }
+}
+
 /// Makes `window` the active window of `session`, remembering the one it
 /// moved from.
 pub(super) fn select(session: &mut Session, window: WindowId) {
@@ -110,6 +147,9 @@ mod tests {
     use crate::pty::SpawnError;
 
     const W0: WindowId = WindowId(0);
+    const W1: WindowId = WindowId(1);
+    const W2: WindowId = WindowId(2);
+    const W3: WindowId = WindowId(3);
 
     fn session_mut(h: &mut Harness) -> &mut Session {
         h.state.sessions.get_mut(&SessionId(0)).unwrap()
@@ -269,5 +309,89 @@ mod tests {
         assert_eq!(session.last_window, None);
         select(session, window);
         assert_eq!((session.active, session.last_window), (window, Some(W0)));
+    }
+
+    /// Selects `target` in session `$0`.
+    fn select_in_session(target: WindowTarget) -> Command {
+        Command::SelectWindow {
+            session: SessionId(0),
+            target,
+        }
+    }
+
+    /// Selecting `target` in session `$0`, which should select `window`.
+    fn to(target: WindowTarget, window: WindowId) -> (Command, Outcome) {
+        (
+            select_in_session(target),
+            Outcome::WindowSelected { window },
+        )
+    }
+
+    #[test]
+    fn select_window_next_previous_wrap_and_last_toggles() {
+        let (mut h, _rx) = Harness::viewing(16);
+        h.new_window(0, false);
+        h.new_window(0, true);
+        session_mut(&mut h).dirty = false;
+        h.assert_selects(&[to(WindowTarget::Next, W0)]);
+        assert_eq!(h.session(0).last_window, Some(W2));
+        assert!(h.session(0).dirty);
+        let last = WindowTarget::Last;
+        h.assert_selects(&[
+            to(WindowTarget::Previous, W2),
+            to(last, W0),
+            to(last, W2),
+            to(WindowTarget::Previous, W1),
+            to(WindowTarget::Next, W2),
+            to(WindowTarget::Index(0), W0),
+        ]);
+        assert_eq!(h.session(0).last_window, Some(W2));
+    }
+
+    #[test]
+    fn select_window_steps_by_index_not_id() {
+        let (mut h, _rx) = gapped();
+        let (next, previous) = (WindowTarget::Next, WindowTarget::Previous);
+        let steps = [
+            (next, W3),
+            (next, W2),
+            (next, W0),
+            (previous, W2),
+            (previous, W3),
+        ];
+        h.assert_selects(&steps.map(|(target, window)| to(target, window)));
+        h.assert_selects(&[to(WindowTarget::Index(2), W2)]);
+    }
+
+    #[test]
+    fn select_window_missing_index_and_no_last_error() {
+        let (mut h, _rx) = Harness::viewing(16);
+        h.new_window(0, false);
+        let mut error = |cmd: Command| h.run(human(1), cmd).unwrap_err().to_string();
+        let missing = select_in_session(WindowTarget::Index(7));
+        assert_eq!(error(missing), "can't find window: 7");
+        assert_eq!(
+            error(select_in_session(WindowTarget::Last)),
+            "no last window"
+        );
+        let unknown = Command::SelectWindow {
+            session: SessionId(9),
+            target: WindowTarget::Next,
+        };
+        assert_eq!(error(unknown), "can't find session: $9");
+        let session = h.session(0);
+        assert_eq!((session.active, session.last_window), (W0, None));
+    }
+
+    #[test]
+    fn selecting_the_active_window_changes_nothing() {
+        let (mut h, _rx) = Harness::viewing(16);
+        h.assert_selects(&[to(WindowTarget::Next, W0), to(WindowTarget::Previous, W0)]);
+        h.new_window(0, true);
+        session_mut(&mut h).dirty = false;
+        h.assert_selects(&[to(WindowTarget::Index(1), W1)]);
+        let session = h.session(0);
+        assert_eq!(session.last_window, Some(W0));
+        assert!(!session.dirty);
     }
 }

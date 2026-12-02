@@ -8,7 +8,7 @@ use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use crate::keys::PrefixDecoder;
-use crate::layout::Layout;
+use crate::layout::{Layout, Rect, Separator};
 use crate::pty::PaneHandle;
 use crate::render::Grid;
 use crate::screen::Screen;
@@ -101,6 +101,25 @@ impl Window {
         }
     }
 
+    /// The panes on show and where: each pane at its rectangle, or only the
+    /// active pane over the whole window when zoomed.
+    pub(crate) fn visible_rects(&self) -> Vec<(PaneId, Rect)> {
+        if self.zoomed {
+            vec![(self.active, self.layout.whole())]
+        } else {
+            self.layout.rects()
+        }
+    }
+
+    /// The separators on show: none when zoomed.
+    pub(crate) fn visible_separators(&self) -> Vec<Separator> {
+        if self.zoomed {
+            Vec::new()
+        } else {
+            self.layout.separators()
+        }
+    }
+
     /// The size each pane should be: its rectangle, or the whole window for
     /// a zoomed active pane.
     pub(crate) fn pane_sizes(&self) -> Vec<(PaneId, Size)> {
@@ -142,12 +161,6 @@ impl Session {
     /// The window clients see.
     pub(crate) fn active_window(&self) -> Option<&Window> {
         self.windows.get(&self.active)
-    }
-
-    /// The window clients see, for changing.
-    #[expect(dead_code, reason = "used by select-pane and zoom-pane")]
-    pub(crate) fn active_window_mut(&mut self) -> Option<&mut Window> {
-        self.windows.get_mut(&self.active)
     }
 }
 

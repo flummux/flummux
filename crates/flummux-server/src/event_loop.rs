@@ -231,7 +231,11 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
         | Outcome::Resized
         | Outcome::InputSent
         | Outcome::PaneCreated { .. }
-        | Outcome::WindowCreated { .. } => None,
+        | Outcome::WindowCreated { .. }
+        | Outcome::WindowSelected { .. }
+        | Outcome::PaneSelected { .. }
+        | Outcome::PaneResized
+        | Outcome::ZoomToggled { .. } => None,
     }
 }
 
