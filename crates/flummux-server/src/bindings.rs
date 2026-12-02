@@ -48,8 +48,7 @@ impl KeyTable {
         for (c, binding) in chars {
             table.insert(Key::Char(c), binding);
         }
-        for n in 0..=9 {
-            let digit = char::from_digit(n, 10).unwrap_or('0');
+        for (digit, n) in ('0'..='9').zip(0u32..) {
             let binding = Binding::SelectWindow(WindowTarget::Index(n));
             table.insert(Key::Char(digit), binding);
         }
@@ -137,8 +136,7 @@ mod tests {
         bound(';', Binding::SelectPane(PaneTarget::Last));
         bound('z', Binding::ZoomPane);
         bound('d', Binding::Detach);
-        for n in 0..=9 {
-            let digit = char::from_digit(n, 10).unwrap();
+        for (digit, n) in ('0'..='9').zip(0u32..) {
             bound(digit, Binding::SelectWindow(WindowTarget::Index(n)));
         }
         let mut count = 20;
@@ -169,43 +167,71 @@ mod tests {
         }
     }
 
-    #[test]
-    fn command_for_targets_the_focus() {
-        let client = ClientId(9);
-        let focus = Focus {
-            session: SessionId(1),
-            window: WindowId(2),
-            pane: PaneId(3),
+    /// The commands every binding stands for when the client is `ClientId(9)`
+    /// and looking at session `s`, window `w` and pane `p`.
+    fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 7] {
+        let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
+        let open = |axis| Command::SplitPane {
+            pane,
+            axis,
+            command: None,
+            cwd: None,
+            focus: true,
         };
-        let cases = [
-            (Binding::Detach, "DetachClient { client: ClientId(9) }"),
+        [
             (
-                Binding::SplitPane(Axis::TopBottom),
-                "SplitPane { pane: PaneId(3), axis: TopBottom, command: None, cwd: None, focus: true }",
+                Binding::Detach,
+                Command::DetachClient {
+                    client: ClientId(9),
+                },
             ),
+            (Binding::SplitPane(Axis::TopBottom), open(Axis::TopBottom)),
             (
                 Binding::NewWindow,
-                "NewWindow { session: SessionId(1), command: None, cwd: None, focus: true }",
+                Command::NewWindow {
+                    session,
+                    command: None,
+                    cwd: None,
+                    focus: true,
+                },
             ),
             (
                 Binding::SelectWindow(WindowTarget::Last),
-                "SelectWindow { session: SessionId(1), target: Last }",
+                Command::SelectWindow {
+                    session,
+                    target: WindowTarget::Last,
+                },
             ),
             (
                 Binding::SelectPane(PaneTarget::Next),
-                "SelectPane { window: WindowId(2), target: Next }",
+                Command::SelectPane {
+                    window,
+                    target: PaneTarget::Next,
+                },
             ),
             (
                 Binding::ResizePane(Direction::Left, 5),
-                "ResizePane { pane: PaneId(3), direction: Left, cells: 5 }",
+                Command::ResizePane {
+                    pane,
+                    direction: Direction::Left,
+                    cells: 5,
+                },
             ),
-            (Binding::ZoomPane, "ZoomPane { window: WindowId(2) }"),
-        ];
-        for (binding, command) in cases {
-            assert_eq!(
-                format!("{:?}", command_for(&binding, client, focus)),
-                command
-            );
+            (Binding::ZoomPane, Command::ZoomPane { window }),
+        ]
+    }
+
+    #[test]
+    fn command_for_targets_the_focus() {
+        for (s, w, p) in [(1, 2, 3), (4, 5, 6)] {
+            let focus = Focus {
+                session: SessionId(s),
+                window: WindowId(w),
+                pane: PaneId(p),
+            };
+            for (binding, command) in expected(s, w, p) {
+                assert_eq!(command_for(&binding, ClientId(9), focus), command);
+            }
         }
     }
 }
