@@ -3,6 +3,7 @@
 use flummux_protocol::{Cell, CellWidth, Color, Cursor, Size};
 
 use super::Grid;
+use super::highlight::BorderStyle;
 use crate::command::Axis;
 use crate::layout::{Rect, Separator};
 use crate::screen::Snapshot;
@@ -16,6 +17,8 @@ pub(crate) struct PaneView {
     pub(crate) rect: Rect,
     /// What the pane currently shows.
     pub(crate) snapshot: Snapshot,
+    /// A highlight that overrides the active border colour around this pane.
+    pub(crate) border: Option<BorderStyle>,
 }
 
 /// Everything needed to draw one window.
@@ -41,6 +44,7 @@ impl View {
                     rows: snapshot.size.rows,
                 },
                 snapshot,
+                border: None,
             }],
             separators: Vec::new(),
             active: 0,
@@ -124,20 +128,34 @@ fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
 
 /// Draws every separator cell, coloured when it touches the active pane.
 fn draw_borders(cells: &mut [Cell], client: Size, view: &View, active: Option<Rect>) {
-    let highlight = active.map(grown);
+    let active_zone = active.map(grown);
     for sep in &view.separators {
         for row in sep.rect.row..sep.rect.bottom().min(client.rows) {
             for col in sep.rect.col..sep.rect.right().min(client.cols) {
                 let index = usize::from(row) * usize::from(client.cols) + usize::from(col);
                 let mut cell = Cell::blank();
                 cell.ch = glyph(&view.separators, sep.axis, col, row);
-                if highlight.is_some_and(|h| h.contains(col, row)) {
+                if active_zone.is_some_and(|zone| zone.contains(col, row)) {
                     cell.fg = ACTIVE_BORDER;
+                }
+                if let Some(style) = highlight_at(&view.panes, col, row) {
+                    cell.fg = style.fg;
+                    cell.attrs = style.attrs;
                 }
                 cells[index] = cell;
             }
         }
     }
+}
+
+/// The style of the last highlighted pane whose grown rectangle covers the
+/// cell at `col`, `row`.
+fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<BorderStyle> {
+    panes
+        .iter()
+        .rev()
+        .find(|pane| pane.border.is_some() && grown(pane.rect).contains(col, row))
+        .and_then(|pane| pane.border)
 }
 
 /// `rect` extended by one cell on every side.
@@ -192,7 +210,7 @@ mod tests {
     use super::super::tests::{at, snapshot, text};
     use super::super::*;
     use super::*;
-    use flummux_protocol::TermModes;
+    use flummux_protocol::{Attrs, TermModes};
 
     fn r(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
         Rect {
@@ -208,7 +226,11 @@ mod tests {
     }
 
     fn pane(rect: Rect, snapshot: Snapshot) -> PaneView {
-        PaneView { rect, snapshot }
+        PaneView {
+            rect,
+            snapshot,
+            border: None,
+        }
     }
 
     fn sep(rect: Rect, axis: Axis) -> Separator {
@@ -327,6 +349,78 @@ mod tests {
         assert!((4..7).all(|col| at(&g, 2, col).fg == ACTIVE_BORDER));
         assert_eq!(at(&g, 3, 0).fg, Color::Default);
         assert_eq!(at(&g, 0, 3).fg, Color::Default);
+    }
+
+    const HIGHLIGHT: BorderStyle = BorderStyle {
+        fg: Color::Indexed(3),
+        attrs: Attrs::BOLD,
+    };
+    const OTHER: BorderStyle = BorderStyle {
+        fg: Color::Indexed(5),
+        attrs: Attrs::DIM,
+    };
+
+    fn side_by_side(left: Option<BorderStyle>, right: Option<BorderStyle>) -> View {
+        let mut view = View {
+            panes: vec![
+                pane(r(0, 0, 3, 5), snap(3, 5, &[])),
+                pane(r(4, 0, 3, 5), snap(3, 5, &[])),
+            ],
+            separators: vec![sep(r(3, 0, 1, 5), Axis::LeftRight)],
+            active: 0,
+        };
+        view.panes[0].border = left;
+        view.panes[1].border = right;
+        view
+    }
+
+    #[test]
+    fn highlighted_pane_border_overrides_active_green() {
+        let g = compose(Size::new(7, 5), &side_by_side(None, Some(HIGHLIGHT)));
+        for row in 0..5 {
+            let cell = at(&g, row, 3);
+            assert_eq!((cell.fg, cell.attrs), (HIGHLIGHT.fg, HIGHLIGHT.attrs));
+        }
+        let g = compose(Size::new(7, 5), &side_by_side(None, None));
+        assert!((0..5).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+        assert!((0..5).all(|row| at(&g, row, 3).attrs == Attrs::EMPTY));
+    }
+
+    #[test]
+    fn highlight_applies_to_the_active_pane_itself() {
+        let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), None));
+        assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+    }
+
+    #[test]
+    fn highlight_stays_inside_its_own_grown_rect() {
+        let mut view = three(0);
+        view.panes[2].border = Some(HIGHLIGHT);
+        let g = compose(Size::new(7, 5), &view);
+        assert_eq!(at(&g, 3, 3).fg, HIGHLIGHT.fg);
+        assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT.fg));
+        assert_eq!(at(&g, 0, 3).fg, ACTIVE_BORDER);
+        assert_eq!(at(&g, 0, 3).attrs, Attrs::EMPTY);
+        assert_eq!(at(&g, 1, 3).fg, ACTIVE_BORDER);
+    }
+
+    #[test]
+    fn later_highlighted_pane_wins_a_shared_cell() {
+        let g = compose(Size::new(7, 5), &side_by_side(Some(HIGHLIGHT), Some(OTHER)));
+        assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER.fg));
+        let g = compose(Size::new(7, 5), &side_by_side(Some(OTHER), Some(HIGHLIGHT)));
+        assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT.fg));
+    }
+
+    #[test]
+    fn highlight_without_borders_draws_nothing() {
+        let mut highlighted = View::single(snap(4, 2, &["ab"]));
+        highlighted.panes[0].border = Some(HIGHLIGHT);
+        let plain = View::single(snap(4, 2, &["ab"]));
+        assert_eq!(
+            compose(Size::new(4, 2), &highlighted),
+            compose(Size::new(4, 2), &plain)
+        );
     }
 
     #[test]

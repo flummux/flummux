@@ -5,6 +5,7 @@
 //! ships only what changed.
 
 mod compose;
+mod highlight;
 
 use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
