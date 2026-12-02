@@ -160,7 +160,7 @@ right = "L"
 
 ### A calmer look
 
-Grey borders, double lines and no pulse when focus moves:
+Grey borders, double lines and a steady highlight instead of a pulse:
 
 ```toml
 [options]
@@ -170,8 +170,8 @@ pane-border-lines = "double"
 pane-highlight-pulse = []
 ```
 
-`pane-highlight-pulse` lists the effects of the flash that marks a pane. An
-empty list turns the flash off. The other values are `"colour"` and
+`pane-highlight-pulse` lists the effects of the pulse that marks a pane. An
+empty list makes the highlight steady instead of pulsing. The other values are `"colour"` and
 `"brightness"`. `pane-border-lines` can also be `single`, `heavy` or `simple`
 (plain ASCII, for terminals without line-drawing characters).
 
@@ -229,7 +229,7 @@ changes that. You have three lists, which name command kinds:
 
 - `allow`: agents may run these.
 - `request`: agents need your confirmation.
-- `deny`: agents may never run these, even kinds they have by default.
+- `deny`: agents are refused these, even kinds they have by default.
 
 The kind names and their defaults are in the
 [reference](configuration.md#agent-policy).
