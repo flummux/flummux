@@ -7,7 +7,7 @@ use flummux_config::ConfigSource;
 
 use super::State;
 use crate::command::{CommandError, Outcome};
-use crate::settings::ServerConfig;
+use crate::settings::{LoadError, ServerConfig};
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits on the disk.
@@ -80,7 +80,7 @@ impl State {
     /// Handles the result of load `seq`. Only the latest request counts, so
     /// a slow older read cannot replace a newer one's configuration. A
     /// failed load is logged and changes nothing.
-    pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, String>) {
+    pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, LoadError>) {
         if seq != self.reloads_issued {
             tracing::debug!(
                 seq,

@@ -24,6 +24,6 @@ pub use command::{
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};
-pub use policy::{Denied, Policy};
+pub use policy::Denied;
 pub use pty::SpawnError;
-pub use settings::{ServerConfig, SettingsError, load_server_config};
+pub use settings::{LoadError, ServerConfig, SettingsError, load_server_config};

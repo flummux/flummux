@@ -3,11 +3,11 @@ use flummux_protocol::Color;
 use super::keys::{assert_no_write, cell_at};
 
 use super::*;
-use crate::testing::config_from;
+use crate::testing::{config_from, load_error};
 
 /// A reload result. No reload was requested through a command, so the
 /// current request is number 0.
-fn loaded(result: Result<ServerConfig, String>) -> StateMsg {
+fn loaded(result: Result<ServerConfig, LoadError>) -> StateMsg {
     StateMsg::ConfigLoaded { seq: 0, result }
 }
 
@@ -95,7 +95,7 @@ async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
 async fn failed_reload_keeps_the_running_keys() {
     let rig = Rig::start();
     let (_rx, mut pane) = rig.create_with_pane().await;
-    rig.send(loaded(Err("/c.toml: bad".into()))).await;
+    rig.send(loaded(Err(load_error("/c.toml")))).await;
     rig.input(1, b"\x02cz").await;
     rig.settle().await;
     let mut second = rig.pane(PaneId(1));

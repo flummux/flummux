@@ -6,7 +6,7 @@ use super::super::harness::{Harness, WindowId, agent, human};
 use super::*;
 use crate::command::{Axis, Command, CommandKind, PaneTarget};
 use crate::policy::Policy;
-use crate::testing::config_from;
+use crate::testing::{config_from, load_error};
 
 fn source(path: &str) -> ConfigSource {
     ConfigSource {
@@ -132,8 +132,7 @@ fn failed_reload_changes_nothing() {
     h.state
         .apply_config(config_from("[options]\nprefix = \"C-a\"\n"));
     let before = h.state.config.clone();
-    h.state
-        .config_loaded(0, Err("/c.toml: [options] prefix: bad".into()));
+    h.state.config_loaded(0, Err(load_error("/c.toml")));
     assert_eq!(h.state.config, before);
 }
 
@@ -169,7 +168,7 @@ fn only_the_latest_reload_counts() {
     assert_eq!(h.state.config, newer);
 
     h.run(human(1), source_file(None)).unwrap();
-    h.state.config_loaded(3, Err("/own.toml: bad".into()));
+    h.state.config_loaded(3, Err(load_error("/own.toml")));
     h.state.config_loaded(2, Ok(older.clone()));
     assert_eq!(h.state.config, newer, "an older success must not win");
 }

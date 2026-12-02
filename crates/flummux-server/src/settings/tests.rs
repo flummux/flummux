@@ -105,7 +105,7 @@ fn defaults_resolve() {
     assert_eq!(resolved, ServerConfig::defaults(Some("/bin/sh")));
 }
 
-fn load_text(text: &str) -> (String, Result<ServerConfig, String>) {
+fn load_text(text: &str) -> (String, Result<ServerConfig, LoadError>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     std::fs::write(&path, text).unwrap();
@@ -126,13 +126,13 @@ fn load_server_config_reads_and_resolves() {
 #[test]
 fn load_server_config_errors_name_the_file_once() {
     let (path, syntax) = load_text("[options\n");
-    let syntax = syntax.unwrap_err();
+    let syntax = syntax.unwrap_err().to_string();
     assert!(syntax.starts_with(&format!("{path}: ")), "{syntax}");
     assert_eq!(syntax.matches(&path).count(), 1, "{syntax}");
 
     let (path, setting) = load_text("[options]\ndefault-terminal = \"\"\n");
     assert_eq!(
-        setting.unwrap_err(),
+        setting.unwrap_err().to_string(),
         format!("{path}: [options] default-terminal: the terminal name cannot be empty")
     );
 
@@ -140,9 +140,17 @@ fn load_server_config_errors_name_the_file_once() {
         path: "/nonexistent/flummux.toml".into(),
         required: true,
     };
-    let err = load_server_config(&missing, None).unwrap_err();
+    let err = load_server_config(&missing, None).unwrap_err().to_string();
     assert!(
         err.starts_with("/nonexistent/flummux.toml: cannot read: "),
         "{err}"
     );
+}
+
+#[test]
+fn base_index_above_i32_max_is_rejected() {
+    let at_limit = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs());
+    assert!(at_limit.is_ok());
+    let err = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs() + 1).unwrap_err();
+    assert_eq!(err.at, "[options] base-index");
 }
