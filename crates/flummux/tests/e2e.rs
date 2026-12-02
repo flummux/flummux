@@ -58,9 +58,9 @@ impl Harness {
         self.dir.path().join("flummux").join(&self.socket)
     }
 
-    /// Runs `flummux -L <socket> <args>` on an 80x24 PTY with a controlled
-    /// environment and `extra` variables.
-    fn run(&self, args: &[&str], extra: &[(&str, &str)]) -> Terminal {
+    /// The environment every test process runs in: controlled, with `extra`
+    /// variables added.
+    fn env(&self, extra: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         let path = self.dir.path().as_os_str().to_owned();
         let mut env: Vec<(OsString, OsString)> = vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
@@ -71,16 +71,27 @@ impl Harness {
             ("TERM".into(), "xterm-256color".into()),
         ];
         env.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        env
+    }
+
+    /// `flummux -L <socket> <args>`.
+    fn command_line(&self, args: &[&str]) -> Vec<OsString> {
         let mut command_line: Vec<OsString> = vec![
             env!("CARGO_BIN_EXE_flummux").into(),
             "-L".into(),
             (&self.socket).into(),
         ];
         command_line.extend(args.iter().map(OsString::from));
+        command_line
+    }
+
+    /// Runs `flummux -L <socket> <args>` on an 80x24 PTY with a controlled
+    /// environment and `extra` variables.
+    fn run(&self, args: &[&str], extra: &[(&str, &str)]) -> Terminal {
         let cmd = PtyCommand {
-            argv: command_line,
+            argv: self.command_line(args),
             cwd: Some(self.dir.path().to_owned()),
-            env,
+            env: self.env(extra),
             clear_env: true,
         };
         let (pty, child) = spawn(&cmd, SIZE).expect("start flummux");
@@ -91,6 +102,33 @@ impl Harness {
             child,
             seen: Vec::new(),
         }
+    }
+
+    /// Runs `flummux -L <socket> <args>` to completion with no terminal and
+    /// returns how it exited and what it wrote to stderr.
+    ///
+    /// For tests that only check a message. A PTY drops what the process
+    /// wrote if it exits before the master side is read, which happens under
+    /// load; a pipe keeps it until read.
+    async fn run_to_end(&self, args: &[&str]) -> (ExitStatus, String) {
+        let invocation = self.command_line(args);
+        let output = tokio::process::Command::new(&invocation[0])
+            .args(&invocation[1..])
+            .current_dir(self.dir.path())
+            .env_clear()
+            .envs(self.env(&[]))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output();
+        let output = timeout(GUARD, output)
+            .await
+            .expect("exits in time")
+            .expect("start flummux");
+        (
+            output.status,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
     }
 
     /// Waits until the server has exited and removed its socket.
@@ -296,9 +334,8 @@ const NEW_DETACHED: &[&str] = &["new", "-d", "--", "/bin/sh", "-c", READY_THEN_C
 async fn bad_config_is_reported_before_start() {
     let h = Harness::new("c1");
     h.write_default_config("[options]\nprefx = 1\n");
-    let mut term = h.run(NEW_DETACHED, &[]);
-    assert_eq!(term.finish().await.code(), Some(1));
-    let out = term.output();
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{out}");
     assert!(out.contains("config.toml"), "{out}");
     assert!(out.contains("prefx"), "{out}");
     assert!(!h.socket_path().exists(), "no server was started");
@@ -307,13 +344,11 @@ async fn bad_config_is_reported_before_start() {
 #[tokio::test]
 async fn explicit_missing_file_is_an_error() {
     let h = Harness::new("c2");
-    let mut term = h.run(&["-f", "/nonexistent.toml", "new", "-d"], &[]);
-    assert_eq!(term.finish().await.code(), Some(1));
-    assert!(
-        term.output().contains("/nonexistent.toml"),
-        "{}",
-        term.output()
-    );
+    let (status, out) = h
+        .run_to_end(&["-f", "/nonexistent.toml", "new", "-d"])
+        .await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(out.contains("/nonexistent.toml"), "{out}");
     assert!(!h.socket_path().exists(), "no server was started");
 }
 
@@ -334,18 +369,17 @@ async fn relative_f_is_resolved_against_client_cwd() {
 #[tokio::test]
 async fn missing_default_config_is_fine() {
     let h = Harness::new("c4");
-    let mut term = h.run(NEW_DETACHED, &[]);
-    assert!(term.finish().await.success());
-    assert_eq!(term.output(), "");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
+    assert_eq!(out, "");
 }
 
 #[tokio::test]
 async fn dangerous_allow_warns_but_starts() {
     let h = Harness::new("c5");
     h.write_default_config("[agents]\nallow = [\"select-pane\"]\n");
-    let mut term = h.run(NEW_DETACHED, &[]);
-    assert!(term.finish().await.success());
-    let out = term.output();
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
     assert!(
         out.contains("agents may run dangerous actions: select-pane"),
         "{out}"
@@ -358,7 +392,7 @@ async fn dangerous_allow_warns_but_starts() {
 async fn warning_false_silences_the_warning() {
     let h = Harness::new("c6");
     h.write_default_config("[agents]\nallow = [\"select-pane\"]\nwarning = false\n");
-    let mut term = h.run(NEW_DETACHED, &[]);
-    assert!(term.finish().await.success());
-    assert_eq!(term.output(), "");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
+    assert_eq!(out, "");
 }
