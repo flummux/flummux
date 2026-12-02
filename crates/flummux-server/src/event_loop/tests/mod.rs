@@ -4,7 +4,10 @@ use flummux_protocol::{CellRun, DetachReason, FrameUpdate};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
+use flummux_config::{BindingSpec, Config, Origin};
+
 use super::*;
+use crate::bindings::KeyTable;
 use crate::model::PaneId;
 use crate::policy::Policy;
 use crate::pty::PaneRequest;
@@ -37,7 +40,17 @@ impl Rig {
     /// Starts with `queued` already in the inbox, so the state task finds
     /// them in this order whatever the scheduling.
     fn start_with(queued: Vec<StateMsg>) -> Rig {
-        let (state, spawned, receivers) = fake_state(Policy::safe(), 16);
+        Rig::run(KeyTable::defaults(), queued)
+    }
+
+    /// Starts with `keys` as the key table.
+    fn start_keyed(keys: KeyTable) -> Rig {
+        Rig::run(keys, Vec::new())
+    }
+
+    fn run(keys: KeyTable, queued: Vec<StateMsg>) -> Rig {
+        let (mut state, spawned, receivers) = fake_state(Policy::safe(), 16);
+        state.set_keys(keys);
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");

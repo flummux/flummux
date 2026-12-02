@@ -1,7 +1,14 @@
+use flummux_config::Config;
+
 use super::*;
+use crate::bindings::KeyTable;
+
+fn table() -> KeyTable {
+    KeyTable::defaults()
+}
 
 fn feed(bytes: &[u8]) -> Vec<InputAction> {
-    PrefixDecoder::default().feed(bytes)
+    PrefixDecoder::default().feed(bytes, &table())
 }
 
 fn forward(bytes: &[u8]) -> InputAction {
@@ -18,10 +25,24 @@ fn plain_bytes_forward() {
 }
 
 #[test]
-fn double_prefix_sends_literal() {
-    assert_eq!(feed(b"\x02\x02"), [forward(b"\x02")]);
-    // A literal prefix joins the bytes around it rather than splitting them.
-    assert_eq!(feed(b"a\x02\x02b"), [forward(b"a\x02b")]);
+fn double_prefix_is_a_key() {
+    assert_eq!(feed(b"\x02\x02"), [key("C-b")]);
+    assert_eq!(
+        feed(b"a\x02\x02b"),
+        [forward(b"a"), key("C-b"), forward(b"b")]
+    );
+}
+
+#[test]
+fn the_prefixes_come_from_the_table() {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    let keys = KeyTable::from_specs("C-a", "`", 500, &specs).expect("valid prefixes");
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x02", &keys), [forward(b"\x02")]);
+    assert_eq!(decoder.feed(b"\x01c", &keys), [key("c")]);
+    assert_eq!(decoder.feed(b"`c", &keys), [key("c")]);
+    assert_eq!(decoder.feed(b"\x01`", &keys), [key("`")]);
+    assert_eq!(decoder.feed(b"`\x01", &keys), [key("C-a")]);
 }
 
 #[test]
@@ -32,8 +53,8 @@ fn prefix_then_char_is_a_key() {
 #[test]
 fn prefix_split_across_reads() {
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02"), []);
-    assert_eq!(keys.feed(b"d"), [key("d")]);
+    assert_eq!(keys.feed(b"\x02", &table()), []);
+    assert_eq!(keys.feed(b"d", &table()), [key("d")]);
 }
 
 #[test]
@@ -54,7 +75,10 @@ fn prefix_arrow_forms() {
 fn assert_decodes(input: &[u8], expected: &str) {
     assert_eq!(feed(input), [key(expected)], "{input:?}");
     let mut keys = PrefixDecoder::default();
-    let one_at_a_time: Vec<_> = input.iter().flat_map(|&b| keys.feed(&[b])).collect();
+    let one_at_a_time: Vec<_> = input
+        .iter()
+        .flat_map(|&b| keys.feed(&[b], &table()))
+        .collect();
     assert_eq!(one_at_a_time, [key(expected)], "{input:?} byte by byte");
 }
 
@@ -114,10 +138,10 @@ fn sequence_split_across_reads() {
     let mut keys = PrefixDecoder::default();
     let bytes = b"\x02\x1b[1;5A";
     for &byte in &bytes[..6] {
-        assert_eq!(keys.feed(&[byte]), []);
+        assert_eq!(keys.feed(&[byte], &table()), []);
     }
-    assert_eq!(keys.feed(&bytes[6..]), [key("C-Up")]);
-    assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    assert_eq!(keys.feed(&bytes[6..], &table()), [key("C-Up")]);
+    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
 }
 
 #[test]
@@ -138,16 +162,16 @@ fn overlong_csi_is_abandoned() {
     bytes.extend([b'1'; 17]);
     bytes.push(b'A');
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(&bytes), [forward(b"1A")]);
-    assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    assert_eq!(keys.feed(&bytes, &table()), [forward(b"1A")]);
+    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
 }
 
 #[test]
 fn multibyte_char_after_prefix_is_one_key() {
     assert_eq!(feed("\x02é".as_bytes()), [key("é")]);
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02\xc3"), []);
-    assert_eq!(keys.feed(b"\xa9"), [key("é")]);
+    assert_eq!(keys.feed(b"\x02\xc3", &table()), []);
+    assert_eq!(keys.feed(b"\xa9", &table()), [key("é")]);
     assert_eq!(feed("\x02€x".as_bytes()), [key("€"), forward(b"x")]);
 }
 
@@ -162,10 +186,10 @@ fn broken_utf8_after_prefix_never_reaches_the_pane() {
 #[test]
 fn four_byte_char_split_across_three_reads_is_one_key() {
     let mut keys = PrefixDecoder::default();
-    assert_eq!(keys.feed(b"\x02\xf0\x9f"), []);
-    assert_eq!(keys.feed(b"\x98"), []);
-    assert_eq!(keys.feed(b"\x80"), [key("😀")]);
-    assert_eq!(keys.feed(b"z"), [forward(b"z")]);
+    assert_eq!(keys.feed(b"\x02\xf0\x9f", &table()), []);
+    assert_eq!(keys.feed(b"\x98", &table()), []);
+    assert_eq!(keys.feed(b"\x80", &table()), [key("😀")]);
+    assert_eq!(keys.feed(b"z", &table()), [forward(b"z")]);
 }
 
 #[test]
@@ -176,16 +200,16 @@ fn escape_prefixed_arrow_after_prefix_is_a_meta_arrow() {
     assert_eq!(feed(b"\x02\x1b\x1b[Ax"), [meta_up.clone(), forward(b"x")]);
     let mut keys = PrefixDecoder::default();
     for &byte in b"\x02\x1b\x1b[" {
-        assert_eq!(keys.feed(&[byte]), []);
+        assert_eq!(keys.feed(&[byte], &table()), []);
     }
-    assert_eq!(keys.feed(b"A"), [meta_up]);
+    assert_eq!(keys.feed(b"A", &table()), [meta_up]);
     assert_eq!(feed(b"\x02\x1b\x1b[1;5Ax"), [key("C-M-Up"), forward(b"x")]);
 }
 
 #[test]
 fn prefix_after_escape_starts_a_new_key() {
     assert_eq!(feed(b"\x02\x1b\x02d"), [key("d")]);
-    assert_eq!(feed(b"\x02\x1b\x02\x02"), [forward(b"\x02")]);
+    assert_eq!(feed(b"\x02\x1b\x02\x02"), [key("C-b")]);
 }
 
 #[test]

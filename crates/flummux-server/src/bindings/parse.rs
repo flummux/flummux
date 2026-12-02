@@ -306,10 +306,6 @@ fn tokenize(line: &str) -> Result<Vec<String>, CommandLineError> {
 }
 
 /// The binding a tmux command line stands for.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used once the key table is built from config")
-)]
 pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
     let tokens = tokenize(line)?;
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;

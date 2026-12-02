@@ -84,7 +84,7 @@ impl State {
             gone: Vec::new(),
             tick: 0,
             pulse: PulseOptions::default(),
-            keys: KeyTable::tmux_defaults(),
+            keys: KeyTable::defaults(),
         }
     }
 

@@ -1,58 +1,173 @@
+use std::time::Duration;
+
+use flummux_config::Config;
+
 use super::*;
 use crate::model::{PaneId, SessionId, WindowId};
 
+/// `name` as a key.
+fn k(name: &str) -> Key {
+    name.parse().expect("a valid key name")
+}
+
+/// A `[bindings]` entry from the user's file; `None` unbinds the key.
+fn user(key: &str, command: Option<&str>) -> BindingSpec {
+    BindingSpec {
+        key: key.into(),
+        command: command.map(Into::into),
+        repeat: false,
+        origin: Origin::Binding { key: key.into() },
+    }
+}
+
+/// The default bindings with `extra` applied over them, under `prefix`.
+fn build(prefix: &str, extra: Vec<BindingSpec>) -> Result<KeyTable, SettingsError> {
+    let mut config = Config::default();
+    config.options.prefix = prefix.into();
+    let mut specs = config.bindings().expect("the defaults flatten");
+    specs.extend(extra);
+    KeyTable::from_specs(prefix, "none", 500, &specs)
+}
+
+fn with(extra: Vec<BindingSpec>) -> KeyTable {
+    build("C-b", extra).expect("valid specs")
+}
+
+fn bound(keys: &KeyTable, name: &str) -> Option<Binding> {
+    keys.get(&k(name)).map(|b| b.binding.clone())
+}
+
 #[test]
-fn defaults_match_tmux() {
-    let keys = KeyTable::tmux_defaults();
-    let bound = |c: char, binding: Binding| {
-        assert_eq!(
-            keys.get(Key::plain(KeyCode::Char(c))),
-            Some(&binding),
-            "{c:?}"
-        );
+fn defaults_match_m2() {
+    let keys = KeyTable::defaults();
+    let check = |name: &str, binding: Binding| {
+        assert_eq!(bound(&keys, name), Some(binding), "{name:?}");
     };
-    bound('"', Binding::SplitPane(Axis::TopBottom));
-    bound('%', Binding::SplitPane(Axis::LeftRight));
-    bound('c', Binding::NewWindow);
-    bound('n', Binding::SelectWindow(WindowTarget::Next));
-    bound('p', Binding::SelectWindow(WindowTarget::Previous));
-    bound('l', Binding::SelectWindow(WindowTarget::Last));
-    bound('o', Binding::SelectPane(PaneTarget::Next));
-    bound(';', Binding::SelectPane(PaneTarget::Last));
-    bound('z', Binding::ZoomPane);
-    bound('d', Binding::Detach);
+    check("\"", Binding::SplitPane(Axis::TopBottom));
+    check("%", Binding::SplitPane(Axis::LeftRight));
+    check("c", Binding::NewWindow);
+    check("n", Binding::SelectWindow(WindowTarget::Next));
+    check("p", Binding::SelectWindow(WindowTarget::Previous));
+    check("l", Binding::SelectWindow(WindowTarget::Last));
+    check("o", Binding::SelectPane(PaneTarget::Next));
+    check(";", Binding::SelectPane(PaneTarget::Last));
+    check("z", Binding::ZoomPane);
+    check("d", Binding::Detach);
+    check("C-b", Binding::SendPrefix);
     for (digit, n) in ('0'..='9').zip(0u32..) {
-        bound(digit, Binding::SelectWindow(WindowTarget::Index(n)));
+        check(
+            &digit.to_string(),
+            Binding::SelectWindow(WindowTarget::Index(n)),
+        );
     }
-    let mut count = 20;
     let directions = [
-        Direction::Up,
-        Direction::Down,
-        Direction::Left,
-        Direction::Right,
+        ("Up", Direction::Up),
+        ("Down", Direction::Down),
+        ("Left", Direction::Left),
+        ("Right", Direction::Right),
     ];
-    for dir in directions {
-        let arrow = |mods| Key {
-            code: KeyCode::Arrow(dir),
-            mods,
-        };
-        let plain = Binding::SelectPane(PaneTarget::Towards(dir));
-        assert_eq!(keys.get(arrow(Mods::default())), Some(&plain));
-        let ctrl = Binding::ResizePane(dir, 1);
-        assert_eq!(keys.get(arrow(Mods::CTRL)), Some(&ctrl));
-        let meta = Binding::ResizePane(dir, 5);
-        assert_eq!(keys.get(arrow(Mods::META)), Some(&meta));
-        count += 3;
+    for (name, dir) in directions {
+        check(name, Binding::SelectPane(PaneTarget::Towards(dir)));
+        check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
+        check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), count, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 33, "no bindings beyond the defaults");
+    for (key, bound) in &keys.bound {
+        let resizes = matches!(bound.binding, Binding::ResizePane(..));
+        assert_eq!(bound.repeat, resizes, "{key:?}");
+    }
+    assert_eq!(keys.repeat_time, Duration::from_millis(500));
 }
 
 #[test]
 fn deferred_keys_are_unbound() {
-    let keys = KeyTable::tmux_defaults();
-    for c in ['x', '&', ',', '[', ':', '?', ' ', '{', '}', '!', 'q', 'w'] {
-        assert_eq!(keys.get(Key::plain(KeyCode::Char(c))), None, "{c:?}");
+    let keys = KeyTable::defaults();
+    for name in [
+        "x", "&", ",", "[", ":", "?", "Space", "{", "}", "!", "q", "w",
+    ] {
+        assert_eq!(bound(&keys, name), None, "{name:?}");
     }
+}
+
+#[test]
+fn user_spec_overrides_default_key() {
+    let keys = with(vec![user("c", Some("split-window -h"))]);
+    assert_eq!(bound(&keys, "c"), Some(Binding::SplitPane(Axis::LeftRight)));
+}
+
+#[test]
+fn unbind_removes() {
+    let keys = with(vec![user("z", None)]);
+    assert_eq!(bound(&keys, "z"), None);
+    assert_eq!(keys.len(), 32);
+}
+
+fn assert_conflict(first: BindingSpec, second: BindingSpec) {
+    let (at, earlier) = (second.origin.to_string(), first.origin.to_string());
+    let err = build("C-b", vec![first, second]).expect_err("a conflict");
+    assert_eq!(err.at, at);
+    assert!(err.message.contains(&earlier), "{err}");
+}
+
+#[test]
+fn alias_spellings_conflict() {
+    let action = BindingSpec {
+        key: "C-i".into(),
+        command: Some("next-window".into()),
+        repeat: false,
+        origin: Origin::Action {
+            action: "next-window".into(),
+            variant: None,
+        },
+    };
+    let err = build("C-b", vec![action, user("Tab", Some("last-window"))]).expect_err("conflict");
+    assert_eq!(err.at, "[bindings] \"Tab\"");
+    assert!(err.message.contains("[actions] next-window"), "{err}");
+}
+
+#[test]
+fn a_user_unbind_conflicts_with_a_user_binding() {
+    assert_conflict(user("x", Some("last-window")), user("x", None));
+    assert_conflict(user("x", None), user("x", Some("last-window")));
+}
+
+#[test]
+fn bad_key_and_command_name_their_origin() {
+    let at = user("Nope", None).origin.to_string();
+    let err = build("C-b", vec![user("Nope", Some("last-window"))]).expect_err("bad key");
+    assert_eq!(err.at, at);
+    assert!(err.message.contains("Nope"), "{err}");
+    let at = user("q", None).origin.to_string();
+    let err = build("C-b", vec![user("q", Some("split-windw"))]).expect_err("bad command");
+    assert_eq!(err.at, at);
+    assert_eq!(err.message, "unknown command: split-windw");
+}
+
+#[test]
+fn prefix_must_be_one_byte() {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    for (prefix, prefix2, at) in [
+        ("C-Up", "none", "[options] prefix"),
+        ("none", "none", "[options] prefix"),
+        ("C-b", "C-Up", "[options] prefix2"),
+        ("C-b", "Nope", "[options] prefix2"),
+    ] {
+        let err = KeyTable::from_specs(prefix, prefix2, 500, &specs).expect_err("bad prefix");
+        assert_eq!(err.at, at, "{prefix} {prefix2}");
+    }
+    assert!(KeyTable::from_specs("C-b", "none", 500, &specs).is_ok());
+    let keys = KeyTable::from_specs("`", "C-a", 500, &specs).expect("a backtick is a prefix");
+    assert!(keys.is_prefix(b'`') && keys.is_prefix(0x01) && !keys.is_prefix(0x02));
+}
+
+#[test]
+fn prefix_key_can_be_rebound() {
+    let keys = build("C-a", vec![user("C-a", Some("last-window"))]).expect("valid");
+    assert_eq!(
+        bound(&keys, "C-a"),
+        Some(Binding::SelectWindow(WindowTarget::Last))
+    );
+    assert!(keys.is_prefix(0x01));
 }
 
 /// The commands every binding stands for when the client is `ClientId(9)`

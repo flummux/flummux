@@ -5,11 +5,9 @@ mod decode;
 mod name;
 
 pub(crate) use decode::PrefixDecoder;
+pub(crate) use name::KeyNameError;
 
 use crate::command::Direction;
-
-/// The prefix key, `C-b`.
-pub(crate) const PREFIX: u8 = 0x02;
 
 /// The modifiers held with a key. Ctrl on a character is folded into the
 /// control character, so `ctrl` is only set on named keys.
@@ -94,19 +92,7 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    /// `code` with no modifier.
-    pub(crate) fn plain(code: KeyCode) -> Key {
-        Key {
-            code,
-            mods: Mods::default(),
-        }
-    }
-
     /// The single byte this key sends to a terminal, if it is one.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the prefix is validated with it from Task 5")
-    )]
     pub(crate) fn single_byte(self) -> Option<u8> {
         match (self.code, self.mods == Mods::default()) {
             (KeyCode::Char(c), true) => u8::try_from(c).ok().filter(u8::is_ascii),

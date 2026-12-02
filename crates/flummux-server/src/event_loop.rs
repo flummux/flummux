@@ -10,10 +10,10 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::bindings::command_for;
+use crate::bindings::{Binding, command_for};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
-use crate::model::ClientId;
+use crate::model::{ClientId, Focus};
 use crate::policy::Policy;
 use crate::pty::{PaneEvent, PtySpawner};
 use crate::state::State;
@@ -443,21 +443,8 @@ impl State {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            let cmd = match action {
-                InputAction::Forward(bytes) => Command::SendInput {
-                    pane: focus.pane,
-                    bytes,
-                },
-                InputAction::Key(key) => {
-                    let Some(binding) = self.binding(key) else {
-                        tracing::trace!(?key, "key after the prefix is not bound");
-                        continue;
-                    };
-                    let Some(command) = command_for(binding, client, focus) else {
-                        continue;
-                    };
-                    command
-                }
+            let Some(cmd) = self.command_for_action(client, focus, action) else {
+                continue;
             };
             // A failed forward (a full pane queue) must not stop a later
             // detach, so the first error is reported once every action has run.
@@ -466,6 +453,33 @@ impl State {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// The command `action` stands for when `client` is looking at `focus`,
+    /// or `None` for a key that is unbound or has nothing to run.
+    fn command_for_action(
+        &self,
+        client: ClientId,
+        focus: Focus,
+        action: InputAction,
+    ) -> Option<Command> {
+        let pane = focus.pane;
+        match action {
+            InputAction::Forward(bytes) => Some(Command::SendInput { pane, bytes }),
+            InputAction::Key(key) => {
+                let Some(bound) = self.binding(key) else {
+                    tracing::trace!(?key, "key after the prefix is not bound");
+                    return None;
+                };
+                match bound.binding {
+                    Binding::SendPrefix => Some(Command::SendInput {
+                        pane,
+                        bytes: vec![self.prefix_byte()],
+                    }),
+                    ref binding => command_for(binding, client, focus),
+                }
+            }
+        }
     }
 }
 
