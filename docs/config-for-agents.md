@@ -1,0 +1,353 @@
+# flummux config: reference for AI agents
+
+You are an AI agent. A user asked you to read, write or fix their flummux
+config. This page is what you need, in the order you need it. Facts here are
+checked against the code. The long-form reference is
+[configuration.md](configuration.md); the task-based guide for people is
+[config-guide.md](config-guide.md).
+
+## Rules you must follow
+
+1. Never give yourself, or agents in general, more power unless the user
+   explicitly asks for that. The settings that do this are `[agents] allow`
+   entries and `input = "any"`. Do not add them to fix an error, to make a task
+   easier or "for convenience".
+2. If the user does ask for a grant, make that change and nothing wider. Then
+   tell the user exactly what you changed and that flummux will print a warning
+   on every load.
+3. Never set `warning = false` on your own initiative. The warning is how the
+   user sees what agents are allowed to do.
+4. `source-file` is never available to agents. Do not list it in `allow` or
+   `request`: that is an error. Do not try to reload the config as an agent.
+5. Change only what the user asked about. Do not reformat or "tidy" the rest.
+   Keep their comments.
+6. Validate every edit before telling the user it works (see
+   [Validating a change](#validating-a-change)). Report the real result.
+7. Do not invent keys, options, kind names or command lines. If something is
+   not in this page, it is not supported (see
+   [Not supported](#not-supported)).
+
+## Where the file is
+
+| Order | Location |
+|---|---|
+| 1 | The path after `-f` on the command line. Must exist. |
+| 2 | `$XDG_CONFIG_HOME/flummux/config.toml`, only if `$XDG_CONFIG_HOME` is absolute |
+| 3 | `~/.config/flummux/config.toml` (also on macOS) |
+
+A missing file in 2 or 3 means the defaults. Only regular files up to 1 MiB are
+read. The server reads the file at start and on `source-file`. `-f` is ignored
+when a server is already running.
+
+## The merge rules
+
+These are the rules agents most often get wrong.
+
+| Rule | Detail |
+|---|---|
+| Set values override, unset values keep defaults | An empty file is the defaults. Write only what changes. |
+| An action variant replaces its default keys | `horizontal = "\|"` removes `%`. Write `["%", "\|"]` to keep both. |
+| Unmentioned variants keep their defaults | Setting `horizontal` leaves `vertical` alone. |
+| `[]` unbinds an action | `detach-client = []` |
+| `"none"` unbinds a key | `[bindings] "d" = "none"` |
+| Two spellings of one key conflict | `"C-i"` and `"Tab"` are one key; so are `"C-m"` and `"Enter"`. The error names both places. |
+| A key bound twice by the user is an error | Two actions, an action and a binding, or two bindings. Overriding a default is not. |
+| Unknown tables and keys are errors | Typos are never ignored. Option names use hyphens: `repeat-time`. |
+| `prefix` and `prefix2` must be one byte | A character or `C-letter`. `"C-Up"` and `"none"` are errors for `prefix`. `prefix2 = "none"` is valid. |
+| All bindings are in the prefix table | They fire after the prefix. There is no `bind -n`. |
+| A reload is declarative | After `source-file`, the config is the file over the defaults. |
+
+## Schema
+
+TOML. Names are exact.
+
+### `[options]`
+
+| Key | Type | Default | Allowed values |
+|---|---|---|---|
+| `prefix` | string | `"C-b"` | a one-byte key |
+| `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
+| `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
+| `base-index` | integer | `0` | a non-negative integer |
+| `renumber-windows` | boolean | `false` | |
+| `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
+| `default-command` | string | `""` | `""` runs the shell; else `default-shell -c <command>` |
+| `default-terminal` | string | `"xterm-256color"` | not empty |
+| `pane-border-style` | string | `"default"` | a style |
+| `pane-active-border-style` | string | `"fg=green"` | a style |
+| `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
+| `pane-highlight-colour` | string | `"yellow"` | a colour |
+| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` turns the pulse off |
+
+### `[actions]`
+
+A value is one key (string) or a list of keys. `[]` unbinds.
+
+| Action | Command | Default keys |
+|---|---|---|
+| `new-window` | `new-window` | `c` |
+| `detach-client` | `detach-client` | `d` |
+| `send-prefix` | `send-prefix` | the value of `prefix` |
+| `source-file` | `source-file` | none |
+| `split-window.horizontal` | `split-window -h` | `%` |
+| `split-window.vertical` | `split-window -v` | `"` |
+| `select-window.next` | `next-window` | `n` |
+| `select-window.previous` | `previous-window` | `p` |
+| `select-window.last` | `last-window` | `l` |
+| `select-window.0` to `.9` | `select-window -t :=N` | the digit. Any non-negative integer is a variant; `N` above 9 has no default key. |
+| `select-pane.up`, `.down`, `.left`, `.right` | `select-pane -U\|-D\|-L\|-R` | `Up`, `Down`, `Left`, `Right` |
+| `select-pane.next` | `select-pane -t :.+` | `o` |
+| `select-pane.previous` | `select-pane -t :.-` | none |
+| `select-pane.last` | `last-pane` | `;` |
+| `resize-pane.up`, `.down`, `.left`, `.right` | `resize-pane -U\|-D\|-L\|-R` (1 cell, repeats) | `C-Up`, `C-Down`, `C-Left`, `C-Right` |
+| `resize-pane.up-fast`, `.down-fast`, `.left-fast`, `.right-fast` | `resize-pane -U 5` and so on (repeats) | `M-Up`, `M-Down`, `M-Left`, `M-Right` |
+| `resize-pane.zoom` | `resize-pane -Z` | `z` |
+
+Write the grouped ones as sub-tables:
+
+```toml
+[actions]
+new-window = "c"
+
+[actions.split-window]
+horizontal = "|"
+```
+
+### `[bindings]`
+
+Key to command line. Two value forms:
+
+| Form | Example | Meaning |
+|---|---|---|
+| string | `"\|" = "split-window -h"` | bind the key to the command line |
+| string `"none"` | `"z" = "none"` | unbind the key |
+| table | `"C-Up" = { command = "resize-pane -U", repeat = true }` | bind, and make it repeatable |
+
+Quote keys that are not bare TOML keys: `"|"`, `"C-Up"`.
+
+### `[agents]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `allow` | array of kind names | `[]` | agents may run these |
+| `request` | array of kind names | `[]` | need the user's confirmation. Denied for now. |
+| `deny` | array of kind names | `[]` | agents may never run these |
+| `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
+| `warning` | boolean | `true` | warn when the config grants dangerous actions |
+
+## Grammars
+
+### Key names
+
+```
+key      = char | named | modified
+char     = any single character           e.g. "a", "|", "%", '"'
+modified = ("C-" | "M-" | "S-")+ named    any order, on named keys
+         | "C-" letter                    "C-a" to "C-z"
+         | "C-Space"
+         | "M-" char
+named    = Up | Down | Left | Right | Home | End | PPage | NPage | IC | DC
+         | F1 .. F12 | BTab | Space | Enter | Tab | BSpace
+alias    = PageUp (PPage) | PageDown (NPage) | Insert (IC) | Delete (DC)
+```
+
+- `C-m` is `Enter` and `C-i` is `Tab`.
+- `Escape` is not bindable.
+- Ctrl-on-a-character other than letters and `Space` is not documented. Do not
+  rely on it.
+
+### Command lines
+
+Words split on whitespace. Single or double quotes group a word. There are no
+escapes. At most one flag.
+
+| Command line | Notes |
+|---|---|
+| `detach-client`, `new-window`, `send-prefix` | |
+| `next-window`, `previous-window`, `last-window`, `last-pane` | |
+| `split-window [-h\|-v]` | `-v` is the default. `-h` is side by side. |
+| `select-window -t [:][=]N` | `N` is a non-negative integer |
+| `select-pane -U\|-D\|-L\|-R\|-l` | `-l` is the last pane |
+| `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
+| `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
+| `resize-pane -Z` | toggle zoom |
+| `source-file [PATH]` | PATH is absolute after `~/` expansion |
+
+Errors read like tmux's, for example `unknown command: split-windw` and
+`unknown flag -x for split-window`.
+
+### Styles
+
+Words separated by commas or spaces: `fg=C`, `bg=C`, `default`, `none`,
+`bold`, `dim`, `italics`, `underscore`, `blink`, `reverse`, `hidden`,
+`strikethrough`. Unknown words are errors.
+
+A colour `C` is one of:
+
+- `default`
+- `black red green yellow blue magenta cyan white`
+- `bright` followed by one of those eight (`brightblack`)
+- `colourN` or `colorN`, with N from 0 to 255
+- `#rrggbb`
+
+## The policy, from your side
+
+`[agents]` is the policy that governs you. Each command has a kind. Whether you
+may run a kind is decided by the list it is in, else its default.
+
+| Kind | Default for agents |
+|---|---|
+| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane` | allowed |
+| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window` | denied |
+| `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
+| `source-file` | never allowed. `allow` or `request` is an error; `deny` is accepted and does nothing. |
+
+`zoom-pane` is a kind name, not a command line. Its command line is
+`resize-pane -Z`. The kind of `split-window` is `split-window`.
+
+What the lists mean for you:
+
+- `allow`: you may run the kind.
+- `request`: you may not, because the user must confirm and flummux has no
+  confirmation prompt yet. The denial reads `needs the user's confirmation,
+  which flummux cannot ask for yet`.
+- `deny`: you may not, even if the default allows it.
+- A kind in two lists is an error. An unknown kind name is an error.
+
+What `input` means for you:
+
+| Value | You may type into |
+|---|---|
+| `"own-panes"` | panes you created |
+| `"confirm"` | your own panes; other panes need confirmation, so they are denied for now |
+| `"any"` | every pane. This triggers a warning on every load. |
+
+Grants that trigger a warning: a dangerous kind in `allow`, and
+`input = "any"`. The warning is `warning = true` by default.
+
+Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
+Narrowing access, for example adding to `deny`, is safe to do when asked.
+
+## Validating a change
+
+The check that works today starts a throwaway server with its own socket. Use
+a name that no real server has. Never use the default name: if a server is
+already running on a socket, `-f` is ignored and nothing is checked.
+
+```sh
+flummux -f path/to/config.toml -L cfgcheck-$$ new -d -- true
+```
+
+- Exit code 0 and no error: the file is valid. Anything printed as
+  `flummux: warning: ...` is a policy warning. Show it to the user.
+- Exit code 1: the error is printed. It names the file, the table and the key.
+  Fix that and run it again.
+
+On success the command starts a server with one session that runs `true`. The
+session ends at once, and the server exits by itself when its last session has
+ended and no client is attached. There is no command to stop a server yet, so
+this is the cleanest option. It leaves a `.log` and `.lock` file for the
+name in the socket directory (under `$XDG_RUNTIME_DIR` or `$TMPDIR`), which
+are safe to delete.
+
+Do not run the check against the user's own server name, and do not run
+`source-file` yourself: you cannot, and it would not check anything.
+
+## Checklist for editing a config
+
+1. Read the existing file. If there is none, the defaults apply.
+2. Decide the smallest change that does what the user asked.
+3. Check the merge rules. Does the key conflict with another? Does an action
+   replace a default you meant to keep?
+4. Make the edit and keep everything else.
+5. Run the validation command. Fix errors from the message.
+6. Tell the user what you changed, any warning, and that a running server needs
+   `source-file` (if they have bound it) or a restart to pick up the change.
+
+## Examples of edits
+
+### Correct: bind a split key and keep the old one
+
+User: "split with | but keep %".
+
+```toml
+[actions.split-window]
+horizontal = ["%", "|"]
+```
+
+### Incorrect: lose the default without saying so
+
+```toml
+[actions.split-window]
+horizontal = "|"
+```
+
+This works, but `%` stops splitting. Do this only if the user wants `%` gone.
+
+### Incorrect: two spellings of one key
+
+```toml-invalid
+[actions]
+new-window = "Tab"
+
+[bindings]
+"C-i" = "split-window -h"
+```
+
+`Tab` and `C-i` are one key. The error names both places.
+
+### Incorrect: an unknown key name
+
+```toml-invalid
+[options]
+prefix = "Ctrl-a"
+```
+
+Control is `C-`: write `"C-a"`.
+
+### Incorrect: widening your own access to fix a problem
+
+User: "my agent can't switch panes, fix it". Do not add `select-pane` to
+`allow` on your own. Say what is needed and ask:
+
+```toml
+[agents]
+allow = ["select-pane"]
+```
+
+Only write this after the user says yes, then tell them it triggers the
+warning `agents may run dangerous actions: select-pane`.
+
+### Incorrect: granting what can never be granted
+
+```toml-invalid
+[agents]
+allow = ["source-file"]
+```
+
+This is an error, whoever asks. Agents may never run `source-file`.
+
+### Correct: tighten access
+
+User: "agents should not zoom panes".
+
+```toml
+[agents]
+deny = ["zoom-pane"]
+```
+
+## Not supported
+
+Do not write these. They are errors or do nothing.
+
+- Bindings without the prefix, and key tables other than the prefix table.
+- `escape-time`, `default-size`, `window-size`, `aggressive-resize`,
+  `history-limit`, `remain-on-exit`, `bell-action`, `set-titles`,
+  `pane-base-index`, and status bar and copy-mode options.
+- Binding `Escape`.
+- Reading `.tmux.conf`. flummux reads TOML only.
+
+The CLI commands (`flummux split-window` and so on) and the MCP bridge
+(`flummux mcp`) are planned for milestone 4 and do not exist yet. Do not tell
+the user to run them, and do not write config that depends on them. Today the
+config file and the terminal client are the interfaces.
