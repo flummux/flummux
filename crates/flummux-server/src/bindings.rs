@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crate::command::{Axis, Command, Direction, PaneTarget, WindowTarget};
-use crate::keys::{Key, Modifier};
+use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{ClientId, Focus};
 
 /// What a bound key does, before it is aimed at where a client is looking.
@@ -46,11 +46,11 @@ impl KeyTable {
             ('d', Binding::Detach),
         ];
         for (c, binding) in chars {
-            table.insert(Key::Char(c), binding);
+            table.insert(Key::plain(KeyCode::Char(c)), binding);
         }
         for (digit, n) in ('0'..='9').zip(0u32..) {
             let binding = Binding::SelectWindow(WindowTarget::Index(n));
-            table.insert(Key::Char(digit), binding);
+            table.insert(Key::plain(KeyCode::Char(digit)), binding);
         }
         let directions = [
             Direction::Up,
@@ -60,9 +60,13 @@ impl KeyTable {
         ];
         for dir in directions {
             let towards = Binding::SelectPane(PaneTarget::Towards(dir));
-            table.insert(Key::Arrow(dir, Modifier::None), towards);
-            table.insert(Key::Arrow(dir, Modifier::Ctrl), Binding::ResizePane(dir, 1));
-            table.insert(Key::Arrow(dir, Modifier::Meta), Binding::ResizePane(dir, 5));
+            let arrow = |mods| Key {
+                code: KeyCode::Arrow(dir),
+                mods,
+            };
+            table.insert(arrow(Mods::default()), towards);
+            table.insert(arrow(Mods::CTRL), Binding::ResizePane(dir, 1));
+            table.insert(arrow(Mods::META), Binding::ResizePane(dir, 5));
         }
         KeyTable(table)
     }
@@ -124,7 +128,11 @@ mod tests {
     fn defaults_match_tmux() {
         let keys = KeyTable::tmux_defaults();
         let bound = |c: char, binding: Binding| {
-            assert_eq!(keys.get(Key::Char(c)), Some(&binding), "{c:?}");
+            assert_eq!(
+                keys.get(Key::plain(KeyCode::Char(c))),
+                Some(&binding),
+                "{c:?}"
+            );
         };
         bound('"', Binding::SplitPane(Axis::TopBottom));
         bound('%', Binding::SplitPane(Axis::LeftRight));
@@ -147,13 +155,16 @@ mod tests {
             Direction::Right,
         ];
         for dir in directions {
-            let arrow = |m| Key::Arrow(dir, m);
+            let arrow = |mods| Key {
+                code: KeyCode::Arrow(dir),
+                mods,
+            };
             let plain = Binding::SelectPane(PaneTarget::Towards(dir));
-            assert_eq!(keys.get(arrow(Modifier::None)), Some(&plain));
+            assert_eq!(keys.get(arrow(Mods::default())), Some(&plain));
             let ctrl = Binding::ResizePane(dir, 1);
-            assert_eq!(keys.get(arrow(Modifier::Ctrl)), Some(&ctrl));
+            assert_eq!(keys.get(arrow(Mods::CTRL)), Some(&ctrl));
             let meta = Binding::ResizePane(dir, 5);
-            assert_eq!(keys.get(arrow(Modifier::Meta)), Some(&meta));
+            assert_eq!(keys.get(arrow(Mods::META)), Some(&meta));
             count += 3;
         }
         assert_eq!(keys.len(), count, "no bindings beyond the defaults");
@@ -163,7 +174,7 @@ mod tests {
     fn deferred_keys_are_unbound() {
         let keys = KeyTable::tmux_defaults();
         for c in ['x', '&', ',', '[', ':', '?', ' ', '{', '}', '!', 'q', 'w'] {
-            assert_eq!(keys.get(Key::Char(c)), None, "{c:?}");
+            assert_eq!(keys.get(Key::plain(KeyCode::Char(c))), None, "{c:?}");
         }
     }
 
