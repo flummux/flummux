@@ -142,6 +142,59 @@ fn active_border_is_green_only_next_to_active_pane() {
     assert_eq!(at(&g, 0, 3).fg, Color::Default);
 }
 
+/// Two panes side by side in a 7x5 window with the border in column 3.
+fn two_across(active: usize) -> View {
+    let mut view = side_by_side(None, None);
+    view.active = active;
+    view
+}
+
+/// Two panes stacked in a 7x5 window with the border in row 2.
+fn two_stacked(active: usize) -> View {
+    View {
+        panes: vec![
+            pane(r(0, 0, 7, 2), snap(7, 2, &[])),
+            pane(r(0, 3, 7, 2), snap(7, 2, &[])),
+        ],
+        separators: vec![sep(r(0, 2, 7, 1), Axis::TopBottom)],
+        active,
+    }
+}
+
+/// The rows (or columns) of the shared border drawn in the active colour.
+fn green(g: &Grid, cells: std::ops::Range<u16>, at_cell: impl Fn(u16) -> (u16, u16)) -> Vec<u16> {
+    cells
+        .filter(|&i| {
+            let (row, col) = at_cell(i);
+            at(g, row, col).fg == ACTIVE_BORDER
+        })
+        .collect()
+}
+
+#[test]
+fn two_panes_side_by_side_share_the_border_half_each() {
+    let left = compose(Size::new(7, 5), &two_across(0));
+    assert_eq!(green(&left, 0..5, |row| (row, 3)), [0, 1, 2]);
+    let right = compose(Size::new(7, 5), &two_across(1));
+    assert_eq!(green(&right, 0..5, |row| (row, 3)), [3, 4]);
+}
+
+#[test]
+fn two_stacked_panes_share_the_border_half_each() {
+    let top = compose(Size::new(7, 5), &two_stacked(0));
+    assert_eq!(green(&top, 0..7, |col| (2, col)), [0, 1, 2, 3]);
+    let bottom = compose(Size::new(7, 5), &two_stacked(1));
+    assert_eq!(green(&bottom, 0..7, |col| (2, col)), [4, 5, 6]);
+}
+
+#[test]
+fn the_half_border_uses_the_window_not_the_clipped_client() {
+    let g = compose(Size::new(7, 3), &two_across(1));
+    assert_eq!(green(&g, 0..3, |row| (row, 3)), Vec::<u16>::new());
+    let g = compose(Size::new(7, 3), &two_across(0));
+    assert_eq!(green(&g, 0..3, |row| (row, 3)), [0, 1, 2]);
+}
+
 const HIGHLIGHT: BorderStyle = BorderStyle {
     fg: Color::Indexed(3),
     attrs: Attrs::BOLD,
@@ -173,7 +226,7 @@ fn highlighted_pane_border_overrides_active_green() {
         assert_eq!((cell.fg, cell.attrs), (HIGHLIGHT.fg, HIGHLIGHT.attrs));
     }
     let g = compose(Size::new(7, 5), &side_by_side(None, None));
-    assert!((0..5).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
+    assert!((0..=2).all(|row| at(&g, row, 3).fg == ACTIVE_BORDER));
     assert!((0..5).all(|row| at(&g, row, 3).attrs == Attrs::EMPTY));
 }
 

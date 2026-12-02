@@ -63,7 +63,7 @@ pub(crate) fn compose(client: Size, view: &View) -> Grid {
         blit_pane(&mut cells, client, pane);
     }
     let active = view.panes.get(view.active);
-    draw_borders(&mut cells, client, view, active.map(|p| p.rect));
+    draw_borders(&mut cells, client, view);
     Grid {
         size: client,
         cells,
@@ -126,16 +126,15 @@ fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
     }
 }
 
-/// Draws every separator cell, coloured when it touches the active pane.
-fn draw_borders(cells: &mut [Cell], client: Size, view: &View, active: Option<Rect>) {
-    let active_zone = active.map(grown);
+/// Draws every separator cell, coloured when it belongs to the active pane.
+fn draw_borders(cells: &mut [Cell], client: Size, view: &View) {
     for sep in &view.separators {
         for row in sep.rect.row..sep.rect.bottom().min(client.rows) {
             for col in sep.rect.col..sep.rect.right().min(client.cols) {
                 let index = usize::from(row) * usize::from(client.cols) + usize::from(col);
                 let mut cell = Cell::blank();
                 cell.ch = glyph(&view.separators, sep.axis, col, row);
-                if active_zone.is_some_and(|zone| zone.contains(col, row)) {
+                if is_active_border(view, sep.axis, col, row) {
                     cell.fg = ACTIVE_BORDER;
                 }
                 if let Some(style) = highlight_at(&view.panes, col, row) {
@@ -146,6 +145,39 @@ fn draw_borders(cells: &mut [Cell], client: Size, view: &View, active: Option<Re
             }
         }
     }
+}
+
+/// Whether the border cell at `col`, `row` is drawn in the active colour.
+///
+/// A window of exactly two panes shares one border between them, which is
+/// split in half so that each pane owns one half (see [`two_pane_owner`]).
+/// With more panes, every border cell next to the active pane is coloured.
+fn is_active_border(view: &View, axis: Axis, col: u16, row: u16) -> bool {
+    match two_pane_owner(view, axis, col, row) {
+        Some(owner) => owner == view.active,
+        None => view
+            .panes
+            .get(view.active)
+            .is_some_and(|pane| grown(pane.rect).contains(col, row)),
+    }
+}
+
+/// The pane that owns the border cell at `col`, `row` in a two-pane window,
+/// chosen as tmux does: on a vertical border the left pane owns the upper
+/// half (rows up to the window's middle row) and the right pane the rest;
+/// on a horizontal border the top pane owns the left half and the bottom
+/// pane the rest. `None` when the window does not have exactly two panes.
+fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> {
+    let [a, b] = view.panes.as_slice() else {
+        return None;
+    };
+    let window_cols = a.rect.right().max(b.rect.right());
+    let window_rows = a.rect.bottom().max(b.rect.bottom());
+    let (a_first, first_half) = match axis {
+        Axis::LeftRight => (a.rect.col < b.rect.col, row <= window_rows / 2),
+        Axis::TopBottom => (a.rect.row < b.rect.row, col <= window_cols / 2),
+    };
+    Some(usize::from(a_first != first_half))
 }
 
 /// The style of the last highlighted pane whose grown rectangle covers the
