@@ -65,11 +65,16 @@ impl State {
             return false;
         };
         let Some(window) = self.window_mut(loc) else {
+            tracing::warn!(%pane, "exited pane's window is missing");
             return false;
         };
         let order = window.layout.panes();
-        if window.layout.remove(pane) == Removal::Last {
-            return self.remove_window(loc);
+        match window.layout.remove(pane) {
+            Removal::Removed => {}
+            Removal::Last => return self.remove_window(loc),
+            Removal::NotFound => {
+                tracing::warn!(%pane, "exited pane was not in its window's layout");
+            }
         }
         window.panes.remove(&pane);
         window.zoomed = false;
