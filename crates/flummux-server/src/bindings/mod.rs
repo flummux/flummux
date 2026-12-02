@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{BindingSpec, Config, Origin};
+use flummux_config::{BindingSpec, Origin};
 
 use crate::command::{Axis, Command, Direction, PaneTarget, WindowTarget};
 use crate::keys::{Key, KeyNameError};
@@ -46,7 +46,7 @@ pub(crate) struct Bound {
 }
 
 /// The prefix keys and what each key typed after them does.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyTable {
     /// The prefix keys as bytes. The first is the one `send-prefix` sends.
     prefixes: Vec<u8>,
@@ -100,12 +100,9 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
 
 impl KeyTable {
     /// The built-in configuration's key table.
-    #[expect(
-        clippy::expect_used,
-        reason = "the built-in defaults are valid, which defaults_match_m2 pins"
-    )]
+    #[cfg(test)]
     pub(crate) fn defaults() -> KeyTable {
-        let config = Config::default();
+        let config = flummux_config::Config::default();
         let specs = config
             .bindings()
             .expect("the built-in defaults are valid: pinned by defaults_match_m2");

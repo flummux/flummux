@@ -24,7 +24,11 @@ const HELLO: &str = "printf hello; read _";
 /// Starts a server with a session printing `hello`, and a client attached to
 /// it that has seen the text.
 async fn hello_session() -> (TestServer, TestClient) {
-    let server = TestServer::start();
+    hello_session_on(TestServer::start()).await
+}
+
+/// Like [`hello_session`], on a server already started.
+async fn hello_session_on(server: TestServer) -> (TestServer, TestClient) {
     let mut client = TestClient::create(&server.paths, sh(HELLO)).await;
     client.wait_for_text("hello").await;
     (server, client)
@@ -234,9 +238,14 @@ fn all_border(column: &str) -> bool {
     column.chars().all(|c| c == '│')
 }
 
-/// Sends the prefix key and then `key`.
+/// Sends the default prefix key and then `key`.
 async fn prefixed(client: &mut TestClient, key: char) {
-    let bytes = format!("\x02{key}").into_bytes();
+    prefixed_by(client, '\x02', key).await;
+}
+
+/// Sends `prefix` and then `key`.
+async fn prefixed_by(client: &mut TestClient, prefix: char, key: char) {
+    let bytes = format!("{prefix}{key}").into_bytes();
     client.send(&ClientMessage::Input(bytes)).await;
 }
 
@@ -248,7 +257,12 @@ async fn split_with_border(client: &mut TestClient) {
 
 /// Opens a window and waits until the first window's text is gone.
 async fn open_window(client: &mut TestClient) {
-    prefixed(client, 'c').await;
+    open_window_by(client, '\x02').await;
+}
+
+/// Opens a window with `prefix` and waits until the first window's text is gone.
+async fn open_window_by(client: &mut TestClient, prefix: char) {
+    prefixed_by(client, prefix, 'c').await;
     client.wait_until(|s| !s.text().contains("hello")).await;
 }
 
@@ -311,4 +325,17 @@ async fn exiting_last_window_pane_falls_back_to_previous_window() {
     open_window(&mut client).await;
     type_line(&mut client, "exit").await;
     client.wait_for_text("hello").await;
+}
+
+#[tokio::test]
+async fn serve_uses_configured_prefix() {
+    let server = TestServer::start_with(|o| o.prefix = "C-a".into());
+    let (_server, mut client) = hello_session_on(server).await;
+    open_window_by(&mut client, '\x01').await;
+    print_marker(&mut client, "WIN1").await;
+    client.wait_for_text("WIN1").await;
+    prefixed_by(&mut client, '\x01', 'p').await;
+    client
+        .wait_until(|s| s.text().contains("hello") && !s.text().contains("WIN1"))
+        .await;
 }

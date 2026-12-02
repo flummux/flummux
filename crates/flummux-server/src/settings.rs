@@ -1,4 +1,13 @@
-//! Errors in the configuration the server was given.
+//! The configuration the server runs with, resolved from a `Config`.
+
+use flummux_config::{Config, ConfigError};
+
+use crate::bindings::KeyTable;
+use crate::policy::Policy;
+use crate::render::Look;
+
+/// The shell used when neither `default-shell` nor `$SHELL` names one.
+const FALLBACK_SHELL: &str = "/bin/sh";
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -9,3 +18,141 @@ pub struct SettingsError {
     /// What is wrong with it.
     pub message: String,
 }
+
+impl SettingsError {
+    /// An error at `[options] <option>`.
+    pub(crate) fn option(option: &str, message: impl Into<String>) -> SettingsError {
+        SettingsError {
+            at: format!("[options] {option}"),
+            message: message.into(),
+        }
+    }
+}
+
+/// How windows are numbered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowOptions {
+    /// The index of a session's first window, and the lowest any window takes.
+    pub(crate) base_index: u32,
+    /// Whether closing a window renumbers the rest from `base_index`.
+    pub(crate) renumber: bool,
+}
+
+/// What new panes run and the terminal they see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PaneDefaults {
+    /// The program and arguments of a pane that names no command.
+    pub(crate) command: Vec<String>,
+    /// `TERM` in every pane.
+    pub(crate) term: String,
+}
+
+/// Everything the server takes from the configuration, resolved and checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// What the keys after the prefix do.
+    pub(crate) keys: KeyTable,
+    /// What agents may do.
+    pub(crate) policy: Policy,
+    /// How borders are drawn.
+    pub(crate) look: Look,
+    /// How windows are numbered.
+    pub(crate) windows: WindowOptions,
+    /// What new panes run.
+    pub(crate) panes: PaneDefaults,
+}
+
+impl ServerConfig {
+    /// Resolves `config` without side effects. `shell_env` is `$SHELL`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] naming the first option or binding that is invalid.
+    pub fn resolve(
+        config: &Config,
+        shell_env: Option<&str>,
+    ) -> Result<ServerConfig, SettingsError> {
+        let options = &config.options;
+        let specs = config.bindings().map_err(binding_error)?;
+        Ok(ServerConfig {
+            keys: KeyTable::from_specs(
+                &options.prefix,
+                &options.prefix2,
+                options.repeat_time,
+                &specs,
+            )?,
+            policy: Policy::from_config(&config.agents)?,
+            look: Look::from_options(options)?,
+            windows: WindowOptions {
+                base_index: options.base_index,
+                renumber: options.renumber_windows,
+            },
+            panes: pane_defaults(options, shell_env)?,
+        })
+    }
+
+    /// The built-in configuration.
+    ///
+    /// # Panics
+    ///
+    /// Never: the built-in defaults are valid, which `defaults_resolve` pins.
+    #[must_use]
+    #[expect(
+        clippy::expect_used,
+        reason = "the built-in defaults are valid, which defaults_resolve pins"
+    )]
+    pub fn defaults(shell_env: Option<&str>) -> ServerConfig {
+        ServerConfig::resolve(&Config::default(), shell_env)
+            .expect("the built-in defaults are valid: pinned by defaults_resolve")
+    }
+
+    /// What the configuration grants that the user should be told about.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        self.policy.warnings()
+    }
+}
+
+/// A binding table the schema cannot flatten, as a settings error.
+fn binding_error(error: ConfigError) -> SettingsError {
+    match error {
+        ConfigError::Invalid { at, message } => SettingsError { at, message },
+        other => SettingsError {
+            at: "[bindings]".to_owned(),
+            message: other.to_string(),
+        },
+    }
+}
+
+/// The command and `TERM` new panes get.
+fn pane_defaults(
+    options: &flummux_config::Options,
+    shell_env: Option<&str>,
+) -> Result<PaneDefaults, SettingsError> {
+    if options.default_terminal.is_empty() {
+        return Err(SettingsError::option(
+            "default-terminal",
+            "the terminal name cannot be empty",
+        ));
+    }
+    let shell = [
+        options.default_shell.as_str(),
+        shell_env.unwrap_or_default(),
+    ]
+    .into_iter()
+    .find(|shell| !shell.is_empty())
+    .unwrap_or(FALLBACK_SHELL)
+    .to_owned();
+    let command = if options.default_command.is_empty() {
+        vec![shell]
+    } else {
+        vec![shell, "-c".to_owned(), options.default_command.clone()]
+    };
+    Ok(PaneDefaults {
+        command,
+        term: options.default_terminal.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

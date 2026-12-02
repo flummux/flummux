@@ -12,8 +12,9 @@ use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 use crate::pty::SpawnSpec;
 pub(super) use crate::pty::{PaneRequest, SpawnError};
-use crate::testing::{Receivers, Spawned, fake_state};
-use flummux_config::InputMode;
+use crate::settings::ServerConfig;
+use crate::testing::{Receivers, Spawned, fake_state, test_config};
+use flummux_config::{Config, InputMode, Options};
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -35,12 +36,29 @@ pub(super) struct Harness {
 
 impl Harness {
     pub(super) fn new(policy: Policy, capacity: usize) -> Harness {
-        let (state, spawned, receivers, _clock) = fake_state(policy, capacity);
+        let config = ServerConfig {
+            policy,
+            ..test_config()
+        };
+        Harness::configured(config, capacity)
+    }
+
+    /// A harness run by `config`.
+    pub(super) fn configured(config: ServerConfig, capacity: usize) -> Harness {
+        let (state, spawned, receivers, _clock) = fake_state(config, capacity);
         Harness {
             state,
             spawned,
             receivers,
         }
+    }
+
+    /// A harness whose `[options]` table `edit` has changed from the defaults.
+    pub(super) fn with_options(edit: impl FnOnce(&mut Options)) -> Harness {
+        let mut config = Config::default();
+        edit(&mut config.options);
+        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+        Harness::configured(resolved, 16)
     }
 
     pub(super) fn safe() -> Harness {
@@ -257,7 +275,7 @@ impl Harness {
         let focus = self.state.focus(ClientId(1)).unwrap();
         assert_eq!((focus.window, focus.pane), (WindowId(0), PaneId(0)));
 
-        self.state.policy = Policy::with_dangerous(
+        self.state.config.policy = Policy::with_dangerous(
             [CommandKind::SelectPane, CommandKind::SelectWindow],
             InputMode::OwnPanes,
         );

@@ -5,14 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
-use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
-use crate::policy::{self, PaneOwner, Policy};
+use crate::policy::{self, PaneOwner};
 use crate::pty::PaneSpawner;
-use crate::render::Look;
+use crate::settings::ServerConfig;
 
 mod arrange;
 mod events;
@@ -39,9 +38,8 @@ pub(crate) struct PaneLoc {
 pub(crate) struct State {
     sessions: BTreeMap<SessionId, Session>,
     clients: HashMap<ClientId, ClientEntry>,
-    policy: Policy,
+    config: ServerConfig,
     spawner: Box<dyn PaneSpawner>,
-    default_command: Vec<String>,
     pane_env: Vec<(String, String)>,
     next_pane: u32,
     next_window: u32,
@@ -56,30 +54,24 @@ pub(crate) struct State {
     /// How many ticks the state has counted: the clock that highlight
     /// pulses are timed by.
     tick: u64,
-    /// How borders are drawn, including how highlights pulse.
-    look: Look,
-    /// What the keys after the prefix do.
-    keys: KeyTable,
     /// Where input arrival times come from.
     clock: Box<dyn Clock>,
 }
 
 impl State {
-    /// An empty state. `default_command` runs in sessions that name no
-    /// command; `pane_env` is added to every pane's environment.
+    /// An empty state run by `config`. `pane_env` is added to every pane's
+    /// environment.
     pub(crate) fn new(
-        policy: Policy,
+        config: ServerConfig,
         spawner: Box<dyn PaneSpawner>,
-        default_command: Vec<String>,
         pane_env: Vec<(String, String)>,
         clock: Box<dyn Clock>,
     ) -> State {
         State {
             sessions: BTreeMap::new(),
             clients: HashMap::new(),
-            policy,
+            config,
             spawner,
-            default_command,
             pane_env,
             next_pane: 0,
             next_window: 0,
@@ -87,8 +79,6 @@ impl State {
             usage: Vec::new(),
             gone: Vec::new(),
             tick: 0,
-            look: Look::default(),
-            keys: KeyTable::defaults(),
             clock,
         }
     }
@@ -109,9 +99,10 @@ impl State {
             Command::SendInput { pane, .. } => Some(self.owner_of(*pane)),
             _ => None,
         };
-        policy::check(&self.policy, actor, cmd.kind(), pane_owner).map_err(CommandError::Denied)?;
+        policy::check(&self.config.policy, actor, cmd.kind(), pane_owner)
+            .map_err(CommandError::Denied)?;
         if let Some(kind) = cmd.focus_kind() {
-            policy::check(&self.policy, actor, kind, None).map_err(CommandError::Denied)?;
+            policy::check(&self.config.policy, actor, kind, None).map_err(CommandError::Denied)?;
         }
         match cmd {
             Command::NewSession {

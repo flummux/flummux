@@ -1,10 +1,11 @@
 //! How pane borders look: tmux style strings and the [`Look`] the renderer
 //! draws with.
 
-use flummux_config::BorderLines;
+use flummux_config::{BorderLines, Options, PulseEffect};
 use flummux_protocol::{Attrs, Color};
 
 use super::highlight::PulseOptions;
+use crate::settings::SettingsError;
 
 /// How a border cell is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,35 @@ impl Default for Look {
     }
 }
 
+impl Look {
+    /// The look the `[options]` table describes.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] at the option whose style or colour does not parse.
+    pub(crate) fn from_options(options: &Options) -> Result<Look, SettingsError> {
+        let style = |name: &str, text: &str| {
+            parse_style(text).map_err(|message| SettingsError::option(name, message))
+        };
+        let highlight = parse_colour(&options.pane_highlight_colour)
+            .map_err(|message| SettingsError::option("pane-highlight-colour", message))?;
+        let pulse_has = |effect| options.pane_highlight_pulse.contains(&effect);
+        Ok(Look {
+            border: style("pane-border-style", &options.pane_border_style)?,
+            active_border: style(
+                "pane-active-border-style",
+                &options.pane_active_border_style,
+            )?,
+            lines: options.pane_border_lines,
+            pulse: PulseOptions {
+                colour: pulse_has(PulseEffect::Colour),
+                brightness: pulse_has(PulseEffect::Brightness),
+                highlight,
+            },
+        })
+    }
+}
+
 /// The eight base colour names, in palette order.
 const COLOUR_NAMES: [&str; 8] = [
     "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
@@ -80,10 +110,6 @@ const ATTRIBUTE_WORDS: [(&str, Attrs); 8] = [
 ///
 /// Words are separated by commas or spaces. `default` resets everything
 /// before it and `none` clears the attributes. The error has no location.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "only the tests build styles from strings so far")
-)]
 pub(crate) fn parse_style(s: &str) -> Result<BorderStyle, String> {
     let mut style = BorderStyle::PLAIN;
     let words = s.split(|c: char| c == ',' || c.is_whitespace());
@@ -107,10 +133,6 @@ pub(crate) fn parse_style(s: &str) -> Result<BorderStyle, String> {
 
 /// Parses a colour: `default`, a base name, `bright<name>`, `colourN` or
 /// `colorN` (N from 0 to 255) or `#rrggbb`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "only the tests build colours from strings so far")
-)]
 pub(crate) fn parse_colour(s: &str) -> Result<Color, String> {
     if s == "default" {
         return Ok(Color::Default);

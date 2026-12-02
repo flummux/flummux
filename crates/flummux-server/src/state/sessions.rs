@@ -32,7 +32,11 @@ impl State {
         let session = Session {
             id,
             name: name.clone(),
-            windows: [(window, Window::new(window, 0, pane))].into(),
+            windows: [(
+                window,
+                Window::new(window, self.config.windows.base_index, pane),
+            )]
+            .into(),
             active: window,
             last_window: None,
             size,

@@ -49,9 +49,10 @@ impl State {
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
         let mut env = self.pane_env.clone();
+        env.push(("TERM".to_owned(), self.config.panes.term.clone()));
         env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
         let spec = SpawnSpec {
-            argv: command.unwrap_or_else(|| self.default_command.clone()),
+            argv: command.unwrap_or_else(|| self.config.panes.command.clone()),
             cwd,
             env,
         };
@@ -90,8 +91,22 @@ mod tests {
         assert_eq!(spec.argv, ["/bin/sh"]);
         assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
-        assert!(spec.env.contains(&("TERM".into(), "xterm".into())));
+        assert!(spec.env.contains(&("FLUMMUX".into(), "sock,1".into())));
         assert_eq!(*size, Size::new(80, 24));
+    }
+
+    #[test]
+    fn default_terminal_reaches_panes() {
+        let mut h = Harness::with_options(|o| o.default_terminal = "tmux-256color".into());
+        h.create(None);
+        let spawned = h.spawned.lock().unwrap();
+        let term: Vec<_> = spawned[0]
+            .1
+            .env
+            .iter()
+            .filter(|(k, _)| k == "TERM")
+            .collect();
+        assert_eq!(term, [&("TERM".to_owned(), "tmux-256color".to_owned())]);
     }
 
     #[test]

@@ -254,3 +254,65 @@ fn selecting_the_active_window_changes_nothing() {
     assert_eq!(session.last_window, Some(W0));
     assert!(!session.dirty);
 }
+
+fn indices(h: &Harness) -> Vec<(WindowId, u32)> {
+    let mut windows: Vec<_> = h
+        .session(0)
+        .windows
+        .values()
+        .map(|w| (w.id, w.index))
+        .collect();
+    windows.sort_by_key(|&(_, index)| index);
+    windows
+}
+
+/// Session `$0` with windows `@0`, `@1` and `@2` numbered from 1 under `edit`.
+fn three_from_one(edit: impl FnOnce(&mut flummux_config::Options)) -> Harness {
+    let mut h = Harness::with_options(|o| {
+        o.base_index = 1;
+        edit(o);
+    });
+    h.create(None);
+    h.new_window(0, false);
+    h.new_window(0, false);
+    h
+}
+
+#[test]
+fn base_index_starts_numbering() {
+    let mut h = Harness::with_options(|o| o.base_index = 1);
+    h.create(None);
+    assert_eq!(h.window_of(0).index, 1);
+    h.new_window(0, false);
+    assert_eq!(h.window_of(1).index, 2);
+}
+
+#[test]
+fn renumber_windows_closes_gaps() {
+    let mut h = three_from_one(|o| o.renumber_windows = true);
+    h.state.pane_exited(P1);
+    assert_eq!(indices(&h), [(W0, 1), (WindowId(2), 2)]);
+    assert_eq!(h.session(0).active, W0);
+}
+
+#[test]
+fn without_renumber_windows_gaps_stay() {
+    let mut h = three_from_one(|_| ());
+    h.state.pane_exited(P1);
+    assert_eq!(indices(&h), [(W0, 1), (WindowId(2), 3)]);
+}
+
+#[test]
+fn renumbering_keeps_the_last_window() {
+    let mut h = three_from_one(|o| o.renumber_windows = true);
+    h.run(human(0), select_in_session(WindowTarget::Index(3)))
+        .unwrap();
+    h.run(human(0), select_in_session(WindowTarget::Index(2)))
+        .unwrap();
+    h.state.pane_exited(P0);
+    assert_eq!(indices(&h), [(W1, 1), (WindowId(2), 2)]);
+    assert_eq!(h.session(0).last_window, Some(WindowId(2)));
+    h.run(human(0), select_in_session(WindowTarget::Last))
+        .unwrap();
+    assert_eq!(h.session(0).active, WindowId(2));
+}
