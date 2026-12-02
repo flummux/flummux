@@ -3,7 +3,20 @@
 use serde::{Deserialize, Serialize};
 use std::ops::BitOr;
 
-/// A terminal size in cells. Both dimensions are always at least one.
+/// Widest terminal the server accepts, in columns.
+pub const MAX_COLS: u16 = 512;
+/// Tallest terminal the server accepts, in rows.
+pub const MAX_ROWS: u16 = 256;
+/// Most combining marks kept on one cell.
+///
+/// The terminal emulator keeps every mark it is fed, so a stream of them
+/// would grow a cell, and every frame containing it, without bound. (That
+/// growth inside the emulator is an upstream limit; capping what leaves it
+/// keeps frames sendable.)
+pub const MAX_ZEROWIDTH: usize = 16;
+
+/// A terminal size in cells. Both dimensions are always between one and
+/// [`MAX_COLS`] / [`MAX_ROWS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     /// Width in columns.
@@ -13,12 +26,21 @@ pub struct Size {
 }
 
 impl Size {
-    /// Builds a size, clamping each dimension to at least one so a zero-sized
-    /// terminal can never reach layout or PTY code.
+    /// Builds a size, clamping each dimension into `1..=MAX`.
+    ///
+    /// The lower bound keeps a zero-sized terminal out of layout and PTY code.
+    /// The upper bound matters because a wire size is untrusted: the server
+    /// allocates a cell grid per frame, so an unbounded size would let one
+    /// message exhaust memory. The caps are chosen so that a full frame of
+    /// worst-case cells still fits in [`crate::MAX_MESSAGE_LEN`]: a cell
+    /// encodes to at most 98 bytes (a char is a length byte plus 4 of UTF-8,
+    /// 5; the marks are a length byte plus [`MAX_ZEROWIDTH`] chars, 81; the
+    /// width 1; two RGB colours 4 each; the attribute bits at most 3), and
+    /// 512 x 256 x 98 is about 12.8 MB against the 16 MiB limit.
     pub fn new(cols: u16, rows: u16) -> Size {
         Size {
-            cols: cols.max(1),
-            rows: rows.max(1),
+            cols: cols.clamp(1, MAX_COLS),
+            rows: rows.clamp(1, MAX_ROWS),
         }
     }
 
@@ -194,6 +216,54 @@ mod tests {
     #[test]
     fn size_clamps_to_one() {
         assert_eq!(Size::new(0, 0), Size { cols: 1, rows: 1 });
+    }
+
+    #[test]
+    fn size_clamps_to_the_maximum() {
+        let max = Size::new(MAX_COLS, MAX_ROWS);
+        assert_eq!(Size::new(u16::MAX, u16::MAX), max);
+        assert_eq!(Size::new(MAX_COLS + 1, MAX_ROWS + 1), max);
+        assert_eq!(Size::new(MAX_COLS - 1, MAX_ROWS - 1).cols, MAX_COLS - 1);
+        assert_eq!(
+            Size::new(MAX_COLS, 3),
+            Size {
+                cols: MAX_COLS,
+                rows: 3
+            }
+        );
+    }
+
+    #[test]
+    fn full_frame_of_worst_case_cells_at_the_cap_fits_one_message() {
+        let worst = Cell {
+            ch: char::MAX,
+            zerowidth: vec![char::MAX; MAX_ZEROWIDTH],
+            width: CellWidth::WideSpacer,
+            fg: Color::Rgb(255, 255, 255),
+            bg: Color::Rgb(255, 255, 255),
+            attrs: Attrs(u16::MAX),
+        };
+        let size = Size::new(u16::MAX, u16::MAX);
+        let runs = (0..size.rows)
+            .map(|row| CellRun {
+                row,
+                col: 0,
+                cells: vec![worst.clone(); usize::from(size.cols)],
+            })
+            .collect();
+        let frame = FrameUpdate {
+            size,
+            full: true,
+            runs,
+            cursor: Cursor {
+                row: u16::MAX,
+                col: u16::MAX,
+                visible: true,
+            },
+            modes: TermModes::default(),
+        };
+        let len = postcard::to_stdvec(&frame).unwrap().len();
+        assert!(len < crate::MAX_MESSAGE_LEN as usize, "{len} bytes");
     }
 
     #[test]
