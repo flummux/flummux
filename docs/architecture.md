@@ -190,7 +190,9 @@ killing a session.
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
-- Agents can never run `source-file`: a reload can change this policy.
+- Agents may never run `source-file` unconfirmed, because a reload can change
+  this policy. It is denied by default, `request` is accepted and `allow` is a
+  config error.
 
 ### 2. Typing into panes
 

@@ -286,12 +286,13 @@ prompt yet, so it cannot ask. Rather than allow silently, it denies the action
 with the reason `needs the user's confirmation, which flummux cannot ask for
 yet`. The settings are valid today and take effect when the prompt exists.
 
-### Why `source-file` can never be granted
+### Why `source-file` can only be requested
 
 Reloading can change the policy. An agent that could edit a file and reload it
-could grant itself anything. So `source-file` is never available to agents.
-Listing it in `allow` or `request` is an error. Listing it in `deny` is
-accepted and changes nothing.
+could grant itself anything. So agents may never run `source-file` unconfirmed.
+It is denied by default. You can move it to `request`, which will ask you each
+time once the confirmation prompt exists (today it is denied). Listing it in
+`allow` is an error. Listing it in `deny` is accepted.
 
 ## Reading a config error
 

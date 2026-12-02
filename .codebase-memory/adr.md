@@ -14,7 +14,7 @@ Crates and boundaries are in docs/architecture.md and architecture.toml. The ser
 - Setting an action variant replaces its default keys: a binding that silently kept the old one would surprise. The prefix is a binding (send-prefix), as tmux.
 - repeat-time: judged when the next input arrives, by its first byte, so no timer; a non-repeat key goes to the pane as typed. Clock lives in State for manual-clock tests. Lone Escape inside the window is held to the next key.
 - One `[agents]` table: lists override per-kind defaults, `access(kind)` is the one class table. Warn on dangerous grants (user's choice: allowing is legitimate but must be visible; `warning=false` silences). Requests are denied until a prompt exists.
-- Agents never run source-file: reload can rewrite policy, so an agent that edits a file and reloads would grant itself anything.
+- source-file is request-only, never allow: reload can rewrite policy, so an agent that reloads its own edits could self-grant.
 - Reload: dispatch queues an Effect, a blocking task reads, the state applies whole (a slow disk cannot stall state; a bad file changes nothing). Declarative: the file over defaults, not accumulated, so the file is the truth; decoders reset so no stale prefix fires.
 - Shutdown: tokio's runtime waits for a started `spawn_blocking`, so a reload read hung on a FIFO swapped in between stat and open would stop the server exiting. Accepted: winning that race needs write access to the config path, which already controls the config.
 - Known gap: an agent with a shell in its own pane can edit the config (adding grants, `warning = false`) and wait for the human's next reload. Agents share the user's uid, so no file-level defence exists. The reload logs the warning.
