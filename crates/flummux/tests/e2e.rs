@@ -252,7 +252,16 @@ async fn server_does_not_stay_in_the_starting_directory() {
     // The client starts in the harness directory, so a server that kept it
     // would log that path.
     let mut create = h.run(
-        &["new", "-d", "-s", "bg", "--", "/bin/sh", "-c", "exec cat"],
+        &[
+            "new",
+            "-d",
+            "-s",
+            "bg",
+            "--",
+            "/bin/sh",
+            "-c",
+            READY_THEN_CAT,
+        ],
         &[],
     );
     assert!(create.finish().await.success());
@@ -260,7 +269,10 @@ async fn server_does_not_stay_in_the_starting_directory() {
     assert!(log.lines().any(|l| l.ends_with("cwd=/")), "{log}");
 
     let mut attached = h.run(&["attach", "-t", "bg"], &[]);
-    attached.write(b"\x04").await;
-    attached.read_until("[exited]").await;
+    // The pane's output means the client is attached and in raw mode. Input
+    // typed earlier would be consumed by the terminal's own line discipline,
+    // which Linux does not hide the way macOS's timing happens to.
+    attached.read_until("READY").await;
+    attached.end_session().await;
     h.server_exits().await;
 }
