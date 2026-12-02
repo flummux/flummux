@@ -52,6 +52,8 @@ pub(crate) fn options_with(paths: &SocketPaths, edit: impl FnOnce(&mut Options))
     edit(&mut config.options);
     ServeOptions {
         config: ServerConfig::resolve(&config, Some("/bin/sh")).expect("valid test options"),
+        home: None,
+        shell: Some("/bin/sh".to_owned()),
         ..ServeOptions::new(paths.clone())
     }
 }
@@ -97,6 +99,7 @@ impl TestServer {
         let opts = ServeOptions {
             config,
             config_source: Some(source),
+            home: None,
             shell,
             ..ServeOptions::new(paths.clone())
         };
