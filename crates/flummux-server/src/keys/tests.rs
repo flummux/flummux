@@ -157,6 +157,19 @@ fn control_byte_aborts_a_sequence_after_prefix() {
 }
 
 #[test]
+fn multibyte_char_after_escape_is_swallowed_whole() {
+    assert_eq!(feed(b"\x02\x1b\xc3\xa9x"), [forward(b"x")]);
+    assert_eq!(feed(b"\x02\x1b\xf0\x9f\x98\x80x"), [forward(b"x")]);
+    assert_eq!(feed(b"\x02\x1b\xe2\x02d"), [key(Key::Char('d'))]);
+}
+
+#[test]
+fn control_byte_aborts_an_ss3_sequence_after_prefix() {
+    assert_eq!(feed(b"\x02\x1bO\x02d"), [key(Key::Char('d'))]);
+    assert_eq!(feed(b"\x02\x1bO\x03"), [forward(b"\x03")]);
+}
+
+#[test]
 fn escape_sequences_without_prefix_are_forwarded() {
     assert_eq!(feed(b"\x1b[A"), [forward(b"\x1b[A")]);
 }

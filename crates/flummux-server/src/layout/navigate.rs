@@ -18,10 +18,10 @@ struct Border {
 impl Border {
     /// The first child's length after moving the separator `cells` in `dir`.
     fn moved(&self, dir: Direction, cells: u16) -> u16 {
-        let first = u32::from(self.first_len);
+        let first = u64::from(self.first_len);
         let target = match dir {
-            Direction::Left | Direction::Up => first.saturating_sub(u32::from(cells)),
-            Direction::Right | Direction::Down => first + u32::from(cells),
+            Direction::Left | Direction::Up => first.saturating_sub(u64::from(cells)),
+            Direction::Right | Direction::Down => first + u64::from(cells),
         };
         self.bounds.clamp(target)
     }
@@ -137,7 +137,7 @@ impl Layout {
                 (true, true) => s == 0,
                 (true, false) => s == end + SEPARATOR,
                 (false, true) => e == window,
-                (false, false) => e + SEPARATOR == start,
+                (false, false) => e == start - SEPARATOR,
             }
         };
         rects
@@ -186,8 +186,10 @@ impl Layout {
             .or(borders.first());
         if let Some(border) = chosen {
             let first = border.moved(dir, cells);
-            self.root
-                .set_border(&route[..border.depth], first, border.bounds.avail);
+            if first != border.first_len {
+                self.root
+                    .set_border(&route[..border.depth], first, border.bounds.avail);
+            }
         }
         Ok(())
     }
@@ -303,6 +305,39 @@ mod tests {
         assert_eq!(cols(&l), [25, 14]);
         l.set_size(size(80, 24));
         assert_eq!(cols(&l), [51, 28]);
+    }
+
+    #[test]
+    fn resize_that_cannot_move_the_border_keeps_the_proportion() {
+        let mut l = two(Axis::LeftRight);
+        l.set_size(size(4, 24));
+        assert_eq!(cols(&l), [2, 1]);
+        l.resize_pane(P0, Direction::Right, 1).unwrap();
+        l.set_size(size(80, 24));
+        assert_eq!(cols(&l), [40, 39]);
+    }
+
+    /// The widest window possible, with `P0` split left to right to put
+    /// each of `news` beside it in turn.
+    fn widest(news: &[PaneId]) -> Layout {
+        let mut l = Layout::new(P0, size(u16::MAX, 1));
+        for &new in news {
+            l.split(P0, new, Axis::LeftRight).unwrap();
+        }
+        l
+    }
+
+    #[test]
+    fn widest_window_scales_a_border_moved_to_the_edge() {
+        let mut l = widest(&[P1]);
+        l.resize_pane(P0, Direction::Right, u16::MAX).unwrap();
+        assert_eq!(cols(&l), [u16::MAX - 2, 1]);
+    }
+
+    #[test]
+    fn neighbour_left_beside_a_pane_at_the_widest_edge() {
+        let l = widest(&[P2, P1]);
+        assert_eq!(l.neighbour(P1, Direction::Left), Some(P0));
     }
 
     #[test]

@@ -12,9 +12,7 @@ use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 use crate::screen::Snapshot;
 
 pub(crate) use compose::{PaneView, View, compose};
-#[cfg(test)]
-pub(crate) use highlight::BorderStyle;
-pub(crate) use highlight::{PULSE_TICKS, PulseOptions, border_style};
+pub(crate) use highlight::{PULSE_TICKS, Pulse, PulseOptions};
 
 /// A client-sized picture of what that client's terminal should show.
 ///

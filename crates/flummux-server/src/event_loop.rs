@@ -147,7 +147,7 @@ enum Flow {
 /// registrations already in the inbox, since those clients are about to
 /// appear in the state.
 ///
-/// After each message `animating` is set to whether something pulses, for
+/// After each message `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
 pub(crate) async fn run_state(
     mut state: State,
