@@ -1,6 +1,7 @@
 //! The flummux server.
 #![forbid(unsafe_code)]
 
+mod bindings;
 mod command;
 mod event_loop;
 mod keys;
