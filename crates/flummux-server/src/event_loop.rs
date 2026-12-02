@@ -366,7 +366,7 @@ impl State {
         let mut first_error = None;
         for action in self.feed_keys(client, bytes) {
             let cmd = match action {
-                InputAction::Forward(bytes) => match self.attached_pane(client) {
+                InputAction::Forward(bytes) => match self.focus(client).map(|f| f.pane) {
                     Some(pane) => Command::SendInput { pane, bytes },
                     None => continue,
                 },

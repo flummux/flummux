@@ -36,6 +36,20 @@ pub(crate) struct SpawnSpec {
     pub(crate) env: Vec<(String, String)>,
 }
 
+impl SpawnSpec {
+    /// Refuses a spec no spawner can start.
+    ///
+    /// # Errors
+    ///
+    /// [`SpawnError::EmptyCommand`] when `argv` is empty.
+    pub(crate) fn check(&self) -> Result<(), SpawnError> {
+        if self.argv.is_empty() {
+            return Err(SpawnError::EmptyCommand);
+        }
+        Ok(())
+    }
+}
+
 /// An instruction for a running pane.
 ///
 /// Queue discipline: the state loop must only ever `try_send` on a pane's
@@ -150,9 +164,7 @@ impl PaneSpawner for PtySpawner {
         spec: SpawnSpec,
         size: Size,
     ) -> Result<PaneHandle, SpawnError> {
-        if spec.argv.is_empty() {
-            return Err(SpawnError::EmptyCommand);
-        }
+        spec.check()?;
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             cwd: spec.cwd,
