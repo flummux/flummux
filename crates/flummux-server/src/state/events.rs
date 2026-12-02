@@ -218,12 +218,13 @@ impl State {
         }
     }
 
-    /// What `session`'s clients see: its active window's panes, laid out.
+    /// What `session`'s clients see: its active window's panes, laid out,
+    /// or only its active pane when the window is zoomed.
     pub(crate) fn view(&self, session: SessionId) -> Option<View> {
         let window = self.sessions.get(&session)?.active_window()?;
         let mut panes = Vec::new();
         let mut active = 0;
-        for (id, rect) in window.layout.rects() {
+        for (id, rect) in window.visible_rects() {
             let Some(pane) = window.panes.get(&id) else {
                 continue;
             };
@@ -238,7 +239,7 @@ impl State {
         }
         Some(View {
             panes,
-            separators: window.layout.separators(),
+            separators: window.visible_separators(),
             active,
         })
     }
@@ -305,8 +306,11 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View) -> Delivery {
 
 #[cfg(test)]
 mod tests {
-    use super::super::harness::Harness;
+    use flummux_protocol::Size;
+
+    use super::super::harness::{Harness, human};
     use super::*;
+    use crate::command::{Axis, Command};
     use crate::model::WindowId;
 
     #[test]
@@ -324,5 +328,24 @@ mod tests {
             pane: PaneId(1),
         };
         assert_eq!(h.state.focus(ClientId(1)), Some(focus));
+    }
+
+    #[test]
+    fn zoomed_view_is_the_active_pane_over_the_whole_window() {
+        let (mut h, _rx) =
+            Harness::viewing_split(&[(0, Axis::LeftRight, false), (0, Axis::TopBottom, true)]);
+        h.state.pane_output(PaneId(2), b"zoomed");
+        let zoom = Command::ZoomPane {
+            window: WindowId(0),
+        };
+        h.run(human(1), zoom).unwrap();
+        let view = h.state.view(SessionId(0)).unwrap();
+        let [shown] = &view.panes[..] else {
+            panic!("a zoomed view shows one pane: {:?}", view.panes.len());
+        };
+        assert_eq!((shown.rect.col, shown.rect.row), (0, 0));
+        assert_eq!(shown.rect.size(), Size::new(80, 24));
+        assert_eq!(shown.snapshot.cells[0].ch, 'z');
+        assert_eq!((view.separators.len(), view.active), (0, 0));
     }
 }

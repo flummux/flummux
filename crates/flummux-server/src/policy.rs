@@ -75,7 +75,11 @@ pub(crate) fn check(
         return Ok(());
     };
     match kind {
-        CommandKind::NewSession | CommandKind::SplitPane | CommandKind::NewWindow => Ok(()),
+        CommandKind::NewSession
+        | CommandKind::SplitPane
+        | CommandKind::NewWindow
+        | CommandKind::ResizePane
+        | CommandKind::ZoomPane => Ok(()),
         CommandKind::AttachClient | CommandKind::DetachClient | CommandKind::ResizeClient => {
             dangerous_only(
                 policy,
@@ -116,18 +120,6 @@ mod tests {
     use super::*;
     use crate::model::{ClientId, PaneId};
 
-    const ALL: [CommandKind; 9] = [
-        CommandKind::NewSession,
-        CommandKind::AttachClient,
-        CommandKind::DetachClient,
-        CommandKind::ResizeClient,
-        CommandKind::SendInput,
-        CommandKind::SplitPane,
-        CommandKind::NewWindow,
-        CommandKind::SelectPane,
-        CommandKind::SelectWindow,
-    ];
-
     const DANGEROUS_ONLY: [CommandKind; 5] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
@@ -136,10 +128,12 @@ mod tests {
         CommandKind::SelectWindow,
     ];
 
-    const SAFE: [CommandKind; 3] = [
+    const SAFE: [CommandKind; 5] = [
         CommandKind::NewSession,
         CommandKind::SplitPane,
         CommandKind::NewWindow,
+        CommandKind::ResizePane,
+        CommandKind::ZoomPane,
     ];
 
     fn agent(n: u64) -> Actor {
@@ -178,7 +172,11 @@ mod tests {
 
     #[test]
     fn humans_may_do_everything() {
-        for kind in ALL {
+        let all = SAFE
+            .into_iter()
+            .chain(DANGEROUS_ONLY)
+            .chain([CommandKind::SendInput]);
+        for kind in all {
             let owner = (kind == CommandKind::SendInput).then_some(PaneOwner(None));
             assert_eq!(check(&Policy::safe(), &human(), kind, owner), Ok(()));
         }
@@ -190,11 +188,20 @@ mod tests {
         assert_eq!(result, Ok(()));
     }
 
-    #[test]
-    fn agent_split_and_new_window_allowed_in_safe_mode() {
-        for kind in [CommandKind::SplitPane, CommandKind::NewWindow] {
+    fn assert_safe(kinds: &[CommandKind]) {
+        for &kind in kinds {
             assert_eq!(check(&Policy::safe(), &agent(1), kind, None), Ok(()));
         }
+    }
+
+    #[test]
+    fn agent_split_and_new_window_allowed_in_safe_mode() {
+        assert_safe(&[CommandKind::SplitPane, CommandKind::NewWindow]);
+    }
+
+    #[test]
+    fn agent_resize_and_zoom_pane_allowed_in_safe_mode() {
+        assert_safe(&[CommandKind::ResizePane, CommandKind::ZoomPane]);
     }
 
     /// One `assert_dangerous_only` test per kind, so each kind's policy test
@@ -284,5 +291,7 @@ mod tests {
         assert_eq!(CommandKind::NewWindow.to_string(), "new-window");
         assert_eq!(CommandKind::SelectPane.to_string(), "select-pane");
         assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
+        assert_eq!(CommandKind::ResizePane.to_string(), "resize-pane");
+        assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
     }
 }
