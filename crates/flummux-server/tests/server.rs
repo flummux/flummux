@@ -11,7 +11,9 @@ use flummux_protocol::{
     ClientMessage, DetachReason, ServerMessage, client_handshake, ensure_private_dir, write_message,
 };
 use flummux_server::{ServeOutcome, serve};
-use support::{GUARD, TestClient, TestServer, connect_raw, next_message, options, sh, temp_paths};
+use support::{
+    FrameState, GUARD, TestClient, TestServer, connect_raw, next_message, options, sh, temp_paths,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::time::timeout;
@@ -204,4 +206,109 @@ async fn connection_that_never_registers_does_not_hold_the_server() {
     let (server, late) = last_client_leaves_while_another_connects().await;
     drop(late);
     assert_eq!(server.finished().await, ServeOutcome::Finished);
+}
+
+/// Types `line` and Enter into the active pane.
+async fn type_line(client: &mut TestClient, line: &str) {
+    let bytes = format!("{line}\r").into_bytes();
+    client.send(&ClientMessage::Input(bytes)).await;
+}
+
+/// Types a command that prints `word` without the command line containing it.
+async fn print_marker(client: &mut TestClient, word: &str) {
+    let (head, tail) = word.split_at(1);
+    type_line(client, &format!("printf '{head}%s\\n' {tail}")).await;
+}
+
+/// Finds `word` on screen, as `(row, col)` of its first character.
+fn find_word(screen: &FrameState, word: &str) -> Option<(u16, u16)> {
+    for (row, line) in screen.text().lines().enumerate() {
+        if let Some(col) = line.find(word) {
+            return Some((u16::try_from(row).ok()?, u16::try_from(col).ok()?));
+        }
+    }
+    None
+}
+
+fn all_border(column: &str) -> bool {
+    column.chars().all(|c| c == '│')
+}
+
+/// Sends the prefix key and then `key`.
+async fn prefixed(client: &mut TestClient, key: char) {
+    let bytes = format!("\x02{key}").into_bytes();
+    client.send(&ClientMessage::Input(bytes)).await;
+}
+
+/// Splits the active pane left/right and waits for the border to be drawn.
+async fn split_with_border(client: &mut TestClient) {
+    prefixed(client, '%').await;
+    client.wait_until(|s| all_border(&s.column(40))).await;
+}
+
+/// Opens a window and waits until the first window's text is gone.
+async fn open_window(client: &mut TestClient) {
+    prefixed(client, 'c').await;
+    client.wait_until(|s| !s.text().contains("hello")).await;
+}
+
+/// Switches window with `key` until the screen shows `shown` and not `hidden`.
+async fn switch_window(client: &mut TestClient, key: char, shown: &str, hidden: &str) {
+    prefixed(client, key).await;
+    let on_screen = |s: &FrameState| s.text().contains(shown) && !s.text().contains(hidden);
+    client.wait_until(on_screen).await;
+}
+
+/// A `hello` session whose pane has been split left/right.
+async fn split_session() -> (TestServer, TestClient) {
+    let (server, mut client) = hello_session().await;
+    split_with_border(&mut client).await;
+    (server, client)
+}
+
+/// Checks `hello` is still where the first pane drew it.
+fn assert_hello_in_corner(screen: &FrameState) {
+    assert_eq!(
+        find_word(screen, "hello"),
+        Some((0, 0)),
+        "{}",
+        screen.text()
+    );
+}
+
+#[tokio::test]
+async fn split_shows_both_panes_and_a_border() {
+    let (_server, mut client) = split_session().await;
+    print_marker(&mut client, "RIGHT").await;
+    let screen = client.wait_until(|s| find_word(s, "RIGHT").is_some()).await;
+    let (_, col) = find_word(&screen, "RIGHT").expect("marker");
+    assert!(col > 40, "marker at column {col}");
+    assert_hello_in_corner(&screen);
+}
+
+#[tokio::test]
+async fn new_window_then_previous_window_restores_screen() {
+    let (_server, mut client) = hello_session().await;
+    open_window(&mut client).await;
+    print_marker(&mut client, "WIN1").await;
+    client.wait_for_text("WIN1").await;
+    switch_window(&mut client, 'p', "hello", "WIN1").await;
+    switch_window(&mut client, 'n', "WIN1", "hello").await;
+}
+
+#[tokio::test]
+async fn exiting_split_pane_returns_its_space() {
+    let (_server, mut client) = split_session().await;
+    type_line(&mut client, "exit").await;
+    let borderless = |s: &FrameState| !s.column(40).contains('│');
+    client.wait_until(borderless).await;
+    client.wait_for_text("hello").await;
+}
+
+#[tokio::test]
+async fn exiting_last_window_pane_falls_back_to_previous_window() {
+    let (_server, mut client) = hello_session().await;
+    open_window(&mut client).await;
+    type_line(&mut client, "exit").await;
+    client.wait_for_text("hello").await;
 }

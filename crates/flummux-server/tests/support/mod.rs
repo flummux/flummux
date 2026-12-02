@@ -137,6 +137,22 @@ impl FrameState {
         }
     }
 
+    /// The character at `row`, `col`, or a space outside the grid.
+    pub(crate) fn char_at(&self, row: u16, col: u16) -> char {
+        if row >= self.size.rows || col >= self.size.cols {
+            return ' ';
+        }
+        let index = usize::from(row) * usize::from(self.size.cols) + usize::from(col);
+        self.cells.get(index).map_or(' ', |cell| cell.ch)
+    }
+
+    /// The characters of column `col`, top to bottom.
+    pub(crate) fn column(&self, col: u16) -> String {
+        (0..self.size.rows)
+            .map(|row| self.char_at(row, col))
+            .collect()
+    }
+
     /// The visible text, one line per row.
     pub(crate) fn text(&self) -> String {
         let cols = usize::from(self.size.cols).max(1);
@@ -232,15 +248,20 @@ impl TestClient {
         }
     }
 
-    /// Applies frames until `text` is on screen.
-    pub(crate) async fn wait_for_text(&mut self, text: &str) -> FrameState {
-        while !self.screen.text().contains(text) {
+    /// Applies frames until `done` holds for the screen.
+    pub(crate) async fn wait_until(&mut self, done: impl Fn(&FrameState) -> bool) -> FrameState {
+        while !done(&self.screen) {
             match self.recv().await {
                 ServerMessage::Frame(update) => self.screen.apply(&update),
-                other => panic!("waiting for {text:?}, got {other:?}"),
+                other => panic!("waiting for the screen, got {other:?}"),
             }
         }
         self.screen.clone()
+    }
+
+    /// Applies frames until `text` is on screen.
+    pub(crate) async fn wait_for_text(&mut self, text: &str) -> FrameState {
+        self.wait_until(|screen| screen.text().contains(text)).await
     }
 
     /// The next frame, which must be a full one, applied.
