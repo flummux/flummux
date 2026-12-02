@@ -1,6 +1,6 @@
 //! The configuration the server runs with, resolved from a `Config`.
 
-use flummux_config::{Config, ConfigError};
+use flummux_config::{Config, ConfigError, ConfigSource};
 
 use crate::bindings::KeyTable;
 use crate::policy::Policy;
@@ -111,6 +111,21 @@ impl ServerConfig {
     pub fn warnings(&self) -> &[String] {
         self.policy.warnings()
     }
+}
+
+/// Reads the file `source` names and resolves it, as the server does at start
+/// and on `source-file`. `shell_env` is `$SHELL`.
+///
+/// # Errors
+///
+/// A message of the form `{path}: {problem}`, ready to show the user.
+pub fn load_server_config(
+    source: &ConfigSource,
+    shell_env: Option<&str>,
+) -> Result<ServerConfig, String> {
+    let path = source.path.display();
+    let config = flummux_config::load(source).map_err(|e| format!("{path}: {e}"))?;
+    ServerConfig::resolve(&config, shell_env).map_err(|e| format!("{path}: {e}"))
 }
 
 /// A binding table the schema cannot flatten, as a settings error.

@@ -182,6 +182,13 @@ pub enum Command {
         /// The window to zoom or unzoom.
         window: WindowId,
     },
+    /// Reload the configuration from a file. The file is read afterwards,
+    /// off the state loop, and applied whole once it is loaded.
+    SourceFile {
+        /// The file; the one the server started with when `None`. A leading
+        /// `~/` is the server's home directory.
+        path: Option<PathBuf>,
+    },
 }
 
 /// The kind of a [`Command`], used by policy and config.
@@ -211,14 +218,16 @@ pub enum CommandKind {
     ResizePane,
     /// [`Command::ZoomPane`].
     ZoomPane,
+    /// [`Command::SourceFile`].
+    SourceFile,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 11] = {
+    pub const ALL: [CommandKind; 12] = {
         use CommandKind::{
             AttachClient, DetachClient, NewSession, NewWindow, ResizeClient, ResizePane,
-            SelectPane, SelectWindow, SendInput, SplitPane, ZoomPane,
+            SelectPane, SelectWindow, SendInput, SourceFile, SplitPane, ZoomPane,
         };
         [
             NewSession,
@@ -232,6 +241,7 @@ impl CommandKind {
             SelectWindow,
             ResizePane,
             ZoomPane,
+            SourceFile,
         ]
     };
 
@@ -258,6 +268,7 @@ impl fmt::Display for CommandKind {
             CommandKind::SelectWindow => "select-window",
             CommandKind::ResizePane => "resize-pane",
             CommandKind::ZoomPane => "zoom-pane",
+            CommandKind::SourceFile => "source-file",
         })
     }
 }
@@ -290,6 +301,7 @@ kind_by_name!(
     SelectPane,
     ResizePane,
     ZoomPane,
+    SourceFile,
 );
 
 impl Command {
@@ -357,6 +369,9 @@ pub enum Outcome {
         /// Whether the window is now zoomed.
         zoomed: bool,
     },
+    /// A configuration reload was queued; the result is applied when the
+    /// file has been read.
+    ReloadQueued,
 }
 
 /// Why a command failed. Messages are user-facing.
@@ -404,6 +419,12 @@ pub enum CommandError {
     /// The pane's input queue is full.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
+    /// `source-file` named no file and the server has none of its own.
+    #[error("no config file to reload")]
+    NoConfigFile,
+    /// `source-file` named a path that is not absolute.
+    #[error("source-file needs an absolute path: {}", .0.display())]
+    RelativeConfigPath(PathBuf),
     /// The pane's process could not start.
     #[error(transparent)]
     Spawn(#[from] SpawnError),
@@ -476,6 +497,7 @@ mod tests {
                 },
                 CommandKind::ZoomPane,
             ),
+            (Command::SourceFile { path: None }, CommandKind::SourceFile),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);

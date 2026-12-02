@@ -245,7 +245,19 @@ fn bindings_the_key_handler_owns_have_no_command() {
         window: WindowId(2),
         pane: PaneId(3),
     };
-    for binding in [Binding::SendPrefix, Binding::SourceFile(None)] {
-        assert_eq!(command_for(&binding, ClientId(9), focus), None);
+    assert_eq!(command_for(&Binding::SendPrefix, ClientId(9), focus), None);
+}
+
+#[test]
+fn source_file_binding_runs_source_file() {
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    for path in [None, Some(PathBuf::from("/x.toml"))] {
+        let binding = Binding::SourceFile(path.clone());
+        let expected = Command::SourceFile { path };
+        assert_eq!(command_for(&binding, ClientId(9), focus), Some(expected));
     }
 }

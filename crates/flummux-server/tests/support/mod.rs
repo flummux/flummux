@@ -2,14 +2,17 @@
 //! protocol and keeps a copy of the screen it is sent.
 
 use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::time::Duration;
 
-use flummux_config::{Config, Options};
+use flummux_config::{Config, ConfigSource, Options};
 use flummux_protocol::{
     Cell, CellWidth, ClientMessage, FrameUpdate, ServerMessage, Size, SocketPaths,
     client_handshake, read_message, resolve, write_message,
 };
-use flummux_server::{ServeError, ServeOptions, ServeOutcome, ServerConfig, serve};
+use flummux_server::{
+    ServeError, ServeOptions, ServeOutcome, ServerConfig, load_server_config, serve,
+};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
@@ -79,6 +82,24 @@ impl TestServer {
     /// Starts a server on `paths`, which live in `dir`.
     pub(crate) fn start_in(dir: TempDir, paths: SocketPaths) -> TestServer {
         let opts = options(&paths);
+        TestServer::start_options(dir, paths, opts)
+    }
+
+    /// Starts a server on `paths` (in `dir`) that read its configuration from
+    /// `file`, which `source-file` reads again.
+    pub(crate) fn start_from_file(dir: TempDir, paths: SocketPaths, file: &Path) -> TestServer {
+        let source = ConfigSource {
+            path: file.to_path_buf(),
+            required: true,
+        };
+        let shell = Some("/bin/sh".to_owned());
+        let config = load_server_config(&source, shell.as_deref()).expect("valid test file");
+        let opts = ServeOptions {
+            config,
+            config_source: Some(source),
+            shell,
+            ..ServeOptions::new(paths.clone())
+        };
         TestServer::start_options(dir, paths, opts)
     }
 
@@ -282,6 +303,21 @@ impl TestClient {
     /// Applies frames until `text` is on screen.
     pub(crate) async fn wait_for_text(&mut self, text: &str) -> FrameState {
         self.wait_until(|screen| screen.text().contains(text)).await
+    }
+
+    /// Applies frames until a full one has been applied.
+    pub(crate) async fn wait_for_redraw(&mut self) {
+        loop {
+            match self.recv().await {
+                ServerMessage::Frame(update) => {
+                    self.screen.apply(&update);
+                    if update.full {
+                        return;
+                    }
+                }
+                other => panic!("waiting for a redraw, got {other:?}"),
+            }
+        }
     }
 
     /// The next frame, which must be a full one, applied.

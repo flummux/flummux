@@ -175,6 +175,7 @@ fn command_kind_names_are_kebab_case() {
     assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
     assert_eq!(CommandKind::ResizePane.to_string(), "resize-pane");
     assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
+    assert_eq!(CommandKind::SourceFile.to_string(), "source-file");
 }
 
 fn agents(allow: &[&str], request: &[&str], deny: &[&str]) -> Agents {
@@ -339,4 +340,21 @@ fn input_modes() {
         Err("needs the user's confirmation, which flummux cannot ask for yet")
     );
     assert_eq!(confirm.warnings(), [] as [String; 0]);
+}
+
+#[test]
+fn source_file_is_never_grantable() {
+    for (allow, request, deny, granted) in [
+        (&["source-file"][..], &[][..], &[][..], false),
+        (&[][..], &["source-file"][..], &[][..], false),
+        (&[][..], &[][..], &["source-file"][..], true),
+    ] {
+        let result = from_lists(allow, request, deny);
+        assert_eq!(result.is_ok(), granted, "{allow:?} {request:?} {deny:?}");
+    }
+    let policy = from_lists(&[], &[], &["source-file"]).unwrap();
+    assert_eq!(
+        reason(&policy, CommandKind::SourceFile),
+        Ok("agents may never run this command")
+    );
 }

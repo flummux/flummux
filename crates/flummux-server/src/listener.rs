@@ -25,6 +25,7 @@ use crate::event_loop::{
 };
 use crate::model::ClientId;
 use crate::settings::ServerConfig;
+use crate::state::ReloadEnv;
 
 /// How long a new connection has to say `Hello`. Only a guard so a silent
 /// connection cannot hold a task and a descriptor forever.
@@ -45,16 +46,25 @@ pub struct ServeOptions {
     /// The file `config` came from, which `source-file` without a path
     /// reads again; `None` when it did not come from a file.
     pub config_source: Option<ConfigSource>,
+    /// The home directory, which `~/` in a `source-file` path stands for.
+    pub home: Option<PathBuf>,
+    /// `$SHELL`, which `default-shell` falls back to when a reload resolves
+    /// the configuration.
+    pub shell: Option<String>,
 }
 
 impl ServeOptions {
     /// Options for a server at `paths` with the built-in configuration, whose
-    /// panes run `$SHELL` (or `/bin/sh`).
+    /// panes run `$SHELL` (or `/bin/sh`). `$HOME` and `$SHELL` are read here,
+    /// once.
     pub fn new(paths: SocketPaths) -> Self {
+        let shell = std::env::var("SHELL").ok();
         ServeOptions {
             paths,
-            config: ServerConfig::defaults(std::env::var("SHELL").ok().as_deref()),
+            config: ServerConfig::defaults(shell.as_deref()),
             config_source: None,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            shell,
         }
     }
 }
@@ -93,7 +103,13 @@ pub enum ServeError {
 /// [`ServeError`] if the directory is unsafe or the lock or socket cannot be
 /// set up. Nothing a client or pane does makes this fail.
 pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
-    let ServeOptions { paths, config, .. } = opts;
+    let ServeOptions {
+        paths,
+        config,
+        config_source,
+        home,
+        shell,
+    } = opts;
     ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw())?;
     let Some(lock) = take_lock(&paths.lock)? else {
         tracing::info!(socket = %paths.socket.display(), "a server is already running");
@@ -107,14 +123,19 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     for warning in config.warnings() {
         tracing::warn!("{warning}");
     }
-    let state = pty_state(config, env, &inbox);
+    let reload = ReloadEnv {
+        source: config_source,
+        home,
+        shell,
+    };
+    let state = pty_state(config, env, reload, &inbox);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let (animating, animating_rx) = watch::channel(false);
     tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
     let pending = Pending::default();
     let (live, drained) = mpsc::channel(1);
     tokio::select! {
-        () = run_state(state, rx, pending.clone(), animating) => {}
+        () = run_state(state, rx, pending.clone(), animating, inbox.downgrade()) => {}
         () = accept_loop(&listener, inbox, &pending, &live) => {}
     }
     signals.abort();

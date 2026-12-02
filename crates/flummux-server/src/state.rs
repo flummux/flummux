@@ -18,11 +18,13 @@ mod events;
 #[cfg(test)]
 mod harness;
 mod panes;
+mod reload;
 mod sessions;
 mod sizing;
 mod spawn;
 mod windows;
 
+pub(crate) use reload::{Effect, ReloadEnv};
 use spawn::Start;
 
 /// Where a pane lives.
@@ -56,16 +58,21 @@ pub(crate) struct State {
     tick: u64,
     /// Where input arrival times come from.
     clock: Box<dyn Clock>,
+    /// The configuration file and environment a reload needs.
+    reload: ReloadEnv,
+    /// Work for the event loop, queued by commands.
+    effects: Vec<Effect>,
 }
 
 impl State {
     /// An empty state run by `config`. `pane_env` is added to every pane's
-    /// environment.
+    /// environment, and `reload` is what `source-file` reads from.
     pub(crate) fn new(
         config: ServerConfig,
         spawner: Box<dyn PaneSpawner>,
         pane_env: Vec<(String, String)>,
         clock: Box<dyn Clock>,
+        reload: ReloadEnv,
     ) -> State {
         State {
             sessions: BTreeMap::new(),
@@ -80,6 +87,8 @@ impl State {
             gone: Vec::new(),
             tick: 0,
             clock,
+            reload,
+            effects: Vec::new(),
         }
     }
 
@@ -136,6 +145,7 @@ impl State {
                 cells,
             } => self.resize_pane(pane, direction, cells),
             Command::ZoomPane { window } => self.zoom_pane(window),
+            Command::SourceFile { path } => self.source_file(path.as_deref()),
         }
     }
 

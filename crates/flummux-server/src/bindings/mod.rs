@@ -226,7 +226,8 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
         Binding::ZoomPane => Command::ZoomPane {
             window: focus.window,
         },
-        Binding::SendPrefix | Binding::SourceFile(_) => return None,
+        Binding::SourceFile(ref path) => Command::SourceFile { path: path.clone() },
+        Binding::SendPrefix => return None,
     };
     Some(command)
 }

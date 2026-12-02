@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use flummux_config::ConfigSource;
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
@@ -16,8 +17,8 @@ use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::pty::{PaneEvent, PtySpawner};
-use crate::settings::ServerConfig;
-use crate::state::State;
+use crate::settings::{ServerConfig, load_server_config};
+use crate::state::{Effect, ReloadEnv, State};
 
 /// How many messages may queue for the state task.
 pub(crate) const INBOX: usize = 1024;
@@ -77,6 +78,8 @@ pub(crate) enum StateMsg {
         /// Whether to highlight it or clear its highlight.
         on: bool,
     },
+    /// A configuration file was read and resolved, or could not be.
+    ConfigLoaded(Result<ServerConfig, String>),
     /// The server is stopping.
     Shutdown,
 }
@@ -148,6 +151,9 @@ enum Flow {
 /// registrations already in the inbox, since those clients are about to
 /// appear in the state.
 ///
+/// `inbox` is where the results of [`Effect`]s are posted. It is weak, so
+/// a load still running cannot keep the loop's own channel open.
+///
 /// After each message `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
 pub(crate) async fn run_state(
@@ -155,15 +161,16 @@ pub(crate) async fn run_state(
     mut rx: mpsc::Receiver<StateMsg>,
     pending: Pending,
     animating: watch::Sender<bool>,
+    inbox: mpsc::WeakSender<StateMsg>,
 ) {
     // Remembered across wake-ups: a removal emptied the state, and the server
     // is waiting for pending connections to decide whether to exit.
     let mut candidate = false;
     while let Some(msg) = rx.recv().await {
-        if apply(&mut state, msg, &mut candidate) == Flow::Stop {
+        if apply(&mut state, msg, &mut candidate, &inbox) == Flow::Stop {
             return;
         }
-        if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate) {
+        if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate, &inbox) {
             return;
         }
         let now = state.is_animating();
@@ -205,9 +212,16 @@ pub(crate) async fn tick_while_animating(
     }
 }
 
-/// Handles one message and renders. Sets `candidate` if it emptied the state.
-fn apply(state: &mut State, msg: StateMsg, candidate: &mut bool) -> Flow {
+/// Handles one message, starts the work it queued, and renders. Sets
+/// `candidate` if it emptied the state.
+fn apply(
+    state: &mut State,
+    msg: StateMsg,
+    candidate: &mut bool,
+    inbox: &mpsc::WeakSender<StateMsg>,
+) -> Flow {
     let flow = state.handle(msg);
+    run_effects(state, inbox);
     // Rendering can find closed outboxes and remove those clients too.
     let dropped = state.render_dirty();
     if flow == Flow::Removed || dropped {
@@ -230,6 +244,7 @@ fn may_exit(
     rx: &mut mpsc::Receiver<StateMsg>,
     pending: &Pending,
     candidate: &mut bool,
+    inbox: &mpsc::WeakSender<StateMsg>,
 ) -> bool {
     loop {
         if !state.is_empty() {
@@ -242,9 +257,39 @@ fn may_exit(
         let Ok(msg) = rx.try_recv() else {
             return true;
         };
-        if apply(state, msg, candidate) == Flow::Stop {
+        if apply(state, msg, candidate, inbox) == Flow::Stop {
             return true;
         }
+    }
+}
+
+/// Starts the work the state queued. Nothing here waits: each load runs in
+/// its own task and posts its result to the inbox.
+fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
+    for effect in state.take_effects() {
+        let Some(inbox) = inbox.upgrade() else {
+            tracing::debug!("the server is stopping; queued work dropped");
+            return;
+        };
+        match effect {
+            Effect::LoadConfig(source) => {
+                tokio::spawn(load_config(source, state.shell_env(), inbox));
+            }
+        }
+    }
+}
+
+/// Reads and resolves `source` on a blocking task and posts the result to
+/// `inbox`, unless the server has stopped listening.
+async fn load_config(source: ConfigSource, shell: Option<String>, inbox: mpsc::Sender<StateMsg>) {
+    let loaded =
+        tokio::task::spawn_blocking(move || load_server_config(&source, shell.as_deref())).await;
+    let result = loaded.unwrap_or_else(|err| {
+        tracing::error!(%err, "the configuration loader failed");
+        Err(format!("the configuration loader failed: {err}"))
+    });
+    if inbox.send(StateMsg::ConfigLoaded(result)).await.is_err() {
+        tracing::debug!("the server stopped before a configuration finished loading");
     }
 }
 
@@ -253,10 +298,17 @@ fn may_exit(
 pub(crate) fn pty_state(
     config: ServerConfig,
     pane_env: Vec<(String, String)>,
+    reload: ReloadEnv,
     inbox: &mpsc::Sender<StateMsg>,
 ) -> State {
     let spawner = PtySpawner::new(forward_pane_events(inbox.clone()));
-    State::new(config, Box::new(spawner), pane_env, Box::new(SystemClock))
+    State::new(
+        config,
+        Box::new(spawner),
+        pane_env,
+        Box::new(SystemClock),
+        reload,
+    )
 }
 
 /// A channel for pane events whose contents are passed on to the state in
@@ -293,7 +345,8 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
         | Outcome::WindowSelected { .. }
         | Outcome::PaneSelected { .. }
         | Outcome::PaneResized
-        | Outcome::ZoomToggled { .. } => None,
+        | Outcome::ZoomToggled { .. }
+        | Outcome::ReloadQueued => None,
     }
 }
 
@@ -339,6 +392,10 @@ impl State {
             StateMsg::ConnectionEnded => Flow::Continue,
             StateMsg::Tick => {
                 self.tick();
+                Flow::Continue
+            }
+            StateMsg::ConfigLoaded(result) => {
+                self.config_loaded(result);
                 Flow::Continue
             }
             #[cfg(test)]
