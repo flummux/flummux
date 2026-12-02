@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Exports the project's architecture decision record from the local
+# codebase-memory index into .codebase-memory/adr.md and stages it, so every
+# commit carries the current ADR. The index itself stays in the local cache.
+#
+# Never blocks a commit: without codebase-memory-mcp, or without an indexed
+# project, it says why and leaves the committed file as it is.
+set -uo pipefail
+
+project=flummux
+adr_file=.codebase-memory/adr.md
+
+note() { printf 'pre-commit (ADR export): %s\n' "$1" >&2; }
+
+bin=$(command -v codebase-memory-mcp || true)
+[ -n "$bin" ] || bin="$HOME/.local/bin/codebase-memory-mcp"
+if [ ! -x "$bin" ]; then
+    note "codebase-memory-mcp not found; $adr_file not refreshed"
+    exit 0
+fi
+if ! command -v jq >/dev/null; then
+    note "jq not found; $adr_file not refreshed"
+    exit 0
+fi
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+
+result=$("$bin" cli --quiet --json manage_adr --project "$project" --mode get --format json 2>/dev/null)
+if ! printf '%s' "$result" | jq -e '(.isError | not) and .structuredContent.content_complete == true' >/dev/null 2>&1; then
+    note "no complete ADR for project '$project' (not indexed?); $adr_file not refreshed"
+    exit 0
+fi
+
+content=$(printf '%s' "$result" | jq -r '.structuredContent.content')
+if [ -z "$content" ]; then
+    note "the ADR is empty; $adr_file not refreshed"
+    exit 0
+fi
+
+mkdir -p "$(dirname "$adr_file")"
+printf '%s\n' "$content" >"$adr_file.tmp" && mv "$adr_file.tmp" "$adr_file"
+git add -- "$adr_file"

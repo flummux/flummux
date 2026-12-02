@@ -2,3 +2,7 @@
 /report
 .claude/settings.local.json
 .DS_Store
+
+# codebase-memory: the index stays in the local cache; only the ADR export is committed
+/.codebase-memory/*
+!/.codebase-memory/adr.md
