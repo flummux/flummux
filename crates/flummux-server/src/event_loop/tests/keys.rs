@@ -148,6 +148,17 @@ async fn prefix2_also_works() {
 }
 
 #[tokio::test]
+async fn send_prefix_2_sends_prefix2_to_the_pane() {
+    let keys = keyed("C-b", "C-w", &[("C-w", "send-prefix -2")]);
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x02\x17").await;
+    assert_eq!(next_write(&mut pane).await, b"\x17");
+    rig.input(1, b"\x17\x17").await;
+    assert_eq!(next_write(&mut pane).await, b"\x17");
+}
+
+#[tokio::test]
 async fn prefix_key_can_be_rebound() {
     let keys = keyed("C-a", "none", &[("C-a", "last-window")]);
     let rig = Rig::start_keyed(keys);

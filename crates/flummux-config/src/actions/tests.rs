@@ -43,7 +43,6 @@ fn defaults_cover_m2_keys() {
     let mut expected: Vec<Row> = vec![
         row("c", "new-window", false),
         row("d", "detach-client", false),
-        row("C-b", "send-prefix", false),
         row("%", "split-window -h", false),
         row("\"", "split-window -v", false),
         row("n", "next-window", false),
@@ -69,6 +68,7 @@ fn defaults_cover_m2_keys() {
         row("o", "select-pane -t :.+", false),
         row(";", "last-pane", false),
         row("z", "resize-pane -Z", false),
+        row("C-b", "send-prefix", false),
     ]);
     assert_eq!(specs(""), expected);
 }

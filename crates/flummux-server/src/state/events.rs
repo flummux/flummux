@@ -88,6 +88,11 @@ impl State {
         self.config.keys.prefix()
     }
 
+    /// The byte `send-prefix -2` types, if `prefix2` is set.
+    pub(crate) fn prefix2_byte(&self) -> Option<u8> {
+        self.config.keys.prefix2()
+    }
+
     /// Where `client`'s keystrokes go: the active pane of the active window
     /// of the session it is attached to.
     pub(crate) fn focus(&self, client: ClientId) -> Option<Focus> {

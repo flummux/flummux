@@ -118,10 +118,13 @@ impl ServerConfig {
             .expect("the built-in defaults are valid: pinned by defaults_resolve")
     }
 
-    /// What the configuration grants that the user should be told about.
+    /// What the configuration grants, and which default keys the prefix took,
+    /// that the user should be told about.
     #[must_use]
-    pub fn warnings(&self) -> &[String] {
-        self.policy.warnings()
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = self.policy.warnings().to_vec();
+        warnings.extend_from_slice(self.keys.warnings());
+        warnings
     }
 }
 

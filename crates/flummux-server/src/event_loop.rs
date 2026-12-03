@@ -540,10 +540,17 @@ impl State {
                     return None;
                 };
                 match bound.binding {
-                    Binding::SendPrefix => Some(Command::SendInput {
-                        pane,
-                        bytes: vec![self.prefix_byte()],
-                    }),
+                    Binding::SendPrefix { second } => {
+                        let byte = if second {
+                            self.prefix2_byte()
+                        } else {
+                            Some(self.prefix_byte())
+                        };
+                        byte.map(|byte| Command::SendInput {
+                            pane,
+                            bytes: vec![byte],
+                        })
+                    }
                     ref binding => command_for(binding, client, focus),
                 }
             }

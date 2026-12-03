@@ -96,7 +96,7 @@ fn warnings_are_exposed() {
     config.agents.allow = vec!["select-pane".to_owned()];
     let resolved = ServerConfig::resolve(&config, None).unwrap();
     assert_eq!(resolved.warnings().len(), 1);
-    assert_eq!(ServerConfig::defaults(None).warnings(), &[] as &[String]);
+    assert_eq!(ServerConfig::defaults(None).warnings(), [] as [String; 0]);
 }
 
 #[test]
@@ -153,4 +153,18 @@ fn base_index_above_i32_max_is_rejected() {
     assert!(at_limit.is_ok());
     let err = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs() + 1).unwrap_err();
     assert_eq!(err.at, "[options] base-index");
+}
+
+#[test]
+fn warnings_join_policy_and_prefix_clashes() {
+    let mut config = Config::default();
+    config.agents.allow = vec!["select-pane".to_owned()];
+    config.options.prefix = "c".to_owned();
+    let warnings = ServerConfig::resolve(&config, None).unwrap().warnings();
+    assert_eq!(warnings.len(), 2);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("prefix \"c\" is also"))
+    );
 }
