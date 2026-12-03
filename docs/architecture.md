@@ -86,7 +86,7 @@ Consequences:
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
-| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in two blocks (see below). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in three blocks (see below). |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
@@ -241,11 +241,12 @@ warning = true                     # warn when agents are granted dangerous acti
 2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings
    (done).**
 3. **TOML config:** keybindings, options, policy sections.
-   3.2. **tmux parity:** `if-pane-command` and `send-keys`, `[root-bindings]`,
-   `escape-time`, the mouse, focus events, scrollback with `history-limit`
-   and the wheel, `kill-pane`, `break-pane`, `display-message` and the reload
-   result, tmux's short command names, and the first slice of the CLI
-   (`flummux <command line>`, used by the Neovim plugin in `contrib/nvim`).
+   - **3.2, tmux parity:** `if-pane-command` and `send-keys`,
+     `[root-bindings]`, `escape-time`, the mouse, focus events, scrollback
+     with `history-limit` and the wheel, `kill-pane`, `break-pane`,
+     `display-message` and the reload result, tmux's short command names, and
+     the first slice of the CLI (`flummux <command line>`, used by the Neovim
+     plugin in `contrib/nvim`).
 4. **CLI commands and the MCP bridge**, with policy enforcement and agent
    attribution. The CLI already runs any parseable command line as the human
    (milestone 3.2); this milestone adds scripting-oriented commands and the

@@ -300,9 +300,10 @@ r = "source-file"
 | `set -g history-limit 50000` | `history-limit = 50000` |
 | `set -g display-time 2000` | `display-time = 2000` |
 | `set -g focus-events on` | `focus-events = true` |
-| `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix: a stopped Vim is not the foreground process, so no state check is needed |
+| `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix. The match is case-sensitive, where the `grep` was `-i`: a stopped Vim is not the foreground process, so no state check is needed |
 | `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
-| `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"`. With `"C-w" = "send-prefix -2"`, `C-w C-w` also reaches Vim |
+| `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"` |
+| (no tmux line: an addition) | `"C-w" = "send-prefix -2"`, so that `C-w C-w` reaches Vim while `C-w` is `prefix2` |
 | `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | Not supported yet: `choose-tree` and `join-pane` arrive in milestone 5 |
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
