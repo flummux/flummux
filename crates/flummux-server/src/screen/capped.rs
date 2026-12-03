@@ -27,8 +27,10 @@ use super::convert;
 /// A terminal that trims combining marks as they arrive.
 pub(super) struct Capped<'a, T: EventListener> {
     term: &'a mut Term<T>,
-    /// A character whose last input moved nothing, so it has no width, and
-    /// whose marks are all that it can add.
+    /// The character of the last call, if it was an `input` that left the
+    /// cursor and wrap state as they were. It then cannot have printed
+    /// anything new, so another of it, with nothing in between, can only add
+    /// the same mark to the same cell. Every other call forgets it.
     markish: Option<char>,
 }
 
@@ -76,6 +78,7 @@ impl<'a, T: EventListener> Capped<'a, T> {
 macro_rules! forward {
     ($($name:ident($($arg:ident: $ty:ty),*);)*) => {
         $(fn $name(&mut self, $($arg: $ty),*) {
+            self.markish = None;
             Handler::$name(&mut *self.term, $($arg),*)
         })*
     };

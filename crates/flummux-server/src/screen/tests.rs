@@ -525,3 +525,24 @@ fn history_that_fills_mid_read_pins_the_view_to_the_oldest_line() {
     s.feed(&input);
     assert_eq!(s.scroll_position(), (20, 20));
 }
+
+/// A cell full of marks, then `rest`, on a screen 10 columns wide.
+fn full_of_marks_then(prefix: &str, rest: &str) -> Box<dyn Screen> {
+    let mut s = new_screen(Size::new(10, 3), 2000);
+    s.feed(prefix.as_bytes());
+    s.feed("\u{301}".repeat(MAX_ZEROWIDTH).as_bytes());
+    s.feed(rest.as_bytes());
+    s
+}
+
+#[test]
+fn a_character_after_a_cursor_move_is_not_skipped_for_the_old_cell() {
+    let s = full_of_marks_then("e", "\x1b[?7l\x1b[1;10Hxx\x1b[1;2Hx");
+    assert_eq!(text_row(&s.snapshot(), 0), "ex       x");
+}
+
+#[test]
+fn a_character_after_a_mode_change_is_not_skipped_for_the_old_cell() {
+    let s = full_of_marks_then("\x1b[?7l\x1b[1;10He", "中\x1b[?7h中");
+    assert_eq!(text_row(&s.snapshot(), 1), "中");
+}
