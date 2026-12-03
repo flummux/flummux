@@ -5,7 +5,7 @@ use flummux_protocol::ServerMessage;
 
 use super::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
-use crate::command::{CommandError, Outcome, Requester};
+use crate::command::{Command, CommandError, Outcome, Requester};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::state::State;
 
@@ -21,6 +21,9 @@ enum CommandLineFailure {
     /// The command only makes sense for an attached client.
     #[error("{0} is not available from the command line")]
     Refused(&'static str),
+    /// The command shows something to a client and none is attached.
+    #[error("no client attached")]
+    NoClient,
 }
 
 impl State {
@@ -50,6 +53,11 @@ impl State {
         pane: Option<u32>,
     ) -> Result<Option<Outcome>, CommandLineFailure> {
         let binding = parse_args(args)?;
+        if let Binding::SourceFile(path) = binding {
+            let requester = Some(Requester::Cli(client));
+            let cmd = Command::SourceFile { path, requester };
+            return Ok(Some(self.dispatch(&human(client), cmd)?));
+        }
         let focus = self.command_line_focus(pane)?;
         let Some(binding) = self.resolve_binding(&binding, focus) else {
             return Ok(None);
@@ -57,7 +65,17 @@ impl State {
         if let Some(name) = refused(binding) {
             return Err(CommandLineFailure::Refused(name));
         }
-        let Some(cmd) = self.command_for_binding(binding, Requester::Cli(client), focus) else {
+        let requester = match binding {
+            Binding::DisplayMessage(_) => {
+                let shown_on = self.latest_client_of(focus.session);
+                Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)
+            }
+            _ => Requester::Cli(client),
+        };
+        if matches!(binding, Binding::SendKeys(_)) && self.pane_modes(focus.pane).is_none() {
+            return Err(CommandError::PaneNotFound(focus.pane).into());
+        }
+        let Some(cmd) = self.command_for_binding(binding, requester, focus) else {
             return Ok(None);
         };
         Ok(Some(self.dispatch(&human(client), cmd)?))

@@ -1,6 +1,7 @@
 use tempfile::TempDir;
 
 use super::keys::assert_no_write;
+use super::reload::frames;
 use super::*;
 
 /// What the CLI refuses to run, and why.
@@ -223,4 +224,86 @@ async fn cli_source_file_reports_a_bad_file() {
     let mut f = Fixture::new().await;
     let (result, _dir) = source(&mut f, "missing.toml", None).await;
     assert!(result.is_some_and(|text| text.contains("missing.toml")));
+}
+
+/// Client 1 attached to a one-pane session, and command-line client 2.
+async fn solo() -> (
+    Rig,
+    mpsc::Receiver<ServerMessage>,
+    mpsc::Receiver<PaneRequest>,
+    mpsc::Receiver<ServerMessage>,
+) {
+    let rig = Rig::start();
+    let (viewer, pane) = rig.create_with_pane().await;
+    let cli = rig.connect(2, OUTBOX).await;
+    (rig, viewer, pane, cli)
+}
+
+#[tokio::test]
+async fn cli_display_message_shows_on_a_client_of_the_session() {
+    let (rig, mut viewer, _pane, mut cli) = solo().await;
+    frames(&mut viewer);
+    let shown = run(&rig, 2, &mut cli, &["display-message", "hello"], None).await;
+    assert_eq!(shown, None);
+    let last_row = SIZE.rows - 1;
+    let drawn = frames(&mut viewer)
+        .iter()
+        .flat_map(|update| &update.runs)
+        .any(|run| run.row == last_row && text(run).starts_with("hello"));
+    assert!(drawn, "the message is on the viewer's bottom row");
+}
+
+#[tokio::test]
+async fn cli_display_message_without_an_attached_client_errors() {
+    let (rig, viewer, _pane, mut cli) = solo().await;
+    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
+        .await;
+    rig.settle().await;
+    let error = run(&rig, 2, &mut cli, &["display-message", "hello"], None).await;
+    assert_eq!(error.as_deref(), Some("no client attached"));
+    drop(viewer);
+}
+
+#[tokio::test]
+async fn cli_source_file_does_not_need_its_pane() {
+    let mut f = Fixture::new().await;
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let file = dir.path().join("c.toml");
+    std::fs::write(&file, "").expect("write the config");
+    let path = file.to_str().expect("utf-8 path");
+    let stale = f.run(&["source-file", path], Some(99)).await;
+    assert_eq!(stale, None, "a pane that is gone does not block a reload");
+}
+
+/// Asserts that `line`, aimed at `pane`, fails with `expected`.
+async fn assert_cli_error(line: &[&str], pane: Option<u32>, expected: &str) {
+    let (rig, _viewer, _pane, mut cli) = solo().await;
+    let error = run(&rig, 2, &mut cli, line, pane).await;
+    assert_eq!(error.as_deref(), Some(expected));
+}
+
+#[tokio::test]
+async fn cli_reports_a_synchronous_command_error() {
+    assert_cli_error(&["select-pane", "-l"], None, "no last pane").await;
+}
+
+#[tokio::test]
+async fn cli_send_keys_to_a_pane_without_modes_errors() {
+    assert_cli_error(&["send-keys", "x"], Some(9), "can't find pane: %9").await;
+}
+
+#[tokio::test]
+async fn cli_disconnecting_during_a_reload_is_harmless() {
+    let (rig, _viewer, mut pane, _cli) = solo().await;
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let file = dir.path().join("c.toml");
+    std::fs::write(&file, "").expect("write the config");
+    let path = file.to_str().expect("utf-8 path").to_owned();
+    rig.request(2, command(&["source-file", &path], None)).await;
+    rig.send(StateMsg::ClientGone {
+        client: ClientId(2),
+    })
+    .await;
+    rig.input(1, b"x").await;
+    assert_eq!(next_write(&mut pane).await, b"x");
 }

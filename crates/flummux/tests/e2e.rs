@@ -116,7 +116,25 @@ impl Harness {
 
     /// Like [`Harness::run_to_end`], with `extra` environment variables.
     async fn run_to_end_with(&self, args: &[&str], extra: &[(&str, &str)]) -> (ExitStatus, String) {
-        let invocation = self.command_line(args);
+        self.output_of(self.command_line(args), extra).await
+    }
+
+    /// Runs `flummux <args>` as a program in a pane would: no `-L`, the
+    /// server found from `$FLUMMUX` and the pane from `$FLUMMUX_PANE`.
+    async fn run_in_pane_env(&self, args: &[&str], pane: Option<&str>) -> (ExitStatus, String) {
+        let server = format!("{},1", self.socket_path().display());
+        let mut extra = vec![("FLUMMUX", server.as_str())];
+        extra.extend(pane.map(|pane| ("FLUMMUX_PANE", pane)));
+        let mut invocation: Vec<OsString> = vec![env!("CARGO_BIN_EXE_flummux").into()];
+        invocation.extend(args.iter().map(OsString::from));
+        self.output_of(invocation, &extra).await
+    }
+
+    async fn output_of(
+        &self,
+        invocation: Vec<OsString>,
+        extra: &[(&str, &str)],
+    ) -> (ExitStatus, String) {
         let output = tokio::process::Command::new(&invocation[0])
             .args(&invocation[1..])
             .current_dir(self.dir.path())
@@ -302,18 +320,10 @@ async fn nested_attach_is_refused() {
     assert!(!h.socket_path().exists(), "no server was started");
 }
 
-/// What a pane's environment holds for its server and its own id.
-fn pane_env(h: &Harness, pane: &str) -> [(&'static str, String); 2] {
-    let server = format!("{},1", h.socket_path().display());
-    [("FLUMMUX", server), ("FLUMMUX_PANE", pane.to_owned())]
-}
-
 /// Runs `flummux <args>` as a program in pane `pane` would, and checks it
 /// succeeded.
-async fn run_in_pane(h: &Harness, pane: &str, args: &[&str]) {
-    let env = pane_env(h, pane);
-    let extra: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let (status, stderr) = h.run_to_end_with(args, &extra).await;
+async fn run_in_pane(h: &Harness, pane: Option<&str>, args: &[&str]) {
+    let (status, stderr) = h.run_in_pane_env(args, pane).await;
     assert!(status.success(), "{args:?} failed: {stderr}");
 }
 
@@ -329,10 +339,9 @@ async fn flummux_select_pane_from_inside_a_pane() {
     let mut term = h.run(&["attach", "-t", "cli"], &[]);
     term.read_until("READY").await;
 
-    run_in_pane(&h, "%0", &["split-window", "-h"]).await;
-    run_in_pane(&h, "%1", &["select-pane", "-L"]).await;
-    let (status, stderr) = h.run_to_end(&["send-keys", "zz", "Enter"]).await;
-    assert!(status.success(), "send-keys failed: {stderr}");
+    run_in_pane(&h, Some("%0"), &["split-window", "-h"]).await;
+    run_in_pane(&h, Some("%1"), &["select-pane", "-L"]).await;
+    run_in_pane(&h, None, &["send-keys", "zz", "Enter"]).await;
     term.read_until("GOT:zz").await;
     term.write(DETACH).await;
     term.read_until("[detached").await;
@@ -342,7 +351,7 @@ async fn flummux_select_pane_from_inside_a_pane() {
 #[tokio::test]
 async fn cli_without_server_errors() {
     let h = Harness::new("t6");
-    let (status, stderr) = h.run_to_end(&["select-pane", "-L"]).await;
+    let (status, stderr) = h.run_in_pane_env(&["select-pane", "-L"], Some("%0")).await;
     assert_eq!(status.code(), Some(1));
     let socket = h.socket_path();
     assert!(
