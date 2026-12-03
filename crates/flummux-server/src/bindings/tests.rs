@@ -186,7 +186,7 @@ fn prefix_key_can_be_rebound() {
 
 /// The commands every binding stands for when the client is `ClientId(9)`
 /// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 9] {
+fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 10] {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let open = |axis| Command::SplitPane {
         pane,
@@ -240,6 +240,13 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 9] {
             Binding::BreakPane { focus: false },
             Command::BreakPane { pane, focus: false },
         ),
+        (
+            Binding::DisplayMessage("hi".into()),
+            Command::DisplayMessage {
+                client: ClientId(9),
+                text: "hi".into(),
+            },
+        ),
     ]
 }
 
@@ -279,7 +286,10 @@ fn source_file_binding_runs_source_file() {
     };
     for path in [None, Some(PathBuf::from("/x.toml"))] {
         let binding = Binding::SourceFile(path.clone());
-        let expected = Command::SourceFile { path };
+        let expected = Command::SourceFile {
+            path,
+            client: Some(ClientId(9)),
+        };
         assert_eq!(command_for(&binding, ClientId(9), focus), Some(expected));
     }
 }

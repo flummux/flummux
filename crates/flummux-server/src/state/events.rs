@@ -13,10 +13,11 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
 use crate::bindings::Bound;
+use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
-use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff};
+use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,10 +75,62 @@ impl State {
     /// clients.
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         let now = self.clock.now();
+        self.clear_message(client);
         self.clients
             .get_mut(&client)
             .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
             .unwrap_or_default()
+    }
+
+    /// Shows `text` on `client`'s bottom row for `display-time`, replacing
+    /// any message already there. With a `display-time` of zero nothing is
+    /// shown.
+    pub(super) fn display_message(
+        &mut self,
+        client: ClientId,
+        text: String,
+    ) -> Result<Outcome, CommandError> {
+        let expiry = self.clock.now() + self.config.display_time;
+        let entry = self
+            .clients
+            .get_mut(&client)
+            .ok_or(CommandError::ClientNotFound(client))?;
+        if !self.config.display_time.is_zero() {
+            entry.message = Some((text, expiry));
+            self.redraw_message(client);
+        }
+        Ok(Outcome::MessageShown)
+    }
+
+    /// Takes `client`'s message off its screen, if it has one.
+    fn clear_message(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client)
+            && entry.message.take().is_some()
+        {
+            self.redraw_message(client);
+        }
+    }
+
+    /// Takes down every message whose time is up.
+    pub(crate) fn expire_messages(&mut self) {
+        let now = self.clock.now();
+        let due: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.message.as_ref().is_some_and(|(_, at)| *at <= now))
+            .map(|(&id, _)| id)
+            .collect();
+        for id in due {
+            self.clear_message(id);
+        }
+    }
+
+    /// Has `client`'s session redrawn, so its message appears or goes.
+    fn redraw_message(&mut self, client: ClientId) {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        if let Some(session) = attached {
+            self.mark_dirty(session);
+        }
     }
 
     /// Ends every held Escape that is due, returning the actions each client's
@@ -103,7 +156,8 @@ impl State {
     /// messaged: the first of every pending timer. Add new timers here.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
-        key_timers.min()
+        let messages = self.clients.values().filter_map(|c| c.message.as_ref());
+        key_timers.chain(messages.map(|(_, expiry)| *expiry)).min()
     }
 
     /// How long until [`State::next_deadline`], by the state's clock, zero if
@@ -405,7 +459,10 @@ impl State {
 /// one step once it drains instead of replaying everything it missed.
 /// `last_frame` stays as it was because the client never saw the new one.
 fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) -> Delivery {
-    let grid = compose(client.size, view, look);
+    let mut grid = compose(client.size, view, look);
+    if let Some((text, _)) = &client.message {
+        overlay_message(&mut grid.cells, grid.size, text);
+    }
     let prev = if client.needs_full {
         None
     } else {

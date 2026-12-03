@@ -7,7 +7,38 @@ use flummux_config::ConfigSource;
 
 use super::State;
 use crate::command::{CommandError, Outcome};
+use crate::model::ClientId;
 use crate::settings::{LoadError, ServerConfig};
+
+/// Who is waiting to hear how a reload went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Requester {
+    /// An attached client that pressed a key bound to `source-file`: the
+    /// result shows on its screen.
+    Attached(ClientId),
+    /// A command-line client, which is sent the result and exits with it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the CLI's source-file waits for its result in a later task"
+        )
+    )]
+    Cli(ClientId),
+}
+
+/// The reload in force: who asked for it and what it reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct PendingReload {
+    /// Who hears the result, if anyone.
+    requester: Option<Requester>,
+    /// The file being read.
+    path: PathBuf,
+}
+
+/// What `source-file` tells a requester whose reload was replaced before
+/// it finished.
+const SUPERSEDED: &str = "superseded by a later source-file";
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits on the disk.
@@ -20,6 +51,8 @@ pub(crate) enum Effect {
         seq: u64,
         /// The file to read.
         source: ConfigSource,
+        /// Who is told how it went.
+        requester: Option<Requester>,
     },
 }
 
@@ -59,12 +92,43 @@ impl ReloadEnv {
 impl State {
     /// Queues a read of the file `path` names. Nothing changes until the
     /// result arrives through [`State::config_loaded`].
-    pub(super) fn source_file(&mut self, path: Option<&Path>) -> Result<Outcome, CommandError> {
+    pub(super) fn source_file(
+        &mut self,
+        path: Option<&Path>,
+        client: Option<ClientId>,
+    ) -> Result<Outcome, CommandError> {
         let source = self.reload.resolve(path)?;
+        let requester = client.map(Requester::Attached);
         self.reloads_issued += 1;
         let seq = self.reloads_issued;
-        self.effects.push(Effect::LoadConfig { seq, source });
+        let pending = PendingReload {
+            requester,
+            path: source.path.clone(),
+        };
+        if let Some(older) = self.pending_reload.replace(pending) {
+            self.report(older.requester, SUPERSEDED.to_owned());
+        }
+        self.effects.push(Effect::LoadConfig {
+            seq,
+            source,
+            requester,
+        });
         Ok(Outcome::ReloadQueued)
+    }
+
+    /// Tells `requester`, if there is one, how its reload went.
+    fn report(&mut self, requester: Option<Requester>, text: String) {
+        match requester {
+            Some(Requester::Attached(client)) => {
+                if let Err(err) = self.display_message(client, text) {
+                    tracing::debug!(%client, "reload result not shown: {err}");
+                }
+            }
+            Some(Requester::Cli(client)) => {
+                tracing::debug!(%client, "reload result for the command line: {text}");
+            }
+            None => {}
+        }
     }
 
     /// The work queued since the last call, for the event loop to carry out.
@@ -89,10 +153,19 @@ impl State {
             );
             return;
         }
-        match result {
-            Ok(config) => self.apply_config(config),
-            Err(error) => tracing::warn!("configuration not reloaded: {error}"),
+        let pending = self.pending_reload.take();
+        let applied = result.map(|config| self.apply_config(config));
+        if let Err(error) = &applied {
+            tracing::warn!("configuration not reloaded: {error}");
         }
+        let Some(PendingReload { requester, path }) = pending else {
+            return;
+        };
+        let text = match applied {
+            Ok(()) => format!("Reloaded {}", path.display()),
+            Err(error) => error.to_string(),
+        };
+        self.report(requester, text);
     }
 
     /// Runs on `config` from now on. Windows and panes that exist keep their

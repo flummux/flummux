@@ -163,3 +163,33 @@ fn zoomed_view_carries_the_active_panes_highlight() {
     let view = h.state.view(SessionId(0)).unwrap();
     assert_eq!(view.panes[0].border, Some(pulse_at(1)));
 }
+
+#[test]
+fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
+    let (mut h, _rx) = Harness::viewing(16);
+    let show = |client: u64, text: &str| Command::DisplayMessage {
+        client: ClientId(client),
+        text: text.to_owned(),
+    };
+    h.run(human(1), show(1, "first")).unwrap();
+    h.run(human(1), show(1, "second")).unwrap();
+    let shown = h.state.clients[&ClientId(1)].message.clone();
+    assert_eq!(shown.map(|(text, _)| text).as_deref(), Some("second"));
+    let err = h.run(human(1), show(7, "x")).unwrap_err();
+    assert_eq!(err.to_string(), "can't find client: client 7");
+}
+
+#[test]
+fn display_time_zero_shows_no_message() {
+    let mut h = Harness::with_options(|o| o.display_time = 0);
+    let _rx = h.client(1, 80, 24);
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    let cmd = Command::DisplayMessage {
+        client: ClientId(1),
+        text: "hi".into(),
+    };
+    h.run(human(1), cmd).unwrap();
+    assert_eq!(h.state.next_deadline(), None);
+    assert!(h.state.clients[&ClientId(1)].message.is_none());
+}

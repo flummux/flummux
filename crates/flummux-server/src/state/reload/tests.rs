@@ -1,10 +1,13 @@
 use std::path::PathBuf;
 
 use flummux_config::{Agents, ConfigSource, InputMode};
+use flummux_protocol::ServerMessage;
+use tokio::sync::mpsc;
 
 use super::super::harness::{Harness, WindowId, agent, human};
 use super::*;
 use crate::command::{Axis, Command, CommandKind, PaneTarget};
+use crate::model::ClientId;
 use crate::policy::Policy;
 use crate::testing::{config_from, load_error};
 
@@ -19,12 +22,21 @@ fn load(seq: u64, path: &str) -> Effect {
     Effect::LoadConfig {
         seq,
         source: source(path),
+        requester: None,
     }
 }
 
 fn source_file(path: Option<&str>) -> Command {
     Command::SourceFile {
         path: path.map(PathBuf::from),
+        client: None,
+    }
+}
+
+fn source_file_from(client: u64) -> Command {
+    Command::SourceFile {
+        path: None,
+        client: Some(ClientId(client)),
     }
 }
 
@@ -176,4 +188,75 @@ fn only_the_latest_reload_counts() {
     h.state.config_loaded(3, Err(load_error("/own.toml")));
     h.state.config_loaded(2, Ok(older.clone()));
     assert_eq!(h.state.config, newer, "an older success must not win");
+}
+
+/// Client 1, attached, whose server reads `/path/config.toml`.
+fn viewing_reloader() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let (mut h, outbox) = Harness::viewing(16);
+    h.state.reload.source = Some(source("/path/config.toml"));
+    (h, outbox)
+}
+
+fn message(h: &Harness) -> Option<&str> {
+    let entry = &h.state.clients[&ClientId(1)];
+    entry.message.as_ref().map(|(text, _)| text.as_str())
+}
+
+#[test]
+fn reload_from_key_shows_result() {
+    let (mut h, _outbox) = viewing_reloader();
+    h.run(human(1), source_file_from(1)).unwrap();
+    let [Effect::LoadConfig { requester, .. }] = &h.state.take_effects()[..] else {
+        panic!("one load was queued");
+    };
+    assert_eq!(*requester, Some(Requester::Attached(ClientId(1))));
+    assert_eq!(message(&h), None, "nothing to say until the file is read");
+    h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
+}
+
+#[test]
+fn failed_reload_shows_error_and_keeps_config() {
+    let (mut h, _outbox) = viewing_reloader();
+    let before = h.state.config.clone();
+    h.run(human(1), source_file_from(1)).unwrap();
+    let error = load_error("/path/config.toml");
+    let shown = error.to_string();
+    h.state.config_loaded(1, Err(error));
+    assert_eq!(message(&h), Some(shown.as_str()));
+    assert_eq!(h.state.config, before);
+}
+
+#[test]
+fn superseded_reload_reports_superseded() {
+    let (mut h, _outbox) = viewing_reloader();
+    h.run(human(1), source_file_from(1)).unwrap();
+    h.run(human(1), source_file_from(1)).unwrap();
+    assert_eq!(message(&h), Some("superseded by a later source-file"));
+    h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(
+        message(&h),
+        Some("superseded by a later source-file"),
+        "the older result is dropped"
+    );
+    h.state.config_loaded(2, Ok(config_from("")));
+    assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
+}
+
+#[test]
+fn reload_without_a_client_shows_nothing() {
+    let (mut h, _outbox) = viewing_reloader();
+    h.run(human(1), source_file(None)).unwrap();
+    h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(message(&h), None);
+}
+
+#[test]
+fn command_line_requester_is_not_shown_on_a_screen() {
+    let (mut h, _outbox) = viewing_reloader();
+    h.run(human(1), source_file(None)).unwrap();
+    let pending = h.state.pending_reload.as_mut().unwrap();
+    pending.requester = Some(Requester::Cli(ClientId(1)));
+    h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(message(&h), None);
 }

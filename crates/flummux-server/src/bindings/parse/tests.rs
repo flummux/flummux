@@ -44,6 +44,10 @@ fn parses_every_form() {
         ("send-prefix -2", Binding::SendPrefix { second: true }),
         ("source-file", Binding::SourceFile(None)),
         (
+            "display-message hello 'big world'",
+            Binding::DisplayMessage("hello big world".into()),
+        ),
+        (
             "source-file '/a b.toml'",
             Binding::SourceFile(Some(path("/a b.toml"))),
         ),
@@ -131,6 +135,7 @@ fn aliases_parse_as_their_command() {
         ("selectp -U", "select-pane -U"),
         ("resizep -D 5", "resize-pane -D 5"),
         ("source /a.toml", "source-file /a.toml"),
+        ("display hello", "display-message hello"),
         ("killp", "kill-pane"),
         ("breakp", "break-pane"),
         ("breakp -d", "break-pane -d"),
@@ -163,6 +168,13 @@ fn send_keys_parses_names_and_text() {
     for (line, keys) in table {
         assert_eq!(parse_command(line), Ok(Binding::SendKeys(keys)), "{line:?}");
     }
+    assert_eq!(
+        parse_command("display-message"),
+        Err(CommandLineError::MissingArgument {
+            command: "display-message",
+            flag: "TEXT"
+        })
+    );
     assert_eq!(
         parse_command("send-keys"),
         Err(CommandLineError::MissingArgument {

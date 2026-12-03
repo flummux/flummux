@@ -29,6 +29,9 @@ pub struct Options {
     /// Milliseconds a lone Escape is held to tell it from the start of a
     /// key sequence; 0 never waits. At most 10000.
     pub escape_time: u32,
+    /// Milliseconds a `display-message` stays on screen unless a key is
+    /// typed first; 0 shows no messages.
+    pub display_time: u32,
     /// Index of the first window.
     pub base_index: u32,
     /// Renumber windows when one closes.
@@ -58,6 +61,7 @@ impl Default for Options {
             prefix2: "none".into(),
             repeat_time: 500,
             escape_time: 10,
+            display_time: 750,
             base_index: 0,
             renumber_windows: false,
             default_shell: String::new(),

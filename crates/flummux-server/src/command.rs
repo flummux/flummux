@@ -195,12 +195,23 @@ pub enum Command {
         /// Whether the new window becomes the session's active window.
         focus: bool,
     },
+    /// Show a message on a client's bottom row until `display-time` passes
+    /// or the client types a key.
+    DisplayMessage {
+        /// The client that shows it.
+        client: ClientId,
+        /// What it says.
+        text: String,
+    },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.
     SourceFile {
         /// The file; the one the server started with when `None`. A leading
         /// `~/` is the server's home directory.
         path: Option<PathBuf>,
+        /// The attached client that asked, which is told how the reload
+        /// went. `None` when nobody is waiting for the result.
+        client: Option<ClientId>,
     },
 }
 
@@ -235,16 +246,19 @@ pub enum CommandKind {
     KillPane,
     /// [`Command::BreakPane`].
     BreakPane,
+    /// [`Command::DisplayMessage`].
+    DisplayMessage,
     /// [`Command::SourceFile`].
     SourceFile,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 14] = {
+    pub const ALL: [CommandKind; 15] = {
         use CommandKind::{
-            AttachClient, BreakPane, DetachClient, KillPane, NewSession, NewWindow, ResizeClient,
-            ResizePane, SelectPane, SelectWindow, SendInput, SourceFile, SplitPane, ZoomPane,
+            AttachClient, BreakPane, DetachClient, DisplayMessage, KillPane, NewSession, NewWindow,
+            ResizeClient, ResizePane, SelectPane, SelectWindow, SendInput, SourceFile, SplitPane,
+            ZoomPane,
         };
         [
             NewSession,
@@ -260,6 +274,7 @@ impl CommandKind {
             ZoomPane,
             KillPane,
             BreakPane,
+            DisplayMessage,
             SourceFile,
         ]
     };
@@ -289,6 +304,7 @@ impl fmt::Display for CommandKind {
             CommandKind::ZoomPane => "zoom-pane",
             CommandKind::KillPane => "kill-pane",
             CommandKind::BreakPane => "break-pane",
+            CommandKind::DisplayMessage => "display-message",
             CommandKind::SourceFile => "source-file",
         })
     }
@@ -324,6 +340,7 @@ kind_by_name!(
     ZoomPane,
     KillPane,
     BreakPane,
+    DisplayMessage,
     SourceFile,
 );
 
@@ -401,6 +418,8 @@ pub enum Outcome {
         /// The new window.
         window: WindowId,
     },
+    /// A message was put on a client's screen.
+    MessageShown,
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.
     ReloadQueued,
@@ -534,7 +553,6 @@ mod tests {
             ),
             (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
             (break_pane(true), CommandKind::BreakPane),
-            (Command::SourceFile { path: None }, CommandKind::SourceFile),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);
@@ -549,6 +567,20 @@ mod tests {
             cwd: None,
             focus,
         }
+    }
+
+    #[test]
+    fn kind_of_message_and_reload_commands() {
+        let message = Command::DisplayMessage {
+            client: ClientId(1),
+            text: String::new(),
+        };
+        assert_eq!(message.kind(), CommandKind::DisplayMessage);
+        let reload = Command::SourceFile {
+            path: None,
+            client: None,
+        };
+        assert_eq!(reload.kind(), CommandKind::SourceFile);
     }
 
     fn break_pane(focus: bool) -> Command {

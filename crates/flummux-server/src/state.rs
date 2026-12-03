@@ -64,6 +64,8 @@ pub(crate) struct State {
     effects: Vec<Effect>,
     /// How many reloads have been requested; the latest is the one in force.
     reloads_issued: u64,
+    /// The latest reload, until its result arrives.
+    pending_reload: Option<reload::PendingReload>,
 }
 
 impl State {
@@ -92,6 +94,7 @@ impl State {
             reload,
             effects: Vec::new(),
             reloads_issued: 0,
+            pending_reload: None,
         }
     }
 
@@ -150,7 +153,8 @@ impl State {
             Command::ZoomPane { window } => self.zoom_pane(window),
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
-            Command::SourceFile { path } => self.source_file(path.as_deref()),
+            Command::DisplayMessage { client, text } => self.display_message(client, text),
+            Command::SourceFile { path, client } => self.source_file(path.as_deref(), client),
         }
     }
 
@@ -166,6 +170,7 @@ impl State {
                 needs_full: true,
                 last_frame: None,
                 keys: PrefixDecoder::default(),
+                message: None,
             },
         );
     }

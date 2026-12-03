@@ -1,5 +1,7 @@
 use flummux_config::{Config, ConfigSource, Options, PulseEffect};
 
+use std::time::Duration;
+
 use super::*;
 
 type Edit = fn(&mut Options);
@@ -153,6 +155,14 @@ fn base_index_above_i32_max_is_rejected() {
     assert!(at_limit.is_ok());
     let err = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs() + 1).unwrap_err();
     assert_eq!(err.at, "[options] base-index");
+}
+
+#[test]
+fn display_time_is_in_milliseconds() {
+    let default = resolve_with(|_| {}).unwrap();
+    assert_eq!(default.display_time, Duration::from_millis(750));
+    let set = resolve_with(|o| o.display_time = 2000).unwrap();
+    assert_eq!(set.display_time, Duration::from_millis(2000));
 }
 
 #[test]
