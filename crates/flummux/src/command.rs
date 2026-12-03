@@ -1,0 +1,154 @@
+//! `flummux <command>`: runs one command line in the server and reports how
+//! it went.
+
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context, bail};
+use flummux_protocol::{
+    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, client_handshake, from_env, read_message,
+    write_message,
+};
+use tokio::net::UnixStream;
+use tokio::runtime::Runtime;
+
+/// Set inside every pane: `<socket>,<server pid>`.
+pub(crate) const SERVER_VAR: &str = "FLUMMUX";
+/// Set inside every pane: the pane's id, such as `%3`.
+const PANE_VAR: &str = "FLUMMUX_PANE";
+
+/// The socket a pane's `$FLUMMUX` names, if `var` is a well-formed value
+/// (`<socket>,<pid>`).
+pub(crate) fn socket_from_env(var: Option<&OsStr>) -> Option<PathBuf> {
+    let text = var?.to_str()?;
+    let (socket, pid) = text.rsplit_once(',')?;
+    pid.parse::<u32>().ok()?;
+    (!socket.is_empty()).then(|| PathBuf::from(socket))
+}
+
+/// The number in a pane id such as `%3`.
+fn pane_from_env(var: Option<&OsStr>) -> anyhow::Result<Option<u32>> {
+    let Some(text) = var else {
+        return Ok(None);
+    };
+    let id = text
+        .to_str()
+        .and_then(|text| text.strip_prefix('%'))
+        .and_then(|digits| digits.parse().ok());
+    match id {
+        Some(id) => Ok(Some(id)),
+        None => bail!(
+            "${PANE_VAR} is {}, not a pane id like %3",
+            text.to_string_lossy()
+        ),
+    }
+}
+
+/// Where a command goes: the server named by `-L` if given, else the one the
+/// pane's `$FLUMMUX` names, else the default one; and the pane `$FLUMMUX_PANE`
+/// names, when that pane belongs to the chosen server.
+fn target(
+    socket_name: Option<&str>,
+    server_var: Option<&OsStr>,
+    pane_var: Option<&OsStr>,
+) -> anyhow::Result<(PathBuf, Option<u32>)> {
+    let from_pane = socket_from_env(server_var);
+    let socket = match (socket_name, &from_pane) {
+        (Some(name), _) => from_env(name)?.socket,
+        (None, Some(socket)) => socket.clone(),
+        (None, None) => from_env(DEFAULT_SOCKET_NAME)?.socket,
+    };
+    let pane = if from_pane.as_ref() == Some(&socket) {
+        pane_from_env(pane_var)?
+    } else {
+        None
+    };
+    Ok((socket, pane))
+}
+
+/// Runs `args` (a command word and its arguments) in the running server and
+/// waits for its answer. Nothing is written to stdout.
+pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Result<ExitCode> {
+    let server_var = std::env::var_os(SERVER_VAR);
+    let pane_var = std::env::var_os(PANE_VAR);
+    let (socket, pane) = target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
+    let runtime = Runtime::new()?;
+    runtime.block_on(send(&socket, args, pane))?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Connects to the server at `socket`, which must already be running.
+async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
+    match UnixStream::connect(socket).await {
+        Ok(stream) => Ok(stream),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            bail!("no server running on {}", socket.display())
+        }
+        Err(e) => Err(e).context("cannot connect to the server"),
+    }
+}
+
+async fn send(socket: &Path, args: Vec<String>, pane: Option<u32>) -> anyhow::Result<()> {
+    let mut stream = connect(socket).await?;
+    client_handshake(&mut stream).await?;
+    write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
+    match read_message::<_, ServerMessage>(&mut stream).await? {
+        Some(ServerMessage::CommandResult { error: None }) => Ok(()),
+        Some(
+            ServerMessage::CommandResult {
+                error: Some(message),
+            }
+            | ServerMessage::Error { message },
+        ) => bail!(message),
+        Some(other) => bail!("unexpected reply to the command: {other:?}"),
+        None => bail!("the server closed the connection"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+
+    fn var(text: &str) -> OsString {
+        text.into()
+    }
+
+    #[test]
+    fn socket_from_env_parses_path_and_pid() {
+        let parse = |text: &str| socket_from_env(Some(&var(text)));
+        assert_eq!(
+            parse("/run/flummux/default,4242"),
+            Some("/run/flummux/default".into())
+        );
+        assert_eq!(
+            parse("/odd,name/default,7"),
+            Some("/odd,name/default".into())
+        );
+        assert_eq!(parse("/run/flummux/default"), None);
+        assert_eq!(parse("/run/flummux/default,pid"), None);
+        assert_eq!(parse(",4242"), None);
+        assert_eq!(socket_from_env(None), None);
+    }
+
+    #[test]
+    fn pane_comes_from_the_environment_of_the_servers_own_panes() {
+        let server = var("/run/f/work,9");
+        let pane = var("%3");
+        let (socket, id) = target(None, Some(&server), Some(&pane)).unwrap();
+        assert_eq!((socket, id), ("/run/f/work".into(), Some(3)));
+        let (_, id) = target(None, None, Some(&pane)).unwrap();
+        assert_eq!(id, None, "without $FLUMMUX the pane has no server");
+        let (_, id) = target(Some("other"), Some(&server), Some(&pane)).unwrap();
+        assert_eq!(id, None, "another server's pane ids mean nothing");
+        assert!(target(None, Some(&server), Some(&var("three"))).is_err());
+    }
+}

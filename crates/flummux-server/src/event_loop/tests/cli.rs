@@ -1,0 +1,226 @@
+use tempfile::TempDir;
+
+use super::keys::assert_no_write;
+use super::*;
+
+/// What the CLI refuses to run, and why.
+const NOT_AVAILABLE: &str = "is not available from the command line";
+
+fn args(line: &[&str]) -> Vec<String> {
+    line.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// A command line from the command-line client `n`, aimed at `pane`.
+fn command(line: &[&str], pane: Option<u32>) -> ClientMessage {
+    ClientMessage::Command {
+        args: args(line),
+        pane,
+    }
+}
+
+/// The error of the next message, which must be a `CommandResult`.
+async fn result(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<String> {
+    match recv(rx).await {
+        ServerMessage::CommandResult { error } => error,
+        other => panic!("expected a command result, got {other:?}"),
+    }
+}
+
+/// Runs `line` as command-line client `n` and returns its result.
+async fn run(
+    rig: &Rig,
+    n: u64,
+    rx: &mut mpsc::Receiver<ServerMessage>,
+    line: &[&str],
+    pane: Option<u32>,
+) -> Option<String> {
+    rig.request(n, command(line, pane)).await;
+    result(rx).await
+}
+
+/// Client 1 is attached to session `w` (pane 0). A command-line client 2
+/// makes session `b`, splits its pane 1 left/right and so owns panes 1 (left)
+/// and 2 (right, active).
+struct Fixture {
+    rig: Rig,
+    /// Client 1's outbox, kept open so the client stays registered.
+    _viewer: mpsc::Receiver<ServerMessage>,
+    /// Client 2's outbox: where its results arrive.
+    cli: mpsc::Receiver<ServerMessage>,
+    first: mpsc::Receiver<PaneRequest>,
+    second: mpsc::Receiver<PaneRequest>,
+    third: mpsc::Receiver<PaneRequest>,
+}
+
+impl Fixture {
+    async fn new() -> Fixture {
+        let rig = Rig::start();
+        let (viewer, first) = rig.create_with_pane().await;
+        let mut cli = rig.connect(2, OUTBOX).await;
+        let create = ClientMessage::NewSession {
+            name: Some("b".into()),
+            command: None,
+            cwd: None,
+            size: SIZE,
+            attach: false,
+        };
+        rig.request(2, create).await;
+        assert_eq!(
+            recv(&mut cli).await,
+            ServerMessage::SessionCreated { name: "b".into() }
+        );
+        let split = run(&rig, 2, &mut cli, &["split-window", "-h"], Some(1)).await;
+        assert_eq!(split, None);
+        let (second, third) = (rig.pane(PaneId(1)), rig.pane(PaneId(2)));
+        Fixture {
+            rig,
+            _viewer: viewer,
+            cli,
+            first,
+            second,
+            third,
+        }
+    }
+
+    /// Runs `line` as client 2.
+    async fn run(&mut self, line: &[&str], pane: Option<u32>) -> Option<String> {
+        run(&self.rig, 2, &mut self.cli, line, pane).await
+    }
+}
+
+/// Client 1 is attached to a one-window session whose pane 0 is split into
+/// `panes` panes in a row, with the last one active. Returns client 1's
+/// outbox, command-line client 2's outbox and every pane's queue.
+async fn row(
+    rig: &Rig,
+    panes: usize,
+) -> (
+    mpsc::Receiver<ServerMessage>,
+    mpsc::Receiver<ServerMessage>,
+    Vec<mpsc::Receiver<PaneRequest>>,
+) {
+    let (viewer, first) = rig.create_with_pane().await;
+    let mut queues = vec![first];
+    for n in 1..panes {
+        rig.input(1, b"\x02%").await;
+        rig.settle().await;
+        let n = u32::try_from(n).expect("a few panes");
+        queues.push(rig.pane(PaneId(n)));
+    }
+    (viewer, rig.connect(2, OUTBOX).await, queues)
+}
+
+#[tokio::test]
+async fn cli_select_pane_targets_flummux_pane() {
+    let rig = Rig::start();
+    let (_viewer, mut cli, mut panes) = row(&rig, 2).await;
+    rig.input(1, b"\x02c").await;
+    rig.settle().await;
+    let _third = rig.pane(PaneId(2));
+    let select = run(&rig, 2, &mut cli, &["select-pane", "-L"], Some(1)).await;
+    assert_eq!(select, None);
+    rig.input(1, b"\x02px").await;
+    assert_eq!(next_write(&mut panes[0]).await, b"x");
+    rig.settle().await;
+    assert_no_write(&mut panes[1]);
+}
+
+#[tokio::test]
+async fn cli_select_pane_moves_from_the_flummux_pane_not_the_active_one() {
+    let rig = Rig::start();
+    let (_viewer, mut cli, mut panes) = row(&rig, 3).await;
+    let select = run(&rig, 2, &mut cli, &["select-pane", "-L"], Some(1)).await;
+    assert_eq!(select, None);
+    rig.input(1, b"x").await;
+    assert_eq!(next_write(&mut panes[0]).await, b"x");
+    rig.settle().await;
+    assert_no_write(&mut panes[1]);
+    assert_no_write(&mut panes[2]);
+}
+
+#[tokio::test]
+async fn cli_without_pane_uses_most_recent_session() {
+    let mut f = Fixture::new().await;
+    assert_eq!(f.run(&["send-keys", "x"], None).await, None);
+    assert_eq!(next_write(&mut f.third).await, b"x");
+    f.rig.settle().await;
+    assert_no_write(&mut f.first);
+}
+
+/// Asserts that command-line `word` is refused.
+async fn assert_refused(word: &str) {
+    let mut f = Fixture::new().await;
+    let error = f.run(&[word], None).await.expect("refused");
+    assert_eq!(error, format!("{word} {NOT_AVAILABLE}"));
+}
+
+#[tokio::test]
+async fn cli_detach_is_refused() {
+    assert_refused("detach-client").await;
+}
+
+#[tokio::test]
+async fn cli_send_prefix_is_refused() {
+    assert_refused("send-prefix").await;
+}
+
+#[tokio::test]
+async fn cli_unknown_command_errors() {
+    let mut f = Fixture::new().await;
+    let error = f.run(&["foo"], None).await;
+    assert_eq!(error.as_deref(), Some("unknown command: foo"));
+    assert_eq!(f.run(&[], None).await.as_deref(), Some("empty command"));
+}
+
+#[tokio::test]
+async fn cli_for_a_missing_pane_or_session_errors() {
+    let mut f = Fixture::new().await;
+    let error = f.run(&["select-pane", "-L"], Some(9)).await;
+    assert_eq!(error.as_deref(), Some("can't find pane: %9"));
+    let rig = Rig::start();
+    let mut cli = rig.connect(1, OUTBOX).await;
+    let error = run(&rig, 1, &mut cli, &["select-pane", "-L"], None).await;
+    assert_eq!(error.as_deref(), Some("no sessions"));
+}
+
+#[tokio::test]
+async fn cli_if_pane_command_evaluates() {
+    let mut f = Fixture::new().await;
+    let line = ["if-pane-command", "^nvim$", "send-keys x", "send-keys y"];
+    *f.rig.foreground.lock().unwrap() = Some("nvim".into());
+    assert_eq!(f.run(&line, Some(1)).await, None);
+    assert_eq!(next_write(&mut f.second).await, b"x");
+    *f.rig.foreground.lock().unwrap() = Some("zsh".into());
+    assert_eq!(f.run(&line, Some(2)).await, None);
+    assert_eq!(next_write(&mut f.third).await, b"y");
+}
+
+/// Writes `text` as `name` in a new directory and runs `source-file` on it.
+/// The directory is returned so that it outlives the reload.
+async fn source(f: &mut Fixture, name: &str, text: Option<&str>) -> (Option<String>, TempDir) {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let file = dir.path().join(name);
+    if let Some(text) = text {
+        std::fs::write(&file, text).expect("write the config");
+    }
+    let path = file.to_str().expect("utf-8 path");
+    (f.run(&["source-file", path], None).await, dir)
+}
+
+#[tokio::test]
+async fn cli_source_file_replies_after_load() {
+    let mut f = Fixture::new().await;
+    let (result, _dir) = source(&mut f, "config.toml", Some("[options]\nprefix = \"C-a\"\n")).await;
+    assert_eq!(result, None);
+    f.rig.input(1, b"\x01c").await;
+    f.rig.settle().await;
+    let spawned = f.rig.spawned.lock().unwrap().len();
+    assert_eq!(spawned, 4, "the new prefix opened a window");
+}
+
+#[tokio::test]
+async fn cli_source_file_reports_a_bad_file() {
+    let mut f = Fixture::new().await;
+    let (result, _dir) = source(&mut f, "missing.toml", None).await;
+    assert!(result.is_some_and(|text| text.contains("missing.toml")));
+}

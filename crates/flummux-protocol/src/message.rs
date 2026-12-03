@@ -40,6 +40,16 @@ pub enum ClientMessage {
     Input(Vec<u8>),
     /// The client's terminal was resized.
     Resize(Size),
+    /// Runs one command line (`select-pane -L`, `source-file`) without
+    /// attaching. The server answers with exactly one
+    /// [`ServerMessage::CommandResult`].
+    Command {
+        /// The command word and its arguments, as the shell split them.
+        args: Vec<String>,
+        /// The pane the command is aimed at (`$FLUMMUX_PANE`); the most
+        /// recently used session's active pane if absent.
+        pane: Option<u32>,
+    },
 }
 
 /// Messages sent by the server.
@@ -74,6 +84,11 @@ pub enum ServerMessage {
         /// Human-readable description.
         message: String,
     },
+    /// How a [`ClientMessage::Command`] went.
+    CommandResult {
+        /// Why it failed, or `None` when it succeeded.
+        error: Option<String>,
+    },
 }
 
 /// Why a client was detached.
@@ -106,6 +121,36 @@ mod tests {
         assert_eq!(
             postcard::to_stdvec(&ServerMessage::VersionMismatch { server_version: 7 }).unwrap(),
             [0x01, 0x07]
+        );
+    }
+
+    #[test]
+    fn command_encodings_are_frozen() {
+        let command = ClientMessage::Command {
+            args: vec!["select-pane".into(), "-L".into()],
+            pane: Some(3),
+        };
+        let mut expected = vec![0x05, 0x02, 0x0b];
+        expected.extend_from_slice(b"select-pane");
+        expected.extend_from_slice(&[0x02, b'-', b'L', 0x01, 0x03]);
+        assert_eq!(postcard::to_stdvec(&command).unwrap(), expected);
+        let none = ClientMessage::Command {
+            args: Vec::new(),
+            pane: None,
+        };
+        assert_eq!(postcard::to_stdvec(&none).unwrap(), [0x05, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn command_result_encodings_are_frozen() {
+        let ok = ServerMessage::CommandResult { error: None };
+        assert_eq!(postcard::to_stdvec(&ok).unwrap(), [0x07, 0x00]);
+        let failed = ServerMessage::CommandResult {
+            error: Some("no".into()),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&failed).unwrap(),
+            [0x07, 0x01, 0x02, b'n', b'o']
         );
     }
 }

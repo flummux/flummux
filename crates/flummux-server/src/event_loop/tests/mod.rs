@@ -244,6 +244,7 @@ fn text(run: &CellRun) -> String {
     run.cells.iter().map(|c| c.ch).collect()
 }
 
+mod cli;
 mod clients;
 mod keys;
 mod lifecycle;

@@ -6,6 +6,7 @@ use super::super::harness::{
 };
 use super::*;
 use crate::bindings::SendKey;
+use crate::command::Requester;
 
 #[test]
 fn send_input_writes_to_pane() {
@@ -310,7 +311,7 @@ fn agent_if_pane_command_checked_as_its_branch() {
     let run_as_agent = |h: &mut Harness, process: &str| {
         *h.foreground.lock().unwrap() = Some(process.to_owned());
         let branch = h.state.resolve_binding(&binding, focus).unwrap();
-        let command = command_for(branch, ClientId(1), focus).unwrap();
+        let command = command_for(branch, Requester::Attached(ClientId(1)), focus).unwrap();
         h.run(agent(7), command)
     };
     let denied = run_as_agent(&mut h, "nvim");

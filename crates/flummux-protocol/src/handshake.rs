@@ -105,25 +105,32 @@ mod tests {
         server.unwrap();
     }
 
-    #[tokio::test]
-    async fn mismatched_client_gets_version_mismatch() {
+    /// A client that says hello with `version` is refused and told ours.
+    async fn assert_hello_refused(version: u32) {
         let (mut c, mut s) = duplex(1024);
-        write_message(&mut c, &ClientMessage::Hello { version: 99 })
+        write_message(&mut c, &ClientMessage::Hello { version })
             .await
             .unwrap();
         let err = server_handshake(&mut s).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch {
-                ours: 1,
-                theirs: 99
-            }
+            HandshakeError::VersionMismatch { ours: 2, theirs } if theirs == version
         ));
         let reply: Option<ServerMessage> = read_message(&mut c).await.unwrap();
         assert_eq!(
             reply,
-            Some(ServerMessage::VersionMismatch { server_version: 1 })
+            Some(ServerMessage::VersionMismatch { server_version: 2 })
         );
+    }
+
+    #[tokio::test]
+    async fn mismatched_client_gets_version_mismatch() {
+        assert_hello_refused(99).await;
+    }
+
+    #[tokio::test]
+    async fn v1_peer_is_rejected() {
+        assert_hello_refused(1).await;
     }
 
     #[tokio::test]
@@ -138,7 +145,7 @@ mod tests {
         let err = client_handshake(&mut c).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch { ours: 1, theirs: 7 }
+            HandshakeError::VersionMismatch { ours: 2, theirs: 7 }
         ));
     }
 

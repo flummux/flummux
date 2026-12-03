@@ -49,7 +49,11 @@ fn zoomed_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
 
 /// Selects `target` in window `@0`.
 fn select(target: PaneTarget) -> Command {
-    Command::SelectPane { window: W0, target }
+    Command::SelectPane {
+        window: W0,
+        origin: None,
+        target,
+    }
 }
 
 /// Selecting `target` in window `@0`, which should select `pane`.
@@ -138,6 +142,7 @@ fn select_pane_in_another_window_is_not_found() {
     assert_eq!(error(h.run(human(1), elsewhere)), "can't find pane: %2");
     let unknown = Command::SelectPane {
         window: WindowId(9),
+        origin: None,
         target: PaneTarget::Next,
     };
     assert_eq!(error(h.run(human(1), unknown)), "can't find window: @9");

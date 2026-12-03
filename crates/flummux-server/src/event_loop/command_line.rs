@@ -1,0 +1,85 @@
+//! Commands sent by `flummux <command>` from a shell, rather than typed as
+//! keys by an attached client.
+
+use flummux_protocol::ServerMessage;
+
+use super::human;
+use crate::bindings::{Binding, CommandLineError, parse_args};
+use crate::command::{CommandError, Outcome, Requester};
+use crate::model::{ClientId, Focus, PaneId};
+use crate::state::State;
+
+/// Why a command line did not run.
+#[derive(Debug, thiserror::Error)]
+enum CommandLineFailure {
+    /// The line is not a command.
+    #[error(transparent)]
+    Parse(#[from] CommandLineError),
+    /// The command ran and failed.
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    /// The command only makes sense for an attached client.
+    #[error("{0} is not available from the command line")]
+    Refused(&'static str),
+}
+
+impl State {
+    /// Runs the command line `args` for the command-line client `client`,
+    /// aimed at `pane` or, without one, at the most recently used session.
+    ///
+    /// The result is the reply to send, except for a `source-file`, which
+    /// replies once the file has been read.
+    pub(super) fn command_line_request(
+        &mut self,
+        client: ClientId,
+        args: &[String],
+        pane: Option<u32>,
+    ) -> Option<ServerMessage> {
+        let error = match self.run_command_line(client, args, pane) {
+            Ok(Some(Outcome::ReloadQueued)) => return None,
+            Ok(_) => None,
+            Err(err) => Some(err.to_string()),
+        };
+        Some(ServerMessage::CommandResult { error })
+    }
+
+    fn run_command_line(
+        &mut self,
+        client: ClientId,
+        args: &[String],
+        pane: Option<u32>,
+    ) -> Result<Option<Outcome>, CommandLineFailure> {
+        let binding = parse_args(args)?;
+        let focus = self.command_line_focus(pane)?;
+        let Some(binding) = self.resolve_binding(&binding, focus) else {
+            return Ok(None);
+        };
+        if let Some(name) = refused(binding) {
+            return Err(CommandLineFailure::Refused(name));
+        }
+        let Some(cmd) = self.command_for_binding(binding, Requester::Cli(client), focus) else {
+            return Ok(None);
+        };
+        Ok(Some(self.dispatch(&human(client), cmd)?))
+    }
+
+    /// Where a command line aimed at `pane` runs.
+    fn command_line_focus(&self, pane: Option<u32>) -> Result<Focus, CommandError> {
+        match pane.map(PaneId) {
+            Some(pane) => self
+                .focus_of_pane(pane)
+                .ok_or(CommandError::PaneNotFound(pane)),
+            None => self.default_focus().ok_or(CommandError::NoSessions),
+        }
+    }
+}
+
+/// The name of the command `binding` is, if it only makes sense for an
+/// attached client.
+fn refused(binding: &Binding) -> Option<&'static str> {
+    match binding {
+        Binding::Detach => Some("detach-client"),
+        Binding::SendPrefix { .. } => Some("send-prefix"),
+        _ => None,
+    }
+}

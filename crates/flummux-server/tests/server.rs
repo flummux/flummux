@@ -8,7 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use flummux_protocol::{
-    ClientMessage, DetachReason, ServerMessage, client_handshake, ensure_private_dir, write_message,
+    ClientMessage, DetachReason, PROTOCOL_VERSION, ServerMessage, client_handshake,
+    ensure_private_dir, write_message,
 };
 use flummux_server::{ServeOutcome, serve};
 use support::{
@@ -75,7 +76,9 @@ async fn version_mismatch_is_rejected_cleanly() {
     let hello = ClientMessage::Hello { version: 999 };
     write_message(&mut raw, &hello).await.expect("send hello");
     let reply = next_message(&mut raw).await;
-    let mismatch = ServerMessage::VersionMismatch { server_version: 1 };
+    let mismatch = ServerMessage::VersionMismatch {
+        server_version: PROTOCOL_VERSION,
+    };
     assert_eq!(reply, Some(mismatch));
     assert_eq!(next_message(&mut raw).await, None, "then end of stream");
     TestClient::create(&server.paths, sh(HELLO))

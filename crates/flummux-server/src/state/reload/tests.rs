@@ -22,21 +22,20 @@ fn load(seq: u64, path: &str) -> Effect {
     Effect::LoadConfig {
         seq,
         source: source(path),
-        requester: None,
     }
 }
 
 fn source_file(path: Option<&str>) -> Command {
     Command::SourceFile {
         path: path.map(PathBuf::from),
-        client: None,
+        requester: None,
     }
 }
 
 fn source_file_from(client: u64) -> Command {
     Command::SourceFile {
         path: None,
-        client: Some(ClientId(client)),
+        requester: Some(Requester::Attached(ClientId(client))),
     }
 }
 
@@ -135,6 +134,7 @@ fn apply_replaces_policy() {
     let mut h = Harness::viewing_split(&[(0, Axis::LeftRight, false)]).0;
     let select = Command::SelectPane {
         window: WindowId(0),
+        origin: None,
         target: PaneTarget::Next,
     };
     assert!(h.run(agent(7), select.clone()).is_err());
@@ -206,10 +206,13 @@ fn message(h: &Harness) -> Option<&str> {
 fn reload_from_key_shows_result() {
     let (mut h, _outbox) = viewing_reloader();
     h.run(human(1), source_file_from(1)).unwrap();
-    let [Effect::LoadConfig { requester, .. }] = &h.state.take_effects()[..] else {
-        panic!("one load was queued");
-    };
-    assert_eq!(*requester, Some(Requester::Attached(ClientId(1))));
+    assert_eq!(h.state.take_effects().len(), 1, "one load was queued");
+    let pending = h
+        .state
+        .pending_reload
+        .as_ref()
+        .expect("a reload is pending");
+    assert_eq!(pending.requester, Some(Requester::Attached(ClientId(1))));
     assert_eq!(message(&h), None, "nothing to say until the file is read");
     h.state.config_loaded(1, Ok(config_from("")));
     assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
@@ -251,12 +254,60 @@ fn reload_without_a_client_shows_nothing() {
     assert_eq!(message(&h), None);
 }
 
-#[test]
-fn command_line_requester_is_not_shown_on_a_screen() {
+fn source_file_from_cli(client: u64) -> Command {
+    Command::SourceFile {
+        path: None,
+        requester: Some(Requester::Cli(ClientId(client))),
+    }
+}
+
+/// A command-line client 2, next to the viewing client 1.
+fn with_cli() -> (Harness, mpsc::Receiver<ServerMessage>) {
     let (mut h, _outbox) = viewing_reloader();
-    h.run(human(1), source_file(None)).unwrap();
-    let pending = h.state.pending_reload.as_mut().unwrap();
-    pending.requester = Some(Requester::Cli(ClientId(1)));
+    let cli = h.client(2, 80, 24);
+    (h, cli)
+}
+
+fn results(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<Option<String>> {
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|msg| match msg {
+            ServerMessage::CommandResult { error } => Some(error),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn command_line_requester_gets_the_result_not_a_screen_message() {
+    let (mut h, mut cli) = with_cli();
+    h.run(human(2), source_file_from_cli(2)).unwrap();
+    assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
     h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(results(&mut cli), [None]);
     assert_eq!(message(&h), None);
+}
+
+#[test]
+fn command_line_requester_gets_the_load_error() {
+    let (mut h, mut cli) = with_cli();
+    h.run(human(2), source_file_from_cli(2)).unwrap();
+    let error = load_error("/path/config.toml");
+    let shown = error.to_string();
+    h.state.config_loaded(1, Err(error));
+    assert_eq!(results(&mut cli), [Some(shown)]);
+}
+
+#[test]
+fn superseded_command_line_requester_is_answered_once() {
+    let (mut h, mut cli) = with_cli();
+    h.run(human(2), source_file_from_cli(2)).unwrap();
+    h.run(human(2), source_file_from_cli(2)).unwrap();
+    assert_eq!(
+        results(&mut cli),
+        [Some("superseded by a later source-file".to_owned())]
+    );
+    h.state.config_loaded(1, Ok(config_from("")));
+    assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
+    h.state.config_loaded(2, Ok(config_from("")));
+    assert_eq!(results(&mut cli), [None]);
 }

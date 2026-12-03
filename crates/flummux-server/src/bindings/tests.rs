@@ -3,7 +3,10 @@ use std::time::Duration;
 use flummux_config::{Config, Table};
 
 use super::*;
-use crate::model::{PaneId, SessionId, WindowId};
+use crate::model::{ClientId, PaneId, SessionId, WindowId};
+
+/// The requester the command tests use.
+const ATTACHED: Requester = Requester::Attached(ClientId(9));
 
 /// `name` as a key.
 fn k(name: &str) -> Key {
@@ -223,6 +226,7 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 10] {
             Binding::SelectPane(PaneTarget::Next),
             Command::SelectPane {
                 window,
+                origin: Some(pane),
                 target: PaneTarget::Next,
             },
         ),
@@ -259,7 +263,7 @@ fn command_for_targets_the_focus() {
             pane: PaneId(p),
         };
         for (binding, command) in expected(s, w, p) {
-            assert_eq!(command_for(&binding, ClientId(9), focus), Some(command));
+            assert_eq!(command_for(&binding, ATTACHED, focus), Some(command));
         }
     }
 }
@@ -272,7 +276,7 @@ fn bindings_the_key_handler_owns_have_no_command() {
         pane: PaneId(3),
     };
     assert_eq!(
-        command_for(&Binding::SendPrefix { second: false }, ClientId(9), focus),
+        command_for(&Binding::SendPrefix { second: false }, ATTACHED, focus),
         None
     );
 }
@@ -288,9 +292,9 @@ fn source_file_binding_runs_source_file() {
         let binding = Binding::SourceFile(path.clone());
         let expected = Command::SourceFile {
             path,
-            client: Some(ClientId(9)),
+            requester: Some(ATTACHED),
         };
-        assert_eq!(command_for(&binding, ClientId(9), focus), Some(expected));
+        assert_eq!(command_for(&binding, ATTACHED, focus), Some(expected));
     }
 }
 

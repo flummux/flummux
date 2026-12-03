@@ -89,6 +89,26 @@ pub enum Actor {
     },
 }
 
+/// Who is waiting to hear how a command went, for commands whose result
+/// arrives later than the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Requester {
+    /// An attached client that pressed a key: the result shows on its screen.
+    Attached(ClientId),
+    /// A command-line client, which is sent the result and exits with it.
+    Cli(ClientId),
+}
+
+impl Requester {
+    /// The client that asked.
+    #[must_use]
+    pub fn client(self) -> ClientId {
+        match self {
+            Requester::Attached(client) | Requester::Cli(client) => client,
+        }
+    }
+}
+
 /// A state change request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -165,6 +185,10 @@ pub enum Command {
     SelectPane {
         /// The window whose active pane changes.
         window: WindowId,
+        /// The pane that `Towards`, `Next` and `Previous` start from: the
+        /// pane a command line was run in. The window's active pane when
+        /// `None`.
+        origin: Option<PaneId>,
         /// The pane to select.
         target: PaneTarget,
     },
@@ -209,9 +233,9 @@ pub enum Command {
         /// The file; the one the server started with when `None`. A leading
         /// `~/` is the server's home directory.
         path: Option<PathBuf>,
-        /// The attached client that asked, which is told how the reload
-        /// went. `None` when nobody is waiting for the result.
-        client: Option<ClientId>,
+        /// Who is told how the reload went; `None` when nobody is waiting
+        /// for the result.
+        requester: Option<Requester>,
     },
 }
 
@@ -533,6 +557,7 @@ mod tests {
             (
                 Command::SelectPane {
                     window: WindowId(0),
+                    origin: None,
                     target: PaneTarget::Last,
                 },
                 CommandKind::SelectPane,
@@ -578,7 +603,7 @@ mod tests {
         assert_eq!(message.kind(), CommandKind::DisplayMessage);
         let reload = Command::SourceFile {
             path: None,
-            client: None,
+            requester: None,
         };
         assert_eq!(reload.kind(), CommandKind::SourceFile);
     }

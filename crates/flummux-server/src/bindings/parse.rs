@@ -459,7 +459,12 @@ fn tokenize(line: &str) -> Result<Vec<String>, CommandLineError> {
 
 /// The binding a tmux command line stands for.
 pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
-    let tokens = tokenize(line)?;
+    parse_args(&tokenize(line)?)
+}
+
+/// The binding a command word followed by its arguments stands for, as a
+/// shell would pass them.
+pub(crate) fn parse_args(tokens: &[String]) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = SPECS
         .iter()

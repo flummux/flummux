@@ -10,10 +10,11 @@ use std::time::Duration;
 use flummux_config::{BindingSpec, Origin, Table};
 use flummux_protocol::TermModes;
 
-use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, WindowTarget};
+use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, Requester, WindowTarget};
 use crate::keys::{Key, KeyNameError, encode_key};
-use crate::model::{ClientId, Focus, PaneId};
+use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
+pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 
 /// What a bound key does, before it is aimed at where a client is looking.
@@ -364,9 +365,14 @@ pub(crate) fn send_keys_command(
     (!bytes.is_empty()).then_some(Command::SendInput { pane, bytes })
 }
 
-/// The command `binding` stands for when `client` is looking at `focus`, or
-/// `None` for bindings the key handler deals with itself.
-pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> Option<Command> {
+/// The command `binding` stands for when `requester` is looking at `focus`,
+/// or `None` for bindings the key handler deals with itself.
+pub(crate) fn command_for(
+    binding: &Binding,
+    requester: Requester,
+    focus: Focus,
+) -> Option<Command> {
+    let client = requester.client();
     let command = match *binding {
         Binding::Detach => Command::DetachClient { client },
         Binding::SplitPane(axis) => Command::SplitPane {
@@ -388,6 +394,7 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
         },
         Binding::SelectPane(target) => Command::SelectPane {
             window: focus.window,
+            origin: Some(focus.pane),
             target,
         },
         Binding::ResizePane(direction, cells) => Command::ResizePane {
@@ -409,7 +416,7 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
         },
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
-            client: Some(client),
+            requester: Some(requester),
         },
         Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
             return None;
