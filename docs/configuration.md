@@ -271,9 +271,11 @@ reaches the pane as typed, mouse reports included.
 ### focus-events
 
 With `focus-events = true` the client asks the host terminal to report when it
-gains or loses focus. The report goes to the active pane, and when the active
-pane changes (a pane or window is selected, or the active one closes) the old
-pane is told it lost focus and the new one that it gained it. A pane is told
+gains or loses focus. The report goes to the active pane. When the active pane changes (a pane or
+window is selected, or the active one closes), or a client attaches, detaches or
+moves to another session, the pane that lost the user's focus is told so and the
+one that gained it is told too. A terminal that has reported losing focus counts
+as not looking until it reports gaining it. A pane is told
 only if its program asked for focus reports (mode 1004), as Vim and Neovim do
 to reread files on return. With `focus-events = false` the reports are not
 decoded and reach the pane as typed.

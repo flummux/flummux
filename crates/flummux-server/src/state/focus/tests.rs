@@ -38,6 +38,12 @@ fn viewing(on: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
 }
 
 impl Harness {
+    /// `%from` was told it lost focus and `%to` that it gained it.
+    fn assert_moved(&self, from: u32, to: u32) {
+        assert_eq!(self.typed(from), [OUT.to_vec()]);
+        assert_eq!(self.typed(to), [IN.to_vec()]);
+    }
+
     fn select(&mut self, pane: crate::model::PaneId) {
         let select = Command::SelectPane {
             window: WindowId(0),
@@ -52,10 +58,10 @@ impl Harness {
 fn host_focus_in_reaches_active_pane_that_asked() {
     let (mut h, _rx) = viewing(true);
     h.state.pane_output(P0, WANTS_FOCUS);
-    h.state.host_focus(CLIENT, true);
-    assert_eq!(h.typed(0), [IN.to_vec()]);
     h.state.host_focus(CLIENT, false);
     assert_eq!(h.typed(0), [OUT.to_vec()]);
+    h.state.host_focus(CLIENT, true);
+    assert_eq!(h.typed(0), [IN.to_vec()]);
     assert_eq!(h.typed(1), nothing());
 }
 
@@ -115,4 +121,65 @@ fn host_modes_report_the_option() {
             focus_events: true
         }
     );
+}
+
+/// Client 1 connected, not attached, with focus events on; session `a` has
+/// `%0`, which asked for focus reports.
+fn detached() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let mut h = Harness::with_options(|options| options.focus_events = true);
+    let rx = h.client(1, 80, 24);
+    h.create(Some("a"));
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.requests(0);
+    (h, rx)
+}
+
+#[test]
+fn host_focus_out_silences_pane_switches_until_focus_returns() {
+    let (mut h, _rx) = viewing(true);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.state.pane_output(P1, WANTS_FOCUS);
+    h.state.host_focus(CLIENT, false);
+    assert_eq!(h.typed(0), [OUT.to_vec()]);
+    h.select(P1);
+    assert_eq!((h.typed(0), h.typed(1)), (nothing(), nothing()));
+    h.state.host_focus(CLIENT, true);
+    assert_eq!((h.typed(0), h.typed(1)), (nothing(), vec![IN.to_vec()]));
+}
+
+#[test]
+fn attach_sends_focus_in_and_detach_focus_out() {
+    let (mut h, _rx) = detached();
+    h.attach(1, Some("a")).unwrap();
+    assert_eq!(h.typed(0), [IN.to_vec()]);
+    h.detach(1);
+    assert_eq!(h.typed(0), [OUT.to_vec()]);
+}
+
+#[test]
+fn moving_between_sessions_tells_both_panes() {
+    let (mut h, _rx) = detached();
+    h.create(Some("b"));
+    h.state.pane_output(P1, WANTS_FOCUS);
+    h.attach(1, Some("a")).unwrap();
+    h.requests(0);
+    h.requests(1);
+    h.attach(1, Some("b")).unwrap();
+    h.assert_moved(0, 1);
+}
+
+#[test]
+fn select_window_tells_both_panes() {
+    let (mut h, _rx) = detached();
+    h.attach(1, Some("a")).unwrap();
+    let (_, second) = h.new_window(0, false);
+    h.state.pane_output(second, WANTS_FOCUS);
+    h.requests(0);
+    h.requests(second.0);
+    let select = Command::SelectWindow {
+        session: crate::model::SessionId(0),
+        target: crate::command::WindowTarget::Next,
+    };
+    h.run(human(1), select).unwrap();
+    h.assert_moved(0, second.0);
 }
