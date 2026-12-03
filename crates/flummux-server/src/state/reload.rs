@@ -102,9 +102,16 @@ impl State {
             tracing::warn!("{warning}");
         }
         self.config = config;
-        for client in self.clients.values_mut() {
-            client.keys.reset();
+        let mut held = Vec::new();
+        for (&id, client) in &mut self.clients {
+            held.push((id, client.keys.reset()));
             client.needs_full = true;
+        }
+        held.sort_unstable_by_key(|(id, _)| *id);
+        for (id, actions) in held {
+            if let Err(err) = self.act_on(id, actions) {
+                tracing::warn!(client = %id, "typed input lost on reload: {err}");
+            }
         }
     }
 }

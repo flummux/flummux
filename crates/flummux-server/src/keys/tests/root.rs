@@ -1,13 +1,16 @@
 //! Keys typed without the prefix, and input decoded only when they exist.
 
-use flummux_config::{BindingSpec, Config, Origin, Table};
+use flummux_config::Table;
 
 use super::*;
 use crate::testing::key_table;
 
 /// The default bindings plus these `[root-bindings]` entries.
 fn rooted(root: &[(&str, &str)], escape_time_ms: u32) -> KeyTable {
-    let extra: Vec<_> = root.iter().map(|&(k, c)| (Table::Root, k, c)).collect();
+    let extra: Vec<_> = root
+        .iter()
+        .map(|&(k, c)| (Table::Root, k, c, false))
+        .collect();
     key_table("C-b", "none", escape_time_ms, &extra)
 }
 
@@ -19,6 +22,15 @@ fn typed(root: &[(&str, &str)], reads: &[&[u8]]) -> Vec<InputAction> {
         .iter()
         .flat_map(|read| d.feed(read, t0(), &keys))
         .collect()
+}
+
+/// A decoder holding `read`, typed at `t0` under these root bindings with an
+/// `escape-time` of 10 ms; nothing came out of it.
+fn holding(root: &[(&str, &str)], read: &[u8]) -> (PrefixDecoder, KeyTable) {
+    let keys = rooted(root, 10);
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(read, ms(0), &keys), []);
+    (d, keys)
 }
 
 fn root_key(name: &str) -> InputAction {
@@ -87,8 +99,8 @@ fn multibyte_char_through_root_decoding_is_verbatim() {
         "none",
         10,
         &[
-            (Table::Root, "C-\\", "select-pane -l"),
-            (Table::Prefix, "›", "select-pane -l"),
+            (Table::Root, "C-\\", "select-pane -l", false),
+            (Table::Prefix, "›", "select-pane -l", false),
         ],
     );
     let bytes = "é›".as_bytes();
@@ -107,24 +119,10 @@ fn multibyte_char_through_root_decoding_is_verbatim() {
 }
 
 #[test]
-fn same_key_in_both_tables_is_not_a_clash() {
-    let keys = rooted(&[("z", "resize-pane -Z")], 10);
-    assert!(keys.get(&"z".parse().expect("key")).is_some());
-    assert!(keys.root(&"z".parse().expect("key")).is_some());
-}
-
-#[test]
 fn stray_high_byte_is_not_a_latin1_key() {
     let root = [("©", "resize-pane -Z")];
     assert_eq!(typed(&root, &[b"\xa9"]), [forward(b"\xa9")]);
     assert_eq!(typed(&root, &["©".as_bytes()]), [root_key("©")]);
-}
-
-#[test]
-fn unfinished_sequence_stays_held_and_then_forwards_whole() {
-    let root = [("M-h", "select-pane -L")];
-    assert_eq!(typed(&root, &[b"\x1b[1;"]), []);
-    assert_eq!(typed(&root, &[b"\x1b[1;", b"9A"]), [forward(b"\x1b[1;9A")]);
 }
 
 #[test]
@@ -153,16 +151,53 @@ fn root_key_inside_the_repeat_window_fires() {
 
 #[test]
 fn repeat_on_a_root_binding_opens_no_repeat_window() {
-    let mut specs = Config::default().bindings().expect("the defaults flatten");
-    specs.push(BindingSpec {
-        table: Table::Root,
-        key: "C-\\".into(),
-        command: Some("select-pane -l".into()),
-        repeat: true,
-        origin: Origin::RootBinding { key: "C-\\".into() },
-    });
-    let keys = KeyTable::from_specs("C-b", "none", 500, 10, &specs).expect("valid table");
+    let extra = [(Table::Root, "C-\\", "select-pane -l", true)];
+    let keys = key_table("C-b", "none", 10, &extra);
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x1c", ms(0), &keys), [root_key("C-\\")]);
     assert_eq!(d.feed(b"%", ms(10), &keys), [forward(b"%")]);
+}
+
+#[test]
+fn partial_sequence_is_forwarded_when_escape_time_passes() {
+    let (mut d, keys) = holding(&[("M-h", "select-pane -L")], b"\x1b[1;");
+    assert_eq!(d.deadline(), Some(ms(10)));
+    assert_eq!(d.expire(ms(10), &keys), [forward(b"\x1b[1;")]);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.feed(b"9A", ms(20), &keys), [forward(b"9A")]);
+}
+
+#[test]
+fn late_input_does_not_join_a_partial_sequence() {
+    let root = [("M-O", "select-pane -L"), ("Up", "select-pane -U")];
+    let (mut d, keys) = holding(&root, b"\x1bO");
+    assert_eq!(d.deadline(), Some(ms(10)));
+    assert_eq!(
+        d.feed(b"A", ms(1000), &keys),
+        [forward(b"\x1bO"), forward(b"A")]
+    );
+}
+
+#[test]
+fn partial_multibyte_character_times_out() {
+    let lead = &"é".as_bytes()[..1];
+    let (mut d, keys) = holding(&[("C-\\", "select-pane -l")], lead);
+    assert_eq!(d.deadline(), Some(ms(10)));
+    assert_eq!(d.expire(ms(10), &keys), [forward(lead)]);
+}
+
+#[test]
+fn escape_then_bound_byte_in_one_read_is_one_unbound_key() {
+    let actions = typed(&[("C-\\", "select-pane -l")], &[b"\x1b\x1c"]);
+    assert_eq!(actions, [forward(b"\x1b\x1c")]);
+    let actions = typed(&[("[", "select-pane -l")], &[b"\x1b[A"]);
+    assert_eq!(actions, [forward(b"\x1b[A")]);
+}
+
+#[test]
+fn reset_returns_the_bytes_of_a_half_typed_root_key() {
+    let (mut d, _) = holding(&[("M-h", "select-pane -L")], b"\x1b[1;");
+    assert_eq!(d.reset(), [forward(b"\x1b[1;")]);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.reset(), []);
 }

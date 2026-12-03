@@ -87,17 +87,17 @@ pub(crate) fn load_error(path: &str) -> LoadError {
 }
 
 /// A key table under `prefix` and `prefix2` with the default bindings and the
-/// user's `extra` entries, `(table, key, command)`, over them.
+/// user's `extra` entries, `(table, key, command, repeat)`, over them.
 pub(crate) fn key_table(
     prefix: &str,
     prefix2: &str,
     escape_time_ms: u32,
-    extra: &[(Table, &str, &str)],
+    extra: &[(Table, &str, &str, bool)],
 ) -> KeyTable {
     let mut config = Config::default();
     config.options.prefix = prefix.into();
     let mut specs = config.bindings().expect("the defaults flatten");
-    for &(table, key, command) in extra {
+    for &(table, key, command, repeat) in extra {
         let key = key.to_string();
         let origin = match table {
             Table::Prefix => Origin::Binding { key: key.clone() },
@@ -107,7 +107,7 @@ pub(crate) fn key_table(
             table,
             key,
             command: Some(command.into()),
-            repeat: false,
+            repeat,
             origin,
         });
     }

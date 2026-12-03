@@ -127,8 +127,11 @@ Input is decoded into keys only while `[root-bindings]` has an entry. Without
 one, every byte goes to the pane except the prefix. With one, a key that is not
 bound still reaches the pane byte for byte, as typed. An Escape is held for
 `escape-time` only when a root binding could start with it (any key that is
-not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it is forwarded at once, so Vim
-never waits. Bytes that arrive in one read are always read as one sequence.
+not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it
+is forwarded at once, so Vim never waits. Bytes that arrive in one read are
+always read as one sequence, so `ESC` followed by `C-\` is the unbound key
+`M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
+bound, then `ESC [` and nothing more) is forwarded after `escape-time`.
 
 ### Precedence
 
