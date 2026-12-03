@@ -43,10 +43,11 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
         let old = self.window(loc).ok_or(CommandError::PaneNotFound(pane))?;
-        if !old.panes.contains_key(&pane) {
+        let in_layout = old.layout.panes();
+        if !old.panes.contains_key(&pane) || !in_layout.contains(&pane) {
             return Err(CommandError::PaneNotFound(pane));
         }
-        if old.layout.panes().len() < 2 {
+        if in_layout.len() < 2 {
             return Err(CommandError::OnlyPane);
         }
         let session_size = self.session(loc.session)?.size;
