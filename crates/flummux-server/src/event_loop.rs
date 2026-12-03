@@ -587,7 +587,7 @@ impl State {
                     tracing::trace!(?key, ?table, "key is not bound");
                     return None;
                 };
-                match bound.binding {
+                match *self.resolve_binding(&bound.binding, focus)? {
                     Binding::SendPrefix { second } => {
                         let byte = if second {
                             self.prefix2_byte()

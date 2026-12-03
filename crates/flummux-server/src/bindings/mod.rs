@@ -1,6 +1,7 @@
 //! The key table: which command each key typed after the prefix runs.
 
 mod parse;
+mod pattern;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,6 +14,7 @@ use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, WindowT
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
+pub(crate) use pattern::PanePattern;
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,33 @@ pub(crate) enum Binding {
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
     SendKeys(Vec<SendKey>),
+    /// Run `then` when the active pane's foreground process matches
+    /// `pattern`, else `otherwise`, if there is one.
+    IfPaneCommand {
+        /// What the process's name must match.
+        pattern: PanePattern,
+        /// What to do on a match.
+        then: Box<Binding>,
+        /// What to do otherwise.
+        otherwise: Option<Box<Binding>>,
+    },
+}
+
+impl Binding {
+    /// Every binding that can run: this one, or the branches of an
+    /// `if-pane-command`, however deeply nested.
+    fn leaves(&self) -> Vec<&Binding> {
+        match self {
+            Binding::IfPaneCommand {
+                then, otherwise, ..
+            } => then
+                .leaves()
+                .into_iter()
+                .chain(otherwise.iter().flat_map(|branch| branch.leaves()))
+                .collect(),
+            leaf => vec![leaf],
+        }
+    }
 }
 
 /// One argument of `send-keys`.
@@ -126,14 +155,16 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
             at: at(),
             message: e.to_string(),
         })?;
-    if let Some(Binding::SourceFile(Some(path))) = &binding
-        && !path.is_absolute()
-        && !path.starts_with("~")
-    {
-        return Err(SettingsError {
-            at: at(),
-            message: CommandError::RelativeConfigPath(path.clone()).to_string(),
-        });
+    for leaf in binding.iter().flat_map(Binding::leaves) {
+        if let Binding::SourceFile(Some(path)) = leaf
+            && !path.is_absolute()
+            && !path.starts_with("~")
+        {
+            return Err(SettingsError {
+                at: at(),
+                message: CommandError::RelativeConfigPath(path.clone()).to_string(),
+            });
+        }
     }
     Ok((key, binding))
 }
@@ -211,7 +242,11 @@ impl KeyTable {
                     message: format!("key {:?} is already bound by {first}", spec.key),
                 });
             }
-            if binding == Some(Binding::SendPrefix { second: true }) && prefix2.is_none() {
+            let sends_prefix2 = binding
+                .iter()
+                .flat_map(Binding::leaves)
+                .any(|leaf| *leaf == Binding::SendPrefix { second: true });
+            if sends_prefix2 && prefix2.is_none() {
                 return Err(SettingsError {
                     at: spec.origin.to_string(),
                     message: "send-prefix -2 needs prefix2".into(),
@@ -376,7 +411,9 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
             path: path.clone(),
             client: Some(client),
         },
-        Binding::SendPrefix { .. } | Binding::SendKeys(_) => return None,
+        Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
+            return None;
+        }
     };
     Some(command)
 }

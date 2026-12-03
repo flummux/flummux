@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::testing::FixedProbe;
 
 /// Only a guard against hangs: every wait below ends on a condition.
 const GUARD: Duration = Duration::from_secs(10);
@@ -104,7 +105,7 @@ impl PaneWriter for Stalled {
 #[tokio::test]
 async fn dropping_handle_ends_a_pane_blocked_in_a_write() {
     let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
-    let (handle, alive_rx) = PaneHandle::new(tx);
+    let (handle, alive_rx) = PaneHandle::new(tx, Box::new(FixedProbe::default()));
     let (hangup_tx, hangup_rx) = oneshot::channel();
     let (started_tx, started_rx) = oneshot::channel();
     let task = tokio::spawn(write_task(

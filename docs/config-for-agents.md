@@ -187,6 +187,7 @@ escapes. At most one flag.
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
 | `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
+| `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 
 Errors read like tmux's, for example `unknown command: split-windw` and

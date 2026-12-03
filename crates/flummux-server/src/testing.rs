@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
-use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, SpawnError, SpawnSpec};
+use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{ReloadEnv, State};
 
@@ -19,9 +19,24 @@ pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
 /// The request queue of every pane the fake started.
 pub(crate) type Receivers = Arc<Mutex<HashMap<PaneId, mpsc::Receiver<PaneRequest>>>>;
 
+/// What every fake pane reports as its foreground process, which the test
+/// may change at any time.
+pub(crate) type Foreground = Arc<Mutex<Option<String>>>;
+
+/// A probe that reports the name its test last set.
+#[derive(Debug, Default)]
+pub(crate) struct FixedProbe(pub(crate) Foreground);
+
+impl ProcessProbe for FixedProbe {
+    fn command(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
 /// Records spawns and keeps each pane's request receiver for the test.
 struct FakeSpawner {
     capacity: usize,
+    foreground: Foreground,
     spawned: Spawned,
     receivers: Receivers,
 }
@@ -35,7 +50,8 @@ impl PaneSpawner for FakeSpawner {
     ) -> Result<PaneHandle, SpawnError> {
         spec.check()?;
         let (tx, rx) = mpsc::channel(self.capacity);
-        let (handle, _alive_rx) = PaneHandle::new(tx);
+        let (handle, _alive_rx) =
+            PaneHandle::new(tx, Box::new(FixedProbe(Arc::clone(&self.foreground))));
         self.spawned.lock().unwrap().push((pane, spec, size));
         self.receivers.lock().unwrap().insert(pane, rx);
         Ok(handle)
@@ -53,10 +69,21 @@ pub(crate) fn fake_state(
     config: ServerConfig,
     capacity: usize,
 ) -> (State, Spawned, Receivers, ManualClock) {
+    fake_state_running(config, capacity, Foreground::default())
+}
+
+/// Like [`fake_state`], with every pane's foreground process named by
+/// `foreground`.
+pub(crate) fn fake_state_running(
+    config: ServerConfig,
+    capacity: usize,
+    foreground: Foreground,
+) -> (State, Spawned, Receivers, ManualClock) {
     let spawned = Spawned::default();
     let receivers = Receivers::default();
     let fake = FakeSpawner {
         capacity,
+        foreground,
         spawned: Arc::clone(&spawned),
         receivers: Arc::clone(&receivers),
     };

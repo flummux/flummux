@@ -2,6 +2,7 @@ use super::*;
 use flummux_protocol::Cell;
 
 use crate::clock::Clock;
+use crate::testing::fake_state;
 
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>, input: &[u8]) {
@@ -280,4 +281,59 @@ async fn send_keys_encodes_arrows_for_the_panes_modes() {
     rig.output(b"\x1b[?1h").await;
     rig.input(1, b"\x02s").await;
     assert_eq!(next_write(&mut pane).await, b"\x1bOA");
+}
+
+/// The fixture's vim-aware navigation key.
+const VIM_AWARE_H: &str =
+    "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-h' 'select-pane -L'";
+
+/// A rig with a split session, `%1` active, whose panes report `process` and
+/// where `h` is [`VIM_AWARE_H`].
+async fn vim_aware_rig(
+    process: Option<&str>,
+) -> (
+    Rig,
+    mpsc::Receiver<PaneRequest>,
+    mpsc::Receiver<PaneRequest>,
+) {
+    let rig = Rig::start_keyed(keyed("C-b", "none", &[("h", VIM_AWARE_H)]));
+    *rig.foreground.lock().unwrap() = process.map(str::to_owned);
+    let (_rx, first, second) = rig.create_split().await;
+    (rig, first, second)
+}
+
+#[tokio::test]
+async fn vim_pane_takes_then_branch() {
+    let (rig, _first, mut second) = vim_aware_rig(Some("nvim")).await;
+    rig.input(1, b"\x02h").await;
+    assert_eq!(next_write(&mut second).await, b"\x08");
+}
+
+#[tokio::test]
+async fn shell_pane_takes_else_branch() {
+    let (rig, mut first, mut second) = vim_aware_rig(Some("zsh")).await;
+    rig.input(1, b"\x02hx").await;
+    assert_eq!(next_write(&mut first).await, b"x");
+    rig.settle().await;
+    assert_no_write(&mut second);
+}
+
+#[tokio::test]
+async fn unreadable_foreground_takes_else_branch() {
+    let (rig, mut first, _second) = vim_aware_rig(None).await;
+    rig.input(1, b"\x02hx").await;
+    assert_eq!(next_write(&mut first).await, b"x");
+}
+
+#[tokio::test]
+async fn unreadable_foreground_without_else_does_nothing() {
+    let keys = keyed(
+        "C-b",
+        "none",
+        &[("h", "if-pane-command nvim 'send-keys C-h'")],
+    );
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x02hx").await;
+    assert_eq!(next_write(&mut pane).await, b"x");
 }

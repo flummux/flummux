@@ -5,24 +5,25 @@
 //! an async reader and writer.
 //!
 //! This is the one workspace crate that does not forbid `unsafe_code`. Two
-//! blocks, both in the `spawn` module alone, need it: the `pre_exec` hook that
+//! blocks in the `spawn` module need it: the `pre_exec` hook that
 //! makes the child a session leader, and registering the master with tokio's
-//! reactor. Everything else here uses safe `rustix` calls.
+//! reactor. A third, in the `foreground` module on macOS alone, asks the
+//! kernel for a process's name. Everything else here uses safe `rustix` calls.
 
+mod foreground;
 mod io;
 mod open;
 mod spawn;
 
 use std::ffi::OsString;
-use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustix::io::Errno;
 use rustix::termios::Winsize;
-use tokio::io::unix::AsyncFd;
 use tokio::process::Child;
 
+pub use foreground::ForegroundProbe;
 pub use io::{PtyReader, PtyWriter};
 
 /// A terminal size in character cells.
@@ -81,14 +82,20 @@ pub enum PtyError {
 /// The master side of a PTY whose child is running.
 #[derive(Debug)]
 pub struct Pty {
-    master: AsyncFd<OwnedFd>,
+    master: io::Master,
 }
 
 impl Pty {
+    /// A probe for the name of the process in the PTY's foreground. Take it
+    /// before [`Pty::split`]; it keeps the master open.
+    pub fn foreground(&self) -> ForegroundProbe {
+        ForegroundProbe::new(Arc::clone(&self.master))
+    }
+
     /// Splits the master into a reader and a writer. Dropping both closes the
     /// master, which hangs up the child.
     pub fn split(self) -> (PtyReader, PtyWriter) {
-        io::split(Arc::new(self.master))
+        io::split(self.master)
     }
 }
 
@@ -114,7 +121,12 @@ pub fn spawn(cmd: &PtyCommand, size: PtySize) -> Result<(Pty, Child), PtyError> 
     let master = spawn::register(pair.master)
         .map_err(|err| PtyError::Open(Errno::from_io_error(&err).unwrap_or(Errno::IO)))?;
     let child = spawn::spawn_on(pair.slave, program, cmd)?;
-    Ok((Pty { master }, child))
+    Ok((
+        Pty {
+            master: Arc::new(master),
+        },
+        child,
+    ))
 }
 
 #[cfg(test)]
