@@ -13,8 +13,8 @@ checked against the code. The long-form reference is
    entries and `input = "any"`. Do not add them to fix an error, to make a task
    easier or "for convenience".
 2. If the user does ask for a grant, make that change and nothing wider. Then
-   tell the user exactly what you changed and that flummux will print a warning
-   on every load.
+   tell the user exactly what you changed, and whether the existing
+   `[agents] warning` is `false`, because then no warning will appear.
 3. Never set `warning = false` on your own initiative. The warning is how the
    user sees what agents are allowed to do.
 4. `source-file` is denied to agents by default and can only be put in

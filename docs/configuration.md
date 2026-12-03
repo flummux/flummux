@@ -61,7 +61,7 @@ pane-highlight-pulse = ["colour", "brightness"]
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
 detach-client = "d"
-send-prefix = "C-b"                  # defaults to whatever `prefix` is
+# send-prefix = …            # unset: follows whatever prefix is
 source-file = []
 
 [actions.split-window]

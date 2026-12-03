@@ -99,6 +99,12 @@ impl Attrs {
         self.0 & other.0 == other.0
     }
 
+    /// These attributes with every bit of `other` cleared.
+    #[must_use]
+    pub fn without(self, other: Attrs) -> Attrs {
+        Attrs(self.0 & !other.0)
+    }
+
     /// Sets every bit of `other`.
     pub fn insert(&mut self, other: Attrs) {
         self.0 |= other.0;
