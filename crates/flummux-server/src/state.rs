@@ -163,6 +163,7 @@ impl State {
             Command::ZoomPane { window } => self.zoom_pane(window),
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
+            Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.display_message(client, text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
         }
@@ -250,6 +251,19 @@ impl State {
             .window_mut(loc)
             .ok_or(CommandError::PaneNotFound(pane))?;
         Ok((loc, window))
+    }
+
+    /// `pane` and the session it is in, for changing.
+    fn pane_in_session_mut(
+        &mut self,
+        pane: PaneId,
+    ) -> Result<(SessionId, &mut Pane), CommandError> {
+        let (loc, window) = self.pane_window_mut(pane)?;
+        let found = window
+            .panes
+            .get_mut(&pane)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        Ok((loc.session, found))
     }
 
     /// Who owns `pane`; unowned when it does not exist, so an agent probing

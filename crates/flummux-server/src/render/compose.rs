@@ -5,6 +5,7 @@ use flummux_protocol::{Cell, CellWidth, Cursor, Size};
 use super::Grid;
 use super::glyphs::{Neighbours, glyph};
 use super::highlight::Pulse;
+use super::scroll_marker::overlay_scroll_marker;
 use super::style::Look;
 use crate::command::Axis;
 use crate::layout::{Rect, Separator};
@@ -18,6 +19,9 @@ pub(crate) struct PaneView {
     pub(crate) snapshot: Snapshot,
     /// A highlight that pulses over the border colour around this pane.
     pub(crate) border: Option<Pulse>,
+    /// How far back into history the pane is scrolled and how much history
+    /// it has, when it is scrolled at all.
+    pub(crate) scroll: Option<(usize, usize)>,
 }
 
 /// Everything needed to draw one window.
@@ -44,6 +48,7 @@ impl View {
                 },
                 snapshot,
                 border: None,
+                scroll: None,
             }],
             separators: Vec::new(),
             active: 0,
@@ -60,6 +65,9 @@ pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
     let mut cells = vec![Cell::blank(); client.area()];
     for pane in &view.panes {
         blit_pane(&mut cells, client, pane);
+        if let Some((offset, history)) = pane.scroll {
+            overlay_scroll_marker(&mut cells, client, pane.rect, offset, history);
+        }
     }
     let active = view.panes.get(view.active);
     draw_borders(&mut cells, client, view, look);

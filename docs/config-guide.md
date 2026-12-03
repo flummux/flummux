@@ -386,7 +386,6 @@ These are deliberately not built yet.
 - Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
-- `history-limit`: scrollback is disabled.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: nothing shows pane indices.

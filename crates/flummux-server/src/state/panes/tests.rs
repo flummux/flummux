@@ -322,3 +322,63 @@ fn agent_if_pane_command_checked_as_its_branch() {
     let allowed = run_as_agent(&mut h, "zsh");
     assert!(allowed.is_ok(), "{allowed:?}");
 }
+
+/// `%0` has printed enough lines to have history, and `h.take_dirty(0)` is
+/// clear.
+fn with_history() -> Harness {
+    let mut h = Harness::with_session();
+    h.print_lines(0, 60);
+    h.take_dirty(0);
+    h
+}
+
+fn scroll(pane: u32, lines: i32) -> Command {
+    Command::ScrollPane {
+        pane: PaneId(pane),
+        lines,
+    }
+}
+
+#[test]
+fn scroll_pane_moves_the_view_and_redraws() {
+    let mut h = with_history();
+    assert_eq!(
+        h.run(human(0), scroll(0, 5)).ok(),
+        Some(Outcome::PaneScrolled)
+    );
+    assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+    assert!(h.take_dirty(0));
+    h.run(human(0), scroll(0, -5)).unwrap();
+    assert_eq!(h.pane(0).screen.scroll_position().0, 0);
+    h.take_dirty(0);
+    h.run(human(0), scroll(0, -5)).unwrap();
+    assert!(!h.take_dirty(0), "a view that did not move needs no redraw");
+    assert!(matches!(
+        h.run(human(0), scroll(9, 1)),
+        Err(CommandError::PaneNotFound(PaneId(9)))
+    ));
+}
+
+#[test]
+fn typing_into_scrolled_pane_returns_to_bottom() {
+    let mut h = with_history();
+    h.run(human(0), scroll(0, 5)).unwrap();
+    h.take_dirty(0);
+    h.run(human(0), type_into(0)).unwrap();
+    assert_eq!(h.pane(0).screen.scroll_position().0, 0);
+    assert!(h.take_dirty(0));
+}
+
+#[test]
+fn input_that_fails_leaves_the_view_where_it_was() {
+    let mut h = Harness::new(Policy::safe(), 1);
+    h.create(None);
+    h.print_lines(0, 60);
+    h.run(human(0), type_into(0)).unwrap();
+    h.run(human(0), scroll(0, 5)).unwrap();
+    assert!(matches!(
+        h.run(human(0), type_into(0)),
+        Err(CommandError::PaneBusy(_))
+    ));
+    assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+}

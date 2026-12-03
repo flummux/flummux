@@ -5,12 +5,15 @@
 //! is. Only the button being held is remembered here, per client, like the
 //! key decoder's half-typed key.
 
+use flummux_protocol::TermModes;
+
 use super::State;
 use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
-use crate::keys::{Button, MouseEvent, MouseKind, encode_mouse};
+use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
 use crate::model::{ClientId, Focus, Grab};
 use crate::model::{PaneId, Window};
+use crate::screen::MouseReport;
 
 /// What is under a pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +69,19 @@ fn within(rect: Rect, event: &MouseEvent) -> Option<(u16, u16)> {
     let col = event.col.clamp(rect.col, rect.right() - 1);
     let row = event.row.clamp(rect.row, rect.bottom() - 1);
     Some((col - rect.col, row - rect.row))
+}
+
+/// How many lines, or arrow keys, one notch of the wheel moves.
+const WHEEL_LINES: u8 = 3;
+
+/// The arrow keys one notch of the wheel stands for: Up when scrolling back.
+fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
+    let direction = if back { Direction::Up } else { Direction::Down };
+    let key = Key {
+        code: KeyCode::Arrow(direction),
+        mods: Mods::default(),
+    };
+    encode_key(key, modes).repeat(usize::from(WHEEL_LINES))
 }
 
 impl State {
@@ -171,15 +187,37 @@ impl State {
     }
 
     /// Where the wheel is routed: to the program under the pointer if it
-    /// asked for the mouse, and nowhere otherwise. Scrolling a pane's history
-    /// belongs here too, as the case where the program did not ask.
+    /// asked for the mouse; else, on the alternate screen, as arrow keys,
+    /// which is how full-screen programs without mouse support are scrolled;
+    /// else into the pane's history.
     fn mouse_wheel(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         let hit = self
             .focused_window(focus)
             .map_or(Hit::Nothing, |window| hit(window, event.col, event.row));
-        if let Hit::Pane(pane, _) = hit {
+        let Hit::Pane(pane, _) = hit else {
+            return;
+        };
+        let Some(modes) = self.pane_input_modes(pane) else {
+            return;
+        };
+        if modes.mouse != MouseReport::Off {
             self.forward_mouse(client, focus, pane, event);
+            return;
         }
+        let back = event.kind == MouseKind::WheelUp;
+        let command = if modes.alt_screen {
+            Command::SendInput {
+                pane,
+                bytes: wheel_arrows(back, modes.term),
+            }
+        } else {
+            let lines = i32::from(WHEEL_LINES);
+            Command::ScrollPane {
+                pane,
+                lines: if back { lines } else { -lines },
+            }
+        };
+        self.mouse_command(client, command);
     }
 
     /// Tells the program in `pane` about `event`, if it asked for events of

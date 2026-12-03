@@ -66,7 +66,7 @@ impl State {
             id,
             owner,
             handle,
-            screen: new_screen(size),
+            screen: new_screen(size, self.config.panes.history),
             size,
             highlight: None,
         })

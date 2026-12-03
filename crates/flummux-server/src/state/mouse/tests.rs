@@ -33,7 +33,7 @@ fn event(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
         kind,
         col,
         row,
-        mods: crate::keys::Mods::default(),
+        mods: Mods::default(),
     }
 }
 
@@ -134,6 +134,54 @@ fn wheel_goes_to_the_program_under_the_pointer_if_it_wants_the_mouse() {
     assert_eq!(h.focus_of(0).0, P0, "the wheel does not focus");
     h.mouse(MouseKind::WheelDown, 40, 5);
     assert_eq!(h.typed(1), nothing());
+}
+
+fn scrolled(h: &Harness, pane: u32) -> usize {
+    h.pane(pane).screen.scroll_position().0
+}
+
+#[test]
+fn wheel_scrolls_history_on_primary_screen() {
+    let (mut h, _rx) = side_by_side();
+    h.print_lines(1, 60);
+    h.mouse(MouseKind::WheelUp, 50, 5);
+    assert_eq!(scrolled(&h, 1), 3);
+    h.mouse(MouseKind::WheelUp, 50, 5);
+    assert_eq!(scrolled(&h, 1), 6);
+    h.mouse(MouseKind::WheelDown, 50, 5);
+    assert_eq!(scrolled(&h, 1), 3);
+    assert_eq!(h.typed(1), nothing());
+    assert_eq!(
+        scrolled(&h, 0),
+        0,
+        "only the pane under the pointer scrolls"
+    );
+    assert_eq!(h.focus_of(0).0, P0, "the wheel does not focus");
+}
+
+#[test]
+fn wheel_sends_arrows_on_alt_screen() {
+    let (mut h, _rx) = side_by_side();
+    h.print_lines(1, 60);
+    h.state.pane_output(P1, b"\x1b[?1049h");
+    h.mouse(MouseKind::WheelUp, 50, 5);
+    assert_eq!(h.typed(1), [b"\x1b[A\x1b[A\x1b[A".to_vec()]);
+    h.mouse(MouseKind::WheelDown, 50, 5);
+    assert_eq!(h.typed(1), [b"\x1b[B\x1b[B\x1b[B".to_vec()]);
+    h.state.pane_output(P1, b"\x1b[?1h");
+    h.mouse(MouseKind::WheelUp, 50, 5);
+    assert_eq!(h.typed(1), [b"\x1bOA\x1bOA\x1bOA".to_vec()]);
+    assert_eq!(scrolled(&h, 1), 0);
+}
+
+#[test]
+fn wheel_forwarded_when_app_wants_mouse() {
+    let (mut h, _rx) = side_by_side();
+    h.print_lines(1, 60);
+    h.wants_mouse(P1);
+    h.mouse(MouseKind::WheelUp, 50, 5);
+    assert_eq!(h.typed(1), [b"\x1b[<64;10;6M".to_vec()]);
+    assert_eq!(scrolled(&h, 1), 0, "the app scrolls, not flummux");
 }
 
 #[test]

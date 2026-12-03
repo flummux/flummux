@@ -72,8 +72,9 @@ TOML. Names are exact.
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
 | `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that with `mouse = true` or `focus-events = true` and for a key that stopped part way it is 1; at most 10000 |
-| `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events |
+| `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events, otherwise the wheel scrolls history (arrow keys on the alternate screen) |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
+| `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs |
 | `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` keeps it until a key is typed |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
@@ -216,7 +217,7 @@ may run a kind is decided by the list it is in, else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane`, `break-pane` | allowed (`break-pane` also needs `select-window` unless it keeps focus) |
+| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane`, `scroll-pane`, `break-pane` | allowed (`break-pane` also needs `select-window` unless it keeps focus) |
 | `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `kill-pane`, `display-message` | denied |
 | `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
@@ -362,7 +363,7 @@ Do not write these. They are errors or do nothing.
 
 - Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`,
-  `history-limit`, `remain-on-exit`, `bell-action`, `set-titles`,
+  `remain-on-exit`, `bell-action`, `set-titles`,
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 

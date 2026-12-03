@@ -437,9 +437,11 @@ impl State {
             if id == window.active {
                 active = panes.len();
             }
+            let (offset, history) = pane.screen.scroll_position();
             panes.push(PaneView {
                 rect,
                 snapshot: pane.screen.snapshot(),
+                scroll: (offset > 0).then_some((offset, history)),
                 border: pane.highlight.map(|highlight| Pulse {
                     options: self.config.look.pulse,
                     age: highlight.age(self.tick),

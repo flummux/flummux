@@ -175,6 +175,15 @@ fn escape_time_above_ten_seconds_is_rejected() {
 }
 
 #[test]
+fn history_limit_reaches_new_panes_and_is_capped() {
+    assert_eq!(resolve_with(|_| {}).unwrap().panes.history, 2000);
+    let set = resolve_with(|o| o.history_limit = 1_000_000).unwrap();
+    assert_eq!(set.panes.history, 1_000_000);
+    let err = resolve_with(|o| o.history_limit = 1_000_001).unwrap_err();
+    assert_eq!(err.at, "[options] history-limit");
+}
+
+#[test]
 fn warnings_join_policy_and_prefix_clashes() {
     let mut config = Config::default();
     config.agents.allow = vec!["select-pane".to_owned()];

@@ -1,8 +1,8 @@
 use super::*;
-use flummux_protocol::{Attrs, CellWidth, Color};
+use flummux_protocol::{Attrs, CellWidth, Color, MAX_ZEROWIDTH};
 
 fn screen(cols: u16, rows: u16, input: &[u8]) -> (Box<dyn Screen>, Vec<u8>) {
-    let mut s = new_screen(Size::new(cols, rows));
+    let mut s = new_screen(Size::new(cols, rows), 2000);
     let reply = s.feed(input);
     (s, reply)
 }
@@ -19,10 +19,15 @@ fn text_row(s: &Snapshot, row: u16) -> String {
         .to_owned()
 }
 
+/// A 10 by 3 screen with room for history.
+fn small_screen() -> AlacrittyScreen {
+    AlacrittyScreen::new(Size::new(10, 3), 2000)
+}
+
 /// An `e` carrying far more combining marks than one cell may keep.
 fn overmarked_cell() -> Vec<u8> {
     let mut input = b"e".to_vec();
-    for _ in 0..(flummux_protocol::MAX_ZEROWIDTH * 100) {
+    for _ in 0..(MAX_ZEROWIDTH * 100) {
         input.extend_from_slice("\u{301}".as_bytes());
     }
     input
@@ -32,32 +37,161 @@ fn overmarked_cell() -> Vec<u8> {
 fn emulator_keeps_a_bounded_number_of_combining_marks() {
     // The frame copy is capped separately; this checks what the emulator
     // itself retains, which is what daemon memory depends on.
-    let mut s = AlacrittyScreen::new(Size::new(10, 3));
+    let mut s = small_screen();
     s.feed(&overmarked_cell());
     let kept = s.term.grid()[Point::new(Line(0), Column(0))]
         .zerowidth()
         .map_or(0, <[char]>::len);
-    assert_eq!(kept, flummux_protocol::MAX_ZEROWIDTH);
+    assert_eq!(kept, MAX_ZEROWIDTH);
 }
 
 #[test]
 fn scrolled_off_cells_keep_a_bounded_number_of_combining_marks() {
-    let mut s = AlacrittyScreen::new(Size::new(10, 3));
+    let mut s = small_screen();
     let mut input = overmarked_cell();
     // Scroll the marked cell off the top within the same read.
     input.extend_from_slice(b"\r\n\r\n\r\n\r\n");
     s.feed(&input);
+    assert!(s.term.grid().history_size() > 0);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256);
+}
+
+/// `count` lines `l0`, `l1`, …, each ended by a newline except the last.
+fn numbered_lines(count: usize) -> Vec<u8> {
+    (0..count)
+        .map(|n| format!("l{n}"))
+        .collect::<Vec<_>>()
+        .join("\r\n")
+        .into_bytes()
+}
+
+/// A screen of `rows` rows keeping `history` lines, fed `count` numbered
+/// lines.
+fn scrolled_screen(rows: u16, history: usize, count: usize) -> Box<dyn Screen> {
+    let mut s = new_screen(Size::new(10, rows), history);
+    s.feed(&numbered_lines(count));
+    s
+}
+
+/// The most combining marks on any cell of the grid, history included.
+fn most_marks(s: &AlacrittyScreen) -> usize {
     let grid = s.term.grid();
     let history = i32::try_from(grid.history_size()).expect("history fits i32");
     let rows = i32::try_from(grid.screen_lines()).expect("rows fit i32");
-    for line in -history..rows {
-        for col in 0..grid.columns() {
-            let marks = grid[Point::new(Line(line), Column(col))]
+    (-history..rows)
+        .flat_map(|line| (0..grid.columns()).map(move |col| (line, col)))
+        .map(|(line, col)| {
+            grid[Point::new(Line(line), Column(col))]
                 .zerowidth()
-                .map_or(0, <[char]>::len);
-            assert!(marks <= flummux_protocol::MAX_ZEROWIDTH, "line {line}");
-        }
+                .map_or(0, <[char]>::len)
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+#[test]
+fn history_keeps_scrolled_lines_up_to_limit() {
+    let mut s = scrolled_screen(3, 5, 20);
+    assert_eq!(s.scroll_position(), (0, 5));
+    s.scroll(100);
+    assert_eq!(
+        s.scroll_position(),
+        (5, 5),
+        "the view stops at the oldest line"
+    );
+    assert_eq!(text_row(&s.snapshot(), 0), "l12");
+}
+
+#[test]
+fn a_screen_without_history_never_scrolls() {
+    let mut s = scrolled_screen(3, 0, 20);
+    s.scroll(5);
+    assert_eq!(s.scroll_position(), (0, 0));
+    assert_eq!(text_row(&s.snapshot(), 0), "l17");
+}
+
+#[test]
+fn history_rows_respect_zerowidth_cap() {
+    let mut s = small_screen();
+    let mut input = b"e".to_vec();
+    while input.len() < 60 * 1024 {
+        input.extend_from_slice("\u{301}".as_bytes());
     }
+    input.resize(64 * 1024, b'\n');
+    s.feed(&input);
+    assert!(
+        s.term.grid().history_size() > 0,
+        "the marked row scrolled off"
+    );
+    assert!(
+        most_marks(&s) <= MAX_ZEROWIDTH + 256,
+        "{} marks",
+        most_marks(&s)
+    );
+}
+
+#[test]
+fn a_character_split_between_chunks_survives() {
+    let mut s = small_screen();
+    let mut input = b"\r".repeat(CAP_CHUNK - 1);
+    input.extend_from_slice("éx".as_bytes());
+    s.feed(&input);
+    let snap = s.snapshot();
+    assert_eq!(text_row(&snap, 0), "éx");
+}
+
+#[test]
+fn ascii_reads_are_fed_whole_and_capped_once() {
+    let mut s = small_screen();
+    s.feed(&numbered_lines(1000));
+    assert_eq!(s.term.grid().history_size(), 997);
+}
+
+#[test]
+fn scroll_and_snapshot_show_history() {
+    let mut s = scrolled_screen(3, 100, 20);
+    assert_eq!(text_row(&s.snapshot(), 0), "l17");
+    s.scroll(2);
+    let snap = s.snapshot();
+    assert_eq!(s.scroll_position(), (2, 17));
+    assert_eq!(
+        [0, 1, 2].map(|row| text_row(&snap, row)),
+        ["l15", "l16", "l17"]
+    );
+    assert!(
+        !snap.cursor.visible,
+        "the cursor belongs to the live screen"
+    );
+    s.scroll(-1);
+    assert_eq!(text_row(&s.snapshot(), 0), "l16");
+    s.scroll(-10);
+    assert_eq!(s.scroll_position().0, 0);
+    s.scroll(4);
+    s.reset_scroll();
+    assert_eq!(s.scroll_position(), (0, 17));
+    assert_eq!(text_row(&s.snapshot(), 0), "l17");
+}
+
+#[test]
+fn scrolled_view_stays_on_its_line_while_output_arrives() {
+    let mut s = small_screen();
+    s.feed(&numbered_lines(20));
+    s.scroll(2);
+    let before = s.snapshot();
+    let (offset, history) = s.scroll_position();
+    let mut flood = overmarked_cell();
+    flood.extend_from_slice(b"\r\n\r\n\r\n\r\n");
+    flood.extend_from_slice(&numbered_lines(30));
+    s.feed(&flood);
+    let after = s.snapshot();
+    assert_eq!(
+        after.cells, before.cells,
+        "the view is still on the same lines"
+    );
+    let (now_offset, now_history) = s.scroll_position();
+    assert!(now_history > history);
+    assert_eq!(now_offset - offset, now_history - history);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256);
 }
 
 #[test]
@@ -283,7 +417,7 @@ fn hostile_input_never_panics() {
         Size::new(40, 10),
         Size::new(3, 3),
     ];
-    let mut s = new_screen(Size::new(10, 3));
+    let mut s = new_screen(Size::new(10, 3), 2000);
     for (i, input) in corpus.iter().enumerate() {
         s.resize(sizes[i % sizes.len()]);
         s.feed(input);
