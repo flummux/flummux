@@ -129,6 +129,8 @@ fn escape_is_bindable_and_c_bracket_is_the_same_key() {
         bound(&keys, "C-["),
         Some(Binding::SelectWindow(WindowTarget::Last))
     );
+    let (escape, ctrl_bracket) = (k("Escape"), k("C-["));
+    assert_eq!(escape, ctrl_bracket);
     assert_conflict(
         user("Escape", Some("last-window")),
         user("C-[", Some("next-window")),

@@ -235,16 +235,17 @@ fn deadline_message_expires_escape() {
 async fn state_task_wakes_itself_when_escape_is_due() {
     let keys = keyed("C-b", "none", &[("Escape", "new-window")]);
     let rig = Rig::start_keyed(keys);
-    let _rx = rig.create(1).await;
+    let mut rx = rig.create(1).await;
     rig.input(1, b"\x02\x1b").await;
     rig.settle().await;
     assert_eq!(rig.spawned.lock().unwrap().len(), 1);
-    rig.clock.advance(Duration::from_millis(10));
-    timeout(GUARD, async {
-        while rig.spawned.lock().unwrap().len() < 2 {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    })
-    .await
-    .expect("the state task expired the Escape without a message");
+    let escape_time = Duration::from_millis(10);
+    rig.clock.advance(escape_time);
+    tokio::time::advance(escape_time).await;
+    frame(&mut rx).await;
+    assert_eq!(
+        rig.spawned.lock().unwrap().len(),
+        2,
+        "Escape ran new-window"
+    );
 }
