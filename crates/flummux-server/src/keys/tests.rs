@@ -5,6 +5,7 @@ use flummux_config::{Config, Table};
 
 use super::*;
 use crate::bindings::KeyTable;
+use crate::keys::encode::encode_key;
 
 mod root;
 
@@ -449,4 +450,38 @@ fn reset_drops_a_prefix_and_a_repeat() {
     at(&mut d, &keys, 20, b"\x02");
     d.reset();
     assert_eq!(at(&mut d, &keys, 30, b"c"), [forward(b"c")]);
+}
+
+#[test]
+fn encode_round_trips_through_decoder() {
+    let keys = table();
+    let names = [
+        "C-h", "C-\\", "C-_", "Up", "M-x", "F5", "S-Left", "Escape", "›", "F2", "C-M-Home", "BTab",
+        "DC", "M-Escape",
+    ];
+    for name in names {
+        let wanted: Key = name.parse().expect("a valid key name");
+        let mut typed = vec![0x02];
+        typed.extend(encode_key(wanted, flummux_protocol::TermModes::default()));
+        let mut decoder = PrefixDecoder::default();
+        let mut actions = decoder.feed(&typed, ms(0), &keys);
+        actions.extend(decoder.expire(ms(1000), &keys));
+        assert_eq!(actions, [key(name)], "{name}");
+    }
+}
+
+#[test]
+fn app_cursor_arrows() {
+    let app = flummux_protocol::TermModes {
+        app_cursor: true,
+        ..Default::default()
+    };
+    let up: Key = "Up".parse().expect("a valid key name");
+    assert_eq!(encode_key(up, app), b"\x1bOA");
+    assert_eq!(
+        encode_key(up, flummux_protocol::TermModes::default()),
+        b"\x1b[A"
+    );
+    let shifted: Key = "S-Up".parse().expect("a valid key name");
+    assert_eq!(encode_key(shifted, app), b"\x1b[1;2A");
 }

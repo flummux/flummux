@@ -42,6 +42,8 @@ pub(crate) trait Screen: Send {
     fn size(&self) -> Size;
     /// Copies out the visible screen.
     fn snapshot(&self) -> Snapshot;
+    /// The terminal modes that change what keys must be sent.
+    fn modes(&self) -> TermModes;
 }
 
 /// Creates the default emulator.
@@ -220,6 +222,10 @@ impl Screen for AlacrittyScreen {
             },
             modes: convert::modes(mode),
         }
+    }
+
+    fn modes(&self) -> TermModes {
+        convert::modes(*self.term.mode())
     }
 }
 

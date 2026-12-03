@@ -37,6 +37,17 @@ pub(crate) enum Binding {
     },
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
+    /// Type these keys and text into the active pane.
+    SendKeys(Vec<SendKey>),
+}
+
+/// One argument of `send-keys`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SendKey {
+    /// A key, sent as the bytes a terminal sends for it.
+    Key(Key),
+    /// Literal text.
+    Text(String),
 }
 
 /// A bound key: what it does and whether it repeats without the prefix.
@@ -325,7 +336,7 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
             window: focus.window,
         },
         Binding::SourceFile(ref path) => Command::SourceFile { path: path.clone() },
-        Binding::SendPrefix { .. } => return None,
+        Binding::SendPrefix { .. } | Binding::SendKeys(_) => return None,
     };
     Some(command)
 }

@@ -155,6 +155,7 @@ are no escapes). A command takes at most one flag.
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
+| `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
 | `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |

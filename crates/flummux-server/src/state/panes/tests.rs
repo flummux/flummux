@@ -5,6 +5,7 @@ use super::super::harness::{
     split, type_into,
 };
 use super::*;
+use crate::bindings::SendKey;
 
 #[test]
 fn send_input_writes_to_pane() {
@@ -236,4 +237,26 @@ fn client_smaller_than_layout_minimum_is_clipped_not_panicking() {
         panic!("no frame after the resize: {frames:?}");
     };
     assert_eq!(last.size, Size::new(2, 1));
+}
+
+#[test]
+fn send_keys_by_agent_follows_input_policy() {
+    let keys = [SendKey::Text("ls".into())];
+    let mut h = Harness::with_session();
+    let cmd = h.state.send_keys_command(P0, &keys).unwrap();
+    assert!(matches!(
+        h.run(agent(1), cmd.clone()),
+        Err(CommandError::Denied(_))
+    ));
+    assert!(matches!(h.run(human(0), cmd), Ok(Outcome::InputSent)));
+
+    let agents = flummux_config::Agents {
+        input: flummux_config::InputMode::Any,
+        ..flummux_config::Agents::default()
+    };
+    let mut h = Harness::new(Policy::from_config(&agents).unwrap(), 16);
+    h.create(None);
+    let cmd = h.state.send_keys_command(P0, &keys).unwrap();
+    assert!(matches!(h.run(agent(1), cmd), Ok(Outcome::InputSent)));
+    assert_eq!(h.requests(0), [PaneRequest::Write(b"ls".to_vec())]);
 }
