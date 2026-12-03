@@ -3,9 +3,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use flummux_config::{BindingSpec, Config, Origin, Table};
 use flummux_protocol::Size;
 use tokio::sync::mpsc;
 
+use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, SpawnError, SpawnSpec};
@@ -82,4 +84,32 @@ pub(crate) fn load_error(path: &str) -> LoadError {
         path: path.into(),
         source: SettingsError::option("prefix", "bad"),
     }
+}
+
+/// A key table under `prefix` and `prefix2` with the default bindings and the
+/// user's `extra` entries, `(table, key, command)`, over them.
+pub(crate) fn key_table(
+    prefix: &str,
+    prefix2: &str,
+    escape_time_ms: u32,
+    extra: &[(Table, &str, &str)],
+) -> KeyTable {
+    let mut config = Config::default();
+    config.options.prefix = prefix.into();
+    let mut specs = config.bindings().expect("the defaults flatten");
+    for &(table, key, command) in extra {
+        let key = key.to_string();
+        let origin = match table {
+            Table::Prefix => Origin::Binding { key: key.clone() },
+            Table::Root => Origin::RootBinding { key: key.clone() },
+        };
+        specs.push(BindingSpec {
+            table,
+            key,
+            command: Some(command.into()),
+            repeat: false,
+            origin,
+        });
+    }
+    KeyTable::from_specs(prefix, prefix2, 500, escape_time_ms, &specs).expect("valid configuration")
 }

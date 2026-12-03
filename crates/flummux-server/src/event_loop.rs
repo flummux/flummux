@@ -86,7 +86,7 @@ pub(crate) enum StateMsg {
         /// The request it answers.
         seq: u64,
         /// The configuration, or why there is none.
-        result: Result<ServerConfig, LoadError>,
+        result: Box<Result<ServerConfig, LoadError>>,
     },
     /// The server is stopping.
     Shutdown,
@@ -315,7 +315,10 @@ async fn load_config(
         tokio::task::spawn_blocking(move || load_server_config(&source, shell.as_deref())).await;
     let result = loaded.map_err(LoadError::from).and_then(|result| result);
     if inbox
-        .send(StateMsg::ConfigLoaded { seq, result })
+        .send(StateMsg::ConfigLoaded {
+            seq,
+            result: Box::new(result),
+        })
         .await
         .is_err()
     {
@@ -429,7 +432,7 @@ impl State {
                 Flow::Continue
             }
             StateMsg::ConfigLoaded { seq, result } => {
-                self.config_loaded(seq, result);
+                self.config_loaded(seq, *result);
                 Flow::Continue
             }
             #[cfg(test)]
@@ -571,9 +574,9 @@ impl State {
         let pane = focus.pane;
         match action {
             InputAction::Forward(bytes) => Some(Command::SendInput { pane, bytes }),
-            InputAction::Key(key) => {
-                let Some(bound) = self.binding(key) else {
-                    tracing::trace!(?key, "key after the prefix is not bound");
+            InputAction::Key { key, table } => {
+                let Some(bound) = self.binding(key, table) else {
+                    tracing::trace!(?key, ?table, "key is not bound");
                     return None;
                 };
                 match bound.binding {

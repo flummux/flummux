@@ -8,7 +8,10 @@ use crate::testing::{config_from, load_error};
 /// A reload result. No reload was requested through a command, so the
 /// current request is number 0.
 fn loaded(result: Result<ServerConfig, LoadError>) -> StateMsg {
-    StateMsg::ConfigLoaded { seq: 0, result }
+    StateMsg::ConfigLoaded {
+        seq: 0,
+        result: Box::new(result),
+    }
 }
 
 /// Every message queued for a client so far, frames only.

@@ -94,6 +94,9 @@ zoom = "z"                           # resize-pane -Z
 # "C-Up" = { command = "resize-pane -U", repeat = true }
 # "z" = "none"                       # unbind
 
+[root-bindings]                      # like [bindings], but typed without the prefix
+# "C-\\" = "select-pane -l"
+
 [agents]
 allow = []
 request = []
@@ -114,8 +117,18 @@ There are two layers, and both end up as a key bound to a command line.
   -h"`. The table form `{ command = "...", repeat = true }` makes the binding
   repeatable. `"none"` unbinds the key.
 
-All bindings are in the prefix table: they fire after the prefix key.
-Bindings without the prefix are not supported (see "Not supported yet").
+`[actions]` and `[bindings]` are in the prefix table: they fire after the
+prefix key. `[root-bindings]` is the root table, tmux's `bind -n`: its keys
+fire without the prefix. It takes the same values as `[bindings]`. `repeat` is
+accepted and changes nothing, because the root table is always active. A key
+may be in both tables.
+
+Input is decoded into keys only while `[root-bindings]` has an entry. Without
+one, every byte goes to the pane except the prefix. With one, a key that is not
+bound still reaches the pane byte for byte, as typed. An Escape is held for
+`escape-time` only when a root binding could start with it (any key that is
+not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it is forwarded at once, so Vim
+never waits. Bytes that arrive in one read are always read as one sequence.
 
 ### Precedence
 
@@ -316,8 +329,7 @@ bad, nothing changes and the error is logged.
 
 ## Not supported yet
 
-- Bindings without the prefix (`bind -n`), and key tables other than the prefix
-  table: every input byte would need decoding
+- Key tables other than the prefix and root tables
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
 - `history-limit` (scrollback is disabled)

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use flummux_config::Config;
+use flummux_config::{Config, Table};
 
 use super::*;
 use crate::model::{PaneId, SessionId, WindowId};
@@ -13,6 +13,7 @@ fn k(name: &str) -> Key {
 /// A `[bindings]` entry from the user's file; `None` unbinds the key.
 fn user(key: &str, command: Option<&str>) -> BindingSpec {
     BindingSpec {
+        table: Table::Prefix,
         key: key.into(),
         command: command.map(Into::into),
         repeat: false,
@@ -109,6 +110,7 @@ fn assert_conflict(first: BindingSpec, second: BindingSpec) {
 #[test]
 fn alias_spellings_conflict() {
     let action = BindingSpec {
+        table: Table::Prefix,
         key: "C-i".into(),
         command: Some("next-window".into()),
         repeat: false,
@@ -377,4 +379,63 @@ fn send_prefix_2_without_prefix2_is_an_error() {
     let err = build("C-b", vec![user("C-w", Some("send-prefix -2"))]).expect_err("no prefix2");
     assert_eq!(err.at, "[bindings] \"C-w\"");
     assert_eq!(err.message, "send-prefix -2 needs prefix2");
+}
+
+/// A `[root-bindings]` entry from the user's file.
+fn root(key: &str, command: Option<&str>) -> BindingSpec {
+    BindingSpec {
+        table: Table::Root,
+        origin: Origin::RootBinding { key: key.into() },
+        ..user(key, command)
+    }
+}
+
+#[test]
+fn root_and_prefix_tables_are_separate() {
+    let keys = with(vec![
+        root("C-\\", Some("select-pane -l")),
+        root("z", Some("resize-pane -Z")),
+    ]);
+    assert_eq!(
+        keys.root(&k("C-\\")).map(|b| b.binding.clone()),
+        Some(Binding::SelectPane(PaneTarget::Last))
+    );
+    assert!(keys.get(&k("C-\\")).is_none());
+    assert!(keys.get(&k("z")).is_some());
+    assert!(keys.decodes_all());
+    assert!(!with(vec![]).decodes_all());
+}
+
+#[test]
+fn same_key_in_both_tables_is_not_a_clash() {
+    let keys = with(vec![
+        user("C-\\", Some("select-pane -l")),
+        root("C-\\", Some("select-pane -l")),
+    ]);
+    assert!(keys.get(&k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
+}
+
+#[test]
+fn a_key_twice_in_the_root_table_is_a_conflict() {
+    let err = build(
+        "C-b",
+        vec![root("M-h", Some("select-pane -L")), root("M-h", None)],
+    )
+    .expect_err("two writes");
+    assert_eq!(err.at, "[root-bindings] \"M-h\"");
+}
+
+#[test]
+fn root_none_unbinds_and_errors_name_the_table() {
+    assert!(!with(vec![root("a", None)]).decodes_all());
+    let err = build("C-b", vec![root("M-h", Some("frobnicate"))]).expect_err("bad command");
+    assert_eq!(err.at, "[root-bindings] \"M-h\"");
+}
+
+#[test]
+fn escape_starts_a_binding_only_for_escape_keys() {
+    assert!(!with(vec![root("C-\\", Some("select-pane -l"))]).escape_starts_binding());
+    for key in ["M-h", "Up", "C-Up", "F5", "Escape"] {
+        assert!(with(vec![root(key, Some("select-pane -l"))]).escape_starts_binding());
+    }
 }

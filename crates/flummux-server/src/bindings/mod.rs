@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{BindingSpec, Origin};
+use flummux_config::{BindingSpec, Origin, Table};
 
 use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, WindowTarget};
 use crate::keys::{Key, KeyNameError};
@@ -53,8 +53,10 @@ pub(crate) struct Bound {
 pub(crate) struct KeyTable {
     /// The prefix keys as bytes. The first is the one `send-prefix` sends.
     prefixes: Vec<u8>,
-    /// What each key is bound to.
+    /// What each key typed after the prefix is bound to.
     bound: HashMap<Key, Bound>,
+    /// What each key typed without the prefix is bound to.
+    root: HashMap<Key, Bound>,
     /// How long after a repeatable key the next one needs no prefix.
     repeat_time: Duration,
     /// How long a lone Escape is held to tell it from the start of a sequence.
@@ -114,6 +116,14 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
     Ok((key, binding))
 }
 
+/// Binds `key` in `table`, or unbinds it when `binding` is `None`.
+fn bind(table: &mut HashMap<Key, Bound>, key: Key, binding: Option<Binding>, repeat: bool) {
+    match binding {
+        Some(binding) => table.insert(key, Bound { binding, repeat }),
+        None => table.remove(&key),
+    };
+}
+
 /// The warning for a default `send-prefix` on `key` that took that key from
 /// the default binding `taken`, or `None` when `taken` is not a default.
 fn clash_warning(key: &str, taken: &Origin) -> Option<String> {
@@ -165,13 +175,14 @@ impl KeyTable {
         let prefix2 = parse_prefix(prefix2, "prefix2", true)?;
         prefixes.extend(prefix2);
         let mut bound = HashMap::new();
+        let mut root = HashMap::new();
         let mut set_by: HashMap<Key, &Origin> = HashMap::new();
-        let mut written_by: HashMap<Key, &Origin> = HashMap::new();
+        let mut written_by: HashMap<(Table, Key), &Origin> = HashMap::new();
         let mut clashes: Vec<(Key, String)> = Vec::new();
         for spec in specs {
             let (key, binding) = resolve(spec)?;
             if spec.origin.is_user()
-                && let Some(first) = written_by.insert(key, &spec.origin)
+                && let Some(first) = written_by.insert((spec.table, key), &spec.origin)
             {
                 return Err(SettingsError {
                     at: spec.origin.to_string(),
@@ -184,6 +195,10 @@ impl KeyTable {
                     message: "send-prefix -2 needs prefix2".into(),
                 });
             }
+            if spec.table == Table::Root {
+                bind(&mut root, key, binding, spec.repeat);
+                continue;
+            }
             clashes.retain(|(clashed, ..)| *clashed != key);
             if let Some(Binding::SendPrefix { .. }) = binding
                 && !spec.origin.is_user()
@@ -191,19 +206,18 @@ impl KeyTable {
             {
                 clashes.push((key, warning));
             }
-            if let Some(binding) = binding {
+            if binding.is_some() {
                 set_by.insert(key, &spec.origin);
-                let repeat = spec.repeat;
-                bound.insert(key, Bound { binding, repeat });
             } else {
                 set_by.remove(&key);
-                bound.remove(&key);
             }
+            bind(&mut bound, key, binding, spec.repeat);
         }
         let warnings = clashes.into_iter().map(|(_, warning)| warning).collect();
         Ok(KeyTable {
             prefixes,
             bound,
+            root,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
             escape_time: Duration::from_millis(u64::from(escape_time_ms)),
             warnings,
@@ -213,6 +227,24 @@ impl KeyTable {
     /// What `key` does, if it is bound.
     pub(crate) fn get(&self, key: &Key) -> Option<&Bound> {
         self.bound.get(key)
+    }
+
+    /// What `key`, typed without the prefix, is bound to.
+    pub(crate) fn root(&self, key: &Key) -> Option<&Bound> {
+        self.root.get(key)
+    }
+
+    /// Whether every input byte must be decoded into keys, rather than only
+    /// the prefix bytes looked for: true while the root table has a binding.
+    pub(crate) fn decodes_all(&self) -> bool {
+        !self.root.is_empty()
+    }
+
+    /// Whether a root key may arrive as a sequence that starts with Escape,
+    /// so that a lone Escape must be held for `escape-time` to tell them
+    /// apart.
+    pub(crate) fn escape_starts_binding(&self) -> bool {
+        self.root.keys().any(|key| key.starts_with_escape())
     }
 
     /// Whether `byte` is one of the prefix keys.

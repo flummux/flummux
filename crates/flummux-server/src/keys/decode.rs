@@ -3,6 +3,8 @@
 
 use std::time::Instant;
 
+use flummux_config::Table;
+
 use super::{InputAction, Key, KeyCode, Mods};
 use crate::bindings::KeyTable;
 use crate::command::Direction;
@@ -99,9 +101,9 @@ impl<'a> Output<'a> {
         }
     }
 
-    fn key(&mut self, key: Key) {
+    fn key(&mut self, key: Key, table: Table) {
         self.flush();
-        self.actions.push(InputAction::Key(key));
+        self.actions.push(InputAction::Key { key, table });
     }
 
     fn flush(&mut self) {
@@ -122,8 +124,11 @@ impl<'a> Output<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct PrefixDecoder {
     state: State,
-    /// The bytes of a key typed in repeat mode, kept so that a key that is not
-    /// a repeatable binding can still reach the pane as it was typed.
+    /// The table the key being decoded is looked up in.
+    table: Table,
+    /// The bytes of a key typed in repeat mode or without the prefix, kept so
+    /// that a key that is not a binding can still reach the pane as it was
+    /// typed.
     typed: Option<Vec<u8>>,
 }
 
@@ -193,18 +198,32 @@ impl PrefixDecoder {
         } else if out.keys.is_prefix(byte) {
             self.state = State::Prefix;
         } else {
+            self.table = Table::Prefix;
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
         }
     }
 
-    /// A finished key: a command key, or, in repeat mode, the bytes typed if
-    /// the key does not repeat.
+    /// A finished key: a command key, or the bytes typed if the key is not
+    /// one that fires. After the prefix, only repeat mode keeps the bytes, and
+    /// there a key that does not repeat falls through to the root table, as in
+    /// tmux. A root key that is not bound is typed text, whatever it decoded
+    /// to.
     fn emit(&mut self, key: Key, out: &mut Output<'_>) {
+        let table = self.table;
+        let typed = self.typed.take();
+        if table == Table::Root {
+            match typed {
+                Some(typed) if out.keys.root(&key).is_none() => out.forward.extend(typed),
+                _ => out.key(key, table),
+            }
+            return;
+        }
         let repeats = out.keys.repeats(&key);
-        match self.typed.take() {
+        match typed {
+            Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, Table::Root),
             Some(typed) if !repeats => out.forward.extend(typed),
-            _ => out.key(key),
+            _ => out.key(key, table),
         }
         if repeats {
             self.state = State::Repeat {
@@ -230,11 +249,18 @@ impl PrefixDecoder {
         self.normal(byte, out);
     }
 
+    /// A byte between keys. It is forwarded as it is unless a root key might
+    /// be bound, in which case it starts a key of the root table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if out.keys.is_prefix(byte) {
+            self.table = Table::Prefix;
             self.state = State::Prefix;
-        } else {
+        } else if !out.keys.decodes_all() || (byte == ESC && !out.keys.escape_starts_binding()) {
             out.forward.push(byte);
+        } else {
+            self.table = Table::Root;
+            self.typed = Some(vec![byte]);
+            self.prefix(byte, out);
         }
     }
 
@@ -261,8 +287,10 @@ impl PrefixDecoder {
                 need,
                 meta,
             };
-        } else {
+        } else if byte.is_ascii() {
             self.emit(char_key(char::from(byte), meta), out);
+        } else {
+            self.dropped(out);
         }
     }
 

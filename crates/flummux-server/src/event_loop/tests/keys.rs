@@ -114,18 +114,8 @@ async fn detach_works_when_the_pane_queue_is_full() {
 /// A key table with `prefix` and `prefix2` and the default bindings, plus
 /// `[bindings]` entries from the user.
 fn keyed(prefix: &str, prefix2: &str, extra: &[(&str, &str)]) -> KeyTable {
-    let mut config = Config::default();
-    config.options.prefix = prefix.into();
-    let mut specs = config.bindings().expect("the defaults flatten");
-    for &(key, command) in extra {
-        specs.push(BindingSpec {
-            key: key.into(),
-            command: Some(command.into()),
-            repeat: false,
-            origin: Origin::Binding { key: key.into() },
-        });
-    }
-    KeyTable::from_specs(prefix, prefix2, 500, 10, &specs).expect("valid configuration")
+    let extra: Vec<_> = extra.iter().map(|&(k, c)| (Table::Prefix, k, c)).collect();
+    key_table(prefix, prefix2, 10, &extra)
 }
 
 #[tokio::test]
@@ -171,6 +161,24 @@ async fn prefix_key_can_be_rebound() {
     assert_eq!(next_write(&mut first).await, b"x");
     assert_no_write(&mut first);
     assert_no_write(&mut second);
+}
+
+#[tokio::test]
+async fn root_binding_runs_without_the_prefix_and_other_input_passes() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "C-\\", "split-window -h")],
+    );
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut first) = rig.create_with_pane().await;
+    rig.input(1, b"a\x1b[Ab").await;
+    assert_eq!(next_write(&mut first).await, b"a\x1b[Ab");
+    rig.input(1, b"\x1c").await;
+    rig.settle().await;
+    assert_eq!(rig.spawned.lock().unwrap().len(), 2);
+    assert_no_write(&mut first);
 }
 
 /// Drains `pane` and counts the resizes it was asked for.

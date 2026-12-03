@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use flummux_config::Table;
 use flummux_protocol::{DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
@@ -113,9 +114,12 @@ impl State {
             .map(|at| at.saturating_duration_since(now))
     }
 
-    /// What `key`, typed after the prefix, is bound to.
-    pub(crate) fn binding(&self, key: Key) -> Option<&Bound> {
-        self.config.keys.get(&key)
+    /// What `key` is bound to in `table`.
+    pub(crate) fn binding(&self, key: Key, table: Table) -> Option<&Bound> {
+        match table {
+            Table::Prefix => self.config.keys.get(&key),
+            Table::Root => self.config.keys.root(&key),
+        }
     }
 
     /// The byte `send-prefix` types: the first prefix key.
