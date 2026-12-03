@@ -142,8 +142,13 @@ impl Spec {
             positional: Vec::new(),
         };
         let mut rest = args.iter();
+        let mut options = true;
         while let Some(arg) = rest.next() {
-            if !(arg.starts_with('-') && arg.len() > 1) {
+            if options && arg == "--" {
+                options = false;
+                continue;
+            }
+            if !(options && arg.starts_with('-') && arg.len() > 1) {
                 if scanned.positional.len() == self.positionals {
                     return Err(self.bad(arg));
                 }

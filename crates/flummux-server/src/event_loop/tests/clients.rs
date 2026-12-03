@@ -79,3 +79,17 @@ async fn shrinking_a_session_redraws_every_attached_client() {
     assert!(update.full, "a diff could leave the old layout's cells");
     assert_eq!(update.size, SIZE);
 }
+
+#[tokio::test]
+async fn host_modes_dropped_on_a_full_outbox_are_sent_once_it_drains() {
+    let rig = Rig::start();
+    let mut rx = rig.connect(1, 1).await;
+    rig.request(1, new_session(true)).await;
+    let name = "w".to_owned();
+    assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
+    let client = ClientId(1);
+    rig.send(StateMsg::OutboxDrained { client }).await;
+    assert_eq!(recv(&mut rx).await, host_modes(false));
+    rig.send(StateMsg::OutboxDrained { client }).await;
+    assert!(frame(&mut rx).await.full);
+}

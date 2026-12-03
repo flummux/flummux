@@ -58,24 +58,47 @@ fn unbound_keys_forwarded_verbatim_when_decoding_all() {
 }
 
 #[test]
-fn escape_forwarded_immediately_when_no_binding_starts_with_it() {
-    let keys = rooted(&[("C-\\", "select-pane -l")], 10);
-    assert!(keys.decodes_all());
-    assert!(!keys.escape_starts_binding());
-    let mut d = PrefixDecoder::default();
-    assert_eq!(d.feed(b"\x1b", t0(), &keys), [forward(b"\x1b")]);
-    assert_eq!(d.deadline(), None);
+fn escape_held_for_escape_time_whatever_the_root_bindings() {
+    for binding in [("C-\\", "select-pane -l"), ("M-h", "select-pane -L")] {
+        let (mut d, keys) = holding(&[binding], b"\x1b");
+        assert_eq!(d.deadline(), Some(ms(10)), "{binding:?}");
+        assert_eq!(d.expire(ms(10), &keys), [forward(b"\x1b")]);
+    }
+    let meta_h = typed(&[("M-h", "select-pane -L")], &[b"\x1bh"]);
+    assert_eq!(meta_h, [root_key("M-h")]);
 }
 
 #[test]
-fn escape_held_when_a_root_binding_starts_with_it() {
-    let keys = rooted(&[("M-h", "select-pane -L")], 10);
-    assert!(keys.escape_starts_binding());
+fn escape_sequence_split_across_reads_does_not_fire_a_binding() {
+    let root = [("A", "select-pane -l")];
+    for (first, rest) in [
+        (&b"\x1b"[..], &b"[A"[..]),
+        (b"\x1b[", b"A"),
+        (b"\x1b[1;", b"5A"),
+        (b"\x1bO", b"A"),
+    ] {
+        let (mut d, keys) = holding(&root, first);
+        let mut whole = first.to_vec();
+        whole.extend(rest);
+        assert_eq!(d.feed(rest, ms(1), &keys), [forward(&whole)], "{whole:?}");
+    }
+}
+
+#[test]
+fn escape_sequence_split_across_reads_is_held_with_escape_time_zero() {
+    let keys = rooted(&[("A", "select-pane -l")], 0);
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x1b", ms(0), &keys), []);
-    assert_eq!(d.deadline(), Some(ms(10)));
-    assert_eq!(d.expire(ms(10), &keys), [forward(b"\x1b")]);
-    assert_eq!(d.feed(b"\x1bh", ms(20), &keys), [root_key("M-h")]);
+    assert_eq!(d.feed(b"[A", ms(0), &keys), [forward(b"\x1b[A")]);
+}
+
+#[test]
+fn bound_key_after_an_expired_escape_fires() {
+    let (mut d, keys) = holding(&[("A", "select-pane -l")], b"\x1b");
+    assert_eq!(
+        d.feed(b"A", ms(20), &keys),
+        [forward(b"\x1b"), root_key("A")]
+    );
 }
 
 #[test]

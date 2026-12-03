@@ -327,13 +327,6 @@ impl KeyTable {
         self.mouse || self.focus_events || !self.root.is_empty()
     }
 
-    /// Whether a root key may arrive as a sequence that starts with Escape,
-    /// so that a lone Escape must be held for `escape-time` to tell them
-    /// apart. Mouse and focus reports start with Escape.
-    pub(crate) fn escape_starts_binding(&self) -> bool {
-        self.mouse || self.focus_events || self.root.keys().any(|key| key.starts_with_escape())
-    }
-
     /// Whether `byte` is one of the prefix keys.
     pub(crate) fn is_prefix(&self, byte: u8) -> bool {
         self.prefixes.contains(&byte)
@@ -360,11 +353,11 @@ impl KeyTable {
         self.repeat_time
     }
 
-    /// How long a lone Escape is held before it is a key of its own. With
-    /// the mouse or focus events on it is at least 1 ms, so that a report
+    /// How long a lone Escape is held before it is a key of its own. While
+    /// every byte is decoded it is at least 1 ms, so that a key or report
     /// split across reads is not cut in two.
     pub(crate) fn escape_time(&self) -> Duration {
-        if self.mouse || self.focus_events {
+        if self.decodes_all() {
             self.escape_time.max(Duration::from_millis(1))
         } else {
             self.escape_time

@@ -184,6 +184,33 @@ fn send_keys_parses_names_and_text() {
     );
 }
 
+#[test]
+fn double_dash_ends_the_flags() {
+    let text = |text: &str| SendKey::Text(text.to_owned());
+    assert_eq!(
+        parse_command("send-keys -l -- -n"),
+        Ok(Binding::SendKeys(vec![text("-n")]))
+    );
+    assert_eq!(
+        parse_command("send-keys -- -- Up"),
+        Ok(Binding::SendKeys(vec![
+            text("--"),
+            SendKey::Key("Up".parse().expect("a valid key name"))
+        ]))
+    );
+    assert_eq!(
+        parse_command("display-message -- -n"),
+        Ok(Binding::DisplayMessage("-n".to_owned()))
+    );
+    assert_eq!(
+        parse_command("send-keys -n"),
+        Err(CommandLineError::UnknownFlag {
+            command: "send-keys",
+            flag: "-n".to_owned()
+        })
+    );
+}
+
 fn pattern(source: &str) -> PanePattern {
     PanePattern::new(source).expect("a valid pattern")
 }
