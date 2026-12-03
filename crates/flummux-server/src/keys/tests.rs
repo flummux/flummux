@@ -466,12 +466,22 @@ fn prefix_then_control_punctuation_is_that_key() {
 }
 
 #[test]
-fn escape_time_zero_expires_at_once() {
+fn escape_time_zero_still_holds_an_escape_after_the_prefix_1_ms() {
     let keys = table_without_escape_time();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
-    assert_eq!(d.deadline(), Some(ms(0)));
-    assert_eq!(d.expire(ms(0), &keys), [key("Escape")]);
+    assert_eq!(d.deadline(), Some(ms(1)));
+    assert_eq!(d.expire(ms(0), &keys), []);
+    assert_eq!(d.expire(ms(1), &keys), [key("Escape")]);
+}
+
+#[test]
+fn sequence_after_the_prefix_split_across_reads_is_one_key_with_escape_time_zero() {
+    let keys = table_without_escape_time();
+    assert!(!keys.decodes_all(), "the root table must be empty");
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    assert_eq!(d.feed(b"[A", ms(0), &keys), [key("Up")]);
 }
 
 #[test]

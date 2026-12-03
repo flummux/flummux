@@ -342,11 +342,13 @@ impl PrefixDecoder {
         }
     }
 
-    /// An escape that arrived with `out`, held for `escape-time`.
+    /// An escape that arrived with `out`, held for `escape-time`, and at
+    /// least long enough that the rest of a key in the next read is not cut
+    /// off from it.
     fn held_escape(meta: bool, out: &Output<'_>) -> State {
         State::Esc {
             meta,
-            due: out.now + out.keys.escape_time(),
+            due: out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD),
         }
     }
 
