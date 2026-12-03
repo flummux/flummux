@@ -112,10 +112,10 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
     Ok((key, binding))
 }
 
-/// The warning for a default `send-prefix` that took `spec`'s key from the
-/// default binding `taken`, or `None` when either was written by the user.
-fn clash_warning(spec: &BindingSpec, taken: &Origin) -> Option<String> {
-    let (Origin::Default { action, variant }, false) = (taken, spec.origin.is_user()) else {
+/// The warning for a default `send-prefix` on `key` that took that key from
+/// the default binding `taken`, or `None` when `taken` is not a default.
+fn clash_warning(key: &str, taken: &Origin) -> Option<String> {
+    let Origin::Default { action, variant } = taken else {
         return None;
     };
     let lost = Origin::Action {
@@ -123,8 +123,7 @@ fn clash_warning(spec: &BindingSpec, taken: &Origin) -> Option<String> {
         variant: variant.clone(),
     };
     Some(format!(
-        "prefix {:?} is also the default key of {lost}, so pressing it twice sends the prefix; set {lost} to keep it",
-        spec.key
+        "prefix {key:?} is also the default key of {lost}, so pressing it twice sends the prefix; set {lost} to keep it"
     ))
 }
 
@@ -164,7 +163,7 @@ impl KeyTable {
         let mut bound = HashMap::new();
         let mut set_by: HashMap<Key, &Origin> = HashMap::new();
         let mut written_by: HashMap<Key, &Origin> = HashMap::new();
-        let mut warnings = Vec::new();
+        let mut clashes: Vec<(Key, String)> = Vec::new();
         for spec in specs {
             let (key, binding) = resolve(spec)?;
             if spec.origin.is_user()
@@ -181,8 +180,12 @@ impl KeyTable {
                     message: "send-prefix -2 needs prefix2".into(),
                 });
             }
-            if let (Some(taken), Some(Binding::SendPrefix { .. })) = (set_by.get(&key), &binding) {
-                warnings.extend(clash_warning(spec, taken));
+            clashes.retain(|(clashed, ..)| *clashed != key);
+            if let Some(Binding::SendPrefix { .. }) = binding
+                && !spec.origin.is_user()
+                && let Some(warning) = set_by.get(&key).and_then(|t| clash_warning(&spec.key, t))
+            {
+                clashes.push((key, warning));
             }
             if let Some(binding) = binding {
                 set_by.insert(key, &spec.origin);
@@ -193,6 +196,7 @@ impl KeyTable {
                 bound.remove(&key);
             }
         }
+        let warnings = clashes.into_iter().map(|(_, warning)| warning).collect();
         Ok(KeyTable {
             prefixes,
             bound,

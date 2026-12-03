@@ -333,6 +333,14 @@ fn user_binding_beats_send_prefix_default() {
 }
 
 #[test]
+fn a_later_user_key_retracts_the_clash_warning() {
+    for command in [Some("next-window"), None] {
+        let keys = build("n", vec![user("n", command)]).expect("valid");
+        assert_eq!(keys.warnings(), &[] as &[String], "{command:?}");
+    }
+}
+
+#[test]
 fn default_prefix_has_no_warnings() {
     assert_eq!(KeyTable::defaults().warnings(), &[] as &[String]);
 }
