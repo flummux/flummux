@@ -17,6 +17,7 @@ const FALLBACK_SHELL: &str = "/bin/sh";
 const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
 /// The highest `escape-time` in milliseconds, as in tmux.
 const MAX_ESCAPE_TIME: u32 = 10_000;
+
 /// The highest `history-limit`: a million lines of history per pane.
 const MAX_HISTORY_LIMIT: u32 = 1_000_000;
 

@@ -141,6 +141,9 @@ impl State {
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
         entry.size = Size::new(size.cols, size.rows);
+        if let Some(message) = &mut entry.message {
+            message.relayout(size.cols);
+        }
         entry.needs_full = true;
         if let Some(session) = entry.attached {
             self.recompute_size(session);

@@ -11,8 +11,7 @@ use super::State;
 use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
-use crate::model::{ClientId, Focus, Grab};
-use crate::model::{PaneId, Window};
+use crate::model::{ClientId, Focus, Grab, PaneId, Window};
 use crate::screen::MouseReport;
 
 /// What is under a pointer.

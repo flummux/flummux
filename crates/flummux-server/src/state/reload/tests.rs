@@ -199,7 +199,7 @@ fn viewing_reloader() -> (Harness, mpsc::Receiver<ServerMessage>) {
 
 fn message(h: &Harness) -> Option<&str> {
     let entry = &h.state.clients[&ClientId(1)];
-    entry.message.as_ref().map(|(text, _)| text.as_str())
+    entry.message.as_ref().map(|m| m.text.as_str())
 }
 
 #[test]

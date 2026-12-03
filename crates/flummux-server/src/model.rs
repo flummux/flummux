@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use flummux_protocol::{ServerMessage, Size};
+use flummux_protocol::{Cell, ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use crate::command::Axis;
@@ -13,7 +13,7 @@ use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
 use crate::pty::PaneHandle;
 use crate::render::Grid;
-use crate::screen::Screen;
+use crate::screen::{Screen, line_cells};
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
 macro_rules! id_type {
@@ -222,13 +222,40 @@ pub(crate) struct ClientEntry {
     pub(crate) last_frame: Option<Grid>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
-    /// The message on its bottom row and the moment it goes away, if it
-    /// goes away by itself.
-    pub(crate) message: Option<(String, Option<Instant>)>,
+    /// The message on its bottom row.
+    pub(crate) message: Option<Message>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
+}
+
+/// A message on a client's bottom row, laid out once for the width it is
+/// shown at rather than on every frame.
+#[derive(Debug, Clone)]
+pub(crate) struct Message {
+    /// What was asked to be shown.
+    pub(crate) text: String,
+    /// `text` laid out on one row of the client's width.
+    pub(crate) cells: Vec<Cell>,
+    /// The moment it goes away by itself, if it does.
+    pub(crate) expiry: Option<Instant>,
+}
+
+impl Message {
+    /// `text` laid out for a row of `cols` columns.
+    pub(crate) fn new(text: String, cols: u16, expiry: Option<Instant>) -> Message {
+        Message {
+            cells: line_cells(&text, cols),
+            text,
+            expiry,
+        }
+    }
+
+    /// Lays the text out again for a row of `cols` columns.
+    pub(crate) fn relayout(&mut self, cols: u16) {
+        self.cells = line_cells(&self.text, cols);
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
-//! Keys as typed after the prefix: their model, their tmux names and the
-//! decoder that splits a client's raw input into pane bytes and keys.
+//! Keys as typed after the prefix or, for root keys, without it: their
+//! model, their tmux names and the decoder that splits a client's raw input
+//! into pane bytes, keys, mouse events and focus reports.
 
 mod decode;
 mod encode;
@@ -90,7 +91,7 @@ pub(crate) enum KeyCode {
     Escape,
 }
 
-/// A key typed after the prefix.
+/// A key typed after the prefix or, for a root key, without it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Key {
     /// Which key.

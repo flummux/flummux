@@ -47,7 +47,7 @@ fn process_name(pid: i32) -> Option<String> {
     name_from(buf.get(..written)?)
 }
 
-/// The name in `bytes`, with a trailing newline trimmed and invalid UTF-8
+/// The name in `bytes`, with surrounding whitespace trimmed and invalid UTF-8
 /// replaced, or `None` when it is empty.
 fn name_from(bytes: &[u8]) -> Option<String> {
     let name = String::from_utf8_lossy(bytes);

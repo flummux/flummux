@@ -71,7 +71,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
-| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that with `mouse = true` or `focus-events = true` and for a key that stopped part way it is 1; at most 10000 |
+| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that a key that stopped part way is always held 1, and so is a lone Escape with `mouse = true` or `focus-events = true`; at most 10000 |
 | `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events, otherwise the wheel scrolls history (arrow keys on the alternate screen) |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs |

@@ -1,6 +1,8 @@
 use super::*;
 use flummux_protocol::{Attrs, Color, Cursor, Size, TermModes};
 
+use crate::screen::line_cells;
+
 /// Builds a grid of blanks with text written from the start of each row.
 fn grid(size: Size, rows: &[&str]) -> Grid {
     let mut g = compose(size, &View::single(snapshot(size, rows)), &Look::default());
@@ -195,7 +197,7 @@ fn widened_span_does_not_leak_across_rows() {
 
 fn overlaid(size: Size, text: &str) -> Grid {
     let mut g = grid(size, &["pane", "pane"]);
-    overlay_message(&mut g.cells, size, text);
+    overlay_message(&mut g.cells, size, &line_cells(text, size.cols));
     g
 }
 
@@ -225,7 +227,7 @@ fn message_hides_control_characters() {
 #[test]
 fn message_on_an_empty_grid_does_nothing() {
     let mut cells = Vec::new();
-    overlay_message(&mut cells, Size::new(0, 0), "hi");
+    overlay_message(&mut cells, Size::new(0, 0), &line_cells("hi", 0));
     assert_eq!(cells, []);
 }
 

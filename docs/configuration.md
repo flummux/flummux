@@ -127,15 +127,17 @@ fire without the prefix. It takes the same values as `[bindings]`. `repeat` is
 accepted and changes nothing, because the root table is always active. A key
 may be in both tables.
 
-Input is decoded into keys only while `[root-bindings]` has an entry. Without
-one, every byte goes to the pane except the prefix. With one, a key that is not
+Input is decoded into keys only while `[root-bindings]` has an entry, or
+`mouse` or `focus-events` is on. With none of these, every byte goes to the
+pane except the prefix. With one, a key that is not
 bound still reaches the pane byte for byte, as typed. An Escape is held for
 `escape-time` only when a root binding could start with it (any key that is
 not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it
 is forwarded at once, so Vim never waits. Bytes that arrive in one read are
 always read as one sequence, so `ESC` followed by `C-\` is the unbound key
 `M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
-bound, then `ESC [` and nothing more) is forwarded after `escape-time`.
+bound, then `ESC [` and nothing more) is forwarded once `escape-time` has
+passed, and never sooner than 1 ms.
 
 ### Precedence
 
@@ -244,10 +246,10 @@ it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
 the pane. Bytes that arrive in the same read are always one sequence.
 `escape-time = 0` decides at once.
 
-With `mouse` or `focus-events` on, a key sequence that stopped part way (the
-start of a mouse report, say) and a held Escape are held for at least 1 ms even
-when `escape-time` is 0, so that a report split across two reads, as happens
-over SSH, is still one report.
+A key sequence that stopped part way (the start of a mouse report, say) is
+always held for at least 1 ms, even when `escape-time` is 0. With `mouse` or
+`focus-events` on, a held lone Escape is too. This is so that a report split
+across two reads, as happens over SSH, is still one report.
 
 Limitation: when no binding can start with Escape, an Escape that ends one read
 is forwarded at once, so `ESC` and `[A` arriving in separate reads are two keys
@@ -281,13 +283,13 @@ reaches the pane as typed, mouse reports included.
 ### focus-events
 
 With `focus-events = true` the client asks the host terminal to report when it
-gains or loses focus. The report goes to the active pane. When the active pane changes (a pane or
-window is selected, or the active one closes), or a client attaches, detaches or
-moves to another session, the pane that lost the user's focus is told so and the
-one that gained it is told too. A terminal that has reported losing focus counts
-as not looking until it reports gaining it. A pane is told
-only if its program asked for focus reports (mode 1004), as Vim and Neovim do
-to reread files on return. With `focus-events = false` the reports are not
+gains or loses focus. The report goes to the active pane. When the active pane
+changes (a pane or window is selected, or the active one closes), or a client
+attaches, detaches or moves to another session, the pane that lost the user's
+focus is told so and the one that gained it is told too. A terminal that has
+reported losing focus counts as not looking until it reports gaining it. A pane
+is told only if its program asked for focus reports (mode 1004), as Vim and
+Neovim do to reread files on return. With `focus-events = false` the reports are not
 decoded and reach the pane as typed.
 
 Turning it on makes the server decode input into keys, and an Escape is held
