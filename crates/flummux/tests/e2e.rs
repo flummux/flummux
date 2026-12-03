@@ -432,10 +432,7 @@ async fn relative_f_is_resolved_against_client_cwd() {
 
 #[tokio::test]
 async fn missing_default_config_is_fine() {
-    let h = Harness::new("c4");
-    let (status, out) = h.run_to_end(NEW_DETACHED).await;
-    assert!(status.success(), "{out}");
-    assert_eq!(out, "");
+    assert_silent_start(&Harness::new("c4")).await;
 }
 
 #[tokio::test]
@@ -452,11 +449,31 @@ async fn dangerous_allow_warns_but_starts() {
     assert!(out.contains("flummux: warning: "), "{out}");
 }
 
-#[tokio::test]
-async fn warning_false_silences_the_warning() {
-    let h = Harness::new("c6");
-    h.write_default_config("[agents]\nallow = [\"select-pane\"]\nwarning = false\n");
+/// Starts a detached session and checks that the pre-start check prints
+/// nothing.
+async fn assert_silent_start(h: &Harness) {
     let (status, out) = h.run_to_end(NEW_DETACHED).await;
     assert!(status.success(), "{out}");
     assert_eq!(out, "");
+}
+
+/// Starts a server with `config` as the default config, silently.
+async fn starts_silently(name: &str, config: &str) {
+    let h = Harness::new(name);
+    h.write_default_config(config);
+    assert_silent_start(&h).await;
+}
+
+#[tokio::test]
+async fn warning_false_silences_the_warning() {
+    starts_silently(
+        "c6",
+        "[agents]\nallow = [\"select-pane\"]\nwarning = false\n",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tmux_parity_fixture_loads_without_warnings() {
+    starts_silently("c7", include_str!("fixtures/tmux-parity.toml")).await;
 }

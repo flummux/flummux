@@ -254,6 +254,67 @@ The same thing in the raw layer is `"r" = "source-file"`. With a path,
 after `~/` is expanded). A reload resets every client's input, so a half-typed
 prefix is dropped.
 
+## Coming from tmux.conf
+
+flummux does not read `.tmux.conf`; this is a line-by-line translation of a
+real one. Here is the result, then what each tmux line became.
+
+```toml
+[options]
+prefix = "C-a"
+prefix2 = "C-w"
+escape-time = 0
+history-limit = 50000
+display-time = 2000
+focus-events = true
+mouse = true
+
+[bindings]
+"C-w" = "send-prefix -2"
+h = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-h' 'select-pane -L'"
+j = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-j' 'select-pane -D'"
+k = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-k' 'select-pane -U'"
+l = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-l' 'select-pane -R'"
+s = "send-keys C-w s"
+v = "send-keys C-w v"
+B = "break-pane -d"
+q = "killp"
+"+" = { command = "resize-pane -R 5", repeat = true }
+"?" = { command = "resize-pane -D 5", repeat = true }
+"-" = { command = "resize-pane -L 5", repeat = true }
+"_" = { command = "resize-pane -U 5", repeat = true }
+r = "source-file"
+
+[root-bindings]
+"C-\\" = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-\\' 'select-pane -l'"
+```
+
+| tmux.conf | flummux |
+|---|---|
+| `unbind C-a`, `unbind C-w` | Not needed. Nothing is bound to them by default |
+| `set -g prefix C-a`, `set -g prefix2 C-w` | `prefix = "C-a"`, `prefix2 = "C-w"` |
+| `bind-key C-a send-prefix` | Already the default: `send-prefix` follows `prefix`. `C-a C-a` sends `C-a` |
+| `set -ga terminal-overrides ',alacritty:RGB'` | Not needed; flummux has no terminfo overrides |
+| `set -g mouse on` | `mouse = true` |
+| `set -s escape-time 0` | `escape-time = 0` (flummux's default is 10) |
+| `set -g history-limit 50000` | `history-limit = 50000` |
+| `set -g display-time 2000` | `display-time = 2000` |
+| `set -g focus-events on` | `focus-events = true` |
+| `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix: a stopped Vim is not the foreground process, so no state check is needed |
+| `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
+| `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"`. With `"C-w" = "send-prefix -2"`, `C-w C-w` also reaches Vim |
+| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | Not supported yet: `choose-tree` and `join-pane` arrive in milestone 5 |
+| `bind B break-pane -d` | `B = "break-pane -d"` |
+| `bind q killp` | `q = "killp"` |
+| `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
+| `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. There is no `\;` chaining and no need for it: a reload shows `Reloaded PATH`, or the error, on its own |
+| the `tpm` plugin lines (commented out) | Nothing. flummux has no plugins |
+| `status-*` and `window-status-*` lines | Not supported yet: the status bar arrives in milestone 5 |
+
+The `[root-bindings]` line turns on key decoding for as long as it is there.
+With `mouse` and `focus-events` on, which also need decoding, an Escape is held
+for at least 1 ms so that reports split across two reads stay whole.
+
 ## Letting agents do more
 
 AI agents are subject to a policy that is safe by default. They may create
@@ -390,5 +451,8 @@ These are deliberately not built yet.
   options: the features do not exist.
 - `pane-base-index`: nothing shows pane indices.
 - The confirmation prompt, so `request` and `input = "confirm"` deny for now.
-- Scripting commands and the MCP bridge arrive in milestone 4. Today the
-  config is the way to set up flummux.
+- `choose-tree`, `join-pane`, the status bar and copy mode arrive in
+  milestone 5.
+- Today the CLI runs one command line at a time (`flummux select-pane -L`) as
+  you, with no `[agents]` check. The MCP bridge and the rest of the scripting
+  commands arrive in milestone 4.

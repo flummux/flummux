@@ -191,6 +191,17 @@ killing a session.
   human's focus by selecting a pane or window) are denied until the user lists
   them in `[agents] allow`. Moving focus redirects a human's keystrokes, so it
   is treated like controlling a client.
+- The kinds are `new-session`, `split-window`, `new-window`, `resize-pane`,
+  `zoom-pane`, `scroll-pane` and `break-pane` (safe), and `attach-client`,
+  `detach-client`, `resize-client`, `select-pane`, `select-window`,
+  `kill-pane` and `display-message` (dangerous). `break-pane` that moves focus
+  also needs `select-window`. Text on a human's screen could pass for
+  flummux's own, so `display-message` is dangerous. `if-pane-command` has no
+  kind: the branch that runs is checked.
+- The CLI (`flummux <command line>`) acts as the human who owns the socket, so
+  it is not subject to `[agents]`: a shell inside a pane can run
+  `flummux kill-pane`. Command-level safety there is the agent's own
+  permission system's job. Agents use the MCP bridge.
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
@@ -230,8 +241,16 @@ warning = true                     # warn when agents are granted dangerous acti
 2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings
    (done).**
 3. **TOML config:** keybindings, options, policy sections.
+   3.2. **tmux parity:** `if-pane-command` and `send-keys`, `[root-bindings]`,
+   `escape-time`, the mouse, focus events, scrollback with `history-limit`
+   and the wheel, `kill-pane`, `break-pane`, `display-message` and the reload
+   result, tmux's short command names, and the first slice of the CLI
+   (`flummux <command line>`, used by the Neovim plugin in `contrib/nvim`).
 4. **CLI commands and the MCP bridge**, with policy enforcement and agent
-   attribution.
-5. **Copy mode, status bar, scrollback search, polish.**
+   attribution. The CLI already runs any parseable command line as the human
+   (milestone 3.2); this milestone adds scripting-oriented commands and the
+   agent path.
+5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,
+   polish.**
 
 Each milestone gets its own detailed plan before implementation starts.
