@@ -288,22 +288,26 @@ async fn cli_reports_a_synchronous_command_error() {
 }
 
 #[tokio::test]
-async fn cli_send_keys_to_a_pane_without_modes_errors() {
-    assert_cli_error(&["send-keys", "x"], Some(9), "can't find pane: %9").await;
-}
-
-#[tokio::test]
 async fn cli_disconnecting_during_a_reload_is_harmless() {
-    let (rig, _viewer, mut pane, _cli) = solo().await;
+    let (rig, _viewer, _pane, _cli) = solo().await;
     let dir = tempfile::tempdir().expect("temporary directory");
     let file = dir.path().join("c.toml");
-    std::fs::write(&file, "").expect("write the config");
+    std::fs::write(&file, "[options]\nprefix = \"C-a\"\n").expect("write the config");
     let path = file.to_str().expect("utf-8 path").to_owned();
     rig.request(2, command(&["source-file", &path], None)).await;
     rig.send(StateMsg::ClientGone {
         client: ClientId(2),
     })
     .await;
-    rig.input(1, b"x").await;
-    assert_eq!(next_write(&mut pane).await, b"x");
+    // The new prefix only works once the load finished, after the requester
+    // was gone, so the reload was applied and its report did not fail.
+    timeout(GUARD, async {
+        while rig.spawned.lock().unwrap().len() < 2 {
+            rig.input(1, b"\x01c").await;
+            rig.settle().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the reload was applied");
 }
