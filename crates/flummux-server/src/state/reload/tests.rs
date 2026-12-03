@@ -9,6 +9,7 @@ use super::*;
 use crate::command::{Axis, Command, CommandKind, PaneTarget};
 use crate::model::ClientId;
 use crate::policy::Policy;
+use crate::settings::ServerConfig;
 use crate::testing::{config_from, load_error};
 
 fn source(path: &str) -> ConfigSource {
@@ -216,6 +217,26 @@ fn reload_from_key_shows_result() {
     assert_eq!(message(&h), None, "nothing to say until the file is read");
     h.state.config_loaded(1, Ok(config_from("")));
     assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
+}
+
+#[test]
+fn reload_clears_a_message_when_it_forwards_a_half_typed_key() {
+    let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+    let resolved =
+        ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
+    let mut h = Harness::configured(resolved, 16);
+    let _rx = h.client(1, 80, 24);
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    let show = Command::DisplayMessage {
+        client: ClientId(1),
+        text: "hi".into(),
+    };
+    h.run(human(1), show).unwrap();
+    assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
+    assert_eq!(message(&h), Some("hi"));
+    h.state.apply_config(config_from(text));
+    assert_eq!(message(&h), None);
 }
 
 #[test]

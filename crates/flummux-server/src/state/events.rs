@@ -88,7 +88,7 @@ impl State {
     /// Takes `client`'s message down if the decoder just reported a key typed:
     /// the prefix, or an action that is a key or the bytes of one. Host focus
     /// reports and mouse events are not keys.
-    fn clear_message_on_keys(&mut self, client: ClientId, actions: &[InputAction]) {
+    pub(super) fn clear_message_on_keys(&mut self, client: ClientId, actions: &[InputAction]) {
         let prefix_pressed = self
             .clients
             .get_mut(&client)

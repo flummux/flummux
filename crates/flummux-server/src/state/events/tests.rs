@@ -227,13 +227,15 @@ fn host_reports_do_not_clear_the_message_but_keys_do() {
     assert!(!has_message(&h));
 }
 
-/// Types `read` where an Escape is held for `escape-time` because `M-h` is
-/// bound at the root, shows nothing came of it, then lets the deadline pass.
-fn assert_deadline_clears_the_message(read: &[u8]) {
-    let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
-    let config = flummux_config::parse(text).unwrap();
+/// A harness under `config_text` showing a lasting message, which has typed
+/// `first` and then `read`: nothing comes of `read`, and when the deadline
+/// passes it is forwarded as typed and the message goes.
+fn assert_deadline_clears_the_message(config_text: &str, first: &[u8], read: &[u8]) {
+    let config = flummux_config::parse(config_text).unwrap();
     let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
     let (mut h, _rx) = showing_message(Harness::configured(resolved, 16));
+    h.state.feed_keys(ClientId(1), first);
+    show_message(&mut h, "hi");
     assert_eq!(h.state.feed_keys(ClientId(1), read), []);
     assert!(has_message(&h));
     h.clock.advance(Duration::from_millis(10));
@@ -244,6 +246,11 @@ fn assert_deadline_clears_the_message(read: &[u8]) {
     assert!(!has_message(&h));
 }
 
+/// Options for a lasting message, with `M-h` bound at the root so that an
+/// Escape typed without the prefix is held for `escape-time`.
+const ROOT_BOUND: &str =
+    "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+
 #[test]
 fn the_prefix_alone_clears_the_message() {
     let (mut h, _rx) = harness_with_lasting_message(|_| {});
@@ -253,12 +260,18 @@ fn the_prefix_alone_clears_the_message() {
 
 #[test]
 fn a_held_escape_resolved_by_the_deadline_clears_the_message() {
-    assert_deadline_clears_the_message(b"\x1b");
+    assert_deadline_clears_the_message(ROOT_BOUND, b"", b"\x1b");
 }
 
 #[test]
 fn a_part_way_root_key_forwarded_by_the_deadline_clears_the_message() {
-    assert_deadline_clears_the_message(b"\x1b[1;");
+    assert_deadline_clears_the_message(ROOT_BOUND, b"", b"\x1b[1;");
+}
+
+#[test]
+fn a_repeat_window_partial_resolved_by_the_deadline_clears_the_message() {
+    let options = "[options]\ndisplay-time = 0\n";
+    assert_deadline_clears_the_message(options, b"\x02\x1b[1;5A", b"\x1b[");
 }
 
 #[test]
