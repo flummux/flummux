@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Cursor, Size, TermModes};
+use flummux_protocol::{Attrs, Cursor, Size, TermModes};
 
 /// Builds a grid of blanks with text written from the start of each row.
 fn grid(size: Size, rows: &[&str]) -> Grid {
@@ -191,4 +191,40 @@ fn widened_span_does_not_leak_across_rows() {
     recolour(&mut b, 0, 5);
     recolour(&mut b, 1, 0);
     assert_runs(&diff(Some(&a), &b), &b, &[(0, 4, 2), (1, 0, 1)]);
+}
+
+fn overlaid(size: Size, text: &str) -> Grid {
+    let mut g = grid(size, &["pane", "pane"]);
+    overlay_message(&mut g.cells, size, text);
+    g
+}
+
+#[test]
+fn message_fills_the_bottom_row_in_reverse_video() {
+    let g = overlaid(Size::new(8, 2), "hi");
+    assert_eq!(text(&g, 0), "pane    ");
+    assert_eq!(text(&g, 1), "hi      ");
+    for col in 0..8 {
+        assert_eq!(at(&g, 1, col).attrs, Attrs::REVERSE, "col {col}");
+        assert_eq!(at(&g, 0, col).attrs, Attrs::EMPTY, "col {col}");
+    }
+}
+
+#[test]
+fn message_truncated_to_width() {
+    let g = overlaid(Size::new(4, 2), "too long for the row");
+    assert_eq!(text(&g, 1), "too ");
+}
+
+#[test]
+fn message_hides_control_characters() {
+    let g = overlaid(Size::new(6, 1), "a\x1b[2Jb\n");
+    assert_eq!(text(&g, 0), "a [2Jb");
+}
+
+#[test]
+fn message_on_an_empty_grid_does_nothing() {
+    let mut cells = Vec::new();
+    overlay_message(&mut cells, Size::new(0, 0), "hi");
+    assert_eq!(cells, []);
 }

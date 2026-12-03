@@ -1,6 +1,7 @@
 //! The configuration the server runs with, resolved from a `Config`.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use flummux_config::{Config, ConfigError, ConfigSource};
 
@@ -68,6 +69,8 @@ pub struct ServerConfig {
     pub(crate) windows: WindowOptions,
     /// What new panes run.
     pub(crate) panes: PaneDefaults,
+    /// How long a message stays on a client's screen; zero shows none.
+    pub(crate) display_time: Duration,
 }
 
 impl ServerConfig {
@@ -109,6 +112,7 @@ impl ServerConfig {
                 renumber: options.renumber_windows,
             },
             panes: pane_defaults(options, shell_env)?,
+            display_time: Duration::from_millis(u64::from(options.display_time)),
         })
     }
 

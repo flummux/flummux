@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
@@ -206,6 +207,8 @@ pub(crate) struct ClientEntry {
     pub(crate) last_frame: Option<Grid>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
+    /// The message on its bottom row and the moment it goes away.
+    pub(crate) message: Option<(String, Instant)>,
 }
 
 #[cfg(test)]

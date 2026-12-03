@@ -44,6 +44,8 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
+    /// Show this text on the client's bottom row.
+    DisplayMessage(String),
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
@@ -366,7 +368,14 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
             pane: focus.pane,
             focus: select,
         },
-        Binding::SourceFile(ref path) => Command::SourceFile { path: path.clone() },
+        Binding::DisplayMessage(ref text) => Command::DisplayMessage {
+            client,
+            text: text.clone(),
+        },
+        Binding::SourceFile(ref path) => Command::SourceFile {
+            path: path.clone(),
+            client: Some(client),
+        },
         Binding::SendPrefix { .. } | Binding::SendKeys(_) => return None,
     };
     Some(command)

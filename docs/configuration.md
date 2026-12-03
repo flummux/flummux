@@ -48,6 +48,7 @@ prefix = "C-b"
 prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
 escape-time = 10                     # ms a lone Escape is held; 0 never waits
+display-time = 750                   # ms a message stays on screen; 0 shows none
 base-index = 0
 renumber-windows = false
 default-shell = ""                   # "" means $SHELL, else /bin/sh
@@ -166,10 +167,11 @@ are no escapes). A command takes at most one flag.
 | `resize-pane -Z` | Toggle zoom |
 | `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
-| `source-file [PATH]` | Reload the config |
+| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until a key is typed. Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
+| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
-`source`, `killp`, `breakp`, `last`, `lastp`, `next`, `prev` and `detach`.
+`source`, `killp`, `breakp`, `display`, `last`, `lastp`, `next`, `prev` and `detach`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -245,6 +247,7 @@ the pane. Bytes that arrive in the same read are always one sequence.
 | `prefix`, `prefix2` | See above |
 | `repeat-time` | See above |
 | `escape-time` | See above |
+| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` shows no messages |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
@@ -319,6 +322,7 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `select-pane` | dangerous: denied |
 | `select-window` | dangerous: denied |
 | `kill-pane` | dangerous: denied |
+| `display-message` | dangerous: denied (text on a human's screen could pass for flummux's own) |
 | `send-input` | governed by `input`, not by the lists |
 | `source-file` | confirm-only: denied; may be put in `request`, never in `allow` |
 

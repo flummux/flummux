@@ -192,7 +192,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 15] = [
+const SPECS: [Spec; 16] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -263,6 +263,13 @@ const SPECS: [Spec; 15] = [
             switches: &["-l"],
             positionals: usize::MAX,
             ..plain("send-keys", Build::Fallible(build_send_keys))
+        },
+    ),
+    aliased(
+        "display",
+        Spec {
+            positionals: usize::MAX,
+            ..plain("display-message", Build::Fallible(build_display))
         },
     ),
     aliased(
@@ -363,6 +370,14 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
         })
         .collect();
     Ok(Binding::SendKeys(keys))
+}
+
+/// `display-message TEXT...`: the words are joined by single spaces.
+fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    if scanned.positional.is_empty() {
+        return Err(spec.needs("TEXT"));
+    }
+    Ok(Binding::DisplayMessage(scanned.positional.join(" ")))
 }
 
 /// `source-file [PATH]`.

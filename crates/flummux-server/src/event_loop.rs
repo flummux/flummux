@@ -296,7 +296,7 @@ fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
             return;
         };
         match effect {
-            Effect::LoadConfig { seq, source } => {
+            Effect::LoadConfig { seq, source, .. } => {
                 tokio::spawn(load_config(seq, source, state.shell_env(), inbox));
             }
         }
@@ -381,6 +381,7 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
         | Outcome::ZoomToggled { .. }
         | Outcome::PaneKilled
         | Outcome::PaneBroken { .. }
+        | Outcome::MessageShown
         | Outcome::ReloadQueued => None,
     }
 }
@@ -534,9 +535,10 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Acts on every Escape the clients held that is now due, as if it had
-    /// just been typed.
+    /// Takes down the messages whose time is up, and acts on every Escape the
+    /// clients held that is now due, as if it had just been typed.
     fn on_deadline(&mut self) {
+        self.expire_messages();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
                 let message = err.to_string();

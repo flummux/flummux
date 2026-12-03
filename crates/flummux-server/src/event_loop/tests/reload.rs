@@ -15,7 +15,7 @@ fn loaded(result: Result<ServerConfig, LoadError>) -> StateMsg {
 }
 
 /// Every message queued for a client so far, frames only.
-fn frames(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<FrameUpdate> {
+pub(super) fn frames(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<FrameUpdate> {
     std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|msg| match msg {
             ServerMessage::Frame(update) => Some(update),

@@ -2,13 +2,14 @@ use super::*;
 use crate::model::{ClientId, PaneId};
 use flummux_config::Agents;
 
-const DANGEROUS_ONLY: [CommandKind; 6] = [
+const DANGEROUS_ONLY: [CommandKind; 7] = [
     CommandKind::AttachClient,
     CommandKind::DetachClient,
     CommandKind::ResizeClient,
     CommandKind::SelectPane,
     CommandKind::SelectWindow,
     CommandKind::KillPane,
+    CommandKind::DisplayMessage,
 ];
 
 const SAFE: [CommandKind; 6] = [
@@ -108,6 +109,7 @@ dangerous_only_tests! {
     agent_select_pane_denied_in_safe_mode_allowed_when_dangerous: SelectPane,
     agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
     agent_kill_pane_denied_by_default_allowed_when_listed: KillPane,
+    agent_display_message_denied_by_default: DisplayMessage,
 }
 
 #[test]

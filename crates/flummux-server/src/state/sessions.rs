@@ -122,6 +122,7 @@ impl State {
             .clients
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
+        entry.message = None;
         if let Some(old) = entry.attached.take() {
             self.send_detached(client, DetachReason::Requested);
             self.recompute_size(old);

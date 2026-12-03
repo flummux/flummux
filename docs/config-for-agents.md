@@ -72,6 +72,7 @@ TOML. Names are exact.
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
 | `escape-time` | integer | `10` | milliseconds a lone Escape is held after the prefix; `0` never waits; at most 10000 |
+| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` shows none |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
@@ -185,6 +186,7 @@ escapes. At most one flag.
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
+| `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 
 Errors read like tmux's, for example `unknown command: split-windw` and
@@ -212,7 +214,7 @@ may run a kind is decided by the list it is in, else its default.
 | Kind | Default for agents |
 |---|---|
 | `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane`, `break-pane` | allowed (`break-pane` also needs `select-window` unless it keeps focus) |
-| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `kill-pane` | denied |
+| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `kill-pane`, `display-message` | denied |
 | `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 

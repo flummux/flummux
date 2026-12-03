@@ -240,6 +240,7 @@ fn text(run: &CellRun) -> String {
 mod clients;
 mod keys;
 mod lifecycle;
+mod message;
 mod pulse;
 mod reload;
 mod session;
