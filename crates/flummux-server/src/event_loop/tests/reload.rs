@@ -68,6 +68,21 @@ async fn reload_resets_pending_prefix_and_repeat() {
     assert_eq!(rig.spawned.lock().unwrap().len(), 1, "no window opened");
 }
 
+#[tokio::test]
+async fn reload_forwards_the_bytes_of_a_half_typed_root_key() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "M-h", "select-pane -L", false)],
+    );
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x1b[1;").await;
+    rig.send(loaded(Ok(config_from("")))).await;
+    assert_eq!(next_write(&mut pane).await, b"\x1b[1;");
+}
+
 /// Everything queued for a pane so far.
 fn queued(pane: &mut mpsc::Receiver<PaneRequest>) -> Vec<PaneRequest> {
     std::iter::from_fn(|| pane.try_recv().ok()).collect()

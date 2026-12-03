@@ -114,7 +114,10 @@ async fn detach_works_when_the_pane_queue_is_full() {
 /// A key table with `prefix` and `prefix2` and the default bindings, plus
 /// `[bindings]` entries from the user.
 fn keyed(prefix: &str, prefix2: &str, extra: &[(&str, &str)]) -> KeyTable {
-    let extra: Vec<_> = extra.iter().map(|&(k, c)| (Table::Prefix, k, c)).collect();
+    let extra: Vec<_> = extra
+        .iter()
+        .map(|&(k, c)| (Table::Prefix, k, c, false))
+        .collect();
     key_table(prefix, prefix2, 10, &extra)
 }
 
@@ -169,7 +172,7 @@ async fn root_binding_runs_without_the_prefix_and_other_input_passes() {
         "C-b",
         "none",
         10,
-        &[(Table::Root, "C-\\", "split-window -h")],
+        &[(Table::Root, "C-\\", "split-window -h", false)],
     );
     let rig = Rig::start_keyed(keys);
     let (_rx, mut first) = rig.create_with_pane().await;

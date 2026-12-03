@@ -545,7 +545,11 @@ impl State {
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere.
-    fn act_on(&mut self, client: ClientId, actions: Vec<InputAction>) -> Result<(), CommandError> {
+    pub(crate) fn act_on(
+        &mut self,
+        client: ClientId,
+        actions: Vec<InputAction>,
+    ) -> Result<(), CommandError> {
         let mut first_error = None;
         for action in actions {
             let Some(focus) = self.focus(client) else {
