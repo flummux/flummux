@@ -164,10 +164,12 @@ are no escapes). A command takes at most one flag.
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
 | `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
 | `resize-pane -Z` | Toggle zoom |
+| `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
+| `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `source-file [PATH]` | Reload the config |
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
-`source`, `last`, `lastp`, `next`, `prev` and `detach`.
+`source`, `killp`, `breakp`, `last`, `lastp`, `next`, `prev` and `detach`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -310,11 +312,13 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `new-window` | safe: allowed |
 | `resize-pane` | safe: allowed |
 | `zoom-pane` | safe: allowed |
+| `break-pane` | safe: allowed (focusing the new window also needs `select-window`) |
 | `attach-client` | dangerous: denied |
 | `detach-client` | dangerous: denied |
 | `resize-client` | dangerous: denied |
 | `select-pane` | dangerous: denied |
 | `select-window` | dangerous: denied |
+| `kill-pane` | dangerous: denied |
 | `send-input` | governed by `input`, not by the lists |
 | `source-file` | confirm-only: denied; may be put in `request`, never in `allow` |
 

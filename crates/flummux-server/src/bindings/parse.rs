@@ -192,7 +192,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 13] = [
+const SPECS: [Spec; 15] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -249,6 +249,14 @@ const SPECS: [Spec; 13] = [
             ..plain("resize-pane", Build::Fallible(build_resize))
         },
     ),
+    aliased("killp", fixed("kill-pane", |_| Binding::KillPane)),
+    aliased(
+        "breakp",
+        Spec {
+            switches: &["-d"],
+            ..fixed("break-pane", build_break)
+        },
+    ),
     aliased(
         "send",
         Spec {
@@ -287,6 +295,13 @@ fn build_split(scanned: &Scanned) -> Binding {
         _ => Axis::TopBottom,
     };
     Binding::SplitPane(axis)
+}
+
+/// `break-pane [-d]`.
+fn build_break(scanned: &Scanned) -> Binding {
+    Binding::BreakPane {
+        focus: scanned.flag().is_none(),
+    }
 }
 
 /// `select-window -t [:][=]N`.

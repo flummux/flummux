@@ -119,6 +119,8 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         Entry::new("new-window", None, "new-window", false, &["c"]),
         Entry::new("detach-client", None, "detach-client", false, &["d"]),
         Entry::new("source-file", None, "source-file", false, &[]),
+        Entry::new("kill-pane", None, "kill-pane", false, &[]),
+        Entry::new("break-pane", None, "break-pane", false, &[]),
         Entry::new(
             "split-window",
             Some("horizontal"),

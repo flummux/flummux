@@ -273,3 +273,23 @@ fn send_keys_by_agent_follows_input_policy() {
     assert!(matches!(h.run(agent(1), cmd), Ok(Outcome::InputSent)));
     assert_eq!(h.requests(0), [PaneRequest::Write(b"ls".to_vec())]);
 }
+
+fn kill(pane: u32) -> Command {
+    Command::KillPane { pane: PaneId(pane) }
+}
+
+#[test]
+fn kill_pane_removes_it_and_relayouts() {
+    let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+    assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
+    assert!(matches!(h.run(human(1), kill(1)), Ok(Outcome::PaneKilled)));
+    let window = h.window_of(0);
+    assert_eq!(window.layout.panes(), [P0]);
+    assert!(!window.panes.contains_key(&P1));
+    assert_eq!(h.focus_of(0), (P0, None));
+    assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
+    assert!(matches!(
+        h.run(human(1), kill(1)),
+        Err(CommandError::PaneNotFound(P1))
+    ));
+}

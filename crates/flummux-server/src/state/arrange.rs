@@ -27,10 +27,7 @@ impl State {
         direction: Direction,
         cells: u16,
     ) -> Result<Outcome, CommandError> {
-        let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
-        let window = self
-            .window_mut(loc)
-            .ok_or(CommandError::PaneNotFound(pane))?;
+        let (loc, window) = self.pane_window_mut(pane)?;
         window
             .layout
             .resize_pane(pane, direction, cells)

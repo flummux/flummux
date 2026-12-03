@@ -182,6 +182,19 @@ pub enum Command {
         /// The window to zoom or unzoom.
         window: WindowId,
     },
+    /// Close a pane and hang up its process. Its window closes with its last
+    /// pane, and its session with its last window.
+    KillPane {
+        /// The pane to close.
+        pane: PaneId,
+    },
+    /// Move a pane out of its window into a new window of the same session.
+    BreakPane {
+        /// The pane to move.
+        pane: PaneId,
+        /// Whether the new window becomes the session's active window.
+        focus: bool,
+    },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.
     SourceFile {
@@ -218,16 +231,20 @@ pub enum CommandKind {
     ResizePane,
     /// [`Command::ZoomPane`].
     ZoomPane,
+    /// [`Command::KillPane`].
+    KillPane,
+    /// [`Command::BreakPane`].
+    BreakPane,
     /// [`Command::SourceFile`].
     SourceFile,
 }
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 12] = {
+    pub const ALL: [CommandKind; 14] = {
         use CommandKind::{
-            AttachClient, DetachClient, NewSession, NewWindow, ResizeClient, ResizePane,
-            SelectPane, SelectWindow, SendInput, SourceFile, SplitPane, ZoomPane,
+            AttachClient, BreakPane, DetachClient, KillPane, NewSession, NewWindow, ResizeClient,
+            ResizePane, SelectPane, SelectWindow, SendInput, SourceFile, SplitPane, ZoomPane,
         };
         [
             NewSession,
@@ -241,6 +258,8 @@ impl CommandKind {
             SelectWindow,
             ResizePane,
             ZoomPane,
+            KillPane,
+            BreakPane,
             SourceFile,
         ]
     };
@@ -268,6 +287,8 @@ impl fmt::Display for CommandKind {
             CommandKind::SelectWindow => "select-window",
             CommandKind::ResizePane => "resize-pane",
             CommandKind::ZoomPane => "zoom-pane",
+            CommandKind::KillPane => "kill-pane",
+            CommandKind::BreakPane => "break-pane",
             CommandKind::SourceFile => "source-file",
         })
     }
@@ -301,6 +322,8 @@ kind_by_name!(
     SelectPane,
     ResizePane,
     ZoomPane,
+    KillPane,
+    BreakPane,
     SourceFile,
 );
 
@@ -311,7 +334,9 @@ impl Command {
     pub fn focus_kind(&self) -> Option<CommandKind> {
         match self {
             Command::SplitPane { focus: true, .. } => Some(CommandKind::SelectPane),
-            Command::NewWindow { focus: true, .. } => Some(CommandKind::SelectWindow),
+            Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
+                Some(CommandKind::SelectWindow)
+            }
             _ => None,
         }
     }
@@ -369,6 +394,13 @@ pub enum Outcome {
         /// Whether the window is now zoomed.
         zoomed: bool,
     },
+    /// A pane was closed.
+    PaneKilled,
+    /// A pane was moved into a window of its own.
+    PaneBroken {
+        /// The new window.
+        window: WindowId,
+    },
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.
     ReloadQueued,
@@ -416,6 +448,9 @@ pub enum CommandError {
     /// The pane has too few cells to split.
     #[error("pane {0} is too small to split")]
     PaneTooSmall(PaneId),
+    /// `break-pane` on a window's only pane.
+    #[error("can't break with only one pane")]
+    OnlyPane,
     /// The pane's input queue is full.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
@@ -497,6 +532,8 @@ mod tests {
                 },
                 CommandKind::ZoomPane,
             ),
+            (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
+            (break_pane(true), CommandKind::BreakPane),
             (Command::SourceFile { path: None }, CommandKind::SourceFile),
         ];
         for (command, kind) in cases {
@@ -510,6 +547,13 @@ mod tests {
             axis: Axis::LeftRight,
             command: None,
             cwd: None,
+            focus,
+        }
+    }
+
+    fn break_pane(focus: bool) -> Command {
+        Command::BreakPane {
+            pane: PaneId(0),
             focus,
         }
     }
@@ -530,6 +574,11 @@ mod tests {
             new_window(true).focus_kind(),
             Some(CommandKind::SelectWindow)
         );
+        assert_eq!(
+            break_pane(true).focus_kind(),
+            Some(CommandKind::SelectWindow)
+        );
+        assert_eq!(break_pane(false).focus_kind(), None);
         assert_eq!(split(false).focus_kind(), None);
         assert_eq!(new_window(false).focus_kind(), None);
         let input = Command::SendInput {
@@ -556,6 +605,10 @@ mod tests {
         assert_eq!(
             CommandError::WindowIndexNotFound(3).to_string(),
             "can't find window: 3"
+        );
+        assert_eq!(
+            CommandError::OnlyPane.to_string(),
+            "can't break with only one pane"
         );
         assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
         assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");

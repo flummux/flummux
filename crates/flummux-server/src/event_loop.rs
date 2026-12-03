@@ -379,6 +379,8 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
         | Outcome::PaneSelected { .. }
         | Outcome::PaneResized
         | Outcome::ZoomToggled { .. }
+        | Outcome::PaneKilled
+        | Outcome::PaneBroken { .. }
         | Outcome::ReloadQueued => None,
     }
 }

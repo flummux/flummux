@@ -1,10 +1,14 @@
+use flummux_config::InputMode;
 use flummux_protocol::{DetachReason, ServerMessage, Size};
 use tokio::sync::mpsc;
 
 use super::super::harness::{
-    CWD, Command, Harness, P0, P1, P2, P3, SpawnError, agent, drain, human, new_window,
+    CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
 };
 use super::*;
+use crate::command::{Axis, CommandKind};
+use crate::policy::Denied;
+use crate::pty::PaneRequest;
 
 const W0: WindowId = WindowId(0);
 const W1: WindowId = WindowId(1);
@@ -152,12 +156,17 @@ fn exiting_last_pane_of_last_window_ends_session() {
     h.new_window(0, true);
     assert!(!h.state.pane_exited(P1));
     assert!(h.state.pane_exited(P0));
+    assert_session_ended(&h, &mut rx);
+    assert!(!h.state.pane_exited(P0));
+}
+
+/// Asserts the session is gone and `rx`'s client was told why.
+fn assert_session_ended(h: &Harness, rx: &mut mpsc::Receiver<ServerMessage>) {
     let detached = ServerMessage::Detached {
         reason: DetachReason::SessionExited,
     };
-    assert!(drain(&mut rx).contains(&detached));
+    assert!(drain(rx).contains(&detached));
     assert!(h.state.sessions.is_empty());
-    assert!(!h.state.pane_exited(P0));
 }
 
 #[test]
@@ -326,4 +335,106 @@ fn indices_at_the_top_of_the_range_do_not_overflow() {
     h.new_window(0, false);
     h.state.pane_exited(P0);
     assert_eq!(h.session(0).windows.len(), 2);
+}
+
+fn kill(pane: u32) -> Command {
+    Command::KillPane { pane: PaneId(pane) }
+}
+
+fn break_pane(pane: u32, focus: bool) -> Command {
+    Command::BreakPane {
+        pane: PaneId(pane),
+        focus,
+    }
+}
+
+#[test]
+fn kill_last_pane_closes_window() {
+    let (mut h, _rx) = Harness::viewing(16);
+    let (window, pane) = h.new_window(0, true);
+    assert_eq!(pane, P1);
+    assert!(matches!(h.run(human(1), kill(1)), Ok(Outcome::PaneKilled)));
+    assert!(!h.session(0).windows.contains_key(&window));
+    assert_eq!(h.session(0).active, W0);
+}
+
+#[test]
+fn kill_last_pane_of_session_ends_it() {
+    let (mut h, mut rx) = Harness::viewing(16);
+    h.run(human(1), kill(0)).unwrap();
+    assert_session_ended(&h, &mut rx);
+}
+
+/// Two split panes in window `@0`, with `%1` broken out as a human.
+fn broken_second_pane(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+    let outcome = h.run(human(1), break_pane(1, focus));
+    assert!(matches!(outcome, Ok(Outcome::PaneBroken { window: W1 })));
+    (h, rx)
+}
+
+#[test]
+fn break_pane_moves_it_to_new_window_and_focuses() {
+    let (h, _rx) = broken_second_pane(true);
+    let session = h.session(0);
+    assert_eq!((session.active, session.last_window), (W1, Some(W0)));
+    assert_eq!(session.windows[&W1].index, 1);
+    assert_eq!(h.window_of(1).layout.panes(), [P1]);
+    assert_eq!(h.window_of(0).layout.panes(), [P0]);
+    assert_eq!(h.focus_of(0), (P0, None));
+    assert_eq!(h.pane(1).size, Size::new(80, 24));
+    assert_eq!(
+        h.requests(0).last(),
+        Some(&PaneRequest::Resize(Size::new(80, 24)))
+    );
+    assert_eq!(h.requests(1), [PaneRequest::Resize(Size::new(80, 24))]);
+}
+
+#[test]
+fn break_pane_d_keeps_focus() {
+    let (h, _rx) = broken_second_pane(false);
+    let session = h.session(0);
+    assert_eq!((session.active, session.last_window), (W0, None));
+    assert_eq!(h.window_of(1).layout.panes(), [P1]);
+}
+
+#[test]
+fn break_only_pane_is_an_error() {
+    let (mut h, _rx) = Harness::viewing(16);
+    let err = h.run(human(1), break_pane(0, true)).unwrap_err();
+    assert_eq!(err.to_string(), "can't break with only one pane");
+    assert_eq!(h.session(0).windows.len(), 1);
+    assert!(matches!(
+        h.run(human(1), break_pane(9, true)),
+        Err(CommandError::PaneNotFound(PaneId(9)))
+    ));
+}
+
+#[test]
+fn agent_break_pane_d_allowed() {
+    let (mut h, _rx) = split_for_agent();
+    let outcome = h.run(agent(7), break_pane(1, false));
+    assert!(matches!(outcome, Ok(Outcome::PaneBroken { .. })));
+}
+
+fn split_for_agent() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    Harness::viewing_split(&[(0, Axis::LeftRight, false)])
+}
+
+#[test]
+fn agent_break_pane_focusing_needs_select_window() {
+    let (mut h, _rx) = split_for_agent();
+    let denied = h.run(agent(7), break_pane(1, true));
+    assert!(matches!(
+        denied,
+        Err(CommandError::Denied(Denied {
+            kind: CommandKind::SelectWindow,
+            ..
+        }))
+    ));
+    assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+    h.state.config.policy =
+        Policy::with_dangerous([CommandKind::SelectWindow], InputMode::OwnPanes);
+    assert!(h.run(agent(7), break_pane(1, true)).is_ok());
+    assert_eq!(h.session(0).active, W1);
 }

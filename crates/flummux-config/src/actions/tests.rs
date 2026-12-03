@@ -216,3 +216,13 @@ fn wrong_shape_is_an_error() {
         assert_eq!(invalid(text).0, at, "{text}");
     }
 }
+
+#[test]
+fn kill_pane_and_break_pane_are_unbound_until_given_keys() {
+    let defaults = specs("");
+    assert!(!has_command(&defaults, "kill-pane"));
+    assert!(!has_command(&defaults, "break-pane"));
+    let bound = specs("[actions]\nkill-pane = \"x\"\nbreak-pane = [\"!\"]\n");
+    assert!(has(&bound, "x", "kill-pane", false));
+    assert!(has(&bound, "!", "break-pane", false));
+}
