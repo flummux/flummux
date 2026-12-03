@@ -297,7 +297,7 @@ for at least 1 ms, as with `mouse`.
 | `escape-time` | See above |
 | `mouse` | See above |
 | `focus-events` | See above |
-| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints |
+| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. Once the history is full the view holds its line until it reaches the oldest line, but a program that scrolls part of the screen (a region with a top margin) can then move it |
 | `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |

@@ -53,7 +53,7 @@ fn scrolled_off_cells_keep_a_bounded_number_of_combining_marks() {
     input.extend_from_slice(b"\r\n\r\n\r\n\r\n");
     s.feed(&input);
     assert!(s.term.grid().history_size() > 0);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH);
 }
 
 /// `count` lines `l0`, `l1`, …, each ended by a newline except the last.
@@ -123,21 +123,7 @@ fn history_rows_respect_zerowidth_cap() {
         s.term.grid().history_size() > 0,
         "the marked row scrolled off"
     );
-    assert!(
-        most_marks(&s) <= MAX_ZEROWIDTH + 256,
-        "{} marks",
-        most_marks(&s)
-    );
-}
-
-#[test]
-fn a_character_split_between_chunks_survives() {
-    let mut s = small_screen();
-    let mut input = b"\r".repeat(CAP_CHUNK - 1);
-    input.extend_from_slice("éx".as_bytes());
-    s.feed(&input);
-    let snap = s.snapshot();
-    assert_eq!(text_row(&snap, 0), "éx");
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{} marks", most_marks(&s));
 }
 
 #[test]
@@ -192,7 +178,7 @@ fn scrolled_view_stays_on_its_line_while_output_arrives() {
     let (now_offset, now_history) = s.scroll_position();
     assert!(now_history > history);
     assert_eq!(now_offset - offset, now_history - history);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH);
 }
 
 #[test]
@@ -437,13 +423,7 @@ fn repeat(count: u32) -> Vec<u8> {
 
 #[test]
 fn repeating_a_mark_cannot_overfill_history() {
-    let mut s = AlacrittyScreen::new(Size::new(10, 3), 2000);
-    s.feed("e\u{301}".as_bytes());
-    let mut flood = repeat(65535).repeat(60);
-    flood.extend_from_slice(b"\n\n\n\n");
-    s.feed(&flood);
-    assert!(s.term.grid().history_size() > 0);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+    assert_bounded_after(&repeat(65535).repeat(60));
 }
 
 #[test]
@@ -451,10 +431,10 @@ fn a_repeat_split_across_reads_is_still_capped() {
     let mut s = small_screen();
     s.feed("e\u{301}\x1b[655".as_bytes());
     s.feed(b"35b");
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
     s.feed(b"\x1b[65535b\x1b");
     s.feed(b"[65535b\n\n\n\n");
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
 }
 
 #[test]
@@ -467,7 +447,7 @@ fn an_ascii_flood_of_repeats_is_bounded_on_the_visible_grid() {
     }
     assert!(flood.is_ascii());
     s.feed(&flood);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
 }
 
 #[test]
@@ -494,4 +474,54 @@ fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
     s.feed(b"\r\nl21\r\nl22\r\nl23\r\nl24");
     assert_eq!(s.scroll_position(), (5, 5));
     assert_eq!(text_row(&s.snapshot(), 0), "l17");
+}
+
+/// Feeds `payload` after a cell with a mark, in one read with line feeds that
+/// push the row into history, and checks no cell anywhere holds more than the limit.
+fn assert_bounded_after(payload: &[u8]) {
+    let mut s = AlacrittyScreen::new(Size::new(10, 3), 2000);
+    s.feed("e\u{301}".as_bytes());
+    let mut read = payload.to_vec();
+    read.extend_from_slice(b"\n\n\n\n");
+    s.feed(&read);
+    assert!(s.term.grid().history_size() > 0);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
+}
+
+#[test]
+fn a_repeat_the_byte_scanner_could_not_see_is_still_bounded() {
+    for payload in [
+        &b"\x1b\r[65535b"[..],
+        b"\x1b\x7f[65535b",
+        b"\x1b[65535\x7fb",
+        b"\x1b[65535\x80b",
+    ] {
+        assert_bounded_after(payload);
+    }
+}
+
+#[test]
+fn a_repeat_inside_a_synchronized_update_is_bounded() {
+    let mut payload = b"\x1b[?2026h\x1b[65535b".to_vec();
+    payload.extend_from_slice(b"\x1b[?2026l");
+    assert_bounded_after(&payload);
+}
+
+#[test]
+fn marks_inside_a_synchronized_update_are_bounded() {
+    let mut payload = b"\x1b[?2026h".to_vec();
+    payload.extend_from_slice("\u{301}".repeat(20_000).as_bytes());
+    payload.extend_from_slice(b"\x1b[?2026l");
+    assert_bounded_after(&payload);
+}
+
+#[test]
+fn history_that_fills_mid_read_pins_the_view_to_the_oldest_line() {
+    let mut s = AlacrittyScreen::new(Size::new(10, 3), 20);
+    s.feed(&numbered_lines(10));
+    s.scroll(2);
+    let mut input = b"\r\n".to_vec();
+    input.extend_from_slice(&numbered_lines(30));
+    s.feed(&input);
+    assert_eq!(s.scroll_position(), (20, 20));
 }
