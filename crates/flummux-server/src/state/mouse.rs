@@ -6,24 +6,11 @@
 //! key decoder's half-typed key.
 
 use super::State;
-use crate::command::{Actor, Axis, Command, Direction, PaneTarget};
+use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, MouseEvent, MouseKind, encode_mouse};
 use crate::layout::Rect;
-use crate::model::{ClientId, Focus, PaneId, Window};
-
-/// What a pressed button is doing until it comes up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Grab {
-    /// Dragging the border on the far side of `pane` along `axis`.
-    Border {
-        /// A pane against the border, on its first side.
-        pane: PaneId,
-        /// The axis of the split whose border moves.
-        axis: Axis,
-    },
-    /// Held inside `pane`, whose program hears the drag and the release.
-    Pane(PaneId),
-}
+use crate::model::{ClientId, Focus, Grab};
+use crate::model::{PaneId, Window};
 
 /// What is under a pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,11 +57,15 @@ fn hit(window: &Window, col: u16, row: u16) -> Hit {
         .map_or(Hit::Nothing, |(pane, _)| Hit::Border(pane, separator.axis))
 }
 
-/// The cell of `rect` nearest `event`, relative to `rect`'s corner.
-fn within(rect: Rect, event: &MouseEvent) -> (u16, u16) {
-    let col = event.col.clamp(rect.col, rect.right().saturating_sub(1));
-    let row = event.row.clamp(rect.row, rect.bottom().saturating_sub(1));
-    (col - rect.col, row - rect.row)
+/// The cell of `rect` nearest `event`, relative to `rect`'s corner, or
+/// `None` for a rectangle with no cells.
+fn within(rect: Rect, event: &MouseEvent) -> Option<(u16, u16)> {
+    if rect.cols == 0 || rect.rows == 0 {
+        return None;
+    }
+    let col = event.col.clamp(rect.col, rect.right() - 1);
+    let row = event.row.clamp(rect.row, rect.bottom() - 1);
+    Some((col - rect.col, row - rect.row))
 }
 
 impl State {
@@ -208,15 +199,22 @@ impl State {
         let Some(modes) = self.pane_input_modes(pane) else {
             return;
         };
-        let Some(bytes) = encode_mouse(&event, within(rect, &event), modes) else {
+        let Some(at) = within(rect, &event) else {
+            return;
+        };
+        let Some(bytes) = encode_mouse(&event, at, modes) else {
             return;
         };
         self.mouse_command(client, Command::SendInput { pane, bytes });
     }
 
     fn mouse_command(&mut self, client: ClientId, command: Command) {
-        if let Err(err) = self.dispatch(&Actor::Human { client }, command) {
-            tracing::debug!(%client, "mouse action refused: {err}");
+        match self.dispatch(&Actor::Human { client }, command) {
+            Ok(_) => {}
+            Err(err @ CommandError::Denied(_)) => {
+                tracing::debug!(%client, "mouse action refused: {err}");
+            }
+            Err(err) => tracing::warn!(%client, "mouse action failed: {err}"),
         }
     }
 }

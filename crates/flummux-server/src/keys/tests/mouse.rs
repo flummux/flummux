@@ -93,6 +93,9 @@ fn unhandled_mouse_reports_are_swallowed() {
         b"\x1b[<35;4;4M",
         b"\x1b[<66;4;4M",
         b"\x1b[<67;4;4M",
+        b"\x1b[<128;4;4M",
+        b"\x1b[<129;4;4M",
+        b"\x1b[<160;4;4M",
     ] {
         assert_eq!(decode(bytes), [], "{bytes:?}");
     }
@@ -189,4 +192,80 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         encode_mouse(&ctrl_wheel, (0, 0), modes(MouseReport::Click, true)),
         Some(b"\x1b[<80;1;1M".to_vec())
     );
+}
+
+#[test]
+fn a_click_right_after_the_prefix_is_a_mouse_event() {
+    assert_eq!(
+        decode(b"\x02\x1b[<0;2;2M"),
+        [mouse(MouseKind::Press(Button::Left), 1, 1)]
+    );
+}
+
+#[test]
+fn long_reports_are_still_one_report() {
+    assert_eq!(
+        decode(b"\x1b[<0;0000010;0000005M"),
+        [mouse(MouseKind::Press(Button::Left), 9, 4)]
+    );
+}
+
+#[test]
+fn modifiers_survive_x10() {
+    let keys = |mods| MouseEvent {
+        mods,
+        ..event(MouseKind::Press(Button::Middle), 0, 0)
+    };
+    let x10 = modes(MouseReport::Click, false);
+    let shift = encode_mouse(&keys(Mods::SHIFT), (0, 0), x10);
+    assert_eq!(shift, Some(vec![0x1b, b'[', b'M', 32 + 1 + 4, 33, 33]));
+    let ctrl_meta = Mods {
+        ctrl: true,
+        meta: true,
+        shift: false,
+    };
+    let both = encode_mouse(&keys(ctrl_meta), (0, 0), x10);
+    assert_eq!(both, Some(vec![0x1b, b'[', b'M', 32 + 1 + 8 + 16, 33, 33]));
+    let release = MouseEvent {
+        kind: MouseKind::Release(Button::Left),
+        ..keys(Mods::CTRL)
+    };
+    let up = encode_mouse(&release, (0, 0), x10);
+    assert_eq!(up, Some(vec![0x1b, b'[', b'M', 32 + 3 + 16, 33, 33]));
+}
+
+/// Two reads of one report, `gap_ms` apart, under `escape-time = 0` and the
+/// mouse on.
+fn split_report(gap_ms: u64) -> Vec<InputAction> {
+    let keys = key_table("C-b", "none", 0, &[]).with_mouse(true);
+    let mut decoder = PrefixDecoder::default();
+    let mut actions = decoder.feed(b"\x1b[<0;10", t0(), &keys);
+    actions.extend(decoder.feed(b";5M", ms(gap_ms), &keys));
+    actions
+}
+
+#[test]
+fn a_report_split_across_reads_is_one_event_even_at_escape_time_zero() {
+    assert_eq!(
+        split_report(0),
+        [mouse(MouseKind::Press(Button::Left), 9, 4)]
+    );
+    let late = split_report(2);
+    assert_eq!(late[0], forward(b"\x1b[<0;10"), "{late:?}");
+}
+
+#[test]
+fn an_escape_split_from_its_report_is_one_event_at_escape_time_zero() {
+    let keys = key_table("C-b", "none", 0, &[]).with_mouse(true);
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
+    assert_eq!(
+        decoder.feed(b"[<0;10;5M", t0(), &keys),
+        [mouse(MouseKind::Press(Button::Left), 9, 4)]
+    );
+}
+
+#[test]
+fn thumb_buttons_are_not_read_as_left_or_middle() {
+    assert_eq!(decode(b"\x1b[<128;4;4M"), []);
 }

@@ -11,6 +11,9 @@ const X10_OFFSET: u8 = 32;
 const MOTION: u16 = 32;
 /// Button bit: a wheel turned.
 const WHEEL: u16 = 64;
+/// Button bit: one of the extra buttons (thumb back and forward), which
+/// nothing here acts on.
+const EXTRA_BUTTON: u16 = 128;
 /// The button code X10 reports for a release.
 const X10_RELEASE: u16 = 3;
 
@@ -88,6 +91,9 @@ pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
     let mut fields = text.split(';').map(|field| field.parse::<u16>().ok());
     let (code, col, row) = (fields.next()??, fields.next()??, fields.next()??);
     if fields.next().is_some() {
+        return None;
+    }
+    if code & EXTRA_BUTTON != 0 {
         return None;
     }
     let mods = Mods {

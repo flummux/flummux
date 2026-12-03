@@ -242,6 +242,11 @@ it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
 the pane. Bytes that arrive in the same read are always one sequence.
 `escape-time = 0` decides at once.
 
+A key sequence that stopped part way (the start of a mouse report, say) is
+held for at least 1 ms even when `escape-time` is 0, so that a report split
+across two reads, as happens over SSH, is still one report. With
+`mouse = true` the same 1 ms floor applies to a held Escape.
+
 ### mouse
 
 With `mouse = true` the client asks the host terminal to report the mouse
