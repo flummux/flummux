@@ -387,6 +387,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flummux-term"
+version = "0.1.0"
+dependencies = [
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
 name = "futures-io"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

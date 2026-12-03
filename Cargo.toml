@@ -7,6 +7,7 @@ members = [
     "crates/flummux-protocol",
     "crates/flummux-pty",
     "crates/flummux-server",
+    "crates/flummux-term",
 ]
 
 [workspace.package]
@@ -31,6 +32,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 libc = "0.2"
 regex-lite = "0.1"
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
+vte = "0.15"
+unicode-width = "0.2"
 
 [workspace.lints.rust]
 # Denied rather than forbidden so that `flummux-pty/src/spawn.rs` and
