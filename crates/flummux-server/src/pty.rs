@@ -1,12 +1,13 @@
 //! Pane processes on PTYs, with one reader and one writer task per pane.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
 
 use flummux_protocol::Size;
-use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter};
+use flummux_pty::{ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
@@ -65,6 +66,20 @@ pub(crate) enum PaneRequest {
     Resize(Size),
 }
 
+/// Names the process in a pane's foreground. A trait so state tests can say
+/// what a pane is running.
+pub(crate) trait ProcessProbe: Send + fmt::Debug {
+    /// The name of the foreground process group's leader, or `None` when it
+    /// cannot be read.
+    fn command(&self) -> Option<String>;
+}
+
+impl ProcessProbe for ForegroundProbe {
+    fn command(&self) -> Option<String> {
+        ForegroundProbe::command(self)
+    }
+}
+
 /// The way to talk to a running pane. Dropping it ends the pane: the master
 /// closes, which hangs up the child, and a child that ignores the hang-up is
 /// killed after [`TEARDOWN_GRACE`].
@@ -73,6 +88,8 @@ pub(crate) struct PaneHandle {
     /// Requests for the pane's writer task. Use `try_send` only (see
     /// [`PaneRequest`]).
     pub(crate) tx: mpsc::Sender<PaneRequest>,
+    /// Names the process the pane is running.
+    pub(crate) probe: Box<dyn ProcessProbe>,
     /// Dropped with the handle. The writer watches it separately from the
     /// queue, because it may be stuck writing to a child that is not reading
     /// and so never get to see the queue close.
@@ -80,13 +97,18 @@ pub(crate) struct PaneHandle {
 }
 
 impl PaneHandle {
-    /// A handle that sends requests on `tx`. Also returns the receiver that
-    /// resolves (with an error) when the handle drops, for the writer task.
-    pub(crate) fn new(tx: mpsc::Sender<PaneRequest>) -> (PaneHandle, oneshot::Receiver<()>) {
+    /// A handle that sends requests on `tx` and asks `probe` what the pane
+    /// runs. Also returns the receiver that resolves (with an error) when the
+    /// handle drops, for the writer task.
+    pub(crate) fn new(
+        tx: mpsc::Sender<PaneRequest>,
+        probe: Box<dyn ProcessProbe>,
+    ) -> (PaneHandle, oneshot::Receiver<()>) {
         let (alive_tx, alive_rx) = oneshot::channel();
         (
             PaneHandle {
                 tx,
+                probe,
                 _alive: alive_tx,
             },
             alive_rx,
@@ -176,10 +198,11 @@ impl PaneSpawner for PtySpawner {
             clear_env: false,
         };
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
+        let probe = Box::new(pty.foreground());
         let (reader, writer) = pty.split();
         let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let (handle, alive_rx) = PaneHandle::new(tx);
+        let (handle, alive_rx) = PaneHandle::new(tx, probe);
         tokio::spawn(write_task(writer, rx, alive_rx, hangup_tx));
         tokio::spawn(read_task(
             pane,

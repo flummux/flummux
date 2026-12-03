@@ -120,7 +120,8 @@ if needed.
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
-confined to two small blocks, both in `src/spawn.rs`.
+confined to three small blocks: two in `src/spawn.rs` and one in
+`src/foreground.rs`.
 
 1. A pane's child must be a session leader with its PTY as the controlling
    terminal, so that job control, `SIGHUP` on close and `SIGWINCH` on resize
@@ -132,6 +133,10 @@ confined to two small blocks, both in `src/spawn.rs`.
    `AsyncFd::register`, is `unsafe`: the descriptor must stay open and
    unchanged for the `AsyncFd`'s life. An `OwnedFd` owned by the `AsyncFd`
    meets that.
+3. Naming the foreground process of a PTY, on macOS alone: `proc_name(3)` is
+   the only call that names an arbitrary pid there, and it is a C function. The
+   block hands it a live, writable stack buffer and its length. Linux reads
+   `/proc/<pid>/comm` with `std::fs`.
 
 Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
 wrappers. The quality gate checks the confinement: every other crate root has

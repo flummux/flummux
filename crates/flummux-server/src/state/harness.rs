@@ -1,5 +1,7 @@
 //! A state with fake panes, and shorthands for driving it in tests.
 
+use std::sync::Arc;
+
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
@@ -13,7 +15,9 @@ pub(super) use crate::policy::Policy;
 use crate::pty::SpawnSpec;
 pub(super) use crate::pty::{PaneRequest, SpawnError};
 use crate::settings::ServerConfig;
-use crate::testing::{ManualClock, Receivers, Spawned, fake_state, test_config};
+use crate::testing::{
+    Foreground, ManualClock, Receivers, Spawned, fake_state_running, test_config,
+};
 use flummux_config::{Config, InputMode, Options};
 
 /// The working directory sessions are created in.
@@ -33,6 +37,8 @@ pub(super) struct Harness {
     pub(super) spawned: Spawned,
     pub(super) receivers: Receivers,
     pub(super) clock: ManualClock,
+    /// What every pane reports as its foreground process.
+    pub(super) foreground: Foreground,
 }
 
 impl Harness {
@@ -46,12 +52,15 @@ impl Harness {
 
     /// A harness run by `config`.
     pub(super) fn configured(config: ServerConfig, capacity: usize) -> Harness {
-        let (state, spawned, receivers, clock) = fake_state(config, capacity);
+        let foreground = Foreground::default();
+        let (state, spawned, receivers, clock) =
+            fake_state_running(config, capacity, Arc::clone(&foreground));
         Harness {
             state,
             spawned,
             receivers,
             clock,
+            foreground,
         }
     }
 

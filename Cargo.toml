@@ -28,6 +28,7 @@ tempfile = "3"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+libc = "0.2"
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
 
 [workspace.lints.rust]

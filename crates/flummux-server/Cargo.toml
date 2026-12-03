@@ -12,6 +12,7 @@ alacritty_terminal = { workspace = true }
 flummux-config = { path = "../flummux-config" }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-pty = { path = "../flummux-pty" }
+regex-lite = "0.1"
 rustix = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }

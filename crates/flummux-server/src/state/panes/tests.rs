@@ -293,3 +293,31 @@ fn kill_pane_removes_it_and_relayouts() {
         Err(CommandError::PaneNotFound(P1))
     ));
 }
+
+#[test]
+fn agent_if_pane_command_checked_as_its_branch() {
+    use crate::bindings::{Binding, PanePattern, command_for};
+    use crate::command::{CommandError, CommandKind};
+    use crate::model::ClientId;
+
+    let (mut h, _rx) = Harness::viewing(16);
+    let binding = Binding::IfPaneCommand {
+        pattern: PanePattern::new("^nvim$").unwrap(),
+        then: Box::new(Binding::KillPane),
+        otherwise: Some(Box::new(Binding::ZoomPane)),
+    };
+    let focus = h.state.focus(ClientId(1)).unwrap();
+    let run_as_agent = |h: &mut Harness, process: &str| {
+        *h.foreground.lock().unwrap() = Some(process.to_owned());
+        let branch = h.state.resolve_binding(&binding, focus).unwrap();
+        let command = command_for(branch, ClientId(1), focus).unwrap();
+        h.run(agent(7), command)
+    };
+    let denied = run_as_agent(&mut h, "nvim");
+    assert!(
+        matches!(&denied, Err(CommandError::Denied(d)) if d.kind == CommandKind::KillPane),
+        "{denied:?}"
+    );
+    let allowed = run_as_agent(&mut h, "zsh");
+    assert!(allowed.is_ok(), "{allowed:?}");
+}

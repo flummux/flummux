@@ -12,7 +12,9 @@ use crate::model::PaneId;
 use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
-use crate::testing::{ManualClock, Receivers, Spawned, fake_state, key_table, test_config};
+use crate::testing::{
+    Foreground, ManualClock, Receivers, Spawned, fake_state_running, key_table, test_config,
+};
 
 /// Only a guard against hangs: every wait below ends on a condition.
 const GUARD: Duration = Duration::from_secs(10);
@@ -26,6 +28,8 @@ struct Rig {
     pending: Pending,
     spawned: Spawned,
     receivers: Receivers,
+    /// What every pane reports as its foreground process.
+    foreground: Foreground,
     /// What the state last reported about pulsing highlights.
     animating: watch::Receiver<bool>,
     /// How many ticks the ticker has passed to the state.
@@ -55,7 +59,9 @@ impl Rig {
             keys,
             ..test_config()
         };
-        let (state, spawned, receivers, clock) = fake_state(config, 16);
+        let foreground = Foreground::default();
+        let (state, spawned, receivers, clock) =
+            fake_state_running(config, 16, Arc::clone(&foreground));
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");
@@ -70,6 +76,7 @@ impl Rig {
             pending,
             spawned,
             receivers,
+            foreground,
             animating,
             ticks,
             clock,

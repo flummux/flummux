@@ -183,3 +183,65 @@ fn send_keys_parses_names_and_text() {
         })
     );
 }
+
+fn pattern(source: &str) -> PanePattern {
+    PanePattern::new(source).expect("a valid pattern")
+}
+
+#[test]
+fn if_pane_command_parses_nested_branches() {
+    let line = r#"if-pane-command '^vim$' 'send-keys C-h' 'if-pane-command fzf "select-pane -L" "select-pane -R"'"#;
+    let left = Binding::SelectPane(PaneTarget::Towards(Direction::Left));
+    let right = Binding::SelectPane(PaneTarget::Towards(Direction::Right));
+    let key = SendKey::Key("C-h".parse().expect("a valid key name"));
+    assert_eq!(
+        parse_command(line),
+        Ok(Binding::IfPaneCommand {
+            pattern: pattern("^vim$"),
+            then: Box::new(Binding::SendKeys(vec![key])),
+            otherwise: Some(Box::new(Binding::IfPaneCommand {
+                pattern: pattern("fzf"),
+                then: Box::new(left.clone()),
+                otherwise: Some(Box::new(right)),
+            })),
+        })
+    );
+    assert_eq!(
+        parse_command("if-pane-command vim 'select-pane -L'"),
+        Ok(Binding::IfPaneCommand {
+            pattern: pattern("vim"),
+            then: Box::new(left),
+            otherwise: None,
+        })
+    );
+}
+
+#[test]
+fn if_pane_command_bad_regex_is_error_naming_it() {
+    let err = parse_command("if-pane-command '(vim' 'select-pane -L'").unwrap_err();
+    assert!(
+        matches!(&err, CommandLineError::BadPattern { pattern, .. } if pattern == "(vim"),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("\"(vim\""), "{err}");
+}
+
+#[test]
+fn if_pane_command_bad_branch_is_error() {
+    let err = parse_command("if-pane-command vim 'select-pane -L' 'no-such-command'").unwrap_err();
+    assert_eq!(
+        err,
+        CommandLineError::BadBranch {
+            branch: "no-such-command".into(),
+            source: Box::new(CommandLineError::UnknownCommand("no-such-command".into())),
+        }
+    );
+    assert!(err.to_string().contains("unknown command: no-such-command"));
+    assert_eq!(
+        parse_command("if-pane-command vim"),
+        Err(CommandLineError::MissingArgument {
+            command: "if-pane-command",
+            flag: "THEN"
+        })
+    );
+}

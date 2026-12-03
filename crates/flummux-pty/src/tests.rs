@@ -191,3 +191,27 @@ fn empty_argv_is_rejected() {
     let result = spawn(&PtyCommand::default(), SIZE);
     assert!(matches!(result, Err(PtyError::EmptyCommand)));
 }
+
+#[tokio::test]
+async fn foreground_is_the_shell_then_the_child() {
+    let (pty, mut child) = spawn(&command(&["/bin/sh", "-c", "exec cat"]), SIZE).unwrap();
+    let probe = pty.foreground();
+    let (mut reader, mut writer) = pty.split();
+    // The terminal echoes the line, and `cat` prints it again once it has
+    // replaced the shell, so a second copy means the exec is done.
+    writer.write_all(b"up\n").await.unwrap();
+    read_until(&mut reader, "up", 2).await;
+    assert_eq!(probe.command().as_deref(), Some("cat"));
+    drop((probe, reader, writer));
+    wait(&mut child).await;
+}
+
+#[tokio::test]
+async fn foreground_none_after_exit() {
+    let (pty, mut child) = spawn(&command(&["/bin/sh", "-c", "printf done"]), SIZE).unwrap();
+    let probe = pty.foreground();
+    let (mut reader, _writer) = pty.split();
+    read_all(&mut reader).await;
+    wait(&mut child).await;
+    assert_eq!(probe.command(), None);
+}

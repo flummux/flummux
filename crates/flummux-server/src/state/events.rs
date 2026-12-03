@@ -12,7 +12,7 @@ use flummux_protocol::{DetachReason, ServerMessage, TermModes};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
-use crate::bindings::Bound;
+use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
@@ -172,6 +172,41 @@ impl State {
             Table::Prefix => self.config.keys.get(&key),
             Table::Root => self.config.keys.root(&key),
         }
+    }
+
+    /// The name of the process in `pane`'s foreground, if it can be read.
+    pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
+        let loc = self.locate(pane)?;
+        let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
+        window.panes.get(&pane)?.handle.probe.command()
+    }
+
+    /// The binding that runs for `binding` when a client is looking at
+    /// `focus`: `binding` itself, or the branch of each `if-pane-command` that
+    /// the active pane's foreground process selects. `None` when the branch
+    /// taken is missing. A process whose name cannot be read matches nothing.
+    pub(crate) fn resolve_binding<'a>(
+        &self,
+        binding: &'a Binding,
+        focus: Focus,
+    ) -> Option<&'a Binding> {
+        let Binding::IfPaneCommand {
+            pattern,
+            then,
+            otherwise,
+        } = binding
+        else {
+            return Some(binding);
+        };
+        let matched = self
+            .pane_command(focus.pane)
+            .is_some_and(|name| pattern.is_match(&name));
+        let branch = if matched {
+            Some(then)
+        } else {
+            otherwise.as_ref()
+        };
+        self.resolve_binding(branch?, focus)
     }
 
     /// The terminal modes of `pane`'s screen, if it exists.

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::{Binding, SendKey};
+use super::{Binding, PanePattern, SendKey};
 use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
 use crate::keys::Key;
 
@@ -45,6 +45,23 @@ pub(crate) enum CommandLineError {
         command: &'static str,
         /// The argument as written.
         argument: String,
+    },
+    /// The pattern of an `if-pane-command` is not a regular expression.
+    #[error("invalid pattern {pattern:?} for if-pane-command: {reason}")]
+    BadPattern {
+        /// The pattern as written.
+        pattern: String,
+        /// Why it was refused.
+        reason: String,
+    },
+    /// A branch of an `if-pane-command` is not a command line.
+    #[error("invalid branch {branch:?} for if-pane-command: {source}")]
+    BadBranch {
+        /// The branch as written.
+        branch: String,
+        /// Why it was refused.
+        #[source]
+        source: Box<CommandLineError>,
     },
     /// A flag that needs a value, or a command that needs a flag, has none.
     #[error("{command} needs {flag}")]
@@ -192,7 +209,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 16] = [
+const SPECS: [Spec; 17] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -272,6 +289,10 @@ const SPECS: [Spec; 16] = [
             ..plain("display-message", Build::Fallible(build_display))
         },
     ),
+    Spec {
+        positionals: 3,
+        ..plain("if-pane-command", Build::Fallible(build_if_pane_command))
+    },
     aliased(
         "source",
         Spec {
@@ -378,6 +399,34 @@ fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineE
         return Err(spec.needs("TEXT"));
     }
     Ok(Binding::DisplayMessage(scanned.positional.join(" ")))
+}
+
+/// `if-pane-command PATTERN THEN [ELSE]`: the branches are command lines.
+fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let [pattern, then, rest @ ..] = scanned.positional.as_slice() else {
+        return Err(spec.needs(if scanned.positional.is_empty() {
+            "PATTERN"
+        } else {
+            "THEN"
+        }));
+    };
+    let pattern = PanePattern::new(pattern).map_err(|reason| CommandLineError::BadPattern {
+        pattern: pattern.clone(),
+        reason,
+    })?;
+    let branch = |line: &String| {
+        parse_command(line)
+            .map(Box::new)
+            .map_err(|source| CommandLineError::BadBranch {
+                branch: line.clone(),
+                source: Box::new(source),
+            })
+    };
+    Ok(Binding::IfPaneCommand {
+        pattern,
+        then: branch(then)?,
+        otherwise: rest.first().map(branch).transpose()?,
+    })
 }
 
 /// `source-file [PATH]`.

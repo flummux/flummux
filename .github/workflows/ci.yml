@@ -35,8 +35,8 @@ jobs:
                   status=1
               fi
           done
-          if grep -rnw --exclude=spawn.rs unsafe crates/flummux-pty/src >&2; then
-              echo "flummux-pty: unsafe outside src/spawn.rs" >&2
+          if grep -rnw --exclude=spawn.rs --exclude=foreground.rs unsafe crates/flummux-pty/src >&2; then
+              echo "flummux-pty: unsafe outside src/spawn.rs and src/foreground.rs" >&2
               status=1
           fi
           exit "$status"
