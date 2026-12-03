@@ -160,9 +160,11 @@ fn base_index_above_i32_max_is_rejected() {
 #[test]
 fn display_time_is_in_milliseconds() {
     let default = resolve_with(|_| {}).unwrap();
-    assert_eq!(default.display_time, Duration::from_millis(750));
+    assert_eq!(default.display_time, Some(Duration::from_millis(750)));
     let set = resolve_with(|o| o.display_time = 2000).unwrap();
-    assert_eq!(set.display_time, Duration::from_millis(2000));
+    assert_eq!(set.display_time, Some(Duration::from_millis(2000)));
+    let until_key = resolve_with(|o| o.display_time = 0).unwrap();
+    assert_eq!(until_key.display_time, None);
 }
 
 #[test]

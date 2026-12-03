@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, Cursor, Size, TermModes};
+use flummux_protocol::{Attrs, Color, Cursor, Size, TermModes};
 
 /// Builds a grid of blanks with text written from the start of each row.
 fn grid(size: Size, rows: &[&str]) -> Grid {
@@ -73,7 +73,7 @@ fn assert_runs(u: &FrameUpdate, new: &Grid, expected: &[(u16, u16, usize)]) {
 /// Changes only the foreground colour of one cell.
 fn recolour(g: &mut Grid, row: u16, col: u16) {
     let i = index(g, row, col);
-    g.cells[i].fg = flummux_protocol::Color::Indexed(1);
+    g.cells[i].fg = Color::Indexed(1);
 }
 
 /// Writes a wide character at `col` and its spacer after it.
@@ -227,4 +227,63 @@ fn message_on_an_empty_grid_does_nothing() {
     let mut cells = Vec::new();
     overlay_message(&mut cells, Size::new(0, 0), "hi");
     assert_eq!(cells, []);
+}
+
+/// The bottom row of `g` as `(char, width)` pairs.
+fn row_shape(g: &Grid, row: u16) -> Vec<(char, CellWidth)> {
+    (0..g.size.cols)
+        .map(|c| (at(g, row, c).ch, at(g, row, c).width))
+        .collect()
+}
+
+#[test]
+fn wide_characters_take_a_wide_cell_and_a_spacer() {
+    let g = overlaid(Size::new(6, 1), "漢字");
+    assert_eq!(
+        row_shape(&g, 0),
+        [
+            ('漢', CellWidth::Wide),
+            (' ', CellWidth::WideSpacer),
+            ('字', CellWidth::Wide),
+            (' ', CellWidth::WideSpacer),
+            (' ', CellWidth::Normal),
+            (' ', CellWidth::Normal),
+        ]
+    );
+    assert!((0..6).all(|c| at(&g, 0, c).attrs == Attrs::REVERSE));
+}
+
+#[test]
+fn wide_character_in_the_last_column_is_blank() {
+    let g = overlaid(Size::new(5, 1), "abcd漢");
+    assert_eq!(text(&g, 0), "abcd ");
+    assert!((0..5).all(|c| at(&g, 0, c).width == CellWidth::Normal));
+    let g = overlaid(Size::new(5, 1), "漢字漢字漢字");
+    let widths: Vec<_> = row_shape(&g, 0).into_iter().map(|(_, w)| w).collect();
+    assert_eq!(
+        widths[..4],
+        [
+            CellWidth::Wide,
+            CellWidth::WideSpacer,
+            CellWidth::Wide,
+            CellWidth::WideSpacer
+        ]
+    );
+    assert_eq!(widths[4], CellWidth::Normal);
+}
+
+#[test]
+fn combining_marks_stay_on_their_cell() {
+    let g = overlaid(Size::new(4, 1), "e\u{301}x");
+    assert_eq!(at(&g, 0, 0).ch, 'e');
+    assert_eq!(at(&g, 0, 0).zerowidth, ['\u{301}']);
+    assert_eq!(at(&g, 0, 1).ch, 'x');
+}
+
+#[test]
+fn escape_sequences_in_a_message_are_not_interpreted() {
+    let g = overlaid(Size::new(12, 2), "a\x1b[31mb\u{9b}2Jc\x7f");
+    assert_eq!(text(&g, 1), "a [31mb 2Jc ");
+    assert_eq!(at(&g, 1, 0).attrs, Attrs::REVERSE);
+    assert_eq!(at(&g, 1, 2).fg, Color::Default);
 }

@@ -180,7 +180,7 @@ fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
 }
 
 #[test]
-fn display_time_zero_shows_no_message() {
+fn display_time_zero_keeps_the_message_until_a_key() {
     let mut h = Harness::with_options(|o| o.display_time = 0);
     let _rx = h.client(1, 80, 24);
     h.create(Some("a"));
@@ -191,5 +191,9 @@ fn display_time_zero_shows_no_message() {
     };
     h.run(human(1), cmd).unwrap();
     assert_eq!(h.state.next_deadline(), None);
+    h.clock.advance(Duration::from_secs(3600));
+    h.state.expire_messages();
+    assert!(h.state.clients[&ClientId(1)].message.is_some());
+    h.state.feed_keys(ClientId(1), b"x");
     assert!(h.state.clients[&ClientId(1)].message.is_none());
 }

@@ -82,23 +82,21 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// Shows `text` on `client`'s bottom row for `display-time`, replacing
-    /// any message already there. With a `display-time` of zero nothing is
-    /// shown.
+    /// Shows `text` on `client`'s bottom row for `display-time`, or until
+    /// the client types a key when that is zero, replacing any message
+    /// already there.
     pub(super) fn display_message(
         &mut self,
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        let expiry = self.clock.now() + self.config.display_time;
+        let expiry = self.config.display_time.map(|time| self.clock.now() + time);
         let entry = self
             .clients
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
-        if !self.config.display_time.is_zero() {
-            entry.message = Some((text, expiry));
-            self.redraw_message(client);
-        }
+        entry.message = Some((text, expiry));
+        self.redraw_message(client);
         Ok(Outcome::MessageShown)
     }
 
@@ -117,7 +115,7 @@ impl State {
         let due: Vec<ClientId> = self
             .clients
             .iter()
-            .filter(|(_, entry)| entry.message.as_ref().is_some_and(|(_, at)| *at <= now))
+            .filter(|(_, entry)| matches!(entry.message, Some((_, Some(at))) if at <= now))
             .map(|(&id, _)| id)
             .collect();
         for id in due {
@@ -156,8 +154,8 @@ impl State {
     /// messaged: the first of every pending timer. Add new timers here.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
-        let messages = self.clients.values().filter_map(|c| c.message.as_ref());
-        key_timers.chain(messages.map(|(_, expiry)| *expiry)).min()
+        let messages = self.clients.values().filter_map(|c| c.message.as_ref()?.1);
+        key_timers.chain(messages).min()
     }
 
     /// How long until [`State::next_deadline`], by the state's clock, zero if

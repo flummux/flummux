@@ -13,7 +13,7 @@ pub(super) use crate::policy::Policy;
 use crate::pty::SpawnSpec;
 pub(super) use crate::pty::{PaneRequest, SpawnError};
 use crate::settings::ServerConfig;
-use crate::testing::{Receivers, Spawned, fake_state, test_config};
+use crate::testing::{ManualClock, Receivers, Spawned, fake_state, test_config};
 use flummux_config::{Config, InputMode, Options};
 
 /// The working directory sessions are created in.
@@ -32,6 +32,7 @@ pub(super) struct Harness {
     pub(super) state: State,
     pub(super) spawned: Spawned,
     pub(super) receivers: Receivers,
+    pub(super) clock: ManualClock,
 }
 
 impl Harness {
@@ -45,11 +46,12 @@ impl Harness {
 
     /// A harness run by `config`.
     pub(super) fn configured(config: ServerConfig, capacity: usize) -> Harness {
-        let (state, spawned, receivers, _clock) = fake_state(config, capacity);
+        let (state, spawned, receivers, clock) = fake_state(config, capacity);
         Harness {
             state,
             spawned,
             receivers,
+            clock,
         }
     }
 
