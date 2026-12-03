@@ -15,7 +15,7 @@ use super::State;
 use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
-use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
+use crate::model::{ClientEntry, ClientId, Focus, Highlight, Message, PaneId, SessionId};
 use crate::pty::PaneRequest;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
@@ -76,11 +76,18 @@ impl State {
     /// clients.
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         let now = self.clock.now();
-        self.clear_message(client);
-        self.clients
+        let actions = self
+            .clients
             .get_mut(&client)
             .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if actions
+            .iter()
+            .any(|action| matches!(action, InputAction::Key { .. } | InputAction::Forward(_)))
+        {
+            self.clear_message(client);
+        }
+        actions
     }
 
     /// Shows `text` on `client`'s bottom row for `display-time`, or until
@@ -96,7 +103,7 @@ impl State {
             .clients
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
-        entry.message = Some((text, expiry));
+        entry.message = Some(Message::new(text, entry.size.cols, expiry));
         self.redraw_message(client);
         Ok(Outcome::MessageShown)
     }
@@ -116,7 +123,7 @@ impl State {
         let due: Vec<ClientId> = self
             .clients
             .iter()
-            .filter(|(_, entry)| matches!(entry.message, Some((_, Some(at))) if at <= now))
+            .filter(|(_, entry)| matches!(&entry.message, Some(Message { expiry: Some(at), .. }) if *at <= now))
             .map(|(&id, _)| id)
             .collect();
         for id in due {
@@ -155,7 +162,10 @@ impl State {
     /// messaged: the first of every pending timer. Add new timers here.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
-        let messages = self.clients.values().filter_map(|c| c.message.as_ref()?.1);
+        let messages = self
+            .clients
+            .values()
+            .filter_map(|c| c.message.as_ref()?.expiry);
         key_timers.chain(messages).min()
     }
 
@@ -551,8 +561,8 @@ impl State {
 /// `last_frame` stays as it was because the client never saw the new one.
 fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) -> Delivery {
     let mut grid = compose(client.size, view, look);
-    if let Some((text, _)) = &client.message {
-        overlay_message(&mut grid.cells, grid.size, text);
+    if let Some(message) = &client.message {
+        overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
     let prev = if client.needs_full {
         None

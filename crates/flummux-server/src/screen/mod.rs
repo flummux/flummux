@@ -92,6 +92,11 @@ pub(crate) fn new_screen(size: Size, history: usize) -> Box<dyn Screen> {
     Box::new(AlacrittyScreen::new(size, history))
 }
 
+/// The farthest one scroll may reach. alacritty adds the count to the display
+/// offset in an `i32`, so the count is held to half its range, which still
+/// covers any history there can be.
+const MAX_SCROLL_REACH: i32 = i32::MAX / 2;
+
 /// Rows the scratch screen of [`line_cells`] has: a line of `cols`
 /// characters, each at most two cells wide, wraps onto at most two more.
 const LINE_ROWS: u16 = 3;
@@ -297,7 +302,11 @@ impl Screen for AlacrittyScreen {
     }
 
     fn scroll(&mut self, lines: i32) {
-        self.term.scroll_display(Scroll::Delta(lines));
+        let reach = i32::try_from(self.term.grid().history_size())
+            .unwrap_or(i32::MAX)
+            .min(MAX_SCROLL_REACH);
+        self.term
+            .scroll_display(Scroll::Delta(lines.clamp(-reach, reach)));
     }
 
     fn scroll_position(&self) -> (usize, usize) {

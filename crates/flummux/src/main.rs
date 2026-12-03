@@ -31,9 +31,10 @@ const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 #[derive(Debug, Parser)]
 #[command(name = "flummux", version, about)]
 struct Cli {
-    /// Name of the server to talk to; each name is a separate server. Inside
-    /// a pane, the pane's own server unless given. After a command word,
-    /// `-L` belongs to the command.
+    /// Name of the server to talk to; each name is a separate server. A
+    /// command word run inside a pane talks to the pane's own server unless
+    /// this is given; `new`, `attach` and `server` use the default socket
+    /// unless it is. After a command word, `-L` belongs to the command.
     #[arg(short = 'L', global = true)]
     socket_name: Option<String>,
     /// Config file to read when this starts a server; ignored if one is

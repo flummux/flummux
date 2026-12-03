@@ -43,8 +43,8 @@ impl State {
     }
 
     /// The active pane of the active window of each session that has an
-    /// attached client whose terminal has focus, with the client attached
-    /// last.
+    /// attached client whose terminal has focus, with the client that connected
+    /// last (the highest [`ClientId`]).
     fn focused_panes(&self) -> Focused {
         let mut clients: Vec<_> = self
             .clients

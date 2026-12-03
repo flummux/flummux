@@ -135,6 +135,19 @@ fn a_long_ascii_read_scrolls_into_history_whole() {
 }
 
 #[test]
+fn scrolling_by_the_extreme_counts_stays_within_history() {
+    let mut s = scrolled_screen(3, 100, 20);
+    s.scroll(1);
+    s.scroll(i32::MAX);
+    assert_eq!(s.scroll_position(), (17, 17));
+    s.scroll(i32::MIN);
+    assert_eq!(s.scroll_position(), (0, 17));
+    s.scroll(5);
+    s.scroll(i32::MIN);
+    assert_eq!(s.scroll_position(), (0, 17));
+}
+
+#[test]
 fn scroll_and_snapshot_show_history() {
     let mut s = scrolled_screen(3, 100, 20);
     assert_eq!(text_row(&s.snapshot(), 0), "l17");

@@ -72,9 +72,6 @@ impl State {
             }
             _ => Requester::Cli(client),
         };
-        if matches!(binding, Binding::SendKeys(_)) && self.pane_modes(focus.pane).is_none() {
-            return Err(CommandError::PaneNotFound(focus.pane).into());
-        }
         let Some(cmd) = self.command_for_binding(binding, requester, focus) else {
             return Ok(None);
         };

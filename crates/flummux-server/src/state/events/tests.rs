@@ -1,3 +1,4 @@
+use flummux_config::Options;
 use flummux_protocol::{Attrs, Color, Size};
 
 use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
@@ -174,26 +175,79 @@ fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
     h.run(human(1), show(1, "first")).unwrap();
     h.run(human(1), show(1, "second")).unwrap();
     let shown = h.state.clients[&ClientId(1)].message.clone();
-    assert_eq!(shown.map(|(text, _)| text).as_deref(), Some("second"));
+    assert_eq!(shown.map(|m| m.text).as_deref(), Some("second"));
     let err = h.run(human(1), show(7, "x")).unwrap_err();
     assert_eq!(err.to_string(), "can't find client: client 7");
 }
 
-#[test]
-fn display_time_zero_keeps_the_message_until_a_key() {
-    let mut h = Harness::with_options(|o| o.display_time = 0);
-    let _rx = h.client(1, 80, 24);
-    h.create(Some("a"));
-    h.attach(1, Some("a")).unwrap();
+/// Shows `text` on client 1's bottom row.
+fn show_message(h: &mut Harness, text: &str) {
     let cmd = Command::DisplayMessage {
         client: ClientId(1),
-        text: "hi".into(),
+        text: text.into(),
     };
     h.run(human(1), cmd).unwrap();
+}
+
+/// A harness with `edit` applied to its options and the message "hi" on
+/// client 1, which stays until a key because `display-time` is 0.
+fn harness_with_lasting_message(
+    edit: impl FnOnce(&mut Options),
+) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let mut h = Harness::with_options(|o| {
+        o.display_time = 0;
+        edit(o);
+    });
+    let rx = h.client(1, 80, 24);
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    show_message(&mut h, "hi");
+    (h, rx)
+}
+
+fn has_message(h: &Harness) -> bool {
+    h.state.clients[&ClientId(1)].message.is_some()
+}
+
+#[test]
+fn host_reports_do_not_clear_the_message_but_keys_do() {
+    let (mut h, _rx) = harness_with_lasting_message(|o| {
+        o.focus_events = true;
+        o.mouse = true;
+    });
+    h.state.feed_keys(ClientId(1), b"\x1b[O\x1b[I");
+    h.state.feed_keys(ClientId(1), b"\x1b[<0;5;5M\x1b[<0;5;5m");
+    assert!(has_message(&h));
+    h.state.feed_keys(ClientId(1), b"x");
+    assert!(!has_message(&h));
+}
+
+#[test]
+fn message_is_laid_out_again_when_the_client_resizes() {
+    let (mut h, _rx) = Harness::viewing(16);
+    show_message(&mut h, "a long message");
+    let cells = |h: &Harness| {
+        h.state.clients[&ClientId(1)]
+            .message
+            .as_ref()
+            .unwrap()
+            .cells
+            .len()
+    };
+    assert_eq!(cells(&h), 80);
+    h.state
+        .resize_client(ClientId(1), Size::new(5, 24))
+        .unwrap();
+    assert_eq!(cells(&h), 5);
+}
+
+#[test]
+fn display_time_zero_keeps_the_message_until_a_key() {
+    let (mut h, _rx) = harness_with_lasting_message(|_| {});
     assert_eq!(h.state.next_deadline(), None);
     h.clock.advance(Duration::from_secs(3600));
     h.state.expire_messages();
-    assert!(h.state.clients[&ClientId(1)].message.is_some());
+    assert!(has_message(&h));
     h.state.feed_keys(ClientId(1), b"x");
-    assert!(h.state.clients[&ClientId(1)].message.is_none());
+    assert!(!has_message(&h));
 }

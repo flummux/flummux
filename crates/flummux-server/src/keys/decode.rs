@@ -1,5 +1,5 @@
-//! Splits a client's raw input into bytes for the pane and keys typed after
-//! the prefix.
+//! Splits a client's raw input into bytes for the pane, keys typed after the
+//! prefix or bound at the root, mouse events and focus reports.
 
 use std::time::{Duration, Instant};
 
