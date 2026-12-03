@@ -55,13 +55,12 @@ pub(crate) enum CommandLineError {
         reason: String,
     },
     /// A branch of an `if-pane-command` is not a command line.
-    #[error("invalid branch {branch:?} for if-pane-command: {source}")]
+    #[error("invalid branch {branch:?} for if-pane-command: {reason}")]
     BadBranch {
         /// The branch as written.
         branch: String,
         /// Why it was refused.
-        #[source]
-        source: Box<CommandLineError>,
+        reason: Box<CommandLineError>,
     },
     /// A flag that needs a value, or a command that needs a flag, has none.
     #[error("{command} needs {flag}")]
@@ -417,9 +416,9 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
     let branch = |line: &String| {
         parse_command(line)
             .map(Box::new)
-            .map_err(|source| CommandLineError::BadBranch {
+            .map_err(|reason| CommandLineError::BadBranch {
                 branch: line.clone(),
-                source: Box::new(source),
+                reason: Box::new(reason),
             })
     };
     Ok(Binding::IfPaneCommand {

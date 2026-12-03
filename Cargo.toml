@@ -29,11 +29,12 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 libc = "0.2"
+regex-lite = "0.1"
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
 
 [workspace.lints.rust]
-# Denied rather than forbidden so that `flummux-pty/src/spawn.rs`, and only it,
-# can `expect` it. Every other crate root re-forbids it, which the gate checks.
+# Denied rather than forbidden so that `flummux-pty/src/spawn.rs` and
+# `foreground.rs`, and only they, can `expect` it. Every other crate root re-forbids it, which the gate checks.
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"

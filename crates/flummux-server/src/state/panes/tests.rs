@@ -297,7 +297,7 @@ fn kill_pane_removes_it_and_relayouts() {
 #[test]
 fn agent_if_pane_command_checked_as_its_branch() {
     use crate::bindings::{Binding, PanePattern, command_for};
-    use crate::command::{CommandError, CommandKind};
+    use crate::command::CommandKind;
     use crate::model::ClientId;
 
     let (mut h, _rx) = Harness::viewing(16);
