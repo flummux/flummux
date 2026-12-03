@@ -218,6 +218,15 @@ pub enum Command {
         /// Whether the new window becomes the session's active window.
         focus: bool,
     },
+    /// Move what a pane shows back into its history, or forward again. Only
+    /// the view moves; the pane's program notices nothing.
+    ScrollPane {
+        /// The pane to scroll.
+        pane: PaneId,
+        /// How many lines to move back into history; negative moves towards
+        /// live output.
+        lines: i32,
+    },
     /// Show a message on a client's bottom row until `display-time` passes
     /// or the client types a key.
     DisplayMessage {
@@ -269,6 +278,8 @@ pub enum CommandKind {
     KillPane,
     /// [`Command::BreakPane`].
     BreakPane,
+    /// [`Command::ScrollPane`].
+    ScrollPane,
     /// [`Command::DisplayMessage`].
     DisplayMessage,
     /// [`Command::SourceFile`].
@@ -277,11 +288,11 @@ pub enum CommandKind {
 
 impl CommandKind {
     /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 15] = {
+    pub const ALL: [CommandKind; 16] = {
         use CommandKind::{
             AttachClient, BreakPane, DetachClient, DisplayMessage, KillPane, NewSession, NewWindow,
-            ResizeClient, ResizePane, SelectPane, SelectWindow, SendInput, SourceFile, SplitPane,
-            ZoomPane,
+            ResizeClient, ResizePane, ScrollPane, SelectPane, SelectWindow, SendInput, SourceFile,
+            SplitPane, ZoomPane,
         };
         [
             NewSession,
@@ -297,6 +308,7 @@ impl CommandKind {
             ZoomPane,
             KillPane,
             BreakPane,
+            ScrollPane,
             DisplayMessage,
             SourceFile,
         ]
@@ -327,6 +339,7 @@ impl fmt::Display for CommandKind {
             CommandKind::ZoomPane => "zoom-pane",
             CommandKind::KillPane => "kill-pane",
             CommandKind::BreakPane => "break-pane",
+            CommandKind::ScrollPane => "scroll-pane",
             CommandKind::DisplayMessage => "display-message",
             CommandKind::SourceFile => "source-file",
         })
@@ -363,6 +376,7 @@ kind_by_name!(
     ZoomPane,
     KillPane,
     BreakPane,
+    ScrollPane,
     DisplayMessage,
     SourceFile,
 );
@@ -441,6 +455,8 @@ pub enum Outcome {
         /// The new window.
         window: WindowId,
     },
+    /// A pane's view was moved.
+    PaneScrolled,
     /// A message was put on a client's screen.
     MessageShown,
     /// A configuration reload was queued; the result is applied when the
@@ -577,6 +593,13 @@ mod tests {
             ),
             (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
             (break_pane(true), CommandKind::BreakPane),
+            (
+                Command::ScrollPane {
+                    pane: PaneId(0),
+                    lines: 3,
+                },
+                CommandKind::ScrollPane,
+            ),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);

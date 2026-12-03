@@ -17,6 +17,8 @@ const FALLBACK_SHELL: &str = "/bin/sh";
 const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
 /// The highest `escape-time` in milliseconds, as in tmux.
 const MAX_ESCAPE_TIME: u32 = 10_000;
+/// The highest `history-limit`: a million lines of history per pane.
+const MAX_HISTORY_LIMIT: u32 = 1_000_000;
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +56,8 @@ pub(crate) struct PaneDefaults {
     pub(crate) command: Vec<String>,
     /// `TERM` in every pane.
     pub(crate) term: String,
+    /// Lines of scrollback a new pane keeps.
+    pub(crate) history: usize,
 }
 
 /// Everything the server takes from the configuration, resolved and checked.
@@ -95,6 +99,12 @@ impl ServerConfig {
             return Err(SettingsError::option(
                 "escape-time",
                 format!("cannot exceed {MAX_ESCAPE_TIME}"),
+            ));
+        }
+        if options.history_limit > MAX_HISTORY_LIMIT {
+            return Err(SettingsError::option(
+                "history-limit",
+                format!("cannot exceed {MAX_HISTORY_LIMIT}"),
             ));
         }
         let specs = config.bindings().map_err(binding_error)?;
@@ -228,6 +238,7 @@ fn pane_defaults(
     Ok(PaneDefaults {
         command,
         term: options.default_terminal.clone(),
+        history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
     })
 }
 

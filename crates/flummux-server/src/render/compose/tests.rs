@@ -2,7 +2,7 @@ use super::super::tests::{at, snapshot, text};
 use super::super::*;
 use super::*;
 use flummux_config::BorderLines;
-use flummux_protocol::{Attrs, Color, TermModes};
+use flummux_protocol::{Attrs, CellWidth, Color, TermModes};
 
 /// The default look's active border colour (palette green).
 const ACTIVE_BORDER: Color = Color::Indexed(2);
@@ -30,6 +30,7 @@ fn pane(rect: Rect, snapshot: Snapshot) -> PaneView {
         rect,
         snapshot,
         border: None,
+        scroll: None,
     }
 }
 
@@ -405,4 +406,47 @@ fn double_lines_are_drawn() {
     assert_eq!(at(&g, 0, 3).ch, '║');
     assert_eq!(at(&g, 2, 3).ch, '╠');
     assert_eq!(at(&g, 2, 5).ch, '═');
+}
+
+/// `view` with its only pane scrolled `offset` lines into `history`.
+fn scrolled(mut view: View, offset: usize, history: usize) -> View {
+    view.panes[0].scroll = Some((offset, history));
+    view
+}
+
+#[test]
+fn scroll_marker_drawn() {
+    let rect = r(2, 1, 12, 3);
+    let view = scrolled(one(rect, snap(12, 3, &["abcdefghijkl"])), 7, 120);
+    let grid = draw(Size::new(20, 5), &view);
+    assert_eq!(&text(&grid, 1)[2..14], "abcde[7/120]");
+    assert!((7..14).all(|col| at(&grid, 1, col).attrs == Attrs::REVERSE));
+    assert_eq!(
+        at(&grid, 1, 6).attrs,
+        Attrs::EMPTY,
+        "only the marker is reversed"
+    );
+    assert_eq!(text(&grid, 2).trim(), "", "other rows are untouched");
+}
+
+#[test]
+fn scroll_marker_is_cut_to_the_pane_and_the_client() {
+    let narrow = scrolled(one(r(0, 0, 4, 2), snap(4, 2, &[])), 7, 120);
+    assert_eq!(text(&draw(Size::new(10, 2), &narrow), 0), "[7/1      ");
+    let clipped = scrolled(one(r(6, 0, 8, 2), snap(8, 2, &[])), 7, 120);
+    assert_eq!(text(&draw(Size::new(10, 2), &clipped), 0), "      [7/1");
+    let outside = scrolled(one(r(0, 5, 4, 2), snap(4, 2, &[])), 7, 120);
+    assert_eq!(text(&draw(Size::new(10, 2), &outside), 0), " ".repeat(10));
+}
+
+#[test]
+fn scroll_marker_over_a_wide_character_leaves_no_orphan() {
+    let mut pane = snap(8, 1, &[]);
+    pane.cells[2].ch = '世';
+    pane.cells[2].width = CellWidth::Wide;
+    pane.cells[3].width = CellWidth::WideSpacer;
+    let grid = draw(Size::new(8, 1), &scrolled(one(r(0, 0, 8, 1), pane), 1, 2));
+    assert_eq!(text(&grid, 0).trim(), "[1/2]");
+    assert_eq!(at(&grid, 0, 2).width, CellWidth::Normal);
+    assert_eq!(at(&grid, 0, 3).width, CellWidth::Normal);
 }

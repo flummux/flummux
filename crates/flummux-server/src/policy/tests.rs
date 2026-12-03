@@ -89,6 +89,11 @@ fn agent_resize_and_zoom_pane_allowed_in_safe_mode() {
     assert_safe(&[CommandKind::ResizePane, CommandKind::ZoomPane]);
 }
 
+#[test]
+fn agent_scroll_pane_allowed() {
+    assert_safe(&[CommandKind::ScrollPane]);
+}
+
 /// One `assert_dangerous_only` test per kind, so each kind's policy test
 /// is named after it.
 macro_rules! dangerous_only_tests {
@@ -180,6 +185,7 @@ fn command_kind_names_are_kebab_case() {
     assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
     assert_eq!(CommandKind::ResizePane.to_string(), "resize-pane");
     assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
+    assert_eq!(CommandKind::ScrollPane.to_string(), "scroll-pane");
     assert_eq!(CommandKind::SourceFile.to_string(), "source-file");
 }
 

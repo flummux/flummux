@@ -8,6 +8,7 @@ mod compose;
 mod glyphs;
 mod highlight;
 mod message;
+mod scroll_marker;
 mod style;
 
 use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};

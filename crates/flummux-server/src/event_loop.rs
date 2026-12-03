@@ -381,6 +381,7 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
         | Outcome::ZoomToggled { .. }
         | Outcome::PaneKilled
         | Outcome::PaneBroken { .. }
+        | Outcome::PaneScrolled
         | Outcome::MessageShown
         | Outcome::ReloadQueued => None,
     }

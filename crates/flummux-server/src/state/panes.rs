@@ -14,14 +14,32 @@ impl State {
         pane: PaneId,
         bytes: Vec<u8>,
     ) -> Result<Outcome, CommandError> {
-        let target = self
-            .pane_mut(pane)
-            .ok_or(CommandError::PaneNotFound(pane))?;
+        let (session, target) = self.pane_in_session_mut(pane)?;
         match target.handle.tx.try_send(PaneRequest::Write(bytes)) {
-            Ok(()) => Ok(Outcome::InputSent),
+            Ok(()) => {
+                if target.screen.scroll_position().0 > 0 {
+                    target.screen.reset_scroll();
+                    self.mark_dirty(session);
+                }
+                Ok(Outcome::InputSent)
+            }
             Err(TrySendError::Full(_)) => Err(CommandError::PaneBusy(pane)),
             Err(TrySendError::Closed(_)) => Err(CommandError::PaneNotFound(pane)),
         }
+    }
+
+    pub(super) fn scroll_pane(
+        &mut self,
+        pane: PaneId,
+        lines: i32,
+    ) -> Result<Outcome, CommandError> {
+        let (session, target) = self.pane_in_session_mut(pane)?;
+        let before = target.screen.scroll_position();
+        target.screen.scroll(lines);
+        if target.screen.scroll_position() != before {
+            self.mark_dirty(session);
+        }
+        Ok(Outcome::PaneScrolled)
     }
 
     pub(super) fn split_pane(

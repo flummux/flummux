@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
@@ -40,8 +41,15 @@ pub(crate) trait Screen: Send {
         expect(dead_code, reason = "only tests read a screen's size back")
     )]
     fn size(&self) -> Size;
-    /// Copies out the visible screen.
+    /// Copies out the visible screen, at the scroll offset.
     fn snapshot(&self) -> Snapshot;
+    /// Moves the view `lines` back into history; negative moves it towards
+    /// live output. The view stops at the oldest line and at the live screen.
+    fn scroll(&mut self, lines: i32);
+    /// How far back the view is, and how many lines of history there are.
+    fn scroll_position(&self) -> (usize, usize);
+    /// Returns the view to live output.
+    fn reset_scroll(&mut self);
     /// Everything the program running in the pane asked of its terminal that
     /// changes what input must be sent.
     fn pane_modes(&self) -> PaneModes;
@@ -78,8 +86,8 @@ pub(crate) struct PaneModes {
 }
 
 /// Creates the default emulator.
-pub(crate) fn new_screen(size: Size) -> Box<dyn Screen> {
-    Box::new(AlacrittyScreen::new(size))
+pub(crate) fn new_screen(size: Size, history: usize) -> Box<dyn Screen> {
+    Box::new(AlacrittyScreen::new(size, history))
 }
 
 /// Rows the scratch screen of [`line_cells`] has: a line of `cols`
@@ -100,7 +108,7 @@ pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(usize::from(cols))
         .collect();
-    let mut screen = new_screen(Size::new(cols, LINE_ROWS));
+    let mut screen = new_screen(Size::new(cols, LINE_ROWS), 0);
     screen.feed(plain.as_bytes());
     let mut cells = screen.snapshot().cells;
     cells.truncate(usize::from(cols));
@@ -150,11 +158,17 @@ struct AlacrittyScreen {
     size: Size,
 }
 
+/// Bytes of a read the parser takes between two trims of the visible grid's
+/// combining marks, when the read has any non-ASCII byte. A chunk has room
+/// for at most 256 two-byte marks, so a cell trimmed to [`flummux_protocol::MAX_ZEROWIDTH`]
+/// never holds more than `MAX_ZEROWIDTH + 256` before the next trim.
+const CAP_CHUNK: usize = 512;
+
 impl AlacrittyScreen {
-    fn new(size: Size) -> Self {
+    fn new(size: Size, history: usize) -> Self {
         let replies = Replies::default();
         let config = Config {
-            scrolling_history: 0,
+            scrolling_history: history,
             ..Config::default()
         };
         let term = Term::new(config, &Dims(size), replies.clone());
@@ -187,16 +201,19 @@ fn ascii_only(bytes: &[u8]) -> Vec<u8> {
 impl AlacrittyScreen {
     /// Enforces the per-cell combining-mark limit on the visible grid. The
     /// emulator stores every mark it is fed, so a pane could otherwise grow the
-    /// daemon's memory without bound. Marks attach to the cell before the
-    /// cursor, so one read overshoots by at most its own size before this trims
-    /// it.
+    /// daemon's memory without bound, and a row that scrolls into history is
+    /// out of this function's reach for good.
     ///
-    /// TODO: revisit when `alacritty_terminal` is next updated. 0.26.0 has no
-    /// per-cell limit, but upstream's development branch fixes "unbounded
-    /// per-cell memory usage for zero-width cells". Once a release with that
-    /// fix is pinned, this workaround (and `convert::cap_zerowidth`) can go,
-    /// and scrollback (disabled in `AlacrittyScreen::new` because history
-    /// escapes this cap) can be turned back on.
+    /// That is why [`Screen::feed`] calls this after every [`CAP_CHUNK`] bytes
+    /// of a read that has a non-ASCII byte, which every mark has. Marks attach
+    /// to the cell before the cursor, so a row can only gain them while it is
+    /// visible, and one chunk adds at most `CAP_CHUNK / 2` of them before the
+    /// next trim. A row in history therefore carries at most
+    /// [`flummux_protocol::MAX_ZEROWIDTH`] plus that many marks per cell.
+    ///
+    /// TODO: when `alacritty_terminal` releases its fix for unbounded per-cell
+    /// zero-width memory (0.26.0 has none), pin it and drop this workaround,
+    /// the chunking and `convert::cap_zerowidth`.
     fn cap_zerowidth(&mut self) {
         let grid = self.term.grid_mut();
         for line in 0..grid.screen_lines() {
@@ -229,12 +246,22 @@ fn blank_unpaired_halves(row: &mut [Cell]) {
 
 impl Screen for AlacrittyScreen {
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        if self.size.cols == 1 {
-            self.parser.advance(&mut self.term, &ascii_only(bytes));
+        let filtered;
+        let bytes = if self.size.cols == 1 {
+            filtered = ascii_only(bytes);
+            &filtered
         } else {
+            bytes
+        };
+        if bytes.is_ascii() {
             self.parser.advance(&mut self.term, bytes);
+            self.cap_zerowidth();
+        } else {
+            for chunk in bytes.chunks(CAP_CHUNK) {
+                self.parser.advance(&mut self.term, chunk);
+                self.cap_zerowidth();
+            }
         }
-        self.cap_zerowidth();
         std::mem::take(
             &mut *self
                 .replies
@@ -255,10 +282,13 @@ impl Screen for AlacrittyScreen {
 
     fn snapshot(&self) -> Snapshot {
         let grid = self.term.grid();
+        let (offset, _) = self.scroll_position();
+        let offset = i32::try_from(offset).unwrap_or(0);
         let mut cells = Vec::with_capacity(self.size.area());
         for row in 0..self.size.rows {
             for col in 0..self.size.cols {
-                let point = Point::new(Line(i32::from(row)), Column(usize::from(col)));
+                let line = Line(i32::from(row) - offset);
+                let point = Point::new(line, Column(usize::from(col)));
                 cells.push(convert::cell(&grid[point]));
             }
             let row_start = cells.len() - usize::from(self.size.cols);
@@ -274,10 +304,24 @@ impl Screen for AlacrittyScreen {
                 col: u16::try_from(cursor.column.0)
                     .unwrap_or(0)
                     .min(self.size.cols.saturating_sub(1)),
-                visible: mode.contains(TermMode::SHOW_CURSOR),
+                visible: mode.contains(TermMode::SHOW_CURSOR) && offset == 0,
             },
             modes: convert::modes(mode),
         }
+    }
+
+    fn scroll(&mut self, lines: i32) {
+        self.term.scroll_display(Scroll::Delta(lines));
+    }
+
+    fn scroll_position(&self) -> (usize, usize) {
+        let grid = self.term.grid();
+        let history = grid.history_size();
+        (grid.display_offset().min(history), history)
+    }
+
+    fn reset_scroll(&mut self) {
+        self.term.scroll_display(Scroll::Bottom);
     }
 
     fn pane_modes(&self) -> PaneModes {

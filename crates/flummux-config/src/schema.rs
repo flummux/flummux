@@ -35,6 +35,8 @@ pub struct Options {
     /// Whether the host terminal reports gaining and losing focus, and panes
     /// that ask are told.
     pub focus_events: bool,
+    /// Lines of scrollback each new pane keeps. At most 1000000.
+    pub history_limit: u32,
     /// Milliseconds a `display-message` stays on screen unless a key is
     /// typed first; 0 keeps it until a key is typed.
     pub display_time: u32,
@@ -69,6 +71,7 @@ impl Default for Options {
             escape_time: 10,
             mouse: false,
             focus_events: false,
+            history_limit: 2000,
             display_time: 750,
             base_index: 0,
             renumber_windows: false,

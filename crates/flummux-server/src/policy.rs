@@ -32,6 +32,7 @@ pub(crate) fn access(kind: CommandKind) -> Access {
         | CommandKind::NewWindow
         | CommandKind::ResizePane
         | CommandKind::ZoomPane
+        | CommandKind::ScrollPane
         | CommandKind::BreakPane => Access::Safe,
         CommandKind::AttachClient
         | CommandKind::DetachClient

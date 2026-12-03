@@ -50,6 +50,7 @@ repeat-time = 500                    # ms; 0 turns repeat off
 escape-time = 10                     # ms a lone Escape is held; 0 never waits
 mouse = false                        # click to focus, drag borders, pass the mouse to apps
 focus-events = false                 # tell panes that ask when focus moves
+history-limit = 2000                 # lines of scrollback in each new pane
 display-time = 750                   # ms a message stays on screen; 0 keeps it until a key
 base-index = 0
 renumber-windows = false
@@ -260,8 +261,12 @@ With `mouse = true` the client asks the host terminal to report the mouse
   inside it, with coordinates relative to the pane, in SGR form if the program
   asked for it and in the older X10 form otherwise (X10 cannot report
   coordinates past 222). That includes the click that focused the pane and the
-  mouse wheel. Wheel turns over a pane whose program did not ask for the mouse
-  do nothing yet.
+  mouse wheel.
+- Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
+  alternate screen, where programs such as `less` and Vim draw, a turn sends 3
+  Up or Down arrow keys instead. A pane scrolled back shows `[offset/history]`
+  in its top-right corner. Scrolling forward to the bottom, or typing into the
+  pane, returns it to live output.
 - In a zoomed window only the zoomed pane can be hit.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is
@@ -292,6 +297,7 @@ for at least 1 ms, as with `mouse`.
 | `escape-time` | See above |
 | `mouse` | See above |
 | `focus-events` | See above |
+| `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints |
 | `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
@@ -360,6 +366,7 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `new-window` | safe: allowed |
 | `resize-pane` | safe: allowed |
 | `zoom-pane` | safe: allowed |
+| `scroll-pane` | safe: allowed (the wheel scrolls history; it only moves the view) |
 | `break-pane` | safe: allowed (focusing the new window also needs `select-window`) |
 | `attach-client` | dangerous: denied |
 | `detach-client` | dangerous: denied |
@@ -389,7 +396,6 @@ bad, nothing changes and the error is logged.
 - Key tables other than the prefix and root tables
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
-- `history-limit` (scrollback is disabled)
 - `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
   options (the features are not built)
 - `pane-base-index` (nothing shows pane indices)

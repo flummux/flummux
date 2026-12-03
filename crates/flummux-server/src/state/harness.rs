@@ -167,6 +167,12 @@ impl Harness {
             .collect()
     }
 
+    /// Has `%n` print `count` lines, so that most of them are history.
+    pub(super) fn print_lines(&mut self, n: u32, count: usize) {
+        self.state
+            .pane_output(PaneId(n), "line\r\n".repeat(count).as_bytes());
+    }
+
     /// The live pane `%n`.
     pub(super) fn pane(&self, n: u32) -> &Pane {
         let loc = self.state.locate(PaneId(n)).unwrap();
