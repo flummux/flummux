@@ -3,11 +3,12 @@
 #![forbid(unsafe_code)]
 
 mod autostart;
+mod command;
 mod config;
 mod logging;
 
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
@@ -22,7 +23,7 @@ use flummux_server::{LoadError, ServeOptions, ServeOutcome, load_server_config, 
 use tokio::runtime::Runtime;
 
 /// Set inside every pane; its presence means we are already in a session.
-const NESTING_VAR: &str = "FLUMMUX";
+const NESTING_VAR: &str = command::SERVER_VAR;
 /// The size a session created without a terminal starts with.
 const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 
@@ -30,9 +31,11 @@ const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 #[derive(Debug, Parser)]
 #[command(name = "flummux", version, about)]
 struct Cli {
-    /// Name of the server to talk to; each name is a separate server.
-    #[arg(short = 'L', global = true, default_value = DEFAULT_SOCKET_NAME)]
-    socket_name: String,
+    /// Name of the server to talk to; each name is a separate server. Inside
+    /// a pane, the pane's own server unless given. After a command word,
+    /// `-L` belongs to the command.
+    #[arg(short = 'L', global = true)]
+    socket_name: Option<String>,
     /// Config file to read when this starts a server; ignored if one is
     /// already running.
     #[arg(short = 'f', global = true)]
@@ -56,6 +59,10 @@ enum Command {
     /// Run the server in the foreground. Started automatically when needed.
     #[command(hide = true)]
     Server,
+    /// Any other word is a command to run in the server, such as
+    /// `select-pane -L` or `source-file`; a running server is required.
+    #[command(external_subcommand)]
+    Tmux(Vec<String>),
 }
 
 #[derive(Debug, Default, Args)]
@@ -84,26 +91,43 @@ fn main() -> ExitCode {
     }
 }
 
+/// Which server a session command talks to, and the config it may start it
+/// with.
+struct Setup {
+    name: String,
+    paths: SocketPaths,
+    config: Option<ConfigSource>,
+}
+
+impl Setup {
+    fn new(socket_name: Option<String>, config: Option<&Path>) -> anyhow::Result<Setup> {
+        let name = socket_name.unwrap_or_else(|| DEFAULT_SOCKET_NAME.to_owned());
+        Ok(Setup {
+            paths: from_env(&name)?,
+            config: config::locate_config(config)?,
+            name,
+        })
+    }
+}
+
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
-    let paths = from_env(&cli.socket_name)?;
-    let name = cli.socket_name;
-    let config = config::locate_config(cli.config.as_deref())?;
-    match cli
+    let command = cli
         .command
-        .unwrap_or_else(|| Command::NewSession(NewSession::default()))
-    {
-        Command::Server => run_server(paths, config),
+        .unwrap_or_else(|| Command::NewSession(NewSession::default()));
+    let setup = || Setup::new(cli.socket_name.clone(), cli.config.as_deref());
+    match command {
+        Command::Tmux(args) => command::run(cli.socket_name.as_deref(), args),
+        Command::Server => {
+            let Setup { paths, config, .. } = setup()?;
+            run_server(paths, config)
+        }
         Command::AttachSession { target } => {
             refuse_nesting()?;
-            run_client(
-                &paths,
-                &name,
-                config.as_ref(),
-                Action::Attach(AttachTarget::Existing { target }),
-            )
+            let action = Action::Attach(AttachTarget::Existing { target });
+            run_client(&setup()?, action)
         }
         Command::NewSession(new) if new.detached => {
-            run_client(&paths, &name, config.as_ref(), Action::CreateDetached(new))
+            run_client(&setup()?, Action::CreateDetached(new))
         }
         Command::NewSession(new) => {
             refuse_nesting()?;
@@ -112,7 +136,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 command: non_empty(new.command),
                 cwd: std::env::current_dir().ok(),
             };
-            run_client(&paths, &name, config.as_ref(), Action::Attach(target))
+            run_client(&setup()?, Action::Attach(target))
         }
     }
 }
@@ -185,12 +209,12 @@ enum Action {
 }
 
 /// The client role, in either form.
-fn run_client(
-    paths: &SocketPaths,
-    name: &str,
-    config: Option<&ConfigSource>,
-    action: Action,
-) -> anyhow::Result<ExitCode> {
+fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
+    let Setup {
+        name,
+        paths,
+        config,
+    } = setup;
     // Best effort: a client that cannot log should still work. Anything it
     // logs goes to the file, as the terminal belongs to the screen.
     if ensure_private_dir(&paths.dir, rustix::process::getuid().as_raw()).is_ok() {
@@ -198,7 +222,7 @@ fn run_client(
     }
     let runtime = Runtime::new()?;
     let result = runtime.block_on(async {
-        let mut stream = autostart::connect_or_start(paths, name, config).await?;
+        let mut stream = autostart::connect_or_start(paths, name, config.as_ref()).await?;
         client_handshake(&mut stream).await?;
         match action {
             Action::Attach(target) => {
@@ -248,5 +272,44 @@ async fn create_detached(
         Some(ServerMessage::Error { message }) => bail!(message),
         Some(other) => bail!("unexpected reply to the request: {other:?}"),
         None => bail!("the server closed the connection"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Cli {
+        Cli::try_parse_from(std::iter::once("flummux").chain(args.iter().copied()))
+            .expect("the command line parses")
+    }
+
+    /// Asserts that `args` parse to `select-pane -L` for `socket`.
+    fn assert_select_pane(args: &[&str], socket: Option<&str>) {
+        let cli = parse(args);
+        assert_eq!(cli.socket_name.as_deref(), socket);
+        assert!(matches!(
+            cli.command,
+            Some(Command::Tmux(args)) if args == ["select-pane", "-L"]
+        ));
+    }
+
+    #[test]
+    fn dash_l_after_command_belongs_to_the_command() {
+        assert_select_pane(&["select-pane", "-L"], None);
+    }
+
+    #[test]
+    fn dash_l_before_command_names_the_socket() {
+        assert_select_pane(&["-L", "work", "select-pane", "-L"], Some("work"));
+    }
+
+    #[test]
+    fn session_commands_still_take_the_global_options() {
+        let cli = parse(&["new", "-d", "-L", "work"]);
+        assert!(matches!(cli.command, Some(Command::NewSession(_))));
+        let cli = parse(&["-L", "work", "-f", "x.toml", "attach"]);
+        assert_eq!(cli.socket_name.as_deref(), Some("work"));
+        assert_eq!(cli.config, Some(PathBuf::from("x.toml")));
     }
 }

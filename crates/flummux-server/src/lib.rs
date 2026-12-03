@@ -20,7 +20,8 @@ mod state;
 mod testing;
 
 pub use command::{
-    Actor, Axis, Command, CommandError, CommandKind, Direction, Outcome, PaneTarget, WindowTarget,
+    Actor, Axis, Command, CommandError, CommandKind, Direction, Outcome, PaneTarget, Requester,
+    WindowTarget,
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};

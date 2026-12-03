@@ -144,7 +144,11 @@ impl State {
                 focus,
             } => self.new_window(actor, session, Start { command, cwd }, focus),
             Command::SelectWindow { session, target } => self.select_window(session, target),
-            Command::SelectPane { window, target } => self.select_pane(window, target),
+            Command::SelectPane {
+                window,
+                origin,
+                target,
+            } => self.select_pane(window, origin, target),
             Command::ResizePane {
                 pane,
                 direction,
@@ -154,7 +158,7 @@ impl State {
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
             Command::DisplayMessage { client, text } => self.display_message(client, text),
-            Command::SourceFile { path, client } => self.source_file(path.as_deref(), client),
+            Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
         }
     }
 

@@ -4,28 +4,11 @@
 use std::path::{Path, PathBuf};
 
 use flummux_config::ConfigSource;
+use flummux_protocol::ServerMessage;
 
 use super::State;
-use crate::command::{CommandError, Outcome};
-use crate::model::ClientId;
+use crate::command::{CommandError, Outcome, Requester};
 use crate::settings::{LoadError, ServerConfig};
-
-/// Who is waiting to hear how a reload went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Requester {
-    /// An attached client that pressed a key bound to `source-file`: the
-    /// result shows on its screen.
-    Attached(ClientId),
-    /// A command-line client, which is sent the result and exits with it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the CLI's source-file waits for its result in a later task"
-        )
-    )]
-    Cli(ClientId),
-}
 
 /// The reload in force: who asked for it and what it reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,8 +34,6 @@ pub(crate) enum Effect {
         seq: u64,
         /// The file to read.
         source: ConfigSource,
-        /// Who is told how it went.
-        requester: Option<Requester>,
     },
 }
 
@@ -95,10 +76,9 @@ impl State {
     pub(super) fn source_file(
         &mut self,
         path: Option<&Path>,
-        client: Option<ClientId>,
+        requester: Option<Requester>,
     ) -> Result<Outcome, CommandError> {
         let source = self.reload.resolve(path)?;
-        let requester = client.map(Requester::Attached);
         self.reloads_issued += 1;
         let seq = self.reloads_issued;
         let pending = PendingReload {
@@ -106,26 +86,26 @@ impl State {
             path: source.path.clone(),
         };
         if let Some(older) = self.pending_reload.replace(pending) {
-            self.report(older.requester, SUPERSEDED.to_owned());
+            self.report(older.requester, Err(SUPERSEDED.to_owned()));
         }
-        self.effects.push(Effect::LoadConfig {
-            seq,
-            source,
-            requester,
-        });
+        self.effects.push(Effect::LoadConfig { seq, source });
         Ok(Outcome::ReloadQueued)
     }
 
-    /// Tells `requester`, if there is one, how its reload went.
-    fn report(&mut self, requester: Option<Requester>, text: String) {
+    /// Tells `requester`, if there is one, how its reload went: `Ok` with
+    /// what to show on success, `Err` with why it failed. Every requester is
+    /// told exactly once.
+    fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
         match requester {
             Some(Requester::Attached(client)) => {
+                let (Ok(text) | Err(text)) = result;
                 if let Err(err) = self.display_message(client, text) {
                     tracing::debug!(%client, "reload result not shown: {err}");
                 }
             }
             Some(Requester::Cli(client)) => {
-                tracing::debug!(%client, "reload result for the command line: {text}");
+                let error = result.err();
+                self.send_to(client, ServerMessage::CommandResult { error });
             }
             None => {}
         }
@@ -161,11 +141,11 @@ impl State {
         let Some(PendingReload { requester, path }) = pending else {
             return;
         };
-        let text = match applied {
-            Ok(()) => format!("Reloaded {}", path.display()),
-            Err(error) => error.to_string(),
+        let result = match applied {
+            Ok(()) => Ok(format!("Reloaded {}", path.display())),
+            Err(error) => Err(error.to_string()),
         };
-        self.report(requester, text);
+        self.report(requester, result);
     }
 
     /// Runs on `config` from now on. Windows and panes that exist keep their

@@ -9,10 +9,11 @@ impl State {
     pub(super) fn select_pane(
         &mut self,
         window: WindowId,
+        origin: Option<PaneId>,
         target: PaneTarget,
     ) -> Result<Outcome, CommandError> {
         let (session, found) = self.window_by_id_mut(window)?;
-        let pane = resolve_pane(found, target)?;
+        let pane = resolve_pane(found, origin, target)?;
         if pane != found.active {
             found.zoomed = false;
             set_active(found, pane);
@@ -49,19 +50,27 @@ impl State {
     }
 }
 
-/// The pane of `window` that `target` names. Moving off the edge of a
-/// one-pane window, or towards a side with no pane, stays on the active one.
-fn resolve_pane(window: &Window, target: PaneTarget) -> Result<PaneId, CommandError> {
+/// The pane of `window` that `target` names. Relative targets start from
+/// `origin` if it is in the window, else from the active pane. Moving off the
+/// edge of a one-pane window, or towards a side with no pane, stays on the
+/// active one.
+fn resolve_pane(
+    window: &Window,
+    origin: Option<PaneId>,
+    target: PaneTarget,
+) -> Result<PaneId, CommandError> {
     let (active, layout) = (window.active, &window.layout);
+    let from = origin.filter(|pane| window.panes.contains_key(pane));
+    let from = from.unwrap_or(active);
     match target {
         PaneTarget::Id(pane) => window
             .panes
             .contains_key(&pane)
             .then_some(pane)
             .ok_or(CommandError::PaneNotFound(pane)),
-        PaneTarget::Towards(direction) => Ok(layout.neighbour(active, direction).unwrap_or(active)),
-        PaneTarget::Next => Ok(layout.next(active).unwrap_or(active)),
-        PaneTarget::Previous => Ok(layout.previous(active).unwrap_or(active)),
+        PaneTarget::Towards(direction) => Ok(layout.neighbour(from, direction).unwrap_or(active)),
+        PaneTarget::Next => Ok(layout.next(from).unwrap_or(active)),
+        PaneTarget::Previous => Ok(layout.previous(from).unwrap_or(active)),
         PaneTarget::Last => window.last_active.ok_or(CommandError::NoLastPane),
     }
 }

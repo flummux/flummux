@@ -238,6 +238,29 @@ impl State {
         })
     }
 
+    /// Where a command aimed at `pane` runs: its window, and the session that
+    /// holds it, whichever clients are looking at them.
+    pub(crate) fn focus_of_pane(&self, pane: PaneId) -> Option<Focus> {
+        let loc = self.locate(pane)?;
+        Some(Focus {
+            session: loc.session,
+            window: loc.window,
+            pane,
+        })
+    }
+
+    /// Where a command aimed at no pane runs: the active pane of the active
+    /// window of the most recently used session.
+    pub(crate) fn default_focus(&self) -> Option<Focus> {
+        let session = self.sessions.get(self.usage.last()?)?;
+        let window = session.active_window()?;
+        Some(Focus {
+            session: session.id,
+            window: window.id,
+            pane: window.active,
+        })
+    }
+
     /// Feeds a pane's output to its screen and writes the terminal's replies
     /// (such as cursor position reports) back to the pane. Only output in a
     /// session's active window changes what its clients see.

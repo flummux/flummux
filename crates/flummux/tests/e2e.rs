@@ -111,12 +111,17 @@ impl Harness {
     /// wrote if it exits before the master side is read, which happens under
     /// load; a pipe keeps it until read.
     async fn run_to_end(&self, args: &[&str]) -> (ExitStatus, String) {
+        self.run_to_end_with(args, &[]).await
+    }
+
+    /// Like [`Harness::run_to_end`], with `extra` environment variables.
+    async fn run_to_end_with(&self, args: &[&str], extra: &[(&str, &str)]) -> (ExitStatus, String) {
         let invocation = self.command_line(args);
         let output = tokio::process::Command::new(&invocation[0])
             .args(&invocation[1..])
             .current_dir(self.dir.path())
             .env_clear()
-            .envs(self.env(&[]))
+            .envs(self.env(extra))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -295,6 +300,56 @@ async fn nested_attach_is_refused() {
         .await;
     assert_eq!(term.finish().await.code(), Some(1));
     assert!(!h.socket_path().exists(), "no server was started");
+}
+
+/// What a pane's environment holds for its server and its own id.
+fn pane_env(h: &Harness, pane: &str) -> [(&'static str, String); 2] {
+    let server = format!("{},1", h.socket_path().display());
+    [("FLUMMUX", server), ("FLUMMUX_PANE", pane.to_owned())]
+}
+
+/// Runs `flummux <args>` as a program in pane `pane` would, and checks it
+/// succeeded.
+async fn run_in_pane(h: &Harness, pane: &str, args: &[&str]) {
+    let env = pane_env(h, pane);
+    let extra: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, stderr) = h.run_to_end_with(args, &extra).await;
+    assert!(status.success(), "{args:?} failed: {stderr}");
+}
+
+#[tokio::test]
+async fn flummux_select_pane_from_inside_a_pane() {
+    let h = Harness::new("t5");
+    let script = r#"printf READY; read x; printf "GOT:%s" "$x"; exec cat"#;
+    let mut create = h.run(
+        &["new", "-d", "-s", "cli", "--", "/bin/sh", "-c", script],
+        &[],
+    );
+    assert!(create.finish().await.success());
+    let mut term = h.run(&["attach", "-t", "cli"], &[]);
+    term.read_until("READY").await;
+
+    run_in_pane(&h, "%0", &["split-window", "-h"]).await;
+    run_in_pane(&h, "%1", &["select-pane", "-L"]).await;
+    let (status, stderr) = h.run_to_end(&["send-keys", "zz", "Enter"]).await;
+    assert!(status.success(), "send-keys failed: {stderr}");
+    term.read_until("GOT:zz").await;
+    term.write(DETACH).await;
+    term.read_until("[detached").await;
+    assert!(term.finish().await.success());
+}
+
+#[tokio::test]
+async fn cli_without_server_errors() {
+    let h = Harness::new("t6");
+    let (status, stderr) = h.run_to_end(&["select-pane", "-L"]).await;
+    assert_eq!(status.code(), Some(1));
+    let socket = h.socket_path();
+    assert!(
+        stderr.contains(&format!("no server running on {}", socket.display())),
+        "{stderr}"
+    );
+    assert!(!socket.exists(), "no server was started");
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::bindings::{Binding, command_for, send_keys_command};
 use crate::clock::SystemClock;
-use crate::command::{Actor, Command, CommandError, Outcome};
+use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::pty::{PaneEvent, PtySpawner};
@@ -296,7 +296,7 @@ fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
             return;
         };
         match effect {
-            Effect::LoadConfig { seq, source, .. } => {
+            Effect::LoadConfig { seq, source } => {
                 tokio::spawn(load_config(seq, source, state.shell_env(), inbox));
             }
         }
@@ -482,6 +482,9 @@ impl State {
                 let cmd = Command::ResizeClient { client, size };
                 self.dispatch(&human(client), cmd).map(reply)
             }
+            ClientMessage::Command { args, pane } => {
+                Ok(self.command_line_request(client, &args, pane))
+            }
         };
         match result {
             Ok(Some(msg)) => self.send_to(client, msg),
@@ -579,35 +582,51 @@ impl State {
         focus: Focus,
         action: InputAction,
     ) -> Option<Command> {
-        let pane = focus.pane;
         match action {
-            InputAction::Forward(bytes) => Some(Command::SendInput { pane, bytes }),
+            InputAction::Forward(bytes) => Some(Command::SendInput {
+                pane: focus.pane,
+                bytes,
+            }),
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
                     tracing::trace!(?key, ?table, "key is not bound");
                     return None;
                 };
-                match *self.resolve_binding(&bound.binding, focus)? {
-                    Binding::SendPrefix { second } => {
-                        let byte = if second {
-                            self.prefix2_byte()
-                        } else {
-                            Some(self.prefix_byte())
-                        };
-                        byte.map(|byte| Command::SendInput {
-                            pane,
-                            bytes: vec![byte],
-                        })
-                    }
-                    Binding::SendKeys(ref keys) => {
-                        send_keys_command(pane, keys, self.pane_modes(pane)?)
-                    }
-                    ref binding => command_for(binding, client, focus),
-                }
+                let binding = self.resolve_binding(&bound.binding, focus)?;
+                self.command_for_binding(binding, Requester::Attached(client), focus)
             }
         }
     }
+
+    /// The command a resolved `binding` stands for when `requester` is
+    /// looking at `focus`, or `None` when it has nothing to run. Key presses
+    /// and command lines both come through here.
+    pub(crate) fn command_for_binding(
+        &self,
+        binding: &Binding,
+        requester: Requester,
+        focus: Focus,
+    ) -> Option<Command> {
+        let pane = focus.pane;
+        match binding {
+            Binding::SendPrefix { second } => {
+                let byte = if *second {
+                    self.prefix2_byte()
+                } else {
+                    Some(self.prefix_byte())
+                };
+                byte.map(|byte| Command::SendInput {
+                    pane,
+                    bytes: vec![byte],
+                })
+            }
+            Binding::SendKeys(keys) => send_keys_command(pane, keys, self.pane_modes(pane)?),
+            binding => command_for(binding, requester, focus),
+        }
+    }
 }
+
+mod command_line;
 
 #[cfg(test)]
 mod tests;
