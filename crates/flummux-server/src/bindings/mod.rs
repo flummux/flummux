@@ -353,15 +353,10 @@ impl KeyTable {
         self.repeat_time
     }
 
-    /// How long a lone Escape is held before it is a key of its own. While
-    /// every byte is decoded it is at least 1 ms, so that a key or report
-    /// split across reads is not cut in two.
+    /// How long a lone Escape is held before it is a key of its own, as
+    /// configured. The decoder holds it at least 1 ms.
     pub(crate) fn escape_time(&self) -> Duration {
-        if self.decodes_all() {
-            self.escape_time.max(Duration::from_millis(1))
-        } else {
-            self.escape_time
-        }
+        self.escape_time
     }
 
     /// Whether `key` is bound to a binding that repeats without the prefix.
