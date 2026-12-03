@@ -5,6 +5,7 @@ use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
 use super::*;
 use crate::command::{Axis, WindowTarget};
 use crate::render::{BorderStyle, PulseOptions};
+use crate::settings::ServerConfig;
 
 #[test]
 fn focus_is_the_attached_sessions_active_pane() {
@@ -189,20 +190,24 @@ fn show_message(h: &mut Harness, text: &str) {
     h.run(human(1), cmd).unwrap();
 }
 
-/// A harness with `edit` applied to its options and the message "hi" on
-/// client 1, which stays until a key because `display-time` is 0.
-fn harness_with_lasting_message(
-    edit: impl FnOnce(&mut Options),
-) -> (Harness, mpsc::Receiver<ServerMessage>) {
-    let mut h = Harness::with_options(|o| {
-        o.display_time = 0;
-        edit(o);
-    });
+/// `h` with client 1 attached to a session, showing the message "hi".
+fn showing_message(mut h: Harness) -> (Harness, mpsc::Receiver<ServerMessage>) {
     let rx = h.client(1, 80, 24);
     h.create(Some("a"));
     h.attach(1, Some("a")).unwrap();
     show_message(&mut h, "hi");
     (h, rx)
+}
+
+/// A harness with `edit` applied to its options and the message "hi" on
+/// client 1, which stays until a key because `display-time` is 0.
+fn harness_with_lasting_message(
+    edit: impl FnOnce(&mut Options),
+) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    showing_message(Harness::with_options(|o| {
+        o.display_time = 0;
+        edit(o);
+    }))
 }
 
 fn has_message(h: &Harness) -> bool {
@@ -220,6 +225,40 @@ fn host_reports_do_not_clear_the_message_but_keys_do() {
     assert!(has_message(&h));
     h.state.feed_keys(ClientId(1), b"x");
     assert!(!has_message(&h));
+}
+
+/// Types `read` where an Escape is held for `escape-time` because `M-h` is
+/// bound at the root, shows nothing came of it, then lets the deadline pass.
+fn assert_deadline_clears_the_message(read: &[u8]) {
+    let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
+    let config = flummux_config::parse(text).unwrap();
+    let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+    let (mut h, _rx) = showing_message(Harness::configured(resolved, 16));
+    assert_eq!(h.state.feed_keys(ClientId(1), read), []);
+    assert!(has_message(&h));
+    h.clock.advance(Duration::from_millis(10));
+    let [(_, actions)] = &h.state.expire_keys()[..] else {
+        panic!("the held key was due");
+    };
+    assert_eq!(actions, &[InputAction::Forward(read.to_vec())]);
+    assert!(!has_message(&h));
+}
+
+#[test]
+fn the_prefix_alone_clears_the_message() {
+    let (mut h, _rx) = harness_with_lasting_message(|_| {});
+    assert_eq!(h.state.feed_keys(ClientId(1), b"\x02"), []);
+    assert!(!has_message(&h));
+}
+
+#[test]
+fn a_held_escape_resolved_by_the_deadline_clears_the_message() {
+    assert_deadline_clears_the_message(b"\x1b");
+}
+
+#[test]
+fn a_part_way_root_key_forwarded_by_the_deadline_clears_the_message() {
+    assert_deadline_clears_the_message(b"\x1b[1;");
 }
 
 #[test]

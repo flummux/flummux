@@ -81,13 +81,24 @@ impl State {
             .get_mut(&client)
             .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
             .unwrap_or_default();
-        if actions
+        self.clear_message_on_keys(client, &actions);
+        actions
+    }
+
+    /// Takes `client`'s message down if the decoder just reported a key typed:
+    /// the prefix, or an action that is a key or the bytes of one. Host focus
+    /// reports and mouse events are not keys.
+    fn clear_message_on_keys(&mut self, client: ClientId, actions: &[InputAction]) {
+        let prefix_pressed = self
+            .clients
+            .get_mut(&client)
+            .is_some_and(|entry| entry.keys.take_prefix_press());
+        let typed = actions
             .iter()
-            .any(|action| matches!(action, InputAction::Key { .. } | InputAction::Forward(_)))
-        {
+            .any(|action| matches!(action, InputAction::Key { .. } | InputAction::Forward(_)));
+        if prefix_pressed || typed {
             self.clear_message(client);
         }
-        actions
     }
 
     /// Shows `text` on `client`'s bottom row for `display-time`, or until
@@ -153,7 +164,9 @@ impl State {
         due.into_iter()
             .filter_map(|id| {
                 let entry = self.clients.get_mut(&id)?;
-                Some((id, entry.keys.expire(now, &self.config.keys)))
+                let actions = entry.keys.expire(now, &self.config.keys);
+                self.clear_message_on_keys(id, &actions);
+                Some((id, actions))
             })
             .collect()
     }
