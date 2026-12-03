@@ -1,4 +1,4 @@
-use crate::{ConfigError, Origin, parse};
+use crate::{ConfigError, Origin, Table, parse};
 
 type Row = (String, Option<String>, bool);
 
@@ -135,6 +135,35 @@ fn raw_bindings() {
     assert_eq!(all[all.len() - 1].origin.to_string(), "[bindings] \"|\"");
     let user_action = all.iter().find(|s| s.key == "w").expect("bound");
     assert_eq!(user_action.origin.to_string(), "[actions] new-window");
+}
+
+#[test]
+fn root_bindings_are_their_own_table() {
+    let text = "[root-bindings]\n\"C-\\\\\" = \"select-pane -l\"\n\"M-h\" = { command = \"select-pane -L\", repeat = true }\n\"x\" = \"none\"";
+    let all = parse(text).expect("parses").bindings().expect("resolves");
+    let root: Vec<_> = all
+        .iter()
+        .filter(|s| s.table == Table::Root)
+        .map(|s| (s.key.as_str(), s.command.as_deref(), s.repeat))
+        .collect();
+    assert_eq!(
+        root,
+        [
+            ("C-\\", Some("select-pane -l"), false),
+            ("M-h", Some("select-pane -L"), true),
+            ("x", None, false),
+        ]
+    );
+    let origin = all.iter().find(|s| s.key == "C-\\").expect("bound");
+    let origin = origin.origin.to_string();
+    assert_eq!(origin, "[root-bindings] \"C-\\\\\"");
+    assert!(all.iter().any(|s| s.table == Table::Prefix));
+    assert!(
+        parse("[root-bindings]\n\"a\" = 3")
+            .unwrap()
+            .bindings()
+            .is_err()
+    );
 }
 
 #[test]

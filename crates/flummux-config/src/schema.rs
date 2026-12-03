@@ -12,6 +12,8 @@ pub struct Config {
     pub agents: Agents,
     pub(crate) actions: toml::Table,
     pub(crate) bindings: toml::Table,
+    #[serde(rename = "root-bindings")]
+    pub(crate) root_bindings: toml::Table,
 }
 
 /// The `[options]` table.

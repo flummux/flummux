@@ -57,7 +57,7 @@ These are the rules agents most often get wrong.
 | `prefix` and `prefix2` must be one byte | A character or `C-letter`. `"C-Up"` and `"none"` are errors for `prefix`. `prefix2 = "none"` is valid. |
 | Choose a control-key prefix | A printable prefix that occurs inside terminal escape sequences (`[`, `O`, `;`, digits) breaks arrow and function keys in panes. |
 | `send-prefix` can take a default key from another action | Its default key is the `prefix`. It is applied after `new-window` (`c`) and `detach-client` (`d`), so `prefix = "c"` or `"d"` takes that action's default key. For every other default key the action keeps the key and `send-prefix` has none. Keys the user binds always win. |
-| All bindings are in the prefix table | They fire after the prefix. There is no `bind -n`. |
+| `[actions]` and `[bindings]` are in the prefix table | They fire after the prefix. For keys without the prefix (`bind -n`), use `[root-bindings]`. |
 | A reload is declarative | After `source-file`, the config is the file over the defaults. |
 
 ## Schema
@@ -128,6 +128,14 @@ Key to command line. Three value forms:
 | table | `"C-Up" = { command = "resize-pane -U", repeat = true }` | bind, and make it repeatable |
 
 Quote keys that are not bare TOML keys: `"|"`, `"C-Up"`.
+
+### `[root-bindings]`
+
+Like `[bindings]`, with the same value forms, but the keys fire without the
+prefix (tmux's `bind -n`). A key may be bound in both tables. `repeat` is
+accepted and does nothing. Keep the table empty unless needed: while it has an
+entry, every input byte is decoded, and an Escape that a binding could start
+with is held for `escape-time`.
 
 ### `[agents]`
 
@@ -347,7 +355,7 @@ deny = ["zoom-pane"]
 
 Do not write these. They are errors or do nothing.
 
-- Bindings without the prefix, and key tables other than the prefix table.
+- Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`,
   `history-limit`, `remain-on-exit`, `bell-action`, `set-titles`,
   `pane-base-index`, and status bar and copy-mode options.

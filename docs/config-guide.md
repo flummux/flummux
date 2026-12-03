@@ -349,8 +349,7 @@ ignored.
 
 These are deliberately not built yet.
 
-- Bindings without the prefix (`bind -n`) and key tables other than the prefix
-  table. Every byte of input would need decoding.
+- Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
 - `history-limit`: scrollback is disabled.

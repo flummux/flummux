@@ -7,6 +7,8 @@ mod name;
 pub(crate) use decode::PrefixDecoder;
 pub(crate) use name::KeyNameError;
 
+use flummux_config::Table;
+
 use crate::command::Direction;
 
 /// The modifiers held with a key. Ctrl on a character is folded into the
@@ -101,6 +103,12 @@ impl Key {
             _ => None,
         }
     }
+
+    /// Whether a terminal sends this key as a sequence that starts with
+    /// Escape.
+    pub(crate) fn starts_with_escape(self) -> bool {
+        self.mods.meta || !matches!(self.code, KeyCode::Char(_))
+    }
 }
 
 /// What a client's input asks for.
@@ -108,8 +116,13 @@ impl Key {
 pub(crate) enum InputAction {
     /// Bytes to type into the attached pane.
     Forward(Vec<u8>),
-    /// A key typed after the prefix.
-    Key(Key),
+    /// A key that is bound in `table`.
+    Key {
+        /// The key.
+        key: Key,
+        /// The table it was typed for: after the prefix, or without it.
+        table: Table,
+    },
 }
 
 #[cfg(test)]

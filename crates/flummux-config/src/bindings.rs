@@ -30,6 +30,11 @@ pub enum Origin {
         /// The key as written.
         key: String,
     },
+    /// The user's `[root-bindings]` table.
+    RootBinding {
+        /// The key as written.
+        key: String,
+    },
 }
 
 impl Origin {
@@ -56,13 +61,26 @@ impl fmt::Display for Origin {
                 variant: None,
             } => write!(f, "[actions] {action}"),
             Self::Binding { key } => write!(f, "[bindings] {key:?}"),
+            Self::RootBinding { key } => write!(f, "[root-bindings] {key:?}"),
         }
     }
+}
+
+/// The key table a binding lives in.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Table {
+    /// Keys typed after the prefix.
+    #[default]
+    Prefix,
+    /// Keys typed without the prefix.
+    Root,
 }
 
 /// One key bound to one command line. The names are not yet checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingSpec {
+    /// The key table the binding is in.
+    pub table: Table,
     /// The key name as written.
     pub key: String,
     /// The command line, or `None` to unbind the key.
@@ -89,6 +107,7 @@ fn entry_specs(entry: &Entry, user: bool) -> impl Iterator<Item = BindingSpec> +
     let action = entry.action.to_string();
     let variant = entry.variant.clone();
     entry.keys.iter().map(move |key| BindingSpec {
+        table: Table::Prefix,
         key: key.clone(),
         command: Some(entry.command.clone()),
         repeat: entry.repeat,
@@ -106,8 +125,12 @@ fn entry_specs(entry: &Entry, user: bool) -> impl Iterator<Item = BindingSpec> +
     })
 }
 
-fn raw_spec(key: &str, value: &toml::Value) -> Result<BindingSpec, ConfigError> {
-    let at = || format!("[bindings] {key:?}");
+fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec, ConfigError> {
+    let origin = match table {
+        Table::Prefix => Origin::Binding { key: key.into() },
+        Table::Root => Origin::RootBinding { key: key.into() },
+    };
+    let at = || origin.to_string();
     let (command, repeat) = match value {
         toml::Value::String(text) => (text.clone(), false),
         toml::Value::Table(_) => {
@@ -129,16 +152,17 @@ fn raw_spec(key: &str, value: &toml::Value) -> Result<BindingSpec, ConfigError> 
         }
     };
     Ok(BindingSpec {
+        table,
         key: key.into(),
         command: command_of(command),
         repeat,
-        origin: Origin::Binding { key: key.into() },
+        origin: origin.clone(),
     })
 }
 
 impl Config {
     /// Both binding layers as one list: defaults not replaced by the user,
-    /// then the user's `[actions]`, then `[bindings]`.
+    /// then the user's `[actions]`, then `[bindings]`, then `[root-bindings]`.
     ///
     /// # Errors
     ///
@@ -154,7 +178,10 @@ impl Config {
             .collect();
         specs.extend(user.iter().flat_map(|e| entry_specs(e, true)));
         for (key, value) in &self.bindings {
-            specs.push(raw_spec(key, value)?);
+            specs.push(raw_spec(key, value, Table::Prefix)?);
+        }
+        for (key, value) in &self.root_bindings {
+            specs.push(raw_spec(key, value, Table::Root)?);
         }
         Ok(specs)
     }

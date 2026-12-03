@@ -1,10 +1,12 @@
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use flummux_config::Config;
+use flummux_config::{Config, Table};
 
 use super::*;
 use crate::bindings::KeyTable;
+
+mod root;
 
 fn table() -> KeyTable {
     KeyTable::defaults()
@@ -28,7 +30,10 @@ fn forward(bytes: &[u8]) -> InputAction {
 }
 
 fn key(name: &str) -> InputAction {
-    InputAction::Key(name.parse().expect("a valid key name"))
+    InputAction::Key {
+        key: name.parse().expect("a valid key name"),
+        table: Table::Prefix,
+    }
 }
 
 #[test]

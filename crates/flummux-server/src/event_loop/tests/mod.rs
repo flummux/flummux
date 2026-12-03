@@ -4,7 +4,7 @@ use flummux_protocol::{CellRun, DetachReason, FrameUpdate};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use flummux_config::{BindingSpec, Config, Origin};
+use flummux_config::Table;
 
 use super::*;
 use crate::bindings::KeyTable;
@@ -12,7 +12,7 @@ use crate::model::PaneId;
 use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
-use crate::testing::{ManualClock, Receivers, Spawned, fake_state, test_config};
+use crate::testing::{ManualClock, Receivers, Spawned, fake_state, key_table, test_config};
 
 /// Only a guard against hangs: every wait below ends on a condition.
 const GUARD: Duration = Duration::from_secs(10);
