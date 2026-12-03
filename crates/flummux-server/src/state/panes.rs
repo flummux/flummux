@@ -14,17 +14,24 @@ impl State {
         pane: PaneId,
         bytes: Vec<u8>,
     ) -> Result<Outcome, CommandError> {
-        let (session, target) = self.pane_in_session_mut(pane)?;
+        let target = self
+            .pane_mut(pane)
+            .ok_or(CommandError::PaneNotFound(pane))?;
         match target.handle.tx.try_send(PaneRequest::Write(bytes)) {
-            Ok(()) => {
-                if target.screen.scroll_position().0 > 0 {
-                    target.screen.reset_scroll();
-                    self.mark_dirty(session);
-                }
-                Ok(Outcome::InputSent)
-            }
+            Ok(()) => Ok(Outcome::InputSent),
             Err(TrySendError::Full(_)) => Err(CommandError::PaneBusy(pane)),
             Err(TrySendError::Closed(_)) => Err(CommandError::PaneNotFound(pane)),
+        }
+    }
+
+    /// Returns `pane`, which someone just typed into, to live output.
+    pub(super) fn return_to_live(&mut self, pane: PaneId) {
+        let Ok((session, target)) = self.pane_in_session_mut(pane) else {
+            return;
+        };
+        if target.screen.scroll_position().0 > 0 {
+            target.screen.reset_scroll();
+            self.mark_dirty(session);
         }
     }
 

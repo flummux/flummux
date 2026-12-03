@@ -328,3 +328,15 @@ fn a_reload_that_turns_the_mouse_off_ends_a_drag() {
     h.mouse(DRAG, 50, 5);
     assert_eq!(h.width_of_first(), 40);
 }
+
+#[test]
+fn forwarded_mouse_reports_do_not_return_a_scrolled_pane_to_live_output() {
+    let (mut h, _rx) = side_by_side();
+    h.print_lines(1, 60);
+    h.run(human(1), Command::ScrollPane { pane: P1, lines: 5 })
+        .unwrap();
+    h.wants_mouse(P1);
+    h.mouse(PRESS, 50, 5);
+    assert_eq!(h.typed(1).len(), 1);
+    assert_eq!(scrolled(&h, 1), 5);
+}

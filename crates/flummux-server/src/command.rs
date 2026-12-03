@@ -148,6 +148,10 @@ pub enum Command {
         pane: PaneId,
         /// The bytes to send.
         bytes: Vec<u8>,
+        /// Whether a person typed them (keys, `send-keys`), as opposed to
+        /// reports the multiplexer makes on a program's behalf. Typing returns
+        /// a scrolled pane to live output.
+        typed: bool,
     },
     /// Split a pane in two, starting a new pane right of or below it.
     SplitPane {
@@ -557,6 +561,7 @@ mod tests {
                 Command::SendInput {
                     pane: PaneId(0),
                     bytes: Vec::new(),
+                    typed: true,
                 },
                 CommandKind::SendInput,
             ),
@@ -663,6 +668,7 @@ mod tests {
         let input = Command::SendInput {
             pane: PaneId(0),
             bytes: Vec::new(),
+            typed: true,
         };
         assert_eq!(input.focus_kind(), None);
     }

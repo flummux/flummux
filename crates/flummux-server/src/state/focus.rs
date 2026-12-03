@@ -82,7 +82,11 @@ impl State {
             return;
         }
         let bytes = if gained { FOCUS_IN } else { FOCUS_OUT }.to_vec();
-        let send = Command::SendInput { pane, bytes };
+        let send = Command::SendInput {
+            pane,
+            bytes,
+            typed: false,
+        };
         if let Err(err) = self.dispatch(&Actor::Human { client }, send) {
             tracing::debug!(%pane, "focus event not delivered: {err}");
         }

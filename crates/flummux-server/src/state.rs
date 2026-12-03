@@ -135,7 +135,13 @@ impl State {
             Command::AttachClient { client, target } => self.attach_client(client, target),
             Command::DetachClient { client } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
-            Command::SendInput { pane, bytes } => self.send_input(pane, bytes),
+            Command::SendInput { pane, bytes, typed } => {
+                let sent = self.send_input(pane, bytes)?;
+                if typed {
+                    self.return_to_live(pane);
+                }
+                Ok(sent)
+            }
             Command::SplitPane {
                 pane,
                 axis,

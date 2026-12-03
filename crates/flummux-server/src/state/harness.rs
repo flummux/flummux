@@ -354,6 +354,7 @@ pub(super) fn type_into(pane: u32) -> Command {
     Command::SendInput {
         pane: PaneId(pane),
         bytes: b"x".to_vec(),
+        typed: true,
     }
 }
 

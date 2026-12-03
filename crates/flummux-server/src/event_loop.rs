@@ -600,6 +600,7 @@ impl State {
             InputAction::Forward(bytes) => Some(Command::SendInput {
                 pane: focus.pane,
                 bytes,
+                typed: true,
             }),
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
@@ -632,6 +633,7 @@ impl State {
                 byte.map(|byte| Command::SendInput {
                     pane,
                     bytes: vec![byte],
+                    typed: true,
                 })
             }
             Binding::SendKeys(keys) => send_keys_command(pane, keys, self.pane_modes(pane)?),

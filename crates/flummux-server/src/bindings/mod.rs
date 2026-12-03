@@ -397,7 +397,11 @@ pub(crate) fn send_keys_command(
             SendKey::Text(text) => text.as_bytes().to_vec(),
         })
         .collect();
-    (!bytes.is_empty()).then_some(Command::SendInput { pane, bytes })
+    (!bytes.is_empty()).then_some(Command::SendInput {
+        pane,
+        bytes,
+        typed: true,
+    })
 }
 
 /// The command `binding` stands for when `requester` is looking at `focus`,
