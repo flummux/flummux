@@ -12,16 +12,21 @@ local DIRECTIONS = {
   Right = { key = "l", flag = "-R" },
 }
 
---- Run `flummux select-pane <flag>` in the background.
+local crossed = false
+
+--- Run `flummux select-pane <flag>` in the background and remember that the
+--- last move left Neovim.
 local function select_pane(flag)
   if vim.env.FLUMMUX_PANE == nil or vim.env.FLUMMUX_PANE == "" then
     return
   end
   local cmd = { "flummux", "select-pane", flag }
-  local ok = pcall(vim.system or vim.fn.jobstart, cmd, { detach = true })
-  if not ok then
+  local ok, result = pcall(vim.system or vim.fn.jobstart, cmd, { detach = true })
+  if not ok or result == 0 or result == -1 then
     vim.notify("flummux: could not run `flummux select-pane`", vim.log.levels.WARN)
+    return
   end
+  crossed = true
 end
 
 --- Move in `direction` ("Left", "Down", "Up", "Right"), leaving Neovim at an edge.
@@ -34,8 +39,13 @@ function M.navigate(direction)
   end
 end
 
---- Go to the previous window, or the previous flummux pane when there is none.
+--- Go to the previous flummux pane if the last move left Neovim, otherwise to
+--- the previous window (or the previous pane when there is none).
 function M.previous()
+  if crossed then
+    select_pane("-l")
+    return
+  end
   local before = vim.api.nvim_get_current_win()
   vim.cmd("wincmd p")
   if vim.api.nvim_get_current_win() == before then
@@ -47,6 +57,12 @@ end
 --- also map `<C-h/j/k/l>` and `<C-\>`.
 function M.setup(opts)
   opts = opts or {}
+  vim.api.nvim_create_autocmd("WinEnter", {
+    group = vim.api.nvim_create_augroup("FlummuxNavigator", { clear = true }),
+    callback = function()
+      crossed = false
+    end,
+  })
   for name, d in pairs(DIRECTIONS) do
     vim.api.nvim_create_user_command("FlummuxNavigate" .. name, function()
       M.navigate(name)
