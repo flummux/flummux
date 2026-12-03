@@ -5,8 +5,9 @@ use super::super::harness::{
     split, type_into,
 };
 use super::*;
-use crate::bindings::SendKey;
-use crate::command::Requester;
+use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
+use crate::command::{CommandKind, Requester};
+use crate::model::ClientId;
 
 #[test]
 fn send_input_writes_to_pane() {
@@ -242,7 +243,6 @@ fn client_smaller_than_layout_minimum_is_clipped_not_panicking() {
 
 #[test]
 fn send_keys_by_agent_follows_input_policy() {
-    use crate::bindings::send_keys_command;
     let keys = [SendKey::Text("ls".into())];
     let typing = |h: &Harness, pane: u32| {
         let modes = h.state.pane_modes(PaneId(pane)).unwrap();
@@ -297,10 +297,6 @@ fn kill_pane_removes_it_and_relayouts() {
 
 #[test]
 fn agent_if_pane_command_checked_as_its_branch() {
-    use crate::bindings::{Binding, PanePattern, command_for};
-    use crate::command::CommandKind;
-    use crate::model::ClientId;
-
     let (mut h, _rx) = Harness::viewing(16);
     let binding = Binding::IfPaneCommand {
         pattern: PanePattern::new("^nvim$").unwrap(),
