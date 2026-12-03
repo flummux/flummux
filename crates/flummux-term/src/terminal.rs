@@ -204,19 +204,20 @@ impl Terminal {
         self.emu.modes
     }
 
-    /// Moves the view `lines` back into history; negative moves it towards
-    /// the live screen. The view stops at the oldest line and at the live
-    /// screen.
+    /// Would move the view `lines` back into history. There is no history
+    /// yet, so the view is always the live screen and this does nothing.
     pub fn scroll(&mut self, lines: i32) {
         let _ = lines;
     }
 
     /// How far back the view is, and how many lines of history there are.
+    /// There is no history yet, so this is always `(0, 0)`.
     pub fn scroll_position(&self) -> (usize, usize) {
         (0, 0)
     }
 
-    /// Returns the view to the live screen.
+    /// Returns the view to the live screen. There is no history yet, so the
+    /// view is always there and this does nothing.
     pub fn reset_scroll(&mut self) {}
 }
 

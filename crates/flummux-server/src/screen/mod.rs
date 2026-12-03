@@ -5,6 +5,16 @@
 
 mod capped;
 mod convert;
+#[cfg(test)]
+mod differential;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the differential tests use it until it replaces alacritty"
+    )
+)]
+mod term;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
