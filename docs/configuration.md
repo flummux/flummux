@@ -244,10 +244,15 @@ it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
 the pane. Bytes that arrive in the same read are always one sequence.
 `escape-time = 0` decides at once.
 
-A key sequence that stopped part way (the start of a mouse report, say) is
-held for at least 1 ms even when `escape-time` is 0, so that a report split
-across two reads, as happens over SSH, is still one report. With
-`mouse = true` the same 1 ms floor applies to a held Escape.
+With `mouse` or `focus-events` on, a key sequence that stopped part way (the
+start of a mouse report, say) and a held Escape are held for at least 1 ms even
+when `escape-time` is 0, so that a report split across two reads, as happens
+over SSH, is still one report.
+
+Limitation: when no binding can start with Escape, an Escape that ends one read
+is forwarded at once, so `ESC` and `[A` arriving in separate reads are two keys
+(Escape, then `[A`), not an Up arrow. Terminals send a whole key in one write,
+so this only shows up on a bound bare printable key.
 
 ### mouse
 
@@ -390,6 +395,16 @@ client's input is reset, so a half-typed prefix or a repeat is dropped, and
 every client is redrawn. New options affect new windows and panes; existing
 windows keep their indices, and agents keep the panes they own. If the file is
 bad, nothing changes and the error is logged.
+
+## The command line
+
+`flummux <command line>` (for example `flummux select-pane -L`) runs one
+command in the running server as you, without an `[agents]` check, and exits 0
+or 1 with any error on stderr. Inside a pane it finds the server through
+`$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
+`detach-client` and `send-prefix` are refused. `display-message` shows on the
+attached client of the target session with the highest id, and is an error if
+none is attached.
 
 ## Not supported yet
 
