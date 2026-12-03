@@ -238,6 +238,20 @@ impl State {
         })
     }
 
+    /// The client attached to `session` that connected last, which is where
+    /// a command line's messages are shown.
+    pub(crate) fn latest_client_of(&self, session: SessionId) -> Option<ClientId> {
+        let attached = |entry: &ClientEntry| entry.attached == Some(session);
+        let mut ids: Vec<_> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| attached(entry))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids.pop()
+    }
+
     /// Where a command aimed at `pane` runs: its window, and the session that
     /// holds it, whichever clients are looking at them.
     pub(crate) fn focus_of_pane(&self, pane: PaneId) -> Option<Focus> {

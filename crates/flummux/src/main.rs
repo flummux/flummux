@@ -60,7 +60,9 @@ enum Command {
     #[command(hide = true)]
     Server,
     /// Any other word is a command to run in the server, such as
-    /// `select-pane -L` or `source-file`; a running server is required.
+    /// `select-pane -L` or `source-file`; a running server is required. An
+    /// unknown word is not an error here: the server gets it as a command
+    /// line and replies `unknown command`.
     #[command(external_subcommand)]
     Tmux(Vec<String>),
 }

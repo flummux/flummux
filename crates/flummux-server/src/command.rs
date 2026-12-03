@@ -185,9 +185,8 @@ pub enum Command {
     SelectPane {
         /// The window whose active pane changes.
         window: WindowId,
-        /// The pane that `Towards`, `Next` and `Previous` start from: the
-        /// pane a command line was run in. The window's active pane when
-        /// `None`.
+        /// The pane relative targets (`Towards`, `Next`, `Previous`) start
+        /// from. The window's active pane when `None`.
         origin: Option<PaneId>,
         /// The pane to select.
         target: PaneTarget,
