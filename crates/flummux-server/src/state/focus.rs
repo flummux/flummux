@@ -8,75 +8,72 @@ use std::collections::BTreeMap;
 
 use super::State;
 use crate::command::{Actor, Command};
-use crate::model::{ClientId, PaneId, SessionId};
+use crate::model::{ClientId, PaneId};
 
 /// What a program that asked for focus events is told.
 const FOCUS_IN: &[u8] = b"\x1b[I";
 const FOCUS_OUT: &[u8] = b"\x1b[O";
 
-/// The pane each watched session shows as active.
-type Watched = BTreeMap<SessionId, PaneId>;
+/// The panes that have the user's focus, each with the client that has it.
+type Focused = BTreeMap<PaneId, ClientId>;
 
 impl State {
-    /// Runs `change` and reports every focus change it made to the panes
-    /// that asked for it: out to the old pane, then in to the new one. Every
-    /// way the active pane changes is covered, because it is the result that
-    /// is compared.
+    /// Runs `change` and tells the panes that asked about every pane that
+    /// lost or gained the user's focus: out first, then in. Host focus,
+    /// attaching, detaching and every way the active pane moves are covered,
+    /// because the set of focused panes is what is compared.
     pub(crate) fn tracking_focus<T>(&mut self, change: impl FnOnce(&mut State) -> T) -> T {
         if !self.config.keys.focus_events() {
             return change(self);
         }
-        let before = self.watched_panes();
+        let before = self.focused_panes();
         let result = change(self);
-        for (session, from) in before {
-            let Some(to) = self.watched_panes().get(&session).copied() else {
-                continue;
-            };
-            if to != from {
-                self.pane_focus_changed(Some(from), to);
+        let after = self.focused_panes();
+        for (&pane, &client) in &before {
+            if !after.contains_key(&pane) {
+                self.send_focus(client, pane, false);
+            }
+        }
+        for (&pane, &client) in &after {
+            if !before.contains_key(&pane) {
+                self.send_focus(client, pane, true);
             }
         }
         result
     }
 
-    /// The active pane of each session some client is looking at.
-    fn watched_panes(&self) -> Watched {
-        self.sessions
-            .values()
-            .filter(|session| self.latest_client_of(session.id).is_some())
-            .filter_map(|session| Some((session.id, session.active_window()?.active)))
+    /// The active pane of the active window of each session that has an
+    /// attached client whose terminal has focus, with the client attached
+    /// last.
+    fn focused_panes(&self) -> Focused {
+        let mut clients: Vec<_> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.host_focused)
+            .filter_map(|(&id, entry)| Some((id, entry.attached?)))
+            .collect();
+        clients.sort_unstable();
+        clients
+            .into_iter()
+            .filter_map(|(client, session)| {
+                let window = self.sessions.get(&session)?.active_window()?;
+                Some((window.active, client))
+            })
             .collect()
     }
 
-    /// Tells `from`, if it still exists, that it lost focus, and `to` that it
-    /// gained it.
-    pub(crate) fn pane_focus_changed(&mut self, from: Option<PaneId>, to: PaneId) {
-        if let Some(from) = from {
-            self.report_focus(from, false);
-        }
-        self.report_focus(to, true);
-    }
-
-    /// Tells the active pane of `client` that its terminal gained or lost
-    /// focus.
+    /// Records that the terminal of `client` gained or lost focus.
     pub(crate) fn host_focus(&mut self, client: ClientId, gained: bool) {
-        if !self.config.keys.focus_events() {
-            return;
-        }
-        if let Some(focus) = self.focus(client) {
-            self.send_focus(client, focus.pane, gained);
-        }
+        self.tracking_focus(|state| {
+            if let Some(entry) = state.clients.get_mut(&client) {
+                entry.host_focused = gained;
+            }
+        });
     }
 
-    fn report_focus(&mut self, pane: PaneId, gained: bool) {
-        let client = self
-            .locate(pane)
-            .and_then(|loc| self.latest_client_of(loc.session));
-        if let Some(client) = client {
-            self.send_focus(client, pane, gained);
-        }
-    }
-
+    /// Types the report into `pane` if its program asked for it. Focus
+    /// reports are terminal protocol, not input, so they pass the `input`
+    /// policy as the client looking at the pane.
     fn send_focus(&mut self, client: ClientId, pane: PaneId, gained: bool) {
         if !self
             .pane_input_modes(pane)
@@ -85,9 +82,8 @@ impl State {
             return;
         }
         let bytes = if gained { FOCUS_IN } else { FOCUS_OUT }.to_vec();
-        if let Err(err) =
-            self.dispatch(&Actor::Human { client }, Command::SendInput { pane, bytes })
-        {
+        let send = Command::SendInput { pane, bytes };
+        if let Err(err) = self.dispatch(&Actor::Human { client }, send) {
             tracing::debug!(%pane, "focus event not delivered: {err}");
         }
     }

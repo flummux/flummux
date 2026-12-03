@@ -182,6 +182,7 @@ impl State {
                 keys: PrefixDecoder::default(),
                 message: None,
                 grab: None,
+                host_focused: true,
             },
         );
     }

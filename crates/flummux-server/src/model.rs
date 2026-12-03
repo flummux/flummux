@@ -227,6 +227,8 @@ pub(crate) struct ClientEntry {
     pub(crate) message: Option<(String, Option<Instant>)>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
+    /// Whether its terminal has focus, as far as it has said.
+    pub(crate) host_focused: bool,
 }
 
 #[cfg(test)]

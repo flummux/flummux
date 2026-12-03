@@ -87,6 +87,7 @@ impl State {
         let session = self.find_session(target)?;
         let old = self.clients.get_mut(&client).and_then(|c| {
             c.needs_full = true;
+            c.host_focused = true;
             c.attached.replace(session)
         });
         if let Some(old) = old.filter(|old| *old != session) {
