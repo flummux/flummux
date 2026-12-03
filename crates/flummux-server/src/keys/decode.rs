@@ -16,7 +16,7 @@ const MAX_CSI_LEN: usize = 16;
 const ESC: u8 = 0x1b;
 
 /// Keys named by the final byte of `ESC [` and `ESC O` sequences.
-const FINAL_KEYS: &[(u8, KeyCode)] = &[
+pub(super) const FINAL_KEYS: &[(u8, KeyCode)] = &[
     (b'A', KeyCode::Arrow(Direction::Up)),
     (b'B', KeyCode::Arrow(Direction::Down)),
     (b'C', KeyCode::Arrow(Direction::Right)),
@@ -31,7 +31,7 @@ const FINAL_KEYS: &[(u8, KeyCode)] = &[
 ];
 
 /// Keys named by the number in an `ESC [ number ~` sequence.
-const TILDE_KEYS: &[(u32, KeyCode)] = &[
+pub(super) const TILDE_KEYS: &[(u32, KeyCode)] = &[
     (1, KeyCode::Home),
     (2, KeyCode::Insert),
     (3, KeyCode::Delete),

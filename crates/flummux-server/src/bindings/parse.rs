@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use super::Binding;
+use super::{Binding, SendKey};
 use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
+use crate::keys::Key;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
 const DIRECTIONS: [(&str, Direction); 4] = [
@@ -191,7 +192,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 12] = [
+const SPECS: [Spec; 13] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -246,6 +247,14 @@ const SPECS: [Spec; 12] = [
             directions: true,
             positionals: 1,
             ..plain("resize-pane", Build::Fallible(build_resize))
+        },
+    ),
+    aliased(
+        "send",
+        Spec {
+            switches: &["-l"],
+            positionals: usize::MAX,
+            ..plain("send-keys", Build::Fallible(build_send_keys))
         },
     ),
     aliased(
@@ -322,6 +331,23 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
             .ok_or_else(|| spec.bad(count))?,
     };
     Ok(Binding::ResizePane(direction, cells))
+}
+
+/// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.
+fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    if scanned.positional.is_empty() {
+        return Err(spec.needs("KEY"));
+    }
+    let literal = matches!(scanned.flag(), Some(("-l", _)));
+    let keys = scanned
+        .positional
+        .iter()
+        .map(|arg| match arg.parse::<Key>() {
+            Ok(key) if !literal => SendKey::Key(key),
+            _ => SendKey::Text(arg.clone()),
+        })
+        .collect();
+    Ok(Binding::SendKeys(keys))
 }
 
 /// `source-file [PATH]`.

@@ -139,3 +139,29 @@ fn aliases_parse_as_their_command() {
         assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
     }
 }
+
+#[test]
+fn send_keys_parses_names_and_text() {
+    let key = |name: &str| SendKey::Key(name.parse().expect("a valid key name"));
+    let text = |text: &str| SendKey::Text(text.to_owned());
+    let table = [
+        ("send-keys C-w s", vec![key("C-w"), key("s")]),
+        ("send C-w", vec![key("C-w")]),
+        ("send-keys -l C-h", vec![text("C-h")]),
+        ("send-keys hello", vec![text("hello")]),
+        (
+            "send-keys Up 'two words'",
+            vec![key("Up"), text("two words")],
+        ),
+    ];
+    for (line, keys) in table {
+        assert_eq!(parse_command(line), Ok(Binding::SendKeys(keys)), "{line:?}");
+    }
+    assert_eq!(
+        parse_command("send-keys"),
+        Err(CommandLineError::MissingArgument {
+            command: "send-keys",
+            flag: "KEY"
+        })
+    );
+}

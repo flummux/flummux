@@ -2,9 +2,11 @@
 //! decoder that splits a client's raw input into pane bytes and keys.
 
 mod decode;
+mod encode;
 mod name;
 
 pub(crate) use decode::PrefixDecoder;
+pub(crate) use encode::send_keys_bytes;
 pub(crate) use name::KeyNameError;
 
 use flummux_config::Table;

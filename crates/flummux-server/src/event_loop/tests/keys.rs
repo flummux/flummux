@@ -260,3 +260,24 @@ async fn state_task_wakes_itself_when_escape_is_due() {
         "Escape ran new-window"
     );
 }
+
+#[tokio::test]
+async fn send_keys_binding_types_into_active_pane() {
+    let keys = keyed("C-b", "none", &[("s", "send-keys C-w s")]);
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x02s").await;
+    assert_eq!(next_write(&mut pane).await, b"\x17s");
+}
+
+#[tokio::test]
+async fn send_keys_encodes_arrows_for_the_panes_modes() {
+    let keys = keyed("C-b", "none", &[("s", "send-keys Up")]);
+    let rig = Rig::start_keyed(keys);
+    let (_rx, mut pane) = rig.create_with_pane().await;
+    rig.input(1, b"\x02s").await;
+    assert_eq!(next_write(&mut pane).await, b"\x1b[A");
+    rig.output(b"\x1b[?1h").await;
+    rig.input(1, b"\x02s").await;
+    assert_eq!(next_write(&mut pane).await, b"\x1bOA");
+}

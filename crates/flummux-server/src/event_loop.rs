@@ -595,6 +595,7 @@ impl State {
                             bytes: vec![byte],
                         })
                     }
+                    Binding::SendKeys(ref keys) => self.send_keys_command(pane, keys),
                     ref binding => command_for(binding, client, focus),
                 }
             }
