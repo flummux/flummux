@@ -89,6 +89,14 @@ pub enum ServerMessage {
         /// Why it failed, or `None` when it succeeded.
         error: Option<String>,
     },
+    /// Which reporting modes the host terminal should have on. Sent after
+    /// attaching and whenever the configuration is reloaded.
+    HostModes {
+        /// Whether to report mouse events (SGR, button-event tracking).
+        mouse: bool,
+        /// Whether to report the terminal gaining and losing focus.
+        focus_events: bool,
+    },
 }
 
 /// Why a client was detached.
@@ -152,5 +160,14 @@ mod tests {
             postcard::to_stdvec(&failed).unwrap(),
             [0x07, 0x01, 0x02, b'n', b'o']
         );
+    }
+
+    #[test]
+    fn host_modes_encoding_is_frozen() {
+        let modes = ServerMessage::HostModes {
+            mouse: true,
+            focus_events: false,
+        };
+        assert_eq!(postcard::to_stdvec(&modes).unwrap(), [0x08, 0x01, 0x00]);
     }
 }

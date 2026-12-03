@@ -116,6 +116,7 @@ impl Rig {
         self.request(n, join).await;
         let name = "w".to_owned();
         assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
+        assert_eq!(recv(&mut rx).await, host_modes(false));
         let first = frame(&mut rx).await;
         assert!(first.full, "the first frame after attaching is full");
         (rx, first)
@@ -220,6 +221,14 @@ fn attach_session(target: &str, size: Size) -> ClientMessage {
 async fn recv(rx: &mut mpsc::Receiver<ServerMessage>) -> ServerMessage {
     let msg = timeout(GUARD, rx.recv()).await.expect("message in time");
     msg.expect("outbox open")
+}
+
+/// What the server tells a client's terminal to report.
+fn host_modes(mouse: bool) -> ServerMessage {
+    ServerMessage::HostModes {
+        mouse,
+        focus_events: false,
+    }
 }
 
 async fn frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {

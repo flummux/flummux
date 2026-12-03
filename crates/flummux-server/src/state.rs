@@ -17,6 +17,7 @@ mod arrange;
 mod events;
 #[cfg(test)]
 mod harness;
+mod mouse;
 mod panes;
 mod reload;
 mod sessions;
@@ -24,6 +25,7 @@ mod sizing;
 mod spawn;
 mod windows;
 
+pub(crate) use mouse::Grab;
 pub(crate) use reload::{Effect, ReloadEnv};
 use spawn::Start;
 
@@ -175,6 +177,7 @@ impl State {
                 last_frame: None,
                 keys: PrefixDecoder::default(),
                 message: None,
+                grab: None,
             },
         );
     }

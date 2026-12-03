@@ -13,6 +13,7 @@ use crate::layout::{Layout, Rect, Separator};
 use crate::pty::PaneHandle;
 use crate::render::Grid;
 use crate::screen::Screen;
+use crate::state::Grab;
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
 macro_rules! id_type {
@@ -210,6 +211,8 @@ pub(crate) struct ClientEntry {
     /// The message on its bottom row and the moment it goes away, if it
     /// goes away by itself.
     pub(crate) message: Option<(String, Option<Instant>)>,
+    /// What the mouse button it holds down is doing.
+    pub(crate) grab: Option<Grab>,
 }
 
 #[cfg(test)]

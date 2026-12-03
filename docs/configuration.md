@@ -48,6 +48,7 @@ prefix = "C-b"
 prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
 escape-time = 10                     # ms a lone Escape is held; 0 never waits
+mouse = false                        # click to focus, drag borders, pass the mouse to apps
 display-time = 750                   # ms a message stays on screen; 0 keeps it until a key
 base-index = 0
 renumber-windows = false
@@ -241,6 +242,26 @@ it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
 the pane. Bytes that arrive in the same read are always one sequence.
 `escape-time = 0` decides at once.
 
+### mouse
+
+With `mouse = true` the client asks the host terminal to report the mouse
+(button-event tracking, SGR encoding) and the server acts on it:
+
+- A left click in a pane makes it the active pane.
+- Pressing the left button on a border and dragging moves the border to follow
+  the pointer. Releasing ends the drag.
+- A pane whose program asked for mouse reporting also receives the events
+  inside it, with coordinates relative to the pane, in SGR form if the program
+  asked for it and in the older X10 form otherwise (X10 cannot report
+  coordinates past 222). That includes the click that focused the pane and the
+  mouse wheel. Wheel turns over a pane whose program did not ask for the mouse
+  do nothing yet.
+- In a zoomed window only the zoomed pane can be hit.
+
+Turning `mouse` on makes the server decode input into keys, and an Escape is
+held for `escape-time` as for root bindings. With `mouse = false` every byte
+reaches the pane as typed, mouse reports included.
+
 ## Options
 
 | Option | Meaning |
@@ -248,6 +269,7 @@ the pane. Bytes that arrive in the same read are always one sequence.
 | `prefix`, `prefix2` | See above |
 | `repeat-time` | See above |
 | `escape-time` | See above |
+| `mouse` | See above |
 | `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |

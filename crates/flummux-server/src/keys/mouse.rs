@@ -1,0 +1,181 @@
+//! Mouse reports: decoding the SGR form a host terminal sends, and encoding
+//! an event for a pane whose program asked for the mouse.
+
+use super::Mods;
+use super::decode::ESC;
+use crate::screen::{MouseReport, PaneModes};
+
+/// Added to every X10 byte so it is a printable character.
+const X10_OFFSET: u8 = 32;
+/// Button bit: the pointer moved with the button held.
+const MOTION: u16 = 32;
+/// Button bit: a wheel turned.
+const WHEEL: u16 = 64;
+/// The button code X10 reports for a release.
+const X10_RELEASE: u16 = 3;
+
+/// A mouse button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Button {
+    /// The left button.
+    Left,
+    /// The middle button.
+    Middle,
+    /// The right button.
+    Right,
+}
+
+impl Button {
+    /// The button for the low two bits of a report's button code.
+    fn from_code(code: u16) -> Option<Button> {
+        match code & 3 {
+            0 => Some(Button::Left),
+            1 => Some(Button::Middle),
+            2 => Some(Button::Right),
+            _ => None,
+        }
+    }
+
+    /// The low two bits of a report's button code.
+    fn code(self) -> u16 {
+        match self {
+            Button::Left => 0,
+            Button::Middle => 1,
+            Button::Right => 2,
+        }
+    }
+}
+
+/// What the mouse did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MouseKind {
+    /// A button went down.
+    Press(Button),
+    /// A button came up.
+    Release(Button),
+    /// The pointer moved with a button held.
+    Drag(Button),
+    /// The wheel turned away from the user.
+    WheelUp,
+    /// The wheel turned towards the user.
+    WheelDown,
+}
+
+/// A mouse event at a cell of the client's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MouseEvent {
+    /// What happened.
+    pub(crate) kind: MouseKind,
+    /// Zero-based column on the client's screen.
+    pub(crate) col: u16,
+    /// Zero-based row on the client's screen.
+    pub(crate) row: u16,
+    /// The modifiers held.
+    pub(crate) mods: Mods,
+}
+
+/// The event an SGR report (`ESC [ < button ; column ; row` and `M` or `m`)
+/// stands for, given its parameter bytes after `ESC [` and its final byte.
+/// `None` for anything else, and for reports of motion without a button or a
+/// horizontal wheel, which nothing here acts on.
+pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
+    let release = match final_byte {
+        b'M' => false,
+        b'm' => true,
+        _ => return None,
+    };
+    let text = std::str::from_utf8(params.strip_prefix(b"<")?).ok()?;
+    let mut fields = text.split(';').map(|field| field.parse::<u16>().ok());
+    let (code, col, row) = (fields.next()??, fields.next()??, fields.next()??);
+    if fields.next().is_some() {
+        return None;
+    }
+    let mods = Mods {
+        shift: code & 4 != 0,
+        meta: code & 8 != 0,
+        ctrl: code & 16 != 0,
+    };
+    let kind = if code & WHEEL != 0 {
+        match (code & 3, release) {
+            (0, false) => MouseKind::WheelUp,
+            (1, false) => MouseKind::WheelDown,
+            _ => return None,
+        }
+    } else {
+        let button = Button::from_code(code)?;
+        match (release, code & MOTION != 0) {
+            (true, _) => MouseKind::Release(button),
+            (false, true) => MouseKind::Drag(button),
+            (false, false) => MouseKind::Press(button),
+        }
+    };
+    Some(MouseEvent {
+        kind,
+        col: col.checked_sub(1)?,
+        row: row.checked_sub(1)?,
+        mods,
+    })
+}
+
+/// The button code a report carries for `event`, without the release marker
+/// SGR leaves to its final byte.
+fn button_code(event: &MouseEvent) -> u16 {
+    let mods = u16::from(event.mods.shift) * 4
+        + u16::from(event.mods.meta) * 8
+        + u16::from(event.mods.ctrl) * 16;
+    let base = match event.kind {
+        MouseKind::Press(button) | MouseKind::Release(button) => button.code(),
+        MouseKind::Drag(button) => MOTION + button.code(),
+        MouseKind::WheelUp => WHEEL,
+        MouseKind::WheelDown => WHEEL + 1,
+    };
+    base + mods
+}
+
+/// Whether a program reporting at level `report` wants `kind`.
+fn wanted(report: MouseReport, kind: MouseKind) -> bool {
+    match report {
+        MouseReport::Off => false,
+        MouseReport::Click => !matches!(kind, MouseKind::Drag(_)),
+        MouseReport::Drag | MouseReport::Motion => true,
+    }
+}
+
+/// The bytes that tell a pane's program about `event`, which happened at `at`
+/// (zero-based column and row inside the pane), or `None` when the program
+/// did not ask for it or the encoding cannot carry it.
+pub(crate) fn encode_mouse(
+    event: &MouseEvent,
+    at: (u16, u16),
+    modes: PaneModes,
+) -> Option<Vec<u8>> {
+    if !wanted(modes.mouse, event.kind) {
+        return None;
+    }
+    let (col, row) = at;
+    let code = button_code(event);
+    if modes.sgr_mouse {
+        let last = if matches!(event.kind, MouseKind::Release(_)) {
+            'm'
+        } else {
+            'M'
+        };
+        return Some(format!("\x1b[<{code};{};{}{last}", col + 1, row + 1).into_bytes());
+    }
+    let code = if matches!(event.kind, MouseKind::Release(_)) {
+        X10_RELEASE + (code & !3)
+    } else {
+        code
+    };
+    // X10 carries each coordinate as one byte, the coordinate plus 33, so
+    // anything past column or row 222 does not fit.
+    let byte = |value: u16| u8::try_from(value).ok();
+    Some(vec![
+        ESC,
+        b'[',
+        b'M',
+        X10_OFFSET.checked_add(byte(code)?)?,
+        byte(col + 1)?.checked_add(X10_OFFSET)?,
+        byte(row + 1)?.checked_add(X10_OFFSET)?,
+    ])
+}

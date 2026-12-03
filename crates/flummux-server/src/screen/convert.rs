@@ -5,6 +5,8 @@ use alacritty_terminal::term::cell::{Cell as AlacCell, Flags};
 use alacritty_terminal::vte::ansi::Color as AlacColor;
 use flummux_protocol::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH, TermModes};
 
+use super::{MouseReport, PaneModes};
+
 /// First dim named colour (`DimBlack`) in alacritty's numbering.
 const DIM_BASE: usize = 259;
 /// Last dim named colour (`DimWhite`).
@@ -100,6 +102,25 @@ pub(super) fn modes(m: TermMode) -> TermModes {
         app_cursor: m.contains(TermMode::APP_CURSOR),
         app_keypad: m.contains(TermMode::APP_KEYPAD),
         bracketed_paste: m.contains(TermMode::BRACKETED_PASTE),
+    }
+}
+
+pub(super) fn pane_modes(m: TermMode) -> PaneModes {
+    let mouse = if m.contains(TermMode::MOUSE_MOTION) {
+        MouseReport::Motion
+    } else if m.contains(TermMode::MOUSE_DRAG) {
+        MouseReport::Drag
+    } else if m.contains(TermMode::MOUSE_REPORT_CLICK) {
+        MouseReport::Click
+    } else {
+        MouseReport::Off
+    };
+    PaneModes {
+        term: modes(m),
+        mouse,
+        sgr_mouse: m.contains(TermMode::SGR_MOUSE),
+        focus_events: m.contains(TermMode::FOCUS_IN_OUT),
+        alt_screen: m.contains(TermMode::ALT_SCREEN),
     }
 }
 

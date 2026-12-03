@@ -29,6 +29,9 @@ pub struct Options {
     /// Milliseconds a lone Escape is held to tell it from the start of a
     /// key sequence; 0 never waits. At most 10000.
     pub escape_time: u32,
+    /// Whether the mouse focuses panes, drags borders and reaches apps that
+    /// ask for it.
+    pub mouse: bool,
     /// Milliseconds a `display-message` stays on screen unless a key is
     /// typed first; 0 keeps it until a key is typed.
     pub display_time: u32,
@@ -61,6 +64,7 @@ impl Default for Options {
             prefix2: "none".into(),
             repeat_time: 500,
             escape_time: 10,
+            mouse: false,
             display_time: 750,
             base_index: 0,
             renumber_windows: false,

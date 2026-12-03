@@ -7,6 +7,7 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::keys::encode::encode_key;
 
+mod mouse;
 mod root;
 
 fn table() -> KeyTable {
