@@ -6,7 +6,7 @@ mod encode;
 mod name;
 
 pub(crate) use decode::PrefixDecoder;
-pub(crate) use encode::send_keys_bytes;
+pub(crate) use encode::encode_key;
 pub(crate) use name::KeyNameError;
 
 use flummux_config::Table;

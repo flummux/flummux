@@ -461,12 +461,18 @@ fn encode_round_trips_through_decoder() {
     ];
     for name in names {
         let wanted: Key = name.parse().expect("a valid key name");
-        let mut typed = vec![0x02];
-        typed.extend(encode_key(wanted, flummux_protocol::TermModes::default()));
-        let mut decoder = PrefixDecoder::default();
-        let mut actions = decoder.feed(&typed, ms(0), &keys);
-        actions.extend(decoder.expire(ms(1000), &keys));
-        assert_eq!(actions, [key(name)], "{name}");
+        for app_cursor in [false, true] {
+            let modes = flummux_protocol::TermModes {
+                app_cursor,
+                ..Default::default()
+            };
+            let mut typed = vec![0x02];
+            typed.extend(encode_key(wanted, modes));
+            let mut decoder = PrefixDecoder::default();
+            let mut actions = decoder.feed(&typed, ms(0), &keys);
+            actions.extend(decoder.expire(ms(1000), &keys));
+            assert_eq!(actions, [key(name)], "{name} app_cursor={app_cursor}");
+        }
     }
 }
 

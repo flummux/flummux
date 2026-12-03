@@ -8,12 +8,11 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use flummux_config::Table;
-use flummux_protocol::{DetachReason, ServerMessage};
+use flummux_protocol::{DetachReason, ServerMessage, TermModes};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
-use crate::bindings::{Bound, SendKey};
-use crate::command::Command;
+use crate::bindings::Bound;
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
@@ -123,16 +122,11 @@ impl State {
         }
     }
 
-    /// The command that types `keys` into `pane`, encoded for the modes its
-    /// screen is in, or `None` when there is nothing to type.
-    pub(crate) fn send_keys_command(&self, pane: PaneId, keys: &[SendKey]) -> Option<Command> {
-        use crate::keys::send_keys_bytes;
+    /// The terminal modes of `pane`'s screen, if it exists.
+    pub(crate) fn pane_modes(&self, pane: PaneId) -> Option<TermModes> {
         let loc = self.locate(pane)?;
-        let modes = self.sessions[&loc.session].windows[&loc.window].panes[&pane]
-            .screen
-            .modes();
-        let bytes = send_keys_bytes(keys, modes);
-        (!bytes.is_empty()).then_some(Command::SendInput { pane, bytes })
+        let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
+        Some(window.panes.get(&pane)?.screen.modes())
     }
 
     /// The byte `send-prefix` types: the first prefix key.

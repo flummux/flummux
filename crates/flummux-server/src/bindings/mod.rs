@@ -7,10 +7,11 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{BindingSpec, Origin, Table};
+use flummux_protocol::TermModes;
 
 use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, WindowTarget};
-use crate::keys::{Key, KeyNameError};
-use crate::model::{ClientId, Focus};
+use crate::keys::{Key, KeyNameError, encode_key};
+use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 
 /// What a bound key does, before it is aimed at where a client is looking.
@@ -299,6 +300,23 @@ impl KeyTable {
     fn len(&self) -> usize {
         self.bound.len()
     }
+}
+
+/// The command that types `keys` into `pane` when its screen is in `modes`,
+/// or `None` when there is nothing to type.
+pub(crate) fn send_keys_command(
+    pane: PaneId,
+    keys: &[SendKey],
+    modes: TermModes,
+) -> Option<Command> {
+    let bytes: Vec<u8> = keys
+        .iter()
+        .flat_map(|key| match key {
+            SendKey::Key(key) => encode_key(*key, modes),
+            SendKey::Text(text) => text.as_bytes().to_vec(),
+        })
+        .collect();
+    (!bytes.is_empty()).then_some(Command::SendInput { pane, bytes })
 }
 
 /// The command `binding` stands for when `client` is looking at `focus`, or

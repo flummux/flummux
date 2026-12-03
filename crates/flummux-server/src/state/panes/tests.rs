@@ -241,14 +241,27 @@ fn client_smaller_than_layout_minimum_is_clipped_not_panicking() {
 
 #[test]
 fn send_keys_by_agent_follows_input_policy() {
+    use crate::bindings::send_keys_command;
     let keys = [SendKey::Text("ls".into())];
+    let typing = |h: &Harness, pane: u32| {
+        let modes = h.state.pane_modes(PaneId(pane)).unwrap();
+        send_keys_command(PaneId(pane), &keys, modes).unwrap()
+    };
+
     let mut h = Harness::with_session();
-    let cmd = h.state.send_keys_command(P0, &keys).unwrap();
+    let cmd = typing(&h, 0);
     assert!(matches!(
         h.run(agent(1), cmd.clone()),
         Err(CommandError::Denied(_))
     ));
+    assert_eq!(h.requests(0), [] as [PaneRequest; 0]);
     assert!(matches!(h.run(human(0), cmd), Ok(Outcome::InputSent)));
+
+    let (mut h, _rx) = Harness::viewing(16);
+    h.run(agent(1), split(0, Axis::LeftRight, false)).unwrap();
+    let own = typing(&h, 1);
+    assert!(matches!(h.run(agent(1), own), Ok(Outcome::InputSent)));
+    assert_eq!(h.requests(1), [PaneRequest::Write(b"ls".to_vec())]);
 
     let agents = flummux_config::Agents {
         input: flummux_config::InputMode::Any,
@@ -256,7 +269,7 @@ fn send_keys_by_agent_follows_input_policy() {
     };
     let mut h = Harness::new(Policy::from_config(&agents).unwrap(), 16);
     h.create(None);
-    let cmd = h.state.send_keys_command(P0, &keys).unwrap();
+    let cmd = typing(&h, 0);
     assert!(matches!(h.run(agent(1), cmd), Ok(Outcome::InputSent)));
     assert_eq!(h.requests(0), [PaneRequest::Write(b"ls".to_vec())]);
 }

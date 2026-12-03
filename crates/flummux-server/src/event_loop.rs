@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
-use crate::bindings::{Binding, command_for};
+use crate::bindings::{Binding, command_for, send_keys_command};
 use crate::clock::SystemClock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::InputAction;
@@ -595,7 +595,9 @@ impl State {
                             bytes: vec![byte],
                         })
                     }
-                    Binding::SendKeys(ref keys) => self.send_keys_command(pane, keys),
+                    Binding::SendKeys(ref keys) => {
+                        send_keys_command(pane, keys, self.pane_modes(pane)?)
+                    }
                     ref binding => command_for(binding, client, focus),
                 }
             }

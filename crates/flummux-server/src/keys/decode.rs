@@ -13,7 +13,7 @@ use crate::command::Direction;
 const MAX_CSI_LEN: usize = 16;
 
 /// The escape byte, which starts every control sequence and Meta key.
-const ESC: u8 = 0x1b;
+pub(super) const ESC: u8 = 0x1b;
 
 /// Keys named by the final byte of `ESC [` and `ESC O` sequences.
 pub(super) const FINAL_KEYS: &[(u8, KeyCode)] = &[
