@@ -14,13 +14,16 @@ local DIRECTIONS = {
 
 local crossed = false
 
+--- The flummux executable: a name looked up on `$PATH`, or a path.
+local bin = "flummux"
+
 --- Run `flummux select-pane <flag>` in the background and remember that the
 --- last move left Neovim.
 local function select_pane(flag)
   if vim.env.FLUMMUX_PANE == nil or vim.env.FLUMMUX_PANE == "" then
     return
   end
-  local cmd = { "flummux", "select-pane", flag }
+  local cmd = { bin, "select-pane", flag }
   local ok, result = pcall(vim.system or vim.fn.jobstart, cmd, { detach = true })
   if not ok or result == 0 or result == -1 then
     vim.notify("flummux: could not run `flummux select-pane`", vim.log.levels.WARN)
@@ -54,9 +57,13 @@ function M.previous()
 end
 
 --- Define `:FlummuxNavigateLeft/Down/Up/Right/Previous`; with `opts.keys`
---- also map `<C-h/j/k/l>` and `<C-\>`.
+--- also map `<C-h/j/k/l>` and `<C-\>`. `opts.bin` is the flummux executable
+--- to run (default `flummux`, found on `$PATH`); `~` is expanded.
 function M.setup(opts)
   opts = opts or {}
+  if opts.bin ~= nil then
+    bin = vim.fn.expand(opts.bin)
+  end
   vim.api.nvim_create_autocmd("WinEnter", {
     group = vim.api.nvim_create_augroup("FlummuxNavigator", { clear = true }),
     callback = function()

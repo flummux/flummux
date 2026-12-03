@@ -38,6 +38,10 @@ return {
 Without lazy.nvim, add this directory to `runtimepath` and call
 `require("flummux.navigator").setup({ keys = true })`, which also maps the keys.
 
+If the `flummux` on `$PATH` is not the one you run (another program of the
+same name, or a build other than the server's), pass its path as `bin`:
+`setup({ bin = "~/path/to/flummux/target/release/flummux" })`.
+
 ## flummux side
 
 flummux has to send the keys to Neovim when it is the foreground program. See
