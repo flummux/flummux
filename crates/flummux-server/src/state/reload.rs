@@ -156,11 +156,14 @@ impl State {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        let mouse_on = self.config.keys.mouse();
         let mut held = Vec::new();
         for (&id, client) in &mut self.clients {
             held.push((id, client.keys.reset()));
             client.needs_full = true;
-            client.grab = None;
+            if !mouse_on {
+                client.grab = None;
+            }
         }
         let attached: Vec<ClientId> = self
             .clients

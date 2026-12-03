@@ -71,7 +71,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
-| `escape-time` | integer | `10` | milliseconds a lone Escape is held after the prefix; `0` never waits; at most 10000 |
+| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that with `mouse = true` and for a key that stopped part way it is 1; at most 10000 |
 | `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events |
 | `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` keeps it until a key is typed |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |

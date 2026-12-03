@@ -346,9 +346,15 @@ impl KeyTable {
         self.repeat_time
     }
 
-    /// How long a lone Escape is held before it is a key of its own.
+    /// How long a lone Escape is held before it is a key of its own. With
+    /// the mouse on it is at least 1 ms, so that a report split across reads
+    /// is not cut in two.
     pub(crate) fn escape_time(&self) -> Duration {
-        self.escape_time
+        if self.mouse {
+            self.escape_time.max(Duration::from_millis(1))
+        } else {
+            self.escape_time
+        }
     }
 
     /// Whether `key` is bound to a binding that repeats without the prefix.

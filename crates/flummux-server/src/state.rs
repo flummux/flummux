@@ -25,7 +25,6 @@ mod sizing;
 mod spawn;
 mod windows;
 
-pub(crate) use mouse::Grab;
 pub(crate) use reload::{Effect, ReloadEnv};
 use spawn::Start;
 

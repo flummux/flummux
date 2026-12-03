@@ -4,9 +4,9 @@ use tokio::sync::mpsc;
 use super::super::harness::{Harness, P0, P1, WindowId, human};
 use super::*;
 use crate::command::Axis;
-use crate::keys::Mods;
 use crate::model::ClientId;
 use crate::pty::PaneRequest;
+use crate::testing::config_from;
 
 const CLIENT: ClientId = ClientId(1);
 /// What a program says to ask for button-event tracking in SGR form.
@@ -34,7 +34,7 @@ fn event(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
         kind,
         col,
         row,
-        mods: Mods::default(),
+        mods: crate::keys::Mods::default(),
     }
 }
 
@@ -257,5 +257,38 @@ fn events_outside_any_pane_or_before_attaching_are_ignored() {
     h.mouse(PRESS, 200, 100);
     h.mouse(RELEASE, 200, 100);
     h.state.mouse(ClientId(9), event(MouseKind::WheelUp, 0, 0));
+    assert_eq!(h.typed(0), nothing());
+    assert_eq!(h.typed(1), nothing());
     assert_eq!(h.focus_of(0), (P0, None));
+}
+
+#[test]
+fn an_empty_pane_takes_no_coordinates() {
+    let empty = Rect {
+        col: 3,
+        row: 3,
+        cols: 0,
+        rows: 0,
+    };
+    assert_eq!(within(empty, &event(MouseKind::WheelUp, 3, 3)), None);
+}
+
+#[test]
+fn a_reload_that_keeps_the_mouse_on_keeps_a_border_drag() {
+    let (mut h, _rx) = side_by_side();
+    h.mouse(PRESS, 40, 5);
+    h.state
+        .apply_config(config_from("[options]\nmouse = true\n"));
+    h.mouse(DRAG, 50, 5);
+    assert_eq!(h.width_of_first(), 50);
+}
+
+#[test]
+fn a_reload_that_turns_the_mouse_off_ends_a_drag() {
+    let (mut h, _rx) = side_by_side();
+    h.mouse(PRESS, 40, 5);
+    h.state
+        .apply_config(config_from("[options]\nmouse = false\n"));
+    h.mouse(DRAG, 50, 5);
+    assert_eq!(h.width_of_first(), 40);
 }

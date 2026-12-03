@@ -8,12 +8,12 @@ use std::time::Instant;
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
+use crate::command::Axis;
 use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
 use crate::pty::PaneHandle;
 use crate::render::Grid;
 use crate::screen::Screen;
-use crate::state::Grab;
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
 macro_rules! id_type {
@@ -191,6 +191,20 @@ pub(crate) struct Focus {
     pub(crate) window: WindowId,
     /// That window's active pane.
     pub(crate) pane: PaneId,
+}
+
+/// What a pressed mouse button is doing until it comes up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grab {
+    /// Dragging the border on the far side of `pane` along `axis`.
+    Border {
+        /// A pane against the border, on its first side.
+        pane: PaneId,
+        /// The axis of the split whose border moves.
+        axis: Axis,
+    },
+    /// Held inside `pane`, whose program hears the drag and the release.
+    Pane(PaneId),
 }
 
 /// A connected client as the state sees it.

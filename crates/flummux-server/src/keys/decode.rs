@@ -1,7 +1,7 @@
 //! Splits a client's raw input into bytes for the pane and keys typed after
 //! the prefix.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flummux_config::Table;
 
@@ -12,6 +12,14 @@ use crate::command::Direction;
 
 /// Most parameter bytes a control sequence may carry before it is abandoned.
 const MAX_CSI_LEN: usize = 16;
+
+/// Most parameter bytes of an SGR mouse report, whose coordinates grow with
+/// the terminal.
+const MAX_MOUSE_LEN: usize = 32;
+
+/// How long a key left part way is held at least, so that the rest of it,
+/// arriving in a read of its own, is not mistaken for new input.
+const MIN_PARTIAL_HOLD: Duration = Duration::from_millis(1);
 
 /// The escape byte, which starts every control sequence and Meta key.
 pub(super) const ESC: u8 = 0x1b;
@@ -173,7 +181,7 @@ impl PrefixDecoder {
                 self.dropped(out);
             }
             State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. } => {
-                self.partial_due = Some(out.now + out.keys.escape_time());
+                self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             }
             _ => {}
         }
@@ -381,7 +389,12 @@ impl PrefixDecoder {
             return;
         }
         params.push(byte);
-        if params.len() < MAX_CSI_LEN {
+        let limit = if params.first() == Some(&b'<') {
+            MAX_MOUSE_LEN
+        } else {
+            MAX_CSI_LEN
+        };
+        if params.len() < limit {
             self.state = State::Csi { params, meta };
         } else {
             self.dropped(out);
