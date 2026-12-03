@@ -147,7 +147,7 @@ fn reset_modes_from_default_state_still_emits_offs() {
     let out = String::from_utf8(out).unwrap();
     assert_eq!(
         out,
-        "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l"
+        "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1004l"
     );
 }
 

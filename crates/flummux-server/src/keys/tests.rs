@@ -7,6 +7,7 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::keys::encode::encode_key;
 
+mod focus;
 mod mouse;
 mod root;
 
@@ -25,6 +26,11 @@ fn ms(n: u64) -> Instant {
 
 fn feed(bytes: &[u8]) -> Vec<InputAction> {
     PrefixDecoder::default().feed(bytes, t0(), &table())
+}
+
+/// What a fresh decoder makes of `bytes` read at once.
+fn decode_with(keys: &KeyTable, bytes: &[u8]) -> Vec<InputAction> {
+    PrefixDecoder::default().feed(bytes, t0(), keys)
 }
 
 fn forward(bytes: &[u8]) -> InputAction {

@@ -100,6 +100,10 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
 const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
 /// Undoes [`MOUSE_ON`], in the reverse order.
 const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+/// Focus in and out reporting.
+const FOCUS_ON: &str = "\x1b[?1004h";
+/// Undoes [`FOCUS_ON`].
+const FOCUS_OFF: &str = "\x1b[?1004l";
 
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
@@ -113,6 +117,8 @@ pub(crate) struct Painter {
     modes: TermModes,
     /// Whether the host terminal is reporting the mouse.
     mouse: bool,
+    /// Whether the host terminal is reporting its focus.
+    focus_events: bool,
 }
 
 impl Painter {
@@ -149,15 +155,26 @@ impl Painter {
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
         self.mouse = false;
         queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
+        self.focus_events = false;
+        queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
         out.flush()
     }
 
     /// Applies the modes the server wants the host terminal to report,
     /// toggling only what changed.
-    pub(crate) fn set_host_modes<W: Write>(&mut self, out: &mut W, mouse: bool) -> io::Result<()> {
+    pub(crate) fn set_host_modes<W: Write>(
+        &mut self,
+        out: &mut W,
+        mouse: bool,
+        focus_events: bool,
+    ) -> io::Result<()> {
         if mouse != self.mouse {
             self.mouse = mouse;
             queue_mode(out, mouse, MOUSE_ON, MOUSE_OFF)?;
+        }
+        if focus_events != self.focus_events {
+            self.focus_events = focus_events;
+            queue_mode(out, focus_events, FOCUS_ON, FOCUS_OFF)?;
         }
         out.flush()
     }

@@ -49,6 +49,7 @@ prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
 escape-time = 10                     # ms a lone Escape is held; 0 never waits
 mouse = false                        # click to focus, drag borders, pass the mouse to apps
+focus-events = false                 # tell panes that ask when focus moves
 display-time = 750                   # ms a message stays on screen; 0 keeps it until a key
 base-index = 0
 renumber-windows = false
@@ -267,6 +268,19 @@ Turning `mouse` on makes the server decode input into keys, and an Escape is
 held for `escape-time` as for root bindings. With `mouse = false` every byte
 reaches the pane as typed, mouse reports included.
 
+### focus-events
+
+With `focus-events = true` the client asks the host terminal to report when it
+gains or loses focus. The report goes to the active pane, and when the active
+pane changes (a pane or window is selected, or the active one closes) the old
+pane is told it lost focus and the new one that it gained it. A pane is told
+only if its program asked for focus reports (mode 1004), as Vim and Neovim do
+to reread files on return. With `focus-events = false` the reports are not
+decoded and reach the pane as typed.
+
+Turning it on makes the server decode input into keys, and an Escape is held
+for at least 1 ms, as with `mouse`.
+
 ## Options
 
 | Option | Meaning |
@@ -275,6 +289,7 @@ reaches the pane as typed, mouse reports included.
 | `repeat-time` | See above |
 | `escape-time` | See above |
 | `mouse` | See above |
+| `focus-events` | See above |
 | `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |

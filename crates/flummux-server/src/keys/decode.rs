@@ -120,6 +120,11 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Mouse(event));
     }
 
+    fn focus(&mut self, gained: bool) {
+        self.flush();
+        self.actions.push(InputAction::Focus(gained));
+    }
+
     fn flush(&mut self) {
         if !self.forward.is_empty() {
             self.actions
@@ -380,6 +385,11 @@ impl PrefixDecoder {
                 if let Some(event) = decode_sgr(&params, byte) {
                     out.mouse(event);
                 }
+                return;
+            }
+            if out.keys.focus_events() && params.is_empty() && matches!(byte, b'I' | b'O') {
+                self.typed = None;
+                out.focus(byte == b'I');
                 return;
             }
             match csi_key(&params, byte, meta) {

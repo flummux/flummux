@@ -414,7 +414,7 @@ impl State {
                 Flow::Continue
             }
             StateMsg::Pane(PaneEvent::Exited { pane }) => {
-                if self.pane_exited(pane) {
+                if self.tracking_focus(|state| state.pane_exited(pane)) {
                     Flow::Removed
                 } else {
                     Flow::Continue
@@ -570,6 +570,10 @@ impl State {
                 self.mouse(client, event);
                 continue;
             }
+            if let InputAction::Focus(gained) = action {
+                self.host_focus(client, gained);
+                continue;
+            }
             let Some(cmd) = self.command_for_action(client, focus, action) else {
                 continue;
             };
@@ -591,7 +595,7 @@ impl State {
         action: InputAction,
     ) -> Option<Command> {
         match action {
-            InputAction::Mouse(_) => None,
+            InputAction::Mouse(_) | InputAction::Focus(_) => None,
             InputAction::Forward(bytes) => Some(Command::SendInput {
                 pane: focus.pane,
                 bytes,

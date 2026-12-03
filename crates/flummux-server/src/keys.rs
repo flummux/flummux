@@ -129,6 +129,9 @@ pub(crate) enum InputAction {
     },
     /// A mouse event, decoded while `mouse` is on.
     Mouse(MouseEvent),
+    /// The host terminal gained (`true`) or lost focus, decoded while
+    /// `focus-events` is on.
+    Focus(bool),
 }
 
 #[cfg(test)]

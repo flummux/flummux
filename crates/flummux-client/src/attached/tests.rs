@@ -226,6 +226,23 @@ async fn mouse_on_writes_enable_and_teardown_disables() {
     assert!(!never.out.contains("\x1b[?1000h"), "{:?}", never.out);
 }
 
+#[tokio::test]
+async fn focus_events_on_writes_enable_and_teardown_disables() {
+    let host = |focus_events| ServerMessage::HostModes {
+        mouse: false,
+        focus_events,
+    };
+    let run = drive_script(vec![attached(), host(true), hi_frame()]).await;
+    let enable = run.out.find("\x1b[?1004h");
+    let teardown = run.out.rfind("\x1b[?1004l");
+    assert!(enable.is_some(), "{:?}", run.out);
+    assert!(teardown > enable, "{:?}", run.out);
+    let off = drive_script(vec![attached(), host(true), host(false), detach()]).await;
+    assert_eq!(off.out.matches("\x1b[?1004l").count(), 2, "{:?}", off.out);
+    let never = drive_script(vec![attached(), host(false), detach()]).await;
+    assert!(!never.out.contains("\x1b[?1004h"), "{:?}", never.out);
+}
+
 #[test]
 fn outcomes_display_as_exit_lines() {
     let shown = |o: AttachOutcome| o.to_string();

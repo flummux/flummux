@@ -5,7 +5,6 @@ use super::super::harness::{Harness, P0, P1, WindowId, human};
 use super::*;
 use crate::command::Axis;
 use crate::model::ClientId;
-use crate::pty::PaneRequest;
 use crate::testing::config_from;
 
 const CLIENT: ClientId = ClientId(1);
@@ -41,17 +40,6 @@ fn event(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
 impl Harness {
     fn mouse(&mut self, kind: MouseKind, col: u16, row: u16) {
         self.state.mouse(CLIENT, event(kind, col, row));
-    }
-
-    /// What was typed into `%n` since the last look.
-    fn typed(&self, n: u32) -> Vec<Vec<u8>> {
-        self.requests(n)
-            .into_iter()
-            .filter_map(|request| match request {
-                PaneRequest::Write(bytes) => Some(bytes),
-                PaneRequest::Resize(_) => None,
-            })
-            .collect()
     }
 
     fn zoom(&mut self) {

@@ -73,6 +73,7 @@ TOML. Names are exact.
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
 | `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that with `mouse = true` and for a key that stopped part way it is 1; at most 10000 |
 | `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events |
+| `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` keeps it until a key is typed |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |

@@ -225,7 +225,7 @@ impl State {
     /// Tells `client` which reporting modes its terminal should have on.
     pub(crate) fn send_host_modes(&self, client: ClientId) {
         let mouse = self.config.keys.mouse();
-        let focus_events = false;
+        let focus_events = self.config.keys.focus_events();
         self.send_to(
             client,
             ServerMessage::HostModes {
