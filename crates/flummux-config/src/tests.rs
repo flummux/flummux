@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::load::read_regular_file;
 use crate::{
     Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, load, locate,
     parse,
@@ -167,4 +168,18 @@ fn accepts_a_file_of_exactly_the_limit() {
 fn error_messages_omit_the_path() {
     let err = ConfigError::NotAFile(PathBuf::from("/secret/x"));
     assert!(!err.to_string().contains("/secret"));
+}
+
+#[test]
+fn load_reads_the_object_it_checked() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let fifo = dir.path().join("config.toml");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo failed");
+    let err = read_regular_file(&fifo).expect_err("a FIFO is refused");
+    assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
+    assert_eq!(err.to_string(), "not a regular file");
 }

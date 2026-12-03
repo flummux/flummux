@@ -59,7 +59,6 @@ pub(crate) const PULSE_TICKS: u64 = 30;
 fn border_style(options: PulseOptions, base: BorderStyle, age: u64) -> BorderStyle {
     let steady = BorderStyle {
         fg: options.highlight,
-        attrs: Attrs::EMPTY,
         ..base
     };
     if age >= PULSE_TICKS || !(options.colour || options.brightness) {
@@ -75,9 +74,9 @@ fn border_style(options: PulseOptions, base: BorderStyle, age: u64) -> BorderSty
             options.highlight
         },
         attrs: match (options.brightness, first_half) {
-            (false, _) => Attrs::EMPTY,
-            (true, true) => Attrs::BOLD,
-            (true, false) => Attrs::DIM,
+            (false, _) => base.attrs,
+            (true, true) => (base.attrs | Attrs::BOLD).without(Attrs::DIM),
+            (true, false) => (base.attrs | Attrs::DIM).without(Attrs::BOLD),
         },
         ..base
     }
@@ -242,5 +241,32 @@ mod tests {
         };
         assert_eq!(style(options, Color::Indexed(2), 0).fg, Color::Rgb(1, 2, 3));
         assert_eq!(style(options, Color::Indexed(2), 5).fg, Color::Indexed(2));
+    }
+
+    #[test]
+    fn pulse_keeps_configured_attributes() {
+        let base = BorderStyle {
+            attrs: Attrs::BOLD | Attrs::UNDERLINE,
+            ..BorderStyle::PLAIN
+        };
+        let colour = PulseOptions {
+            brightness: false,
+            ..PulseOptions::default()
+        };
+        for age in 0..PULSE_TICKS {
+            assert_eq!(border_style(colour, base, age).attrs, base.attrs, "{age}");
+        }
+        let brightness = PulseOptions {
+            colour: false,
+            ..PulseOptions::default()
+        };
+        let bold = Attrs::BOLD | Attrs::UNDERLINE;
+        let dim = Attrs::DIM | Attrs::UNDERLINE;
+        assert_eq!(border_style(brightness, base, 0).attrs, bold);
+        assert_eq!(border_style(brightness, base, 5).attrs, dim);
+        assert_eq!(
+            border_style(brightness, base, PULSE_TICKS).attrs,
+            base.attrs
+        );
     }
 }
