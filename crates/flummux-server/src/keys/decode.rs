@@ -151,6 +151,9 @@ pub(crate) struct PrefixDecoder {
     /// that a key that is not a binding can still reach the pane as it was
     /// typed.
     typed: Option<Vec<u8>>,
+    /// Whether the prefix was pressed since [`PrefixDecoder::take_prefix_press`]
+    /// was last called. A bare prefix yields no action, yet it is a key typed.
+    prefix_pressed: bool,
 }
 
 impl PrefixDecoder {
@@ -190,6 +193,13 @@ impl PrefixDecoder {
             }
             _ => {}
         }
+    }
+
+    /// Whether the prefix was pressed since the last call. Pressing it yields
+    /// no action until the key after it, so this is how a caller learns that
+    /// the client typed.
+    pub(crate) fn take_prefix_press(&mut self) -> bool {
+        std::mem::take(&mut self.prefix_pressed)
     }
 
     /// When a held Escape becomes a key of its own, or a root key that stopped
@@ -252,7 +262,7 @@ impl PrefixDecoder {
         if out.now > until {
             self.normal(byte, out);
         } else if out.keys.is_prefix(byte) {
-            self.state = State::Prefix;
+            self.press_prefix();
         } else {
             self.table = Table::Prefix;
             self.typed = Some(vec![byte]);
@@ -305,12 +315,18 @@ impl PrefixDecoder {
         self.normal(byte, out);
     }
 
+    /// The prefix was typed: the next key is a multiplexer key.
+    fn press_prefix(&mut self) {
+        self.state = State::Prefix;
+        self.prefix_pressed = true;
+    }
+
     /// A byte between keys. It is forwarded as it is unless a root key might
     /// be bound, in which case it starts a key of the root table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if out.keys.is_prefix(byte) {
             self.table = Table::Prefix;
-            self.state = State::Prefix;
+            self.press_prefix();
         } else if !out.keys.decodes_all() {
             out.forward.push(byte);
         } else {

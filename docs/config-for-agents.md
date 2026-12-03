@@ -75,7 +75,7 @@ TOML. Names are exact.
 | `mouse` | boolean | `false` | click focuses a pane, left-drag on a border resizes, apps that ask get mouse events, otherwise the wheel scrolls history (arrow keys on the alternate screen) |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs |
-| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` keeps it until a key is typed |
+| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless the client types any key, the prefix and Escape included (focus reports and mouse events do not count); `0` keeps it until then |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |

@@ -51,7 +51,7 @@ escape-time = 10                     # ms a lone Escape is held; 0 never waits
 mouse = false                        # click to focus, drag borders, pass the mouse to apps
 focus-events = false                 # tell panes that ask when focus moves
 history-limit = 2000                 # lines of scrollback in each new pane
-display-time = 750                   # ms a message stays on screen; 0 keeps it until a key
+display-time = 750                   # ms a message stays on screen; 0 keeps it until any key
 base-index = 0
 renumber-windows = false
 default-shell = ""                   # "" means $SHELL, else /bin/sh
@@ -129,8 +129,8 @@ may be in both tables.
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
-pane except the prefix. With one, a key that is not
-bound still reaches the pane byte for byte, as typed. An Escape is held for
+pane except the prefix. With one, a key that is not bound still reaches the
+pane byte for byte, as typed. An Escape is held for
 `escape-time` only when a root binding could start with it (any key that is
 not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it
 is forwarded at once, so Vim never waits. Bytes that arrive in one read are
@@ -172,7 +172,7 @@ are no escapes). A command takes at most one flag.
 | `resize-pane -Z` | Toggle zoom |
 | `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
-| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until a key is typed (`display-time = 0`: until a key is typed). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
+| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read matches nothing. Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. A branch with several words can hold another `if-pane-command` only two levels deep, because there are two quote types and no escapes. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 
@@ -289,8 +289,8 @@ attaches, detaches or moves to another session, the pane that lost the user's
 focus is told so and the one that gained it is told too. A terminal that has
 reported losing focus counts as not looking until it reports gaining it. A pane
 is told only if its program asked for focus reports (mode 1004), as Vim and
-Neovim do to reread files on return. With `focus-events = false` the reports are not
-decoded and reach the pane as typed.
+Neovim do to reread files on return. With `focus-events = false` the reports
+are not decoded and reach the pane as typed.
 
 Turning it on makes the server decode input into keys, and an Escape is held
 for at least 1 ms, as with `mouse`.
@@ -305,7 +305,7 @@ for at least 1 ms, as with `mouse`.
 | `mouse` | See above |
 | `focus-events` | See above |
 | `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. Once the history is full the view holds its line until it reaches the oldest line, but a program that scrolls part of the screen (a region with a top margin) can then move it |
-| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed |
+| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
