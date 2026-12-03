@@ -31,6 +31,14 @@ pub(crate) enum Binding {
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
+    /// Close the active pane.
+    KillPane,
+    /// Move the active pane into a window of its own, selecting it unless
+    /// `focus` is false.
+    BreakPane {
+        /// Whether the new window becomes the active one.
+        focus: bool,
+    },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
     SendPrefix {
         /// Whether to send `prefix2` instead of `prefix`.
@@ -352,6 +360,11 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
         },
         Binding::ZoomPane => Command::ZoomPane {
             window: focus.window,
+        },
+        Binding::KillPane => Command::KillPane { pane: focus.pane },
+        Binding::BreakPane { focus: select } => Command::BreakPane {
+            pane: focus.pane,
+            focus: select,
         },
         Binding::SourceFile(ref path) => Command::SourceFile { path: path.clone() },
         Binding::SendPrefix { .. } | Binding::SendKeys(_) => return None,

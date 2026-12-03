@@ -31,12 +31,14 @@ pub(crate) fn access(kind: CommandKind) -> Access {
         | CommandKind::SplitPane
         | CommandKind::NewWindow
         | CommandKind::ResizePane
-        | CommandKind::ZoomPane => Access::Safe,
+        | CommandKind::ZoomPane
+        | CommandKind::BreakPane => Access::Safe,
         CommandKind::AttachClient
         | CommandKind::DetachClient
         | CommandKind::ResizeClient
         | CommandKind::SelectPane
-        | CommandKind::SelectWindow => Access::Dangerous,
+        | CommandKind::SelectWindow
+        | CommandKind::KillPane => Access::Dangerous,
         CommandKind::SendInput => Access::Input,
         CommandKind::SourceFile => Access::ConfirmOnly,
     }
@@ -233,6 +235,7 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::SelectPane | CommandKind::SelectWindow => {
             "agents may not move a human's focus unless allowed in [agents] allow"
         }
+        CommandKind::KillPane => "agents may not close panes unless allowed in [agents] allow",
         _ => "agents may not control clients unless allowed in [agents] allow",
     }
 }

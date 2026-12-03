@@ -2,20 +2,22 @@ use super::*;
 use crate::model::{ClientId, PaneId};
 use flummux_config::Agents;
 
-const DANGEROUS_ONLY: [CommandKind; 5] = [
+const DANGEROUS_ONLY: [CommandKind; 6] = [
     CommandKind::AttachClient,
     CommandKind::DetachClient,
     CommandKind::ResizeClient,
     CommandKind::SelectPane,
     CommandKind::SelectWindow,
+    CommandKind::KillPane,
 ];
 
-const SAFE: [CommandKind; 5] = [
+const SAFE: [CommandKind; 6] = [
     CommandKind::NewSession,
     CommandKind::SplitPane,
     CommandKind::NewWindow,
     CommandKind::ResizePane,
     CommandKind::ZoomPane,
+    CommandKind::BreakPane,
 ];
 
 fn agent(n: u64) -> Actor {
@@ -105,6 +107,7 @@ dangerous_only_tests! {
     agent_resize_client_denied_in_safe_mode_allowed_when_dangerous: ResizeClient,
     agent_select_pane_denied_in_safe_mode_allowed_when_dangerous: SelectPane,
     agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
+    agent_kill_pane_denied_by_default_allowed_when_listed: KillPane,
 }
 
 #[test]
@@ -204,7 +207,7 @@ fn names_round_trip() {
     for kind in CommandKind::ALL {
         assert_eq!(CommandKind::from_name(&kind.to_string()), Some(kind));
     }
-    assert_eq!(CommandKind::from_name("kill-pane"), None);
+    assert_eq!(CommandKind::from_name("kill-server"), None);
 }
 
 #[test]
@@ -302,9 +305,9 @@ fn send_input_is_governed_by_input() {
 
 #[test]
 fn unknown_kind_is_an_error() {
-    let err = from_lists(&[], &["kill-pane"], &[]).unwrap_err();
+    let err = from_lists(&[], &["kill-server"], &[]).unwrap_err();
     assert_eq!(err.at, "[agents] request");
-    assert_eq!(err.message, "unknown command kind \"kill-pane\"");
+    assert_eq!(err.message, "unknown command kind \"kill-server\"");
 }
 
 #[test]

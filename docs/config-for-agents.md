@@ -211,8 +211,8 @@ may run a kind is decided by the list it is in, else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane` | allowed |
-| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window` | denied |
+| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane`, `break-pane` | allowed (`break-pane` also needs `select-window` unless it keeps focus) |
+| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `kill-pane` | denied |
 | `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 

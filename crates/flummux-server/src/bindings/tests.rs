@@ -186,7 +186,7 @@ fn prefix_key_can_be_rebound() {
 
 /// The commands every binding stands for when the client is `ClientId(9)`
 /// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 7] {
+fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 9] {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let open = |axis| Command::SplitPane {
         pane,
@@ -235,6 +235,11 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 7] {
             },
         ),
         (Binding::ZoomPane, Command::ZoomPane { window }),
+        (Binding::KillPane, Command::KillPane { pane }),
+        (
+            Binding::BreakPane { focus: false },
+            Command::BreakPane { pane, focus: false },
+        ),
     ]
 }
 

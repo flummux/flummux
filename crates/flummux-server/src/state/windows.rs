@@ -2,10 +2,11 @@
 
 use std::collections::BTreeSet;
 
+use super::panes::withdraw;
 use super::{PaneLoc, Start, State, move_focus};
 use crate::command::{Actor, CommandError, Outcome, WindowTarget};
 use crate::layout::cycle;
-use crate::model::{Session, SessionId, Window, WindowId};
+use crate::model::{PaneId, Session, SessionId, Window, WindowId};
 
 impl State {
     pub(super) fn new_window(
@@ -33,6 +34,34 @@ impl State {
             window,
             pane: pane_id,
         })
+    }
+
+    pub(super) fn break_pane(
+        &mut self,
+        pane: PaneId,
+        focus: bool,
+    ) -> Result<Outcome, CommandError> {
+        let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
+        let old = self
+            .window_mut(loc)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        if old.layout.panes().len() < 2 {
+            return Err(CommandError::OnlyPane);
+        }
+        let (_, taken) = withdraw(old, pane);
+        let taken = taken.ok_or(CommandError::PaneNotFound(pane))?;
+        let window = self.take_window_id();
+        let base = self.config.windows.base_index;
+        let session = self.session_mut(loc.session)?;
+        let index = lowest_free_index(session, base);
+        let mut broken = Window::new(window, index, taken);
+        broken.layout.set_size(session.size);
+        session.windows.insert(window, broken);
+        if focus {
+            select(session, window);
+        }
+        self.relayout(loc.session);
+        Ok(Outcome::PaneBroken { window })
     }
 
     pub(super) fn select_window(

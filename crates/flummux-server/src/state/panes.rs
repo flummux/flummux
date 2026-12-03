@@ -5,7 +5,7 @@ use tokio::sync::mpsc::error::TrySendError;
 use super::{Start, State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
-use crate::model::{PaneId, Window};
+use crate::model::{Pane, PaneId, Window};
 use crate::pty::PaneRequest;
 
 impl State {
@@ -64,20 +64,39 @@ impl State {
             tracing::warn!(%pane, "exited pane's window is missing");
             return false;
         };
-        let order = window.layout.panes();
-        match window.layout.remove(pane) {
-            Removal::Removed => {}
+        match withdraw(window, pane).0 {
             Removal::Last => return self.remove_window(loc),
             Removal::NotFound => {
                 tracing::warn!(%pane, "exited pane was not in its window's layout");
             }
+            Removal::Removed => {}
         }
-        window.panes.remove(&pane);
-        window.zoomed = false;
-        refocus(window, pane, &order);
         self.relayout(loc.session);
         false
     }
+
+    pub(super) fn kill_pane(&mut self, pane: PaneId) -> Result<Outcome, CommandError> {
+        if self.locate(pane).is_none() {
+            return Err(CommandError::PaneNotFound(pane));
+        }
+        self.pane_exited(pane);
+        Ok(Outcome::PaneKilled)
+    }
+}
+
+/// Takes `pane` out of `window` unless it is the window's only pane: its
+/// sibling takes its space and focus moves off it. Returns how the layout
+/// changed and the pane itself.
+pub(super) fn withdraw(window: &mut Window, pane: PaneId) -> (Removal, Option<Pane>) {
+    let order = window.layout.panes();
+    let removal = window.layout.remove(pane);
+    if removal == Removal::Last {
+        return (removal, None);
+    }
+    let taken = window.panes.remove(&pane);
+    window.zoomed = false;
+    refocus(window, pane, &order);
+    (removal, taken)
 }
 
 /// The error a refused layout change is reported as.

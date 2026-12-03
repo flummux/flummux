@@ -148,6 +148,8 @@ impl State {
                 cells,
             } => self.resize_pane(pane, direction, cells),
             Command::ZoomPane { window } => self.zoom_pane(window),
+            Command::KillPane { pane } => self.kill_pane(pane),
+            Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
             Command::SourceFile { path } => self.source_file(path.as_deref()),
         }
     }
@@ -222,6 +224,15 @@ impl State {
             .values_mut()
             .find_map(|session| Some((session.id, session.windows.get_mut(&id)?)))
             .ok_or(CommandError::WindowNotFound(id))
+    }
+
+    /// Where `pane` lives and its window, for changing.
+    fn pane_window_mut(&mut self, pane: PaneId) -> Result<(PaneLoc, &mut Window), CommandError> {
+        let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
+        let window = self
+            .window_mut(loc)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        Ok((loc, window))
     }
 
     /// Who owns `pane`; unowned when it does not exist, so an agent probing
