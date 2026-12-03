@@ -59,6 +59,8 @@ pub(crate) enum CommandLineError {
 struct Spec {
     /// The command word.
     name: &'static str,
+    /// The short word tmux also accepts for it.
+    alias: Option<&'static str>,
     /// Flags that stand alone.
     switches: &'static [&'static str],
     /// Flags followed by a value.
@@ -166,6 +168,7 @@ impl Spec {
 const fn plain(name: &'static str, build: Build) -> Spec {
     Spec {
         name,
+        alias: None,
         switches: &[],
         valued: &[],
         directions: false,
@@ -179,41 +182,79 @@ const fn fixed(name: &'static str, binding: fn(&Scanned) -> Binding) -> Spec {
     plain(name, Build::Infallible(binding))
 }
 
+/// A command that is also known by the tmux word `alias`.
+const fn aliased(alias: &'static str, spec: Spec) -> Spec {
+    Spec {
+        alias: Some(alias),
+        ..spec
+    }
+}
+
 /// Every command a binding may name.
 const SPECS: [Spec; 12] = [
-    fixed("detach-client", |_| Binding::Detach),
-    fixed("new-window", |_| Binding::NewWindow),
-    fixed("send-prefix", |_| Binding::SendPrefix),
-    fixed("next-window", |_| Binding::SelectWindow(WindowTarget::Next)),
-    fixed("previous-window", |_| {
-        Binding::SelectWindow(WindowTarget::Previous)
-    }),
-    fixed("last-window", |_| Binding::SelectWindow(WindowTarget::Last)),
-    fixed("last-pane", |_| Binding::SelectPane(PaneTarget::Last)),
+    aliased("detach", fixed("detach-client", |_| Binding::Detach)),
+    aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
-        switches: &["-h", "-v"],
-        ..fixed("split-window", build_split)
+        switches: &["-2"],
+        ..fixed("send-prefix", build_send_prefix)
     },
-    Spec {
-        valued: &["-t"],
-        ..plain("select-window", Build::Fallible(build_select_window))
-    },
-    Spec {
-        switches: &["-l"],
-        valued: &["-t"],
-        directions: true,
-        ..plain("select-pane", Build::Fallible(build_select_pane))
-    },
-    Spec {
-        switches: &["-Z"],
-        directions: true,
-        positionals: 1,
-        ..plain("resize-pane", Build::Fallible(build_resize))
-    },
-    Spec {
-        positionals: 1,
-        ..fixed("source-file", build_source)
-    },
+    aliased(
+        "next",
+        fixed("next-window", |_| Binding::SelectWindow(WindowTarget::Next)),
+    ),
+    aliased(
+        "prev",
+        fixed("previous-window", |_| {
+            Binding::SelectWindow(WindowTarget::Previous)
+        }),
+    ),
+    aliased(
+        "last",
+        fixed("last-window", |_| Binding::SelectWindow(WindowTarget::Last)),
+    ),
+    aliased(
+        "lastp",
+        fixed("last-pane", |_| Binding::SelectPane(PaneTarget::Last)),
+    ),
+    aliased(
+        "splitw",
+        Spec {
+            switches: &["-h", "-v"],
+            ..fixed("split-window", build_split)
+        },
+    ),
+    aliased(
+        "selectw",
+        Spec {
+            valued: &["-t"],
+            ..plain("select-window", Build::Fallible(build_select_window))
+        },
+    ),
+    aliased(
+        "selectp",
+        Spec {
+            switches: &["-l"],
+            valued: &["-t"],
+            directions: true,
+            ..plain("select-pane", Build::Fallible(build_select_pane))
+        },
+    ),
+    aliased(
+        "resizep",
+        Spec {
+            switches: &["-Z"],
+            directions: true,
+            positionals: 1,
+            ..plain("resize-pane", Build::Fallible(build_resize))
+        },
+    ),
+    aliased(
+        "source",
+        Spec {
+            positionals: 1,
+            ..fixed("source-file", build_source)
+        },
+    ),
 ];
 
 /// The direction `flag` stands for.
@@ -221,6 +262,13 @@ fn direction_of(flag: &str) -> Option<Direction> {
     DIRECTIONS
         .iter()
         .find_map(|(name, direction)| (*name == flag).then_some(*direction))
+}
+
+/// `send-prefix [-2]`.
+fn build_send_prefix(scanned: &Scanned) -> Binding {
+    Binding::SendPrefix {
+        second: matches!(scanned.flag(), Some(("-2", _))),
+    }
 }
 
 /// `split-window [-h|-v]`.
@@ -311,7 +359,7 @@ pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = SPECS
         .iter()
-        .find(|spec| spec.name == name)
+        .find(|spec| spec.name == name || spec.alias == Some(name.as_str()))
         .ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
     let scanned = spec.scan(args)?;
     match spec.build {

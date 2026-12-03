@@ -22,11 +22,7 @@ fn user(key: &str, command: Option<&str>) -> BindingSpec {
 
 /// The default bindings with `extra` applied over them, under `prefix`.
 fn build(prefix: &str, extra: Vec<BindingSpec>) -> Result<KeyTable, SettingsError> {
-    let mut config = Config::default();
-    config.options.prefix = prefix.into();
-    let mut specs = config.bindings().expect("the defaults flatten");
-    specs.extend(extra);
-    KeyTable::from_specs(prefix, "none", 500, &specs)
+    build_with(prefix, "none", extra)
 }
 
 fn with(extra: Vec<BindingSpec>) -> KeyTable {
@@ -53,7 +49,7 @@ fn defaults_match_m2() {
     check(";", Binding::SelectPane(PaneTarget::Last));
     check("z", Binding::ZoomPane);
     check("d", Binding::Detach);
-    check("C-b", Binding::SendPrefix);
+    check("C-b", Binding::SendPrefix { second: false });
     for (digit, n) in ('0'..='9').zip(0u32..) {
         check(
             &digit.to_string(),
@@ -245,7 +241,10 @@ fn bindings_the_key_handler_owns_have_no_command() {
         window: WindowId(2),
         pane: PaneId(3),
     };
-    assert_eq!(command_for(&Binding::SendPrefix, ClientId(9), focus), None);
+    assert_eq!(
+        command_for(&Binding::SendPrefix { second: false }, ClientId(9), focus),
+        None
+    );
 }
 
 #[test]
@@ -274,4 +273,84 @@ fn source_file_binding_needs_an_absolute_path() {
     ] {
         build("C-b", vec![user("r", Some(ok))]).expect(ok);
     }
+}
+
+/// `prefix` and `prefix2` with the default bindings and `extra` over them.
+fn build_with(
+    prefix: &str,
+    prefix2: &str,
+    extra: Vec<BindingSpec>,
+) -> Result<KeyTable, SettingsError> {
+    let mut config = Config::default();
+    config.options.prefix = prefix.into();
+    let mut specs = config.bindings().expect("the defaults flatten");
+    specs.extend(extra);
+    KeyTable::from_specs(prefix, prefix2, 500, &specs)
+}
+
+#[test]
+fn prefix_equal_to_default_key_goes_to_send_prefix() {
+    let keys = build("n", vec![]).expect("valid");
+    assert_eq!(
+        bound(&keys, "n"),
+        Some(Binding::SendPrefix { second: false })
+    );
+    assert_eq!(
+        keys.warnings(),
+        [
+            r#"prefix "n" is also the default key of [actions.select-window] next, so pressing it twice sends the prefix; set [actions.select-window] next to keep it"#
+        ]
+    );
+}
+
+#[test]
+fn prefix_c_warns_new_window() {
+    let keys = build("c", vec![]).expect("valid");
+    assert_eq!(
+        bound(&keys, "c"),
+        Some(Binding::SendPrefix { second: false })
+    );
+    assert_eq!(
+        keys.warnings(),
+        [
+            r#"prefix "c" is also the default key of [actions] new-window, so pressing it twice sends the prefix; set [actions] new-window to keep it"#
+        ]
+    );
+}
+
+#[test]
+fn user_binding_beats_send_prefix_default() {
+    let config =
+        flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
+            .expect("parses");
+    let specs = config.bindings().expect("flattens");
+    let keys = KeyTable::from_specs("n", "none", 500, &specs).expect("valid");
+    assert_eq!(
+        bound(&keys, "n"),
+        Some(Binding::SelectWindow(WindowTarget::Next))
+    );
+    assert_eq!(keys.warnings(), &[] as &[String]);
+}
+
+#[test]
+fn default_prefix_has_no_warnings() {
+    assert_eq!(KeyTable::defaults().warnings(), &[] as &[String]);
+}
+
+#[test]
+fn send_prefix_2_sends_prefix2() {
+    let keys = build_with("C-b", "C-w", vec![user("C-w", Some("send-prefix -2"))]).expect("valid");
+    assert_eq!(
+        bound(&keys, "C-w"),
+        Some(Binding::SendPrefix { second: true })
+    );
+    assert_eq!(keys.prefix2(), Some(0x17));
+    assert_eq!(keys.prefix(), 0x02);
+}
+
+#[test]
+fn send_prefix_2_without_prefix2_is_an_error() {
+    let err = build("C-b", vec![user("C-w", Some("send-prefix -2"))]).expect_err("no prefix2");
+    assert_eq!(err.at, "[bindings] \"C-w\"");
+    assert_eq!(err.message, "send-prefix -2 needs prefix2");
 }

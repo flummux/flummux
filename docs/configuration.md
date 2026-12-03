@@ -137,7 +137,7 @@ are no escapes). A command takes at most one flag.
 |---|---|
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
-| `send-prefix` | Send the prefix key to the pane |
+| `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
 | `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
@@ -147,6 +147,9 @@ are no escapes). A command takes at most one flag.
 | `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
 | `resize-pane -Z` | Toggle zoom |
 | `source-file [PATH]` | Reload the config |
+
+tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
+`source`, `last`, `lastp`, `next`, `prev` and `detach`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -176,17 +179,20 @@ escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
 keys in panes, because those keys send sequences that contain it.
 
 The prefix is also bound after itself: pressing it twice runs `send-prefix`,
-whose default key is whatever `prefix` is. That default can collide with
-another default key. `send-prefix` is applied after `new-window` (`c`) and
-`detach-client` (`d`), so with `prefix = "c"` or `"d"` it takes the key and
-that action loses its default. Every other default is applied after
-`send-prefix`: with `prefix = "n"`, `"%"` or `"z"`, say, the other action keeps
-the key and pressing the prefix twice does nothing special. To get the
-behaviour back, bind `send-prefix` to a key of your own, or rebind the action
-that lost its key. Keys you bind yourself always win over the defaults, so
-binding the prefix key to something else replaces `send-prefix` there, as in
-tmux. `[actions] send-prefix = "C-a"` sends the prefix on `C-a` after the
-prefix instead.
+whose default key is whatever `prefix` is. `send-prefix` is applied after every
+other default, so it always wins a clash: with `prefix = "n"`, `"c"` or `"z"`,
+say, the prefix key sends itself and the action it replaced loses its default
+key. Loading the config prints a warning for each one, such as `prefix "c" is
+also the default key of [actions] new-window, so pressing it twice sends the
+prefix; set [actions] new-window to keep it`. Setting that action to a key
+keeps it. Keys you bind yourself always win over the defaults, so binding the
+prefix key to something else replaces `send-prefix` there, as in tmux.
+`[actions] send-prefix = "C-a"` sends the prefix on `C-a` after the prefix
+instead.
+
+`send-prefix -2` sends `prefix2` instead of `prefix`. It is an error unless
+`prefix2` is set. To let `C-w C-w` reach Vim while `C-w` is `prefix2`, bind
+`"C-w" = "send-prefix -2"`.
 
 ### repeat-time
 

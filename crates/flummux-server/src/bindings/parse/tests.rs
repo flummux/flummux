@@ -37,7 +37,8 @@ fn parses_every_form() {
         ),
         ("resize-pane -Z", ZoomPane),
         ("new-window", NewWindow),
-        ("send-prefix", Binding::SendPrefix),
+        ("send-prefix", Binding::SendPrefix { second: false }),
+        ("send-prefix -2", Binding::SendPrefix { second: true }),
         ("source-file", Binding::SourceFile(None)),
         (
             "source-file '/a b.toml'",
@@ -115,4 +116,26 @@ fn tokenizer_groups_quoted_words() {
         Ok(vec!["a".into(), "b c".into(), "d e".into(), "fg hi".into()])
     );
     assert_eq!(tokenize("'' x"), Ok(vec![String::new(), "x".into()]));
+}
+
+#[test]
+fn aliases_parse_as_their_command() {
+    let pairs = [
+        ("splitw", "split-window"),
+        ("splitw -h", "split-window -h"),
+        ("neww", "new-window"),
+        ("selectw -t 3", "select-window -t 3"),
+        ("selectp -U", "select-pane -U"),
+        ("resizep -D 5", "resize-pane -D 5"),
+        ("source /a.toml", "source-file /a.toml"),
+        ("last", "last-window"),
+        ("lastp", "last-pane"),
+        ("next", "next-window"),
+        ("prev", "previous-window"),
+        ("detach", "detach-client"),
+    ];
+    for (alias, full) in pairs {
+        assert!(parse_command(full).is_ok(), "{full:?}");
+        assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
+    }
 }

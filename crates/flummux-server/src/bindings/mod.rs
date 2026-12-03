@@ -30,8 +30,11 @@ pub(crate) enum Binding {
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
-    /// Send the prefix key through to the pane.
-    SendPrefix,
+    /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
+    SendPrefix {
+        /// Whether to send `prefix2` instead of `prefix`.
+        second: bool,
+    },
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
 }
@@ -54,6 +57,8 @@ pub(crate) struct KeyTable {
     bound: HashMap<Key, Bound>,
     /// How long after a repeatable key the next one needs no prefix.
     repeat_time: Duration,
+    /// What the user should be told about the table.
+    warnings: Vec<String>,
 }
 
 /// The prefix key named by `text`, or `None` for `none` where `optional`.
@@ -107,6 +112,22 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
     Ok((key, binding))
 }
 
+/// The warning for a default `send-prefix` that took `spec`'s key from the
+/// default binding `taken`, or `None` when either was written by the user.
+fn clash_warning(spec: &BindingSpec, taken: &Origin) -> Option<String> {
+    let (Origin::Default { action, variant }, false) = (taken, spec.origin.is_user()) else {
+        return None;
+    };
+    let lost = Origin::Action {
+        action: action.clone(),
+        variant: variant.clone(),
+    };
+    Some(format!(
+        "prefix {:?} is also the default key of {lost}, so pressing it twice sends the prefix; set {lost} to keep it",
+        spec.key
+    ))
+}
+
 impl KeyTable {
     /// The built-in configuration's key table.
     #[cfg(test)]
@@ -138,9 +159,12 @@ impl KeyTable {
         specs: &[BindingSpec],
     ) -> Result<KeyTable, SettingsError> {
         let mut prefixes = Vec::from_iter(parse_prefix(prefix, "prefix", false)?);
-        prefixes.extend(parse_prefix(prefix2, "prefix2", true)?);
+        let prefix2 = parse_prefix(prefix2, "prefix2", true)?;
+        prefixes.extend(prefix2);
         let mut bound = HashMap::new();
+        let mut set_by: HashMap<Key, &Origin> = HashMap::new();
         let mut written_by: HashMap<Key, &Origin> = HashMap::new();
+        let mut warnings = Vec::new();
         for spec in specs {
             let (key, binding) = resolve(spec)?;
             if spec.origin.is_user()
@@ -151,21 +175,29 @@ impl KeyTable {
                     message: format!("key {:?} is already bound by {first}", spec.key),
                 });
             }
-            match binding {
-                Some(binding) => bound.insert(
-                    key,
-                    Bound {
-                        binding,
-                        repeat: spec.repeat,
-                    },
-                ),
-                None => bound.remove(&key),
-            };
+            if binding == Some(Binding::SendPrefix { second: true }) && prefix2.is_none() {
+                return Err(SettingsError {
+                    at: spec.origin.to_string(),
+                    message: "send-prefix -2 needs prefix2".into(),
+                });
+            }
+            if let (Some(taken), Some(Binding::SendPrefix { .. })) = (set_by.get(&key), &binding) {
+                warnings.extend(clash_warning(spec, taken));
+            }
+            if let Some(binding) = binding {
+                set_by.insert(key, &spec.origin);
+                let repeat = spec.repeat;
+                bound.insert(key, Bound { binding, repeat });
+            } else {
+                set_by.remove(&key);
+                bound.remove(&key);
+            }
         }
         Ok(KeyTable {
             prefixes,
             bound,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
+            warnings,
         })
     }
 
@@ -182,6 +214,17 @@ impl KeyTable {
     /// The byte `send-prefix` sends: the first prefix key.
     pub(crate) fn prefix(&self) -> u8 {
         self.prefixes.first().copied().unwrap_or_default()
+    }
+
+    /// The byte `send-prefix -2` sends, if `prefix2` is set.
+    pub(crate) fn prefix2(&self) -> Option<u8> {
+        self.prefixes.get(1).copied()
+    }
+
+    /// What the user should be told about the table: default keys that the
+    /// prefix took.
+    pub(crate) fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// How long after a repeatable key the next one needs no prefix.
@@ -236,7 +279,7 @@ pub(crate) fn command_for(binding: &Binding, client: ClientId, focus: Focus) -> 
             window: focus.window,
         },
         Binding::SourceFile(ref path) => Command::SourceFile { path: path.clone() },
-        Binding::SendPrefix => return None,
+        Binding::SendPrefix { .. } => return None,
     };
     Some(command)
 }

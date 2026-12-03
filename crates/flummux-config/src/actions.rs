@@ -112,12 +112,12 @@ fn window_entries() -> Vec<Entry> {
     out
 }
 
-/// Every action variant in a stable order. `send-prefix` defaults to `prefix`.
+/// Every action variant in a stable order. `send-prefix` defaults to `prefix`
+/// and comes last, so it wins a clash with any other default key.
 pub(crate) fn table(prefix: &str) -> Vec<Entry> {
     let mut out = vec![
         Entry::new("new-window", None, "new-window", false, &["c"]),
         Entry::new("detach-client", None, "detach-client", false, &["d"]),
-        Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
         Entry::new("source-file", None, "source-file", false, &[]),
         Entry::new(
             "split-window",
@@ -153,6 +153,7 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         ),
         Entry::new("select-pane", Some("last"), "last-pane", false, &[";"]),
         Entry::new("resize-pane", Some("zoom"), "resize-pane -Z", false, &["z"]),
+        Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
 }
