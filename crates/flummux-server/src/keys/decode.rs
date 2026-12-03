@@ -145,7 +145,8 @@ pub(crate) struct PrefixDecoder {
     state: State,
     /// The table the key being decoded is looked up in.
     table: Table,
-    /// When a root key that stopped part way is given up on and forwarded.
+    /// When a root or repeat key that stopped part way is given up on and
+    /// forwarded.
     partial_due: Option<Instant>,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
@@ -176,14 +177,18 @@ impl PrefixDecoder {
 
     /// What to do with a key left part way at the end of a read. A root key
     /// that no binding can match is typed text and goes on at once, so that
-    /// a lone Escape never waits. Any other root key is given `escape-time`.
+    /// a lone Escape never waits. Any other root key, and any key typed in
+    /// the repeat window, whose bytes reach the pane unless it is a binding,
+    /// is given `escape-time`. A key typed straight after the prefix waits
+    /// as long as it takes: it never reaches the pane.
     fn settle(&mut self, out: &mut Output<'_>) {
-        if self.table != Table::Root {
+        self.partial_due = None;
+        if self.table != Table::Root && self.typed.is_none() {
             return;
         }
         match self.state {
             State::Esc { .. } | State::Csi { .. } | State::Ss3 { .. }
-                if !out.keys.escape_starts_binding() =>
+                if self.table == Table::Root && !out.keys.escape_starts_binding() =>
             {
                 self.state = State::Normal;
                 self.dropped(out);
@@ -202,14 +207,13 @@ impl PrefixDecoder {
         std::mem::take(&mut self.prefix_pressed)
     }
 
-    /// When a held Escape becomes a key of its own, or a root key that stopped
-    /// part way is forwarded, if either is waiting.
+    /// When a held Escape becomes a key of its own, or a key that stopped part
+    /// way (a root key, or one typed in the repeat window) is forwarded, if
+    /// either is waiting.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match self.state {
             State::Esc { due, .. } => Some(due),
-            State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. }
-                if self.table == Table::Root =>
-            {
+            State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. } => {
                 self.partial_due
             }
             _ => None,
@@ -217,8 +221,8 @@ impl PrefixDecoder {
     }
 
     /// Ends a held Escape that nothing followed by `now`, returning the key
-    /// it was, or the bytes it was typed as in repeat mode. A root key left
-    /// part way that long is forwarded as typed.
+    /// it was, or the bytes it was typed as in repeat mode. A root or repeat
+    /// key left part way that long is forwarded as typed.
     pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         if self.deadline().is_none_or(|due| now < due) {
             return Vec::new();

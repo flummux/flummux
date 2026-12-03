@@ -345,6 +345,34 @@ fn split_key_uses_first_byte_time() {
     assert_eq!(at(&mut d, &keys, 504, b"[1;5A"), [key("C-Up")]);
 }
 
+#[test]
+fn partial_sequence_in_repeat_window_is_forwarded_at_the_deadline() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 100, b"\x1b["), []);
+    assert_eq!(d.deadline(), Some(ms(110)));
+    assert_eq!(d.expire(ms(110), &keys), [forward(b"\x1b[")]);
+    assert_eq!(at(&mut d, &keys, 120, C_UP), [forward(C_UP)]);
+}
+
+#[test]
+fn split_repeat_key_finishing_before_the_deadline_is_still_a_key() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 100, b"\x1b[1;"), []);
+    assert_eq!(d.deadline(), Some(ms(110)));
+    assert_eq!(at(&mut d, &keys, 105, b"5A"), [key("C-Up")]);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(at(&mut d, &keys, 106, b"\x02\x1b["), []);
+    assert_eq!(d.deadline(), None, "the earlier hold must not carry over");
+}
+
+#[test]
+fn partial_sequence_straight_after_the_prefix_has_no_deadline() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 100, b"\x02\x1b["), []);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.expire(ms(10_000), &keys), []);
+}
+
 /// A decoder holding an Escape typed after the prefix at `t0`.
 fn holding_escape() -> (PrefixDecoder, KeyTable) {
     let keys = table();
