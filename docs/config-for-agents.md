@@ -72,7 +72,7 @@ TOML. Names are exact.
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
 | `escape-time` | integer | `10` | milliseconds a lone Escape is held after the prefix; `0` never waits; at most 10000 |
-| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` shows none |
+| `display-time` | integer | `750` | milliseconds a message stays on a client's bottom row unless a key is typed; `0` keeps it until a key is typed |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |

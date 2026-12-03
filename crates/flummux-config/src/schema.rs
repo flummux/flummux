@@ -30,7 +30,7 @@ pub struct Options {
     /// key sequence; 0 never waits. At most 10000.
     pub escape_time: u32,
     /// Milliseconds a `display-message` stays on screen unless a key is
-    /// typed first; 0 shows no messages.
+    /// typed first; 0 keeps it until a key is typed.
     pub display_time: u32,
     /// Index of the first window.
     pub base_index: u32,

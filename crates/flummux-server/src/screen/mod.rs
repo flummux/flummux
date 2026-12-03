@@ -51,6 +51,31 @@ pub(crate) fn new_screen(size: Size) -> Box<dyn Screen> {
     Box::new(AlacrittyScreen::new(size))
 }
 
+/// Rows the scratch screen of [`line_cells`] has: a line of `cols`
+/// characters, each at most two cells wide, wraps onto at most two more.
+const LINE_ROWS: u16 = 3;
+
+/// The cells of `text` laid out on one row of `cols` columns, as a terminal
+/// would draw it: wide characters take a `Wide` cell and its spacer,
+/// combining marks stay on their cell, and text past the row is cut. A wide
+/// character that would straddle the end of the row is left out. Control
+/// characters become spaces, so the text can never act as an escape sequence.
+pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
+    if cols == 0 {
+        return Vec::new();
+    }
+    let plain: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(usize::from(cols))
+        .collect();
+    let mut screen = new_screen(Size::new(cols, LINE_ROWS));
+    screen.feed(plain.as_bytes());
+    let mut cells = screen.snapshot().cells;
+    cells.truncate(usize::from(cols));
+    cells
+}
+
 /// Collects replies the terminal wants sent back to the PTY. Everything else
 /// the emulator reports (title, bell, colour queries) is not acted on in M1.
 #[derive(Clone, Default)]

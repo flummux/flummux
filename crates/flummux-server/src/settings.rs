@@ -69,8 +69,9 @@ pub struct ServerConfig {
     pub(crate) windows: WindowOptions,
     /// What new panes run.
     pub(crate) panes: PaneDefaults,
-    /// How long a message stays on a client's screen; zero shows none.
-    pub(crate) display_time: Duration,
+    /// How long a message stays on a client's screen; `None` keeps it
+    /// until the client types a key.
+    pub(crate) display_time: Option<Duration>,
 }
 
 impl ServerConfig {
@@ -112,7 +113,8 @@ impl ServerConfig {
                 renumber: options.renumber_windows,
             },
             panes: pane_defaults(options, shell_env)?,
-            display_time: Duration::from_millis(u64::from(options.display_time)),
+            display_time: (options.display_time > 0)
+                .then(|| Duration::from_millis(u64::from(options.display_time))),
         })
     }
 

@@ -207,8 +207,9 @@ pub(crate) struct ClientEntry {
     pub(crate) last_frame: Option<Grid>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
-    /// The message on its bottom row and the moment it goes away.
-    pub(crate) message: Option<(String, Instant)>,
+    /// The message on its bottom row and the moment it goes away, if it
+    /// goes away by itself.
+    pub(crate) message: Option<(String, Option<Instant>)>,
 }
 
 #[cfg(test)]
