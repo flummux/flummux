@@ -162,32 +162,36 @@ right = "L"
 
 With the Neovim plugin in `contrib/nvim`, `C-w h/j/k/l` and `C-\` move through
 Neovim splits and flummux panes as one grid. If the pane's foreground process is
-Vim, flummux sends the key to it. Otherwise it moves the pane itself. At the
+Neovim or fzf, flummux sends the key to it. Otherwise it moves the pane itself. At the
 edge of Neovim the plugin calls `flummux select-pane` to cross into the next
 pane.
 
 ```toml
 [options]
-prefix = "C-a"
 prefix2 = "C-w"
 
 [bindings]
 "C-w" = "send-prefix -2"
-h = "if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'"
-j = "if-pane-command '^n?vim$' 'send-keys C-j' 'select-pane -D'"
-k = "if-pane-command '^n?vim$' 'send-keys C-k' 'select-pane -U'"
-l = "if-pane-command '^n?vim$' 'send-keys C-l' 'select-pane -R'"
+h = "if-pane-command '^(nvim|fzf)$' 'send-keys C-h' 'select-pane -L'"
+j = "if-pane-command '^(nvim|fzf)$' 'send-keys C-j' 'select-pane -D'"
+k = "if-pane-command '^(nvim|fzf)$' 'send-keys C-k' 'select-pane -U'"
+l = "if-pane-command '^(nvim|fzf)$' 'send-keys C-l' 'select-pane -R'"
 s = "send-keys C-w s"
 v = "send-keys C-w v"
 
 [root-bindings]
-"C-\\" = "if-pane-command '^n?vim$' 'send-keys C-\\' 'select-pane -l'"
+"C-\\" = "if-pane-command '^(nvim|fzf)$' 'send-keys C-\\' 'select-pane -l'"
 ```
+
+List only programs that handle these keys themselves: Neovim with this plugin,
+and fzf. Plain Vim is left out because it has no flummux plugin, so navigation
+would stop at it.
 
 `C-w` is a second prefix, so `C-w h` runs the `h` binding. `C-w C-w` reaches Vim
 through `send-prefix -2`. `s` and `v` pass `C-w s` and `C-w v` on to Vim for its
 own splits. `[root-bindings]` makes `C-\` work without a prefix, and turns on
 key decoding for as long as it has an entry.
+
 ### A calmer look
 
 Grey borders, double lines and a steady highlight instead of a pulse:
