@@ -8,6 +8,6 @@
   "similarity": 0.9,
   "gitignore": true,
   "ignore": ["**/target/**"],
-  "ignorePattern": ["(?m)^[ \\t]*(pub(\\([a-z: ]+\\))?[ \\t]+)?use[ \\t][^;]*;"],
+  "ignorePattern": ["(?m)^[ \\t]*(pub(\\([a-z: ]+\\))?[ \\t]+)?use[ \\t][\\w:{}*, \\t\\r\\n]*;"],
   "reporters": ["console"]
 }

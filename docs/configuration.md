@@ -130,10 +130,10 @@ may be in both tables.
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
 pane except the prefix. With one, a key that is not bound still reaches the
-pane byte for byte, as typed. An Escape is held for
-`escape-time` only when a root binding could start with it (any key that is
-not a plain character, such as a `M-` key, an arrow or `Escape`); otherwise it
-is forwarded at once, so Vim never waits. Bytes that arrive in one read are
+pane byte for byte, as typed. An Escape is held for `escape-time` only when a
+root binding could start with it (any key that is not a plain character, such
+as a `M-` key, an arrow or `Escape`); otherwise it is forwarded at once, so Vim
+never waits. Bytes that arrive in one read are
 always read as one sequence, so `ESC` followed by `C-\` is the unbound key
 `M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
 bound, then `ESC [` and nothing more) is forwarded once `escape-time` has
@@ -316,12 +316,12 @@ for at least 1 ms, as with `mouse`.
 | `pane-highlight-colour` | Colour of the pulse |
 | `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
 
-**Known limitation.** A pane's output can keep the server busy. The terminal parser repeats a
-character for `CSI n b` (REP) up to 65535 times however large the screen is, so
-hostile or broken output can occupy the server for seconds (about 2 s for each
-64 KiB of such sequences in a release build). Memory stays bounded. Flummux's
-own terminal emulator backend (`flummux-term`), planned, will cap REP at the
-cells remaining on screen.
+**Known limitation.** A pane's output can keep the server busy. The terminal
+parser repeats a character for `CSI n b` (REP) up to 65535 times however large
+the screen is, so hostile or broken output can occupy the server for seconds
+(about 2 s for each 64 KiB of such sequences in a release build). Memory stays
+bounded. Flummux's own terminal emulator backend (`flummux-term`), planned,
+will cap REP at the cells remaining on screen.
 
 ### Styles
 

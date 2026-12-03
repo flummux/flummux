@@ -274,6 +274,12 @@ fn escape_sequences_without_prefix_are_forwarded() {
 
 const C_UP: &[u8] = b"\x1b[1;5A";
 
+/// The default bindings with `escape-time` 0 and a repeat time of 500 ms.
+fn table_without_escape_time() -> KeyTable {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    KeyTable::from_specs("C-b", "none", 500, 0, &specs).expect("valid table")
+}
+
 /// A decoder that has just seen `C-b C-Up` at `t0`, under a table whose
 /// repeat time is `repeat_time` ms.
 fn after_repeatable(repeat_time: u32) -> (PrefixDecoder, KeyTable) {
@@ -366,6 +372,16 @@ fn split_repeat_key_finishing_before_the_deadline_is_still_a_key() {
 }
 
 #[test]
+fn partial_sequence_in_repeat_window_is_held_at_least_1_ms_with_escape_time_zero() {
+    let keys = table_without_escape_time();
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x02\x1b[1;5A", ms(0), &keys), [key("C-Up")]);
+    assert_eq!(d.feed(b"\x1b[", ms(100), &keys), []);
+    assert_eq!(d.deadline(), Some(ms(101)));
+    assert_eq!(d.expire(ms(101), &keys), [forward(b"\x1b[")]);
+}
+
+#[test]
 fn partial_sequence_straight_after_the_prefix_has_no_deadline() {
     let (mut d, keys) = after_repeatable(500);
     assert_eq!(at(&mut d, &keys, 100, b"\x02\x1b["), []);
@@ -451,8 +467,7 @@ fn prefix_then_control_punctuation_is_that_key() {
 
 #[test]
 fn escape_time_zero_expires_at_once() {
-    let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-b", "none", 500, 0, &specs).expect("valid table");
+    let keys = table_without_escape_time();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
     assert_eq!(d.deadline(), Some(ms(0)));

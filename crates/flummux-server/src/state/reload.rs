@@ -176,6 +176,7 @@ impl State {
         }
         held.sort_unstable_by_key(|(id, _)| *id);
         for (id, actions) in held {
+            self.clear_message_on_keys(id, &actions);
             if let Err(err) = self.act_on(id, actions) {
                 tracing::warn!(client = %id, "typed input lost on reload: {err}");
             }
