@@ -2,12 +2,8 @@
 
 use flummux_protocol::TermModes;
 
-use super::decode::{FINAL_KEYS, TILDE_KEYS};
+use super::decode::{ESC, FINAL_KEYS, TILDE_KEYS};
 use super::{Key, KeyCode, Mods};
-use crate::bindings::SendKey;
-
-/// The escape byte, which starts every control sequence and Meta key.
-const ESC: u8 = 0x1b;
 
 /// The xterm modifier parameter: one more than the bits shift 1, meta 2 and
 /// ctrl 4.
@@ -23,7 +19,8 @@ fn reverse<K: Copy>(table: &[(K, KeyCode)], code: KeyCode) -> Option<K> {
 }
 
 /// The bytes of a key that is a sequence: `ESC O final`, `ESC [ final`,
-/// `ESC [ number ~`, with `1;N` or `;N` carrying modifiers.
+/// `ESC [ number ~`, with `1;N` or `;N` carrying modifiers. A key the
+/// decoder has no sequence for encodes to nothing.
 fn sequence(code: KeyCode, held_mods: Mods, modes: TermModes) -> Vec<u8> {
     let held = held_mods != Mods::default();
     let param = modifier_param(held_mods);
@@ -39,11 +36,10 @@ fn sequence(code: KeyCode, held_mods: Mods, modes: TermModes) -> Vec<u8> {
             (true, _) => format!("\x1b[1;{param}{}", char::from(final_byte)).into_bytes(),
         };
     }
-    let number = reverse(TILDE_KEYS, code).unwrap_or_default();
-    if held {
-        format!("\x1b[{number};{param}~").into_bytes()
-    } else {
-        format!("\x1b[{number}~").into_bytes()
+    match (reverse(TILDE_KEYS, code), held) {
+        (Some(number), true) => format!("\x1b[{number};{param}~").into_bytes(),
+        (Some(number), false) => format!("\x1b[{number}~").into_bytes(),
+        (None, _) => Vec::new(),
     }
 }
 
@@ -52,20 +48,18 @@ pub(crate) fn encode_key(key: Key, modes: TermModes) -> Vec<u8> {
     let mut bytes = match key.code {
         KeyCode::Char(c) => c.to_string().into_bytes(),
         KeyCode::Escape => vec![ESC],
-        code => return sequence(code, key.mods, modes),
+        KeyCode::Arrow(_)
+        | KeyCode::Home
+        | KeyCode::End
+        | KeyCode::PageUp
+        | KeyCode::PageDown
+        | KeyCode::Insert
+        | KeyCode::Delete
+        | KeyCode::F(_)
+        | KeyCode::BackTab => return sequence(key.code, key.mods, modes),
     };
     if key.mods.meta {
         bytes.insert(0, ESC);
     }
     bytes
-}
-
-/// The bytes `send-keys` types into a pane in `modes`.
-pub(crate) fn send_keys_bytes(keys: &[SendKey], modes: TermModes) -> Vec<u8> {
-    keys.iter()
-        .flat_map(|key| match key {
-            SendKey::Key(key) => encode_key(*key, modes),
-            SendKey::Text(text) => text.as_bytes().to_vec(),
-        })
-        .collect()
 }
