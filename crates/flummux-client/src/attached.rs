@@ -252,6 +252,7 @@ fn handle_server<O: Write>(
                 DetachReason::ServerExiting => AttachOutcome::ServerExiting,
             }));
         }
+        ServerMessage::HostModes { mouse, .. } => painter.set_host_modes(out, mouse)?,
         // After attaching, the server reports refused input or resizes with
         // Error and carries on; ending the session over one would be wrong.
         ServerMessage::Error { message } => {

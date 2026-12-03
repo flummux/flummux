@@ -18,6 +18,7 @@ use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, PaneId, SessionId};
 use crate::pty::PaneRequest;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
+use crate::screen::PaneModes;
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,9 +212,27 @@ impl State {
 
     /// The terminal modes of `pane`'s screen, if it exists.
     pub(crate) fn pane_modes(&self, pane: PaneId) -> Option<TermModes> {
+        self.pane_input_modes(pane).map(|modes| modes.term)
+    }
+
+    /// What the program in `pane` asked of its terminal, if it exists.
+    pub(crate) fn pane_input_modes(&self, pane: PaneId) -> Option<PaneModes> {
         let loc = self.locate(pane)?;
         let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
-        Some(window.panes.get(&pane)?.screen.modes())
+        Some(window.panes.get(&pane)?.screen.pane_modes())
+    }
+
+    /// Tells `client` which reporting modes its terminal should have on.
+    pub(crate) fn send_host_modes(&self, client: ClientId) {
+        let mouse = self.config.keys.mouse();
+        let focus_events = false;
+        self.send_to(
+            client,
+            ServerMessage::HostModes {
+                mouse,
+                focus_events,
+            },
+        );
     }
 
     /// The byte `send-prefix` types: the first prefix key.

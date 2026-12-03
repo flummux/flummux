@@ -487,6 +487,10 @@ impl State {
             }
         };
         match result {
+            Ok(Some(msg @ ServerMessage::Attached { .. })) => {
+                self.send_to(client, msg);
+                self.send_host_modes(client);
+            }
             Ok(Some(msg)) => self.send_to(client, msg),
             Ok(None) => {}
             Err(err) => {
@@ -562,6 +566,10 @@ impl State {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
+            if let InputAction::Mouse(event) = action {
+                self.mouse(client, event);
+                continue;
+            }
             let Some(cmd) = self.command_for_action(client, focus, action) else {
                 continue;
             };
@@ -583,6 +591,7 @@ impl State {
         action: InputAction,
     ) -> Option<Command> {
         match action {
+            InputAction::Mouse(_) => None,
             InputAction::Forward(bytes) => Some(Command::SendInput {
                 pane: focus.pane,
                 bytes,

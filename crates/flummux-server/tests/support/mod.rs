@@ -249,9 +249,7 @@ impl TestClient {
             attach: true,
         };
         client.send(&msg).await;
-        client
-            .expect(ServerMessage::Attached { name: "0".into() })
-            .await;
+        client.expect_attached().await;
         client
     }
 
@@ -263,9 +261,7 @@ impl TestClient {
             size: SIZE,
         };
         client.send(&msg).await;
-        client
-            .expect(ServerMessage::Attached { name: "0".into() })
-            .await;
+        client.expect_attached().await;
         client
     }
 
@@ -280,6 +276,18 @@ impl TestClient {
         next_message(&mut self.stream)
             .await
             .expect("connection open")
+    }
+
+    /// Checks the server confirms the attachment, then tells the terminal
+    /// which modes to report.
+    async fn expect_attached(&mut self) {
+        self.expect(ServerMessage::Attached { name: "0".into() })
+            .await;
+        self.expect(ServerMessage::HostModes {
+            mouse: false,
+            focus_events: false,
+        })
+        .await;
     }
 
     /// Skips frames, then checks the next message is `want`.
@@ -308,7 +316,8 @@ impl TestClient {
         self.wait_until(|screen| screen.text().contains(text)).await
     }
 
-    /// Applies frames until a full one has been applied.
+    /// Applies frames until a full one has been applied, skipping the host
+    /// modes a reload sends.
     pub(crate) async fn wait_for_redraw(&mut self) {
         loop {
             match self.recv().await {
@@ -318,6 +327,7 @@ impl TestClient {
                         return;
                     }
                 }
+                ServerMessage::HostModes { .. } => {}
                 other => panic!("waiting for a redraw, got {other:?}"),
             }
         }

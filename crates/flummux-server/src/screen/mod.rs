@@ -42,8 +42,39 @@ pub(crate) trait Screen: Send {
     fn size(&self) -> Size;
     /// Copies out the visible screen.
     fn snapshot(&self) -> Snapshot;
-    /// The terminal modes that change what keys must be sent.
-    fn modes(&self) -> TermModes;
+    /// Everything the program running in the pane asked of its terminal that
+    /// changes what input must be sent.
+    fn pane_modes(&self) -> PaneModes;
+}
+
+/// How much of the mouse a program asked to be told about.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MouseReport {
+    /// Nothing.
+    #[default]
+    Off,
+    /// Presses, releases and the wheel.
+    Click,
+    /// Those, and movement while a button is held.
+    Drag,
+    /// Those, and all movement.
+    Motion,
+}
+
+/// What the program in a pane asked of its terminal, apart from how it is
+/// drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PaneModes {
+    /// Modes that change the bytes keys send.
+    pub(crate) term: TermModes,
+    /// How much of the mouse it wants.
+    pub(crate) mouse: MouseReport,
+    /// Whether it wants mouse reports in the SGR form.
+    pub(crate) sgr_mouse: bool,
+    /// Whether it wants to be told when the terminal gains or loses focus.
+    pub(crate) focus_events: bool,
+    /// Whether it is on the alternate screen.
+    pub(crate) alt_screen: bool,
 }
 
 /// Creates the default emulator.
@@ -249,8 +280,8 @@ impl Screen for AlacrittyScreen {
         }
     }
 
-    fn modes(&self) -> TermModes {
-        convert::modes(*self.term.mode())
+    fn pane_modes(&self) -> PaneModes {
+        convert::pane_modes(*self.term.mode())
     }
 }
 

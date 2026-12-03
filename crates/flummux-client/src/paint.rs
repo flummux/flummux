@@ -96,6 +96,11 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     queue!(out, SetAttribute(Attribute::Reset))
 }
 
+/// Button-event tracking with SGR coordinates.
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+/// Undoes [`MOUSE_ON`], in the reverse order.
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
     queue!(out, Print(if on { enable } else { disable }))
@@ -106,6 +111,8 @@ fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> i
 #[derive(Debug, Default)]
 pub(crate) struct Painter {
     modes: TermModes,
+    /// Whether the host terminal is reporting the mouse.
+    mouse: bool,
 }
 
 impl Painter {
@@ -140,6 +147,18 @@ impl Painter {
         queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
+        self.mouse = false;
+        queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
+        out.flush()
+    }
+
+    /// Applies the modes the server wants the host terminal to report,
+    /// toggling only what changed.
+    pub(crate) fn set_host_modes<W: Write>(&mut self, out: &mut W, mouse: bool) -> io::Result<()> {
+        if mouse != self.mouse {
+            self.mouse = mouse;
+            queue_mode(out, mouse, MOUSE_ON, MOUSE_OFF)?;
+        }
         out.flush()
     }
 

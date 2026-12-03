@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use flummux_config::Table;
 
-use super::{InputAction, Key, KeyCode, Mods};
+use super::mouse::decode_sgr;
+use super::{InputAction, Key, KeyCode, Mods, MouseEvent};
 use crate::bindings::KeyTable;
 use crate::command::Direction;
 
@@ -104,6 +105,11 @@ impl<'a> Output<'a> {
     fn key(&mut self, key: Key, table: Table) {
         self.flush();
         self.actions.push(InputAction::Key { key, table });
+    }
+
+    fn mouse(&mut self, event: MouseEvent) {
+        self.flush();
+        self.actions.push(InputAction::Mouse(event));
     }
 
     fn flush(&mut self) {
@@ -361,6 +367,13 @@ impl PrefixDecoder {
             return;
         }
         if (0x40..=0x7E).contains(&byte) {
+            if out.keys.mouse() && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
+                self.typed = None;
+                if let Some(event) = decode_sgr(&params, byte) {
+                    out.mouse(event);
+                }
+                return;
+            }
             match csi_key(&params, byte, meta) {
                 Some(key) => self.emit(key, out),
                 None => self.dropped(out),

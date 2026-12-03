@@ -3,10 +3,12 @@
 
 mod decode;
 mod encode;
+mod mouse;
 mod name;
 
 pub(crate) use decode::PrefixDecoder;
 pub(crate) use encode::encode_key;
+pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
 
 use flummux_config::Table;
@@ -125,6 +127,8 @@ pub(crate) enum InputAction {
         /// The table it was typed for: after the prefix, or without it.
         table: Table,
     },
+    /// A mouse event, decoded while `mouse` is on.
+    Mouse(MouseEvent),
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use crate::command::{CommandError, Outcome, Requester};
+use crate::model::ClientId;
 use crate::settings::{LoadError, ServerConfig};
 
 /// The reload in force: who asked for it and what it reads.
@@ -159,6 +160,16 @@ impl State {
         for (&id, client) in &mut self.clients {
             held.push((id, client.keys.reset()));
             client.needs_full = true;
+            client.grab = None;
+        }
+        let attached: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.attached.is_some())
+            .map(|(&id, _)| id)
+            .collect();
+        for id in attached {
+            self.send_host_modes(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);
         for (id, actions) in held {

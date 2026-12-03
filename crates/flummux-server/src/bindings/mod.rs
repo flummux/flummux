@@ -113,6 +113,8 @@ pub(crate) struct KeyTable {
     repeat_time: Duration,
     /// How long a lone Escape is held to tell it from the start of a sequence.
     escape_time: Duration,
+    /// Whether mouse reports are decoded and acted on.
+    mouse: bool,
     /// What the user should be told about the table.
     warnings: Vec<String>,
 }
@@ -278,8 +280,20 @@ impl KeyTable {
             root,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
             escape_time: Duration::from_millis(u64::from(escape_time_ms)),
+            mouse: false,
             warnings,
         })
+    }
+
+    /// The table with mouse decoding on or off.
+    pub(crate) fn with_mouse(mut self, mouse: bool) -> KeyTable {
+        self.mouse = mouse;
+        self
+    }
+
+    /// Whether the mouse is on.
+    pub(crate) fn mouse(&self) -> bool {
+        self.mouse
     }
 
     /// What `key` does, if it is bound.
@@ -293,16 +307,17 @@ impl KeyTable {
     }
 
     /// Whether every input byte must be decoded into keys, rather than only
-    /// the prefix bytes looked for: true while the root table has a binding.
+    /// the prefix bytes looked for: true while the root table has a binding or
+    /// the mouse is on.
     pub(crate) fn decodes_all(&self) -> bool {
-        !self.root.is_empty()
+        self.mouse || !self.root.is_empty()
     }
 
     /// Whether a root key may arrive as a sequence that starts with Escape,
     /// so that a lone Escape must be held for `escape-time` to tell them
-    /// apart.
+    /// apart. Mouse reports start with Escape.
     pub(crate) fn escape_starts_binding(&self) -> bool {
-        self.root.keys().any(|key| key.starts_with_escape())
+        self.mouse || self.root.keys().any(|key| key.starts_with_escape())
     }
 
     /// Whether `byte` is one of the prefix keys.
