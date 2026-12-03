@@ -247,8 +247,8 @@ warning = true                     # warn when agents are granted dangerous acti
    handling, terminal state, protocol and rendering work end to end.
 2. **Windows, splits, layout tree, prefix key, tmux-style default keybindings
    (done).**
-3. **TOML config:** keybindings, options, policy sections.
-   - **3.2, tmux parity:** `if-pane-command` and `send-keys`,
+3. **TOML config (done):** keybindings, options, policy sections.
+   - **3.2, tmux parity (done):** `if-pane-command` and `send-keys`,
      `[root-bindings]`, `escape-time`, the mouse, focus events, scrollback
      with `history-limit` and the wheel, `kill-pane`, `break-pane`,
      `display-message` and the reload result, tmux's short command names, and
