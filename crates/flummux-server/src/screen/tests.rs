@@ -141,10 +141,11 @@ fn a_character_split_between_chunks_survives() {
 }
 
 #[test]
-fn ascii_reads_are_fed_whole_and_capped_once() {
+fn a_long_ascii_read_scrolls_into_history_whole() {
     let mut s = small_screen();
     s.feed(&numbered_lines(1000));
     assert_eq!(s.term.grid().history_size(), 997);
+    assert_eq!(text_row(&s.snapshot(), 2), "l999");
 }
 
 #[test]
@@ -426,4 +427,71 @@ fn hostile_input_never_panics() {
         assert!(snap.cursor.row < snap.size.rows && snap.cursor.col < snap.size.cols);
         assert_wide_cells_have_spacers(&snap);
     }
+}
+
+/// What a program sends to repeat the character before the cursor `count`
+/// times.
+fn repeat(count: u32) -> Vec<u8> {
+    format!("\x1b[{count}b").into_bytes()
+}
+
+#[test]
+fn repeating_a_mark_cannot_overfill_history() {
+    let mut s = AlacrittyScreen::new(Size::new(10, 3), 2000);
+    s.feed("e\u{301}".as_bytes());
+    let mut flood = repeat(65535).repeat(60);
+    flood.extend_from_slice(b"\n\n\n\n");
+    s.feed(&flood);
+    assert!(s.term.grid().history_size() > 0);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+}
+
+#[test]
+fn a_repeat_split_across_reads_is_still_capped() {
+    let mut s = small_screen();
+    s.feed("e\u{301}\x1b[655".as_bytes());
+    s.feed(b"35b");
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+    s.feed(b"\x1b[65535b\x1b");
+    s.feed(b"[65535b\n\n\n\n");
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+}
+
+#[test]
+fn an_ascii_flood_of_repeats_is_bounded_on_the_visible_grid() {
+    let mut s = small_screen();
+    s.feed("e\u{301}".as_bytes());
+    let mut flood = Vec::new();
+    while flood.len() < 2 * 1024 {
+        flood.extend_from_slice(&repeat(65535));
+    }
+    assert!(flood.is_ascii());
+    s.feed(&flood);
+    assert!(most_marks(&s) <= MAX_ZEROWIDTH + 256, "{}", most_marks(&s));
+}
+
+#[test]
+fn a_region_with_a_top_margin_does_not_move_a_scrolled_view() {
+    let mut s = AlacrittyScreen::new(Size::new(10, 5), 2000);
+    s.feed(&numbered_lines(20));
+    s.scroll(2);
+    let history = s.scroll_position().1;
+    let mut input = b"\x1b[2;4r\x1b[4;1H".to_vec();
+    input.extend_from_slice(&b"\n".repeat(25));
+    s.feed(&input);
+    assert_eq!(s.scroll_position(), (2, history), "no history was made");
+}
+
+#[test]
+fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
+    let mut s = AlacrittyScreen::new(Size::new(10, 3), 5);
+    s.feed(&numbered_lines(20));
+    s.scroll(2);
+    assert_eq!(text_row(&s.snapshot(), 0), "l15");
+    s.feed(b"\r\nl20");
+    assert_eq!(text_row(&s.snapshot(), 0), "l15");
+    assert_eq!(s.scroll_position(), (3, 5));
+    s.feed(b"\r\nl21\r\nl22\r\nl23\r\nl24");
+    assert_eq!(s.scroll_position(), (5, 5));
+    assert_eq!(text_row(&s.snapshot(), 0), "l17");
 }

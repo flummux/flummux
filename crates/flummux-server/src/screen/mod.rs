@@ -4,16 +4,20 @@
 //! nothing from it may leave this module. Callers see only protocol types.
 
 mod convert;
+mod rep;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::grid::Grid;
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::term::cell::Cell as AlacCell;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
+use rep::RepScanner;
 
 /// A copy of everything visible on a screen at one instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,12 +160,17 @@ struct AlacrittyScreen {
     parser: Processor,
     replies: Replies,
     size: Size,
+    history: usize,
+    rep: RepScanner,
 }
 
 /// Bytes of a read the parser takes between two trims of the visible grid's
-/// combining marks, when the read has any non-ASCII byte. A chunk has room
-/// for at most 256 two-byte marks, so a cell trimmed to [`flummux_protocol::MAX_ZEROWIDTH`]
-/// never holds more than `MAX_ZEROWIDTH + 256` before the next trim.
+/// combining marks, when the read has any non-ASCII byte. Marks are fed as
+/// non-ASCII text, at most two bytes each, so a chunk adds at most
+/// `CAP_CHUNK / 2` of them to a cell, and a row that scrolls into history
+/// carries at most `MAX_ZEROWIDTH + CAP_CHUNK / 2` per cell. Marks repeated
+/// by `CSI n b` need no non-ASCII bytes and are bounded separately, see
+/// [`AlacrittyScreen::feed_bounded`].
 const CAP_CHUNK: usize = 512;
 
 impl AlacrittyScreen {
@@ -177,6 +186,8 @@ impl AlacrittyScreen {
             parser: Processor::new(),
             replies,
             size,
+            history,
+            rep: RepScanner::default(),
         }
     }
 }
@@ -202,26 +213,73 @@ impl AlacrittyScreen {
     /// Enforces the per-cell combining-mark limit on the visible grid. The
     /// emulator stores every mark it is fed, so a pane could otherwise grow the
     /// daemon's memory without bound, and a row that scrolls into history is
-    /// out of this function's reach for good.
-    ///
-    /// That is why [`Screen::feed`] calls this after every [`CAP_CHUNK`] bytes
-    /// of a read that has a non-ASCII byte, which every mark has. Marks attach
-    /// to the cell before the cursor, so a row can only gain them while it is
-    /// visible, and one chunk adds at most `CAP_CHUNK / 2` of them before the
-    /// next trim. A row in history therefore carries at most
-    /// [`flummux_protocol::MAX_ZEROWIDTH`] plus that many marks per cell.
+    /// out of this function's reach for good. [`AlacrittyScreen::feed_bounded`]
+    /// therefore calls it often enough that no row scrolls away overfull.
     ///
     /// TODO: when `alacritty_terminal` releases its fix for unbounded per-cell
     /// zero-width memory (0.26.0 has none), pin it and drop this workaround,
-    /// the chunking and `convert::cap_zerowidth`.
+    /// the chunking, `rep` and `convert::cap_zerowidth`.
     fn cap_zerowidth(&mut self) {
         let grid = self.term.grid_mut();
         for line in 0..grid.screen_lines() {
             let Ok(line) = i32::try_from(line) else { break };
-            for col in 0..grid.columns() {
-                convert::cap_zerowidth(&mut grid[Point::new(Line(line), Column(col))]);
+            Self::cap_row(grid, Line(line));
+        }
+    }
+
+    fn cap_row(grid: &mut Grid<AlacCell>, line: Line) {
+        for col in 0..grid.columns() {
+            convert::cap_zerowidth(&mut grid[Point::new(line, Column(col))]);
+        }
+    }
+
+    /// Feeds `bytes` to the parser, keeping every row's marks bounded before
+    /// it can scroll into history. There are two ways to add marks:
+    ///
+    /// - Text with combining marks, which is non-ASCII: such a read is fed in
+    ///   [`CAP_CHUNK`] pieces, trimming the grid after each.
+    /// - `CSI n b` (REP), which repeats the previous character up to 65535
+    ///   times from 8 ASCII bytes, and the marks all land on the cursor's row.
+    ///   The feed stops after each REP and trims that row, before any later
+    ///   line feed can scroll it away.
+    fn feed_bounded(&mut self, bytes: &[u8]) {
+        let mut start = 0;
+        for end in self.rep.ends_in(bytes) {
+            self.feed_text(&bytes[start..end]);
+            let line = self.term.grid().cursor.point.line;
+            Self::cap_row(self.term.grid_mut(), line);
+            start = end;
+        }
+        self.feed_text(&bytes[start..]);
+    }
+
+    fn feed_text(&mut self, bytes: &[u8]) {
+        if bytes.is_ascii() {
+            self.parser.advance(&mut self.term, bytes);
+        } else {
+            for chunk in bytes.chunks(CAP_CHUNK) {
+                self.parser.advance(&mut self.term, chunk);
+                self.cap_zerowidth();
             }
         }
+    }
+
+    /// Moves the scrolled view by the lines the last feed added to history,
+    /// so it stays on the same line. The emulator moves it by the lines that
+    /// scrolled instead, which is more when a region with a top margin scrolls
+    /// without making history. A full history is left to the emulator, which
+    /// then holds the view on its line until it reaches the oldest one.
+    fn anchor_view(&mut self, before: (usize, usize)) {
+        let (offset, history) = before;
+        let grid = self.term.grid();
+        let (now_offset, now_history) = (grid.display_offset(), grid.history_size());
+        if offset == 0 || history >= self.history || now_history < history {
+            return;
+        }
+        let target = (offset + now_history - history).min(now_history);
+        let delta = i64::try_from(target).unwrap_or(0) - i64::try_from(now_offset).unwrap_or(0);
+        self.term
+            .scroll_display(Scroll::Delta(i32::try_from(delta).unwrap_or(0)));
     }
 }
 
@@ -253,15 +311,10 @@ impl Screen for AlacrittyScreen {
         } else {
             bytes
         };
-        if bytes.is_ascii() {
-            self.parser.advance(&mut self.term, bytes);
-            self.cap_zerowidth();
-        } else {
-            for chunk in bytes.chunks(CAP_CHUNK) {
-                self.parser.advance(&mut self.term, chunk);
-                self.cap_zerowidth();
-            }
-        }
+        let before = self.scroll_position();
+        self.feed_bounded(bytes);
+        self.cap_zerowidth();
+        self.anchor_view(before);
         std::mem::take(
             &mut *self
                 .replies

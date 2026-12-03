@@ -209,6 +209,7 @@ impl State {
             Command::SendInput {
                 pane,
                 bytes: wheel_arrows(back, modes.term),
+                typed: false,
             }
         } else {
             let lines = i32::from(WHEEL_LINES);
@@ -243,7 +244,14 @@ impl State {
         let Some(bytes) = encode_mouse(&event, at, modes) else {
             return;
         };
-        self.mouse_command(client, Command::SendInput { pane, bytes });
+        self.mouse_command(
+            client,
+            Command::SendInput {
+                pane,
+                bytes,
+                typed: false,
+            },
+        );
     }
 
     fn mouse_command(&mut self, client: ClientId, command: Command) {

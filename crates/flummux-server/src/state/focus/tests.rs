@@ -183,3 +183,15 @@ fn select_window_tells_both_panes() {
     h.run(human(1), select).unwrap();
     h.assert_moved(0, second.0);
 }
+
+#[test]
+fn focus_reports_do_not_return_a_scrolled_pane_to_live_output() {
+    let (mut h, _rx) = viewing(true);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.print_lines(0, 60);
+    h.run(human(1), Command::ScrollPane { pane: P0, lines: 5 })
+        .unwrap();
+    h.state.host_focus(CLIENT, false);
+    assert_eq!(h.typed(0), [OUT.to_vec()]);
+    assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+}
