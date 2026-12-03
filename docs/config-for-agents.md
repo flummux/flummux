@@ -189,9 +189,18 @@ escapes. At most one flag.
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
+| `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `send-input` |
+| `kill-pane` (`killp`) | Closes the active pane; unbound by default |
+| `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
 | `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
+
+Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
+`source`, `killp`, `breakp`, `send`, `display`, `last`, `lastp`, `next`,
+`prev` and `detach`. Branches of `if-pane-command` may hold another
+`if-pane-command` at most two levels deep when a branch has several words,
+because there are two quote types and no escapes.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -367,7 +376,9 @@ Do not write these. They are errors or do nothing.
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
-The CLI commands (`flummux split-window` and so on) and the MCP bridge
-(`flummux mcp`) are planned for milestone 4 and do not exist yet. Do not tell
-the user to run them, and do not write config that depends on them. Today the
-config file and the terminal client are the interfaces.
+`flummux <command line>` (for example `flummux select-pane -L`) runs one
+command line as the human who owns the socket. It is not checked against
+`[agents]`, so do not use it to get around the policy. The MCP bridge
+(`flummux mcp`) and the rest of the scripting commands are planned for
+milestone 4 and do not exist yet. Do not write config that depends on them.
+`choose-tree`, `join-pane`, the status bar and copy mode are milestone 5.

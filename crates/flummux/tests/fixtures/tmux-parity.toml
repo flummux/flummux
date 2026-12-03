@@ -1,0 +1,27 @@
+[options]
+prefix = "C-a"
+prefix2 = "C-w"
+escape-time = 0
+history-limit = 50000
+display-time = 2000
+focus-events = true
+mouse = true
+
+[bindings]
+"C-w" = "send-prefix -2"
+h = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-h' 'select-pane -L'"
+j = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-j' 'select-pane -D'"
+k = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-k' 'select-pane -U'"
+l = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-l' 'select-pane -R'"
+s = "send-keys C-w s"
+v = "send-keys C-w v"
+B = "break-pane -d"
+q = "killp"
+"+" = { command = "resize-pane -R 5", repeat = true }
+"?" = { command = "resize-pane -D 5", repeat = true }
+"-" = { command = "resize-pane -L 5", repeat = true }
+"_" = { command = "resize-pane -U 5", repeat = true }
+r = "source-file"
+
+[root-bindings]
+"C-\\" = "if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-\\' 'select-pane -l'"
