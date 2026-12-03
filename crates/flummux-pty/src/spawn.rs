@@ -1,6 +1,7 @@
 //! Starting the child on the slave side of a PTY.
 //!
-//! This module holds the workspace's only two `unsafe` blocks. One registers a
+//! This module holds two of the workspace's three `unsafe` blocks (the third is
+//! in `foreground`). One registers a
 //! `pre_exec` hook, needed because only such a hook can run `setsid` and
 //! `TIOCSCTTY` in the child between `fork` and `exec`, and std's own `setsid`
 //! is unstable. The other registers the master with tokio's reactor, because

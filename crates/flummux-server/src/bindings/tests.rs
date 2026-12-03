@@ -308,6 +308,16 @@ fn source_file_binding_needs_an_absolute_path() {
     }
 }
 
+#[test]
+fn branches_of_if_pane_command_get_the_same_checks() {
+    let relative = "if-pane-command x 'source-file rel.toml'";
+    let err = build("C-b", vec![user("r", Some(relative))]).expect_err("relative");
+    assert_eq!(err.message, "source-file needs an absolute path: rel.toml");
+    let second = "if-pane-command x 'send-keys a' 'send-prefix -2'";
+    let err = build("C-b", vec![user("C-w", Some(second))]).expect_err("no prefix2");
+    assert_eq!(err.message, "send-prefix -2 needs prefix2");
+}
+
 /// `prefix` and `prefix2` with the default bindings and `extra` over them.
 fn build_with(
     prefix: &str,

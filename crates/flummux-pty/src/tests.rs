@@ -193,7 +193,7 @@ fn empty_argv_is_rejected() {
 }
 
 #[tokio::test]
-async fn foreground_is_the_shell_then_the_child() {
+async fn foreground_is_the_exec_child() {
     let (pty, mut child) = spawn(&command(&["/bin/sh", "-c", "exec cat"]), SIZE).unwrap();
     let probe = pty.foreground();
     let (mut reader, mut writer) = pty.split();

@@ -233,7 +233,7 @@ fn if_pane_command_bad_branch_is_error() {
         err,
         CommandLineError::BadBranch {
             branch: "no-such-command".into(),
-            source: Box::new(CommandLineError::UnknownCommand("no-such-command".into())),
+            reason: Box::new(CommandLineError::UnknownCommand("no-such-command".into())),
         }
     );
     assert!(err.to_string().contains("unknown command: no-such-command"));

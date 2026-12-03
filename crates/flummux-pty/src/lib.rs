@@ -92,8 +92,9 @@ impl Pty {
         ForegroundProbe::new(Arc::clone(&self.master))
     }
 
-    /// Splits the master into a reader and a writer. Dropping both closes the
-    /// master, which hangs up the child.
+    /// Splits the master into a reader and a writer. The master closes, which
+    /// hangs up the child, once both halves and every [`ForegroundProbe`] are
+    /// dropped.
     pub fn split(self) -> (PtyReader, PtyWriter) {
         io::split(self.master)
     }
