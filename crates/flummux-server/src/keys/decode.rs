@@ -175,24 +175,19 @@ impl PrefixDecoder {
         actions
     }
 
-    /// What to do with a key left part way at the end of a read. A root key
-    /// that no binding can match is typed text and goes on at once, so that
-    /// a lone Escape never waits. Any other root key, and any key typed in
-    /// the repeat window, whose bytes reach the pane unless it is a binding,
-    /// is given `escape-time`. A key typed straight after the prefix waits
-    /// as long as it takes: it never reaches the pane.
+    /// What to do with a key left part way at the end of a read. A root key,
+    /// or a key typed in the repeat window, whose bytes reach the pane unless
+    /// it is a binding, is given `escape-time`, as in tmux: forwarding the
+    /// start of an escape sequence at once would let the rest of it, in the
+    /// next read, be decoded as keys of its own and fire a binding. A key
+    /// typed straight after the prefix waits as long as it takes: it never
+    /// reaches the pane.
     fn settle(&mut self, out: &mut Output<'_>) {
         self.partial_due = None;
         if self.table != Table::Root && self.typed.is_none() {
             return;
         }
         match self.state {
-            State::Esc { .. } | State::Csi { .. } | State::Ss3 { .. }
-                if self.table == Table::Root && !out.keys.escape_starts_binding() =>
-            {
-                self.state = State::Normal;
-                self.dropped(out);
-            }
             State::Csi { .. } | State::Ss3 { .. } | State::Utf8 { .. } | State::Skip { .. } => {
                 self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             }

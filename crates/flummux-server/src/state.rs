@@ -185,6 +185,7 @@ impl State {
                 size: Size::new(size.cols, size.rows),
                 attached: None,
                 needs_full: true,
+                needs_host_modes: false,
                 last_frame: None,
                 keys: PrefixDecoder::default(),
                 message: None,

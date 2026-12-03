@@ -108,12 +108,6 @@ impl Key {
             _ => None,
         }
     }
-
-    /// Whether a terminal sends this key as a sequence that starts with
-    /// Escape.
-    pub(crate) fn starts_with_escape(self) -> bool {
-        self.mods.meta || !matches!(self.code, KeyCode::Char(_))
-    }
 }
 
 /// What a client's input asks for.

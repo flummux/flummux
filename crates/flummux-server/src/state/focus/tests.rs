@@ -111,7 +111,7 @@ fn option_off_sends_nothing() {
 
 #[test]
 fn host_modes_report_the_option() {
-    let (h, mut rx) = viewing(true);
+    let (mut h, mut rx) = viewing(true);
     while rx.try_recv().is_ok() {}
     h.state.send_host_modes(CLIENT);
     assert_eq!(

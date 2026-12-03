@@ -460,11 +460,3 @@ fn root_none_unbinds_and_errors_name_the_table() {
     let err = build("C-b", vec![root("M-h", Some("frobnicate"))]).expect_err("bad command");
     assert_eq!(err.at, "[root-bindings] \"M-h\"");
 }
-
-#[test]
-fn escape_starts_a_binding_only_for_escape_keys() {
-    assert!(!with(vec![root("C-\\", Some("select-pane -l"))]).escape_starts_binding());
-    for key in ["M-h", "Up", "C-Up", "F5", "Escape"] {
-        assert!(with(vec![root(key, Some("select-pane -l"))]).escape_starts_binding());
-    }
-}

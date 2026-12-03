@@ -217,6 +217,8 @@ pub(crate) struct ClientEntry {
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff.
     pub(crate) needs_full: bool,
+    /// Whether `HostModes` was dropped on a full outbox and is owed again.
+    pub(crate) needs_host_modes: bool,
     /// The last frame the client was sent, which the next one is diffed
     /// against.
     pub(crate) last_frame: Option<Grid>,

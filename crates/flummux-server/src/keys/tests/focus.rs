@@ -41,8 +41,9 @@ fn focus_events_off_forwards_bytes_verbatim() {
 fn focus_on_decodes_every_byte_and_holds_escape() {
     let keys = focus_on();
     assert!(keys.decodes_all());
-    assert!(keys.escape_starts_binding());
-    assert!(!KeyTable::defaults().escape_starts_binding());
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
+    assert!(decoder.deadline().is_some());
 }
 
 #[test]

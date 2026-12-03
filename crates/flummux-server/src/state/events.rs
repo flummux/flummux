@@ -37,13 +37,17 @@ pub(super) fn offer(
     tx: &mpsc::Sender<ServerMessage>,
     msg: ServerMessage,
 ) -> Delivery {
-    // A stalled client misses a frame on every change; `send_frame` logs
-    // only when it starts falling behind, so frames are not logged here.
-    let is_frame = matches!(msg, ServerMessage::Frame(_));
+    // A stalled client misses a frame on every change, and owed host modes
+    // are offered again on every pass; their callers log only when the
+    // client starts falling behind, so they are not logged here.
+    let quiet = matches!(
+        msg,
+        ServerMessage::Frame(_) | ServerMessage::HostModes { .. }
+    );
     match tx.try_send(msg) {
         Ok(()) => Delivery::Sent,
         Err(TrySendError::Full(_)) => {
-            if !is_frame {
+            if !quiet {
                 tracing::warn!(%client, "client outbox full; message dropped");
             }
             Delivery::Full
@@ -245,17 +249,23 @@ impl State {
         Some(window.panes.get(&pane)?.screen.pane_modes())
     }
 
-    /// Tells `client` which reporting modes its terminal should have on.
-    pub(crate) fn send_host_modes(&self, client: ClientId) {
-        let mouse = self.config.keys.mouse();
-        let focus_events = self.config.keys.focus_events();
-        self.send_to(
-            client,
-            ServerMessage::HostModes {
-                mouse,
-                focus_events,
-            },
-        );
+    /// Tells `client` which reporting modes its terminal should have on. If
+    /// its outbox is full they are owed, and offered again on every render
+    /// pass until they fit, as frames are.
+    pub(crate) fn send_host_modes(&mut self, client: ClientId) {
+        let msg = ServerMessage::HostModes {
+            mouse: self.config.keys.mouse(),
+            focus_events: self.config.keys.focus_events(),
+        };
+        let Some(entry) = self.clients.get_mut(&client) else {
+            tracing::debug!(%client, "host modes for an unknown client dropped");
+            return;
+        };
+        let full = offer(client, &entry.tx, msg) == Delivery::Full;
+        if full && !entry.needs_host_modes {
+            tracing::warn!(%client, "client outbox full; host modes owed");
+        }
+        entry.needs_host_modes = full;
     }
 
     /// The byte `send-prefix` types: the first prefix key.
@@ -536,8 +546,18 @@ impl State {
             .map(|session| session.id)
     }
 
-    /// One round of frames for every client that needs one.
+    /// One round of frames for every client that needs one, after any host
+    /// modes a client is owed.
     fn render_pass(&mut self) {
+        let owed: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.needs_host_modes)
+            .map(|(&id, _)| id)
+            .collect();
+        for id in owed {
+            self.send_host_modes(id);
+        }
         let wanted: Vec<(ClientId, SessionId)> = self
             .clients
             .iter()

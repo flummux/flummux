@@ -130,10 +130,9 @@ may be in both tables.
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
 pane except the prefix. With one, a key that is not bound still reaches the
-pane byte for byte, as typed. An Escape is held for `escape-time` only when a
-root binding could start with it (any key that is not a plain character, such
-as a `M-` key, an arrow or `Escape`); otherwise it is forwarded at once, so Vim
-never waits. Bytes that arrive in one read are
+pane byte for byte, as typed. An Escape is held for `escape-time` (at least
+1 ms), as in tmux, so that an arrow key split across two reads is still one
+key and cannot fire a binding on its last byte. Bytes that arrive in one read are
 always read as one sequence, so `ESC` followed by `C-\` is the unbound key
 `M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
 bound, then `ESC [` and nothing more) is forwarded once `escape-time` has
@@ -154,7 +153,8 @@ spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
 ### Command lines
 
 Words are separated by whitespace; single or double quotes group them (there
-are no escapes). A command takes at most one flag.
+are no escapes). A command takes at most one flag. `--` ends the flags, so
+everything after it is an argument: `send-keys -l -- -n` types `-n`.
 
 | Command line | Meaning |
 |---|---|
@@ -247,14 +247,10 @@ the pane. Bytes that arrive in the same read are always one sequence.
 `escape-time = 0` decides at once.
 
 A key sequence that stopped part way (the start of a mouse report, say) is
-always held for at least 1 ms, even when `escape-time` is 0. With `mouse` or
-`focus-events` on, a held lone Escape is too. This is so that a report split
-across two reads, as happens over SSH, is still one report.
-
-Limitation: when no binding can start with Escape, an Escape that ends one read
-is forwarded at once, so `ESC` and `[A` arriving in separate reads are two keys
-(Escape, then `[A`), not an Up arrow. Terminals send a whole key in one write,
-so this only shows up on a bound bare printable key.
+always held for at least 1 ms, even when `escape-time` is 0. While input is
+decoded (a `[root-bindings]` entry, `mouse` or `focus-events`), a held lone
+Escape is too. This is so that a key or report split across two reads, as
+happens over SSH, is still one.
 
 ### mouse
 
