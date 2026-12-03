@@ -130,13 +130,16 @@ pub(crate) struct PrefixDecoder {
 impl PrefixDecoder {
     /// Decodes `bytes`, which arrived at `now`, under `keys`' prefixes,
     /// coalescing adjacent forwarded bytes into one action. A repeat that ran
-    /// out before `now` is over.
+    /// out before `now` is over, and so is a held Escape that was due, so the
+    /// result does not depend on whether a deadline was handled first.
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
+        let mut actions = self.expire(now, keys);
         let mut out = Output::new(keys, now);
         for &byte in bytes {
             self.step(byte, &mut out);
         }
-        out.finish()
+        actions.extend(out.finish());
+        actions
     }
 
     /// When a held Escape becomes a key of its own, if one is held.

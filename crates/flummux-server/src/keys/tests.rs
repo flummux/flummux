@@ -328,16 +328,22 @@ fn non_repeat_binding_does_not_enter_repeat() {
 #[test]
 fn split_key_uses_first_byte_time() {
     let (mut d, keys) = after_repeatable(500);
-    assert_eq!(at(&mut d, &keys, 400, b"\x1b"), []);
-    assert_eq!(at(&mut d, &keys, 600, b"[1;5A"), [key("C-Up")]);
+    assert_eq!(at(&mut d, &keys, 495, b"\x1b"), []);
+    assert_eq!(at(&mut d, &keys, 504, b"[1;5A"), [key("C-Up")]);
 }
 
-#[test]
-fn lone_escape_after_prefix_is_escape_key_after_escape_time() {
+/// A decoder holding an Escape typed after the prefix at `t0`.
+fn holding_escape() -> (PrefixDecoder, KeyTable) {
     let keys = table();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.deadline(), None);
     assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    (d, keys)
+}
+
+#[test]
+fn lone_escape_after_prefix_is_escape_key_after_escape_time() {
+    let (mut d, keys) = holding_escape();
     assert_eq!(d.deadline(), Some(ms(10)));
     assert_eq!(d.expire(ms(9), &keys), []);
     assert_eq!(d.expire(ms(10), &keys), [key("Escape")]);
@@ -347,9 +353,7 @@ fn lone_escape_after_prefix_is_escape_key_after_escape_time() {
 
 #[test]
 fn two_escapes_after_prefix_are_meta_escape() {
-    let keys = table();
-    let mut d = PrefixDecoder::default();
-    assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    let (mut d, keys) = holding_escape();
     assert_eq!(d.feed(b"\x1b", ms(5), &keys), []);
     assert_eq!(d.deadline(), Some(ms(15)));
     assert_eq!(d.expire(ms(15), &keys), [key("M-Escape")]);
@@ -378,6 +382,30 @@ fn lone_escape_in_repeat_window_reaches_pane_after_escape_time() {
     assert_eq!(d.deadline(), Some(ms(110)));
     assert_eq!(d.expire(ms(110), &keys), [forward(b"\x1b")]);
     assert_eq!(at(&mut d, &keys, 120, C_UP), [forward(C_UP)]);
+}
+
+#[test]
+fn input_after_escape_time_finds_the_escape_already_expired() {
+    let (mut d, keys) = holding_escape();
+    assert_eq!(d.feed(b"x", ms(200), &keys), [key("Escape"), forward(b"x")]);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.feed(b"\x02\x1b", ms(300), &keys), []);
+    assert_eq!(d.feed(b"x", ms(309), &keys), [key("M-x")]);
+}
+
+#[test]
+fn prefix_then_control_punctuation_is_that_key() {
+    let pairs = [
+        (b"\x1c", "C-\\"),
+        (b"\x1d", "C-]"),
+        (b"\x1e", "C-^"),
+        (b"\x1f", "C-_"),
+        (b"\x00", "C-@"),
+        (b"\x7f", "C-?"),
+    ];
+    for (byte, name) in pairs {
+        assert_eq!(feed(&[&b"\x02"[..], byte].concat()), [key(name)], "{name}");
+    }
 }
 
 #[test]

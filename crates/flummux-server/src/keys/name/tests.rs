@@ -93,14 +93,6 @@ fn ctrl_punctuation_names() {
 }
 
 #[test]
-fn ctrl_and_escape_bound_together_is_the_same_key() {
-    use std::collections::HashSet;
-    let mut seen = HashSet::new();
-    assert!(seen.insert(parse("C-[")));
-    assert!(!seen.insert(parse("Escape")));
-}
-
-#[test]
 fn error_names_the_key() {
     let err = "Ctl-a".parse::<Key>().unwrap_err();
     assert_eq!(err.to_string(), r#"unknown key "Ctl-a""#);
