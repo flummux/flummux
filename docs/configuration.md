@@ -316,6 +316,13 @@ for at least 1 ms, as with `mouse`.
 | `pane-highlight-colour` | Colour of the pulse |
 | `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
 
+**Known limitation.** A pane's output can keep the server busy. The terminal parser repeats a
+character for `CSI n b` (REP) up to 65535 times however large the screen is, so
+hostile or broken output can occupy the server for seconds (about 2 s for each
+64 KiB of such sequences in a release build). Memory stays bounded. Flummux's
+own terminal emulator backend (`flummux-term`), planned, will cap REP at the
+cells remaining on screen.
+
 ### Styles
 
 Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,

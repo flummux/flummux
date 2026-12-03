@@ -117,6 +117,13 @@ wrapper module**. The renderer, copy mode and the MCP "read pane" tool all go
 through `Screen`. This lets us swap in our own `vte`-based implementation later
 if needed.
 
+**Known limitation.** `alacritty_terminal`'s parser (`vte`) repeats a
+character for `CSI n b` (REP) up to 65535 times however large the screen is, so
+hostile or broken output can occupy the server for seconds (about 2 s for each
+64 KiB of such sequences in a release build). Memory stays bounded. Flummux's
+own terminal emulator backend (`flummux-term`), planned, will cap REP at the
+cells remaining on screen.
+
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
