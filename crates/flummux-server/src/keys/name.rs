@@ -33,6 +33,7 @@ const NAMED: &[(&str, KeyCode)] = &[
     ("Enter", KeyCode::Char('\r')),
     ("Tab", KeyCode::Char('\t')),
     ("BSpace", KeyCode::Char('\x7f')),
+    ("Escape", KeyCode::Escape),
 ];
 
 /// Modifier prefixes, in the order they are printed.
@@ -42,13 +43,13 @@ const MOD_PREFIXES: [(&str, Mods); 3] =
 /// The highest function key.
 const MAX_FUNCTION_KEY: u8 = 12;
 
-/// The control character a letter or `Space` becomes under Ctrl.
+/// The control character a letter, `Space` or one of ``@[\]^_?`` becomes
+/// under Ctrl, as in tmux.
 fn fold_ctrl(c: char) -> Option<char> {
     match c {
         ' ' => Some('\0'),
-        c if c.is_ascii_alphabetic() => u8::try_from(c)
-            .ok()
-            .map(|byte| char::from(byte.to_ascii_lowercase() & 0x1f)),
+        '?' => Some('\x7f'),
+        '@'..='_' | 'a'..='z' => u8::try_from(c).ok().map(|byte| char::from(byte & 0x1f)),
         _ => None,
     }
 }
@@ -56,14 +57,20 @@ fn fold_ctrl(c: char) -> Option<char> {
 /// `code` held with `mods`, if tmux has such a key.
 fn with_mods(code: KeyCode, mods: Mods) -> Option<Key> {
     let KeyCode::Char(c) = code else {
-        return Some(Key { code, mods });
+        let plain = code != KeyCode::Escape || !(mods.ctrl || mods.shift);
+        return plain.then_some(Key { code, mods });
     };
     if mods.shift {
         return None;
     }
     let c = if mods.ctrl { fold_ctrl(c)? } else { c };
+    let code = if c == '\x1b' {
+        KeyCode::Escape
+    } else {
+        KeyCode::Char(c)
+    };
     Some(Key {
-        code: KeyCode::Char(c),
+        code,
         mods: Mods {
             ctrl: false,
             ..mods
@@ -127,6 +134,10 @@ impl fmt::Display for Key {
             KeyCode::Char(c @ '\u{1}'..='\u{1a}') => {
                 let letter = u8::try_from(c).map_or('?', |byte| char::from(byte | 0x60));
                 write!(f, "C-{letter}")
+            }
+            KeyCode::Char(c @ '\u{1c}'..='\u{1f}') => {
+                let symbol = u8::try_from(c).map_or('?', |byte| char::from(byte | 0x40));
+                write!(f, "C-{symbol}")
             }
             KeyCode::Char(c) => write!(f, "{c}"),
             other => write!(f, "{other:?}"),

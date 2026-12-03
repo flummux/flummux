@@ -14,6 +14,8 @@ const FALLBACK_SHELL: &str = "/bin/sh";
 /// The highest `base-index`, as in tmux, which keeps window indices from
 /// overflowing.
 const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
+/// The highest `escape-time` in milliseconds, as in tmux.
+const MAX_ESCAPE_TIME: u32 = 10_000;
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -85,12 +87,19 @@ impl ServerConfig {
                 format!("cannot exceed {MAX_BASE_INDEX}"),
             ));
         }
+        if options.escape_time > MAX_ESCAPE_TIME {
+            return Err(SettingsError::option(
+                "escape-time",
+                format!("cannot exceed {MAX_ESCAPE_TIME}"),
+            ));
+        }
         let specs = config.bindings().map_err(binding_error)?;
         Ok(ServerConfig {
             keys: KeyTable::from_specs(
                 &options.prefix,
                 &options.prefix2,
                 options.repeat_time,
+                options.escape_time,
                 &specs,
             )?,
             policy: Policy::from_config(&config.agents)?,

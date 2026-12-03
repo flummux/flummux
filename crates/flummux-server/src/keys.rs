@@ -80,6 +80,8 @@ pub(crate) enum KeyCode {
     F(u8),
     /// Shift-Tab (`BTab`).
     BackTab,
+    /// Escape, which `C-[` is the same key as.
+    Escape,
 }
 
 /// A key typed after the prefix.

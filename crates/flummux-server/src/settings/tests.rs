@@ -156,6 +156,13 @@ fn base_index_above_i32_max_is_rejected() {
 }
 
 #[test]
+fn escape_time_above_ten_seconds_is_rejected() {
+    assert!(resolve_with(|o| o.escape_time = 10_000).is_ok());
+    let err = resolve_with(|o| o.escape_time = 10_001).unwrap_err();
+    assert_eq!(err.at, "[options] escape-time");
+}
+
+#[test]
 fn warnings_join_policy_and_prefix_clashes() {
     let mut config = Config::default();
     config.agents.allow = vec!["select-pane".to_owned()];

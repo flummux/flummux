@@ -62,7 +62,8 @@ enum State {
     Prefix,
     /// An escape after the prefix. `meta` when it followed another escape,
     /// which is how terminals that send Meta as an escape prefix send it.
-    Esc { meta: bool },
+    /// Nothing more by `due` makes it a key of its own.
+    Esc { meta: bool, due: Instant },
     /// Inside `ESC [`, holding the parameter bytes so far.
     Csi { params: Vec<u8>, meta: bool },
     /// Inside `ESC O`.
@@ -138,6 +139,29 @@ impl PrefixDecoder {
         out.finish()
     }
 
+    /// When a held Escape becomes a key of its own, if one is held.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        match self.state {
+            State::Esc { due, .. } => Some(due),
+            _ => None,
+        }
+    }
+
+    /// Ends a held Escape that nothing followed by `now`, returning the key
+    /// it was, or the bytes it was typed as in repeat mode.
+    pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
+        let State::Esc { meta, due } = self.state else {
+            return Vec::new();
+        };
+        if now < due {
+            return Vec::new();
+        }
+        self.state = State::Normal;
+        let mut out = Output::new(keys, now);
+        self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), &mut out);
+        out.finish()
+    }
+
     /// Forgets a half-typed key and any repeat in progress.
     pub(crate) fn reset(&mut self) {
         *self = PrefixDecoder::default();
@@ -151,7 +175,7 @@ impl PrefixDecoder {
         match state {
             State::Normal => self.normal(byte, out),
             State::Prefix => self.prefix(byte, out),
-            State::Esc { meta } => self.esc(meta, byte, out),
+            State::Esc { meta, .. } => self.esc(meta, byte, out),
             State::Csi { params, meta } => self.csi(params, meta, byte, out),
             State::Ss3 { meta } => self.ss3(meta, byte, out),
             State::Utf8 { buf, need, meta } => self.utf8(buf, need, meta, byte, out),
@@ -213,8 +237,16 @@ impl PrefixDecoder {
 
     fn prefix(&mut self, byte: u8, out: &mut Output<'_>) {
         match byte {
-            ESC => self.state = State::Esc { meta: false },
+            ESC => self.state = Self::held_escape(false, out),
             _ => self.character(byte, false, out),
+        }
+    }
+
+    /// An escape that arrived with `out`, held for `escape-time`.
+    fn held_escape(meta: bool, out: &Output<'_>) -> State {
+        State::Esc {
+            meta,
+            due: out.now + out.keys.escape_time(),
         }
     }
 
@@ -240,7 +272,7 @@ impl PrefixDecoder {
                 };
             }
             b'O' => self.state = State::Ss3 { meta },
-            ESC => self.state = State::Esc { meta: true },
+            ESC => self.state = Self::held_escape(true, out),
             _ if out.keys.is_prefix(byte) => self.abort(byte, out),
             _ if meta => self.skip_character(byte, out),
             _ => self.character(byte, true, out),

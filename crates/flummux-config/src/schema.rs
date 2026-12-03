@@ -24,6 +24,9 @@ pub struct Options {
     pub prefix2: String,
     /// Milliseconds a repeatable binding stays live; 0 turns repeat off.
     pub repeat_time: u32,
+    /// Milliseconds a lone Escape is held to tell it from the start of a
+    /// key sequence; 0 never waits. At most 10000.
+    pub escape_time: u32,
     /// Index of the first window.
     pub base_index: u32,
     /// Renumber windows when one closes.
@@ -52,6 +55,7 @@ impl Default for Options {
             prefix: "C-b".into(),
             prefix2: "none".into(),
             repeat_time: 500,
+            escape_time: 10,
             base_index: 0,
             renumber_windows: false,
             default_shell: String::new(),

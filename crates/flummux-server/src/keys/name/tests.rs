@@ -9,7 +9,8 @@ fn parse(name: &str) -> Key {
 fn names_round_trip() {
     let names = [
         "a", "%", "C-a", "C-Space", "M-x", "Up", "C-Up", "M-S-Left", "Home", "End", "PPage",
-        "NPage", "IC", "DC", "F1", "F12", "BTab", "Space", "Enter", "Tab", "BSpace", "é",
+        "NPage", "IC", "DC", "F1", "F12", "BTab", "Space", "Enter", "Tab", "BSpace", "é", "Escape",
+        "M-Escape", "C-\\", "C-]", "C-^", "C-_",
     ];
     for name in names {
         assert_eq!(parse(name).to_string(), name);
@@ -42,8 +43,23 @@ fn modifiers_print_in_canonical_order() {
 #[test]
 fn bad_names_are_errors() {
     let names = [
-        "", "Ctl-a", "F13", "F0", "F01", "C-%", "Escape", "\x1b", "S-a", "ab", "C-", "M-", "C-C-a",
-        "C-Enter", "S-Space",
+        "",
+        "Ctl-a",
+        "F13",
+        "F0",
+        "F01",
+        "C-%",
+        "C-C-Escape",
+        "\x1b",
+        "C-Escape",
+        "S-Escape",
+        "S-a",
+        "ab",
+        "C-",
+        "M-",
+        "C-C-a",
+        "C-Enter",
+        "S-Space",
     ];
     for name in names {
         assert_eq!(
@@ -52,6 +68,36 @@ fn bad_names_are_errors() {
             "{name:?}"
         );
     }
+}
+
+#[test]
+fn ctrl_punctuation_names() {
+    let folded = [
+        ("C-@", KeyCode::Char('\0')),
+        ("C-\\", KeyCode::Char('\x1c')),
+        ("C-]", KeyCode::Char('\x1d')),
+        ("C-^", KeyCode::Char('\x1e')),
+        ("C-_", KeyCode::Char('\x1f')),
+        ("C-?", KeyCode::Char('\x7f')),
+        ("C-[", KeyCode::Escape),
+    ];
+    for (name, code) in folded {
+        let key = parse(name);
+        assert_eq!(key.code, code, "{name}");
+        assert_eq!(key.mods, Mods::default(), "{name}");
+    }
+    assert_eq!(parse("C-@"), parse("C-Space"));
+    assert_eq!(parse("C-?"), parse("BSpace"));
+    assert_eq!(parse("C-["), parse("Escape"));
+    assert_eq!(parse("C-\\").single_byte(), Some(0x1c));
+}
+
+#[test]
+fn ctrl_and_escape_bound_together_is_the_same_key() {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    assert!(seen.insert(parse("C-[")));
+    assert!(!seen.insert(parse("Escape")));
 }
 
 #[test]
