@@ -391,6 +391,20 @@ fn break_pane_moves_it_to_new_window_and_focuses() {
 }
 
 #[test]
+fn break_pane_missing_from_its_layout_changes_nothing() {
+    let (mut h, _rx) =
+        Harness::viewing_split(&[(0, Axis::LeftRight, false), (0, Axis::TopBottom, false)]);
+    h.window_of_mut(1).layout.remove(P1);
+    let windows = h.session(0).windows.len();
+    assert!(matches!(
+        h.run(human(1), break_pane(1, true)),
+        Err(CommandError::PaneNotFound(P1))
+    ));
+    assert!(h.session(0).windows[&W0].panes.contains_key(&P1));
+    assert_eq!(h.session(0).windows.len(), windows);
+}
+
+#[test]
 fn break_pane_d_keeps_focus() {
     let (h, _rx) = broken_second_pane(false);
     let session = h.session(0);
