@@ -71,6 +71,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
+| `escape-time` | integer | `10` | milliseconds a lone Escape is held after the prefix; `0` never waits; at most 10000 |
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
@@ -150,14 +151,16 @@ modified = ("C-" | "M-" | "S-")+ named    any order, on named keys
          | "C-Space"
          | "M-" char
 named    = Up | Down | Left | Right | Home | End | PPage | NPage | IC | DC
-         | F1 .. F12 | BTab | Space | Enter | Tab | BSpace
+         | F1 .. F12 | BTab | Space | Enter | Tab | BSpace | Escape
 alias    = PageUp (PPage) | PageDown (NPage) | Insert (IC) | Delete (DC)
 ```
 
-- `C-m` is `Enter` and `C-i` is `Tab`.
-- `Escape` is not bindable.
-- Ctrl-on-a-character other than letters and `Space` is not documented. Do not
-  rely on it.
+- `C-m` is `Enter`, `C-i` is `Tab` and `C-[` is `Escape`. `C-@` is `C-Space`
+  and `C-?` is `BSpace`. Binding two spellings of one key is an error.
+- `C-\`, `C-]`, `C-^` and `C-_` are valid keys. In TOML a backslash key is
+  written `"C-\\"`.
+- `Escape` is bindable. After the prefix it fires once `escape-time` ms pass
+  with nothing following it.
 
 ### Command lines
 
@@ -345,10 +348,9 @@ deny = ["zoom-pane"]
 Do not write these. They are errors or do nothing.
 
 - Bindings without the prefix, and key tables other than the prefix table.
-- `escape-time`, `default-size`, `window-size`, `aggressive-resize`,
+- `default-size`, `window-size`, `aggressive-resize`,
   `history-limit`, `remain-on-exit`, `bell-action`, `set-titles`,
   `pane-base-index`, and status bar and copy-mode options.
-- Binding `Escape`.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
 The CLI commands (`flummux split-window` and so on) and the MCP bridge

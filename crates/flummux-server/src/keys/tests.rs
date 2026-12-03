@@ -48,7 +48,7 @@ fn double_prefix_is_a_key() {
 #[test]
 fn the_prefixes_come_from_the_table() {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-a", "`", 500, &specs).expect("valid prefixes");
+    let keys = KeyTable::from_specs("C-a", "`", 500, 10, &specs).expect("valid prefixes");
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02", t0(), &keys), [forward(b"\x02")]);
     assert_eq!(decoder.feed(b"\x01c", t0(), &keys), [key("c")]);
@@ -265,7 +265,7 @@ const C_UP: &[u8] = b"\x1b[1;5A";
 /// repeat time is `repeat_time` ms.
 fn after_repeatable(repeat_time: u32) -> (PrefixDecoder, KeyTable) {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-b", "none", repeat_time, &specs).expect("valid table");
+    let keys = KeyTable::from_specs("C-b", "none", repeat_time, 10, &specs).expect("valid table");
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02\x1b[1;5A", ms(0), &keys), [key("C-Up")]);
     (decoder, keys)
@@ -330,6 +330,64 @@ fn split_key_uses_first_byte_time() {
     let (mut d, keys) = after_repeatable(500);
     assert_eq!(at(&mut d, &keys, 400, b"\x1b"), []);
     assert_eq!(at(&mut d, &keys, 600, b"[1;5A"), [key("C-Up")]);
+}
+
+#[test]
+fn lone_escape_after_prefix_is_escape_key_after_escape_time() {
+    let keys = table();
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    assert_eq!(d.deadline(), Some(ms(10)));
+    assert_eq!(d.expire(ms(9), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), [key("Escape")]);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.feed(b"x", ms(11), &keys), [forward(b"x")]);
+}
+
+#[test]
+fn two_escapes_after_prefix_are_meta_escape() {
+    let keys = table();
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    assert_eq!(d.feed(b"\x1b", ms(5), &keys), []);
+    assert_eq!(d.deadline(), Some(ms(15)));
+    assert_eq!(d.expire(ms(15), &keys), [key("M-Escape")]);
+}
+
+#[test]
+fn escape_then_bracket_in_one_read_is_a_sequence() {
+    assert_eq!(feed(b"\x02\x1b[A"), [key("Up")]);
+    assert_eq!(feed(b"\x02\x1bx"), [key("M-x")]);
+}
+
+#[test]
+fn expire_does_nothing_when_no_escape_is_held() {
+    let keys = table();
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.expire(ms(1000), &keys), []);
+    assert_eq!(d.feed(b"\x02\x1b[", ms(0), &keys), []);
+    assert_eq!(d.deadline(), None);
+    assert_eq!(d.expire(ms(1000), &keys), []);
+}
+
+#[test]
+fn lone_escape_in_repeat_window_reaches_pane_after_escape_time() {
+    let (mut d, keys) = after_repeatable(500);
+    assert_eq!(at(&mut d, &keys, 100, b"\x1b"), []);
+    assert_eq!(d.deadline(), Some(ms(110)));
+    assert_eq!(d.expire(ms(110), &keys), [forward(b"\x1b")]);
+    assert_eq!(at(&mut d, &keys, 120, C_UP), [forward(C_UP)]);
+}
+
+#[test]
+fn escape_time_zero_expires_at_once() {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    let keys = KeyTable::from_specs("C-b", "none", 500, 0, &specs).expect("valid table");
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x02\x1b", ms(0), &keys), []);
+    assert_eq!(d.deadline(), Some(ms(0)));
+    assert_eq!(d.expire(ms(0), &keys), [key("Escape")]);
 }
 
 #[test]

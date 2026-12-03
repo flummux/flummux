@@ -57,6 +57,8 @@ pub(crate) struct KeyTable {
     bound: HashMap<Key, Bound>,
     /// How long after a repeatable key the next one needs no prefix.
     repeat_time: Duration,
+    /// How long a lone Escape is held to tell it from the start of a sequence.
+    escape_time: Duration,
     /// What the user should be told about the table.
     warnings: Vec<String>,
 }
@@ -139,6 +141,7 @@ impl KeyTable {
             &config.options.prefix,
             &config.options.prefix2,
             config.options.repeat_time,
+            config.options.escape_time,
             &specs,
         )
         .expect("the built-in defaults are valid: pinned by defaults_match_m2")
@@ -155,6 +158,7 @@ impl KeyTable {
         prefix: &str,
         prefix2: &str,
         repeat_time_ms: u32,
+        escape_time_ms: u32,
         specs: &[BindingSpec],
     ) -> Result<KeyTable, SettingsError> {
         let mut prefixes = Vec::from_iter(parse_prefix(prefix, "prefix", false)?);
@@ -201,6 +205,7 @@ impl KeyTable {
             prefixes,
             bound,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
+            escape_time: Duration::from_millis(u64::from(escape_time_ms)),
             warnings,
         })
     }
@@ -234,6 +239,11 @@ impl KeyTable {
     /// How long after a repeatable key the next one needs no prefix.
     pub(crate) fn repeat_time(&self) -> Duration {
         self.repeat_time
+    }
+
+    /// How long a lone Escape is held before it is a key of its own.
+    pub(crate) fn escape_time(&self) -> Duration {
+        self.escape_time
     }
 
     /// Whether `key` is bound to a binding that repeats without the prefix.

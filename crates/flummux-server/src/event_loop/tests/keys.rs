@@ -1,6 +1,8 @@
 use super::*;
 use flummux_protocol::Cell;
 
+use crate::clock::Clock;
+
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>, input: &[u8]) {
     rig.request(1, ClientMessage::Input(input.to_vec())).await;
@@ -123,7 +125,7 @@ fn keyed(prefix: &str, prefix2: &str, extra: &[(&str, &str)]) -> KeyTable {
             origin: Origin::Binding { key: key.into() },
         });
     }
-    KeyTable::from_specs(prefix, prefix2, 500, &specs).expect("valid configuration")
+    KeyTable::from_specs(prefix, prefix2, 500, 10, &specs).expect("valid configuration")
 }
 
 #[tokio::test]
@@ -196,4 +198,53 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
     rig.input(1, b"\x1b[1;5B").await;
     rig.settle().await;
     assert_eq!(resizes(&mut split), 0);
+}
+
+#[test]
+fn deadline_message_expires_escape() {
+    let keys = keyed("C-b", "none", &[("Escape", "new-window")]);
+    let config = ServerConfig {
+        keys,
+        ..test_config()
+    };
+    let (mut state, spawned, _receivers, clock) = fake_state(config, 16);
+    let (tx, mut rx) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    state.handle(StateMsg::ClientConnected { client, tx });
+    let msg = new_session(true);
+    state.handle(StateMsg::ClientRequest { client, msg });
+    assert_eq!(state.next_deadline(), None);
+    let msg = ClientMessage::Input(b"\x02\x1b".to_vec());
+    state.handle(StateMsg::ClientRequest { client, msg });
+    assert_eq!(
+        state.next_deadline(),
+        Some(clock.now() + Duration::from_millis(10))
+    );
+    state.handle(StateMsg::Deadline);
+    assert_eq!(spawned.lock().unwrap().len(), 1, "not due yet");
+    clock.advance(Duration::from_millis(10));
+    state.handle(StateMsg::Deadline);
+    assert_eq!(spawned.lock().unwrap().len(), 2, "Escape ran new-window");
+    assert_eq!(state.next_deadline(), None);
+    while let Ok(msg) = rx.try_recv() {
+        assert!(!matches!(msg, ServerMessage::Error { .. }), "{msg:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn state_task_wakes_itself_when_escape_is_due() {
+    let keys = keyed("C-b", "none", &[("Escape", "new-window")]);
+    let rig = Rig::start_keyed(keys);
+    let _rx = rig.create(1).await;
+    rig.input(1, b"\x02\x1b").await;
+    rig.settle().await;
+    assert_eq!(rig.spawned.lock().unwrap().len(), 1);
+    rig.clock.advance(Duration::from_millis(10));
+    timeout(GUARD, async {
+        while rig.spawned.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the state task expired the Escape without a message");
 }

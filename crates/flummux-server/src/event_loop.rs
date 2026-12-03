@@ -69,6 +69,9 @@ pub(crate) enum StateMsg {
     /// Time passed: advances highlight pulses. Sent only while the state
     /// reports that something pulses.
     Tick,
+    /// The state's next deadline came. Sent by [`run_state`] itself, and by
+    /// tests that move their clock.
+    Deadline,
     /// Highlights a pane or clears its highlight. Nothing in the server
     /// sets highlights yet, so only tests send this.
     #[cfg(test)]
@@ -171,7 +174,7 @@ pub(crate) async fn run_state(
     // Remembered across wake-ups: a removal emptied the state, and the server
     // is waiting for pending connections to decide whether to exit.
     let mut candidate = false;
-    while let Some(msg) = rx.recv().await {
+    while let Some(msg) = next_message(state.until_deadline(), &mut rx).await {
         if apply(&mut state, msg, &mut candidate, &inbox) == Flow::Stop {
             return;
         }
@@ -180,6 +183,22 @@ pub(crate) async fn run_state(
         }
         let now = state.is_animating();
         animating.send_if_modified(|was| std::mem::replace(was, now) != now);
+    }
+}
+
+/// The next message for the state: the first one in the inbox, or
+/// [`StateMsg::Deadline`] once `until_deadline` has passed. `None` when the
+/// inbox is closed and empty.
+async fn next_message(
+    until_deadline: Option<Duration>,
+    rx: &mut mpsc::Receiver<StateMsg>,
+) -> Option<StateMsg> {
+    let Some(wait) = until_deadline else {
+        return rx.recv().await;
+    };
+    tokio::select! {
+        msg = rx.recv() => msg,
+        () = tokio::time::sleep(wait) => Some(StateMsg::Deadline),
     }
 }
 
@@ -405,6 +424,10 @@ impl State {
                 self.tick();
                 Flow::Continue
             }
+            StateMsg::Deadline => {
+                self.on_deadline();
+                Flow::Continue
+            }
             StateMsg::ConfigLoaded { seq, result } => {
                 self.config_loaded(seq, result);
                 Flow::Continue
@@ -444,7 +467,10 @@ impl State {
             ClientMessage::AttachSession { target, size } => {
                 self.attach_request(client, target, size)
             }
-            ClientMessage::Input(bytes) => self.input(client, &bytes).map(|()| None),
+            ClientMessage::Input(bytes) => {
+                let actions = self.feed_keys(client, &bytes);
+                self.act_on(client, actions).map(|()| None)
+            }
             ClientMessage::Resize(size) => {
                 let size = Size::new(size.cols, size.rows);
                 let cmd = Command::ResizeClient { client, size };
@@ -503,11 +529,22 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Runs input through the client's prefix decoder and acts on each key
-    /// in order, so bytes typed after a detach go nowhere.
-    fn input(&mut self, client: ClientId, bytes: &[u8]) -> Result<(), CommandError> {
+    /// Acts on every Escape the clients held that is now due, as if it had
+    /// just been typed.
+    fn on_deadline(&mut self) {
+        for (client, actions) in self.expire_keys() {
+            if let Err(err) = self.act_on(client, actions) {
+                let message = err.to_string();
+                self.send_to(client, ServerMessage::Error { message });
+            }
+        }
+    }
+
+    /// Acts on what `client`'s input decoded to, in order, so bytes typed
+    /// after a detach go nowhere.
+    fn act_on(&mut self, client: ClientId, actions: Vec<InputAction>) -> Result<(), CommandError> {
         let mut first_error = None;
-        for action in self.feed_keys(client, bytes) {
+        for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
             };

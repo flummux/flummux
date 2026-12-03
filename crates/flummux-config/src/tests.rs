@@ -27,6 +27,7 @@ fn empty_file_is_the_defaults() {
     assert_eq!(config, Config::default());
     assert_eq!(config.options.prefix, "C-b");
     assert_eq!(config.options.repeat_time, 500);
+    assert_eq!(config.options.escape_time, 10);
     assert_eq!(config.options.pane_active_border_style, "fg=green");
     assert_eq!(config.options.pane_border_lines, BorderLines::Single);
     assert_eq!(

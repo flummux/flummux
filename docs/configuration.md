@@ -47,6 +47,7 @@ An empty file is equivalent to:
 prefix = "C-b"
 prefix2 = "none"
 repeat-time = 500                    # ms; 0 turns repeat off
+escape-time = 10                     # ms a lone Escape is held; 0 never waits
 base-index = 0
 renumber-windows = false
 default-shell = ""                   # "" means $SHELL, else /bin/sh
@@ -159,14 +160,19 @@ split-window`.
 Names follow tmux:
 
 - a single character
-- `C-a` to `C-z` and `C-Space`; `M-x` for any character
+- `C-a` to `C-z`, `C-Space` and `C-@ C-\ C-] C-^ C-_ C-?`; `M-x` for any
+  character
 - `Up Down Left Right Home End PPage NPage IC DC`, `F1` to `F12`, `BTab Space
-  Enter Tab BSpace`; `PageUp`, `PageDown`, `Insert` and `Delete` are aliases
+  Enter Tab BSpace Escape`; `PageUp`, `PageDown`, `Insert` and `Delete` are
+  aliases
 - `C-`, `M-` and `S-` in any order on named keys
 
-Ctrl on a character folds into the control byte, so `C-m` is `Enter`.
-`Escape` cannot be bound after the prefix: telling it apart from Meta needs
-`escape-time`, which is not built yet.
+Ctrl on a character folds into the control byte, so `C-m` is `Enter`, `C-[` is
+`Escape`, `C-@` is `C-Space` and `C-?` is `BSpace`. Binding two of them is the
+same "key bound twice" error as any other pair of spellings.
+
+`Escape` can be bound after the prefix. A lone Escape is told apart from the
+start of a key sequence by waiting `escape-time`; see below.
 
 ### The prefix
 
@@ -201,9 +207,17 @@ until `repeat-time` milliseconds after the last repeat key. A key that is not a
 repeatable binding ends repeat mode and goes to the pane. `repeat-time = 0`
 turns repeating off.
 
-The time is checked when the next input arrives, not by a timer. Known
-limitation: a lone Escape typed within the repeat window is held until the
-next key, because `escape-time` is not built.
+The window is checked when the next input arrives, not by a timer.
+
+### escape-time
+
+Terminals send arrow keys, function keys and Meta keys as sequences that start
+with the byte Escape, so after the prefix a lone Escape cannot be told from
+the start of one until nothing more arrives. flummux holds it for `escape-time`
+milliseconds (default 10, at most 10000), then treats it as the `Escape` key:
+it runs the binding on `Escape` after the prefix, or, in repeat mode, reaches
+the pane. Bytes that arrive in the same read are always one sequence.
+`escape-time = 0` decides at once.
 
 ## Options
 
@@ -211,6 +225,7 @@ next key, because `escape-time` is not built.
 |---|---|
 | `prefix`, `prefix2` | See above |
 | `repeat-time` | See above |
+| `escape-time` | See above |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
@@ -302,8 +317,7 @@ bad, nothing changes and the error is logged.
 ## Not supported yet
 
 - Bindings without the prefix (`bind -n`), and key tables other than the prefix
-  table: every input byte would need decoding, and they need `escape-time`
-- `escape-time`
+  table: every input byte would need decoding
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
 - `history-limit` (scrollback is disabled)

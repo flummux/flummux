@@ -73,6 +73,7 @@ fn defaults_match_m2() {
         assert_eq!(bound.repeat, resizes, "{key:?}");
     }
     assert_eq!(keys.repeat_time, Duration::from_millis(500));
+    assert_eq!(keys.escape_time(), Duration::from_millis(10));
 }
 
 #[test]
@@ -122,6 +123,19 @@ fn alias_spellings_conflict() {
 }
 
 #[test]
+fn escape_is_bindable_and_c_bracket_is_the_same_key() {
+    let keys = build("C-b", vec![user("Escape", Some("last-window"))]).expect("bindable");
+    assert_eq!(
+        bound(&keys, "C-["),
+        Some(Binding::SelectWindow(WindowTarget::Last))
+    );
+    assert_conflict(
+        user("Escape", Some("last-window")),
+        user("C-[", Some("next-window")),
+    );
+}
+
+#[test]
 fn a_user_unbind_conflicts_with_a_user_binding() {
     assert_conflict(user("x", Some("last-window")), user("x", None));
     assert_conflict(user("x", None), user("x", Some("last-window")));
@@ -148,11 +162,11 @@ fn prefix_must_be_one_byte() {
         ("C-b", "C-Up", "[options] prefix2"),
         ("C-b", "Nope", "[options] prefix2"),
     ] {
-        let err = KeyTable::from_specs(prefix, prefix2, 500, &specs).expect_err("bad prefix");
+        let err = KeyTable::from_specs(prefix, prefix2, 500, 10, &specs).expect_err("bad prefix");
         assert_eq!(err.at, at, "{prefix} {prefix2}");
     }
-    assert!(KeyTable::from_specs("C-b", "none", 500, &specs).is_ok());
-    let keys = KeyTable::from_specs("`", "C-a", 500, &specs).expect("a backtick is a prefix");
+    assert!(KeyTable::from_specs("C-b", "none", 500, 10, &specs).is_ok());
+    let keys = KeyTable::from_specs("`", "C-a", 500, 10, &specs).expect("a backtick is a prefix");
     assert!(keys.is_prefix(b'`') && keys.is_prefix(0x01) && !keys.is_prefix(0x02));
 }
 
@@ -285,7 +299,7 @@ fn build_with(
     config.options.prefix = prefix.into();
     let mut specs = config.bindings().expect("the defaults flatten");
     specs.extend(extra);
-    KeyTable::from_specs(prefix, prefix2, 500, &specs)
+    KeyTable::from_specs(prefix, prefix2, 500, 10, &specs)
 }
 
 #[test]
@@ -324,7 +338,7 @@ fn user_binding_beats_send_prefix_default() {
         flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
             .expect("parses");
     let specs = config.bindings().expect("flattens");
-    let keys = KeyTable::from_specs("n", "none", 500, &specs).expect("valid");
+    let keys = KeyTable::from_specs("n", "none", 500, 10, &specs).expect("valid");
     assert_eq!(
         bound(&keys, "n"),
         Some(Binding::SelectWindow(WindowTarget::Next))

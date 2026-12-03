@@ -5,6 +5,7 @@
 //! messages with `try_send`, so one stalled peer can never stall the server.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::{DetachReason, ServerMessage};
 use tokio::sync::mpsc::{self, error::TrySendError};
@@ -76,6 +77,40 @@ impl State {
             .get_mut(&client)
             .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
             .unwrap_or_default()
+    }
+
+    /// Ends every held Escape that is due, returning the actions each client's
+    /// input comes to, in client order.
+    pub(crate) fn expire_keys(&mut self) -> Vec<(ClientId, Vec<InputAction>)> {
+        let now = self.clock.now();
+        let mut due: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.keys.deadline().is_some_and(|at| at <= now))
+            .map(|(&id, _)| id)
+            .collect();
+        due.sort_unstable();
+        due.into_iter()
+            .filter_map(|id| {
+                let entry = self.clients.get_mut(&id)?;
+                Some((id, entry.keys.expire(now, &self.config.keys)))
+            })
+            .collect()
+    }
+
+    /// The earliest moment the state has something to do without being
+    /// messaged: the first of every pending timer. Add new timers here.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
+        key_timers.min()
+    }
+
+    /// How long until [`State::next_deadline`], by the state's clock, zero if
+    /// it has passed.
+    pub(crate) fn until_deadline(&self) -> Option<Duration> {
+        let now = self.clock.now();
+        self.next_deadline()
+            .map(|at| at.saturating_duration_since(now))
     }
 
     /// What `key`, typed after the prefix, is bound to.

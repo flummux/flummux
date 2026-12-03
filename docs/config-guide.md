@@ -350,9 +350,7 @@ ignored.
 These are deliberately not built yet.
 
 - Bindings without the prefix (`bind -n`) and key tables other than the prefix
-  table. Every byte of input would need decoding, and they need `escape-time`.
-- `escape-time`. `Escape` cannot be bound after the prefix, and a lone Escape
-  typed within the repeat window is held until the next key.
+  table. Every byte of input would need decoding.
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
 - `history-limit`: scrollback is disabled.
