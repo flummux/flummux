@@ -106,7 +106,8 @@ impl ServerConfig {
                 options.escape_time,
                 &specs,
             )?
-            .with_mouse(options.mouse),
+            .with_mouse(options.mouse)
+            .with_focus_events(options.focus_events),
             policy: Policy::from_config(&config.agents)?,
             look: Look::from_options(options)?,
             windows: WindowOptions {

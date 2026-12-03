@@ -15,6 +15,7 @@ use crate::settings::ServerConfig;
 
 mod arrange;
 mod events;
+mod focus;
 #[cfg(test)]
 mod harness;
 mod mouse;
@@ -111,6 +112,10 @@ impl State {
         actor: &Actor,
         cmd: Command,
     ) -> Result<Outcome, CommandError> {
+        self.tracking_focus(|state| state.execute(actor, cmd))
+    }
+
+    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
         let pane_owner = match &cmd {
             Command::SendInput { pane, .. } => Some(self.owner_of(*pane)),
             _ => None,

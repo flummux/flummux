@@ -1,0 +1,118 @@
+use flummux_protocol::ServerMessage;
+use tokio::sync::mpsc;
+
+use super::super::harness::{Harness, P0, P1, WindowId, human};
+use crate::command::{Axis, Command, PaneTarget};
+use crate::model::ClientId;
+
+const CLIENT: ClientId = ClientId(1);
+const WANTS_FOCUS: &[u8] = b"\x1b[?1004h";
+const IN: &[u8] = b"\x1b[I";
+const OUT: &[u8] = b"\x1b[O";
+
+/// What was typed when nothing was.
+fn nothing() -> Vec<Vec<u8>> {
+    Vec::new()
+}
+
+/// Client 1 looking at `%0` (active) and `%1`, with `focus-events` on.
+fn viewing(on: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let mut h = Harness::with_options(|options| options.focus_events = on);
+    let rx = h.client(1, 80, 24);
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    h.run(
+        human(1),
+        Command::SplitPane {
+            pane: P0,
+            axis: Axis::LeftRight,
+            command: None,
+            cwd: None,
+            focus: false,
+        },
+    )
+    .unwrap();
+    h.requests(0);
+    h.requests(1);
+    (h, rx)
+}
+
+impl Harness {
+    fn select(&mut self, pane: crate::model::PaneId) {
+        let select = Command::SelectPane {
+            window: WindowId(0),
+            origin: None,
+            target: PaneTarget::Id(pane),
+        };
+        self.run(human(1), select).unwrap();
+    }
+}
+
+#[test]
+fn host_focus_in_reaches_active_pane_that_asked() {
+    let (mut h, _rx) = viewing(true);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.state.host_focus(CLIENT, true);
+    assert_eq!(h.typed(0), [IN.to_vec()]);
+    h.state.host_focus(CLIENT, false);
+    assert_eq!(h.typed(0), [OUT.to_vec()]);
+    assert_eq!(h.typed(1), nothing());
+}
+
+#[test]
+fn pane_that_did_not_ask_gets_nothing() {
+    let (mut h, _rx) = viewing(true);
+    h.state.host_focus(CLIENT, true);
+    h.select(P1);
+    h.select(P0);
+    assert_eq!(h.typed(0), nothing());
+    assert_eq!(h.typed(1), nothing());
+}
+
+#[test]
+fn select_pane_sends_out_then_in() {
+    let (mut h, _rx) = viewing(true);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.state.pane_output(P1, WANTS_FOCUS);
+    h.select(P1);
+    assert_eq!(h.typed(0), [OUT.to_vec()]);
+    assert_eq!(h.typed(1), [IN.to_vec()]);
+    h.select(P1);
+    assert!(
+        h.typed(0).is_empty() && h.typed(1).is_empty(),
+        "no change, no report"
+    );
+}
+
+#[test]
+fn killing_the_active_pane_focuses_the_survivor_once() {
+    let (mut h, _rx) = viewing(true);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.state.pane_output(P1, WANTS_FOCUS);
+    h.run(human(1), Command::KillPane { pane: P0 }).unwrap();
+    assert_eq!(h.typed(1), [IN.to_vec()]);
+}
+
+#[test]
+fn option_off_sends_nothing() {
+    let (mut h, _rx) = viewing(false);
+    h.state.pane_output(P0, WANTS_FOCUS);
+    h.state.pane_output(P1, WANTS_FOCUS);
+    h.state.host_focus(CLIENT, true);
+    h.select(P1);
+    assert_eq!((h.typed(0), h.typed(1)), (nothing(), nothing()));
+}
+
+#[test]
+fn host_modes_report_the_option() {
+    let (h, mut rx) = viewing(true);
+    while rx.try_recv().is_ok() {}
+    h.state.send_host_modes(CLIENT);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        ServerMessage::HostModes {
+            mouse: false,
+            focus_events: true
+        }
+    );
+}

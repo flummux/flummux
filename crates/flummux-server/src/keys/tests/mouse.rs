@@ -24,7 +24,7 @@ fn mouse(kind: MouseKind, col: u16, row: u16) -> InputAction {
 }
 
 fn decode(bytes: &[u8]) -> Vec<InputAction> {
-    PrefixDecoder::default().feed(bytes, t0(), &mouse_on())
+    decode_with(&mouse_on(), bytes)
 }
 
 #[test]

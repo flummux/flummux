@@ -32,6 +32,9 @@ pub struct Options {
     /// Whether the mouse focuses panes, drags borders and reaches apps that
     /// ask for it.
     pub mouse: bool,
+    /// Whether the host terminal reports gaining and losing focus, and panes
+    /// that ask are told.
+    pub focus_events: bool,
     /// Milliseconds a `display-message` stays on screen unless a key is
     /// typed first; 0 keeps it until a key is typed.
     pub display_time: u32,
@@ -65,6 +68,7 @@ impl Default for Options {
             repeat_time: 500,
             escape_time: 10,
             mouse: false,
+            focus_events: false,
             display_time: 750,
             base_index: 0,
             renumber_windows: false,

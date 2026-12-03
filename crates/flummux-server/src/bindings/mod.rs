@@ -115,6 +115,8 @@ pub(crate) struct KeyTable {
     escape_time: Duration,
     /// Whether mouse reports are decoded and acted on.
     mouse: bool,
+    /// Whether the host's focus reports are decoded and passed on.
+    focus_events: bool,
     /// What the user should be told about the table.
     warnings: Vec<String>,
 }
@@ -281,6 +283,7 @@ impl KeyTable {
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
             escape_time: Duration::from_millis(u64::from(escape_time_ms)),
             mouse: false,
+            focus_events: false,
             warnings,
         })
     }
@@ -289,6 +292,17 @@ impl KeyTable {
     pub(crate) fn with_mouse(mut self, mouse: bool) -> KeyTable {
         self.mouse = mouse;
         self
+    }
+
+    /// The table with focus events on or off.
+    pub(crate) fn with_focus_events(mut self, focus_events: bool) -> KeyTable {
+        self.focus_events = focus_events;
+        self
+    }
+
+    /// Whether focus events are on.
+    pub(crate) fn focus_events(&self) -> bool {
+        self.focus_events
     }
 
     /// Whether the mouse is on.
@@ -308,16 +322,16 @@ impl KeyTable {
 
     /// Whether every input byte must be decoded into keys, rather than only
     /// the prefix bytes looked for: true while the root table has a binding or
-    /// the mouse is on.
+    /// the mouse or focus events are on.
     pub(crate) fn decodes_all(&self) -> bool {
-        self.mouse || !self.root.is_empty()
+        self.mouse || self.focus_events || !self.root.is_empty()
     }
 
     /// Whether a root key may arrive as a sequence that starts with Escape,
     /// so that a lone Escape must be held for `escape-time` to tell them
-    /// apart. Mouse reports start with Escape.
+    /// apart. Mouse and focus reports start with Escape.
     pub(crate) fn escape_starts_binding(&self) -> bool {
-        self.mouse || self.root.keys().any(|key| key.starts_with_escape())
+        self.mouse || self.focus_events || self.root.keys().any(|key| key.starts_with_escape())
     }
 
     /// Whether `byte` is one of the prefix keys.
@@ -347,10 +361,10 @@ impl KeyTable {
     }
 
     /// How long a lone Escape is held before it is a key of its own. With
-    /// the mouse on it is at least 1 ms, so that a report split across reads
-    /// is not cut in two.
+    /// the mouse or focus events on it is at least 1 ms, so that a report
+    /// split across reads is not cut in two.
     pub(crate) fn escape_time(&self) -> Duration {
-        if self.mouse {
+        if self.mouse || self.focus_events {
             self.escape_time.max(Duration::from_millis(1))
         } else {
             self.escape_time

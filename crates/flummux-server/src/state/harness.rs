@@ -156,6 +156,17 @@ impl Harness {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
 
+    /// What was typed into `%n` since the last look.
+    pub(super) fn typed(&self, n: u32) -> Vec<Vec<u8>> {
+        self.requests(n)
+            .into_iter()
+            .filter_map(|request| match request {
+                PaneRequest::Write(bytes) => Some(bytes),
+                PaneRequest::Resize(_) => None,
+            })
+            .collect()
+    }
+
     /// The live pane `%n`.
     pub(super) fn pane(&self, n: u32) -> &Pane {
         let loc = self.state.locate(PaneId(n)).unwrap();
