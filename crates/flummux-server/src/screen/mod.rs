@@ -1,7 +1,8 @@
 //! Terminal emulation behind our own trait.
 //!
-//! `alacritty_terminal` is mature but its API churns between releases, so
-//! nothing from it may leave this module. Callers see only protocol types.
+//! Panes run on `flummux-term` through [`TermScreen`]; callers see only
+//! protocol types. `alacritty_terminal` remains as a test-only oracle for the
+//! differential tests until it is removed.
 
 #[cfg(test)]
 mod alacritty;

@@ -8,7 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-alacritty_terminal = { workspace = true }
 flummux-config = { path = "../flummux-config" }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-pty = { path = "../flummux-pty" }
@@ -20,6 +19,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signa
 tracing = { workspace = true }
 
 [dev-dependencies]
+alacritty_terminal = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
