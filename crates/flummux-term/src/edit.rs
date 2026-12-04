@@ -2,7 +2,8 @@
 //! rows.
 //!
 //! Every count is clamped to the screen before any work is done, so a
-//! sequence costs at most a screen's worth of cell writes. Erased cells take
+//! sequence costs O(screen area), save ED 3, which drops the history and
+//! costs O(history). Erased cells take
 //! the pen's background. An edit that cuts a wide character in half blanks
 //! the other half.
 
