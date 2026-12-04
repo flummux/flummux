@@ -140,6 +140,8 @@ fn first_frame_with_default_modes_emits_no_mode_sequences() {
     }
 }
 
+/// The first off is the end of a synchronized update, so a paint cut short
+/// after its start cannot leave the host terminal's display held.
 #[test]
 fn reset_modes_from_default_state_still_emits_offs() {
     let mut out = Vec::new();
@@ -147,7 +149,7 @@ fn reset_modes_from_default_state_still_emits_offs() {
     let out = String::from_utf8(out).unwrap();
     assert_eq!(
         out,
-        "\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1004l"
+        "\x1b[?2026l\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1004l"
     );
 }
 
