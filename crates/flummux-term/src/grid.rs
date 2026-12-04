@@ -345,7 +345,7 @@ pub(crate) fn view_row<'a>(
 /// first, and how far back the view is into them.
 #[derive(Debug, Clone)]
 pub(crate) struct History {
-    pub(crate) rows: VecDeque<Row>,
+    pub(crate) rows: VecDeque<Arc<Row>>,
     limit: usize,
     /// Lines of history the view shows above the live screen.
     offset: usize,
@@ -401,7 +401,7 @@ impl History {
         if self.rows.len() == self.limit {
             self.rows.pop_front();
         }
-        self.rows.push_back(Arc::unwrap_or_clone(row));
+        self.rows.push_back(row);
         self.pushed = self.pushed.wrapping_add(1);
         if self.offset > 0 {
             self.offset = (self.offset + 1).min(self.rows.len());
@@ -432,7 +432,7 @@ impl History {
     pub(crate) fn view_row(&self, row: u16) -> Option<&Row> {
         let row = usize::from(row);
         let above = self.offset.checked_sub(row + 1)?;
-        self.rows.get(self.rows.len() - 1 - above)
+        self.rows.get(self.rows.len() - 1 - above).map(Arc::as_ref)
     }
 }
 
