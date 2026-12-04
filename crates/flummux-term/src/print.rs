@@ -67,6 +67,9 @@ fn print_wide(emu: &mut Emulator, c: char) {
             return;
         }
         write(emu, ' ', CellWidth::Normal);
+        if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
+            row.leading_spacer = true;
+        }
         wrap_line(emu);
     }
     write(emu, c, CellWidth::Wide);
@@ -102,7 +105,7 @@ fn shift_tail(emu: &mut Emulator, cells: usize) {
     tail.rotate_right(cells);
     tail[..cells].fill(Cell::default());
     let moved = tail.len();
-    line.wrapped = false;
+    line.unwrap();
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
 }
@@ -258,12 +261,29 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
         _ => {}
     }
     if col == usize::from(last) {
-        line.wrapped = false;
+        line.unwrap();
     }
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
     emu.wrote(1);
+    if old != CellWidth::Normal && col <= 1 {
+        drop_padding_above(emu, row);
+    }
+}
+
+/// The row above `row` no longer ends in padding for a wide character,
+/// as the one starting `row` has just been written over. Above the top
+/// row of the primary screen is the newest line of history.
+fn drop_padding_above(emu: &mut Emulator, row: u16) {
+    let above = match row.checked_sub(1) {
+        Some(above) => emu.grid.row_mut(above),
+        None if emu.modes.alt_screen => None,
+        None => emu.history.rows.back_mut(),
+    };
+    if let Some(above) = above {
+        above.leading_spacer = false;
+    }
 }
 
 #[cfg(test)]

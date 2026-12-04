@@ -40,6 +40,8 @@ pub(super) enum Feature {
     AltScreen,
     /// History, the scrolled-back view, and how output moves it.
     Scrollback,
+    /// Size changes: reflow, history, the cursor and the view.
+    Resize,
 }
 
 /// One thing done to both screens.
@@ -52,6 +54,8 @@ pub(super) enum Step {
     Scroll(i32),
     /// Returns the view to the live screen.
     ResetScroll,
+    /// Changes the size to this many columns by rows.
+    Resize(u16, u16),
 }
 
 /// A named sequence of steps run on a fresh pair of screens.
@@ -156,6 +160,12 @@ pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
                 pair.oracle.reset_scroll();
                 pair.subject.reset_scroll();
                 pair.check(&at(", reset scroll"));
+            }
+            Step::Resize(cols, rows) => {
+                let size = Size::new(*cols, *rows);
+                pair.oracle.resize(size);
+                pair.subject.resize(size);
+                pair.check(&at(&format!(", resize to {cols}x{rows}")));
             }
         }
     }
@@ -313,6 +323,11 @@ mod tests {
     #[test]
     fn scrollback_matches_the_oracle() {
         run_feature(Feature::Scrollback);
+    }
+
+    #[test]
+    fn resize_matches_the_oracle() {
+        run_feature(Feature::Resize);
     }
 
     #[test]

@@ -183,7 +183,7 @@ fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     };
     tail[vacated].fill(blank);
     let moved = tail.len();
-    line.wrapped = false;
+    line.unwrap();
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
 }
@@ -260,7 +260,7 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
     };
     cells.fill(blank);
     if to == line.cells.len() {
-        line.wrapped = false;
+        line.unwrap();
     }
     let fixed = line.blank_orphans();
     emu.wrote(to - from + fixed);

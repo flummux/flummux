@@ -91,18 +91,17 @@ fn char_width_basics() {
 }
 
 #[test]
-fn resize_truncates_and_pads() {
-    let mut t = term(5, 3, b"abcde\r\nfghij\r\nklm");
-    t.resize(Size::new(3, 4));
+fn resize_pads_with_blank_cells() {
+    let mut t = term(3, 2, b"abc");
+    t.resize(Size::new(5, 4));
     assert_eq!(text(&t, 0), "abc");
-    assert_eq!(text(&t, 2), "klm");
-    assert_eq!(t.view_row(3).len(), 3);
-    assert_eq!(at(&t), (2, 2));
+    assert_eq!(t.view_row(3).len(), 5);
+    assert_eq!(at(&t), (0, 3));
 }
 
 #[test]
 fn resize_blanks_a_wide_char_cut_in_half() {
-    let mut t = term(4, 2, "a中".as_bytes());
+    let mut t = term(4, 2, "\x1b[?1049ha中".as_bytes());
     t.resize(Size::new(2, 2));
     assert_eq!(cell(&t, 0, 1), &Cell::default());
 }

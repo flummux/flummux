@@ -143,6 +143,7 @@ macro_rules! decstbm_case {
 }
 
 mod modes;
+mod resize;
 mod scrollback;
 
 /// Every case, a group per feature.
@@ -157,6 +158,7 @@ pub(super) const CASES: &[&[Case]] = &[
     modes::REPLIES,
     modes::ALT_SCREEN,
     scrollback::SCROLLBACK,
+    resize::RESIZE,
 ];
 
 /// Printing, wrapping, wide characters and marks.

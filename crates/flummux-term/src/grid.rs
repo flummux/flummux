@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color};
 
-use crate::cell::{blank_with_bg, clear_wide};
+use crate::cell::blank_with_bg;
 
 /// One screen row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,10 @@ pub(crate) struct Row {
     pub(crate) cells: Vec<Cell>,
     /// Whether printing ran off the end of this row onto the next.
     pub(crate) wrapped: bool,
+    /// Whether the last cell is only padding, left because the wide
+    /// character that starts the next row did not fit there. Reflow drops
+    /// it when the rows join again.
+    pub(crate) leading_spacer: bool,
 }
 
 impl Row {
@@ -22,7 +26,24 @@ impl Row {
         Row {
             cells: vec![blank.clone(); usize::from(cols)],
             wrapped: false,
+            leading_spacer: false,
         }
+    }
+
+    /// A row of `cells` that does not wrap.
+    pub(crate) fn of(cells: Vec<Cell>) -> Row {
+        Row {
+            cells,
+            wrapped: false,
+            leading_spacer: false,
+        }
+    }
+
+    /// Ends the row here: it no longer wraps onto the next, and its last
+    /// cell is no longer padding.
+    pub(crate) fn unwrap(&mut self) {
+        self.wrapped = false;
+        self.leading_spacer = false;
     }
 
     /// Blanks each half of a wide character whose other half is gone, as an
@@ -50,29 +71,21 @@ impl Row {
     /// attribute that draws on a blank. Bold, dim, italic and hidden do
     /// not.
     fn is_blank(&self) -> bool {
-        let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
-        !self.wrapped
-            && self.cells.iter().all(|cell| {
-                matches!(cell.ch, ' ' | '\t')
-                    && cell.zerowidth.is_empty()
-                    && cell.width == CellWidth::Normal
-                    && cell.fg == Color::Default
-                    && cell.bg == Color::Default
-                    && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
-            })
+        !self.wrapped && !self.leading_spacer && self.cells.iter().all(shows_nothing)
     }
+}
 
-    /// Truncates or pads the row to `cols` cells. A wide character whose
-    /// spacer is cut off is blanked.
-    fn set_cols(&mut self, cols: u16) {
-        let cols = usize::from(cols);
-        self.cells.resize(cols, Cell::default());
-        if let Some(last) = self.cells.last_mut()
-            && last.width == CellWidth::Wide
-        {
-            clear_wide(last);
-        }
-    }
+/// Whether `cell` shows nothing: a space or tab with no marks, in the
+/// default colours, with no attribute that draws on a blank. Bold, dim,
+/// italic and hidden do not.
+pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+    let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
+    matches!(cell.ch, ' ' | '\t')
+        && cell.zerowidth.is_empty()
+        && cell.width == CellWidth::Normal
+        && cell.fg == Color::Default
+        && cell.bg == Color::Default
+        && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
 }
 
 /// The live screen. Rows are shared so a copy of the screen costs a pointer
@@ -198,17 +211,18 @@ impl Grid {
         }
     }
 
-    /// Truncates or pads the screen to `cols` x `rows`, keeping the top
-    /// left corner.
-    pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
-        if cols != self.cols {
-            for row in &mut self.rows {
-                Arc::make_mut(row).set_cols(cols);
-            }
-            self.cols = cols;
-        }
-        let blank = Arc::new(Row::filled(cols, &Cell::default()));
-        self.rows.resize(usize::from(rows), blank);
+    /// Takes every row out, top first, leaving the screen empty.
+    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
+        mem::take(&mut self.rows)
+            .into_iter()
+            .map(Arc::unwrap_or_clone)
+            .collect()
+    }
+
+    /// Makes `rows`, top first, the screen's rows, each `cols` cells long.
+    pub(crate) fn set_rows(&mut self, rows: Vec<Row>, cols: u16) {
+        self.rows = rows.into_iter().map(Arc::new).collect();
+        self.cols = cols;
     }
 }
 
@@ -240,6 +254,17 @@ impl History {
     /// Lines of history the view shows above the live screen.
     pub(crate) fn offset(&self) -> usize {
         self.offset
+    }
+
+    /// The most lines it keeps.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Puts the view `offset` lines back, but no further than the oldest
+    /// line.
+    pub(crate) fn set_offset(&mut self, offset: usize) {
+        self.offset = offset.min(self.rows.len());
     }
 
     /// Adds `row` as the newest line, dropping the oldest past the limit.
