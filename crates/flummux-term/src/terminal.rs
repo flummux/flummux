@@ -286,9 +286,15 @@ impl Emulator {
     }
 }
 
+/// The most bytes of one OSC string the parser keeps; the rest are dropped.
+/// `Parser::new_with_size` exists only while vte's `std` feature is off, so
+/// turning it on anywhere in the build (which would buffer OSC strings
+/// without bound) fails to compile here.
+const OSC_LIMIT: usize = 1024;
+
 /// A terminal: a screen, the cursor and modes, fed by a program's output.
 pub struct Terminal {
-    parser: vte::Parser,
+    parser: vte::Parser<OSC_LIMIT>,
     /// The start of a UTF-8 character the last feed ended in, at most three
     /// bytes, kept until the next feed completes it. The parser must never be
     /// handed a buffer that ends inside a character: vte 0.15's resumption of
@@ -302,7 +308,7 @@ impl Terminal {
     /// A blank terminal of `size`.
     pub fn new(size: Size, config: Config) -> Terminal {
         Terminal {
-            parser: vte::Parser::new(),
+            parser: vte::Parser::<OSC_LIMIT>::new_with_size(),
             held: Vec::new(),
             emu: Emulator::new(Size::new(size.cols, size.rows), config),
         }

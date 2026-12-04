@@ -289,3 +289,20 @@ fn escape_sequences_in_a_message_are_not_interpreted() {
     assert_eq!(at(&g, 1, 0).attrs, Attrs::REVERSE);
     assert_eq!(at(&g, 1, 2).fg, Color::Default);
 }
+
+#[test]
+fn a_message_with_combining_marks_is_not_cut_short() {
+    let cells = line_cells(&"e\u{301}".repeat(5), 5);
+    assert_eq!(cells.len(), 5);
+    assert!(
+        cells
+            .iter()
+            .all(|c| c.ch == 'e' && c.zerowidth == ['\u{301}'])
+    );
+}
+
+#[test]
+fn a_wide_char_that_would_straddle_the_end_is_left_out() {
+    let cells = line_cells("ab中", 3);
+    assert_eq!(cells.iter().map(|c| c.ch).collect::<String>(), "ab ");
+}

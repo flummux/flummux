@@ -20,8 +20,8 @@ fn text_row(s: &Snapshot, row: u16) -> String {
 }
 
 /// A 10 by 3 screen with room for history.
-fn small_screen() -> AlacrittyScreen {
-    AlacrittyScreen::new(Size::new(10, 3), 2000)
+fn small_screen() -> Box<dyn Screen> {
+    new_screen(Size::new(10, 3), 2000)
 }
 
 /// An `e` carrying far more combining marks than one cell may keep.
@@ -39,10 +39,7 @@ fn emulator_keeps_a_bounded_number_of_combining_marks() {
     // itself retains, which is what daemon memory depends on.
     let mut s = small_screen();
     s.feed(&overmarked_cell());
-    let kept = s.term.grid()[Point::new(Line(0), Column(0))]
-        .zerowidth()
-        .map_or(0, <[char]>::len);
-    assert_eq!(kept, MAX_ZEROWIDTH);
+    assert_eq!(cell(&s.snapshot(), 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
 }
 
 #[test]
@@ -52,8 +49,8 @@ fn scrolled_off_cells_keep_a_bounded_number_of_combining_marks() {
     // Scroll the marked cell off the top within the same read.
     input.extend_from_slice(b"\r\n\r\n\r\n\r\n");
     s.feed(&input);
-    assert!(s.term.grid().history_size() > 0);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH);
+    assert!(s.scroll_position().1 > 0);
+    assert!(most_marks(&mut *s) <= MAX_ZEROWIDTH);
 }
 
 /// `count` lines `l0`, `l1`, …, each ended by a newline except the last.
@@ -73,20 +70,31 @@ fn scrolled_screen(rows: u16, history: usize, count: usize) -> Box<dyn Screen> {
     s
 }
 
-/// The most combining marks on any cell of the grid, history included.
-fn most_marks(s: &AlacrittyScreen) -> usize {
-    let grid = s.term.grid();
-    let history = i32::try_from(grid.history_size()).expect("history fits i32");
-    let rows = i32::try_from(grid.screen_lines()).expect("rows fit i32");
-    (-history..rows)
-        .flat_map(|line| (0..grid.columns()).map(move |col| (line, col)))
-        .map(|(line, col)| {
-            grid[Point::new(Line(line), Column(col))]
-                .zerowidth()
-                .map_or(0, <[char]>::len)
-        })
-        .max()
-        .unwrap_or(0)
+/// The most combining marks on any cell of the grid, history included. The
+/// view is left where it was.
+fn most_marks(s: &mut dyn Screen) -> usize {
+    let (offset, _) = s.scroll_position();
+    let rows = i32::from(s.size().rows);
+    s.scroll(i32::MAX);
+    let mut most = 0;
+    loop {
+        let top = s.scroll_position().0;
+        let snap = s.snapshot();
+        most = most.max(
+            snap.cells
+                .iter()
+                .map(|c| c.zerowidth.len())
+                .max()
+                .unwrap_or(0),
+        );
+        if top == 0 {
+            break;
+        }
+        s.scroll(-rows);
+    }
+    s.reset_scroll();
+    s.scroll(i32::try_from(offset).expect("offset fits i32"));
+    most
 }
 
 #[test]
@@ -119,18 +127,16 @@ fn history_rows_respect_zerowidth_cap() {
     }
     input.resize(64 * 1024, b'\n');
     s.feed(&input);
-    assert!(
-        s.term.grid().history_size() > 0,
-        "the marked row scrolled off"
-    );
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{} marks", most_marks(&s));
+    assert!(s.scroll_position().1 > 0, "the marked row scrolled off");
+    let marks = most_marks(&mut *s);
+    assert!(marks <= MAX_ZEROWIDTH, "{marks} marks");
 }
 
 #[test]
 fn a_long_ascii_read_scrolls_into_history_whole() {
     let mut s = small_screen();
     s.feed(&numbered_lines(1000));
-    assert_eq!(s.term.grid().history_size(), 997);
+    assert_eq!(s.scroll_position().1, 997);
     assert_eq!(text_row(&s.snapshot(), 2), "l999");
 }
 
@@ -191,7 +197,7 @@ fn scrolled_view_stays_on_its_line_while_output_arrives() {
     let (now_offset, now_history) = s.scroll_position();
     assert!(now_history > history);
     assert_eq!(now_offset - offset, now_history - history);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH);
+    assert!(most_marks(&mut *s) <= MAX_ZEROWIDTH);
 }
 
 #[test]
@@ -444,10 +450,12 @@ fn a_repeat_split_across_reads_is_still_capped() {
     let mut s = small_screen();
     s.feed("e\u{301}\x1b[655".as_bytes());
     s.feed(b"35b");
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
+    let marks = most_marks(&mut *s);
+    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
     s.feed(b"\x1b[65535b\x1b");
     s.feed(b"[65535b\n\n\n\n");
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
+    let marks = most_marks(&mut *s);
+    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
 }
 
 #[test]
@@ -460,12 +468,13 @@ fn an_ascii_flood_of_repeats_is_bounded_on_the_visible_grid() {
     }
     assert!(flood.is_ascii());
     s.feed(&flood);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
+    let marks = most_marks(&mut *s);
+    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
 }
 
 #[test]
 fn a_region_with_a_top_margin_does_not_move_a_scrolled_view() {
-    let mut s = AlacrittyScreen::new(Size::new(10, 5), 2000);
+    let mut s = new_screen(Size::new(10, 5), 2000);
     s.feed(&numbered_lines(20));
     s.scroll(2);
     let history = s.scroll_position().1;
@@ -477,7 +486,7 @@ fn a_region_with_a_top_margin_does_not_move_a_scrolled_view() {
 
 #[test]
 fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
-    let mut s = AlacrittyScreen::new(Size::new(10, 3), 5);
+    let mut s = new_screen(Size::new(10, 3), 5);
     s.feed(&numbered_lines(20));
     s.scroll(2);
     assert_eq!(text_row(&s.snapshot(), 0), "l15");
@@ -492,13 +501,14 @@ fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
 /// Feeds `payload` after a cell with a mark, in one read with line feeds that
 /// push the row into history, and checks no cell anywhere holds more than the limit.
 fn assert_bounded_after(payload: &[u8]) {
-    let mut s = AlacrittyScreen::new(Size::new(10, 3), 2000);
+    let mut s = new_screen(Size::new(10, 3), 2000);
     s.feed("e\u{301}".as_bytes());
     let mut read = payload.to_vec();
     read.extend_from_slice(b"\n\n\n\n");
     s.feed(&read);
-    assert!(s.term.grid().history_size() > 0);
-    assert!(most_marks(&s) <= MAX_ZEROWIDTH, "{}", most_marks(&s));
+    assert!(s.scroll_position().1 > 0);
+    let marks = most_marks(&mut *s);
+    assert!(marks <= MAX_ZEROWIDTH, "{marks}");
 }
 
 #[test]
@@ -530,7 +540,7 @@ fn marks_inside_a_synchronized_update_are_bounded() {
 
 #[test]
 fn history_that_fills_mid_read_pins_the_view_to_the_oldest_line() {
-    let mut s = AlacrittyScreen::new(Size::new(10, 3), 20);
+    let mut s = new_screen(Size::new(10, 3), 20);
     s.feed(&numbered_lines(10));
     s.scroll(2);
     let mut input = b"\r\n".to_vec();
@@ -558,4 +568,20 @@ fn a_character_after_a_cursor_move_is_not_skipped_for_the_old_cell() {
 fn a_character_after_a_mode_change_is_not_skipped_for_the_old_cell() {
     let s = full_of_marks_then("\x1b[?7l\x1b[1;10He", "中\x1b[?7h中");
     assert_eq!(text_row(&s.snapshot(), 1), "中");
+}
+
+#[test]
+fn rep_cannot_stall_the_server() {
+    let mut input = b"a".to_vec();
+    input.extend_from_slice(&repeat(65535));
+    let s = screen(80, 24, &input).0;
+    let snap = s.snapshot();
+    assert!((0..24).all(|row| text_row(&snap, row) == "a".repeat(80)));
+    assert_eq!(s.scroll_position(), (0, 0), "no history was made");
+}
+
+#[test]
+fn narrow_non_ascii_survives_a_one_column_pane() {
+    let snap = screen(1, 3, "é".as_bytes()).0.snapshot();
+    assert_eq!(cell(&snap, 0, 0).ch, 'é');
 }
