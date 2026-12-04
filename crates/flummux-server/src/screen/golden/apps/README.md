@@ -25,7 +25,7 @@ mkdir -p /tmp/flummux-capture
 printf "PS1='\$ '\n" > /tmp/flummux-capture/rc
 keys | env -i HOME=/tmp/flummux-capture TERM=xterm-256color PS1='$ ' \
   ENV=/tmp/flummux-capture/rc LANG=en_US.UTF-8 PATH=/opt/homebrew/bin:/usr/bin:/bin \
-  script -q out.bin /bin/sh -c "stty cols 80 rows 24; exec COMMAND"
+  script -q out.bin /bin/sh -c 'stty cols 80 rows 24; exec COMMAND'
 ```
 
 `keys` writes the keystrokes with pauses so the program draws between them,
