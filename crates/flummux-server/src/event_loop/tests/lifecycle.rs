@@ -28,17 +28,19 @@ async fn closed_outbox_is_treated_as_client_gone() {
     rig.ends().await;
 }
 
-/// Stalls client 1 (its outbox fills with frames it never reads), sends
-/// `event`, then drains the backlog and asserts the outbox is closed: the
-/// server dropped the client rather than leaving it connected with its
-/// `Detached` lost.
+/// Stalls client 1 (its outbox fills with frames it never reads, one per
+/// output handled on its own), has `event` handled while it is stalled, then
+/// drains the backlog and asserts the outbox is closed: the server dropped
+/// the client rather than leaving it connected with its `Detached` lost.
 async fn stalled_client_after(event: StateMsg) -> Rig {
     let rig = Rig::start();
     let mut rx = rig.create(1).await;
     for _ in 0..OUTBOX {
         rig.output(b"x").await;
+        rig.settle().await;
     }
     rig.send(event).await;
+    rig.settle().await;
     for _ in 0..OUTBOX {
         assert!(matches!(recv(&mut rx).await, ServerMessage::Frame(_)));
     }

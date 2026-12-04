@@ -22,6 +22,9 @@ use crate::screen::PaneModes;
 
 /// The longest a pane's frames are held during a synchronized update.
 pub(crate) const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+/// The longest queued messages may hold back a frame: the state renders at
+/// least this often while messages keep arriving.
+pub(crate) const MAX_FRAME_GAP: Duration = Duration::from_millis(16);
 
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +217,17 @@ impl State {
             .flat_map(|window| window.panes.values())
             .filter_map(|pane| Some(pane.sync_since? + SYNC_TIMEOUT));
         key_timers.chain(messages).chain(syncs).min()
+    }
+
+    /// The current time by the state's clock.
+    pub(crate) fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    /// Whether a frame is owed for changes that began at `started`: true once
+    /// [`MAX_FRAME_GAP`] has passed since then by the state's clock.
+    pub(crate) fn frame_due(&self, started: Instant) -> bool {
+        self.clock.now().saturating_duration_since(started) >= MAX_FRAME_GAP
     }
 
     /// How long until [`State::next_deadline`], by the state's clock, zero if

@@ -61,6 +61,7 @@ async fn prefix_c_opens_a_window_that_receives_typing() {
     let rig = Rig::start();
     let (mut rx, mut first) = rig.create_with_pane().await;
     rig.output(b"old").await;
+    rig.settle().await;
     rig.input(1, b"\x02cnew").await;
     rig.settle().await;
     let spawned = rig.spawned.lock().unwrap().clone();
