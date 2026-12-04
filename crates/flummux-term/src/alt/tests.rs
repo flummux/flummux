@@ -78,6 +78,21 @@ fn x22_leaving_1049_restores_origin_mode() {
     assert_eq!(rows(&t), ["", "x", "", "", ""]);
 }
 
+/// X22: after entering with `?47`, which saves nothing, leaving with 1049
+/// takes origin mode from the primary screen's last save, as DECRC would:
+/// with none, origin mode is off.
+#[test]
+fn x22_leaving_1049_after_47_takes_the_primary_save() {
+    let t = term(10, 5, b"\x1b[2;4r\x1b[?6h\x1b[?47h\x1b[?1049l\x1b[1;1Hx");
+    assert_eq!(rows(&t), ["x", "", "", "", ""]);
+    let t = term(
+        10,
+        5,
+        b"\x1b[2;4r\x1b[?6h\x1b7\x1b[?6l\x1b[?47h\x1b[?1049l\x1b[1;1Hx",
+    );
+    assert_eq!(rows(&t), ["", "x", "", "", ""]);
+}
+
 /// X22: leaving 1049 brings back the shift saved on entering.
 #[test]
 fn x22_leaving_1049_restores_the_shift() {
