@@ -19,6 +19,7 @@ mod print;
 mod reflow;
 mod reply;
 mod sgr;
+mod sync;
 mod terminal;
 #[cfg(test)]
 mod testing;

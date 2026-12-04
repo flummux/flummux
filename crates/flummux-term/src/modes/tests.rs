@@ -151,20 +151,6 @@ fn answers(bytes: &[u8]) -> String {
 }
 
 #[test]
-fn synchronized_output_is_recorded_and_answered_but_holds_nothing_back() {
-    assert_eq!(answers(b"\x1b[?2026$p"), "\x1b[?2026;2$y");
-    assert_eq!(
-        answers(b"\x1b[?2026hab\x1b[6n\x1b[?2026$p"),
-        "\x1b[1;3R\x1b[?2026;1$y"
-    );
-    assert_eq!(
-        answers(b"\x1b[?2026h\x1b[?2026l\x1b[?2026$p"),
-        "\x1b[?2026;2$y"
-    );
-    assert_eq!(text(&term(10, 3, b"\x1b[?2026hab"), 0), "ab");
-}
-
-#[test]
 fn mode_queries_answer_set_reset_and_unsupported() {
     assert_eq!(answers(b"\x1b[?25$p"), "\x1b[?25;1$y");
     assert_eq!(answers(b"\x1b[?1$p"), "\x1b[?1;2$y");
