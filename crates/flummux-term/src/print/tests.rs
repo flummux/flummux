@@ -1,4 +1,4 @@
-use crate::testing::{at, cell, term, text};
+use crate::testing::{CONFIG, at, cell, term, text};
 use crate::{Cell, Config, Size, Terminal, Width};
 
 #[test]
@@ -100,4 +100,75 @@ fn overwriting_the_wide_half_frees_the_spacer() {
 fn a_control_char_that_reaches_print_is_dropped() {
     let t = term(10, 2, b"a\x7fb");
     assert_eq!(text(&t, 0), "ab");
+}
+
+/// X10: alacritty rotates the spacer of the row-end wide char under the
+/// cursor, and overwriting it blanks the char left of the cursor.
+#[test]
+fn x10_insert_mode_drops_a_wide_char_pushed_off_the_row() {
+    let t = term(4, 2, "xa中\x1b[3G\x1b[4hb".as_bytes());
+    assert_eq!(text(&t, 0), "xab");
+    assert_eq!(cell(&t, 0, 3), &Cell::default());
+    assert_eq!(at(&t), (0, 3));
+}
+
+#[test]
+fn insert_mode_shifts_the_rest_of_the_row() {
+    let t = term(10, 2, "ab中cd\x1b[2G\x1b[4hxy".as_bytes());
+    assert_eq!(text(&t, 0), "axyb中 cd");
+    assert_eq!(cell(&t, 0, 4).width, Width::Wide);
+}
+
+#[test]
+fn rep_repeats_the_last_char() {
+    let t = term(10, 2, b"a\x1b[3b");
+    assert_eq!(text(&t, 0), "aaaa");
+}
+
+#[test]
+fn rep_is_capped_at_the_cells_left() {
+    let t = term(4, 2, b"\x1b[2;3Ha\x1b[9b");
+    assert_eq!(text(&t, 0), "");
+    assert_eq!(text(&t, 1), "  aa");
+}
+
+#[test]
+fn rep_of_a_wide_char_is_capped_by_width() {
+    let t = term(6, 1, "中\x1b[9b".as_bytes());
+    assert_eq!(text(&t, 0), "中 中 中");
+    assert_eq!(cell(&t, 0, 4).width, Width::Wide);
+}
+
+#[test]
+fn rep_with_a_pending_wrap_does_nothing() {
+    let t = term(3, 1, b"abc\x1b[5b");
+    assert_eq!(text(&t, 0), "abc");
+}
+
+#[test]
+fn rep_of_a_wide_char_stops_before_it_would_scroll() {
+    let t = term(5, 2, "\x1b[3G中\x1b[9b".as_bytes());
+    assert_eq!(cell(&t, 0, 2).ch, '中');
+    assert_eq!(cell(&t, 1, 0).ch, '中');
+    assert_eq!(cell(&t, 1, 2).ch, '中');
+    assert_eq!(cell(&t, 1, 4), &Cell::default());
+}
+
+#[test]
+fn rep_remembers_the_char_across_other_sequences() {
+    let t = term(10, 2, b"a\x1b[2C\x1b[2;1H\x1b[K\x1b[b");
+    assert_eq!(text(&t, 1), "a");
+}
+
+#[test]
+fn rep_of_a_mark_is_capped_by_the_mark_limit() {
+    let t = term(10, 2, "e\u{301}\x1b[99b".as_bytes());
+    assert_eq!(cell(&t, 0, 0).marks().len(), CONFIG.max_marks);
+}
+
+#[test]
+fn rep_with_nothing_printed_does_nothing() {
+    let t = term(10, 2, b"\x1b[3b");
+    assert_eq!(text(&t, 0), "");
+    assert_eq!(at(&t), (0, 0));
 }

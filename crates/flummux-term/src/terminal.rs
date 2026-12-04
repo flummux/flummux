@@ -93,6 +93,28 @@ pub(crate) struct CursorState {
     pub(crate) pending_wrap: bool,
 }
 
+/// The rows that scroll: `top..bottom`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Region {
+    pub(crate) top: u16,
+    pub(crate) bottom: u16,
+}
+
+impl Region {
+    /// The whole of a screen `rows` high.
+    fn full(rows: u16) -> Region {
+        Region {
+            top: 0,
+            bottom: rows,
+        }
+    }
+
+    /// Whether `row` scrolls with the region.
+    pub(crate) fn contains(self, row: u16) -> bool {
+        (self.top..self.bottom).contains(&row)
+    }
+}
+
 /// Everything the terminal holds apart from the parser.
 pub(crate) struct Emulator {
     pub(crate) grid: Grid,
@@ -100,35 +122,52 @@ pub(crate) struct Emulator {
     /// The colours and attributes printed characters take.
     pub(crate) pen: Cell,
     pub(crate) config: Config,
+    /// Whether each column is a tab stop.
     pub(crate) tabs: Vec<bool>,
-    /// The scroll region: rows `top..bottom`.
-    pub(crate) region: (u16, u16),
+    pub(crate) region: Region,
     pub(crate) modes: Modes,
+    /// Printing shifts the rest of the row right instead of overwriting
+    /// (IRM).
+    pub(crate) insert: bool,
+    /// The last character that reached the printer, which REP repeats.
+    /// Nothing else changes it, not even a reset.
+    pub(crate) preceding: Option<char>,
     pub(crate) show_cursor: bool,
     pub(crate) replies: Vec<u8>,
+    /// Cells written since the terminal was made, to prove work is bounded.
+    #[cfg(test)]
+    pub(crate) cells_written: u64,
 }
 
 /// Columns between the default tab stops.
 const TAB_INTERVAL: usize = 8;
 
-fn default_tabs(cols: u16) -> Vec<bool> {
-    (0..usize::from(cols))
-        .map(|col| col % TAB_INTERVAL == 0)
-        .collect()
+/// Fits `tabs` to `cols` columns, keeping the stops of the columns that
+/// remain and giving new columns the default stops.
+fn resize_tabs(tabs: &mut Vec<bool>, cols: u16) {
+    let (old, cols) = (tabs.len(), usize::from(cols));
+    tabs.truncate(cols);
+    tabs.extend((old..cols).map(|col| col % TAB_INTERVAL == 0));
 }
 
 impl Emulator {
     fn new(size: Size, config: Config) -> Emulator {
+        let mut tabs = Vec::new();
+        resize_tabs(&mut tabs, size.cols);
         Emulator {
             grid: Grid::new(size.cols, size.rows),
             cursor: CursorState::default(),
             pen: Cell::default(),
             config,
-            tabs: default_tabs(size.cols),
-            region: (0, size.rows),
+            tabs,
+            region: Region::full(size.rows),
             modes: Modes::default(),
+            insert: false,
+            preceding: None,
             show_cursor: true,
             replies: Vec::new(),
+            #[cfg(test)]
+            cells_written: 0,
         }
     }
 
@@ -136,10 +175,24 @@ impl Emulator {
         Size::new(self.grid.cols(), self.grid.rows())
     }
 
+    /// Counts `n` cell writes.
+    #[cfg(test)]
+    pub(crate) fn wrote(&mut self, n: usize) {
+        self.cells_written += u64::try_from(n).unwrap_or(u64::MAX);
+    }
+
+    /// Counts `n` cell writes, which only tests look at.
+    #[cfg(not(test))]
+    #[expect(
+        clippy::unused_self,
+        reason = "the count exists only in test builds, and callers must not differ between builds"
+    )]
+    pub(crate) fn wrote(&mut self, _: usize) {}
+
     fn resize(&mut self, size: Size) {
         self.grid.resize(size.cols, size.rows);
-        self.tabs = default_tabs(size.cols);
-        self.region = (0, size.rows);
+        resize_tabs(&mut self.tabs, size.cols);
+        self.region = Region::full(size.rows);
         self.cursor = CursorState {
             row: self.cursor.row.min(size.rows - 1),
             col: self.cursor.col.min(size.cols - 1),

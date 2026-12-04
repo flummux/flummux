@@ -19,6 +19,10 @@ use seed::Rng;
 pub(super) enum Feature {
     /// Printing, wrapping, wide characters, marks and the basic controls.
     Text,
+    /// Cursor motion and tab stops.
+    Cursor,
+    /// Erasing, inserting and deleting cells and rows, and insert mode.
+    Edit,
 }
 
 /// One thing done to both screens.
@@ -124,6 +128,8 @@ pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
 pub(super) fn run_feature(feature: Feature) {
     let cases: Vec<&Case> = corpus::CASES
         .iter()
+        .copied()
+        .flatten()
         .filter(|c| c.feature == feature)
         .collect();
     assert!(!cases.is_empty(), "no cases for {feature:?}");
@@ -246,6 +252,12 @@ mod tests {
     #[test]
     fn text_matches_the_oracle() {
         run_feature(Feature::Text);
+    }
+
+    #[test]
+    fn cursor_and_edit_match_the_oracle() {
+        run_feature(Feature::Cursor);
+        run_feature(Feature::Edit);
     }
 
     #[test]

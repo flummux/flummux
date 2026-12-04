@@ -128,3 +128,30 @@ fn printing_into_the_last_column_clears_wrapped() {
     t.feed(b"x");
     assert!(t.emu.grid.row(0).is_some_and(|r| !r.wrapped));
 }
+
+#[test]
+fn huge_counts_do_bounded_work() {
+    let mut inputs: Vec<Vec<u8>> = b"@PXLMSTIZABCD"
+        .iter()
+        .map(|&f| [b"\x1b[65535".as_slice(), &[f]].concat())
+        .collect();
+    inputs.push(b"a\x1b[65535b".to_vec());
+    for bytes in inputs {
+        let t = term(80, 24, &bytes);
+        assert!(
+            t.emu.cells_written <= 80 * 24 + 1,
+            "{:?} wrote {} cells",
+            String::from_utf8_lossy(&bytes),
+            t.emu.cells_written
+        );
+    }
+}
+
+#[test]
+fn resize_keeps_custom_tab_stops_and_adds_defaults() {
+    let mut t = term(10, 2, b"\x1b[3g\x1b[4G\x1bH");
+    t.resize(Size::new(20, 2));
+    t.feed(b"\r\ta\tb");
+    assert_eq!(cell(&t, 0, 3).ch, 'a');
+    assert_eq!(cell(&t, 0, 16).ch, 'b');
+}

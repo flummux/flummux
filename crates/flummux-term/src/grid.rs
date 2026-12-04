@@ -21,6 +21,26 @@ impl Row {
         }
     }
 
+    /// Blanks each half of a wide character whose other half is gone, as an
+    /// erase, insert or delete over half of one leaves it. Returns how many
+    /// cells it blanked.
+    pub(crate) fn blank_orphans(&mut self) -> usize {
+        let mut blanked = 0;
+        for col in 0..self.cells.len() {
+            let width = |c: usize| self.cells.get(c).map(|cell| cell.width);
+            let orphan = match width(col) {
+                Some(Width::Wide) => width(col + 1) != Some(Width::WideSpacer),
+                Some(Width::WideSpacer) => col == 0 || width(col - 1) != Some(Width::Wide),
+                _ => false,
+            };
+            if orphan {
+                self.cells[col] = Cell::default();
+                blanked += 1;
+            }
+        }
+        blanked
+    }
+
     /// Truncates or pads the row to `cols` cells. A wide character whose
     /// spacer is cut off is blanked.
     fn set_cols(&mut self, cols: u16) {
@@ -86,15 +106,41 @@ impl Grid {
     /// Moves rows `top..bottom` up by `lines`, dropping the top ones and
     /// filling the bottom with rows of `blank`.
     pub(crate) fn scroll_up(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell) {
+        self.scroll(top, bottom, lines, blank, true);
+    }
+
+    /// Moves rows `top..bottom` down by `lines`, dropping the bottom ones and
+    /// filling the top with rows of `blank`.
+    pub(crate) fn scroll_down(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell) {
+        self.scroll(top, bottom, lines, blank, false);
+    }
+
+    /// Moves rows `top..bottom` by up to the region's height, up or down,
+    /// filling the rows left behind with rows of `blank`.
+    fn scroll(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell, up: bool) {
         let (top, bottom) = (usize::from(top), usize::from(bottom).min(self.rows.len()));
         if top >= bottom {
             return;
         }
         let lines = usize::from(lines).min(bottom - top);
-        self.rows[top..bottom].rotate_left(lines);
+        let region = &mut self.rows[top..bottom];
+        let vacated = if up {
+            region.rotate_left(lines);
+            bottom - lines..bottom
+        } else {
+            region.rotate_right(lines);
+            top..top + lines
+        };
         let fresh = Arc::new(Row::filled(self.cols, blank));
-        for row in &mut self.rows[bottom - lines..bottom] {
+        for row in &mut self.rows[vacated] {
             *row = Arc::clone(&fresh);
+        }
+    }
+
+    /// Replaces row `row` with a row of `blank`.
+    pub(crate) fn reset_row(&mut self, row: u16, blank: &Cell) {
+        if let Some(slot) = self.rows.get_mut(usize::from(row)) {
+            *slot = Arc::new(Row::filled(self.cols, blank));
         }
     }
 

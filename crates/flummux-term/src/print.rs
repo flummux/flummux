@@ -48,6 +48,7 @@ fn print_narrow(emu: &mut Emulator, c: char) {
     if emu.cursor.pending_wrap {
         wrap_line(emu);
     }
+    make_room(emu, 1);
     write(emu, c, Width::Normal);
     advance(emu);
 }
@@ -58,6 +59,7 @@ fn print_wide(emu: &mut Emulator, c: char) {
     if emu.cursor.pending_wrap {
         wrap_line(emu);
     }
+    make_room(emu, 2);
     if emu.cursor.col + 1 >= emu.grid.cols() {
         write(emu, ' ', Width::Normal);
         wrap_line(emu);
@@ -66,6 +68,91 @@ fn print_wide(emu: &mut Emulator, c: char) {
     emu.cursor.col += 1;
     write(emu, ' ', Width::WideSpacer);
     advance(emu);
+}
+
+/// In insert mode, moves the cells from the cursor on right by `width` to
+/// make room for a character, dropping those pushed off the end of the row
+/// and blanking the cells it opens. A wide character split by the move, at
+/// the cursor or at the end of the row, is blanked whole, so the character
+/// then prints as on blanks. Nothing moves unless the character and at least
+/// one more cell fit before the end.
+fn make_room(emu: &mut Emulator, width: usize) {
+    let col = usize::from(emu.cursor.col);
+    if !emu.insert || col + width >= usize::from(emu.grid.cols()) {
+        return;
+    }
+    let Some(line) = emu.grid.row_mut(emu.cursor.row) else {
+        return;
+    };
+    let Some(tail) = line.cells.get_mut(col..) else {
+        return;
+    };
+    tail.rotate_right(width);
+    tail[..width].fill(Cell::default());
+    let moved = tail.len();
+    line.wrapped = false;
+    let fixed = line.blank_orphans();
+    emu.wrote(moved + fixed);
+}
+
+/// REP: prints the last character that reached the printer `count` more
+/// times, but never so many that printing would scroll. A combining mark
+/// repeats at most as many times as a cell keeps marks.
+pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
+    let Some(c) = emu.preceding else {
+        return;
+    };
+    let count = usize::from(count);
+    let width = match printable_width(c) {
+        None => return,
+        Some(0) => {
+            for _ in 0..count.min(emu.config.max_marks) {
+                add_mark(emu, c);
+            }
+            return;
+        }
+        Some(_) if emu.grid.cols() < 2 => 1,
+        Some(width) => width,
+    };
+    for _ in 0..count.min(cells_left(emu) / width) {
+        if !fits(emu, width) {
+            break;
+        }
+        input(emu, c);
+    }
+}
+
+/// The last row printing can reach from the cursor without scrolling: the
+/// bottom of the region if the cursor is above it, otherwise the bottom of
+/// the screen.
+fn last_reachable_row(emu: &Emulator) -> usize {
+    let bottom = if emu.cursor.row < emu.region.bottom {
+        emu.region.bottom
+    } else {
+        emu.grid.rows()
+    };
+    usize::from(bottom) - 1
+}
+
+/// The cells from the cursor to the end of the last row printing can reach
+/// without scrolling, or none while a wrap is pending.
+fn cells_left(emu: &Emulator) -> usize {
+    if emu.cursor.pending_wrap {
+        return 0;
+    }
+    let cols = usize::from(emu.grid.cols());
+    let (row, col) = (usize::from(emu.cursor.row), usize::from(emu.cursor.col));
+    (cols - col) + (last_reachable_row(emu) - row) * cols
+}
+
+/// Whether a character `width` columns wide prints without scrolling.
+fn fits(emu: &Emulator, width: usize) -> bool {
+    let row = usize::from(emu.cursor.row);
+    let on_last_row = row >= last_reachable_row(emu);
+    if emu.cursor.pending_wrap {
+        return !on_last_row;
+    }
+    usize::from(emu.cursor.col) + width <= usize::from(emu.grid.cols()) || !on_last_row
 }
 
 /// Moves past the cell just written, or leaves a wrap pending at the last
@@ -84,7 +171,7 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
         row.wrapped = true;
     }
-    if emu.cursor.row + 1 >= emu.region.1 {
+    if emu.cursor.row + 1 >= emu.region.bottom {
         edit::linefeed(emu);
     } else {
         emu.cursor.row += 1;
@@ -128,6 +215,7 @@ fn write(emu: &mut Emulator, c: char, width: Width) {
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
+    emu.wrote(1);
 }
 
 #[cfg(test)]
