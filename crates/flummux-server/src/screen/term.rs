@@ -102,6 +102,10 @@ impl Screen for TermScreen {
     fn release_sync(&mut self) {
         self.term.release_sync();
     }
+
+    fn sync_epoch(&self) -> u64 {
+        self.term.sync_epoch()
+    }
 }
 
 #[cfg(test)]

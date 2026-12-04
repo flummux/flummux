@@ -373,7 +373,9 @@ impl State {
 
     /// Feeds a pane's output to its screen and writes the terminal's replies
     /// (such as cursor position reports) back to the pane. Only output in a
-    /// session's active window changes what its clients see.
+    /// session's active window changes what its clients see. A held update
+    /// is drawn as it stood when it began, and has [`SYNC_TIMEOUT`] from
+    /// then; one beginning in the read that ended another starts afresh.
     pub(crate) fn pane_output(&mut self, pane: PaneId, bytes: &[u8]) {
         let Some(loc) = self.locate(pane) else {
             // Output can race the pane's removal; there is nothing to draw.
@@ -391,14 +393,16 @@ impl State {
         else {
             return;
         };
+        let epoch = target.screen.sync_epoch();
         let replies = target.screen.feed(bytes);
         let held = target.screen.sync_open();
-        match (held, target.sync_since) {
-            (true, None) => target.sync_since = Some(self.clock.now()),
-            (false, Some(_)) => target.sync_since = None,
-            _ => {}
-        }
-        if shown && !held {
+        let began = target.screen.sync_epoch() != epoch;
+        target.sync_since = match target.sync_since {
+            _ if !held => None,
+            Some(since) if !began => Some(since),
+            _ => Some(self.clock.now()),
+        };
+        if shown && (began || !held) {
             session.dirty = true;
         }
         if replies.is_empty() {
