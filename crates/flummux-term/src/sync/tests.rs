@@ -199,3 +199,24 @@ fn decrqm_reports_2026() {
         "\x1b[?2026;2$y"
     );
 }
+
+#[test]
+fn the_epoch_counts_freezes_begun() {
+    let mut t = term(10, 3, b"");
+    assert_eq!(t.sync_epoch(), 0);
+    t.feed(&join(&[BSU, b"a", BSU]));
+    assert_eq!(t.sync_epoch(), 1, "a BSU while frozen begins no freeze");
+    t.feed(&join(&[ESU, BSU]));
+    assert_eq!(t.sync_epoch(), 2, "an update ending and one beginning");
+    t.release_sync();
+    t.feed(BSU);
+    assert_eq!(t.sync_epoch(), 3, "a BSU after a release freezes again");
+    t.feed(b"\x1bc");
+    assert_eq!(t.sync_epoch(), 3, "a reset keeps the count");
+    t.feed(BSU);
+    t.resize(Size::new(12, 3));
+    t.feed(BSU);
+    assert_eq!(t.sync_epoch(), 5, "a BSU after a resize freezes again");
+    t.feed(ESU);
+    assert_eq!(t.sync_epoch(), 5);
+}
