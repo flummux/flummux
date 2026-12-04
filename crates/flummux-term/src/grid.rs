@@ -63,6 +63,12 @@ impl Row {
         }
     }
 
+    /// Gives cell `col` `end` without looking for it first, for building a
+    /// row a column at a time, when the cell cannot carry it yet.
+    pub(crate) fn add(&mut self, col: u16, end: End) {
+        self.ends.push((col, end));
+    }
+
     /// Takes `end` from cell `col`.
     pub(crate) fn unset(&mut self, col: u16, end: End) {
         self.ends.retain(|&e| e != (col, end));
