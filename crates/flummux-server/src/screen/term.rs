@@ -94,6 +94,14 @@ impl Screen for TermScreen {
     fn pane_modes(&self) -> PaneModes {
         modes(self.term.modes())
     }
+
+    fn sync_open(&self) -> bool {
+        self.term.sync_open()
+    }
+
+    fn release_sync(&mut self) {
+        self.term.release_sync();
+    }
 }
 
 #[cfg(test)]

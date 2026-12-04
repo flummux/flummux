@@ -20,6 +20,9 @@ use crate::pty::PaneRequest;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
+/// The longest a pane's frames are held during a synchronized update.
+pub(crate) const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
+
 /// What became of a message offered to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Delivery {
@@ -175,6 +178,27 @@ impl State {
             .collect()
     }
 
+    /// Releases every held update that has lasted [`SYNC_TIMEOUT`], so its
+    /// pane shows what has arrived, and has the sessions showing them redrawn.
+    pub(crate) fn expire_syncs(&mut self) {
+        let now = self.clock.now();
+        for session in self.sessions.values_mut() {
+            let active = session.active;
+            for (&id, window) in &mut session.windows {
+                for pane in window.panes.values_mut() {
+                    if pane
+                        .sync_since
+                        .is_some_and(|since| since + SYNC_TIMEOUT <= now)
+                    {
+                        pane.screen.release_sync();
+                        pane.sync_since = None;
+                        session.dirty |= id == active;
+                    }
+                }
+            }
+        }
+    }
+
     /// The earliest moment the state has something to do without being
     /// messaged: the first of every pending timer. Add new timers here.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -183,7 +207,13 @@ impl State {
             .clients
             .values()
             .filter_map(|c| c.message.as_ref()?.expiry);
-        key_timers.chain(messages).min()
+        let syncs = self
+            .sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .flat_map(|window| window.panes.values())
+            .filter_map(|pane| Some(pane.sync_since? + SYNC_TIMEOUT));
+        key_timers.chain(messages).chain(syncs).min()
     }
 
     /// How long until [`State::next_deadline`], by the state's clock, zero if
@@ -348,7 +378,13 @@ impl State {
             return;
         };
         let replies = target.screen.feed(bytes);
-        if shown {
+        let held = target.screen.sync_open();
+        match (held, target.sync_since) {
+            (true, None) => target.sync_since = Some(self.clock.now()),
+            (false, Some(_)) => target.sync_since = None,
+            _ => {}
+        }
+        if shown && !held {
             session.dirty = true;
         }
         if replies.is_empty() {

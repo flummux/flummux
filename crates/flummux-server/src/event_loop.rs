@@ -547,6 +547,7 @@ impl State {
     /// clients held that is now due, as if it had just been typed.
     fn on_deadline(&mut self) {
         self.expire_messages();
+        self.expire_syncs();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
                 let message = err.to_string();

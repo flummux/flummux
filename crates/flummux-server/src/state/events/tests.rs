@@ -3,6 +3,7 @@ use flummux_protocol::{Attrs, Color, Size};
 
 use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
 use super::*;
+use crate::clock::Clock;
 use crate::command::{Axis, WindowTarget};
 use crate::render::{BorderStyle, PulseOptions};
 use crate::settings::ServerConfig;
@@ -302,4 +303,72 @@ fn display_time_zero_keeps_the_message_until_a_key() {
     assert!(has_message(&h));
     h.state.feed_keys(ClientId(1), b"x");
     assert!(!has_message(&h));
+}
+
+const BSU: &[u8] = b"\x1b[?2026h";
+const ESU: &[u8] = b"\x1b[?2026l";
+
+fn first_cell(h: &Harness) -> char {
+    h.state.view(SessionId(0)).unwrap().panes[0].snapshot.cells[0].ch
+}
+
+fn sync_harness() -> Harness {
+    let mut h = Harness::safe();
+    h.create(Some("a"));
+    h.take_dirty(0);
+    h
+}
+
+#[test]
+fn output_inside_an_update_is_not_drawn_until_it_ends() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    assert!(!h.take_dirty(0));
+    assert_eq!(first_cell(&h), ' ');
+    h.state.pane_output(P0, ESU);
+    assert!(h.take_dirty(0));
+    assert_eq!(first_cell(&h), 'x');
+}
+
+#[test]
+fn an_update_that_never_ends_is_shown_after_the_deadline() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    h.clock.advance(Duration::from_millis(149));
+    h.state.expire_syncs();
+    assert!(!h.take_dirty(0));
+    assert_eq!(first_cell(&h), ' ');
+    h.clock.advance(Duration::from_millis(1));
+    h.state.expire_syncs();
+    assert!(h.take_dirty(0));
+    assert_eq!(first_cell(&h), 'x');
+    h.state.pane_output(P0, b"y");
+    assert!(h.take_dirty(0));
+    assert_eq!(first_cell(&h), 'x');
+}
+
+#[test]
+fn the_sync_deadline_is_the_next_deadline() {
+    let mut h = sync_harness();
+    assert_eq!(h.state.next_deadline(), None);
+    let start = h.clock.now();
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    assert_eq!(h.state.next_deadline(), Some(start + SYNC_TIMEOUT));
+    h.state.pane_output(P0, ESU);
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn output_after_a_released_update_renders_at_once() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, BSU);
+    h.clock.advance(SYNC_TIMEOUT);
+    h.state.expire_syncs();
+    h.take_dirty(0);
+    assert_eq!(h.state.next_deadline(), None);
+    for _ in 0..2 {
+        h.state.pane_output(P0, b"z");
+        assert!(h.take_dirty(0));
+    }
+    assert_eq!(h.state.next_deadline(), None);
 }

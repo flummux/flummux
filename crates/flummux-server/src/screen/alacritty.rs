@@ -217,4 +217,10 @@ impl Screen for AlacrittyScreen {
     fn pane_modes(&self) -> PaneModes {
         convert::pane_modes(*self.term.mode())
     }
+
+    fn sync_open(&self) -> bool {
+        false
+    }
+
+    fn release_sync(&mut self) {}
 }
