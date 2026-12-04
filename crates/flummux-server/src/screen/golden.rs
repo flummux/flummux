@@ -9,7 +9,11 @@
 //! tests pin the behaviour, and no case here reaches it; the one exception,
 //! X19, depends on the split, and the blessing splits avoid it.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
-//! change must be one of those deliberate differences.
+//! change must be one of those deliberate differences, with one exception:
+//! the dump writes the protocol's cursor, modes, colours, attributes and
+//! widths, and the server's `PaneModes`, with their `Debug` output, so a
+//! change to one of those types' fields forces a re-bless that is no change
+//! of behaviour.
 
 mod corpus;
 mod hazard;

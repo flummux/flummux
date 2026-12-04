@@ -210,8 +210,9 @@ async fn next_message(
         return rx.recv().await;
     };
     if wait.is_zero() {
-        // Yields so that a timer which somehow stays due cannot keep the
-        // other tasks on this thread from running.
+        // A deadline can stay due across passes, so yield here: without an
+        // await, returning at once would starve the other tasks on this
+        // thread.
         tokio::task::yield_now().await;
         return Some(StateMsg::Deadline);
     }

@@ -117,7 +117,9 @@ crates, are checked in review.
 Each pane's PTY output is parsed into a screen grid with scrollback by
 `flummux-term`, our own emulator. It drives `vte`'s low-level parser, so it
 owns the meaning of every sequence. Every count is clamped to the screen
-before any work, so one sequence costs at most the screen's area. The server
+before any work, so one sequence costs O(screen area): REP in insert mode,
+for one, writes about two screens of cells. ED 3 and RIS, which drop the
+history, cost O(history). The server
 wraps it in an internal `Screen` trait: **no `vte` type appears outside
 `flummux-term`, and no `flummux-term` type outside the server's `screen`
 module**. The renderer, copy mode and the MCP "read pane" tool all go through
@@ -126,6 +128,13 @@ module**. The renderer, copy mode and the MCP "read pane" tool all go through
 `flummux-term` replaced `alacritty_terminal`. Golden files, written from
 alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
+
+**Known limitation.** The bound is per sequence, not per read. One read of
+hostile or heavy output costs O(area × sequences in the read), and it runs
+in the single state task. A 64 KiB read of `ESC[H ESC[65535b` repeated takes
+about 0.1 s at 80×24, 0.7 s at 200×60 and 3.8 s at 500×200 (release build),
+so a very large pane can stall the server for seconds. A per-feed work budget
+is a possible future fix.
 
 ### PTYs: the `unsafe` exception
 
