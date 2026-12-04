@@ -70,15 +70,22 @@ fn print_wide(emu: &mut Emulator, c: char) {
     advance(emu);
 }
 
-/// In insert mode, moves the cells from the cursor on right by `width` to
-/// make room for a character, dropping those pushed off the end of the row
-/// and blanking the cells it opens. A wide character split by the move, at
-/// the cursor or at the end of the row, is blanked whole, so the character
-/// then prints as on blanks. Nothing moves unless the character and at least
-/// one more cell fit before the end.
+/// In insert mode, makes room for a character `width` columns wide at the
+/// cursor.
 fn make_room(emu: &mut Emulator, width: usize) {
+    if emu.insert {
+        shift_tail(emu, width);
+    }
+}
+
+/// Moves the cells from the cursor on right by `cells`, dropping those
+/// pushed off the end of the row and blanking the cells it opens. A wide
+/// character split by the move, at the cursor or at the end of the row, is
+/// blanked whole, so what is printed next prints as on blanks. Nothing moves
+/// unless at least one cell is left after the opened ones.
+fn shift_tail(emu: &mut Emulator, cells: usize) {
     let col = usize::from(emu.cursor.col);
-    if !emu.insert || col + width >= usize::from(emu.grid.cols()) {
+    if cells == 0 || col + cells >= usize::from(emu.grid.cols()) {
         return;
     }
     let Some(line) = emu.grid.row_mut(emu.cursor.row) else {
@@ -87,8 +94,8 @@ fn make_room(emu: &mut Emulator, width: usize) {
     let Some(tail) = line.cells.get_mut(col..) else {
         return;
     };
-    tail.rotate_right(width);
-    tail[..width].fill(Cell::default());
+    tail.rotate_right(cells);
+    tail[..cells].fill(Cell::default());
     let moved = tail.len();
     line.wrapped = false;
     let fixed = line.blank_orphans();
@@ -114,11 +121,43 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
         Some(_) if emu.grid.cols() < 2 => 1,
         Some(width) => width,
     };
-    for _ in 0..count.min(cells_left(emu) / width) {
+    let copies = count.min(cells_left(emu) / width);
+    if emu.insert {
+        emu.insert = false;
+        insert_copies(emu, c, width, copies);
+        emu.insert = true;
+    } else {
+        print_copies(emu, c, width, copies);
+    }
+}
+
+/// Prints up to `copies` of `c`, stopping before one that would scroll.
+fn print_copies(emu: &mut Emulator, c: char, width: usize, copies: usize) {
+    for _ in 0..copies {
         if !fits(emu, width) {
             break;
         }
         input(emu, c);
+    }
+}
+
+/// Prints `copies` of `c`, `width` columns each, as insert mode would, with
+/// insert mode off. Each row's cells move once for all the copies that land
+/// on it, instead of once per copy, so the work stays within a few screens of
+/// cells. As when inserting one at a time, the copy that ends on the last
+/// column, and a wide copy that has to wrap, move nothing.
+fn insert_copies(emu: &mut Emulator, c: char, width: usize, mut copies: usize) {
+    let cols = usize::from(emu.grid.cols());
+    while copies > 0 && fits(emu, width) {
+        if emu.cursor.pending_wrap {
+            wrap_line(emu);
+        }
+        let col = usize::from(emu.cursor.col);
+        let on_row = copies.min((cols - col) / width).max(1);
+        let ends_at_edge = col + on_row * width == cols;
+        shift_tail(emu, (on_row - usize::from(ends_at_edge)) * width);
+        print_copies(emu, c, width, on_row);
+        copies -= on_row;
     }
 }
 

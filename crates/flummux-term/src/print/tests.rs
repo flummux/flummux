@@ -120,6 +120,48 @@ fn insert_mode_shifts_the_rest_of_the_row() {
 }
 
 #[test]
+fn rep_in_insert_mode_shifts_the_row() {
+    let t = term(6, 2, b"abc\x1b[1G\x1b[4hx\x1b[2b");
+    assert_eq!(text(&t, 0), "xxxabc");
+    assert_eq!(at(&t), (0, 3));
+}
+
+/// Each case's REP prints every copy it asks for, so it must leave the
+/// screen exactly as printing the copies one by one does.
+#[test]
+fn rep_in_insert_mode_matches_printing_the_copies() {
+    let cases: [(u16, u16, &str, &str, usize); 5] = [
+        (4, 2, "abcd\x1b[2;1Hefgh\x1b[1;3H\x1b[4h", "x", 3),
+        (
+            10,
+            3,
+            "abcdefghij\x1b[2;1Hklmnopqrst\x1b[1;4H\x1b[4h",
+            "y",
+            12,
+        ),
+        (10, 2, "ab中文字体\x1b[1;2H\x1b[4h", "z", 6),
+        (5, 2, "ab中\x1b[2;1H中中\x1b[1;2H\x1b[4h", "中", 3),
+        (7, 2, "a中b中\x1b[1;3H\x1b[4h", "中", 2),
+    ];
+    for (cols, rows, setup, ch, copies) in cases {
+        let rep = term(cols, rows, format!("{setup}{ch}\x1b[{copies}b").as_bytes());
+        let one_by_one = term(
+            cols,
+            rows,
+            format!("{setup}{}", ch.repeat(copies + 1)).as_bytes(),
+        );
+        for row in 0..rows {
+            assert_eq!(
+                rep.view_row(row),
+                one_by_one.view_row(row),
+                "{setup:?} row {row}"
+            );
+        }
+        assert_eq!(at(&rep), at(&one_by_one), "{setup:?}");
+    }
+}
+
+#[test]
 fn rep_repeats_the_last_char() {
     let t = term(10, 2, b"a\x1b[3b");
     assert_eq!(text(&t, 0), "aaaa");

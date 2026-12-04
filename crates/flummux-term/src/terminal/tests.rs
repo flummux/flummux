@@ -147,6 +147,23 @@ fn huge_counts_do_bounded_work() {
     }
 }
 
+/// In insert mode each row's cells move once and the copies are then
+/// written, so REP costs two screens of writes, plus a row for the first
+/// character's own insert.
+#[test]
+fn huge_rep_counts_in_insert_mode_do_bounded_work() {
+    let inputs: [&[u8]; 2] = [b"\x1b[4ha\x1b[65535b", "\x1b[4h中\x1b[65535b".as_bytes()];
+    for bytes in inputs {
+        let t = term(80, 24, bytes);
+        assert!(
+            t.emu.cells_written <= 2 * 80 * 24 + 80 + 2,
+            "{:?} wrote {} cells",
+            String::from_utf8_lossy(bytes),
+            t.emu.cells_written
+        );
+    }
+}
+
 #[test]
 fn resize_keeps_custom_tab_stops_and_adds_defaults() {
     let mut t = term(10, 2, b"\x1b[3g\x1b[4G\x1bH");
