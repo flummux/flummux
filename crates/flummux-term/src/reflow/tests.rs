@@ -40,7 +40,7 @@ fn a_wide_character_that_no_longer_fits_moves_down_and_leaves_padding() {
 }
 
 #[test]
-fn padding_left_by_a_wide_character_does_not_move_the_cursor_back() {
+fn x20_padding_left_by_a_wide_character_does_not_move_the_cursor_back() {
     let mut t = term(10, 3, "\r\nabc中Z".as_bytes());
     t.resize(Size::new(4, 3));
     assert_eq!(rows(&t), ["abc", "中 Z", ""]);
@@ -50,7 +50,7 @@ fn padding_left_by_a_wide_character_does_not_move_the_cursor_back() {
 }
 
 #[test]
-fn a_cursor_on_the_wide_character_moves_down_with_it() {
+fn x20_a_cursor_on_the_wide_character_moves_down_with_it() {
     let mut t = term(10, 3, "\r\nabc中Z\x1b[2;4H".as_bytes());
     t.resize(Size::new(4, 3));
     assert_eq!(at(&t), (1, 0));
@@ -58,7 +58,7 @@ fn a_cursor_on_the_wide_character_moves_down_with_it() {
 }
 
 #[test]
-fn a_cursor_on_a_fragment_carried_onto_the_next_line_moves_with_it() {
+fn x20_a_cursor_on_a_fragment_carried_onto_the_next_line_moves_with_it() {
     let mut t = term(5, 4, b"\x1b[3;1Habcdefg\x1b[3;5H");
     t.resize(Size::new(3, 4));
     assert_eq!(rows(&t), ["", "abc", "def", "g"]);
