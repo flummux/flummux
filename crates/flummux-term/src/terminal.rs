@@ -6,7 +6,7 @@ use crate::alt::Stash;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
-use crate::grid::Grid;
+use crate::grid::{Grid, History};
 use crate::modes::DecModes;
 use crate::perform::Performer;
 
@@ -158,6 +158,9 @@ pub(crate) struct Emulator {
     /// The screen that is not on show: the primary one while the alternate
     /// one is, and the other way round.
     pub(crate) stash: Stash,
+    /// The primary screen's history and view. The alternate screen has
+    /// neither.
+    pub(crate) history: History,
     pub(crate) replies: Vec<u8>,
     /// Cells written since the terminal was made, to prove work is bounded.
     #[cfg(test)]
@@ -195,6 +198,7 @@ impl Emulator {
             preceding: None,
             show_cursor: true,
             stash: Stash::new(size),
+            history: History::new(config.history),
             replies: Vec::new(),
             #[cfg(test)]
             cells_written: 0,
@@ -277,10 +281,19 @@ impl Terminal {
         self.emu.size()
     }
 
-    /// The cells of row `row` of the view, left to right. A row past the
-    /// bottom of the screen has none.
+    /// The cells of row `row` of the view, left to right. While the view is
+    /// back, its top rows are lines of history and the live screen follows.
+    /// A row past the bottom of the screen has none.
     pub fn view_row(&self, row: u16) -> &[Cell] {
-        self.emu.grid.row(row).map_or(&[], |r| r.cells.as_slice())
+        if row >= self.emu.grid.rows() {
+            return &[];
+        }
+        let offset = self.scroll_position().0;
+        let line = match usize::from(row).checked_sub(offset) {
+            Some(live) => self.emu.grid.row(u16::try_from(live).unwrap_or(u16::MAX)),
+            None => self.emu.history.view_row(row),
+        };
+        line.map_or(&[], |r| r.cells.as_slice())
     }
 
     /// The cursor as it should be drawn on the view.
@@ -298,21 +311,37 @@ impl Terminal {
         self.emu.modes
     }
 
-    /// Would move the view `lines` back into history. There is no history
-    /// yet, so the view is always the live screen and this does nothing.
+    /// Moves the view `lines` back into history, or towards the live screen
+    /// when negative. The view stops at the oldest line and at the live
+    /// screen. The alternate screen has no history, so there this does
+    /// nothing.
     pub fn scroll(&mut self, lines: i32) {
-        let _ = lines;
+        if !self.emu.modes.alt_screen {
+            self.emu.history.scroll(lines);
+        }
     }
 
     /// How far back the view is, and how many lines of history there are.
-    /// There is no history yet, so this is always `(0, 0)`.
+    /// A view that is back moves with the lines output pushes into history,
+    /// so it keeps showing the same lines. On the alternate screen this is
+    /// `(0, 0)`; the primary screen's view is back where it was once the
+    /// program leaves.
     pub fn scroll_position(&self) -> (usize, usize) {
-        (0, 0)
+        if self.emu.modes.alt_screen {
+            (0, 0)
+        } else {
+            (self.emu.history.offset(), self.emu.history.len())
+        }
     }
 
-    /// Returns the view to the live screen. There is no history yet, so the
-    /// view is always there and this does nothing.
-    pub fn reset_scroll(&mut self) {}
+    /// Returns the view to the live screen. On the alternate screen, which
+    /// is always live, this does nothing, and leaves the primary screen's
+    /// view where it was.
+    pub fn reset_scroll(&mut self) {
+        if !self.emu.modes.alt_screen {
+            self.emu.history.reset_view();
+        }
+    }
 }
 
 #[cfg(test)]

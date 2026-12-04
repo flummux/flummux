@@ -257,6 +257,17 @@ fn reset_keeps_the_character_rep_repeats() {
 }
 
 #[test]
+fn history_keeps_each_row_as_it_was() {
+    let mut t = Terminal::new(Size::new(4, 2), CONFIG);
+    t.feed("abcde\u{301}\r\n\r\n\r\n".as_bytes());
+    let oldest = &t.emu.history.rows[0];
+    assert!(oldest.wrapped);
+    assert_eq!(oldest.cells[3].ch, 'd');
+    assert!(!t.emu.history.rows[1].wrapped);
+    assert_eq!(t.emu.history.rows[1].cells[0].zerowidth, ['\u{301}']);
+}
+
+#[test]
 fn su_and_sd_with_huge_counts_cost_one_region() {
     for bytes in [&b"\x1b[65535S"[..], b"\x1b[65535T"] {
         let t = term(80, 24, bytes);

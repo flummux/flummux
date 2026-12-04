@@ -1,8 +1,10 @@
-//! The rows of the live screen.
+//! The rows of the live screen, and the history above it.
 
+use std::collections::VecDeque;
+use std::mem;
 use std::sync::Arc;
 
-use flummux_protocol::{Cell, CellWidth, Color};
+use flummux_protocol::{Attrs, Cell, CellWidth, Color};
 
 use crate::cell::{blank_with_bg, clear_wide};
 
@@ -41,6 +43,23 @@ impl Row {
             }
         }
         blanked
+    }
+
+    /// Whether the row shows nothing: it does not wrap, and every cell is a
+    /// space or tab with no marks, in the default colours, with no
+    /// attribute that draws on a blank. Bold, dim, italic and hidden do
+    /// not.
+    fn is_blank(&self) -> bool {
+        let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
+        !self.wrapped
+            && self.cells.iter().all(|cell| {
+                matches!(cell.ch, ' ' | '\t')
+                    && cell.zerowidth.is_empty()
+                    && cell.width == CellWidth::Normal
+                    && cell.fg == Color::Default
+                    && cell.bg == Color::Default
+                    && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
+            })
     }
 
     /// Truncates or pads the row to `cols` cells. A wide character whose
@@ -105,21 +124,38 @@ impl Grid {
         self.row_mut(row)?.cells.get_mut(usize::from(col))
     }
 
-    /// Moves rows `top..bottom` up by `lines`, dropping the top ones and
-    /// filling the bottom with rows of `blank`.
-    pub(crate) fn scroll_up(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell) {
-        self.scroll(top, bottom, lines, blank, true);
+    /// Moves rows `top..bottom` up by `lines`, filling the bottom with rows
+    /// of `blank`. The rows moved off the top are handed to `gone`, top
+    /// first.
+    pub(crate) fn scroll_up(
+        &mut self,
+        top: u16,
+        bottom: u16,
+        lines: u16,
+        blank: &Cell,
+        gone: impl FnMut(Arc<Row>),
+    ) {
+        self.scroll(top, bottom, lines, blank, true, gone);
     }
 
     /// Moves rows `top..bottom` down by `lines`, dropping the bottom ones and
     /// filling the top with rows of `blank`.
     pub(crate) fn scroll_down(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell) {
-        self.scroll(top, bottom, lines, blank, false);
+        self.scroll(top, bottom, lines, blank, false, drop);
     }
 
     /// Moves rows `top..bottom` by up to the region's height, up or down,
-    /// filling the rows left behind with rows of `blank`.
-    fn scroll(&mut self, top: u16, bottom: u16, lines: u16, blank: &Cell, up: bool) {
+    /// handing the rows moved out to `gone` in order and filling the rows
+    /// left behind with rows of `blank`.
+    fn scroll(
+        &mut self,
+        top: u16,
+        bottom: u16,
+        lines: u16,
+        blank: &Cell,
+        up: bool,
+        mut gone: impl FnMut(Arc<Row>),
+    ) {
         let (top, bottom) = (usize::from(top), usize::from(bottom).min(self.rows.len()));
         if top >= bottom {
             return;
@@ -135,8 +171,15 @@ impl Grid {
         };
         let fresh = Arc::new(Row::filled(self.cols, blank));
         for row in &mut self.rows[vacated] {
-            *row = Arc::clone(&fresh);
+            gone(mem::replace(row, Arc::clone(&fresh)));
         }
+    }
+
+    /// How many rows there are from the top down to the last one that is
+    /// not blank, or 0 if every row is.
+    pub(crate) fn rows_in_use(&self) -> u16 {
+        let last = self.rows.iter().rposition(|row| !row.is_blank());
+        last.map_or(0, |row| u16::try_from(row + 1).unwrap_or(u16::MAX))
     }
 
     /// Blanks every row with background `bg`. Returns the cells it wrote.
@@ -166,6 +209,80 @@ impl Grid {
         }
         let blank = Arc::new(Row::filled(cols, &Cell::default()));
         self.rows.resize(usize::from(rows), blank);
+    }
+}
+
+/// The lines that scrolled off the top of the primary screen, oldest
+/// first, and how far back the view is into them.
+#[derive(Debug, Clone)]
+pub(crate) struct History {
+    pub(crate) rows: VecDeque<Row>,
+    limit: usize,
+    /// Lines of history the view shows above the live screen.
+    offset: usize,
+}
+
+impl History {
+    /// An empty history keeping at most `limit` lines.
+    pub(crate) fn new(limit: usize) -> History {
+        History {
+            rows: VecDeque::new(),
+            limit,
+            offset: 0,
+        }
+    }
+
+    /// Lines held.
+    pub(crate) fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Lines of history the view shows above the live screen.
+    pub(crate) fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Adds `row` as the newest line, dropping the oldest past the limit.
+    /// A view that is back moves one line further back, so it keeps
+    /// showing the same lines until it reaches the oldest one.
+    pub(crate) fn push(&mut self, row: Arc<Row>) {
+        if self.limit == 0 {
+            return;
+        }
+        if self.rows.len() == self.limit {
+            self.rows.pop_front();
+        }
+        self.rows.push_back(Arc::unwrap_or_clone(row));
+        if self.offset > 0 {
+            self.offset = (self.offset + 1).min(self.rows.len());
+        }
+    }
+
+    /// Moves the view `lines` back, or forward when negative, stopping at
+    /// the oldest line and at the live screen.
+    pub(crate) fn scroll(&mut self, lines: i32) {
+        let len = i64::try_from(self.rows.len()).unwrap_or(i64::MAX);
+        let offset = i64::try_from(self.offset).unwrap_or(i64::MAX);
+        let moved = offset.saturating_add(i64::from(lines)).clamp(0, len);
+        self.offset = usize::try_from(moved).unwrap_or(0);
+    }
+
+    /// Returns the view to the live screen.
+    pub(crate) fn reset_view(&mut self) {
+        self.offset = 0;
+    }
+
+    /// Drops every line and returns the view to the live screen.
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.offset = 0;
+    }
+
+    /// The line on row `row` of the view, if that row shows history.
+    pub(crate) fn view_row(&self, row: u16) -> Option<&Row> {
+        let row = usize::from(row);
+        let above = self.offset.checked_sub(row + 1)?;
+        self.rows.get(self.rows.len() - 1 - above)
     }
 }
 
