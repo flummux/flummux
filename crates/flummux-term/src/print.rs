@@ -184,14 +184,16 @@ fn last_reachable_row(emu: &Emulator) -> usize {
 }
 
 /// The cells from the cursor to the end of the last row printing can reach
-/// without scrolling, or none while a wrap is pending.
+/// without scrolling. While a wrap is pending they start on the next row.
 fn cells_left(emu: &Emulator) -> usize {
-    if emu.cursor.pending_wrap {
-        return 0;
-    }
     let cols = usize::from(emu.grid.cols());
     let (row, col) = (usize::from(emu.cursor.row), usize::from(emu.cursor.col));
-    (cols - col) + (last_reachable_row(emu) - row) * cols
+    let on_row = if emu.cursor.pending_wrap {
+        0
+    } else {
+        cols - col
+    };
+    on_row + (last_reachable_row(emu) - row) * cols
 }
 
 /// Whether a character `width` columns wide prints without scrolling.
