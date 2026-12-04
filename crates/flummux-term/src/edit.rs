@@ -41,14 +41,28 @@ pub(crate) fn scroll_down(emu: &mut Emulator, lines: u16) {
 fn scroll_region(emu: &mut Emulator, lines: u16, up: bool) {
     let region = emu.region;
     let lines = lines.min(region.bottom - region.top);
-    let blank = blank(emu);
     if up {
-        emu.grid.scroll_up(region.top, region.bottom, lines, &blank);
+        lift(emu, region.top, region.bottom, lines);
     } else {
+        let blank = blank(emu);
         emu.grid
             .scroll_down(region.top, region.bottom, lines, &blank);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
+}
+
+/// Moves rows `top..bottom` up by `lines`, filling the bottom with blank
+/// rows in the pen's background. On the primary screen, rows moved off the
+/// top row go to history, whatever the region's bottom.
+fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
+    let blank = blank(emu);
+    if top == 0 && !emu.modes.alt_screen {
+        let history = &mut emu.history;
+        emu.grid
+            .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
+    } else {
+        emu.grid.scroll_up(top, bottom, lines, &blank, drop);
+    }
 }
 
 /// RI: one row up, scrolling the region down when the cursor is on its top
@@ -125,11 +139,11 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
         return;
     }
     let lines = count.min(region.bottom - row);
-    let blank = blank(emu);
     if insert {
+        let blank = blank(emu);
         emu.grid.scroll_down(row, region.bottom, lines, &blank);
     } else {
-        emu.grid.scroll_up(row, region.bottom, lines, &blank);
+        lift(emu, row, region.bottom, lines);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
 }
@@ -197,8 +211,8 @@ pub(crate) fn clear_line(emu: &mut Emulator, mode: u16) {
 }
 
 /// ED: blanks the screen from the cursor to the end (0), from the start to
-/// the cursor (1) or all of it (2). Other modes do nothing; erasing history
-/// (3) has nothing to erase while there is none.
+/// the cursor (1) or all of it (2), or drops the primary screen's history
+/// (3). Other modes do nothing.
 pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
     let (row, col) = (emu.cursor.row, usize::from(emu.cursor.col));
     let (rows, cols) = (emu.grid.rows(), usize::from(emu.grid.cols()));
@@ -211,8 +225,26 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
             reset_rows(emu, 0, row);
             erase_cells(emu, row, 0, col + 1);
         }
-        2 => reset_rows(emu, 0, rows),
+        2 => {
+            if !emu.modes.alt_screen {
+                lift(emu, 0, rows, in_use(emu));
+            }
+            reset_rows(emu, 0, rows);
+        }
+        3 if !emu.modes.alt_screen => emu.history.clear(),
         _ => {}
+    }
+}
+
+/// The rows ED 2 moves into history on the primary screen: those from the
+/// top down to the last that is not blank. With no history yet, at least
+/// the top row goes, even when the whole screen is blank.
+fn in_use(emu: &Emulator) -> u16 {
+    let rows = emu.grid.rows_in_use();
+    if emu.history.len() == 0 {
+        rows.max(1)
+    } else {
+        rows
     }
 }
 

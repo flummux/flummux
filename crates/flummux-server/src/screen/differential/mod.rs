@@ -38,6 +38,8 @@ pub(super) enum Feature {
     /// The alternate screen: what belongs to each screen and what they
     /// share.
     AltScreen,
+    /// History, the scrolled-back view, and how output moves it.
+    Scrollback,
 }
 
 /// One thing done to both screens.
@@ -45,6 +47,11 @@ pub(super) enum Feature {
 pub(super) enum Step {
     /// Program output, split into reads by the seed.
     Feed(&'static [u8]),
+    /// Moves the view this many lines back into history, or towards the
+    /// live screen when negative.
+    Scroll(i32),
+    /// Returns the view to the live screen.
+    ResetScroll,
 }
 
 /// A named sequence of steps run on a fresh pair of screens.
@@ -123,7 +130,12 @@ pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
     let mut rng = Rng::new(seed);
     let stride = stride.max(1);
     for (index, step) in case.steps.iter().enumerate() {
-        let at = |detail: &str| format!("case `{}`, seed {seed}, step {index}{detail}", case.name);
+        let at = |detail: &str| {
+            format!(
+                "{:?} case `{}`, seed {seed}, step {index}{detail}",
+                case.feature, case.name
+            )
+        };
         match step {
             Step::Feed(bytes) => {
                 let chunks = seed::split(bytes, &mut rng);
@@ -134,6 +146,16 @@ pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
                     }
                 }
                 pair.check(&at(", end of feed"));
+            }
+            Step::Scroll(lines) => {
+                pair.oracle.scroll(*lines);
+                pair.subject.scroll(*lines);
+                pair.check(&at(&format!(", scroll {lines}")));
+            }
+            Step::ResetScroll => {
+                pair.oracle.reset_scroll();
+                pair.subject.reset_scroll();
+                pair.check(&at(", reset scroll"));
             }
         }
     }
@@ -286,6 +308,11 @@ mod tests {
     #[test]
     fn modes_and_replies_match_the_oracle() {
         match_the_oracle(&[Feature::Modes, Feature::Replies, Feature::AltScreen]);
+    }
+
+    #[test]
+    fn scrollback_matches_the_oracle() {
+        run_feature(Feature::Scrollback);
     }
 
     #[test]

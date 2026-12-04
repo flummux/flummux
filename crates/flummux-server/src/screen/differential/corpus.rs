@@ -1,6 +1,6 @@
 //! The hand-written cases, grouped by feature.
 //!
-//! Every case keeps `history: 0` until the screen under test has scrollback,
+//! Every case but the scrollback ones keeps `history: 0`, every case
 //! keeps at least two columns (a one-column screen is a named divergence),
 //! and leaves size changes to the resize cases.
 //!
@@ -143,6 +143,7 @@ macro_rules! decstbm_case {
 }
 
 mod modes;
+mod scrollback;
 
 /// Every case, a group per feature.
 pub(super) const CASES: &[&[Case]] = &[
@@ -155,6 +156,7 @@ pub(super) const CASES: &[&[Case]] = &[
     modes::MODES,
     modes::REPLIES,
     modes::ALT_SCREEN,
+    scrollback::SCROLLBACK,
 ];
 
 /// Printing, wrapping, wide characters and marks.
