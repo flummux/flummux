@@ -8,7 +8,10 @@
 
 use std::mem;
 
+use flummux_protocol::CellWidth;
+
 use super::{Screen, Slot, row, slots};
+use crate::print::TOO_WIDE;
 use crate::terminal::CursorState;
 
 /// The cursor while lines move: its row can go above the screen, and its
@@ -104,13 +107,23 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     let old_cols = usize::from(screen.grid.cols());
     let mut lines: Vec<Vec<Slot>> = screen.history.rows.drain(..).map(slots).collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
+    let mut cursor_col = usize::from(screen.cursor.col);
+    if cols < 2 {
+        let cursor_line = lines.len() - rows + usize::from(screen.cursor.row);
+        for (index, line) in lines.iter_mut().enumerate() {
+            let spacers = narrow_wide_chars(line, cursor_col);
+            if index == cursor_line {
+                cursor_col -= spacers;
+            }
+        }
+    }
     let mut state = Width {
         cols: usize::from(cols),
         rows,
         reflow: screen.reflow,
         cursor: Point {
             row: i64::from(screen.cursor.row),
-            col: usize::from(screen.cursor.col),
+            col: cursor_col,
             pending_wrap: screen.cursor.pending_wrap,
         },
         offset: screen.history.offset(),
@@ -137,6 +150,37 @@ fn cursor_state(point: Point) -> CursorState {
         col: u16::try_from(point.col).unwrap_or(u16::MAX),
         pending_wrap: point.pending_wrap,
     }
+}
+
+/// Turns each wide character of `line` into a one-column `?`, as one
+/// printed into a single column becomes (X2). Its spacer goes, and what the
+/// spacer carried moves onto the `?`. Returns how many spacers went before
+/// column `col`.
+fn narrow_wide_chars(line: &mut Vec<Slot>, col: usize) -> usize {
+    let mut narrowed: Vec<Slot> = Vec::with_capacity(line.len());
+    let mut before_col = 0;
+    for (at, slot) in line.drain(..).enumerate() {
+        match slot.cell.width {
+            CellWidth::WideSpacer => {
+                if at < col {
+                    before_col += 1;
+                }
+                if let Some(wide) = narrowed.last_mut() {
+                    wide.wrap |= slot.wrap;
+                    wide.padding |= slot.padding;
+                }
+            }
+            CellWidth::Wide => {
+                let mut slot = slot;
+                slot.cell.ch = TOO_WIDE;
+                slot.cell.width = CellWidth::Normal;
+                narrowed.push(slot);
+            }
+            CellWidth::Normal => narrowed.push(slot),
+        }
+    }
+    *line = narrowed;
+    before_col
 }
 
 /// Whether every slot of `line` is empty.

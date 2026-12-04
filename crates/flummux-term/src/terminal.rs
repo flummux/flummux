@@ -6,7 +6,7 @@ use crate::alt::Stash;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
-use crate::grid::{Grid, History};
+use crate::grid::{Grid, History, Row};
 use crate::modes::DecModes;
 use crate::perform::Performer;
 use crate::reflow;
@@ -197,6 +197,16 @@ impl Emulator {
 
     pub(crate) fn size(&self) -> Size {
         Size::new(self.grid.cols(), self.grid.rows())
+    }
+
+    /// The line just above screen row `row`: the row before it, or, above
+    /// the top row of the primary screen, the newest line of history.
+    pub(crate) fn line_before(&mut self, row: u16) -> Option<&mut Row> {
+        match row.checked_sub(1) {
+            Some(above) => self.grid.row_mut(above),
+            None if self.modes.alt_screen => None,
+            None => self.history.rows.back_mut(),
+        }
     }
 
     /// Counts `n` cell writes.

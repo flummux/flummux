@@ -8,7 +8,7 @@
 
 use flummux_protocol::{Cell, CellWidth};
 
-use crate::grid::{Grid, History, Row, shows_nothing};
+use crate::grid::{End, Grid, History, Row, shows_nothing};
 use crate::terminal::{CursorState, Size};
 
 mod columns;
@@ -77,7 +77,7 @@ fn grow_rows(
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows
 /// go into history so it stays on the last row; the rest go from the
-/// bottom.
+/// bottom, and the row left last no longer wraps onto them (X17).
 fn shrink_rows(
     grid: &mut Grid,
     cursor: &mut CursorState,
@@ -90,7 +90,12 @@ fn shrink_rows(
     for row in lines.by_ref().take(usize::from(lifted)) {
         history.push(row.into());
     }
-    let kept = lines.take(usize::from(rows)).collect();
+    let mut kept: Vec<Row> = lines.by_ref().take(usize::from(rows)).collect();
+    if lines.next().is_some()
+        && let Some(last) = kept.last_mut()
+    {
+        last.clear_wraps();
+    }
     grid.set_rows(kept, grid.cols());
     cursor.row = cursor.row.min(rows - 1);
     saved.row = saved.row.min(rows - 1);
@@ -131,8 +136,9 @@ impl Slot {
     }
 }
 
-/// `row` as slots, its wrap and padding carried by the last one.
+/// `row` as slots, each carrying its cell's ends.
 fn slots(row: Row) -> Vec<Slot> {
+    let ends = row.ends().to_vec();
     let mut slots: Vec<Slot> = row
         .cells
         .into_iter()
@@ -141,20 +147,31 @@ fn slots(row: Row) -> Vec<Slot> {
             ..Slot::default()
         })
         .collect();
-    if let Some(last) = slots.last_mut() {
-        last.wrap = row.wrapped;
-        last.padding = row.leading_spacer;
+    for (col, end) in ends {
+        if let Some(slot) = slots.get_mut(usize::from(col)) {
+            match end {
+                End::Wrap => slot.wrap = true,
+                End::Padding => slot.padding = true,
+            }
+        }
     }
     slots
 }
 
-/// `slots` as a row, wrapping and padded as its last slot says. A wide
-/// character left without its spacer is blanked.
+/// `slots` as a row, each cell keeping its slot's ends. A wide character
+/// left without its spacer is blanked.
 fn row(slots: Vec<Slot>) -> Row {
-    let (wrapped, leading_spacer) = slots.last().map_or((false, false), |s| (s.wrap, s.padding));
-    let mut row = Row::of(slots.into_iter().map(|slot| slot.cell).collect());
-    row.wrapped = wrapped;
-    row.leading_spacer = leading_spacer;
+    let mut row = Row::of(Vec::with_capacity(slots.len()));
+    for (col, slot) in slots.into_iter().enumerate() {
+        let col = u16::try_from(col).unwrap_or(u16::MAX);
+        if slot.wrap {
+            row.set(col, End::Wrap);
+        }
+        if slot.padding {
+            row.set(col, End::Padding);
+        }
+        row.cells.push(slot.cell);
+    }
     row.blank_orphans();
     row
 }

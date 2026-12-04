@@ -2,6 +2,7 @@ use flummux_protocol::{Cell, Color};
 
 use super::CursorState;
 use crate::cell::Pen;
+use crate::grid::Row;
 use crate::testing::{CONFIG, at, cell, term, text};
 use crate::{Size, Terminal, char_width};
 
@@ -115,8 +116,8 @@ fn a_row_past_the_bottom_is_empty() {
 #[test]
 fn printing_past_the_end_marks_the_row_wrapped() {
     let t = term(5, 3, b"abcdefg");
-    assert!(t.emu.grid.row(0).is_some_and(|r| r.wrapped));
-    assert!(t.emu.grid.row(1).is_some_and(|r| !r.wrapped));
+    assert!(t.emu.grid.row(0).is_some_and(Row::wraps));
+    assert!(t.emu.grid.row(1).is_some_and(|r| !r.wraps()));
 }
 
 #[test]
@@ -128,7 +129,7 @@ fn printing_into_the_last_column_clears_wrapped() {
         pending_wrap: false,
     };
     t.feed(b"x");
-    assert!(t.emu.grid.row(0).is_some_and(|r| !r.wrapped));
+    assert!(t.emu.grid.row(0).is_some_and(|r| !r.wraps()));
 }
 
 /// Counts write cells, so only the sequences that write cells (`@ P X L M S
@@ -260,9 +261,9 @@ fn history_keeps_each_row_as_it_was() {
     let mut t = Terminal::new(Size::new(4, 2), CONFIG);
     t.feed("abcde\u{301}\r\n\r\n\r\n".as_bytes());
     let oldest = &t.emu.history.rows[0];
-    assert!(oldest.wrapped);
+    assert!(oldest.wraps());
     assert_eq!(oldest.cells[3].ch, 'd');
-    assert!(!t.emu.history.rows[1].wrapped);
+    assert!(!t.emu.history.rows[1].wraps());
     assert_eq!(t.emu.history.rows[1].cells[0].zerowidth, ['\u{301}']);
 }
 

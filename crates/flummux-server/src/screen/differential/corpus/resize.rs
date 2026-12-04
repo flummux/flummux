@@ -4,7 +4,9 @@
 //! Every size keeps at least two columns (X2). No case widens the screen
 //! while the cursor sits on a wrapped line with content below it and
 //! history above (X16): either the rows below the cursor are blank or
-//! there is no history.
+//! there is no history. Nor does any case remove a row that a wrapped
+//! line continues onto, by cutting rows, IL, DL or scrolling a region,
+//! while that line could later rejoin (X17).
 
 use super::{Case, Feature, Step};
 
@@ -387,6 +389,83 @@ pub(super) const RESIZE: &[Case] = &[
             Step::Resize(4, 3),
             Step::Resize(10, 3),
             Step::Feed(b"x"),
+        ],
+    ),
+    resize(
+        "a deleted character moves the wrap along the row",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;3H\x1b[P"),
+            Step::Resize(5, 4),
+            Step::Resize(10, 4),
+            Step::Resize(20, 4),
+        ],
+    ),
+    resize(
+        "a moved wrap comes back after the screen is cleared",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghij     \x1b[1;3H\x1b[P\x1b[2J"),
+            Step::Resize(8, 4),
+        ],
+    ),
+    resize(
+        "an inserted blank pushes the wrap off the row",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;3H\x1b[@\x1b[4;1H"),
+            Step::Resize(20, 4),
+            Step::Resize(5, 4),
+        ],
+    ),
+    resize(
+        "erasing the wrapped cell ends the row",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;10H\x1b[X\x1b[4;1H"),
+            Step::Resize(20, 4),
+        ],
+    ),
+    resize(
+        "erasing before the wrapped cell keeps the wrap",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;3H\x1b[2X\x1b[4;1H"),
+            Step::Resize(20, 4),
+        ],
+    ),
+    resize(
+        "writing the wrapped cell ends the row",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;10HZ\x1b[4;1H"),
+            Step::Resize(20, 4),
+        ],
+    ),
+    resize(
+        "a row that wraps twice after a deletion",
+        (10, 4),
+        10,
+        &[
+            Step::Feed(b"abcdefghijKLM\x1b[1;3H\x1b[P\x1b[1;10HYZ\x1b[4;1H"),
+            Step::Resize(5, 4),
+            Step::Resize(20, 4),
+        ],
+    ),
+    resize(
+        "a deleted character moves the padding along the row",
+        (10, 4),
+        10,
+        &[
+            Step::Feed("abcdefghi中j\x1b[1;3H\x1b[P\x1b[4;1H".as_bytes()),
+            Step::Resize(12, 4),
+            Step::Resize(9, 4),
         ],
     ),
     resize(
