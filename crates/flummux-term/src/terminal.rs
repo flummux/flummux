@@ -309,7 +309,8 @@ impl Terminal {
     /// and the cursor stays on its character. The alternate screen is cut
     /// or padded at the right. Rows go from the top into history, or come
     /// back from it, to keep the cursor's row on screen; the view stays
-    /// within history. A new size ends a freeze of the view.
+    /// within history. A new size ends a freeze of the view; a resize to
+    /// the size it already has changes nothing, so it leaves one open.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }
@@ -397,6 +398,14 @@ impl Terminal {
     /// so it keeps showing the same lines. On the alternate screen this is
     /// `(0, 0)`; the primary screen's view is back where it was once the
     /// program leaves.
+    ///
+    /// This is always live, even while a synchronized update freezes the
+    /// view. Until the update ends it can be ahead of what
+    /// [`Terminal::view_row`] shows, by the lines pushed since it began.
+    /// And if the view was frozen while back on the primary screen and the
+    /// program enters the alternate one mid-update, the frozen view stays
+    /// back while this reads `(0, 0)`, and [`Terminal::scroll`] and
+    /// [`Terminal::reset_scroll`] do nothing until the freeze ends.
     pub fn scroll_position(&self) -> (usize, usize) {
         if self.emu.modes.alt_screen {
             (0, 0)

@@ -57,11 +57,33 @@ fn ris_ends_a_freeze() {
 #[test]
 fn resize_ends_a_freeze() {
     let mut t = term(10, 3, &join(&[b"a", BSU, b"b"]));
-    t.resize(Size::new(10, 3));
-    assert!(t.sync_open(), "a resize to the same size changes nothing");
     t.resize(Size::new(12, 3));
     assert!(!t.sync_open());
     assert_eq!(text(&t, 0), "ab");
+}
+
+#[test]
+fn a_same_size_resize_keeps_a_freeze() {
+    let mut t = term(10, 3, &join(&[b"a", BSU, b"b"]));
+    t.resize(Size::new(10, 3));
+    assert!(t.sync_open());
+    assert_eq!(text(&t, 0), "a");
+}
+
+#[test]
+fn entering_the_alternate_screen_while_frozen_back_keeps_the_view_back() {
+    let mut t = term(10, 3, b"1\r\n2\r\n3\r\n4\r\n5");
+    t.scroll(1);
+    t.feed(&join(&[BSU, b"\x1b[?1049h"]));
+    assert_eq!(rows(&t), ["2", "3", "4"]);
+    assert_eq!(t.scroll_position(), (0, 0));
+    t.scroll(-1);
+    t.reset_scroll();
+    assert_eq!(rows(&t), ["2", "3", "4"], "the view cannot move");
+    assert!(!t.cursor().visible);
+    t.feed(ESU);
+    assert_eq!(rows(&t), ["", "", ""]);
+    assert!(t.cursor().visible);
 }
 
 #[test]
