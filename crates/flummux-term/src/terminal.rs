@@ -11,6 +11,7 @@ use crate::modes::DecModes;
 use crate::perform::Performer;
 use crate::reflow;
 use crate::sync::Frozen;
+use crate::utf8;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +284,12 @@ impl Emulator {
 /// A terminal: a screen, the cursor and modes, fed by a program's output.
 pub struct Terminal {
     parser: vte::Parser,
+    /// The start of a UTF-8 character the last feed ended in, at most three
+    /// bytes, kept until the next feed completes it. The parser must never be
+    /// handed a buffer that ends inside a character: vte 0.15's resumption of
+    /// one (`Parser::advance_partial_utf8`) prints only the first character
+    /// of what follows it in its four-byte window and drops the rest.
+    held: Vec<u8>,
     emu: Emulator,
 }
 
@@ -291,6 +298,7 @@ impl Terminal {
     pub fn new(size: Size, config: Config) -> Terminal {
         Terminal {
             parser: vte::Parser::new(),
+            held: Vec::new(),
             emu: Emulator::new(Size::new(size.cols, size.rows), config),
         }
     }
@@ -299,8 +307,17 @@ impl Terminal {
     /// with, to be written back to the program. A character or sequence split
     /// across two calls is applied once the second call completes it.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let joined;
+        let bytes = if self.held.is_empty() {
+            bytes
+        } else {
+            joined = [std::mem::take(&mut self.held).as_slice(), bytes].concat();
+            &joined
+        };
+        let (ready, tail) = bytes.split_at(bytes.len() - utf8::incomplete_tail(bytes));
+        self.held.extend_from_slice(tail);
         self.parser
-            .advance(&mut Performer { emu: &mut self.emu }, bytes);
+            .advance(&mut Performer { emu: &mut self.emu }, ready);
         std::mem::take(&mut self.emu.replies)
     }
 
