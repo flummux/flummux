@@ -187,19 +187,32 @@ fn blessing() -> bool {
     std::env::var_os("FLUMMUX_BLESS").is_some_and(|v| v == "1")
 }
 
-/// Makes the screen a case runs on, from its size and history.
-type NewScreen = fn(Size, usize) -> Box<dyn Screen>;
+/// The screen a case runs on, and whether its answers may be blessed into
+/// the golden files. Only flummux-term's may: the oracle only checks them.
+#[derive(Clone, Copy)]
+struct Backend {
+    /// Makes the screen from its size and history.
+    new: fn(Size, usize) -> Box<dyn Screen>,
+    /// Whether `FLUMMUX_BLESS=1` writes this backend's answers.
+    blesses: bool,
+}
+
+/// flummux-term, whose answers `FLUMMUX_BLESS=1` writes.
+const TERM: Backend = Backend {
+    new: term_screen,
+    blesses: true,
+};
 
 /// A `TermScreen`.
 fn term_screen(size: Size, history: usize) -> Box<dyn Screen> {
     Box::new(TermScreen::new(size, history))
 }
 
-/// Runs `case` on a screen from `new` with reads split by `seed`, checking
+/// Runs `case` on a screen from `backend` with reads split by `seed`, checking
 /// the snapshot's invariants after every `stride`th read and after every
 /// step. Returns the dump after the last step.
-fn run(new: NewScreen, case: &Case<'_>, seed: u64, stride: usize) -> String {
-    let mut screen = new(Size::new(case.size.0, case.size.1), case.history);
+fn run(backend: Backend, case: &Case<'_>, seed: u64, stride: usize) -> String {
+    let mut screen = (backend.new)(Size::new(case.size.0, case.size.1), case.history);
     let mut replies = Vec::new();
     let mut rng = Rng::new(seed);
     let stride = stride.max(1);
@@ -229,16 +242,16 @@ fn run(new: NewScreen, case: &Case<'_>, seed: u64, stride: usize) -> String {
     dump(screen.as_ref(), &replies)
 }
 
-/// Runs `case` on screens from `new`, once per seed in `splits`, and
-/// asserts each dump equals the golden file `file`. When blessing, the
-/// first seed's dump is written to the file first.
-fn check(new: NewScreen, case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
+/// Runs `case` on screens from `backend`, once per seed in `splits`, and
+/// asserts each dump equals the golden file `file`. When blessing a backend
+/// that blesses, the first seed's dump is written to the file first.
+fn check(backend: Backend, case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
     let path = golden_dir().join(file);
     let mut expected = None;
     for seed in splits {
-        let actual = run(new, case, seed, stride);
+        let actual = run(backend, case, seed, stride);
         let expected = expected.get_or_insert_with(|| {
-            if blessing() {
+            if backend.blesses && blessing() {
                 std::fs::write(&path, &actual)
                     .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
             }
@@ -279,12 +292,12 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
     cases
 }
 
-/// Checks every case of each of `features` on screens from `new`, under
+/// Checks every case of each of `features` on screens from `backend`, under
 /// each split seed in `splits`.
-fn check_features(new: NewScreen, features: &[Feature], splits: &Range<u64>) {
+fn check_features(backend: Backend, features: &[Feature], splits: &Range<u64>) {
     for &feature in features {
         for case in cases_of(feature) {
-            check(new, case, &case.file_name(), splits.clone(), 1);
+            check(backend, case, &case.file_name(), splits.clone(), 1);
         }
     }
 }
@@ -292,11 +305,11 @@ fn check_features(new: NewScreen, features: &[Feature], splits: &Range<u64>) {
 /// How many reads of a captured stream pass between checks.
 const APP_STRIDE: usize = 64;
 
-/// Checks every captured app stream on screens from `new`, under each
+/// Checks every captured app stream on screens from `backend`, under each
 /// split seed in `splits`.
-fn check_apps(new: NewScreen, splits: &Range<u64>) {
+fn check_apps(backend: Backend, splits: &Range<u64>) {
     for case in cases_of(Feature::Apps) {
-        check(new, case, &case.file_name(), splits.clone(), APP_STRIDE);
+        check(backend, case, &case.file_name(), splits.clone(), APP_STRIDE);
     }
 }
 
@@ -311,9 +324,9 @@ fn composed_file(seed: u64) -> String {
     format!("composed-{seed:02}.txt")
 }
 
-/// Checks every composed stream on screens from `new`, each split by its
+/// Checks every composed stream on screens from `backend`, each split by its
 /// own seed.
-fn check_composed(new: NewScreen) {
+fn check_composed(backend: Backend) {
     for seed in 0..COMPOSED_SEEDS {
         let steps = seed::compose(seed, COMPOSED_LEN);
         let case = Case {
@@ -323,7 +336,7 @@ fn check_composed(new: NewScreen) {
             history: 30,
             steps: &steps,
         };
-        check(new, &case, &composed_file(seed), seed..seed + 1, 1);
+        check(backend, &case, &composed_file(seed), seed..seed + 1, 1);
     }
 }
 
@@ -403,7 +416,7 @@ mod tests {
     #[test]
     fn text_cursor_edit_regions_charsets_and_sgr_match_their_goldens() {
         check_features(
-            term_screen,
+            TERM,
             &[
                 Feature::Text,
                 Feature::Cursor,
@@ -419,7 +432,7 @@ mod tests {
     #[test]
     fn modes_and_replies_match_their_goldens() {
         check_features(
-            term_screen,
+            TERM,
             &[Feature::Modes, Feature::Replies, Feature::AltScreen],
             &(0..8),
         );
@@ -427,22 +440,22 @@ mod tests {
 
     #[test]
     fn scrollback_matches_its_goldens() {
-        check_features(term_screen, &[Feature::Scrollback], &(0..8));
+        check_features(TERM, &[Feature::Scrollback], &(0..8));
     }
 
     #[test]
     fn resize_matches_its_goldens() {
-        check_features(term_screen, &[Feature::Resize], &(0..8));
+        check_features(TERM, &[Feature::Resize], &(0..8));
     }
 
     #[test]
     fn apps_match_their_goldens() {
-        check_apps(term_screen, &(0..2));
+        check_apps(TERM, &(0..2));
     }
 
     #[test]
     fn composed_streams_match_their_goldens() {
-        check_composed(term_screen);
+        check_composed(TERM);
     }
 
     #[test]
