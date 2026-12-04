@@ -131,6 +131,12 @@ impl Window {
         }
     }
 
+    /// Whether `pane` is on show when this window is: every pane, or only
+    /// the active one when zoomed.
+    pub(crate) fn shows(&self, pane: PaneId) -> bool {
+        !self.zoomed || pane == self.active
+    }
+
     /// The separators on show: none when zoomed.
     pub(crate) fn visible_separators(&self) -> Vec<Separator> {
         if self.zoomed {
