@@ -7,6 +7,7 @@
 //! compared against it the same way.
 
 use std::mem;
+use std::sync::Arc;
 
 use flummux_protocol::CellWidth;
 
@@ -32,6 +33,9 @@ struct Width {
     offset: usize,
     /// The most lines of history kept.
     limit: usize,
+    /// The cursor was on a fragment carried onto the next line, and has
+    /// moved onto that line already.
+    cursor_carried: bool,
 }
 
 impl Width {
@@ -105,7 +109,12 @@ fn to_i64(n: usize) -> i64 {
 pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     let rows = usize::from(screen.grid.rows());
     let old_cols = usize::from(screen.grid.cols());
-    let mut lines: Vec<Vec<Slot>> = screen.history.rows.drain(..).map(slots).collect();
+    let mut lines: Vec<Vec<Slot>> = screen
+        .history
+        .rows
+        .drain(..)
+        .map(|r| slots(Arc::unwrap_or_clone(r)))
+        .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
     let mut cursor_col = usize::from(screen.cursor.col);
     if cols < 2 {
@@ -128,6 +137,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
         },
         offset: screen.history.offset(),
         limit: screen.history.limit(),
+        cursor_carried: false,
     };
     let lines = if state.cols > old_cols {
         grow(&mut state, lines)
@@ -136,7 +146,10 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     };
     let history_len = lines.len() - rows;
     let mut lines = lines.into_iter().map(row);
-    screen.history.rows.extend(lines.by_ref().take(history_len));
+    screen
+        .history
+        .rows
+        .extend(lines.by_ref().take(history_len).map(Arc::new));
     screen.history.set_offset(state.offset);
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);
@@ -337,7 +350,7 @@ fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     for (index, mut line) in lines.into_iter().enumerate() {
         let below = count - 1 - index;
         if let Some(mut front) = carried.take() {
-            if state.is_cursor_line(below) {
+            if state.is_cursor_line(below) && !mem::take(&mut state.cursor_carried) {
                 state.cursor.col += front.len();
             }
             front.append(&mut line);
@@ -373,11 +386,13 @@ fn split(
             }
         };
         let last = state.cols - 1;
+        let mut kept = state.cols;
         if line.len() >= state.cols && line[last].is_wide() {
             if state.cols < 2 {
                 make_too_wide(&mut line[last]);
             } else {
                 rest.insert(0, mem::replace(&mut line[last], Slot::padding()));
+                kept = last;
             }
         }
         if rest.last().is_some_and(|s| s.padding) {
@@ -399,27 +414,39 @@ fn split(
             if let Some(end) = rest.last_mut() {
                 end.wrap = false;
             }
+            carry_cursor(state, below, kept);
             return Some(rest);
         }
-        new_line_under(state, below);
+        new_line_under(state, below, kept);
         rest.resize_with(state.cols.max(rest.len()), Slot::default);
         line = rest;
     }
 }
 
-/// A line was added at `below`: a cursor on or under it rises with the
-/// lines above it, or moves onto the new line when it is past the width,
-/// and a view that shows it moves back with it.
-fn new_line_under(state: &mut Width, below: usize) {
+/// A line was added at `below`, after the `kept` cells left on it: a
+/// cursor on or under it rises with the lines above it, or moves onto the
+/// new line when it is past them, and a view that shows it moves back with
+/// it.
+fn new_line_under(state: &mut Width, below: usize, kept: usize) {
     let on_line = state.is_cursor_line(below);
-    if (on_line && state.cursor.col < state.cols) || state.is_under_cursor(below) {
+    if (on_line && state.cursor.col < kept) || state.is_under_cursor(below) {
         state.cursor.row = (state.cursor.row - 1).max(0);
     }
-    if on_line && state.cursor.col >= state.cols {
-        state.cursor.col -= state.cols;
+    if on_line && state.cursor.col >= kept {
+        state.cursor.col -= kept;
     }
     if below < state.offset {
         state.offset += 1;
+    }
+}
+
+/// The cells after the `kept` ones left on line `below` were carried to
+/// the start of the next line: a cursor on them goes with them.
+fn carry_cursor(state: &mut Width, below: usize, kept: usize) {
+    if state.is_cursor_line(below) && state.cursor.col >= kept {
+        state.cursor.row += 1;
+        state.cursor.col -= kept;
+        state.cursor_carried = true;
     }
 }
 

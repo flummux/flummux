@@ -84,9 +84,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
 /// - X12 what DECSC saves: with origin mode off and no feed sending SO,
 ///   both are the same whenever a cursor is saved and restored.
-/// - X16 rejoining wrapped lines, X18 coloured blanks left after widening:
-///   they show only when the columns change, and resizes here change only
-///   the rows. The hand-written `Resize` cases and flummux-term's own tests
+/// - X16 rejoining wrapped lines, X18 coloured blanks left after widening,
+///   X20 the cursor moving with cells narrowing carries or pads: they show
+///   only when the columns change, and resizes here change only the rows. The hand-written `Resize` cases and flummux-term's own tests
 ///   cover column changes.
 /// - X17 a wrapped line's continuation removed: a row shrink can still cut
 ///   one off, leaving the oracle a wrap marker on the last row. Rows-only

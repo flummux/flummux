@@ -257,6 +257,18 @@ fn assert_golden(expected: &str, actual: &str, at: &str) {
     );
 }
 
+/// Cases whose answer X20 changes: the cursor goes with cells that
+/// narrowing carries to the next row or moves past a wide character's
+/// padding, where the oracle left it behind. They still run, with the
+/// invariants checked, and their feeds still make up composed streams, but
+/// they have no golden file; flummux-term's own tests pin the behaviour.
+const X20: &[&str] = &[
+    "a wide character that wrapped leaves padding",
+    "padding is dropped when the wide character is overwritten",
+    "the cursor in the middle of a wrapped line",
+    "a wide character moves down and back up",
+];
+
 /// Every hand-written and captured case of `feature`, of which there must
 /// be at least one.
 fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
@@ -274,7 +286,13 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
 fn check_features(features: &[Feature]) {
     for &feature in features {
         for case in cases_of(feature) {
-            check(case, &case.file_name(), 0..8, 1);
+            if X20.contains(&case.name) {
+                for seed in 0..8 {
+                    run(case, seed, 1);
+                }
+            } else {
+                check(case, &case.file_name(), 0..8, 1);
+            }
         }
     }
 }
@@ -431,6 +449,7 @@ mod tests {
             .iter()
             .copied()
             .flatten()
+            .filter(|case| !X20.contains(&case.name))
             .map(Case::file_name)
             .chain((0..COMPOSED_SEEDS).map(composed_file))
             .collect();
