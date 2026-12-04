@@ -125,10 +125,8 @@ pub(crate) fn align_test(emu: &mut Emulator) {
         ch: 'E',
         ..Cell::default()
     };
-    for row in 0..emu.grid.rows() {
-        emu.grid.reset_row(row, &fill);
-    }
-    emu.wrote(usize::from(emu.grid.rows()) * usize::from(emu.grid.cols()));
+    let area = emu.grid.fill_rows(0..emu.grid.rows(), &fill);
+    emu.wrote(area);
     emu.region = Region::full(emu.grid.rows());
     cursor::goto_origin(emu, 0, 0);
 }
@@ -290,11 +288,8 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
 /// Replaces rows `from..to` with blank rows.
 fn reset_rows(emu: &mut Emulator, from: u16, to: u16) {
     let blank = blank(emu);
-    for row in from..to {
-        emu.grid.reset_row(row, &blank);
-    }
-    let rows = usize::from(to.saturating_sub(from));
-    emu.wrote(rows * usize::from(emu.grid.cols()));
+    let area = emu.grid.fill_rows(from..to, &blank);
+    emu.wrote(area);
 }
 
 /// What erased cells become: a blank in the pen's background.

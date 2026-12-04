@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::Grid;
 use flummux_protocol::{Cell, Color};
 
@@ -18,6 +20,30 @@ fn labels(grid: &Grid) -> String {
     (0..grid.rows())
         .map(|row| grid.cell(row, 0).unwrap().ch)
         .collect()
+}
+
+#[test]
+fn filled_rows_share_one_row_until_one_is_written() {
+    let mut grid = grid_with_rows("abcd");
+    let x = Cell {
+        ch: 'x',
+        ..Cell::default()
+    };
+    assert_eq!(grid.fill_rows(1..3, &x), 4);
+    assert!(Arc::ptr_eq(&grid.rows[1], &grid.rows[2]));
+    assert_eq!(labels(&grid), "axxd");
+    grid.cell_mut(2, 0).unwrap().ch = 'y';
+    assert_eq!(labels(&grid), "axyd");
+    assert_eq!(grid.fill_rows(3..9, &x), 2, "rows past the screen are none");
+}
+
+#[test]
+fn rows_in_use_looks_past_shared_blank_rows() {
+    let mut grid = grid_with_rows("ab");
+    grid.fill_rows(0..2, &Cell::default());
+    assert_eq!(grid.rows_in_use(), 0);
+    grid.cell_mut(0, 0).unwrap().ch = 'a';
+    assert_eq!(grid.rows_in_use(), 1);
 }
 
 #[test]
