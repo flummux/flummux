@@ -11,8 +11,9 @@ use std::fmt::Write as _;
 
 use flummux_protocol::{CellWidth, MAX_ZEROWIDTH, Size};
 
+use super::alacritty::AlacrittyScreen;
 use super::term::TermScreen;
-use super::{AlacrittyScreen, Screen, Snapshot};
+use super::{Screen, Snapshot};
 use seed::Rng;
 
 /// The group of behaviour a case exercises.
