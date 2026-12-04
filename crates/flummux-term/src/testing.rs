@@ -1,0 +1,32 @@
+//! Helpers shared by the unit tests.
+
+use flummux_protocol::Cell;
+
+use crate::{Config, Size, Terminal};
+
+/// The configuration tests use unless they test a limit.
+pub(crate) const CONFIG: Config = Config { history: 100 };
+
+/// A `cols` x `rows` terminal fed `bytes`.
+pub(crate) fn term(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
+    let mut t = Terminal::new(Size::new(cols, rows), CONFIG);
+    t.feed(bytes);
+    t
+}
+
+/// The base characters of view row `row`, trailing spaces trimmed.
+pub(crate) fn text(t: &Terminal, row: u16) -> String {
+    let line: String = t.view_row(row).iter().map(|c| c.ch).collect();
+    line.trim_end_matches(' ').to_owned()
+}
+
+/// View cell (`row`, `col`).
+pub(crate) fn cell(t: &Terminal, row: u16, col: u16) -> &Cell {
+    &t.view_row(row)[usize::from(col)]
+}
+
+/// The cursor's (row, column).
+pub(crate) fn at(t: &Terminal) -> (u16, u16) {
+    let c = t.cursor();
+    (c.row, c.col)
+}
