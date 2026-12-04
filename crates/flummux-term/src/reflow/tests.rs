@@ -240,20 +240,19 @@ fn x9_a_wide_char_cut_by_narrowing_the_alternate_screen_leaves_no_orphan() {
     assert_eq!(cell(&t, 0, 2).ch, 'c');
 }
 
-#[test]
-fn x17_sd_inside_a_region_ends_the_line_above_it() {
-    let mut t = term(4, 4, b"abcde\x1b[2;4r\x1b[T");
-    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+/// Asserts that `abcde`, wrapped at 4 columns and then lowered a row by
+/// `lower` from row 2, keeps its rows apart when widened (X17).
+fn x17_lowered_under_a_wrap(lower: &[u8]) {
+    let mut t = term(4, 4, &[b"abcde".as_slice(), lower].concat());
+    assert_eq!(rows(&t), ["abcd", "", "e", ""], "{lower:?}");
     t.resize(Size::new(8, 4));
-    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+    assert_eq!(rows(&t), ["abcd", "", "e", ""], "{lower:?}");
 }
 
 #[test]
-fn x17_il_ends_the_line_above_the_cursor_row() {
-    let mut t = term(4, 4, b"abcde\x1b[2;1H\x1b[L");
-    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
-    t.resize(Size::new(8, 4));
-    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+fn x17_sd_and_il_end_the_line_above_the_rows_they_lower() {
+    x17_lowered_under_a_wrap(b"\x1b[2;4r\x1b[T");
+    x17_lowered_under_a_wrap(b"\x1b[2;1H\x1b[L");
 }
 
 #[test]
