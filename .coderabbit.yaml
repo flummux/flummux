@@ -1,0 +1,4 @@
+reviews:
+  path_filters:
+    - "!crates/flummux-server/src/screen/golden/*.txt"
+    - "!**/test.rs"
