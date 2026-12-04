@@ -1,0 +1,14 @@
+size 5x4
+cursor Cursor { row: 3, col: 2, visible: true }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 0
+replies ""
+|abcdf|
+|g    |
+|abcdf|
+|xyab |
+0:
+1:
+2: 4:\u{301}
+3:

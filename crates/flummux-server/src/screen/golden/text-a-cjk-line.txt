@@ -1,0 +1,14 @@
+size 10x4
+cursor Cursor { row: 3, col: 4, visible: true }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 0
+replies ""
+|キ ス ト を 表 |
+|示 す る     |
+|한 국 어  텍  |
+|스 트       |
+0: (0, 1, Default, Default, Attrs(0), Wide) (1, 1, Default, Default, Attrs(0), WideSpacer) (2, 1, Default, Default, Attrs(0), Wide) (3, 1, Default, Default, Attrs(0), WideSpacer) (4, 1, Default, Default, Attrs(0), Wide) (5, 1, Default, Default, Attrs(0), WideSpacer) (6, 1, Default, Default, Attrs(0), Wide) (7, 1, Default, Default, Attrs(0), WideSpacer) (8, 1, Default, Default, Attrs(0), Wide) (9, 1, Default, Default, Attrs(0), WideSpacer)
+1: (0, 1, Default, Default, Attrs(0), Wide) (1, 1, Default, Default, Attrs(0), WideSpacer) (2, 1, Default, Default, Attrs(0), Wide) (3, 1, Default, Default, Attrs(0), WideSpacer) (4, 1, Default, Default, Attrs(0), Wide) (5, 1, Default, Default, Attrs(0), WideSpacer)
+2: (0, 1, Default, Default, Attrs(0), Wide) (1, 1, Default, Default, Attrs(0), WideSpacer) (2, 1, Default, Default, Attrs(0), Wide) (3, 1, Default, Default, Attrs(0), WideSpacer) (4, 1, Default, Default, Attrs(0), Wide) (5, 1, Default, Default, Attrs(0), WideSpacer) (7, 1, Default, Default, Attrs(0), Wide) (8, 1, Default, Default, Attrs(0), WideSpacer)
+3: (0, 1, Default, Default, Attrs(0), Wide) (1, 1, Default, Default, Attrs(0), WideSpacer) (2, 1, Default, Default, Attrs(0), Wide) (3, 1, Default, Default, Attrs(0), WideSpacer)

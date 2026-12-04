@@ -1,0 +1,22 @@
+size 20x8
+cursor Cursor { row: 3, col: 5, visible: false }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 30
+replies "\x1b[1;2R\x1b[0n\x1b[?6c\x1b[8;6;20t\x1b[?25;1$y\x1b[?7;1$y\x1b[?7;1$y\x1b[?7;1$y\x1b[?7;2$y\x1b[?7;1$y\x1b[8;8R\x1b[10;3R\x1b[3;5R\x1b[3;5R\x1b[2;2R\x1b[8;10;20t\x1b[3;5R\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y\x1b[?1006;2$y\x1b[?1005;1$y\x1b[?1005;2$y\x1b[?1006;1$y\x1b[?1006;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1;2$y\x1b[?3;0$y\x1b[?6;2$y\x1b[?7;1$y\x1b[?12;2$y\x1b[?25;1$y\x1b[?1000;2$y\x1b[?1002;2$y\x1b[?1003;2$y\x1b[?1004;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1007;2$y\x1b[?1042;1$y\x1b[?1049;2$y\x1b[?2004;2$y\x1b[4;2$y\x1b[20;2$y\x1b[?4;0$y\x1b[4;2$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1049;1$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1042;1$y\x1b[?1042;1$y\x1b[?1042;1$y\x1b[?1042;2$y\x1b[?1042;1$y\x1b[8;2R\x1b[0n\x1b[?6c\x1b[8;8;20t\x1b[?25;1$y\x1b[?1006;2$y\x1b[?1005;1$y\x1b[?1005;2$y\x1b[?1006;1$y\x1b[?1006;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[0n\x1b[6;3R\x1b[0n\x1b[6;3R\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?1005;2$y\x1b[?1005;1$y\x1b[?1005;1$y\x1b[?1005;2$y\x1b[?1005;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y"
+|line 12             |
+|line 13             |
+|line 14             |
+|ybabcbcdprimary     |
+|lice twoabcabcabca	b|
+|lindea7             |
+|line 18             |
+|line 19             |
+0:
+1:
+2:
+3: (3, 1, Default, Default, Attrs(64), Normal)
+4: (2, 1, Indexed(2), Default, Attrs(32), Normal) (9, 1, Default, Default, Attrs(8), Normal) (12, 1, Default, Default, Attrs(1), Normal) (15, 1, Rgb(1, 2, 3), Default, Attrs(0), Normal) (17, 1, Indexed(2), Default, Attrs(32), Normal) (19, 1, Indexed(2), Default, Attrs(32), Normal)
+5: (3, 1, Indexed(2), Default, Attrs(32), Normal) (4, 1, Default, Default, Attrs(128), Normal) (5, 1, Indexed(1), Indexed(4), Attrs(129), Normal)
+6:
+7:

@@ -1,0 +1,478 @@
+//! Golden tests: each case is fed to a `TermScreen`, and what a caller can
+//! observe after its last step (the snapshot, the replies, the pane modes
+//! and the scroll position) must equal the case's file in `golden/`.
+//!
+//! The files are the answers of `alacritty_terminal`, the emulator panes ran
+//! on before `flummux-term`, written out before it was removed. Where
+//! flummux-term deliberately differs from it, its own tests pin the
+//! behaviour, and no case here reaches it. `FLUMMUX_BLESS=1` rewrites the
+//! files from `TermScreen`, so a blessed change must be one of those
+//! deliberate differences.
+
+mod corpus;
+mod hazard;
+mod oracle;
+mod seed;
+
+use std::fmt::Write as _;
+use std::ops::Range;
+use std::path::PathBuf;
+
+use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH, Size};
+
+use super::term::TermScreen;
+use super::{Screen, Snapshot};
+use seed::Rng;
+
+/// The group of behaviour a case exercises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Feature {
+    /// Printing, wrapping, wide characters, marks and the basic controls.
+    Text,
+    /// Cursor motion and tab stops.
+    Cursor,
+    /// Erasing, inserting and deleting cells and rows, and insert mode.
+    Edit,
+    /// Scroll regions, index and reverse index, origin and wrap modes, save
+    /// and restore, reset and the alignment test.
+    Region,
+    /// Character sets and the DEC special graphics map.
+    Charset,
+    /// Colours and attributes, and what erasing and scrolling take from the
+    /// pen.
+    Sgr,
+    /// DEC private and ANSI modes, the keypad and the cursor's look.
+    Modes,
+    /// Everything the terminal answers, and the queries it leaves alone.
+    Replies,
+    /// The alternate screen: what belongs to each screen and what they
+    /// share.
+    AltScreen,
+    /// History, the scrolled-back view, and how output moves it.
+    Scrollback,
+    /// Size changes: reflow, history, the cursor and the view.
+    Resize,
+    /// Output captured from real programs: a shell, vim, less and htop.
+    Apps,
+    /// Fragments of the other cases, composed by a seed.
+    Composed,
+}
+
+/// One thing done to the screen.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Step {
+    /// Program output, split into reads by the seed.
+    Feed(&'static [u8]),
+    /// Moves the view this many lines back into history, or towards the
+    /// live screen when negative.
+    Scroll(i32),
+    /// Returns the view to the live screen.
+    ResetScroll,
+    /// Changes the size to this many columns by rows.
+    Resize(u16, u16),
+}
+
+/// A named sequence of steps run on a fresh screen.
+#[derive(Debug)]
+pub(super) struct Case<'a> {
+    /// Shown on failure, and part of the golden file's name.
+    pub(super) name: &'static str,
+    /// The group it belongs to.
+    pub(super) feature: Feature,
+    /// Starting size, columns by rows.
+    pub(super) size: (u16, u16),
+    /// Lines of history kept.
+    pub(super) history: usize,
+    /// What is done, in order.
+    pub(super) steps: &'a [Step],
+}
+
+impl Case<'_> {
+    /// The golden file's name: the feature and the case's name, in lower
+    /// case. Semicolons become `+` and colons `=`, so SGR parameter lists
+    /// keep their own files, and every run of other characters becomes a
+    /// dash.
+    fn file_name(&self) -> String {
+        let mut slug = format!("{:?}-", self.feature).to_lowercase();
+        for c in self.name.chars() {
+            match c {
+                ';' => slug.push('+'),
+                ':' => slug.push('='),
+                c if c.is_ascii_alphanumeric() => slug.push(c.to_ascii_lowercase()),
+                _ if slug.ends_with('-') => {}
+                _ => slug.push('-'),
+            }
+        }
+        format!("{}.txt", slug.trim_end_matches('-'))
+    }
+}
+
+/// The text of `s`, a row per line between bars.
+fn rows(s: &Snapshot) -> String {
+    let mut out = String::new();
+    for row in s.cells.chunks(usize::from(s.size.cols.max(1))) {
+        out.push('|');
+        out.extend(row.iter().map(|cell| cell.ch));
+        out.push_str("|\n");
+    }
+    out
+}
+
+/// The cells of `row` that differ from a blank in more than their
+/// character, as runs of equal colours, attributes and width, and then the
+/// combining marks of each cell that has any.
+fn styles(row: &[Cell]) -> String {
+    let blank = Cell::blank();
+    let style = |c: &Cell| (c.fg, c.bg, c.attrs, c.width);
+    let mut out = String::new();
+    let mut start = 0;
+    while start < row.len() {
+        let len = row[start..]
+            .iter()
+            .take_while(|c| style(c) == style(&row[start]))
+            .count();
+        let cell = &row[start];
+        if style(cell) != style(&blank) {
+            let _ = write!(
+                out,
+                " ({start}, {len}, {:?}, {:?}, {:?}, {:?})",
+                cell.fg, cell.bg, cell.attrs, cell.width
+            );
+        }
+        start += len;
+    }
+    for (col, cell) in row.iter().enumerate() {
+        if !cell.zerowidth.is_empty() {
+            let marks: String = cell.zerowidth.iter().collect();
+            let _ = write!(out, " {col}:{}", marks.escape_unicode());
+        }
+    }
+    out
+}
+
+/// Everything a caller can observe of `screen`, with `replies` the bytes
+/// its feeds answered with: a header, the text, then each row's styles.
+pub(super) fn dump(screen: &dyn Screen, replies: &[u8]) -> String {
+    let s = screen.snapshot();
+    let (offset, history) = screen.scroll_position();
+    let mut out = format!(
+        "size {}x{}\ncursor {:?}\nmodes {:?}\npane modes {:?}\nscroll {offset} of {history}\nreplies \"{}\"\n",
+        s.size.cols,
+        s.size.rows,
+        s.cursor,
+        s.modes,
+        screen.pane_modes(),
+        replies.escape_ascii()
+    );
+    out.push_str(&rows(&s));
+    for (r, row) in s.cells.chunks(usize::from(s.size.cols.max(1))).enumerate() {
+        let _ = writeln!(out, "{r}:{}", styles(row));
+    }
+    out
+}
+/// Where the golden files are.
+fn golden_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/screen/golden")
+}
+
+/// Whether `FLUMMUX_BLESS=1` asks for the golden files to be rewritten.
+fn blessing() -> bool {
+    std::env::var_os("FLUMMUX_BLESS").is_some_and(|v| v == "1")
+}
+
+/// Makes the screen a case runs on, from its size and history.
+type NewScreen = fn(Size, usize) -> Box<dyn Screen>;
+
+/// A `TermScreen`.
+fn term_screen(size: Size, history: usize) -> Box<dyn Screen> {
+    Box::new(TermScreen::new(size, history))
+}
+
+/// Runs `case` on a screen from `new` with reads split by `seed`, checking
+/// the snapshot's invariants after every `stride`th read and after every
+/// step. Returns the dump after the last step.
+fn run(new: NewScreen, case: &Case<'_>, seed: u64, stride: usize) -> String {
+    let mut screen = new(Size::new(case.size.0, case.size.1), case.history);
+    let mut replies = Vec::new();
+    let mut rng = Rng::new(seed);
+    let stride = stride.max(1);
+    for (index, step) in case.steps.iter().enumerate() {
+        let at = |detail: &str| {
+            format!(
+                "{:?} case `{}`, seed {seed}, step {index}{detail}",
+                case.feature, case.name
+            )
+        };
+        match step {
+            Step::Feed(bytes) => {
+                let chunks = seed::split(bytes, &mut rng);
+                for (n, chunk) in chunks.iter().enumerate() {
+                    replies.extend(screen.feed(chunk));
+                    if (n + 1) % stride == 0 {
+                        assert_invariants(&screen.snapshot(), &at(&format!(", read {n}")));
+                    }
+                }
+            }
+            Step::Scroll(lines) => screen.scroll(*lines),
+            Step::ResetScroll => screen.reset_scroll(),
+            Step::Resize(cols, rows) => screen.resize(Size::new(*cols, *rows)),
+        }
+        assert_invariants(&screen.snapshot(), &at(""));
+    }
+    dump(screen.as_ref(), &replies)
+}
+
+/// Runs `case` on screens from `new`, once per seed in `splits`, and
+/// asserts each dump equals the golden file `file`. When blessing, the
+/// first seed's dump is written to the file first.
+fn check(new: NewScreen, case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
+    let path = golden_dir().join(file);
+    let mut expected = None;
+    for seed in splits {
+        let actual = run(new, case, seed, stride);
+        let expected = expected.get_or_insert_with(|| {
+            if blessing() {
+                std::fs::write(&path, &actual)
+                    .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+            }
+            std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                panic!("reading {}: {e}; FLUMMUX_BLESS=1 writes it", path.display())
+            })
+        });
+        assert_golden(expected, &actual, &format!("`{file}`, seed {seed}"));
+    }
+}
+
+/// Asserts `actual` equals `expected`, naming the first line that differs.
+fn assert_golden(expected: &str, actual: &str, at: &str) {
+    if expected == actual {
+        return;
+    }
+    let line = expected
+        .lines()
+        .zip(actual.lines())
+        .position(|(e, a)| e != a)
+        .unwrap_or_else(|| expected.lines().count().min(actual.lines().count()));
+    panic!(
+        "{at}: differs from its golden file at line {}\n--- golden\n{expected}--- actual\n{actual}",
+        line + 1
+    );
+}
+
+/// Every hand-written and captured case of `feature`, of which there must
+/// be at least one.
+fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
+    let cases: Vec<_> = corpus::CASES
+        .iter()
+        .copied()
+        .flatten()
+        .filter(|c| c.feature == feature)
+        .collect();
+    assert!(!cases.is_empty(), "no cases for {feature:?}");
+    cases
+}
+
+/// Checks every case of each of `features` on screens from `new`, under
+/// each split seed in `splits`.
+fn check_features(new: NewScreen, features: &[Feature], splits: &Range<u64>) {
+    for &feature in features {
+        for case in cases_of(feature) {
+            check(new, case, &case.file_name(), splits.clone(), 1);
+        }
+    }
+}
+
+/// How many reads of a captured stream pass between checks.
+const APP_STRIDE: usize = 64;
+
+/// Checks every captured app stream on screens from `new`, under each
+/// split seed in `splits`.
+fn check_apps(new: NewScreen, splits: &Range<u64>) {
+    for case in cases_of(Feature::Apps) {
+        check(new, case, &case.file_name(), splits.clone(), APP_STRIDE);
+    }
+}
+
+/// How many composed streams there are, each with its own seed.
+const COMPOSED_SEEDS: u64 = 64;
+
+/// The steps a composed stream takes.
+const COMPOSED_LEN: usize = 200;
+
+/// The golden file of the composed stream of `seed`.
+fn composed_file(seed: u64) -> String {
+    format!("composed-{seed:02}.txt")
+}
+
+/// Checks every composed stream on screens from `new`, each split by its
+/// own seed.
+fn check_composed(new: NewScreen) {
+    for seed in 0..COMPOSED_SEEDS {
+        let steps = seed::compose(seed, COMPOSED_LEN);
+        let case = Case {
+            name: "composed",
+            feature: Feature::Composed,
+            size: seed::COMPOSED_SIZE,
+            history: 30,
+            steps: &steps,
+        };
+        check(new, &case, &composed_file(seed), seed..seed + 1, 1);
+    }
+}
+
+/// Asserts what every snapshot must hold: within each row, every `Wide`
+/// is followed by its `WideSpacer` and every spacer follows a `Wide`; no
+/// cell has more than [`MAX_ZEROWIDTH`] marks; the cursor is on the grid.
+/// `at` says where in a case this is.
+fn assert_invariants(s: &Snapshot, at: &str) {
+    let cols = usize::from(s.size.cols);
+    assert_eq!(s.cells.len(), s.size.area(), "{at}: cell count");
+    for (r, row) in s.cells.chunks(cols).enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            let next = row.get(c + 1).map(|n| n.width);
+            let prev = c.checked_sub(1).map(|p| row[p].width);
+            match cell.width {
+                CellWidth::Wide => assert_eq!(
+                    next,
+                    Some(CellWidth::WideSpacer),
+                    "{at}: Wide at ({r}, {c}) has no spacer\n{}",
+                    rows(s)
+                ),
+                CellWidth::WideSpacer => assert_eq!(
+                    prev,
+                    Some(CellWidth::Wide),
+                    "{at}: spacer at ({r}, {c}) has no Wide\n{}",
+                    rows(s)
+                ),
+                CellWidth::Normal => {}
+            }
+            assert!(
+                cell.zerowidth.len() <= MAX_ZEROWIDTH,
+                "{at}: ({r}, {c}) has {} marks",
+                cell.zerowidth.len()
+            );
+        }
+    }
+    assert!(
+        s.cursor.row < s.size.rows && s.cursor.col < s.size.cols,
+        "{at}: cursor {:?} off a {:?} grid",
+        s.cursor,
+        s.size
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use flummux_protocol::{Cursor, TermModes};
+
+    use super::*;
+
+    /// A 2 by 2 snapshot with a `Wide` at the end of the first row and its
+    /// spacer at the start of the second.
+    fn split_wide() -> Snapshot {
+        let wide = Cell {
+            ch: '中',
+            width: CellWidth::Wide,
+            ..Cell::blank()
+        };
+        let spacer = Cell {
+            width: CellWidth::WideSpacer,
+            ..Cell::blank()
+        };
+        Snapshot {
+            size: Size::new(2, 2),
+            cells: vec![Cell::blank(), wide, spacer, Cell::blank()],
+            cursor: Cursor {
+                row: 0,
+                col: 0,
+                visible: true,
+            },
+            modes: TermModes::default(),
+        }
+    }
+
+    #[test]
+    fn text_cursor_edit_regions_charsets_and_sgr_match_their_goldens() {
+        check_features(
+            term_screen,
+            &[
+                Feature::Text,
+                Feature::Cursor,
+                Feature::Edit,
+                Feature::Region,
+                Feature::Charset,
+                Feature::Sgr,
+            ],
+            &(0..8),
+        );
+    }
+
+    #[test]
+    fn modes_and_replies_match_their_goldens() {
+        check_features(
+            term_screen,
+            &[Feature::Modes, Feature::Replies, Feature::AltScreen],
+            &(0..8),
+        );
+    }
+
+    #[test]
+    fn scrollback_matches_its_goldens() {
+        check_features(term_screen, &[Feature::Scrollback], &(0..8));
+    }
+
+    #[test]
+    fn resize_matches_its_goldens() {
+        check_features(term_screen, &[Feature::Resize], &(0..8));
+    }
+
+    #[test]
+    fn apps_match_their_goldens() {
+        check_apps(term_screen, &(0..2));
+    }
+
+    #[test]
+    fn composed_streams_match_their_goldens() {
+        check_composed(term_screen);
+    }
+
+    #[test]
+    fn every_golden_file_belongs_to_exactly_one_case() {
+        let names: Vec<String> = corpus::CASES
+            .iter()
+            .copied()
+            .flatten()
+            .map(Case::file_name)
+            .chain((0..COMPOSED_SEEDS).map(composed_file))
+            .collect();
+        let unique: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        assert_eq!(unique.len(), names.len(), "two cases share a golden file");
+        let on_disk: Vec<String> = std::fs::read_dir(golden_dir())
+            .expect("the golden directory is readable")
+            .map(|entry| entry.expect("a readable entry").path())
+            .filter(|path| path.extension().is_some_and(|e| e == "txt"))
+            .filter_map(|path| path.file_name()?.to_str().map(str::to_owned))
+            .collect();
+        let on_disk: BTreeSet<&str> = on_disk.iter().map(String::as_str).collect();
+        assert_eq!(
+            on_disk, unique,
+            "golden files without a case, or cases without one"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "has no spacer")]
+    fn invariants_reject_a_wide_char_split_across_rows() {
+        assert_invariants(&split_wide(), "test");
+    }
+
+    #[test]
+    #[should_panic(expected = "off a")]
+    fn invariants_reject_a_cursor_off_the_grid() {
+        let mut s = TermScreen::new(Size::new(2, 2), 0).snapshot();
+        s.cursor.col = 2;
+        assert_invariants(&s, "test");
+    }
+}

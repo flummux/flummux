@@ -151,7 +151,7 @@ fn printing_into_the_last_column_clears_wrapped() {
 
 /// Counts write cells, so only the sequences that write cells (`@ P X L M S
 /// T` and REP) are tested by it. The motion and tab sequences (`A B C D I Z`)
-/// write none and pass trivially; the differential corpus checks where their
+/// write none and pass trivially; the golden corpus checks where their
 /// counts leave the cursor.
 #[test]
 fn huge_counts_do_bounded_work() {

@@ -11,7 +11,7 @@ mod capped;
 #[cfg(test)]
 mod convert;
 #[cfg(test)]
-mod differential;
+mod golden;
 mod term;
 
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
