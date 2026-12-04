@@ -3,7 +3,7 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{charset, cursor, edit, modes, print};
+use crate::{charset, cursor, edit, modes, print, sgr};
 
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
@@ -102,6 +102,7 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         }
         'S' => edit::scroll_up(emu, count),
         'T' => edit::scroll_down(emu, count),
+        'm' => sgr::apply(params, &mut emu.pen),
         's' => cursor::save(emu),
         'u' => cursor::restore(emu),
         _ => {}

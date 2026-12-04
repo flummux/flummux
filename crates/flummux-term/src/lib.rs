@@ -15,6 +15,7 @@ mod grid;
 mod modes;
 mod perform;
 mod print;
+mod sgr;
 mod terminal;
 #[cfg(test)]
 mod testing;
