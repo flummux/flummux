@@ -3,7 +3,7 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{charset, cursor, edit, modes, print, sgr};
+use crate::{charset, cursor, edit, modes, print, reply, sgr};
 
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
@@ -40,9 +40,17 @@ impl vte::Perform for Performer<'_> {
         if ignore || intermediates.len() > MAX_INTERMEDIATES {
             return;
         }
-        match intermediates {
-            [] => csi(self.emu, params, action),
-            [b'?'] => private(self.emu, params, action),
+        let emu = &mut *self.emu;
+        if action == 'c' {
+            reply::device_attributes(emu, params, intermediates.first().copied());
+            return;
+        }
+        match (intermediates, action) {
+            ([], _) => csi(emu, params, action),
+            ([b'?'], _) => private(emu, params, action),
+            ([b'$'], 'p') => modes::report_ansi(emu, param(params, 0, 0)),
+            ([b'?', b'$'], 'p') => modes::report_private(emu, param(params, 0, 0)),
+            ([b' '], 'q') => modes::cursor_style(emu, param(params, 0, 0)),
             _ => {}
         }
     }
@@ -57,7 +65,10 @@ impl vte::Perform for Performer<'_> {
                 cursor::carriage_return(emu);
             }
             ([], b'M') => edit::reverse_index(emu),
+            ([], b'Z') => reply::identify(emu),
             ([], b'c') => emu.reset(),
+            ([], b'=') => emu.modes.app_keypad = true,
+            ([], b'>') => emu.modes.app_keypad = false,
             ([], b'7') => cursor::save(emu),
             ([], b'8') => cursor::restore(emu),
             ([b'#'], b'8') => edit::align_test(emu),
@@ -103,6 +114,8 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         'S' => edit::scroll_up(emu, count),
         'T' => edit::scroll_down(emu, count),
         'm' => sgr::apply(params, &mut emu.pen),
+        'n' => reply::device_status(emu, param(params, 0, 0)),
+        't' => reply::window_operation(emu, param(params, 0, 1)),
         's' => cursor::save(emu),
         'u' => cursor::restore(emu),
         _ => {}

@@ -35,3 +35,9 @@ pub(crate) fn at(t: &Terminal) -> (u16, u16) {
 pub(crate) fn rows(t: &Terminal) -> Vec<String> {
     (0..t.size().rows).map(|row| text(t, row)).collect()
 }
+
+/// What a `cols` x `rows` terminal writes back when fed `bytes`.
+pub(crate) fn replies(cols: u16, rows: u16, bytes: &[u8]) -> String {
+    let mut t = Terminal::new(Size::new(cols, rows), CONFIG);
+    String::from_utf8_lossy(&t.feed(bytes)).into_owned()
+}
