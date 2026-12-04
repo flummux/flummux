@@ -19,7 +19,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signa
 tracing = { workspace = true }
 
 [dev-dependencies]
-alacritty_terminal = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 

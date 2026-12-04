@@ -87,6 +87,7 @@ Consequences:
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in three blocks (see below). |
+| `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
@@ -95,34 +96,36 @@ Dependency direction:
                  flummux (bin: composition root)
                /        |          \
    flummux-client  flummux-server  flummux-mcp     ← independent of each other
+              |         |          |
+              |    flummux-term    |               ← the server's emulator
                \        |          /
    flummux-protocol  flummux-config  flummux-pty    ← leaves
 ```
 
 The client and MCP bridge depend only on `flummux-protocol`. The server also
-depends on `flummux-config` and `flummux-pty`. The front ends never call into the server's code
-or each other's: they talk to the server over the socket. These rules, plus
-the confinement of `alacritty_terminal`, `rmcp` and `crossterm` to their
+depends on `flummux-config`, `flummux-pty` and `flummux-term`. `flummux-term`
+depends only on `flummux-protocol`, whose cell types it uses. The front ends
+never call into the server's code or each other's: they talk to the server
+over the socket. These rules, plus the confinement of `vte` and
+`unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review.
 
 ## Key technical decisions
 
-### Terminal emulation: `alacritty_terminal` behind our own trait
+### Terminal emulation: `flummux-term` behind our own trait
 
-Each pane's PTY output is parsed into a screen grid with scrollback. We use
-`alacritty_terminal`, which is mature and well-tested, but its API is not
-designed as a stable public library. It is therefore wrapped in an internal
-`Screen` trait, and **no type from `alacritty_terminal` may appear outside that
-wrapper module**. The renderer, copy mode and the MCP "read pane" tool all go
-through `Screen`. This lets us swap in our own `vte`-based implementation later
-if needed.
+Each pane's PTY output is parsed into a screen grid with scrollback by
+`flummux-term`, our own emulator. It drives `vte`'s low-level parser, so it
+owns the meaning of every sequence. Every count is clamped to the screen
+before any work, so one sequence costs at most the screen's area. The server
+wraps it in an internal `Screen` trait: **no `vte` type appears outside
+`flummux-term`, and no `flummux-term` type outside the server's `screen`
+module**. The renderer, copy mode and the MCP "read pane" tool all go through
+`Screen`.
 
-**Known limitation.** `alacritty_terminal`'s parser (`vte`) repeats a
-character for `CSI n b` (REP) up to 65535 times however large the screen is, so
-hostile or broken output can occupy the server for seconds (about 2 s for each
-64 KiB of such sequences in a release build). Memory stays bounded. Flummux's
-own terminal emulator backend (`flummux-term`), planned, will cap REP at the
-cells remaining on screen.
+`flummux-term` replaced `alacritty_terminal`. Golden files, written from
+alacritty before it was removed, pin the behaviour they shared; the places
+where `flummux-term` deliberately differs are tested directly.
 
 ### PTYs: the `unsafe` exception
 
@@ -254,6 +257,10 @@ warning = true                     # warn when agents are granted dangerous acti
      `display-message` and the reload result, tmux's short command names, and
      the first slice of the CLI (`flummux <command line>`, used by the Neovim
      plugin in `contrib/nvim`).
+   - **3.3, flummux-term (done):** our own terminal emulator in place of
+     `alacritty_terminal`, with synchronized updates (mode 2026) held for at
+     most 150 ms, coalesced rendering under heavy output, and each client
+     frame painted as one synchronized update.
 4. **CLI commands and the MCP bridge**, with policy enforcement and agent
    attribution. The CLI already runs any parseable command line as the human
    (milestone 3.2); this milestone adds scripting-oriented commands and the
