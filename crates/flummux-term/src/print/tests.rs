@@ -142,21 +142,41 @@ fn rep_in_insert_mode_matches_printing_the_copies() {
         (5, 2, "ab中\x1b[2;1H中中\x1b[1;2H\x1b[4h", "中", 3),
         (7, 2, "a中b中\x1b[1;3H\x1b[4h", "中", 2),
     ];
-    for (cols, rows, setup, ch, copies) in cases {
-        let rep = term(cols, rows, format!("{setup}{ch}\x1b[{copies}b").as_bytes());
-        let one_by_one = term(
-            cols,
-            rows,
-            format!("{setup}{}", ch.repeat(copies + 1)).as_bytes(),
+    for case in cases {
+        assert_rep_prints_the_copies(case);
+    }
+}
+
+/// Asserts that, after `setup` on a `cols` x `rows` screen, `ch` and a REP
+/// of `copies` leave the screen as printing `copies + 1` of `ch` does.
+fn assert_rep_prints_the_copies((cols, rows, setup, ch, copies): (u16, u16, &str, &str, usize)) {
+    let rep = term(cols, rows, format!("{setup}{ch}\x1b[{copies}b").as_bytes());
+    let one_by_one = term(
+        cols,
+        rows,
+        format!("{setup}{}", ch.repeat(copies + 1)).as_bytes(),
+    );
+    for row in 0..rows {
+        assert_eq!(
+            rep.view_row(row),
+            one_by_one.view_row(row),
+            "{setup:?} row {row}"
         );
-        for row in 0..rows {
-            assert_eq!(
-                rep.view_row(row),
-                one_by_one.view_row(row),
-                "{setup:?} row {row}"
-            );
-        }
-        assert_eq!(at(&rep), at(&one_by_one), "{setup:?}");
+    }
+    assert_eq!(at(&rep), at(&one_by_one), "{setup:?}");
+}
+
+#[test]
+fn rep_with_a_pending_wrap_above_the_last_row_wraps() {
+    let cases: [(u16, u16, &str, &str, usize); 5] = [
+        (3, 2, "ab", "c", 1),
+        (3, 3, "ab", "c", 6),
+        (4, 2, "ab", "中", 2),
+        (3, 2, "\x1b[2;1Hxyz\x1b[1;1H\x1b[4hab", "c", 1),
+        (3, 2, "\x1b[?7lab", "c", 4),
+    ];
+    for case in cases {
+        assert_rep_prints_the_copies(case);
     }
 }
 
