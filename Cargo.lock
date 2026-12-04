@@ -391,6 +391,7 @@ dependencies = [
 name = "flummux-term"
 version = "0.1.0"
 dependencies = [
+ "flummux-protocol",
  "unicode-width",
  "vte",
 ]

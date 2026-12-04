@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::cell::{Cell, Width};
+use flummux_protocol::{Cell, CellWidth};
+
+use crate::cell::clear_wide;
 
 /// One screen row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,8 +31,8 @@ impl Row {
         for col in 0..self.cells.len() {
             let width = |c: usize| self.cells.get(c).map(|cell| cell.width);
             let orphan = match width(col) {
-                Some(Width::Wide) => width(col + 1) != Some(Width::WideSpacer),
-                Some(Width::WideSpacer) => col == 0 || width(col - 1) != Some(Width::Wide),
+                Some(CellWidth::Wide) => width(col + 1) != Some(CellWidth::WideSpacer),
+                Some(CellWidth::WideSpacer) => col == 0 || width(col - 1) != Some(CellWidth::Wide),
                 _ => false,
             };
             if orphan {
@@ -47,9 +49,9 @@ impl Row {
         let cols = usize::from(cols);
         self.cells.resize(cols, Cell::default());
         if let Some(last) = self.cells.last_mut()
-            && last.width == Width::Wide
+            && last.width == CellWidth::Wide
         {
-            last.clear_wide();
+            clear_wide(last);
         }
     }
 }

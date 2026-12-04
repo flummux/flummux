@@ -1,8 +1,8 @@
 //! The public face of the emulator.
 
-use crate::cell::Cell;
 use crate::grid::Grid;
 use crate::perform::Performer;
+use flummux_protocol::Cell;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,9 +28,6 @@ impl Size {
 pub struct Config {
     /// Lines kept in history once they scroll off the top of the screen.
     pub history: usize,
-    /// Combining marks kept per cell. Marks past this many are dropped as
-    /// they arrive.
-    pub max_marks: usize,
 }
 
 /// Where the cursor is and whether it is shown.
@@ -121,6 +118,10 @@ pub(crate) struct Emulator {
     pub(crate) cursor: CursorState,
     /// The colours and attributes printed characters take.
     pub(crate) pen: Cell,
+    #[expect(
+        dead_code,
+        reason = "scrollback reads the history limit once it exists"
+    )]
     pub(crate) config: Config,
     /// Whether each column is a tab stop.
     pub(crate) tabs: Vec<bool>,

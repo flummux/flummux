@@ -1,5 +1,5 @@
-use crate::Width;
 use crate::testing::{at, cell, term, text};
+use flummux_protocol::CellWidth;
 
 /// Five full rows of ten columns, `a` to `e`, with no wrap pending.
 const FIVE_ROWS: &[u8] = b"\x1b[1;1Haaaaaaaaaa\x1b[2;1Hbbbbbbbbbb\x1b[3;1Hcccccccccc\
@@ -29,15 +29,15 @@ fn x8_dch_past_the_edge_keeps_the_cells_before_the_cursor() {
 fn x9_printing_over_a_half_erased_wide_char_is_printing_on_blanks() {
     let t = term(10, 2, "中\x1b[1G\x1b[Xxy".as_bytes());
     assert_eq!(text(&t, 0), "xy");
-    assert_eq!(cell(&t, 0, 1).width, Width::Normal);
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::Normal);
 }
 
 #[test]
 fn erasing_half_a_wide_char_blanks_both_halves() {
     let t = term(10, 2, "a中\x1b[3G\x1b[X".as_bytes());
     assert_eq!(text(&t, 0), "a");
-    assert_eq!(cell(&t, 0, 1).width, Width::Normal);
-    assert_eq!(cell(&t, 0, 2).width, Width::Normal);
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::Normal);
+    assert_eq!(cell(&t, 0, 2).width, CellWidth::Normal);
 }
 
 #[test]

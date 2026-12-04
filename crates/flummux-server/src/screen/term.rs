@@ -1,7 +1,6 @@
-//! The `flummux-term` emulator behind the [`Screen`] trait, and the
-//! conversion of its types to protocol types.
+//! The `flummux-term` emulator behind the [`Screen`] trait.
 
-use flummux_protocol::{Attrs, Cell, CellWidth, Color, Cursor, MAX_ZEROWIDTH, Size, TermModes};
+use flummux_protocol::{Cursor, Size, TermModes};
 use flummux_term as term;
 
 use super::{MouseReport, PaneModes, Screen, Snapshot};
@@ -14,10 +13,7 @@ pub(super) struct TermScreen {
 impl TermScreen {
     /// A blank screen of `size` keeping `history` lines.
     pub(super) fn new(size: Size, history: usize) -> TermScreen {
-        let config = term::Config {
-            history,
-            max_marks: MAX_ZEROWIDTH,
-        };
+        let config = term::Config { history };
         TermScreen {
             term: term::Terminal::new(term_size(size), config),
         }
@@ -30,51 +26,6 @@ fn term_size(size: Size) -> term::Size {
 
 fn size(s: term::Size) -> Size {
     Size::new(s.cols, s.rows)
-}
-
-fn color(c: term::Color) -> Color {
-    match c {
-        term::Color::Default => Color::Default,
-        term::Color::Indexed(i) => Color::Indexed(i),
-        term::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
-    }
-}
-
-/// The protocol attributes named like the ones set in `$a`. The two sets
-/// give their flags the same names, but not the same bits.
-macro_rules! same_named_attrs {
-    ($a:expr; $($flag:ident),+) => {{
-        let mut out = Attrs::EMPTY;
-        $(
-            if $a.contains(term::Attrs::$flag) {
-                out.insert(Attrs::$flag);
-            }
-        )+
-        out
-    }};
-}
-
-fn attrs(a: term::Attrs) -> Attrs {
-    same_named_attrs!(a; BOLD, DIM, ITALIC, UNDERLINE, REVERSE, HIDDEN, STRIKE)
-}
-
-fn width(w: term::Width) -> CellWidth {
-    match w {
-        term::Width::Normal => CellWidth::Normal,
-        term::Width::Wide => CellWidth::Wide,
-        term::Width::WideSpacer => CellWidth::WideSpacer,
-    }
-}
-
-fn cell(c: &term::Cell) -> Cell {
-    Cell {
-        ch: c.ch,
-        zerowidth: c.marks().to_vec(),
-        width: width(c.width),
-        fg: color(c.fg),
-        bg: color(c.bg),
-        attrs: attrs(c.attrs),
-    }
 }
 
 fn modes(m: term::Modes) -> PaneModes {
@@ -113,7 +64,7 @@ impl Screen for TermScreen {
         let size = self.size();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..size.rows {
-            cells.extend(self.term.view_row(row).iter().map(cell));
+            cells.extend_from_slice(self.term.view_row(row));
         }
         let cursor = self.term.cursor();
         Snapshot {
@@ -148,16 +99,6 @@ impl Screen for TermScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn attributes_map_by_name_not_by_bit() {
-        let mut a = term::Attrs::EMPTY;
-        a.insert(term::Attrs::REVERSE);
-        a.insert(term::Attrs::STRIKE);
-        let out = attrs(a);
-        assert_eq!(out, Attrs::REVERSE | Attrs::STRIKE);
-        assert!(!out.contains(Attrs::BLINK));
-    }
 
     #[test]
     fn a_resize_changes_the_size_and_the_snapshot() {

@@ -6,7 +6,9 @@
 //! the pen's background. An edit that cuts a wide character in half blanks
 //! the other half.
 
-use crate::cell::Cell;
+use flummux_protocol::Cell;
+
+use crate::cell::blank_with_bg;
 use crate::terminal::Emulator;
 
 /// LF: one row down, scrolling the region when the cursor is on its bottom
@@ -175,7 +177,7 @@ fn reset_rows(emu: &mut Emulator, from: u16, to: u16) {
 
 /// What erased cells become: a blank in the pen's background.
 fn blank(emu: &Emulator) -> Cell {
-    Cell::blank_with_bg(emu.pen.bg)
+    blank_with_bg(emu.pen.bg)
 }
 
 #[cfg(test)]

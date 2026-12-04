@@ -101,7 +101,7 @@ fn resize_truncates_and_pads() {
 fn resize_blanks_a_wide_char_cut_in_half() {
     let mut t = term(4, 2, "a中".as_bytes());
     t.resize(Size::new(2, 2));
-    assert_eq!(cell(&t, 0, 1), &crate::Cell::default());
+    assert_eq!(cell(&t, 0, 1), &flummux_protocol::Cell::default());
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! Printing characters: wrapping, wide characters and combining marks.
 
-use crate::cell::{Cell, Width};
+use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
+
+use crate::cell::{clear_wide, printed, push_mark};
 use crate::edit;
 use crate::terminal::Emulator;
 use crate::width::printable_width;
@@ -34,13 +36,12 @@ fn add_mark(emu: &mut Emulator, mark: char) {
     if emu
         .grid
         .cell(row, col)
-        .is_some_and(|cell| cell.width == Width::WideSpacer)
+        .is_some_and(|cell| cell.width == CellWidth::WideSpacer)
     {
         col = col.saturating_sub(1);
     }
-    let cap = emu.config.max_marks;
     if let Some(cell) = emu.grid.cell_mut(row, col) {
-        cell.push_mark(mark, cap);
+        push_mark(cell, mark);
     }
 }
 
@@ -49,7 +50,7 @@ fn print_narrow(emu: &mut Emulator, c: char) {
         wrap_line(emu);
     }
     make_room(emu, 1);
-    write(emu, c, Width::Normal);
+    write(emu, c, CellWidth::Normal);
     advance(emu);
 }
 
@@ -61,12 +62,12 @@ fn print_wide(emu: &mut Emulator, c: char) {
     }
     make_room(emu, 2);
     if emu.cursor.col + 1 >= emu.grid.cols() {
-        write(emu, ' ', Width::Normal);
+        write(emu, ' ', CellWidth::Normal);
         wrap_line(emu);
     }
-    write(emu, c, Width::Wide);
+    write(emu, c, CellWidth::Wide);
     emu.cursor.col += 1;
-    write(emu, ' ', Width::WideSpacer);
+    write(emu, ' ', CellWidth::WideSpacer);
     advance(emu);
 }
 
@@ -104,7 +105,7 @@ fn shift_tail(emu: &mut Emulator, cells: usize) {
 
 /// REP: prints the last character that reached the printer `count` more
 /// times, but never so many that printing would scroll. A combining mark
-/// repeats at most as many times as a cell keeps marks.
+/// repeats at most as many times as a cell keeps marks ([`MAX_ZEROWIDTH`]).
 pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     let Some(c) = emu.preceding else {
         return;
@@ -113,7 +114,7 @@ pub(crate) fn repeat(emu: &mut Emulator, count: u16) {
     let width = match printable_width(c) {
         None => return,
         Some(0) => {
-            for _ in 0..count.min(emu.config.max_marks) {
+            for _ in 0..count.min(MAX_ZEROWIDTH) {
                 add_mark(emu, c);
             }
             return;
@@ -223,27 +224,27 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
 /// character it overwrites half of loses its other half. Writing the last
 /// column ends the row, so the row is no longer wrapped until a wrap sets
 /// it again.
-fn write(emu: &mut Emulator, c: char, width: Width) {
+fn write(emu: &mut Emulator, c: char, width: CellWidth) {
     let (row, col) = (emu.cursor.row, emu.cursor.col);
     let last = emu.grid.cols() - 1;
     let old = emu
         .grid
         .cell(row, col)
-        .map_or(Width::Normal, |cell| cell.width);
-    let cell = Cell::printed(c, width, &emu.pen);
+        .map_or(CellWidth::Normal, |cell| cell.width);
+    let cell = printed(c, width, &emu.pen);
     let Some(line) = emu.grid.row_mut(row) else {
         return;
     };
     let col = usize::from(col);
     match old {
-        Width::Wide if col < usize::from(last) => {
+        CellWidth::Wide if col < usize::from(last) => {
             if let Some(spacer) = line.cells.get_mut(col + 1) {
-                spacer.width = Width::Normal;
+                spacer.width = CellWidth::Normal;
             }
         }
-        Width::Wide | Width::WideSpacer if col > 0 => {
+        CellWidth::Wide | CellWidth::WideSpacer if col > 0 => {
             if let Some(wide) = line.cells.get_mut(col - 1) {
-                wide.clear_wide();
+                clear_wide(wide);
             }
         }
         _ => {}

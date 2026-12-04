@@ -1,12 +1,14 @@
-use crate::testing::{CONFIG, at, cell, term, text};
-use crate::{Cell, Config, Size, Terminal, Width};
+use crate::testing::{at, cell, term, text};
+use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
+
+use crate::{Config, Size, Terminal};
 
 #[test]
 fn wide_char_takes_two_cells() {
     let t = term(10, 2, "中".as_bytes());
     assert_eq!(cell(&t, 0, 0).ch, '中');
-    assert_eq!(cell(&t, 0, 0).width, Width::Wide);
-    assert_eq!(cell(&t, 0, 1).width, Width::WideSpacer);
+    assert_eq!(cell(&t, 0, 0).width, CellWidth::Wide);
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::WideSpacer);
     assert_eq!(at(&t), (0, 2));
 }
 
@@ -14,8 +16,8 @@ fn wide_char_takes_two_cells() {
 fn wide_char_at_the_last_column_wraps_and_pads() {
     let t = term(3, 2, "ab中".as_bytes());
     assert_eq!(cell(&t, 0, 2), &Cell::default());
-    assert_eq!(cell(&t, 1, 0).width, Width::Wide);
-    assert_eq!(cell(&t, 1, 1).width, Width::WideSpacer);
+    assert_eq!(cell(&t, 1, 0).width, CellWidth::Wide);
+    assert_eq!(cell(&t, 1, 1).width, CellWidth::WideSpacer);
     assert_eq!(at(&t), (1, 2));
 }
 
@@ -30,47 +32,44 @@ fn a_wide_char_ending_on_the_last_column_leaves_a_wrap_pending() {
 fn a_wide_char_in_one_column_is_a_question_mark() {
     let t = term(1, 2, "中é".as_bytes());
     assert_eq!(cell(&t, 0, 0).ch, '?');
-    assert_eq!(cell(&t, 0, 0).width, Width::Normal);
+    assert_eq!(cell(&t, 0, 0).width, CellWidth::Normal);
     assert_eq!(text(&t, 1), "é");
 }
 
 #[test]
 fn combining_mark_joins_the_previous_cell() {
     let t = term(10, 2, "e\u{301}".as_bytes());
-    assert_eq!(cell(&t, 0, 0).marks(), ['\u{301}']);
+    assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
     assert_eq!(at(&t), (0, 1));
 }
 
 #[test]
 fn marks_beyond_the_cap_are_dropped() {
-    let config = Config {
-        history: 0,
-        max_marks: 16,
-    };
+    let config = Config { history: 0 };
     let mut t = Terminal::new(Size::new(10, 2), config);
     t.feed(format!("e{}", "\u{301}".repeat(100)).as_bytes());
-    assert_eq!(cell(&t, 0, 0).marks().len(), 16);
+    assert_eq!(cell(&t, 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
 }
 
 #[test]
 fn a_mark_after_a_wide_char_joins_the_wide_cell() {
     let t = term(10, 2, "中\u{301}".as_bytes());
-    assert_eq!(cell(&t, 0, 0).marks(), ['\u{301}']);
-    assert_eq!(cell(&t, 0, 1).marks().len(), 0);
+    assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
+    assert_eq!(cell(&t, 0, 1).zerowidth.len(), 0);
 }
 
 #[test]
 fn a_mark_at_column_zero_with_nothing_before_is_kept_on_column_zero() {
     let t = term(10, 2, "\u{301}".as_bytes());
     assert_eq!(cell(&t, 0, 0).ch, ' ');
-    assert_eq!(cell(&t, 0, 0).marks(), ['\u{301}']);
+    assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
     assert_eq!(at(&t), (0, 0));
 }
 
 #[test]
 fn a_mark_with_a_wrap_pending_joins_the_last_cell() {
     let t = term(5, 2, "abcde\u{301}".as_bytes());
-    assert_eq!(cell(&t, 0, 4).marks(), ['\u{301}']);
+    assert_eq!(cell(&t, 0, 4).zerowidth, ['\u{301}']);
     assert_eq!(text(&t, 1), "");
 }
 
@@ -78,7 +77,7 @@ fn a_mark_with_a_wrap_pending_joins_the_last_cell() {
 fn printing_over_a_cell_drops_its_marks() {
     let t = term(10, 2, "e\u{301}\rx".as_bytes());
     assert_eq!(cell(&t, 0, 0).ch, 'x');
-    assert_eq!(cell(&t, 0, 0).marks().len(), 0);
+    assert_eq!(cell(&t, 0, 0).zerowidth.len(), 0);
 }
 
 #[test]
@@ -86,7 +85,7 @@ fn overwriting_the_spacer_blanks_the_wide_half() {
     let t = term(10, 2, "中\u{301}\x08x".as_bytes());
     assert_eq!(cell(&t, 0, 0), &Cell::default());
     assert_eq!(cell(&t, 0, 1).ch, 'x');
-    assert_eq!(cell(&t, 0, 1).width, Width::Normal);
+    assert_eq!(cell(&t, 0, 1).width, CellWidth::Normal);
 }
 
 #[test]
@@ -116,7 +115,7 @@ fn x10_insert_mode_drops_a_wide_char_pushed_off_the_row() {
 fn insert_mode_shifts_the_rest_of_the_row() {
     let t = term(10, 2, "ab中cd\x1b[2G\x1b[4hxy".as_bytes());
     assert_eq!(text(&t, 0), "axyb中 cd");
-    assert_eq!(cell(&t, 0, 4).width, Width::Wide);
+    assert_eq!(cell(&t, 0, 4).width, CellWidth::Wide);
 }
 
 #[test]
@@ -178,7 +177,7 @@ fn rep_is_capped_at_the_cells_left() {
 fn rep_of_a_wide_char_is_capped_by_width() {
     let t = term(6, 1, "中\x1b[9b".as_bytes());
     assert_eq!(text(&t, 0), "中 中 中");
-    assert_eq!(cell(&t, 0, 4).width, Width::Wide);
+    assert_eq!(cell(&t, 0, 4).width, CellWidth::Wide);
 }
 
 #[test]
@@ -205,7 +204,7 @@ fn rep_remembers_the_char_across_other_sequences() {
 #[test]
 fn rep_of_a_mark_is_capped_by_the_mark_limit() {
     let t = term(10, 2, "e\u{301}\x1b[99b".as_bytes());
-    assert_eq!(cell(&t, 0, 0).marks().len(), CONFIG.max_marks);
+    assert_eq!(cell(&t, 0, 0).zerowidth.len(), MAX_ZEROWIDTH);
 }
 
 #[test]

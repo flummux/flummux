@@ -1,5 +1,7 @@
 use super::Grid;
-use crate::cell::{Cell, Color};
+use flummux_protocol::{Cell, Color};
+
+use crate::cell::blank_with_bg;
 
 fn grid_with_rows(labels: &str) -> Grid {
     let rows = u16::try_from(labels.len()).unwrap();
@@ -26,7 +28,7 @@ fn scrolling_a_region_leaves_the_rows_outside_it() {
 #[test]
 fn scrolled_in_rows_take_the_blank_given() {
     let mut grid = grid_with_rows("ab");
-    grid.scroll_up(0, 2, 5, &Cell::blank_with_bg(Color::Indexed(4)));
+    grid.scroll_up(0, 2, 5, &blank_with_bg(Color::Indexed(4)));
     assert_eq!(grid.cell(1, 1).unwrap().bg, Color::Indexed(4));
     assert_eq!(labels(&grid), "  ");
 }

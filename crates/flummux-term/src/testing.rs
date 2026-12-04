@@ -1,12 +1,11 @@
 //! Helpers shared by the unit tests.
 
-use crate::{Cell, Config, Size, Terminal};
+use flummux_protocol::Cell;
+
+use crate::{Config, Size, Terminal};
 
 /// The configuration tests use unless they test a limit.
-pub(crate) const CONFIG: Config = Config {
-    history: 100,
-    max_marks: 16,
-};
+pub(crate) const CONFIG: Config = Config { history: 100 };
 
 /// A `cols` x `rows` terminal fed `bytes`.
 pub(crate) fn term(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
