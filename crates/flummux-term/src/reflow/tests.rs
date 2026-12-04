@@ -239,3 +239,28 @@ fn x9_a_wide_char_cut_by_narrowing_the_alternate_screen_leaves_no_orphan() {
     assert_eq!(rows(&t)[0], "abcx");
     assert_eq!(cell(&t, 0, 2).ch, 'c');
 }
+
+#[test]
+fn x17_sd_inside_a_region_ends_the_line_above_it() {
+    let mut t = term(4, 4, b"abcde\x1b[2;4r\x1b[T");
+    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+    t.resize(Size::new(8, 4));
+    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+}
+
+#[test]
+fn x17_il_ends_the_line_above_the_cursor_row() {
+    let mut t = term(4, 4, b"abcde\x1b[2;1H\x1b[L");
+    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+    t.resize(Size::new(8, 4));
+    assert_eq!(rows(&t), ["abcd", "", "e", ""]);
+}
+
+#[test]
+fn x17_sd_at_the_top_ends_the_newest_line_of_history() {
+    let mut t = term(4, 2, b"abcdefgh\r\nij\x1b[T");
+    assert_eq!(rows(&t), ["", "efgh"]);
+    t.resize(Size::new(8, 2));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["abcd", ""]);
+}
