@@ -1,8 +1,12 @@
 //! The public face of the emulator.
 
-use crate::grid::Grid;
-use crate::perform::Performer;
 use flummux_protocol::Cell;
+
+use crate::charset::Charset;
+use crate::cursor::Saved;
+use crate::grid::Grid;
+use crate::modes::DecModes;
+use crate::perform::Performer;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +94,17 @@ pub(crate) struct CursorState {
     pub(crate) pending_wrap: bool,
 }
 
+impl CursorState {
+    /// The cursor moved back onto a screen of `size`, with no wrap pending.
+    pub(crate) fn fitted(self, size: Size) -> CursorState {
+        CursorState {
+            row: self.row.min(size.rows - 1),
+            col: self.col.min(size.cols - 1),
+            pending_wrap: false,
+        }
+    }
+}
+
 /// The rows that scroll: `top..bottom`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Region {
@@ -118,10 +133,6 @@ pub(crate) struct Emulator {
     pub(crate) cursor: CursorState,
     /// The colours and attributes printed characters take.
     pub(crate) pen: Cell,
-    #[expect(
-        dead_code,
-        reason = "scrollback reads the history limit once it exists"
-    )]
     pub(crate) config: Config,
     /// Whether each column is a tab stop.
     pub(crate) tabs: Vec<bool>,
@@ -130,6 +141,14 @@ pub(crate) struct Emulator {
     /// Printing shifts the rest of the row right instead of overwriting
     /// (IRM).
     pub(crate) insert: bool,
+    /// Origin and wrap modes.
+    pub(crate) dec: DecModes,
+    /// What each of G0 to G3 is set to.
+    pub(crate) charsets: [Charset; 4],
+    /// The slot printed characters are drawn from: G0 or G1.
+    pub(crate) shifted_to: usize,
+    /// What a save last kept.
+    pub(crate) saved: Saved,
     /// The last character that reached the printer, which REP repeats.
     /// Nothing else changes it, not even a reset.
     pub(crate) preceding: Option<char>,
@@ -164,6 +183,10 @@ impl Emulator {
             region: Region::full(size.rows),
             modes: Modes::default(),
             insert: false,
+            dec: DecModes::default(),
+            charsets: [Charset::Ascii; 4],
+            shifted_to: 0,
+            saved: Saved::default(),
             preceding: None,
             show_cursor: true,
             replies: Vec::new(),
@@ -194,10 +217,20 @@ impl Emulator {
         self.grid.resize(size.cols, size.rows);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
-        self.cursor = CursorState {
-            row: self.cursor.row.min(size.rows - 1),
-            col: self.cursor.col.min(size.cols - 1),
-            pending_wrap: false,
+        self.cursor = self.cursor.fitted(size);
+        self.saved.cursor = self.saved.cursor.fitted(size);
+    }
+
+    /// RIS: everything but the character REP repeats and the replies not yet
+    /// taken goes back to how a new terminal starts.
+    pub(crate) fn reset(&mut self) {
+        let fresh = Emulator::new(self.size(), self.config);
+        *self = Emulator {
+            preceding: self.preceding,
+            replies: std::mem::take(&mut self.replies),
+            #[cfg(test)]
+            cells_written: self.cells_written,
+            ..fresh
         };
     }
 }

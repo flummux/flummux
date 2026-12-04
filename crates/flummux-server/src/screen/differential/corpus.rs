@@ -7,8 +7,9 @@
 //! No case feeds an input where flummux-term deliberately differs from the
 //! oracle; `flummux-term`'s own tests pin those. That rules out REP,
 //! `CSI 1 J` on the second row, DCH past the end of the row, printing over
-//! a half-erased wide character, and insert mode pushing the spacer of a
-//! wide character at the end of the row under the cursor.
+//! a half-erased wide character, insert mode pushing the spacer of a wide
+//! character at the end of the row under the cursor, and relative cursor
+//! motion (CUU, CUD, CNL, CPL, CHA, HPA) in origin mode.
 
 use super::{Case, Feature, Step};
 
@@ -78,8 +79,34 @@ const fn edit(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> C
     case(Feature::Edit, name, size, steps)
 }
 
+/// A scroll region, index, save and restore, origin, wrap mode, reset or
+/// alignment case.
+const fn region(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+    case(Feature::Region, name, size, steps)
+}
+
+/// A character set case.
+const fn charset(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+    case(Feature::Charset, name, size, steps)
+}
+
+/// A region case that sets a margin with `$seq` while the cursor is away
+/// from home, then scrolls up and prints. The scroll shows the margins in
+/// force and the `z` shows where the cursor went.
+macro_rules! decstbm_case {
+    ($name:expr, $seq:expr) => {
+        region(
+            $name,
+            (10, 5),
+            &[Step::Feed(
+                concat!(five_rows!(), "\x1b[3;5H", $seq, "\x1b[Sz").as_bytes(),
+            )],
+        )
+    };
+}
+
 /// Every case, a group per feature.
-pub(super) const CASES: &[&[Case]] = &[TEXT, CURSOR, EDIT];
+pub(super) const CASES: &[&[Case]] = &[TEXT, CURSOR, EDIT, REGION, CHARSET];
 
 /// Printing, wrapping, wide characters and marks.
 const TEXT: &[Case] = &[
@@ -227,6 +254,16 @@ const CURSOR: &[Case] = &[
         &[Step::Feed(b"a\x1b[Cb\x1b[3Cc\x1b[0ad\x1b[99Ce\r\n\x1b[2af")],
     ),
     cursor(
+        "cuf and hpr defaults and zero",
+        (10, 3),
+        &[Step::Feed(b"a\x1b[ab\x1b[0Cc\x1b[99ad")],
+    ),
+    cursor(
+        "vpr past the edge",
+        (10, 5),
+        &[Step::Feed(b"a\x1b[99eb\x1b[Hc\x1b[4ed")],
+    ),
+    cursor(
         "cub",
         (10, 3),
         &[Step::Feed(b"\x1b[1;10Ha\x1b[Db\x1b[3Dc\x1b[0Dd\x1b[99De")],
@@ -344,6 +381,11 @@ const EDIT: &[Case] = &[
             )
             .as_bytes(),
         )],
+    ),
+    edit(
+        "dch past the edge from column 0",
+        (10, 2),
+        &[Step::Feed(b"abcdefghij\x1b[1;1H\x1b[99P")],
     ),
     edit(
         "dch over wide chars",
@@ -496,5 +538,314 @@ const EDIT: &[Case] = &[
         &[Step::Feed(
             b"\x1b[20;4hab\x1b[1Gc\x1b[4;20ld\x1b[1G\x1b[4h\x1b[?4le",
         )],
+    ),
+];
+/// Scroll regions, index and reverse index, scrolling up and down, origin
+/// and wrap modes, save and restore, reset and the alignment test.
+const REGION: &[Case] = &[
+    decstbm_case!("decstbm with a top and a bottom", "\x1b[2;4r"),
+    decstbm_case!("decstbm with a top only", "\x1b[2r"),
+    decstbm_case!("decstbm with a bottom only", "\x1b[;4r"),
+    decstbm_case!("decstbm with no parameters", "\x1b[2;4r\x1b[3;5H\x1b[r"),
+    decstbm_case!("decstbm with zeros", "\x1b[0;0r"),
+    decstbm_case!("decstbm with a zero bottom", "\x1b[2;0r"),
+    decstbm_case!("decstbm with one row is ignored", "\x1b[3;3r"),
+    decstbm_case!("decstbm inverted is ignored", "\x1b[4;2r"),
+    decstbm_case!("decstbm with a bottom past the screen", "\x1b[2;99r"),
+    decstbm_case!("decstbm with a top past the screen", "\x1b[99r"),
+    decstbm_case!("decstbm entirely past the screen", "\x1b[30;99r"),
+    decstbm_case!("decstbm with an extra parameter", "\x1b[2;4;9r"),
+    decstbm_case!("decstbm with subparameters", "\x1b[2:5;4:1r"),
+    decstbm_case!("decstbm with a private marker", "\x1b[?2;4r"),
+    decstbm_case!("decstbm with an intermediate", "\x1b[2;4 r"),
+    region(
+        "line feed at the bottom of a region at the top",
+        (10, 5),
+        &[Step::Feed(
+            concat!(five_rows!(), "\x1b[1;3r\x1b[3;1H\r\nx\r\ny").as_bytes(),
+        )],
+    ),
+    region(
+        "line feed and reverse index in a middle region",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[2;4r\x1b[4;1H\nx\x1b[2;1H\x1bMy\x1bM\x1bMz\x1b[1;1H\x1bMw"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "line feed and reverse index in a bottom region",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[3;5r\x1b[5;1H\nx\x1b[3;1H\x1bMy\x1b[5;1H\r\nz"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "index and reverse index outside the region",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[2;3r\x1b[5;1H\x1bDa\x1b[1;1H\x1bDb\x1bDc\x1bDd\x1bMe\x1bMf\x1bMg"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "next line",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[2;4r\x1b[2;3H\x1bEa\x1bEb\x1bEc\x1bEd\x1b[5;4H\x1bEe"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "index keeps a pending wrap",
+        (5, 3),
+        &[Step::Feed(b"abcde\x1bDx\x1b[1;1Hfghij\x1bMy")],
+    ),
+    region(
+        "su and sd on a region",
+        (10, 5),
+        &[
+            Step::Feed(concat!(five_rows!(), "\x1b[2;4r").as_bytes()),
+            Step::Feed(b"\x1b[S"),
+            Step::Feed(b"\x1b[2T"),
+            Step::Feed(b"\x1b[0S"),
+            Step::Feed(b"\x1b[0T"),
+            Step::Feed(b"\x1b[99T"),
+            Step::Feed(b"\x1b[99S"),
+            Step::Feed(b"\x1b[3;3H\x1b[S\x1b[3;3H\x1b[T"),
+        ],
+    ),
+    region(
+        "su and sd on the whole screen",
+        (10, 5),
+        &[
+            Step::Feed(five_rows!().as_bytes()),
+            Step::Feed(b"\x1b[T"),
+            Step::Feed(b"\x1b[2S"),
+            Step::Feed(b"\x1b[3T"),
+            Step::Feed(b"\x1b[99T"),
+            Step::Feed(b"\x1b[99S"),
+        ],
+    ),
+    region(
+        "su and sd over wide chars",
+        (10, 4),
+        &[Step::Feed(
+            "中文字体ab\r\n中文字体ab\r\n中文字体ab\x1b[2;3r\x1b[S\x1b[2T\x1b[1;1H\x1b[T"
+                .as_bytes(),
+        )],
+    ),
+    region(
+        "il and dl in a region",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[2;4r\x1b[2;1H\x1b[L\x1b[3;1H\x1b[2M\x1b[4;1H\x1b[99L\x1b[1;1H\x1b[L\x1b[5;1H\x1b[M"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "text wraps inside a region",
+        (5, 5),
+        &[Step::Feed(
+            b"\x1b[1;1Htop\x1b[5;1Hbot\x1b[2;3r\x1b[2;1H1234567890123456789012\x1b[5;1Hzzzzzzzzzzzz",
+        )],
+    ),
+    region(
+        "a wide char wraps inside a region",
+        (5, 5),
+        &[Step::Feed(
+            "\x1b[2;3r\x1b[2;1H中文中文中文中文中\x1b[5;4H中中".as_bytes(),
+        )],
+    ),
+    region(
+        "origin mode with cup and vpa",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[2;4r\x1b[?6hx\x1b[1;1Ha\x1b[3;5Hb\x1b[99;99Hc\x1b[5dd\x1b[0;3He\x1b[Hf\x1b[2dg\x1b[?6l\x1b[1;1Hh\x1b[5;1Hi"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "origin mode with a region change",
+        (10, 5),
+        &[Step::Feed(
+            concat!(
+                five_rows!(),
+                "\x1b[?6h\x1b[3;5Ha\x1b[2;4rb\x1b[3;4H\x1b[r\x1b[2;2Hc\x1b[?6l\x1b[?6l\x1b[2;2Hd"
+            )
+            .as_bytes(),
+        )],
+    ),
+    region(
+        "origin mode on an empty region",
+        (10, 5),
+        &[Step::Feed(
+            b"\x1b[?6h\x1b[30;99r\x1b[3;3Ha\x1b[?6l\x1b[3;3Hb",
+        )],
+    ),
+    region(
+        "wrap mode off",
+        (5, 3),
+        &[Step::Feed(b"\x1b[?7labcdefgh\r\nij\x1b[?7hklmnop")],
+    ),
+    region(
+        "wrap mode off with a wide char at the last column",
+        (5, 3),
+        &[Step::Feed(
+            "\x1b[?7labcd中x\r\n\x1b[5G中\x1b[?7h\r\n中中中".as_bytes(),
+        )],
+    ),
+    region(
+        "wrap mode off with a tab, a mark and insert mode",
+        (5, 4),
+        &[Step::Feed(
+            "\x1b[?7labcde\tf\x1b[?7h\tg\x1b[?7l\r\nabcdef\u{301}\r\n\x1b[4hab\x1b[1Gxy".as_bytes(),
+        )],
+    ),
+    region(
+        "wrap mode is a list",
+        (5, 3),
+        &[Step::Feed(
+            b"\x1b[?7;6labcdefg\x1b[?7;6h\x1b[2;3Hhijklmn\x1b[?7l\x1b[?9999hxyz",
+        )],
+    ),
+    region(
+        "save, move and restore with esc",
+        (10, 4),
+        &[Step::Feed(b"ab\x1b7\x1b[3;5Hcd\x1b8e\x1b[4;1H\x1b8f")],
+    ),
+    region(
+        "save, move and restore with csi",
+        (10, 4),
+        &[Step::Feed(b"ab\x1b[s\x1b[3;5Hcd\x1b[ue\x1b[4;1H\x1b[uf")],
+    ),
+    region(
+        "save and restore with a pending wrap",
+        (5, 3),
+        &[Step::Feed(b"abcde\x1b7\x1b[1;1Hx\x1b8y\x1b[3;3H\x1b8z")],
+    ),
+    region(
+        "restore with nothing saved",
+        (10, 3),
+        &[Step::Feed(b"\x1b[3;3Habc\x1b8x\x1b[3;3H\x1b[uy")],
+    ),
+    region(
+        "save twice and restore twice",
+        (10, 3),
+        &[Step::Feed(
+            b"\x1b[1;3H\x1b7\x1b[2;5H\x1b7\x1b[3;7H\x1b8a\x1b8b",
+        )],
+    ),
+    region(
+        "reset after everything",
+        (10, 5),
+        &[
+            Step::Feed(
+                concat!(
+                    five_rows!(),
+                    "\x1b[2;4r\x1b[?6h\x1b[?7l\x1b[4h\x1b[3g\x1b[3;3H\x1b7\x1b(0\x0eq\x1b[1;1H\x1bHx"
+                )
+                .as_bytes(),
+            ),
+            Step::Feed(b"\x1bc"),
+            Step::Feed(b"abcdefghijklmnop\tq\x1b[1;1H\x1b[2;4r\x1b[S\x1b8z\x1b[?6lw"),
+        ],
+    ),
+    region(
+        "reset on a wrapped row",
+        (5, 3),
+        &[Step::Feed(b"abcde\x1bcfghijklm")],
+    ),
+    region(
+        "decaln",
+        (10, 4),
+        &[Step::Feed("中文字体ab\x1b#8\x1b[2;3Hx".as_bytes())],
+    ),
+    region(
+        "decaln keeps the cursor, region and wrap",
+        (6, 4),
+        &[Step::Feed(
+            b"\x1b[2;3r\x1b[3;3Hab\x1b#8x\x1b[S\x1b[1;1Habcdefg\x1b[?7l\x1b#8h",
+        )],
+    ),
+];
+
+/// Character sets: designating G0 to G3, shifting between G0 and G1, and
+/// the DEC special graphics map.
+const CHARSET: &[Case] = &[
+    charset(
+        "box drawing",
+        (10, 4),
+        &[Step::Feed(
+            b"\x1b(0lqqk\r\nx  x\r\nmqqj\x1b(Babc\r\nqx\x1b(0qx",
+        )],
+    ),
+    charset(
+        "every graphics char",
+        (80, 4),
+        &[Step::Feed(
+            concat!(
+                "\x1b(0 !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`",
+                "abcdefghijklmnopqrstuvwxyz{|}~\x7f\x1b(B"
+            )
+            .as_bytes(),
+        )],
+    ),
+    charset(
+        "so and si with g1",
+        (20, 4),
+        &[Step::Feed(
+            b"\x1b)0a\x0eqqq\x0fabc\x0e q\x0f\r\n\x1b(0\x0eq\x0fq\x1b)Bq\x0eq\x0f",
+        )],
+    ),
+    charset(
+        "g2 and g3 can be set but not shifted to",
+        (20, 3),
+        &[Step::Feed(b"\x1b*0\x1b+0qq\x0eqq\x0fqq\x1b)0\x0eqq")],
+    ),
+    charset(
+        "other designations are ignored",
+        (20, 3),
+        &[Step::Feed(
+            b"\x1b(0q\x1b(Aq\x1b(1q\x1b(2q\x1b(Kq\x1b(Bq\x1b%0q\x1b((0q",
+        )],
+    ),
+    charset(
+        "save and restore keep the sets, not the shift",
+        (20, 4),
+        &[Step::Feed(
+            b"\x1b(0q\x1b7\x1b(Bq\x1b8q\x1b)0\x0eq\x1b[s\x0fq\x1b[uq\x1b[s\x1b)B\x1b[uq",
+        )],
+    ),
+    charset(
+        "graphics around wide chars, marks and the edge",
+        (5, 4),
+        &[Step::Feed(
+            "\x1b(0qq中q\u{301}qqqqqqq\x1b[?7lqqqqqqq".as_bytes(),
+        )],
+    ),
+    charset(
+        "reset restores the sets and the shift",
+        (10, 3),
+        &[Step::Feed(b"\x1b(0\x1b)0\x0eq\x1bcqq\x0eq")],
     ),
 ];

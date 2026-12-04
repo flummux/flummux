@@ -1,9 +1,41 @@
-//! Cursor motion and tab stops.
+//! Cursor motion, tab stops, and saving and restoring the cursor.
 //!
-//! Moves are clamped to the screen, and every move but a tab cancels a
-//! pending wrap. Tab counts are clamped to the columns before looping.
+//! Moves are clamped to the screen, or to the scroll region in origin mode,
+//! and every move but a tab cancels a pending wrap. Tab counts are clamped
+//! to the columns before looping.
 
+use flummux_protocol::Cell;
+
+use crate::charset::Charset;
 use crate::terminal::{CursorState, Emulator};
+
+/// What DECSC saves and DECRC restores: the cursor and whether a wrap is
+/// pending, the pen, and the character sets. Not which set is shifted to,
+/// and not origin mode.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Saved {
+    pub(crate) cursor: CursorState,
+    pen: Cell,
+    charsets: [Charset; 4],
+}
+
+/// DECSC and `CSI s`: saves the cursor.
+pub(crate) fn save(emu: &mut Emulator) {
+    emu.saved = Saved {
+        cursor: emu.cursor,
+        pen: emu.pen.clone(),
+        charsets: emu.charsets,
+    };
+}
+
+/// DECRC and `CSI u`: restores what was saved. With nothing saved it homes
+/// the cursor and resets the pen and the character sets.
+pub(crate) fn restore(emu: &mut Emulator) {
+    let saved = emu.saved.clone();
+    emu.cursor = saved.cursor;
+    emu.pen = saved.pen;
+    emu.charsets = saved.charsets;
+}
 
 /// BS: one column left, unless at the first.
 pub(crate) fn backspace(emu: &mut Emulator) {
@@ -19,14 +51,39 @@ pub(crate) fn carriage_return(emu: &mut Emulator) {
     emu.cursor.pending_wrap = false;
 }
 
-/// Moves to (`row`, `col`), clamped to the screen.
+/// The first and last row the cursor can be on: the region's in origin
+/// mode, the screen's otherwise.
+fn row_limits(emu: &Emulator) -> (u16, u16) {
+    let last = emu.grid.rows() - 1;
+    if emu.dec.origin {
+        let bottom = emu.region.bottom.saturating_sub(1).min(last);
+        (emu.region.top.min(bottom), bottom)
+    } else {
+        (0, last)
+    }
+}
+
+/// Moves to (`row`, `col`), clamped to the screen, or in origin mode to
+/// the region's rows. `row` counts from the top of the screen.
 pub(crate) fn goto(emu: &mut Emulator, row: usize, col: usize) {
+    let (first, last) = row_limits(emu);
     let clamp = |n: usize, len: u16| u16::try_from(n).map_or(len - 1, |n| n.min(len - 1));
     emu.cursor = CursorState {
-        row: clamp(row, emu.grid.rows()),
+        row: u16::try_from(row).map_or(last, |row| row.clamp(first, last)),
         col: clamp(col, emu.grid.cols()),
         pending_wrap: false,
     };
+}
+
+/// Moves to (`row`, `col`), counted from the region's top row in origin
+/// mode and from the screen's otherwise.
+pub(crate) fn goto_origin(emu: &mut Emulator, row: usize, col: usize) {
+    let offset = if emu.dec.origin {
+        usize::from(emu.region.top)
+    } else {
+        0
+    };
+    goto(emu, row + offset, col);
 }
 
 /// The cursor's (row, column).
@@ -79,7 +136,7 @@ pub(crate) fn to_col(emu: &mut Emulator, col: u16) {
 /// VPA: to row `row`, keeping the column.
 pub(crate) fn to_row(emu: &mut Emulator, row: u16) {
     let (_, col) = position(emu);
-    goto(emu, usize::from(row), col);
+    goto_origin(emu, usize::from(row), col);
 }
 
 /// HT: to the next tab stop, or the last column if there is none. With a

@@ -30,3 +30,8 @@ pub(crate) fn at(t: &Terminal) -> (u16, u16) {
     let c = t.cursor();
     (c.row, c.col)
 }
+
+/// The text of every view row, trailing spaces trimmed.
+pub(crate) fn rows(t: &Terminal) -> Vec<String> {
+    (0..t.size().rows).map(|row| text(t, row)).collect()
+}

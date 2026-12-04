@@ -1,6 +1,6 @@
-use crate::testing::{at, cell, term, text};
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
+use crate::testing::{at, cell, term, text};
 use crate::{Config, Size, Terminal};
 
 #[test]

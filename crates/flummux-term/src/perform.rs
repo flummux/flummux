@@ -3,7 +3,7 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{cursor, edit, print};
+use crate::{charset, cursor, edit, modes, print};
 
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
@@ -11,9 +11,6 @@ const LF: u8 = 0x0a;
 const VT: u8 = 0x0b;
 const FF: u8 = 0x0c;
 const CR: u8 = 0x0d;
-
-/// Insert mode (IRM), set and reset with `CSI 4 h` and `CSI 4 l`.
-const INSERT_MODE: u16 = 4;
 
 /// The most intermediate bytes a sequence may have and still be acted on.
 const MAX_INTERMEDIATES: usize = 2;
@@ -35,7 +32,7 @@ impl vte::Perform for Performer<'_> {
             HT => cursor::tab(self.emu),
             LF | VT | FF => edit::linefeed(self.emu),
             CR => cursor::carriage_return(self.emu),
-            _ => {}
+            _ => charset::control(self.emu, byte),
         }
     }
 
@@ -43,14 +40,29 @@ impl vte::Perform for Performer<'_> {
         if ignore || intermediates.len() > MAX_INTERMEDIATES {
             return;
         }
-        if intermediates.is_empty() {
-            csi(self.emu, params, action);
+        match intermediates {
+            [] => csi(self.emu, params, action),
+            [b'?'] => private(self.emu, params, action),
+            _ => {}
         }
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
-        if let ([], b'H') = (intermediates, byte) {
-            cursor::set_tab_stop(self.emu);
+        let emu = &mut *self.emu;
+        match (intermediates, byte) {
+            ([], b'H') => cursor::set_tab_stop(emu),
+            ([], b'D') => edit::linefeed(emu),
+            ([], b'E') => {
+                edit::linefeed(emu);
+                cursor::carriage_return(emu);
+            }
+            ([], b'M') => edit::reverse_index(emu),
+            ([], b'c') => emu.reset(),
+            ([], b'7') => cursor::save(emu),
+            ([], b'8') => cursor::restore(emu),
+            ([b'#'], b'8') => edit::align_test(emu),
+            ([slot], _) => charset::designate(emu, *slot, byte),
+            _ => {}
         }
     }
 }
@@ -69,7 +81,7 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         'G' | '`' => cursor::to_col(emu, count - 1),
         'H' | 'f' => {
             let col = param(params, 1, 1);
-            cursor::goto(emu, usize::from(count - 1), usize::from(col - 1));
+            cursor::goto_origin(emu, usize::from(count - 1), usize::from(col - 1));
         }
         'd' => cursor::to_row(emu, count - 1),
         'I' => cursor::forward_tabs(emu, count),
@@ -82,19 +94,26 @@ fn csi(emu: &mut Emulator, params: &Params, action: char) {
         'P' => edit::delete_chars(emu, count),
         'X' => edit::erase_chars(emu, count),
         'b' => print::repeat(emu, count),
-        'h' => set_modes(emu, params, true),
-        'l' => set_modes(emu, params, false),
+        'h' => modes::set_ansi(emu, params, true),
+        'l' => modes::set_ansi(emu, params, false),
+        'r' => {
+            let bottom = usize::from(param(params, 1, 0));
+            edit::set_region(emu, usize::from(count), (bottom != 0).then_some(bottom));
+        }
+        'S' => edit::scroll_up(emu, count),
+        'T' => edit::scroll_down(emu, count),
+        's' => cursor::save(emu),
+        'u' => cursor::restore(emu),
         _ => {}
     }
 }
 
-/// SM and RM: sets or resets each listed mode. Insert mode is the only one
-/// that changes anything; line feed mode (20) leaves line feeds as they are.
-fn set_modes(emu: &mut Emulator, params: &Params, on: bool) {
-    for mode in params.iter().filter_map(|p| p.first()) {
-        if *mode == INSERT_MODE {
-            emu.insert = on;
-        }
+/// Acts on a control sequence marked private with `?`.
+fn private(emu: &mut Emulator, params: &Params, action: char) {
+    match action {
+        'h' => modes::set_private(emu, params, true),
+        'l' => modes::set_private(emu, params, false),
+        _ => {}
     }
 }
 

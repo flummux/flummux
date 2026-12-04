@@ -23,6 +23,11 @@ pub(super) enum Feature {
     Cursor,
     /// Erasing, inserting and deleting cells and rows, and insert mode.
     Edit,
+    /// Scroll regions, index and reverse index, origin and wrap modes, save
+    /// and restore, reset and the alignment test.
+    Region,
+    /// Character sets and the DEC special graphics map.
+    Charset,
 }
 
 /// One thing done to both screens.
@@ -258,6 +263,12 @@ mod tests {
     fn cursor_and_edit_match_the_oracle() {
         run_feature(Feature::Cursor);
         run_feature(Feature::Edit);
+    }
+
+    #[test]
+    fn regions_and_charsets_match_the_oracle() {
+        run_feature(Feature::Region);
+        run_feature(Feature::Charset);
     }
 
     #[test]
