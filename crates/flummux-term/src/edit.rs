@@ -73,6 +73,7 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
     if lines == 0 {
         return;
     }
+    cut_wrap(emu, top);
     let bottom = bottom.min(emu.grid.rows());
     let first_dropped = if lines < bottom.saturating_sub(top) {
         bottom
