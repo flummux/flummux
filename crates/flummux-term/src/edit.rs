@@ -9,7 +9,8 @@
 use flummux_protocol::Cell;
 
 use crate::cell::blank_with_bg;
-use crate::terminal::Emulator;
+use crate::cursor;
+use crate::terminal::{Emulator, Region};
 
 /// LF: one row down, scrolling the region when the cursor is on its bottom
 /// row. Below the region the cursor stops at the bottom of the screen. A
@@ -23,14 +24,75 @@ pub(crate) fn linefeed(emu: &mut Emulator) {
     }
 }
 
-/// Moves the scroll region's rows up by `lines`, filling the bottom with
-/// blank rows in the pen's background.
+/// SU, and the scroll of a line feed: moves the scroll region's rows up by
+/// `lines`, filling the bottom with blank rows in the pen's background.
 pub(crate) fn scroll_up(emu: &mut Emulator, lines: u16) {
+    scroll_region(emu, lines, true);
+}
+
+/// SD, and the scroll of a reverse index: moves the scroll region's rows
+/// down by `lines`, filling the top with blank rows in the pen's
+/// background.
+pub(crate) fn scroll_down(emu: &mut Emulator, lines: u16) {
+    scroll_region(emu, lines, false);
+}
+
+/// Scrolls the region by `lines`, at most its height, up or down.
+fn scroll_region(emu: &mut Emulator, lines: u16, up: bool) {
     let region = emu.region;
     let lines = lines.min(region.bottom - region.top);
-    emu.grid
-        .scroll_up(region.top, region.bottom, lines, &blank(emu));
+    let blank = blank(emu);
+    if up {
+        emu.grid.scroll_up(region.top, region.bottom, lines, &blank);
+    } else {
+        emu.grid
+            .scroll_down(region.top, region.bottom, lines, &blank);
+    }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
+}
+
+/// RI: one row up, scrolling the region down when the cursor is on its top
+/// row. A pending wrap stays pending.
+pub(crate) fn reverse_index(emu: &mut Emulator) {
+    if emu.cursor.row == emu.region.top {
+        scroll_down(emu, 1);
+    } else {
+        emu.cursor.row = emu.cursor.row.saturating_sub(1);
+    }
+}
+
+/// DECSTBM: sets the scroll region to rows `top` to `bottom`, counted from
+/// 1 and inclusive, and homes the cursor. A missing bottom is the last row,
+/// and one past the screen is cut to it. A region that does not span at
+/// least two rows is ignored.
+pub(crate) fn set_region(emu: &mut Emulator, top: usize, bottom: Option<usize>) {
+    let rows = usize::from(emu.grid.rows());
+    let bottom = bottom.unwrap_or(rows);
+    if top >= bottom {
+        return;
+    }
+    let clamp = |row: usize| u16::try_from(row.min(rows)).unwrap_or(emu.grid.rows());
+    emu.region = Region {
+        top: clamp(top.saturating_sub(1)),
+        bottom: clamp(bottom),
+    };
+    cursor::goto_origin(emu, 0, 0);
+}
+
+/// DECALN: fills the screen with `E` in the default colours, resets the
+/// scroll region to the whole screen and homes the cursor. Origin mode is
+/// left as it is.
+pub(crate) fn align_test(emu: &mut Emulator) {
+    let fill = Cell {
+        ch: 'E',
+        ..Cell::default()
+    };
+    for row in 0..emu.grid.rows() {
+        emu.grid.reset_row(row, &fill);
+    }
+    emu.wrote(usize::from(emu.grid.rows()) * usize::from(emu.grid.cols()));
+    emu.region = Region::full(emu.grid.rows());
+    cursor::goto_origin(emu, 0, 0);
 }
 
 /// IL: inserts `count` blank rows at the cursor's, pushing the rows below
