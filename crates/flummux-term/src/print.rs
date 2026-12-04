@@ -3,12 +3,13 @@
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
+use crate::grid::End;
 use crate::terminal::Emulator;
 use crate::width::printable_width;
 use crate::{charset, edit};
 
 /// What a wide character becomes in a screen too narrow to hold it.
-const TOO_WIDE: char = '?';
+pub(crate) const TOO_WIDE: char = '?';
 
 /// Prints `c` at the cursor. A control character prints nothing; a
 /// zero-width one joins the cell before the cursor as a mark.
@@ -67,6 +68,10 @@ fn print_wide(emu: &mut Emulator, c: char) {
             return;
         }
         write(emu, ' ', CellWidth::Normal);
+        let col = emu.cursor.col;
+        if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
+            row.set(col, End::Padding);
+        }
         wrap_line(emu);
     }
     write(emu, c, CellWidth::Wide);
@@ -102,7 +107,7 @@ fn shift_tail(emu: &mut Emulator, cells: usize) {
     tail.rotate_right(cells);
     tail[..cells].fill(Cell::default());
     let moved = tail.len();
-    line.wrapped = false;
+    line.shift_ends(col, cells, true);
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
 }
@@ -210,14 +215,15 @@ fn advance(emu: &mut Emulator) {
 }
 
 /// Moves the cursor to the start of the next row, scrolling at the bottom
-/// of the region, and marks the row it leaves as wrapped onto the next. With
+/// of the region, and marks the cell it leaves as wrapped onto the next. With
 /// wrap mode off it does nothing.
 pub(crate) fn wrap_line(emu: &mut Emulator) {
     if !emu.dec.wrap {
         return;
     }
+    let col = emu.cursor.col;
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
-        row.wrapped = true;
+        row.set(col, End::Wrap);
     }
     if emu.cursor.row + 1 >= emu.region.bottom {
         edit::linefeed(emu);
@@ -229,9 +235,9 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
 }
 
 /// Replaces the cell at the cursor with `c` in the pen's colours. A wide
-/// character it overwrites half of loses its other half. Writing the last
-/// column ends the row, so the row is no longer wrapped until a wrap sets
-/// it again.
+/// character it overwrites half of loses its other half. The cell loses
+/// what it carried: written in the last column, it ends the row until a
+/// wrap sets it again.
 fn write(emu: &mut Emulator, c: char, width: CellWidth) {
     let (row, col) = (emu.cursor.row, emu.cursor.col);
     let last = emu.grid.cols() - 1;
@@ -257,13 +263,17 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
         }
         _ => {}
     }
-    if col == usize::from(last) {
-        line.wrapped = false;
-    }
+    line.clear_ends(col, col + 1);
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
     emu.wrote(1);
+    if old != CellWidth::Normal
+        && col <= 1
+        && let Some(above) = emu.line_before(row)
+    {
+        above.unpad();
+    }
 }
 
 #[cfg(test)]

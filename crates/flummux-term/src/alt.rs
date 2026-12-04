@@ -11,7 +11,8 @@ use std::mem;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::{self, Saved};
-use crate::grid::Grid;
+use crate::grid::{Grid, History};
+use crate::reflow;
 use crate::terminal::{CursorState, Emulator, Size};
 
 /// The screen that is not on show.
@@ -36,11 +37,17 @@ impl Stash {
         }
     }
 
-    /// Fits the screen to `size` without reflowing it.
-    pub(crate) fn resize(&mut self, size: Size) {
-        self.grid.resize(size.cols, size.rows);
-        self.cursor = self.cursor.fitted(size);
-        self.saved.cursor = self.saved.cursor.fitted(size);
+    /// Changes the hidden screen to `size`, with `history` above it. It
+    /// reflows when it is the primary screen.
+    pub(crate) fn resize(&mut self, size: Size, history: &mut History, reflow: bool) {
+        let mut screen = reflow::Screen {
+            grid: &mut self.grid,
+            cursor: &mut self.cursor,
+            saved: &mut self.saved.cursor,
+            history,
+            reflow,
+        };
+        reflow::resize(&mut screen, size);
     }
 }
 

@@ -6,23 +6,115 @@ use std::sync::Arc;
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color};
 
-use crate::cell::{blank_with_bg, clear_wide};
+use crate::cell::blank_with_bg;
+
+/// What a cell can carry besides its contents, as it moves with the cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// Printing wrapped from this cell onto the next row. Only on the last
+    /// cell does it join the rows; an edit can move it along the row.
+    Wrap,
+    /// The cell is padding, left because the wide character that starts
+    /// the next row did not fit. Reflow drops it when the rows join again.
+    Padding,
+}
 
 /// One screen row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     /// The row's cells, one per column.
     pub(crate) cells: Vec<Cell>,
-    /// Whether printing ran off the end of this row onto the next.
-    pub(crate) wrapped: bool,
+    /// The columns whose cells carry an [`End`], in no order.
+    ends: Vec<(u16, End)>,
 }
 
 impl Row {
     fn filled(cols: u16, blank: &Cell) -> Row {
+        Row::of(vec![blank.clone(); usize::from(cols)])
+    }
+
+    /// A row of `cells` with no ends.
+    pub(crate) fn of(cells: Vec<Cell>) -> Row {
         Row {
-            cells: vec![blank.clone(); usize::from(cols)],
-            wrapped: false,
+            cells,
+            ends: Vec::new(),
         }
+    }
+
+    fn last_col(&self) -> Option<u16> {
+        u16::try_from(self.cells.len().checked_sub(1)?).ok()
+    }
+
+    /// Whether the row continues on the next: its last cell wrapped.
+    #[cfg(test)]
+    pub(crate) fn wraps(&self) -> bool {
+        self.last_col().is_some_and(|col| self.has(col, End::Wrap))
+    }
+
+    /// Whether cell `col` carries `end`.
+    pub(crate) fn has(&self, col: u16, end: End) -> bool {
+        self.ends.contains(&(col, end))
+    }
+
+    /// Gives cell `col` `end`.
+    pub(crate) fn set(&mut self, col: u16, end: End) {
+        if !self.has(col, end) {
+            self.ends.push((col, end));
+        }
+    }
+
+    /// Takes `end` from cell `col`.
+    pub(crate) fn unset(&mut self, col: u16, end: End) {
+        self.ends.retain(|&e| e != (col, end));
+    }
+
+    /// Takes the padding from the last cell.
+    pub(crate) fn unpad(&mut self) {
+        if let Some(col) = self.last_col() {
+            self.unset(col, End::Padding);
+        }
+    }
+
+    /// Takes every end from the cells in columns `from..to`, as writing or
+    /// erasing them does.
+    pub(crate) fn clear_ends(&mut self, from: usize, to: usize) {
+        self.ends
+            .retain(|&(col, _)| !(from..to).contains(&usize::from(col)));
+    }
+
+    /// Takes every wrap from the row, so it no longer joins the next.
+    pub(crate) fn clear_wraps(&mut self) {
+        self.ends.retain(|&(_, end)| end != End::Wrap);
+    }
+
+    /// Moves the ends of the cells from column `from` on by `by`, right
+    /// when `right` and left otherwise, as the cells move. The ends of
+    /// cells moved off the row, or deleted by a move left, go.
+    pub(crate) fn shift_ends(&mut self, from: usize, by: usize, right: bool) {
+        let len = self.cells.len();
+        self.ends.retain_mut(|(col, _)| {
+            let c = usize::from(*col);
+            if c < from {
+                return true;
+            }
+            let moved = if right {
+                Some(c + by).filter(|&c| c < len)
+            } else {
+                c.checked_sub(by).filter(|&c| c >= from)
+            };
+            match moved.and_then(|c| u16::try_from(c).ok()) {
+                Some(c) => {
+                    *col = c;
+                    true
+                }
+                None => false,
+            }
+        });
+    }
+
+    /// The row's ends.
+    pub(crate) fn ends(&self) -> &[(u16, End)] {
+        &self.ends
     }
 
     /// Blanks each half of a wide character whose other half is gone, as an
@@ -45,34 +137,26 @@ impl Row {
         blanked
     }
 
-    /// Whether the row shows nothing: it does not wrap, and every cell is a
-    /// space or tab with no marks, in the default colours, with no
-    /// attribute that draws on a blank. Bold, dim, italic and hidden do
+    /// Whether the row shows nothing: no cell carries an end, and every
+    /// cell is a space or tab with no marks, in the default colours, with
+    /// no attribute that draws on a blank. Bold, dim, italic and hidden do
     /// not.
     fn is_blank(&self) -> bool {
-        let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
-        !self.wrapped
-            && self.cells.iter().all(|cell| {
-                matches!(cell.ch, ' ' | '\t')
-                    && cell.zerowidth.is_empty()
-                    && cell.width == CellWidth::Normal
-                    && cell.fg == Color::Default
-                    && cell.bg == Color::Default
-                    && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
-            })
+        self.ends.is_empty() && self.cells.iter().all(shows_nothing)
     }
+}
 
-    /// Truncates or pads the row to `cols` cells. A wide character whose
-    /// spacer is cut off is blanked.
-    fn set_cols(&mut self, cols: u16) {
-        let cols = usize::from(cols);
-        self.cells.resize(cols, Cell::default());
-        if let Some(last) = self.cells.last_mut()
-            && last.width == CellWidth::Wide
-        {
-            clear_wide(last);
-        }
-    }
+/// Whether `cell` shows nothing: a space or tab with no marks, in the
+/// default colours, with no attribute that draws on a blank. Bold, dim,
+/// italic and hidden do not.
+pub(crate) fn shows_nothing(cell: &Cell) -> bool {
+    let drawn = [Attrs::REVERSE, Attrs::UNDERLINE, Attrs::STRIKE];
+    matches!(cell.ch, ' ' | '\t')
+        && cell.zerowidth.is_empty()
+        && cell.width == CellWidth::Normal
+        && cell.fg == Color::Default
+        && cell.bg == Color::Default
+        && !drawn.iter().any(|&attr| cell.attrs.contains(attr))
 }
 
 /// The live screen. Rows are shared so a copy of the screen costs a pointer
@@ -198,17 +282,18 @@ impl Grid {
         }
     }
 
-    /// Truncates or pads the screen to `cols` x `rows`, keeping the top
-    /// left corner.
-    pub(crate) fn resize(&mut self, cols: u16, rows: u16) {
-        if cols != self.cols {
-            for row in &mut self.rows {
-                Arc::make_mut(row).set_cols(cols);
-            }
-            self.cols = cols;
-        }
-        let blank = Arc::new(Row::filled(cols, &Cell::default()));
-        self.rows.resize(usize::from(rows), blank);
+    /// Takes every row out, top first, leaving the screen empty.
+    pub(crate) fn take_rows(&mut self) -> Vec<Row> {
+        mem::take(&mut self.rows)
+            .into_iter()
+            .map(Arc::unwrap_or_clone)
+            .collect()
+    }
+
+    /// Makes `rows`, top first, the screen's rows, each `cols` cells long.
+    pub(crate) fn set_rows(&mut self, rows: Vec<Row>, cols: u16) {
+        self.rows = rows.into_iter().map(Arc::new).collect();
+        self.cols = cols;
     }
 }
 
@@ -240,6 +325,17 @@ impl History {
     /// Lines of history the view shows above the live screen.
     pub(crate) fn offset(&self) -> usize {
         self.offset
+    }
+
+    /// The most lines it keeps.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Puts the view `offset` lines back, but no further than the oldest
+    /// line.
+    pub(crate) fn set_offset(&mut self, offset: usize) {
+        self.offset = offset.min(self.rows.len());
     }
 
     /// Adds `row` as the newest line, dropping the oldest past the limit.

@@ -16,6 +16,7 @@ mod grid;
 mod modes;
 mod perform;
 mod print;
+mod reflow;
 mod reply;
 mod sgr;
 mod terminal;

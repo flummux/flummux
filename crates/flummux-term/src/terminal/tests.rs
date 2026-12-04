@@ -2,6 +2,7 @@ use flummux_protocol::{Cell, Color};
 
 use super::CursorState;
 use crate::cell::Pen;
+use crate::grid::Row;
 use crate::testing::{CONFIG, at, cell, term, text};
 use crate::{Size, Terminal, char_width};
 
@@ -91,18 +92,17 @@ fn char_width_basics() {
 }
 
 #[test]
-fn resize_truncates_and_pads() {
-    let mut t = term(5, 3, b"abcde\r\nfghij\r\nklm");
-    t.resize(Size::new(3, 4));
+fn resize_pads_with_blank_cells() {
+    let mut t = term(3, 2, b"abc");
+    t.resize(Size::new(5, 4));
     assert_eq!(text(&t, 0), "abc");
-    assert_eq!(text(&t, 2), "klm");
-    assert_eq!(t.view_row(3).len(), 3);
-    assert_eq!(at(&t), (2, 2));
+    assert_eq!(t.view_row(3).len(), 5);
+    assert_eq!(at(&t), (0, 3));
 }
 
 #[test]
 fn resize_blanks_a_wide_char_cut_in_half() {
-    let mut t = term(4, 2, "a中".as_bytes());
+    let mut t = term(4, 2, "\x1b[?1049ha中".as_bytes());
     t.resize(Size::new(2, 2));
     assert_eq!(cell(&t, 0, 1), &Cell::default());
 }
@@ -116,8 +116,8 @@ fn a_row_past_the_bottom_is_empty() {
 #[test]
 fn printing_past_the_end_marks_the_row_wrapped() {
     let t = term(5, 3, b"abcdefg");
-    assert!(t.emu.grid.row(0).is_some_and(|r| r.wrapped));
-    assert!(t.emu.grid.row(1).is_some_and(|r| !r.wrapped));
+    assert!(t.emu.grid.row(0).is_some_and(Row::wraps));
+    assert!(t.emu.grid.row(1).is_some_and(|r| !r.wraps()));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn printing_into_the_last_column_clears_wrapped() {
         pending_wrap: false,
     };
     t.feed(b"x");
-    assert!(t.emu.grid.row(0).is_some_and(|r| !r.wrapped));
+    assert!(t.emu.grid.row(0).is_some_and(|r| !r.wraps()));
 }
 
 /// Counts write cells, so only the sequences that write cells (`@ P X L M S
@@ -261,9 +261,9 @@ fn history_keeps_each_row_as_it_was() {
     let mut t = Terminal::new(Size::new(4, 2), CONFIG);
     t.feed("abcde\u{301}\r\n\r\n\r\n".as_bytes());
     let oldest = &t.emu.history.rows[0];
-    assert!(oldest.wrapped);
+    assert!(oldest.wraps());
     assert_eq!(oldest.cells[3].ch, 'd');
-    assert!(!t.emu.history.rows[1].wrapped);
+    assert!(!t.emu.history.rows[1].wraps());
     assert_eq!(t.emu.history.rows[1].cells[0].zerowidth, ['\u{301}']);
 }
 
