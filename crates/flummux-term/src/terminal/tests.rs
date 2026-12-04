@@ -77,6 +77,23 @@ fn utf8_split_across_feeds_prints_once() {
     assert_eq!(at(&t), (0, 1));
 }
 
+/// X19: vte, and alacritty with it, drops the `x` when the read that
+/// completes a split character also cuts the next one.
+#[test]
+fn a_character_after_a_completed_split_one_is_kept() {
+    let mut t = term(10, 2, b"\xe4\xb8");
+    t.feed(b"\xad\xcc");
+    t.feed(b"\x81x\xe4\xb8\xad\xcc\x82\xcc\x83");
+    assert_eq!(text(&t, 0), "中 x中");
+}
+
+#[test]
+fn a_lead_byte_then_ascii_in_the_next_feed_prints_a_replacement() {
+    let mut t = term(10, 2, b"a\xe4");
+    t.feed(b"b");
+    assert_eq!(text(&t, 0), "a\u{FFFD}b");
+}
+
 #[test]
 fn zero_sizes_are_clamped() {
     let t = Terminal::new(Size::new(0, 0), CONFIG);
