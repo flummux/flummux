@@ -70,6 +70,8 @@ pub(crate) struct Pane {
     pub(crate) size: Size,
     /// Whether its borders are highlighted, and since when.
     pub(crate) highlight: Option<Highlight>,
+    /// When the update its screen holds frames for began, if one is open.
+    pub(crate) sync_since: Option<Instant>,
 }
 
 /// A pane's highlight.
