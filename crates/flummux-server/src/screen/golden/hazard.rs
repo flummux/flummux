@@ -4,15 +4,20 @@
 
 use flummux_term::char_width;
 
-/// The longest feed composed. An OSC or DCS string longer than this is
-/// where flummux-term differs from the oracle the golden files were written
-/// from (X6), and no shorter feed can hold one.
+/// The longest feed composed. An OSC string longer than this is where
+/// flummux-term differs from the oracle the golden files were written from
+/// (X6), and no shorter feed can hold one. A feed that leaves one open is
+/// kept out too, so no OSC spans feeds. DCS strings may: neither emulator
+/// keeps their bytes.
 const MAX_FEED: usize = 1024;
 
 /// Why `bytes` is kept out of composed streams, or `None` if it may go in.
 pub(super) fn hazard(bytes: &[u8]) -> Option<&'static str> {
     if bytes.len() > MAX_FEED {
-        return Some("longer than an OSC or DCS may grow (X6)");
+        return Some("longer than an OSC may grow (X6)");
+    }
+    if leaves_osc_open(bytes) {
+        return Some("an OSC left open, which later feeds could grow (X6)");
     }
     if String::from_utf8_lossy(bytes)
         .chars()
@@ -39,6 +44,20 @@ fn csi_hazard(bytes: &[u8]) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Whether `bytes` ends inside an OSC string: after `ESC ]` with no BEL,
+/// ESC, CAN or SUB since, any of which ends it.
+fn leaves_osc_open(bytes: &[u8]) -> bool {
+    let mut open = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == 0x1b && bytes.get(i + 1) == Some(&b']') {
+            open = true;
+        } else if open && matches!(b, 0x07 | 0x1b | 0x18 | 0x1a) {
+            open = false;
+        }
+    }
+    open
 }
 
 /// A hazard among the two-byte escapes: DECALN and RIS.
@@ -175,6 +194,8 @@ mod tests {
             b"\x1b[3J",
             b"\x1bc",
             b"\x1b(0q\x1b(B",
+            b"\x1b]0;title\x07\x1b]2;t\x1b\\",
+            b"a\x1bP$q",
         ] {
             assert_eq!(hazard(bytes), None, "{bytes:?}");
         }
@@ -182,7 +203,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 17] = [
+        let cases: [(&[u8], &str); 19] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
             ("中".as_bytes(), "X9"),
@@ -200,6 +221,8 @@ mod tests {
             (b"\x1b[2P", "X8"),
             (b"\x1b[M", "X5"),
             (b"\x1b[2:5;4:1r", "X5"),
+            (b"a\x1b]0;title", "X6"),
+            (b"\x1b]0;a\x07\x1b]2;b", "X6"),
         ];
         for (bytes, row) in cases {
             let why = hazard(bytes).unwrap_or_default();
