@@ -82,12 +82,15 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   wide pair: no feed that prints a wide character is composed, so the
 ///   screen never holds one.
 /// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
+///   Nor, with X12, can leaving 1049 restore an origin mode or shift that
+///   differs (X22).
 /// - X12 what DECSC saves: with origin mode off and no feed sending SO,
 ///   both are the same whenever a cursor is saved and restored.
 /// - X16 rejoining wrapped lines, X18 coloured blanks left after widening,
 ///   X20 the cursor moving with cells narrowing carries or pads: they show
-///   only when the columns change, and resizes here change only the rows. The hand-written `Resize` cases and flummux-term's own tests
-///   cover column changes.
+///   only when the columns change, and resizes here change only the rows.
+///   The hand-written `Resize` cases and flummux-term's own tests cover
+///   column changes.
 /// - X17 a wrapped line's continuation removed: a row shrink can still cut
 ///   one off, leaving the oracle a wrap marker on the last row. Rows-only
 ///   resizes never rejoin it, but ED 2 on the primary screen counts it when
@@ -97,6 +100,11 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   depends on where reads split, not on the bytes, so no feed is kept
 ///   out for it. Each composed stream's golden file was written at its own
 ///   seed's split, which the oracle got right.
+///
+/// X21, CBT with no stop left of the cursor, is the one a composed stream
+/// can reach: one feed clears the stops and a later one sends CBT. Keeping
+/// TBC out would change every stream, so the seeds that reach it run
+/// without a golden file (`X21_COMPOSED`).
 ///
 /// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
 /// no divergence: the oracle re-anchors a scrolled-back view once per

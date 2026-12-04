@@ -57,6 +57,20 @@ fn a_tab_moves_to_the_next_stop_and_marks_the_blank_it_leaves() {
 }
 
 #[test]
+fn x21_cbt_with_no_stop_to_the_left_goes_to_the_first_column() {
+    let t = term(10, 2, b"\x1b[3g\x1b[1;6H\x1b[Zx");
+    assert_eq!(text(&t, 0), "x");
+    let t = term(10, 2, b"\x1b[1;3H\x1b[0g\x1b[1;6H\x1b[Zx");
+    assert_eq!(text(&t, 0), "x");
+}
+
+#[test]
+fn cbt_stops_at_the_stop_to_the_left() {
+    let t = term(20, 2, b"\x1b[1;13H\x1b[Zx");
+    assert_eq!(text(&t, 0), "        x");
+}
+
+#[test]
 fn a_tab_stops_at_the_last_column() {
     let t = term(10, 2, b"\t\t\t");
     assert_eq!(at(&t), (0, 9));

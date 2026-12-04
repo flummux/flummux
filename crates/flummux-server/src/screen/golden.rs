@@ -6,8 +6,10 @@
 //! on before `flummux-term`, written out before it was removed: each
 //! hand-written and captured case at split seed 0, each composed stream at
 //! its own seed. Where flummux-term deliberately differs from it, its own
-//! tests pin the behaviour, and no case here reaches it; the one exception,
-//! X19, depends on the split, and the blessing splits avoid it.
+//! tests pin the behaviour, and no case here reaches it, with two kinds of
+//! exception. X19 depends on the split, and the blessing splits avoid it.
+//! And the few cases that reach X20 or X21, found after the oracle was
+//! gone, still run with their invariants checked but have no file.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -318,6 +320,12 @@ fn composed_file(seed: u64) -> String {
     format!("composed-{seed:02}.txt")
 }
 
+/// Composed streams whose answer X21 changes: a CBT with no tab stop left
+/// of the cursor, after TBC cleared them, goes to the first column, where
+/// the oracle stayed put. They still run, with the invariants checked, but
+/// have no golden file.
+const X21_COMPOSED: &[u64] = &[25];
+
 /// Checks every composed stream, each split by its own seed.
 fn check_composed() {
     for seed in 0..COMPOSED_SEEDS {
@@ -329,7 +337,11 @@ fn check_composed() {
             history: 30,
             steps: &steps,
         };
-        check(&case, &composed_file(seed), seed..seed + 1, 1);
+        if X21_COMPOSED.contains(&seed) {
+            run(&case, seed, 1);
+        } else {
+            check(&case, &composed_file(seed), seed..seed + 1, 1);
+        }
     }
 }
 
@@ -451,7 +463,11 @@ mod tests {
             .flatten()
             .filter(|case| !X20.contains(&case.name))
             .map(Case::file_name)
-            .chain((0..COMPOSED_SEEDS).map(composed_file))
+            .chain(
+                (0..COMPOSED_SEEDS)
+                    .filter(|seed| !X21_COMPOSED.contains(seed))
+                    .map(composed_file),
+            )
             .collect();
         let unique: BTreeSet<&str> = names.iter().map(String::as_str).collect();
         assert_eq!(unique.len(), names.len(), "two cases share a golden file");
