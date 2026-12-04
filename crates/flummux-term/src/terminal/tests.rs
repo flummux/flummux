@@ -1,6 +1,7 @@
 use flummux_protocol::{Cell, Color};
 
 use super::CursorState;
+use crate::cell::Pen;
 use crate::testing::{CONFIG, at, cell, term, text};
 use crate::{Size, Terminal, char_width};
 
@@ -178,6 +179,7 @@ fn resize_keeps_custom_tab_stops_and_adds_defaults() {
     assert_eq!(cell(&t, 0, 3).ch, 'a');
     assert_eq!(cell(&t, 0, 16).ch, 'b');
 }
+
 #[test]
 fn scrolling_fills_with_the_pen_background() {
     let mut t = term(4, 3, b"a");
@@ -233,7 +235,7 @@ fn reset_restores_every_default() {
     t.emu.pen.fg = Color::Indexed(2);
     t.feed(b"\x1bc");
     assert_eq!(at(&t), (0, 0));
-    assert_eq!(t.emu.pen, Cell::default());
+    assert_eq!(t.emu.pen, Pen::default());
     t.feed(b"abcdefghijklmn\x1b[1;1H\ta");
     assert_eq!(text(&t, 0), "abcdefghaj");
     assert_eq!(text(&t, 1), "klmn");

@@ -3,7 +3,7 @@
 //! The emulator never sets `Attrs::BLINK`: the cells it replaces never
 //! carried it, and SGR handling must keep it that way.
 
-use flummux_protocol::{Cell, CellWidth, Color, MAX_ZEROWIDTH};
+use flummux_protocol::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH};
 
 /// Appends `mark` to `cell` unless it already holds [`MAX_ZEROWIDTH`] marks.
 pub(crate) fn push_mark(cell: &mut Cell, mark: char) {
@@ -20,8 +20,27 @@ pub(crate) fn clear_wide(cell: &mut Cell) {
     cell.zerowidth = Vec::new();
 }
 
+/// The colours and attributes printed characters take. Erasing and
+/// scrolling use only the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pen {
+    pub(crate) fg: Color,
+    pub(crate) bg: Color,
+    pub(crate) attrs: Attrs,
+}
+
+impl Default for Pen {
+    fn default() -> Pen {
+        Pen {
+            fg: Color::Default,
+            bg: Color::Default,
+            attrs: Attrs::EMPTY,
+        }
+    }
+}
+
 /// `ch` printed with `pen`'s colours and attributes.
-pub(crate) fn printed(ch: char, width: CellWidth, pen: &Cell) -> Cell {
+pub(crate) fn printed(ch: char, width: CellWidth, pen: &Pen) -> Cell {
     Cell {
         ch,
         zerowidth: Vec::new(),

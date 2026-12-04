@@ -4,8 +4,7 @@
 //! and every move but a tab cancels a pending wrap. Tab counts are clamped
 //! to the columns before looping.
 
-use flummux_protocol::Cell;
-
+use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::terminal::{CursorState, Emulator};
 
@@ -15,7 +14,7 @@ use crate::terminal::{CursorState, Emulator};
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Saved {
     pub(crate) cursor: CursorState,
-    pen: Cell,
+    pen: Pen,
     charsets: [Charset; 4],
     shifted_to: usize,
     origin: bool,
@@ -25,7 +24,7 @@ pub(crate) struct Saved {
 pub(crate) fn save(emu: &mut Emulator) {
     emu.saved = Saved {
         cursor: emu.cursor,
-        pen: emu.pen.clone(),
+        pen: emu.pen,
         charsets: emu.charsets,
         shifted_to: emu.shifted_to,
         origin: emu.dec.origin,

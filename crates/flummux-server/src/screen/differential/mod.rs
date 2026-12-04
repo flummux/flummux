@@ -28,6 +28,9 @@ pub(super) enum Feature {
     Region,
     /// Character sets and the DEC special graphics map.
     Charset,
+    /// Colours and attributes, and what erasing and scrolling take from the
+    /// pen.
+    Sgr,
 }
 
 /// One thing done to both screens.
@@ -254,21 +257,23 @@ mod tests {
         }
     }
 
-    #[test]
-    fn text_matches_the_oracle() {
-        run_feature(Feature::Text);
+    /// A test that runs every case of the listed features against the oracle.
+    macro_rules! matches_the_oracle {
+        ($($name:ident: $($feature:ident),+;)+) => {
+            $(
+                #[test]
+                fn $name() {
+                    $(run_feature(Feature::$feature);)+
+                }
+            )+
+        };
     }
 
-    #[test]
-    fn cursor_and_edit_match_the_oracle() {
-        run_feature(Feature::Cursor);
-        run_feature(Feature::Edit);
-    }
-
-    #[test]
-    fn regions_and_charsets_match_the_oracle() {
-        run_feature(Feature::Region);
-        run_feature(Feature::Charset);
+    matches_the_oracle! {
+        text_matches_the_oracle: Text;
+        cursor_and_edit_match_the_oracle: Cursor, Edit;
+        regions_and_charsets_match_the_oracle: Region, Charset;
+        sgr_matches_the_oracle: Sgr;
     }
 
     #[test]
