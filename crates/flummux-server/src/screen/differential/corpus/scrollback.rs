@@ -55,13 +55,14 @@ const HUNDRED: &[u8] = concat!(
 const TWENTY: &[u8] = concat!(ten_lines!("0"), ten_lines!("1")).as_bytes();
 
 /// A scrollback case on a 10 x 5 screen keeping `history` lines.
-const fn scrollback(name: &'static str, history: usize, steps: &'static [Step]) -> Case {
+const fn scrollback(name: &'static str, history: usize, steps: &'static [Step]) -> Case<'static> {
     Case {
         name,
         feature: Feature::Scrollback,
         size: (10, 5),
         history,
         steps,
+        alone: false,
     }
 }
 
@@ -98,7 +99,7 @@ const OUTPUT_WHILE_BACK: &[Step] = &[
 ];
 
 /// Every case, in the order they run.
-pub(super) const SCROLLBACK: &[Case] = &[
+pub(super) const SCROLLBACK: &[Case<'static>] = &[
     scrollback("a hundred lines at history 10", 10, HUNDRED_AND_SCROLLS),
     scrollback("a hundred lines at history 50", 50, HUNDRED_AND_SCROLLS),
     scrollback("a hundred lines at history 0", 0, HUNDRED_AND_SCROLLS),
@@ -140,7 +141,8 @@ pub(super) const SCROLLBACK: &[Case] = &[
             Step::Feed(b"\x1b[3;5r\x1b[5;1H\nq\x1bD\x1bEr\x1b[r"),
             Step::Scroll(1),
         ],
-    ),
+    )
+    .alone(),
     scrollback(
         "a region at the top makes history",
         50,
@@ -163,7 +165,8 @@ pub(super) const SCROLLBACK: &[Case] = &[
             Step::Feed(b"\x1b[1;3r\x1b[H\x1b[M\x1b[9M\x1b[r"),
             Step::Scroll(-1),
         ],
-    ),
+    )
+    .alone(),
     scrollback(
         "scrolling down makes no history",
         50,
@@ -246,7 +249,8 @@ pub(super) const SCROLLBACK: &[Case] = &[
             Step::Feed(b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[2J"),
             Step::Scroll(9),
         ],
-    ),
+    )
+    .alone(),
     scrollback(
         "ed 2 while scrolled back",
         50,
@@ -272,7 +276,8 @@ pub(super) const SCROLLBACK: &[Case] = &[
             Step::Scroll(-1),
             Step::Feed(b"x\r\n"),
         ],
-    ),
+    )
+    .alone(),
     scrollback(
         "marks and wide characters scroll into history",
         10,

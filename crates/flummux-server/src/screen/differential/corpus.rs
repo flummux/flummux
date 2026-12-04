@@ -15,6 +15,10 @@
 //! motion (CUU, CUD, CNL, CPL, CHA, HPA) in origin mode (X11), saving the
 //! shift or origin mode (X12), DECALN with margins or a cursor to keep
 //! (X13), and resetting origin mode without a cursor move after it (X14).
+//!
+//! The app cases are captured streams, recorded at 80 x 24 as
+//! `apps/README.md` describes. Nothing filters them, but none of them
+//! reaches any of those inputs.
 
 use super::{Case, Feature, Step};
 
@@ -59,44 +63,45 @@ const fn case(
     name: &'static str,
     size: (u16, u16),
     steps: &'static [Step],
-) -> Case {
+) -> Case<'static> {
     Case {
         name,
         feature,
         size,
         history: 0,
         steps,
+        alone: false,
     }
 }
 
 /// A text case.
-const fn text(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn text(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Text, name, size, steps)
 }
 
 /// A cursor motion or tab case.
-const fn cursor(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn cursor(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Cursor, name, size, steps)
 }
 
 /// An erase, insert or delete case.
-const fn edit(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn edit(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Edit, name, size, steps)
 }
 
 /// A scroll region, index, save and restore, origin, wrap mode, reset or
 /// alignment case.
-const fn region(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn region(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Region, name, size, steps)
 }
 
 /// A character set case.
-const fn charset(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn charset(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Charset, name, size, steps)
 }
 
 /// An SGR case.
-const fn sgr(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn sgr(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Sgr, name, size, steps)
 }
 
@@ -147,7 +152,7 @@ mod resize;
 mod scrollback;
 
 /// Every case, a group per feature.
-pub(super) const CASES: &[&[Case]] = &[
+pub(super) const CASES: &[&[Case<'static>]] = &[
     TEXT,
     CURSOR,
     EDIT,
@@ -159,10 +164,24 @@ pub(super) const CASES: &[&[Case]] = &[
     modes::ALT_SCREEN,
     scrollback::SCROLLBACK,
     resize::RESIZE,
+    APPS,
+];
+
+/// A captured app stream, at the size it was recorded at.
+const fn app(name: &'static str, steps: &'static [Step]) -> Case<'static> {
+    case(Feature::Apps, name, (80, 24), steps).alone()
+}
+
+/// The captured app streams.
+const APPS: &[Case<'static>] = &[
+    app("shell", &[Step::Feed(include_bytes!("apps/shell.bin"))]),
+    app("vim", &[Step::Feed(include_bytes!("apps/vim.bin"))]),
+    app("less", &[Step::Feed(include_bytes!("apps/less.bin"))]),
+    app("htop", &[Step::Feed(include_bytes!("apps/htop.bin"))]),
 ];
 
 /// Printing, wrapping, wide characters and marks.
-const TEXT: &[Case] = &[
+const TEXT: &[Case<'static>] = &[
     text("plain ascii", (20, 4), &[Step::Feed(b"hello, world")]),
     text(
         "wrap at 5 columns",
@@ -288,7 +307,7 @@ const TEXT: &[Case] = &[
 
 /// Cursor motion and tab stops. Every count is tried as the default, an
 /// explicit value, zero and a value past the edge.
-const CURSOR: &[Case] = &[
+const CURSOR: &[Case<'static>] = &[
     cursor(
         "cuu",
         (10, 5),
@@ -404,7 +423,7 @@ const CURSOR: &[Case] = &[
 /// Erasing, inserting and deleting cells and rows, and insert mode. Every
 /// count is tried as the default, an explicit value, zero and a value past
 /// the edge.
-const EDIT: &[Case] = &[
+const EDIT: &[Case<'static>] = &[
     edit(
         "ich",
         (10, 4),
@@ -415,7 +434,7 @@ const EDIT: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "ich over wide chars",
         (10, 3),
@@ -423,7 +442,7 @@ const EDIT: &[Case] = &[
             "中文字体ab\x1b[1;2H\x1b[@\x1b[2;1Hab中文字体\x1b[2;1H\x1b[@\x1b[3;1H中文\x1b[3;1H\x1b[2@"
                 .as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "dch",
         (10, 4),
@@ -434,19 +453,19 @@ const EDIT: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "dch past the edge from column 0",
         (10, 2),
         &[Step::Feed(b"abcdefghij\x1b[1;1H\x1b[99P")],
-    ),
+    ).alone(),
     edit(
         "dch over wide chars",
         (10, 2),
         &[Step::Feed(
             "中文字体ab\x1b[1;2H\x1b[P\x1b[2;1H中文字体ab\x1b[2;1H\x1b[3P".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "ech",
         (10, 4),
@@ -464,7 +483,7 @@ const EDIT: &[Case] = &[
         &[Step::Feed(
             "中文字体\x1b[1;2H\x1b[X\x1b[2;1H中文字体\x1b[2;3H\x1b[3X".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "el",
         (10, 4),
@@ -480,14 +499,14 @@ const EDIT: &[Case] = &[
         "el with a pending wrap",
         (5, 2),
         &[Step::Feed(b"abcde\x1b[K\x1b[2;1Hfghij\x1b[1K")],
-    ),
+    ).alone(),
     edit(
         "el over half a wide char",
         (10, 2),
         &[Step::Feed(
             "中文字体\x1b[1;4H\x1b[K\x1b[2;1H中文字体\x1b[2;3H\x1b[1K".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "ed below",
         (10, 5),
@@ -502,12 +521,12 @@ const EDIT: &[Case] = &[
         "ed above",
         (10, 5),
         &[Step::Feed(concat!(five_rows!(), "\x1b[4;5H\x1b[1Jx").as_bytes())],
-    ),
+    ).alone(),
     edit(
         "ed above on the first row",
         (10, 5),
         &[Step::Feed(concat!(five_rows!(), "\x1b[1;5H\x1b[1J").as_bytes())],
-    ),
+    ).alone(),
     edit(
         "ed all",
         (10, 5),
@@ -519,14 +538,14 @@ const EDIT: &[Case] = &[
         &[Step::Feed(
             concat!(five_rows!(), "\x1b[3;5H\x1b[3J\x1b[9J\x1b[?2J\x1b[?K").as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "ed over half a wide char",
         (10, 3),
         &[Step::Feed(
             "中文字体\x1b[1;4H\x1b[J\x1b[3;1H中文字体\x1b[3;3H\x1b[1J".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "il",
         (10, 5),
@@ -553,33 +572,33 @@ const EDIT: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "dl past the bottom",
         (10, 5),
         &[Step::Feed(concat!(five_rows!(), "\x1b[2;3H\x1b[99Mx").as_bytes())],
-    ),
+    ).alone(),
     edit(
         "insert mode",
         (10, 3),
         &[Step::Feed(
             b"abcdef\x1b[1;3H\x1b[4hXY\x1b[4lZ\x1b[2;1Habcdefghij\x1b[2;9H\x1b[4hQ\x1b[2;10HR",
         )],
-    ),
+    ).alone(),
     edit(
         "insert mode before a wide char",
         (10, 3),
         &[Step::Feed(
             "\x1b[4hab中文\x1b[1;3Hx\x1b[2;1H中文\x1b[2;2Hy\x1b[3;1Habc\x1b[3;2H中".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "insert mode pushes a wide char off the row",
         (10, 2),
         &[Step::Feed(
             "ab中文字体\x1b[1;1H\x1b[4hxy\x1b[2;1Habcdefgh中".as_bytes(),
         )],
-    ),
+    ).alone(),
     edit(
         "line feed mode changes nothing",
         (10, 4),
@@ -591,25 +610,25 @@ const EDIT: &[Case] = &[
         &[Step::Feed(
             b"\x1b[20;4hab\x1b[1Gc\x1b[4;20ld\x1b[1G\x1b[4h\x1b[?4le",
         )],
-    ),
+    ).alone(),
 ];
 
 /// Scroll regions, index and reverse index, scrolling up and down, origin
 /// and wrap modes, save and restore, reset and the alignment test.
-const REGION: &[Case] = &[
-    decstbm_case!("decstbm with a top and a bottom", "\x1b[2;4r"),
-    decstbm_case!("decstbm with a top only", "\x1b[2r"),
+const REGION: &[Case<'static>] = &[
+    decstbm_case!("decstbm with a top and a bottom", "\x1b[2;4r").alone(),
+    decstbm_case!("decstbm with a top only", "\x1b[2r").alone(),
     decstbm_case!("decstbm with a bottom only", "\x1b[;4r"),
     decstbm_case!("decstbm with no parameters", "\x1b[2;4r\x1b[3;5H\x1b[r"),
     decstbm_case!("decstbm with zeros", "\x1b[0;0r"),
-    decstbm_case!("decstbm with a zero bottom", "\x1b[2;0r"),
+    decstbm_case!("decstbm with a zero bottom", "\x1b[2;0r").alone(),
     decstbm_case!("decstbm with one row is ignored", "\x1b[3;3r"),
     decstbm_case!("decstbm inverted is ignored", "\x1b[4;2r"),
-    decstbm_case!("decstbm with a bottom past the screen", "\x1b[2;99r"),
-    decstbm_case!("decstbm with a top past the screen", "\x1b[99r"),
-    decstbm_case!("decstbm entirely past the screen", "\x1b[30;99r"),
-    decstbm_case!("decstbm with an extra parameter", "\x1b[2;4;9r"),
-    decstbm_case!("decstbm with subparameters", "\x1b[2:5;4:1r"),
+    decstbm_case!("decstbm with a bottom past the screen", "\x1b[2;99r").alone(),
+    decstbm_case!("decstbm with a top past the screen", "\x1b[99r").alone(),
+    decstbm_case!("decstbm entirely past the screen", "\x1b[30;99r").alone(),
+    decstbm_case!("decstbm with an extra parameter", "\x1b[2;4;9r").alone(),
+    decstbm_case!("decstbm with subparameters", "\x1b[2:5;4:1r").alone(),
     decstbm_case!("decstbm with a private marker", "\x1b[?2;4r"),
     decstbm_case!("decstbm with an intermediate", "\x1b[2;4 r"),
     region(
@@ -629,7 +648,7 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "line feed and reverse index in a bottom region",
         (10, 5),
@@ -640,7 +659,7 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "index and reverse index outside the region",
         (10, 5),
@@ -651,7 +670,7 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "next line",
         (10, 5),
@@ -662,7 +681,7 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "index keeps a pending wrap",
         (5, 3),
@@ -681,7 +700,7 @@ const REGION: &[Case] = &[
             Step::Feed(b"\x1b[99S"),
             Step::Feed(b"\x1b[3;3H\x1b[S\x1b[3;3H\x1b[T"),
         ],
-    ),
+    ).alone(),
     region(
         "su and sd on the whole screen",
         (10, 5),
@@ -701,7 +720,7 @@ const REGION: &[Case] = &[
             "中文字体ab\r\n中文字体ab\r\n中文字体ab\x1b[2;3r\x1b[S\x1b[2T\x1b[1;1H\x1b[T"
                 .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "il and dl in a region",
         (10, 5),
@@ -712,21 +731,21 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "text wraps inside a region",
         (5, 5),
         &[Step::Feed(
             b"\x1b[1;1Htop\x1b[5;1Hbot\x1b[2;3r\x1b[2;1H1234567890123456789012\x1b[5;1Hzzzzzzzzzzzz",
         )],
-    ),
+    ).alone(),
     region(
         "a wide char wraps inside a region",
         (5, 5),
         &[Step::Feed(
             "\x1b[2;3r\x1b[2;1H中文中文中文中文中\x1b[5;4H中中".as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "origin mode with cup and vpa",
         (10, 5),
@@ -737,7 +756,7 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "origin mode with a region change",
         (10, 5),
@@ -748,14 +767,14 @@ const REGION: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "origin mode on an empty region",
         (10, 5),
         &[Step::Feed(
             b"\x1b[?6h\x1b[30;99r\x1b[3;3Ha\x1b[r\x1b[?6l\x1b[3;3Hb",
         )],
-    ),
+    ).alone(),
     region(
         "wrap mode off",
         (5, 3),
@@ -774,14 +793,14 @@ const REGION: &[Case] = &[
         &[Step::Feed(
             "\x1b[?7labcde\tf\x1b[?7h\tg\x1b[?7l\r\nabcdef\u{301}\r\n\x1b[4hab\x1b[1Gxy".as_bytes(),
         )],
-    ),
+    ).alone(),
     region(
         "wrap mode is a list",
         (5, 3),
         &[Step::Feed(
             b"\x1b[?7;6labcdefg\x1b[?7;6h\x1b[2;3Hhijklmn\x1b[?7l\x1b[?9999hxyz",
         )],
-    ),
+    ).alone(),
     region(
         "save, move and restore with esc",
         (10, 4),
@@ -823,29 +842,29 @@ const REGION: &[Case] = &[
             Step::Feed(b"\x1bc"),
             Step::Feed(b"abcdefghijklmnop\tq\x1b[1;1H\x1b[2;4r\x1b[S\x1b8zw"),
         ],
-    ),
+    ).alone(),
     region(
         "reset on a wrapped row",
         (5, 3),
         &[Step::Feed(b"abcde\x1bcfghijklm")],
-    ),
+    ).alone(),
     region(
         "decaln",
         (10, 4),
         &[Step::Feed("中文字体ab\x1b[H\x1b#8\x1b[2;3Hx".as_bytes())],
-    ),
+    ).alone(),
     region(
         "decaln with a pending wrap and wrap mode off",
         (6, 4),
         &[Step::Feed(
             b"\x1b[3;3Hab\x1b[H\x1b#8\x1b[2;2Hx\x1b[1;1Habcdefg\x1b[?7l\x1b[H\x1b#8\x1b[3;1Hh",
         )],
-    ),
+    ).alone(),
 ];
 
 /// Character sets: designating G0 to G3, shifting between G0 and G1, and
 /// the DEC special graphics map.
-const CHARSET: &[Case] = &[
+const CHARSET: &[Case<'static>] = &[
     charset(
         "box drawing",
         (10, 4),
@@ -875,7 +894,8 @@ const CHARSET: &[Case] = &[
         "g2 and g3 can be set but not shifted to",
         (20, 3),
         &[Step::Feed(b"\x1b*0\x1b+0qq\x0eqq\x0fqq\x1b)0\x0eqq")],
-    ),
+    )
+    .alone(),
     charset(
         "other designations are ignored",
         (20, 3),
@@ -901,12 +921,13 @@ const CHARSET: &[Case] = &[
         "reset restores the sets and the shift",
         (10, 3),
         &[Step::Feed(b"\x1b(0\x1b)0\x0eq\x1bcqq\x0eq")],
-    ),
+    )
+    .alone(),
 ];
 
 /// SGR: attributes, palette and true colours in both separator forms, the
 /// forms that are ignored, and what erasing and scrolling take from the pen.
-const SGR: &[Case] = &[
+const SGR: &[Case<'static>] = &[
     sgr_case!("0"),
     sgr_case!("1"),
     sgr_case!("2"),
@@ -1088,19 +1109,19 @@ const SGR: &[Case] = &[
         &[Step::Feed(
             b"\x1b[1;32mabcdefghij\x1b[1;2H\x1b[44m\x1b[3X\x1b[1;6H\x1b[42m\x1b[2P\x1b[2;1H\x1b[41m\x1b[3P",
         )],
-    ),
+    ).alone(),
     sgr(
         "insert characters takes the background",
         (10, 2),
         &[Step::Feed(b"\x1b[1;32mabcdefghij\x1b[1;2H\x1b[44m\x1b[3@")],
-    ),
+    ).alone(),
     sgr(
         "insert and delete lines take the background",
         (6, 4),
         &[Step::Feed(
             b"\x1b[3;33m\x1b[1;1Habc\x1b[2;1Hdef\x1b[3;1Hghi\x1b[2;1H\x1b[46m\x1b[2L\x1b[41m\x1b[1M",
         )],
-    ),
+    ).alone(),
     sgr(
         "scrolling takes the background",
         (6, 3),
@@ -1114,7 +1135,7 @@ const SGR: &[Case] = &[
         &[Step::Feed(
             b"\x1b[2;4r\x1b[1;1Habc\x1b[2;1Hdef\x1b[3;1Hghi\x1b[4;1Hjkl\x1b[44m\x1b[S\x1b[43m\x1b[T\x1b[4;1H\x1b[42m\n",
         )],
-    ),
+    ).alone(),
     sgr(
         "the pen survives a save and restore",
         (10, 2),
@@ -1131,12 +1152,12 @@ const SGR: &[Case] = &[
         "reset clears the pen",
         (10, 2),
         &[Step::Feed(b"\x1b[1;31;44ma\x1bcb")],
-    ),
+    ).alone(),
     sgr(
         "the alignment test prints with the pen",
         (4, 2),
         &[Step::Feed(b"\x1b[H\x1b[1;44m\x1b#8\x1b[1;1Hz")],
-    ),
+    ).alone(),
     sgr(
         "motion keeps the pen",
         (20, 2),

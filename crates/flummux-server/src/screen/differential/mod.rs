@@ -42,6 +42,10 @@ pub(super) enum Feature {
     Scrollback,
     /// Size changes: reflow, history, the cursor and the view.
     Resize,
+    /// Output captured from real programs: a shell, vim, less and htop.
+    Apps,
+    /// Fragments of the other cases, composed by a seed.
+    Composed,
 }
 
 /// One thing done to both screens.
@@ -60,7 +64,7 @@ pub(super) enum Step {
 
 /// A named sequence of steps run on a fresh pair of screens.
 #[derive(Debug)]
-pub(super) struct Case {
+pub(super) struct Case<'a> {
     /// Shown on failure.
     pub(super) name: &'static str,
     /// The group it belongs to.
@@ -70,7 +74,20 @@ pub(super) struct Case {
     /// Lines of history kept.
     pub(super) history: usize,
     /// What is done, in order.
-    pub(super) steps: &'static [Step],
+    pub(super) steps: &'a [Step],
+    /// Whether its feeds are kept out of composed streams, as
+    /// [`seed::compose`] describes.
+    pub(super) alone: bool,
+}
+
+impl Case<'_> {
+    /// This case, with its feeds kept out of composed streams.
+    pub(super) const fn alone(self) -> Self {
+        Case {
+            alone: true,
+            ..self
+        }
+    }
 }
 
 /// The oracle and the screen under test, driven in lockstep.
@@ -82,7 +99,7 @@ struct Pair {
 }
 
 impl Pair {
-    fn new(case: &Case) -> Pair {
+    fn new(case: &Case<'_>) -> Pair {
         let size = Size::new(case.size.0, case.size.1);
         Pair {
             oracle: AlacrittyScreen::new(size, case.history),
@@ -129,7 +146,7 @@ impl Pair {
 /// Runs `case` on both screens with reads split by `seed`, checking after
 /// every `stride`th read, at the end of each feed and after every other
 /// step.
-pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
+pub(super) fn run_case(case: &Case<'_>, seed: u64, stride: usize) {
     let mut pair = Pair::new(case);
     let mut rng = Rng::new(seed);
     let stride = stride.max(1);
@@ -171,16 +188,21 @@ pub(super) fn run_case(case: &Case, seed: u64, stride: usize) {
     }
 }
 
-/// Runs every case of `feature` under seeds `0..8`.
-pub(super) fn run_feature(feature: Feature) {
-    let cases: Vec<&Case> = corpus::CASES
+/// Every case of `feature`, of which there must be at least one.
+fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
+    let cases: Vec<_> = corpus::CASES
         .iter()
         .copied()
         .flatten()
         .filter(|c| c.feature == feature)
         .collect();
     assert!(!cases.is_empty(), "no cases for {feature:?}");
-    for case in cases {
+    cases
+}
+
+/// Runs every case of `feature` under seeds `0..8`.
+pub(super) fn run_feature(feature: Feature) {
+    for case in cases_of(feature) {
         for seed in 0..8 {
             run_case(case, seed, 1);
         }
@@ -272,6 +294,9 @@ mod tests {
 
     use super::*;
 
+    /// How many reads of a captured stream pass between checks.
+    const APP_STRIDE: usize = 64;
+
     /// A 2 by 2 snapshot with a `Wide` at the end of the first row and its
     /// spacer at the start of the second.
     fn split_wide() -> Snapshot {
@@ -328,6 +353,31 @@ mod tests {
     #[test]
     fn resize_matches_the_oracle() {
         run_feature(Feature::Resize);
+    }
+
+    #[test]
+    fn apps_match_the_oracle() {
+        for case in cases_of(Feature::Apps) {
+            for seed in 0..2 {
+                run_case(case, seed, APP_STRIDE);
+            }
+        }
+    }
+
+    #[test]
+    fn composed_streams_match_the_oracle() {
+        for seed in 0..64 {
+            let steps = seed::compose(seed, 200);
+            let case = Case {
+                name: "composed",
+                feature: Feature::Composed,
+                size: seed::COMPOSED_SIZE,
+                history: 30,
+                steps: &steps,
+                alone: true,
+            };
+            run_case(&case, seed, 1);
+        }
     }
 
     #[test]

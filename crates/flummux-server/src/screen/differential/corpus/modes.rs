@@ -3,17 +3,17 @@
 use super::{Case, Feature, Step, case};
 
 /// A mode case.
-const fn mode(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn mode(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Modes, name, size, steps)
 }
 
 /// A reply case.
-const fn reply(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn reply(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::Replies, name, size, steps)
 }
 
 /// An alternate screen case.
-const fn alt(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case {
+const fn alt(name: &'static str, size: (u16, u16), steps: &'static [Step]) -> Case<'static> {
     case(Feature::AltScreen, name, size, steps)
 }
 
@@ -70,7 +70,7 @@ macro_rules! set_all {
     };
 }
 
-pub(super) const MODES: &[Case] = &[
+pub(super) const MODES: &[Case<'static>] = &[
     private_mode_case!("1"),
     private_mode_case!("6"),
     private_mode_case!("7"),
@@ -101,7 +101,7 @@ pub(super) const MODES: &[Case] = &[
         &[Step::Feed(
             concat!(set_all!(), "ab", all_queries!(), "\x1b[?25h").as_bytes(),
         )],
-    ),
+    ).alone(),
     mode(
         "reset undoes setting every mode",
         (10, 4),
@@ -114,14 +114,14 @@ pub(super) const MODES: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     mode(
         "full reset restores every default",
         (10, 4),
         &[Step::Feed(
             concat!(set_all!(), "ab\x1b[44m\x1bcz", all_queries!(), "\x1b[Hq").as_bytes(),
         )],
-    ),
+    ).alone(),
     mode(
         "mouse modes replace one another",
         (10, 4),
@@ -187,7 +187,7 @@ pub(super) const MODES: &[Case] = &[
         &[Step::Feed(
             b"\x1b[?1:2h\x1b[?1$p\x1b[?25:9l\x1b[?25$p\x1b[4:1h\x1b[4$p",
         )],
-    ),
+    ).alone(),
     mode(
         "a mode query with no number asks about mode 0",
         (10, 4),
@@ -239,21 +239,21 @@ pub(super) const MODES: &[Case] = &[
             )
             .as_bytes(),
         )],
-    ),
+    ).alone(),
     mode(
         "column mode clears the screen, the region and homes the cursor",
         (10, 5),
         &[Step::Feed(
             b"\x1b[1;1Haaaaaaaaaa\x1b[2;1Hbbbbbbbbbb\x1b[3;1Hcccccccccc\x1b[2;4r\x1b[3;3H\x1b[?3hz\x1b[S",
         )],
-    ),
+    ).alone(),
     mode(
         "column mode in origin mode homes to the whole screen and clears with the pen",
         (10, 5),
         &[Step::Feed(
             b"\x1b[2;4r\x1b[?6h\x1b[3;3Hq\x1b[44m\x1b[?3l\x1b[?6$pz",
         )],
-    ),
+    ).alone(),
     mode(
         "column mode with a wrap pending",
         (5, 3),
@@ -270,10 +270,10 @@ pub(super) const MODES: &[Case] = &[
         &[Step::Feed(
             b"\x1b[?7l\x1b[?6h\x1b[?7$p\x1b[?6$p\x1b[2;3r\x1b[?6$pabcdefgh\x1b[r\x1b[?6l\x1b[?7h\x1b[?7$p\x1b[?6$p",
         )],
-    ),
+    ).alone(),
 ];
 
-pub(super) const REPLIES: &[Case] = &[
+pub(super) const REPLIES: &[Case<'static>] = &[
     reply(
         "device status 5 and 6",
         (10, 4),
@@ -290,12 +290,12 @@ pub(super) const REPLIES: &[Case] = &[
         "the cursor report ignores origin mode",
         (10, 6),
         &[Step::Feed(b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[6n\x1b[r\x1b[?6l\x1b[3;3H\x1b[6n")],
-    ),
+    ).alone(),
     reply(
         "the cursor report on the last column with a wrap pending",
         (5, 3),
         &[Step::Feed(b"abcde\x1b[6n\x1b[2;5H\x1b[6n\x1bcx\x1b[6n")],
-    ),
+    ).alone(),
     reply(
         "the cursor report after wide characters and tabs",
         (10, 3),
@@ -437,10 +437,10 @@ pub(super) const REPLIES: &[Case] = &[
         &[Step::Feed(
             b"\x1b[2;4r\x1b[?6h\x1b[6n\x1b[99;99H\x1b[6n\x1b[?6$p\x1b[18t",
         )],
-    ),
+    ).alone(),
 ];
 
-pub(super) const ALT_SCREEN: &[Case] = &[
+pub(super) const ALT_SCREEN: &[Case<'static>] = &[
     alt(
         "text on both screens",
         (10, 4),
@@ -517,7 +517,7 @@ pub(super) const ALT_SCREEN: &[Case] = &[
         &[Step::Feed(
             b"\x1b[2;4r\x1b[?6h\x1b[?1049h\x1b[1;1Hx\x1b[9;1Hy\x1b[?1049l\x1b[1;1Hz\x1b[S",
         )],
-    ),
+    ).alone(),
     alt(
         "scrolling on the alternate screen makes no history",
         (6, 3),
@@ -538,12 +538,12 @@ pub(super) const ALT_SCREEN: &[Case] = &[
         &[Step::Feed(
             "中a\x1b[?1049h文字x\x1b[1;2H\x1b[P\x1b[?1049l中".as_bytes(),
         )],
-    ),
+    ).alone(),
     alt(
         "erasing the whole alternate screen",
         (6, 3),
         &[Step::Feed(b"abc\x1b[?1049hdef\x1b[2Jg\x1b[3J\x1b[?1049lh")],
-    ),
+    ).alone(),
     alt(
         "leaving the alternate screen when not on it does nothing",
         (10, 4),
@@ -564,14 +564,14 @@ pub(super) const ALT_SCREEN: &[Case] = &[
         &[Step::Feed(
             b"abc\x1b[3;3H\x1b7\x1b[?1049hdef\x1b[1;1H\x1b[44m\x1b7\x1bcx\x1b[?1049$p\x1b8y\x1b[?1049h\x1b[?1049lz",
         )],
-    ),
+    ).alone(),
     alt(
         "a full reset on the alternate screen then leaving",
         (8, 4),
         &[Step::Feed(
             b"abc\x1b[?1049h\x1b[2;2Hdef\x1bc\x1b[?1049lx",
         )],
-    ),
+    ).alone(),
     alt(
         "the cursor hides on one screen and shows on the other",
         (8, 4),
@@ -585,7 +585,7 @@ pub(super) const ALT_SCREEN: &[Case] = &[
         &[Step::Feed(
             b"\x1b[4h\x1b[3g\x1b[1;4H\x1bH\x1b[?1049h\x1b[1Gab\tc\x1b[?1049lXY\tZ",
         )],
-    ),
+    ).alone(),
     alt(
         "cursor reports on the alternate screen",
         (10, 4),
