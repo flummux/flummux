@@ -7,7 +7,7 @@
 mod golden;
 mod term;
 
-use flummux_protocol::{Cell, Cursor, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
 use term::TermScreen;
 
 /// A copy of everything visible on a screen at one instant.
@@ -90,18 +90,24 @@ pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
     if cols == 0 {
         return Vec::new();
     }
+    let mut screen = TermScreen::new(Size::new(cols, 1), 0);
+    screen.feed(row_text(text, cols).as_bytes());
+    screen.snapshot().cells
+}
+
+/// The start of `text` that a row of `cols` cells can show, with control
+/// characters made spaces. It is never longer than the row's cells and
+/// their combining marks, however many zero-width characters `text` holds.
+fn row_text(text: &str, cols: u16) -> String {
     let mut used = 0;
-    let plain: String = text
-        .chars()
+    text.chars()
+        .take(usize::from(cols) * (1 + MAX_ZEROWIDTH))
         .map(|c| if c.is_control() { ' ' } else { c })
         .take_while(|&c| {
             used += flummux_term::char_width(c);
             used <= usize::from(cols)
         })
-        .collect();
-    let mut screen = TermScreen::new(Size::new(cols, 1), 0);
-    screen.feed(plain.as_bytes());
-    screen.snapshot().cells
+        .collect()
 }
 
 #[cfg(test)]

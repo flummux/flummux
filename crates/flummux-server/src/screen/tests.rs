@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, CellWidth, Color, MAX_ZEROWIDTH};
+use flummux_protocol::{Attrs, CellWidth, Color};
 
 fn screen(cols: u16, rows: u16, input: &[u8]) -> (Box<dyn Screen>, Vec<u8>) {
     let mut s = new_screen(Size::new(cols, rows), 2000);
@@ -584,4 +584,12 @@ fn rep_cannot_stall_the_server() {
 fn narrow_non_ascii_survives_a_one_column_pane() {
     let snap = screen(1, 3, "é".as_bytes()).0.snapshot();
     assert_eq!(cell(&snap, 0, 0).ch, 'é');
+}
+
+#[test]
+fn a_message_of_combining_marks_is_laid_out_from_a_bounded_prefix() {
+    let text = format!("e{}", "\u{301}".repeat(100_000));
+    let laid_out = row_text(&text, 5);
+    assert_eq!(laid_out.chars().count(), 5 * (1 + MAX_ZEROWIDTH));
+    assert_eq!(line_cells(&text, 5), line_cells(&laid_out, 5));
 }
