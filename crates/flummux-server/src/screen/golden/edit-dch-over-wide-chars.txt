@@ -1,0 +1,10 @@
+size 10x2
+cursor Cursor { row: 1, col: 0, visible: true }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 0
+replies ""
+| 文 字 体 ab |
+| 字 体 ab   |
+0: (1, 1, Default, Default, Attrs(0), Wide) (2, 1, Default, Default, Attrs(0), WideSpacer) (3, 1, Default, Default, Attrs(0), Wide) (4, 1, Default, Default, Attrs(0), WideSpacer) (5, 1, Default, Default, Attrs(0), Wide) (6, 1, Default, Default, Attrs(0), WideSpacer)
+1: (1, 1, Default, Default, Attrs(0), Wide) (2, 1, Default, Default, Attrs(0), WideSpacer) (3, 1, Default, Default, Attrs(0), Wide) (4, 1, Default, Default, Attrs(0), WideSpacer)

@@ -1,0 +1,6 @@
+[?1034h$ ls -G
+[31mbuild.sh[39;49m[0m  [34mdocs[39;49m[0m      [35mlink[39;49m[0m      notes.txt README.md [34msrc[39;49m[0m
+$ echo the quick brown fox jumps over the lazy dog the quick brown fox jumps ove r the lazy dog the quick brown fox jumps over the lazy dog 
+the quick brown fox jumps over the lazy dog the quick brown fox jumps over the lazy dog the quick brown fox jumps over the lazy dog
+$ exit
+exit

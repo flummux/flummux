@@ -1,0 +1,26 @@
+size 20x10
+cursor Cursor { row: 9, col: 3, visible: false }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Click, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 30
+replies "\x1b[?1002;2$y\x1b[?1002;1$y\x1b[?1002;1$y\x1b[?1002;2$y\x1b[?1002;1$y\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y\x1b[?1;2$y\x1b[?1000;1$y\x1b[?1;2$y\x1b[?3;0$y\x1b[?6;2$y\x1b[?7;1$y\x1b[?12;2$y\x1b[?25;2$y\x1b[?1000;1$y\x1b[?1002;2$y\x1b[?1003;2$y\x1b[?1004;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1007;2$y\x1b[?1042;1$y\x1b[?1049;2$y\x1b[?2004;2$y\x1b[4;1$y\x1b[20;2$y\x1b[?12;2$y\x1b[?12;1$y\x1b[?12;1$y\x1b[?12;2$y\x1b[?12;1$y\x1b[?1;2$y\x1b[?3;0$y\x1b[?6;2$y\x1b[?7;1$y\x1b[?12;2$y\x1b[?25;2$y\x1b[?1000;1$y\x1b[?1002;2$y\x1b[?1003;2$y\x1b[?1004;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1007;2$y\x1b[?1042;1$y\x1b[?1049;2$y\x1b[?2004;2$y\x1b[4;1$y\x1b[20;2$y\x1b[4;5R\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?2004;1$y\x1b[?2004;2$y\x1b[?2004;1$y\x1b[?1006;2$y\x1b[?1005;1$y\x1b[?1005;2$y\x1b[?1006;1$y\x1b[?1006;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1000;1$y\x1b[?1000;2$y\x1b[?1002;1$y\x1b[?1002;2$y\x1b[?1003;1$y\x1b[?1003;2$y\x1b[?1000;1$y"
+|line 91             |
+|line 92             |
+|line 93             |
+|line 94             |
+|line 95             |
+|line 96             |
+|line 97             |
+|line 98             |
+|line 99             |
+|abc                 |
+0:
+1:
+2:
+3:
+4:
+5:
+6:
+7:
+8:
+9: (0, 1, Indexed(1), Default, Attrs(1), Normal) (1, 1, Indexed(9), Default, Attrs(1), Normal) (2, 1, Indexed(1), Default, Attrs(0), Normal)

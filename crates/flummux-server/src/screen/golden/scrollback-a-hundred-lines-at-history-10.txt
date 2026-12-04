@@ -1,0 +1,16 @@
+size 10x5
+cursor Cursor { row: 4, col: 0, visible: false }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 4 of 10
+replies ""
+|line 96   |
+|line 97   |
+|line 98   |
+|line 99   |
+|a         |
+0:
+1:
+2:
+3:
+4:

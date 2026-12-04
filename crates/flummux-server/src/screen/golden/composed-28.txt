@@ -1,0 +1,26 @@
+size 20x10
+cursor Cursor { row: 8, col: 12, visible: false }
+modes TermModes { app_cursor: false, app_keypad: true, bracketed_paste: true }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: true, bracketed_paste: true }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 1 of 22
+replies "\x1b[?1006;2$y\x1b[?1005;1$y\x1b[?1005;2$y\x1b[?1006;1$y\x1b[?1006;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[>0;2600;1c\x1b[?1049;2$y\x1b[20;1$y\x1b[20;2$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1049;1$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1;2$y\x1b[?1;1$y\x1b[?1;1$y\x1b[?1;2$y\x1b[?1;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y\x1b[?1003;1$y\x1b[?1003;2$y\x1b[?1002;1$y\x1b[?1002;2$y\x1b[4;1$y\x1b[4;1$y\x1b[4;2$y\x1b[?2004;1$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?7;2$y\x1b[?7;1$y\x1b[?7;1$y\x1b[?7;2$y\x1b[?7;1$y\x1b[1;12R\x1b[?1003;2$y\x1b[?1003;1$y\x1b[?1003;1$y\x1b[?1003;2$y\x1b[?1003;1$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1049;1$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[4;14R\x1b[0n\x1b[?6c\x1b[8;4;20t\x1b[?25;2$y\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?1049;2$y"
+|                    |
+|                    |
+|                    |
+|aaaaaaaaaabbbbbbbbbb|
+|ccccccccccdddddddddd|
+|eeeeeeeeeeffffffffff|
+|x                   |
+|      +more         |
+|aaaaaaaaaa          |
+|jabcdefghixy	      c|
+0:
+1:
+2:
+3:
+4:
+5:
+6:
+7:
+8:
+9: (1, 1, Indexed(0), Default, Attrs(0), Normal) (2, 1, Indexed(1), Default, Attrs(0), Normal) (3, 1, Indexed(2), Default, Attrs(0), Normal) (4, 1, Indexed(3), Default, Attrs(0), Normal) (5, 1, Indexed(4), Default, Attrs(0), Normal) (6, 1, Indexed(5), Default, Attrs(0), Normal) (7, 1, Indexed(6), Default, Attrs(0), Normal) (8, 1, Indexed(7), Default, Attrs(0), Normal) (10, 1, Default, Default, Attrs(231), Normal)
