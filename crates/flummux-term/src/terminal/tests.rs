@@ -88,6 +88,14 @@ fn a_character_after_a_completed_split_one_is_kept() {
 }
 
 #[test]
+fn an_unterminated_osc_then_text_still_prints() {
+    let mut t = term(10, 2, b"\x1b]0;");
+    t.feed(&vec![b'a'; 10 << 20]);
+    t.feed(b"\x07hi");
+    assert!(text(&t, 0).starts_with("hi"), "{:?}", text(&t, 0));
+}
+
+#[test]
 fn a_lead_byte_then_ascii_in_the_next_feed_prints_a_replacement() {
     let mut t = term(10, 2, b"a\xe4");
     t.feed(b"b");

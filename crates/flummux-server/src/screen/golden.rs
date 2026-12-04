@@ -2,22 +2,21 @@
 //! observe after its last step (the snapshot, the replies, the pane modes
 //! and the scroll position) must equal the case's file in `golden/`.
 //!
-//! The files are the answers of `alacritty_terminal`, the emulator panes run
-//! on until they move to `flummux-term`: each hand-written and captured case
-//! at split seed 0, each composed stream at its own seed. `oracle.rs` checks
-//! that alacritty still gives every one at the split it was written from.
-//! Where flummux-term deliberately differs from it, its own tests pin the
-//! behaviour, and no case here reaches it; the one exception, X19, depends
-//! on the split, and the blessing splits avoid it. `FLUMMUX_BLESS=1`
-//! rewrites the files from `TermScreen`, so a blessed change must be one of
-//! those deliberate differences, with one exception: the dump writes the
-//! protocol's cursor, modes, colours, attributes and widths, and the
-//! server's `PaneModes`, with their `Debug` output, so a change to one of
-//! those types' fields forces a re-bless that is no change of behaviour.
+//! The files are the answers of `alacritty_terminal`, the emulator panes ran
+//! on before `flummux-term`, written out before it was removed: each
+//! hand-written and captured case at split seed 0, each composed stream at
+//! its own seed. Where flummux-term deliberately differs from it, its own
+//! tests pin the behaviour, and no case here reaches it; the one exception,
+//! X19, depends on the split, and the blessing splits avoid it.
+//! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
+//! change must be one of those deliberate differences, with one exception:
+//! the dump writes the protocol's cursor, modes, colours, attributes and
+//! widths, and the server's `PaneModes`, with their `Debug` output, so a
+//! change to one of those types' fields forces a re-bless that is no change
+//! of behaviour.
 
 mod corpus;
 mod hazard;
-mod oracle;
 mod seed;
 
 use std::fmt::Write as _;
@@ -187,32 +186,11 @@ fn blessing() -> bool {
     std::env::var_os("FLUMMUX_BLESS").is_some_and(|v| v == "1")
 }
 
-/// The screen a case runs on, and whether its answers may be blessed into
-/// the golden files. Only flummux-term's may: the oracle only checks them.
-#[derive(Clone, Copy)]
-struct Backend {
-    /// Makes the screen from its size and history.
-    new: fn(Size, usize) -> Box<dyn Screen>,
-    /// Whether `FLUMMUX_BLESS=1` writes this backend's answers.
-    blesses: bool,
-}
-
-/// flummux-term, whose answers `FLUMMUX_BLESS=1` writes.
-const TERM: Backend = Backend {
-    new: term_screen,
-    blesses: true,
-};
-
-/// A `TermScreen`.
-fn term_screen(size: Size, history: usize) -> Box<dyn Screen> {
-    Box::new(TermScreen::new(size, history))
-}
-
-/// Runs `case` on a screen from `backend` with reads split by `seed`, checking
-/// the snapshot's invariants after every `stride`th read and after every
-/// step. Returns the dump after the last step.
-fn run(backend: Backend, case: &Case<'_>, seed: u64, stride: usize) -> String {
-    let mut screen = (backend.new)(Size::new(case.size.0, case.size.1), case.history);
+/// Runs `case` on a `TermScreen` with reads split by `seed`, checking the
+/// snapshot's invariants after every `stride`th read and after every step.
+/// Returns the dump after the last step.
+fn run(case: &Case<'_>, seed: u64, stride: usize) -> String {
+    let mut screen = TermScreen::new(Size::new(case.size.0, case.size.1), case.history);
     let mut replies = Vec::new();
     let mut rng = Rng::new(seed);
     let stride = stride.max(1);
@@ -239,19 +217,19 @@ fn run(backend: Backend, case: &Case<'_>, seed: u64, stride: usize) -> String {
         }
         assert_invariants(&screen.snapshot(), &at(""));
     }
-    dump(screen.as_ref(), &replies)
+    dump(&screen, &replies)
 }
 
-/// Runs `case` on screens from `backend`, once per seed in `splits`, and
-/// asserts each dump equals the golden file `file`. When blessing a backend
-/// that blesses, the first seed's dump is written to the file first.
-fn check(backend: Backend, case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
+/// Runs `case` once per seed in `splits` and asserts each dump equals the
+/// golden file `file`. When blessing, the first seed's dump is written to
+/// the file first.
+fn check(case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
     let path = golden_dir().join(file);
     let mut expected = None;
     for seed in splits {
-        let actual = run(backend, case, seed, stride);
+        let actual = run(case, seed, stride);
         let expected = expected.get_or_insert_with(|| {
-            if backend.blesses && blessing() {
+            if blessing() {
                 std::fs::write(&path, &actual)
                     .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
             }
@@ -292,12 +270,11 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
     cases
 }
 
-/// Checks every case of each of `features` on screens from `backend`, under
-/// each split seed in `splits`.
-fn check_features(backend: Backend, features: &[Feature], splits: &Range<u64>) {
+/// Checks every case of each of `features` under split seeds `0..8`.
+fn check_features(features: &[Feature]) {
     for &feature in features {
         for case in cases_of(feature) {
-            check(backend, case, &case.file_name(), splits.clone(), 1);
+            check(case, &case.file_name(), 0..8, 1);
         }
     }
 }
@@ -305,11 +282,10 @@ fn check_features(backend: Backend, features: &[Feature], splits: &Range<u64>) {
 /// How many reads of a captured stream pass between checks.
 const APP_STRIDE: usize = 64;
 
-/// Checks every captured app stream on screens from `backend`, under each
-/// split seed in `splits`.
-fn check_apps(backend: Backend, splits: &Range<u64>) {
+/// Checks every captured app stream under split seeds `0..2`.
+fn check_apps() {
     for case in cases_of(Feature::Apps) {
-        check(backend, case, &case.file_name(), splits.clone(), APP_STRIDE);
+        check(case, &case.file_name(), 0..2, APP_STRIDE);
     }
 }
 
@@ -324,9 +300,8 @@ fn composed_file(seed: u64) -> String {
     format!("composed-{seed:02}.txt")
 }
 
-/// Checks every composed stream on screens from `backend`, each split by its
-/// own seed.
-fn check_composed(backend: Backend) {
+/// Checks every composed stream, each split by its own seed.
+fn check_composed() {
     for seed in 0..COMPOSED_SEEDS {
         let steps = seed::compose(seed, COMPOSED_LEN);
         let case = Case {
@@ -336,7 +311,7 @@ fn check_composed(backend: Backend) {
             history: 30,
             steps: &steps,
         };
-        check(backend, &case, &composed_file(seed), seed..seed + 1, 1);
+        check(&case, &composed_file(seed), seed..seed + 1, 1);
     }
 }
 
@@ -415,47 +390,39 @@ mod tests {
 
     #[test]
     fn text_cursor_edit_regions_charsets_and_sgr_match_their_goldens() {
-        check_features(
-            TERM,
-            &[
-                Feature::Text,
-                Feature::Cursor,
-                Feature::Edit,
-                Feature::Region,
-                Feature::Charset,
-                Feature::Sgr,
-            ],
-            &(0..8),
-        );
+        check_features(&[
+            Feature::Text,
+            Feature::Cursor,
+            Feature::Edit,
+            Feature::Region,
+            Feature::Charset,
+            Feature::Sgr,
+        ]);
     }
 
     #[test]
     fn modes_and_replies_match_their_goldens() {
-        check_features(
-            TERM,
-            &[Feature::Modes, Feature::Replies, Feature::AltScreen],
-            &(0..8),
-        );
+        check_features(&[Feature::Modes, Feature::Replies, Feature::AltScreen]);
     }
 
     #[test]
     fn scrollback_matches_its_goldens() {
-        check_features(TERM, &[Feature::Scrollback], &(0..8));
+        check_features(&[Feature::Scrollback]);
     }
 
     #[test]
     fn resize_matches_its_goldens() {
-        check_features(TERM, &[Feature::Resize], &(0..8));
+        check_features(&[Feature::Resize]);
     }
 
     #[test]
     fn apps_match_their_goldens() {
-        check_apps(TERM, &(0..2));
+        check_apps();
     }
 
     #[test]
     fn composed_streams_match_their_goldens() {
-        check_composed(TERM);
+        check_composed();
     }
 
     #[test]
