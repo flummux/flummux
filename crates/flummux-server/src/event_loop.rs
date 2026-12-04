@@ -140,8 +140,9 @@ impl Drop for PendingGuard {
     }
 }
 
-/// What the loop does after handling a message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the loop does after handling a message. Ordered by precedence: a
+/// batch of messages flows as the greatest of its messages' flows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Flow {
     /// Keep going.
     Continue,
@@ -162,7 +163,11 @@ enum Flow {
 /// `inbox` is where the results of [`Effect`]s are posted. It is weak, so
 /// a load still running cannot keep the loop's own channel open.
 ///
-/// After each message `animating` is set to whether the state needs ticks, for
+/// Messages are handled in batches: the first one that arrives, then those
+/// already queued behind it, until a frame is due (see [`drain_queued`]).
+/// Clients get one frame per batch.
+///
+/// After each batch `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
 pub(crate) async fn run_state(
     mut state: State,
@@ -175,7 +180,12 @@ pub(crate) async fn run_state(
     // is waiting for pending connections to decide whether to exit.
     let mut candidate = false;
     while let Some(msg) = next_message(state.until_deadline(), &mut rx).await {
-        if apply(&mut state, msg, &mut candidate, &inbox) == Flow::Stop {
+        let started = state.now();
+        let mut flow = handle_one(&mut state, msg, &inbox);
+        if flow != Flow::Stop {
+            flow = flow.max(drain_queued(&mut state, &mut rx, &inbox, started));
+        }
+        if render(&mut state, flow, &mut candidate) == Flow::Stop {
             return;
         }
         if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate, &inbox) {
@@ -189,6 +199,9 @@ pub(crate) async fn run_state(
 /// The next message for the state: the first one in the inbox, or
 /// [`StateMsg::Deadline`] once `until_deadline` has passed. `None` when the
 /// inbox is closed and empty.
+///
+/// A deadline that has already passed comes first, so a flood of messages
+/// cannot hold it back; the messages wait at most one batch.
 async fn next_message(
     until_deadline: Option<Duration>,
     rx: &mut mpsc::Receiver<StateMsg>,
@@ -196,6 +209,12 @@ async fn next_message(
     let Some(wait) = until_deadline else {
         return rx.recv().await;
     };
+    if wait.is_zero() {
+        // Yields so that a timer which somehow stays due cannot keep the
+        // other tasks on this thread from running.
+        tokio::task::yield_now().await;
+        return Some(StateMsg::Deadline);
+    }
     tokio::select! {
         msg = rx.recv() => msg,
         () = tokio::time::sleep(wait) => Some(StateMsg::Deadline),
@@ -244,8 +263,42 @@ fn apply(
     candidate: &mut bool,
     inbox: &mpsc::WeakSender<StateMsg>,
 ) -> Flow {
+    let flow = handle_one(state, msg, inbox);
+    render(state, flow, candidate)
+}
+
+/// Handles one message and starts the work it queued, without rendering.
+fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMsg>) -> Flow {
     let flow = state.handle(msg);
     run_effects(state, inbox);
+    flow
+}
+
+/// Handles the messages already queued in `rx`, without rendering, until the
+/// queue is empty, a message stops the loop, or a frame is due for changes
+/// that began at `started`. Returns the batch's flow: [`Flow::Stop`] if any
+/// message stopped, else [`Flow::Removed`] if any removed, else
+/// [`Flow::Continue`]. Messages left in `rx` wait for the next batch.
+fn drain_queued(
+    state: &mut State,
+    rx: &mut mpsc::Receiver<StateMsg>,
+    inbox: &mpsc::WeakSender<StateMsg>,
+    started: std::time::Instant,
+) -> Flow {
+    let mut flow = Flow::Continue;
+    while flow != Flow::Stop && !state.frame_due(started) {
+        let Ok(msg) = rx.try_recv() else {
+            break;
+        };
+        flow = flow.max(handle_one(state, msg, inbox));
+    }
+    flow
+}
+
+/// Sends the frames owed for a batch whose flow was `flow`, and returns
+/// whether to stop. Sets `candidate` if the batch or the render emptied the
+/// state.
+fn render(state: &mut State, flow: Flow, candidate: &mut bool) -> Flow {
     // Rendering can find closed outboxes and remove those clients too.
     let dropped = state.render_dirty();
     if flow == Flow::Removed || dropped {
@@ -422,7 +475,7 @@ impl State {
                 }
             }
             StateMsg::OutboxDrained { client } => {
-                // Rendering after every message is what acts on it.
+                // Rendering after every batch is what acts on it.
                 tracing::trace!(%client, "outbox drained");
                 Flow::Continue
             }

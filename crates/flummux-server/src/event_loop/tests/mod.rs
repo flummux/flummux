@@ -8,12 +8,14 @@ use flummux_config::Table;
 
 use super::*;
 use crate::bindings::KeyTable;
+use crate::clock::Clock;
 use crate::model::PaneId;
 use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
 use crate::testing::{
-    Foreground, ManualClock, Receivers, Spawned, fake_state_running, key_table, test_config,
+    Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running, key_table,
+    test_config,
 };
 
 /// Only a guard against hangs: every wait below ends on a condition.
@@ -114,11 +116,7 @@ impl Rig {
     ) -> (mpsc::Receiver<ServerMessage>, FrameUpdate) {
         let mut rx = self.connect(n, OUTBOX).await;
         self.request(n, join).await;
-        let name = "w".to_owned();
-        assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
-        assert_eq!(recv(&mut rx).await, host_modes(false));
-        let first = frame(&mut rx).await;
-        assert!(first.full, "the first frame after attaching is full");
+        let first = first_frame(&mut rx).await;
         (rx, first)
     }
 
@@ -201,6 +199,17 @@ fn spawn_counted_ticker(
     count
 }
 
+/// Checks `rx` is told it is attached to session `w` and returns the full
+/// first frame that follows.
+async fn first_frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
+    let name = "w".to_owned();
+    assert_eq!(recv(rx).await, ServerMessage::Attached { name });
+    assert_eq!(recv(rx).await, host_modes(false));
+    let first = frame(rx).await;
+    assert!(first.full, "the first frame after attaching is full");
+    first
+}
+
 fn new_session(attach: bool) -> ClientMessage {
     ClientMessage::NewSession {
         name: Some("w".into()),
@@ -251,6 +260,97 @@ async fn next_write(rx: &mut mpsc::Receiver<PaneRequest>) -> Vec<u8> {
 
 fn text(run: &CellRun) -> String {
     run.cells.iter().map(|c| c.ch).collect()
+}
+
+/// Fifty lines of pane output, each its own message, ending on `49`.
+fn numbered_lines() -> impl Iterator<Item = StateMsg> {
+    (0..50).map(|i| {
+        let bytes = format!("\r\n{i}").into_bytes();
+        StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes })
+    })
+}
+
+#[tokio::test]
+async fn queued_pane_output_renders_once() {
+    let (tx, mut rx) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    let msg = new_session(true);
+    let queued = [
+        StateMsg::ClientConnected { client, tx },
+        StateMsg::ClientRequest { client, msg },
+    ];
+    let rig = Rig::start_with(queued.into_iter().chain(numbered_lines()).collect());
+    let update = first_frame(&mut rx).await;
+    let shown: String = update.runs.iter().map(text).collect();
+    assert!(shown.contains("49"), "the last line is shown: {shown:?}");
+    rig.settle().await;
+    assert!(rx.try_recv().is_err(), "one frame for the whole queue");
+}
+
+/// An inbox already holding `queued`, and the state's weak handle on it.
+fn queued_inbox(
+    queued: impl Iterator<Item = StateMsg>,
+) -> (mpsc::Receiver<StateMsg>, mpsc::WeakSender<StateMsg>) {
+    let (tx, rx) = mpsc::channel(INBOX);
+    for msg in queued {
+        tx.try_send(msg).expect("inbox has room");
+    }
+    (rx, tx.downgrade())
+}
+
+#[test]
+fn drain_stops_when_a_frame_is_due() {
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let started = clock.now();
+    clock.advance(Duration::from_millis(16));
+    let (mut rx, inbox) = queued_inbox(numbered_lines().skip(1));
+    let flow = drain_queued(&mut state, &mut rx, &inbox, started);
+    assert_eq!(flow, Flow::Continue);
+    assert_eq!(rx.len(), 49, "every message waits for the next batch");
+}
+
+#[test]
+fn a_removal_inside_a_batch_is_not_lost() {
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    state.handle(StateMsg::ClientConnected { client, tx });
+    let started = clock.now();
+    let gone = StateMsg::ClientGone { client };
+    let (mut rx, inbox) = queued_inbox(std::iter::once(gone).chain(numbered_lines()));
+    let flow = drain_queued(&mut state, &mut rx, &inbox, started);
+    assert_eq!(flow, Flow::Removed);
+    assert!(state.is_empty());
+    assert!(rx.is_empty(), "the whole queue was handled");
+}
+
+#[test]
+fn a_stop_ends_the_batch_at_once() {
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let started = clock.now();
+    let queued = [StateMsg::Shutdown, StateMsg::ConnectionEnded];
+    let (mut rx, inbox) = queued_inbox(queued.into_iter());
+    let flow = drain_queued(&mut state, &mut rx, &inbox, started);
+    assert_eq!(flow, Flow::Stop);
+    assert_eq!(rx.len(), 1, "nothing after the stop is handled");
+}
+
+#[tokio::test]
+async fn an_idle_keystroke_renders_at_once() {
+    let rig = Rig::start();
+    let mut rx = rig.create(1).await;
+    rig.input(1, b"\x02c").await;
+    frame(&mut rx).await;
+    rig.settle().await;
+    assert!(rx.try_recv().is_err(), "one frame for one keystroke");
+}
+
+#[tokio::test]
+async fn a_passed_deadline_comes_before_queued_messages() {
+    let (mut rx, _inbox) = queued_inbox(numbered_lines());
+    let msg = next_message(Some(Duration::ZERO), &mut rx).await;
+    assert!(matches!(msg, Some(StateMsg::Deadline)), "{msg:?}");
+    assert_eq!(rx.len(), 50);
 }
 
 mod cli;
