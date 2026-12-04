@@ -266,10 +266,10 @@ warning = true                     # warn when agents are granted dangerous acti
      `display-message` and the reload result, tmux's short command names, and
      the first slice of the CLI (`flummux <command line>`, used by the Neovim
      plugin in `contrib/nvim`).
-   - **3.3, flummux-term (in progress):** our own terminal emulator in place
-     of `alacritty_terminal` (done). Still to come: synchronized updates
-     (mode 2026) held for at most 150 ms, coalesced rendering under heavy
-     output, and each client frame painted as one synchronized update.
+   - **3.3, flummux-term (done):** our own terminal emulator in place of
+     `alacritty_terminal`, with synchronized updates (mode 2026) held for at
+     most 150 ms, coalesced rendering under heavy output, and each client
+     frame painted as one synchronized update.
 4. **CLI commands and the MCP bridge**, with policy enforcement and agent
    attribution. The CLI already runs any parseable command line as the human
    (milestone 3.2); this milestone adds scripting-oriented commands and the
