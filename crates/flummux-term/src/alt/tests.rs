@@ -44,25 +44,26 @@ fn the_alternate_screen_starts_where_the_cursor_was() {
 
 #[test]
 fn each_screen_has_its_own_saved_cursor() {
-    let t = term(
-        10,
-        4,
-        b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?1049h\x1b8x\x1b[3;3H\x1b7\x1b[?1049l\x1b8y",
-    );
-    assert_eq!(rows(&t), ["", "", "", "y"]);
-    let t = t_after(b"\x1b[?1049h\x1b8z");
-    assert_eq!(rows(&t), ["", "", "  z", ""]);
-}
-
-/// The terminal of [`each_screen_has_its_own_saved_cursor`] after `more`.
-fn t_after(more: &[u8]) -> crate::Terminal {
     let mut t = term(
         10,
         4,
         b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?1049h\x1b8x\x1b[3;3H\x1b7\x1b[?1049l\x1b8y",
     );
-    t.feed(more);
-    t
+    assert_eq!(rows(&t), ["", "", "", "y"]);
+    t.feed(b"\x1b[?1049h\x1b8z");
+    assert_eq!(rows(&t), ["", "", "  z", ""]);
+}
+
+/// X12 with 1049: entering saves origin mode with the cursor, so a restore
+/// on the primary screen after leaving brings origin mode back.
+#[test]
+fn x12_entering_saves_origin_mode_for_a_restore_on_the_primary_screen() {
+    let t = term(
+        10,
+        5,
+        b"\x1b[2;4r\x1b[?6h\x1b[?1049h\x1b[?6l\x1b[?1049l\x1b8\x1b[1;1Hx",
+    );
+    assert_eq!(rows(&t), ["", "x", "", "", ""]);
 }
 
 #[test]
