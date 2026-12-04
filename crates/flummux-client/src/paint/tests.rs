@@ -220,8 +220,17 @@ fn cursor_is_positioned_and_shown_when_visible() {
         visible: true,
     };
     let out = render(&f);
-    assert!(out.ends_with("\x1b[5;10H\x1b[?25h"), "{out:?}");
-    assert!(out.starts_with("\x1b[?25l"), "{out:?}");
+    assert!(out.ends_with("\x1b[5;10H\x1b[?25h\x1b[?2026l"), "{out:?}");
+    assert!(out.starts_with("\x1b[?2026h\x1b[?25l"), "{out:?}");
+}
+
+#[test]
+fn paint_wraps_the_frame_in_a_synchronized_update() {
+    let out = render(&frame(true, vec![(0, 0, text("hi"))]));
+    assert!(out.starts_with("\x1b[?2026h"), "{out:?}");
+    assert!(out.ends_with("\x1b[?2026l"), "{out:?}");
+    assert_eq!(out.matches("\x1b[?2026h").count(), 1, "{out:?}");
+    assert_eq!(out.matches("\x1b[?2026l").count(), 1, "{out:?}");
 }
 
 #[test]
