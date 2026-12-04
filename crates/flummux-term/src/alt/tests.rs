@@ -66,6 +66,25 @@ fn x12_entering_saves_origin_mode_for_a_restore_on_the_primary_screen() {
     assert_eq!(rows(&t), ["", "x", "", "", ""]);
 }
 
+/// X22: leaving 1049 restores origin mode as DECRC would, with no `ESC 8`
+/// of its own.
+#[test]
+fn x22_leaving_1049_restores_origin_mode() {
+    let t = term(
+        10,
+        5,
+        b"\x1b[2;4r\x1b[?6h\x1b[?1049h\x1b[?6l\x1b[?1049l\x1b[1;1Hx",
+    );
+    assert_eq!(rows(&t), ["", "x", "", "", ""]);
+}
+
+/// X22: leaving 1049 brings back the shift saved on entering.
+#[test]
+fn x22_leaving_1049_restores_the_shift() {
+    let t = term(10, 4, b"\x1b)0\x0e\x1b[?1049h\x0f\x1b[?1049lq");
+    assert_eq!(text(&t, 0), "\u{2500}");
+}
+
 #[test]
 fn entering_saves_the_cursor_over_a_save_of_the_primary_screen() {
     let t = term(

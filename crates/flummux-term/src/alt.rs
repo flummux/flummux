@@ -55,7 +55,8 @@ impl Stash {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Switch {
     /// `?1049`: entering saves the cursor and clears the alternate screen,
-    /// and leaving brings back the cursor from before.
+    /// and leaving brings back the cursor from before, with the origin mode
+    /// and shift it saved, as DECRC would (X22).
     SaveCursor,
     /// `?47`: the screens swap and the cursor stays where it is.
     Plain,
@@ -94,6 +95,9 @@ pub(crate) fn leave(emu: &mut Emulator, switch: Switch) {
     }
     swap(emu);
     emu.modes.alt_screen = false;
+    if switch == Switch::SaveCursor {
+        cursor::restore_modes(emu);
+    }
 }
 
 /// Gives the screen that is not on show the cursor, pen and character sets

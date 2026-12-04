@@ -42,6 +42,13 @@ pub(crate) fn restore(emu: &mut Emulator) {
     emu.dec.origin = saved.origin;
 }
 
+/// Restores only the origin mode and shift that were saved, leaving the
+/// cursor, pen and character sets as they are.
+pub(crate) fn restore_modes(emu: &mut Emulator) {
+    emu.shifted_to = emu.saved.shifted_to;
+    emu.dec.origin = emu.saved.origin;
+}
+
 /// BS: one column left, unless at the first.
 pub(crate) fn backspace(emu: &mut Emulator) {
     if emu.cursor.col > 0 {
@@ -174,15 +181,15 @@ pub(crate) fn forward_tabs(emu: &mut Emulator, count: u16) {
     }
 }
 
-/// CBT: `count` tab stops left. With no stop to the left the cursor stays
-/// where it is. A pending wrap is kept.
+/// CBT: `count` tab stops left. With no stop to the left the cursor goes
+/// to the first column (X21). A pending wrap is kept.
 pub(crate) fn backward_tabs(emu: &mut Emulator, count: u16) {
     for _ in 0..count.min(emu.grid.cols()) {
         let col = emu.cursor.col;
-        match (0..col).rev().find(|&c| is_stop(emu, c)) {
-            Some(stop) => emu.cursor.col = stop,
-            None => break,
+        if col == 0 {
+            break;
         }
+        emu.cursor.col = (0..col).rev().find(|&c| is_stop(emu, c)).unwrap_or(0);
     }
 }
 
