@@ -188,14 +188,21 @@ impl State {
         for session in self.sessions.values_mut() {
             let active = session.active;
             for (&id, window) in &mut session.windows {
-                for pane in window.panes.values_mut() {
-                    if pane
-                        .sync_since
-                        .is_some_and(|since| since + SYNC_TIMEOUT <= now)
-                    {
+                let due: Vec<PaneId> = window
+                    .panes
+                    .values()
+                    .filter(|pane| {
+                        pane.sync_since
+                            .is_some_and(|since| since + SYNC_TIMEOUT <= now)
+                    })
+                    .map(|pane| pane.id)
+                    .collect();
+                for pane_id in due {
+                    let shown = id == active && window.shows(pane_id);
+                    if let Some(pane) = window.panes.get_mut(&pane_id) {
                         pane.screen.release_sync();
                         pane.sync_since = None;
-                        session.dirty |= id == active;
+                        session.dirty |= shown;
                     }
                 }
             }
@@ -385,12 +392,12 @@ impl State {
         let Some(session) = self.sessions.get_mut(&loc.session) else {
             return;
         };
-        let shown = session.active == loc.window;
-        let Some(target) = session
-            .windows
-            .get_mut(&loc.window)
-            .and_then(|w| w.panes.get_mut(&pane))
-        else {
+        let active = session.active == loc.window;
+        let Some(window) = session.windows.get_mut(&loc.window) else {
+            return;
+        };
+        let shown = active && window.shows(pane);
+        let Some(target) = window.panes.get_mut(&pane) else {
             return;
         };
         let epoch = target.screen.sync_epoch();

@@ -407,6 +407,41 @@ fn an_update_closing_on_a_hidden_pane_draws_nothing() {
     assert_eq!(h.state.next_deadline(), None);
 }
 
+/// A session whose window is split in two, zoomed on the first pane, so
+/// the second is hidden.
+fn zoomed_sync_harness() -> Harness {
+    let mut h = sync_harness();
+    assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+    h.run(
+        human(0),
+        Command::ZoomPane {
+            window: WindowId(0),
+        },
+    )
+    .unwrap();
+    h.take_dirty(0);
+    h
+}
+
+#[test]
+fn an_update_expiring_on_a_pane_hidden_by_zoom_draws_nothing() {
+    let mut h = zoomed_sync_harness();
+    h.state.pane_output(P1, BSU);
+    assert!(!h.take_dirty(0));
+    let held = u64::try_from(SYNC_TIMEOUT.as_millis()).unwrap();
+    assert!(!redrawn_after(&mut h, held));
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn output_on_a_pane_hidden_by_zoom_draws_nothing() {
+    let mut h = zoomed_sync_harness();
+    h.state.pane_output(P1, b"x");
+    assert!(!h.take_dirty(0));
+    h.state.pane_output(P0, b"x");
+    assert!(h.take_dirty(0));
+}
+
 #[test]
 fn output_after_a_released_update_renders_at_once() {
     let mut h = sync_harness();
