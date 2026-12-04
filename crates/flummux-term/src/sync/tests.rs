@@ -220,3 +220,25 @@ fn the_epoch_counts_freezes_begun() {
     t.feed(ESU);
     assert_eq!(t.sync_epoch(), 5);
 }
+
+#[test]
+fn scrolling_back_during_a_freeze_starts_from_the_rows_on_show() {
+    let mut t = term(10, 3, b"1\r\n2\r\n3\r\n4\r\n5");
+    t.feed(&join(&[BSU, b"\r\n6\r\n7"]));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["2", "3", "4"]);
+    t.feed(ESU);
+    assert_eq!(rows(&t), ["2", "3", "4"]);
+}
+
+#[test]
+fn scrolling_down_to_the_frozen_screen_returns_to_live_when_it_ends() {
+    let mut t = term(10, 3, b"1\r\n2\r\n3\r\n4\r\n5");
+    t.feed(&join(&[BSU, b"\r\n6\r\n7"]));
+    t.scroll(2);
+    t.scroll(-2);
+    assert_eq!(rows(&t), ["3", "4", "5"]);
+    t.feed(ESU);
+    assert_eq!(rows(&t), ["5", "6", "7"]);
+    assert_eq!(t.scroll_position().0, 0);
+}
