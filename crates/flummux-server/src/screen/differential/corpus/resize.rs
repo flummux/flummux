@@ -23,7 +23,6 @@ const fn resize(
         size,
         history,
         steps,
-        alone: false,
     }
 }
 
@@ -310,8 +309,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Resize(10, 4),
             Step::Feed(b"\x1b[4;1H\nx"),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "the alternate screen is cut and padded",
         (10, 4),
@@ -403,8 +401,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Resize(10, 4),
             Step::Resize(20, 4),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "a moved wrap comes back after the screen is cleared",
         (10, 4),
@@ -413,8 +410,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Feed(b"abcdefghij     \x1b[1;3H\x1b[P\x1b[2J"),
             Step::Resize(8, 4),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "an inserted blank pushes the wrap off the row",
         (10, 4),
@@ -424,8 +420,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Resize(20, 4),
             Step::Resize(5, 4),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "erasing the wrapped cell ends the row",
         (10, 4),
@@ -462,8 +457,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Resize(5, 4),
             Step::Resize(20, 4),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "a deleted character moves the padding along the row",
         (10, 4),
@@ -473,8 +467,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
             Step::Resize(12, 4),
             Step::Resize(9, 4),
         ],
-    )
-    .alone(),
+    ),
     resize(
         "the same size changes nothing",
         (10, 4),

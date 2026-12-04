@@ -4,6 +4,7 @@
 //! scroll position.
 
 mod corpus;
+mod hazard;
 mod seed;
 
 use std::fmt::Write as _;
@@ -75,19 +76,6 @@ pub(super) struct Case<'a> {
     pub(super) history: usize,
     /// What is done, in order.
     pub(super) steps: &'a [Step],
-    /// Whether its feeds are kept out of composed streams, as
-    /// [`seed::compose`] describes.
-    pub(super) alone: bool,
-}
-
-impl Case<'_> {
-    /// This case, with its feeds kept out of composed streams.
-    pub(super) const fn alone(self) -> Self {
-        Case {
-            alone: true,
-            ..self
-        }
-    }
 }
 
 /// The oracle and the screen under test, driven in lockstep.
@@ -374,7 +362,6 @@ mod tests {
                 size: seed::COMPOSED_SIZE,
                 history: 30,
                 steps: &steps,
-                alone: true,
             };
             run_case(&case, seed, 1);
         }

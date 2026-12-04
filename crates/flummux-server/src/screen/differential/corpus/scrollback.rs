@@ -62,7 +62,6 @@ const fn scrollback(name: &'static str, history: usize, steps: &'static [Step]) 
         size: (10, 5),
         history,
         steps,
-        alone: false,
     }
 }
 
@@ -141,8 +140,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
             Step::Feed(b"\x1b[3;5r\x1b[5;1H\nq\x1bD\x1bEr\x1b[r"),
             Step::Scroll(1),
         ],
-    )
-    .alone(),
+    ),
     scrollback(
         "a region at the top makes history",
         50,
@@ -165,8 +163,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
             Step::Feed(b"\x1b[1;3r\x1b[H\x1b[M\x1b[9M\x1b[r"),
             Step::Scroll(-1),
         ],
-    )
-    .alone(),
+    ),
     scrollback(
         "scrolling down makes no history",
         50,
@@ -249,8 +246,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
             Step::Feed(b"a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[2J"),
             Step::Scroll(9),
         ],
-    )
-    .alone(),
+    ),
     scrollback(
         "ed 2 while scrolled back",
         50,
@@ -276,8 +272,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
             Step::Scroll(-1),
             Step::Feed(b"x\r\n"),
         ],
-    )
-    .alone(),
+    ),
     scrollback(
         "marks and wide characters scroll into history",
         10,

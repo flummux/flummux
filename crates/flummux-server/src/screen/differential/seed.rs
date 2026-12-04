@@ -2,7 +2,8 @@
 
 use std::ops::RangeInclusive;
 
-use super::{Step, corpus};
+use super::hazard::hazard;
+use super::{Feature, Step, corpus};
 
 /// The largest read a split produces.
 const MAX_CHUNK: u64 = 32;
@@ -29,17 +30,21 @@ impl Rng {
         x
     }
 
-    /// A number in `range`.
-    fn within(&mut self, range: RangeInclusive<u16>) -> u16 {
-        let span = u64::from(range.end() - range.start()) + 1;
-        let offset = u16::try_from(self.next() % span).unwrap_or(0);
-        range.start() + offset
+    /// The low 16 bits of the next number.
+    fn next_u16(&mut self) -> u16 {
+        let [low, high, ..] = self.next().to_le_bytes();
+        u16::from_le_bytes([low, high])
     }
 
-    /// An index below `len`, which must not be zero.
+    /// A number in `range`.
+    fn within(&mut self, range: RangeInclusive<u8>) -> u16 {
+        let span = u16::from(range.end() - range.start()) + 1;
+        u16::from(*range.start()) + self.next_u16() % span
+    }
+
+    /// An index below `len`. Panics if `len` is zero.
     fn index(&mut self, len: usize) -> usize {
-        let len = u64::try_from(len).unwrap_or(u64::MAX);
-        usize::try_from(self.next() % len).unwrap_or(0)
+        usize::from(self.next_u16()) % len
     }
 }
 
@@ -48,56 +53,62 @@ impl Rng {
 pub(super) const COMPOSED_SIZE: (u16, u16) = (20, 6);
 
 /// Rows a composed resize picks from.
-const COMPOSED_ROWS: RangeInclusive<u16> = 1..=10;
+const COMPOSED_ROWS: RangeInclusive<u8> = 1..=10;
 
 /// Lines a composed scroll moves the view, as an offset from `-5`.
-const COMPOSED_SCROLL: RangeInclusive<u16> = 0..=15;
+const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 
 /// `len` steps drawn by `seed`: mostly the feeds of the corpus, with
 /// resizes, scrolls and returns to the live screen between them.
 ///
-/// The steps of a composed stream meet a screen in whatever state the
-/// steps before them left it, at whatever size the last resize chose. So
-/// every feed of a case marked [`Case::alone`](super::Case::alone) is left
-/// out, and a case is marked when any of its feeds
+/// A composed feed meets whatever state the feeds before it left, so no
+/// feed is trusted by where it came from. Each one is read, and
+/// [`hazard`](super::hazard::hazard) keeps out every feed holding an input
+/// that could reach a named divergence from some state. The captured app
+/// streams are left out as well: they were recorded at 80 columns. Why
+/// each divergence cannot be reached:
 ///
-/// - leaves state behind that a later feed can trip over: insert mode,
-///   origin mode, the SO shift, or a scroll region whose top margin is not
-///   row 1 at some height the stream reaches (X5, X10, X11, X12, X14);
-/// - does something whose result depends on where the cursor and the wide
-///   characters happen to be, which a feed cannot pin once the size has
-///   changed: DCH, `CSI 1 J`, ICH (which can push half of a wide character
-///   off the row), or erasing at half of a wide character (X7, X8, X9);
-/// - uses DL, which below the top row scrolls a region with a top margin
-///   and so moves a scrolled-back view over a full history (X5);
-/// - uses DECALN, which resets margins and the cursor only here (X13);
-/// - sends more bytes after RIS or `CSI 3 J` in the same feed: the oracle
-///   re-anchors a scrolled-back view once per read, not per sequence;
-/// - is a captured app stream, which is too long to compose.
+/// - X1 REP, X4 synchronized updates, X13 DECALN, X15 `?47`/`?1047`: no
+///   feed that sends them is composed.
+/// - X2 one column, X3 message layout: the columns stay at
+///   [`COMPOSED_SIZE`]'s, and nothing lays out messages.
+/// - X5 the view over a full history: only a scroll with a top margin
+///   below row 1 moves it differently. No feed sets such a margin, nor
+///   sends DL, which below the top row scrolls just such a region.
+/// - X6 long OSC/DCS strings: no feed longer than 1024 bytes is composed.
+/// - X7 ED 1, X8 DCH: no feed that sends them is composed.
+/// - X9 half a wide character erased or cut, X10 insert mode pushing a
+///   wide pair: no feed that prints a wide character is composed, so the
+///   screen never holds one.
+/// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
+/// - X12 what DECSC saves: with origin mode off and no feed sending SO,
+///   both are the same whenever a cursor is saved and restored.
+/// - X16 rejoining wrapped lines, X18 coloured blanks left after widening:
+///   they show only when the columns change, and resizes here change only
+///   the rows. The hand-written `Resize` cases and flummux-term's own tests
+///   cover column changes.
+/// - X17 a wrapped line's continuation removed: a row shrink can still cut
+///   one off, leaving the oracle a wrap marker on the last row. Rows-only
+///   resizes never rejoin it, but ED 2 on the primary screen counts it when
+///   deciding which rows go to history. No feed sends ED 2 there: only a
+///   feed that has itself switched to the alternate screen may.
 ///
-/// The corpus already leaves out every other input where the two backends
-/// differ by design (REP, synchronized updates, `?47`, `?1047`).
-///
-/// Resizes change only the rows, keeping [`COMPOSED_SIZE`]'s columns. A
-/// column change turns the corpus's fixed-width lines into wrapped ones,
-/// and from there ordinary scrolling, erasing and printing reach X9 (a
-/// wide character cut on the alternate screen), X16 and X17 (rejoining
-/// wrapped lines) and X18 (coloured blanks the oracle fails to reset after
-/// widening), none of which a fragment can be tagged to avoid. The
-/// hand-written `Resize` cases and flummux-term's own tests cover column
-/// changes instead.
+/// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
+/// no divergence: the oracle re-anchors a scrolled-back view once per
+/// read, not per sequence.
 pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
     let fragments: Vec<&'static [u8]> = corpus::CASES
         .iter()
         .copied()
         .flatten()
-        .filter(|c| !c.alone)
+        .filter(|c| c.feature != Feature::Apps)
         .flat_map(|c| c.steps)
         .filter_map(|s| match s {
-            Step::Feed(bytes) => Some(*bytes),
+            Step::Feed(bytes) if hazard(bytes).is_none() => Some(*bytes),
             _ => None,
         })
         .collect();
+    assert!(!fragments.is_empty(), "no feed can be composed");
     let mut rng = Rng::new(seed);
     (0..len)
         .map(|_| composed_step(&mut rng, &fragments))

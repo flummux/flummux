@@ -1,0 +1,225 @@
+//! Which feeds a composed stream may use: a feed is read for every input
+//! that could reach a named divergence from whatever state the feeds
+//! before it left, so the rule holds for corpus cases added later.
+
+use flummux_term::char_width;
+
+/// The longest feed composed. An OSC or DCS string longer than this is
+/// where the backends differ (X6), and no shorter feed can hold one.
+const MAX_FEED: usize = 1024;
+
+/// Why `bytes` is kept out of composed streams, or `None` if it may go in.
+pub(super) fn hazard(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() > MAX_FEED {
+        return Some("longer than an OSC or DCS may grow (X6)");
+    }
+    if String::from_utf8_lossy(bytes)
+        .chars()
+        .any(|c| char_width(c) == 2)
+    {
+        return Some("a wide character (X9, X10)");
+    }
+    if bytes.contains(&0x0e) {
+        return Some("SO, a shift DECSC does not save in the oracle (X12)");
+    }
+    escape_hazard(bytes).or_else(|| csi_hazard(bytes))
+}
+
+/// A hazard among the `ESC [` sequences, read in order so ED 2 is known to
+/// fall on the alternate screen when the feed itself switched to it.
+fn csi_hazard(bytes: &[u8]) -> Option<&'static str> {
+    let mut alt = false;
+    for csi in csis(bytes) {
+        if let Some(why) = csi.hazard(bytes.len(), alt) {
+            return Some(why);
+        }
+        if csi.private == Some(b'?') && csi.params.contains(&1049) {
+            alt = csi.last == b'h';
+        }
+    }
+    None
+}
+
+/// A hazard among the two-byte escapes: DECALN and RIS.
+fn escape_hazard(bytes: &[u8]) -> Option<&'static str> {
+    for (i, pair) in bytes.windows(2).enumerate() {
+        match pair {
+            [0x1b, b'c'] if i + 2 < bytes.len() => {
+                return Some("bytes after RIS in the same feed");
+            }
+            [0x1b, b'#'] if bytes.get(i + 2) == Some(&b'8') => {
+                return Some("DECALN (X13)");
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A control sequence introduced by `ESC [`.
+#[derive(Debug, PartialEq, Eq)]
+struct Csi {
+    /// The private marker (`<`, `=`, `>` or `?`), if any.
+    private: Option<u8>,
+    /// Each parameter's first part; an empty parameter counts as 0.
+    params: Vec<u16>,
+    /// Whether intermediate bytes come before the final byte.
+    intermediate: bool,
+    /// The final byte.
+    last: u8,
+    /// Where the sequence ends in the feed: the index after its final byte.
+    end: usize,
+}
+
+impl Csi {
+    /// The first parameter, 0 when there is none.
+    fn first(&self) -> u16 {
+        self.params.first().copied().unwrap_or(0)
+    }
+
+    /// Why this sequence, in a feed of `len` bytes, is kept out of composed
+    /// streams. `alt` says the feed has switched to the alternate screen.
+    fn hazard(&self, len: usize, alt: bool) -> Option<&'static str> {
+        let private_modes = |modes: &[u16]| {
+            self.private == Some(b'?') && self.params.iter().any(|p| modes.contains(p))
+        };
+        if private_modes(&[2026]) {
+            return Some("a synchronized update (X4)");
+        }
+        if private_modes(&[47, 1047]) {
+            return Some("`?47` or `?1047` (X15)");
+        }
+        if private_modes(&[6]) && matches!(self.last, b'h' | b'l') {
+            return Some("origin mode (X11, X14)");
+        }
+        if self.private.is_some() || self.intermediate {
+            return None;
+        }
+        match self.last {
+            b'b' => Some("REP (X1)"),
+            b'J' if self.first() == 1 => Some("ED 1 (X7)"),
+            b'J' if self.first() == 2 && !alt => Some(
+                "ED 2 on the primary screen, which counts a wrap marker the oracle \
+                 keeps on a row whose continuation is gone (X17)",
+            ),
+            b'J' if self.first() == 3 && self.end < len => {
+                Some("bytes after ED 3 in the same feed")
+            }
+            b'P' => Some("DCH (X8)"),
+            b'M' => Some("DL, which scrolls a region with a top margin (X5)"),
+            b'r' if self.first() > 1 => Some("a top margin below row 1 (X5)"),
+            _ => None,
+        }
+    }
+}
+
+/// Every `ESC [` sequence in `bytes` that has a final byte.
+fn csis(bytes: &[u8]) -> impl Iterator<Item = Csi> + '_ {
+    (0..bytes.len().saturating_sub(1))
+        .filter(|&i| bytes[i] == 0x1b && bytes[i + 1] == b'[')
+        .filter_map(|i| parse_csi(bytes, i + 2))
+}
+
+/// The sequence whose body starts at `start`, after `ESC [`.
+fn parse_csi(bytes: &[u8], start: usize) -> Option<Csi> {
+    let mut i = start;
+    let private = bytes
+        .get(i)
+        .copied()
+        .filter(|b| matches!(b, b'<' | b'=' | b'>' | b'?'));
+    i += usize::from(private.is_some());
+    let mut params = vec![0u16];
+    let mut in_subparam = false;
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'0'..=b'9' if !in_subparam => {
+                let last = params.last_mut()?;
+                *last = last.saturating_mul(10).saturating_add(u16::from(b - b'0'));
+            }
+            b'0'..=b'9' => {}
+            b':' => in_subparam = true,
+            b';' => {
+                params.push(0);
+                in_subparam = false;
+            }
+            _ => break,
+        }
+        i += 1;
+    }
+    let intermediates = bytes[i..]
+        .iter()
+        .take_while(|b| (0x20..=0x2f).contains(*b))
+        .count();
+    let last = *bytes.get(i + intermediates)?;
+    (0x40..=0x7e).contains(&last).then_some(Csi {
+        private,
+        params,
+        intermediate: intermediates > 0,
+        last,
+        end: i + intermediates + 1,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_and_harmless_sequences_may_be_composed() {
+        for bytes in [
+            &b"hello\r\n\x1b[1;31mred\x1b[0m"[..],
+            b"\x1b[?1049h\x1b[2J\x1b[K\x1b[3X\x1b[@\x1b[L\x1b[S\x1b[T",
+            b"\x1b[;4r\x1b[1;3r\x1b[?2;4r\x1b[2;4 r",
+            b"\x1b[?1049h\x1b[?1;25h\x1b[4h\x1b7\x1b8",
+            b"\x1b[3J",
+            b"\x1bc",
+            b"\x1b(0q\x1b(B",
+        ] {
+            assert_eq!(hazard(bytes), None, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn each_divergence_input_is_kept_out() {
+        let cases: [(&[u8], &str); 17] = [
+            (b"\x1b[2J", "X17"),
+            (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
+            ("中".as_bytes(), "X9"),
+            ("😀".as_bytes(), "X9"),
+            (b"\x1b)0\x0eq\x0f", "X12"),
+            (b"a\x1bcb", "RIS"),
+            (b"\x1b#8", "X13"),
+            (b"\x1b[?2026h", "X4"),
+            (b"\x1b[?2026$p", "X4"),
+            (b"\x1b[?1047h", "X15"),
+            (b"\x1b[?7;6l", "X11"),
+            (b"a\x1b[3b", "X1"),
+            (b"\x1b[1J", "X7"),
+            (b"\x1b[3Jx", "ED 3"),
+            (b"\x1b[2P", "X8"),
+            (b"\x1b[M", "X5"),
+            (b"\x1b[2:5;4:1r", "X5"),
+        ];
+        for (bytes, row) in cases {
+            let why = hazard(bytes).unwrap_or_default();
+            assert!(why.contains(row), "{bytes:?}: {why:?}");
+        }
+        assert!(hazard(&[b'a'; MAX_FEED + 1]).is_some_and(|w| w.contains("X6")));
+    }
+
+    #[test]
+    fn a_csi_is_read_with_its_parts() {
+        let csi = parse_csi(b"?12:3;;7$p", 0);
+        assert_eq!(
+            csi,
+            Some(Csi {
+                private: Some(b'?'),
+                params: vec![12, 0, 7],
+                intermediate: true,
+                last: b'p',
+                end: 10,
+            })
+        );
+        assert_eq!(parse_csi(b"12;", 0), None);
+    }
+}
