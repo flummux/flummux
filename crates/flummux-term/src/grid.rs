@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::mem;
+use std::ops::Range;
 use std::sync::Arc;
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color};
@@ -266,26 +267,39 @@ impl Grid {
     }
 
     /// How many rows there are from the top down to the last one that is
-    /// not blank, or 0 if every row is.
+    /// not blank, or 0 if every row is. A row shared with the blank row
+    /// below it is not looked at again, so a cleared screen costs a pointer
+    /// per row.
     pub(crate) fn rows_in_use(&self) -> u16 {
-        let last = self.rows.iter().rposition(|row| !row.is_blank());
+        let mut blank: Option<&Arc<Row>> = None;
+        let last = self.rows.iter().rposition(|row| {
+            if blank.is_some_and(|seen| Arc::ptr_eq(seen, row)) {
+                return false;
+            }
+            blank = row.is_blank().then_some(row);
+            blank.is_none()
+        });
         last.map_or(0, |row| u16::try_from(row + 1).unwrap_or(u16::MAX))
     }
 
     /// Blanks every row with background `bg`. Returns the cells it wrote.
     pub(crate) fn clear(&mut self, bg: Color) -> usize {
-        let fresh = Arc::new(Row::filled(self.cols, &blank_with_bg(bg)));
-        for row in &mut self.rows {
-            *row = Arc::clone(&fresh);
-        }
-        self.rows.len() * usize::from(self.cols)
+        self.fill_rows(0..self.rows(), &blank_with_bg(bg))
     }
 
-    /// Replaces row `row` with a row of `blank`.
-    pub(crate) fn reset_row(&mut self, row: u16, blank: &Cell) {
-        if let Some(slot) = self.rows.get_mut(usize::from(row)) {
-            *slot = Arc::new(Row::filled(self.cols, blank));
+    /// Replaces rows `rows` with rows of `cell`, all one shared row, so the
+    /// fill makes a single row and a later write copies only the row it
+    /// writes. Returns the cells it wrote.
+    pub(crate) fn fill_rows(&mut self, rows: Range<u16>, cell: &Cell) -> usize {
+        let rows = usize::from(rows.start)..usize::from(rows.end).min(self.rows.len());
+        let Some(slots) = self.rows.get_mut(rows) else {
+            return 0;
+        };
+        let fresh = Arc::new(Row::filled(self.cols, cell));
+        for slot in &mut *slots {
+            *slot = Arc::clone(&fresh);
         }
+        slots.len() * usize::from(self.cols)
     }
 
     /// Whether row `row` of this screen and of `other` are one shared row.
