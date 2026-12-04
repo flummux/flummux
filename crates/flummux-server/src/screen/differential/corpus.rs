@@ -5,7 +5,9 @@
 //! and leaves size changes to the resize cases.
 //!
 //! No case feeds an input where flummux-term deliberately differs from the
-//! oracle; `flummux-term`'s own tests pin those. That rules out REP,
+//! oracle, nor a synchronized update (`?2026`, set or queried), nor the
+//! alternate screen modes `?47` and `?1047`, which the oracle does not
+//! know; `flummux-term`'s own tests pin those. That rules out REP,
 //! `CSI 1 J` on the second row, DCH past the end of the row (a count that
 //! clamps at column 0 is included), printing over
 //! a half-erased wide character, insert mode pushing the spacer of a wide
@@ -140,8 +142,20 @@ macro_rules! decstbm_case {
     };
 }
 
+mod modes;
+
 /// Every case, a group per feature.
-pub(super) const CASES: &[&[Case]] = &[TEXT, CURSOR, EDIT, REGION, CHARSET, SGR];
+pub(super) const CASES: &[&[Case]] = &[
+    TEXT,
+    CURSOR,
+    EDIT,
+    REGION,
+    CHARSET,
+    SGR,
+    modes::MODES,
+    modes::REPLIES,
+    modes::ALT_SCREEN,
+];
 
 /// Printing, wrapping, wide characters and marks.
 const TEXT: &[Case] = &[

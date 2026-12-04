@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use flummux_protocol::{Cell, CellWidth};
+use flummux_protocol::{Cell, CellWidth, Color};
 
-use crate::cell::clear_wide;
+use crate::cell::{blank_with_bg, clear_wide};
 
 /// One screen row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +137,15 @@ impl Grid {
         for row in &mut self.rows[vacated] {
             *row = Arc::clone(&fresh);
         }
+    }
+
+    /// Blanks every row with background `bg`. Returns the cells it wrote.
+    pub(crate) fn clear(&mut self, bg: Color) -> usize {
+        let fresh = Arc::new(Row::filled(self.cols, &blank_with_bg(bg)));
+        for row in &mut self.rows {
+            *row = Arc::clone(&fresh);
+        }
+        self.rows.len() * usize::from(self.cols)
     }
 
     /// Replaces row `row` with a row of `blank`.

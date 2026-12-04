@@ -31,6 +31,13 @@ pub(super) enum Feature {
     /// Colours and attributes, and what erasing and scrolling take from the
     /// pen.
     Sgr,
+    /// DEC private and ANSI modes, the keypad and the cursor's look.
+    Modes,
+    /// Everything the terminal answers, and the queries it leaves alone.
+    Replies,
+    /// The alternate screen: what belongs to each screen and what they
+    /// share.
+    AltScreen,
 }
 
 /// One thing done to both screens.
@@ -257,23 +264,28 @@ mod tests {
         }
     }
 
-    /// A test that runs every case of the listed features against the oracle.
-    macro_rules! matches_the_oracle {
-        ($($name:ident: $($feature:ident),+;)+) => {
-            $(
-                #[test]
-                fn $name() {
-                    $(run_feature(Feature::$feature);)+
-                }
-            )+
-        };
+    /// Runs every case of each of `features` against the oracle.
+    fn match_the_oracle(features: &[Feature]) {
+        for &feature in features {
+            run_feature(feature);
+        }
     }
 
-    matches_the_oracle! {
-        text_matches_the_oracle: Text;
-        cursor_and_edit_match_the_oracle: Cursor, Edit;
-        regions_and_charsets_match_the_oracle: Region, Charset;
-        sgr_matches_the_oracle: Sgr;
+    #[test]
+    fn text_cursor_edit_regions_charsets_and_sgr_match_the_oracle() {
+        match_the_oracle(&[
+            Feature::Text,
+            Feature::Cursor,
+            Feature::Edit,
+            Feature::Region,
+            Feature::Charset,
+            Feature::Sgr,
+        ]);
+    }
+
+    #[test]
+    fn modes_and_replies_match_the_oracle() {
+        match_the_oracle(&[Feature::Modes, Feature::Replies, Feature::AltScreen]);
     }
 
     #[test]

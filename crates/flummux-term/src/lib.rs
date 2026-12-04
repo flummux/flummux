@@ -7,6 +7,7 @@
 //! them.
 #![forbid(unsafe_code)]
 
+mod alt;
 mod cell;
 mod charset;
 mod cursor;
@@ -15,6 +16,7 @@ mod grid;
 mod modes;
 mod perform;
 mod print;
+mod reply;
 mod sgr;
 mod terminal;
 #[cfg(test)]
