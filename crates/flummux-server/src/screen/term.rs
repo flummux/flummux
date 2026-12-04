@@ -1,0 +1,110 @@
+//! The `flummux-term` emulator behind the [`Screen`] trait.
+
+use flummux_protocol::{Cursor, Size, TermModes};
+use flummux_term as term;
+
+use super::{MouseReport, PaneModes, Screen, Snapshot};
+
+/// A pane's screen kept by `flummux-term`.
+pub(super) struct TermScreen {
+    term: term::Terminal,
+}
+
+impl TermScreen {
+    /// A blank screen of `size` keeping `history` lines.
+    pub(super) fn new(size: Size, history: usize) -> TermScreen {
+        let config = term::Config { history };
+        TermScreen {
+            term: term::Terminal::new(term_size(size), config),
+        }
+    }
+}
+
+fn term_size(size: Size) -> term::Size {
+    term::Size::new(size.cols, size.rows)
+}
+
+fn size(s: term::Size) -> Size {
+    Size::new(s.cols, s.rows)
+}
+
+fn modes(m: term::Modes) -> PaneModes {
+    PaneModes {
+        term: TermModes {
+            app_cursor: m.app_cursor,
+            app_keypad: m.app_keypad,
+            bracketed_paste: m.bracketed_paste,
+        },
+        mouse: match m.mouse {
+            term::MouseMode::Off => MouseReport::Off,
+            term::MouseMode::Click => MouseReport::Click,
+            term::MouseMode::Drag => MouseReport::Drag,
+            term::MouseMode::Motion => MouseReport::Motion,
+        },
+        sgr_mouse: m.sgr_mouse,
+        focus_events: m.focus_events,
+        alt_screen: m.alt_screen,
+    }
+}
+
+impl Screen for TermScreen {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.term.feed(bytes)
+    }
+
+    fn resize(&mut self, size: Size) {
+        self.term.resize(term_size(size));
+    }
+
+    fn size(&self) -> Size {
+        size(self.term.size())
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let size = self.size();
+        let mut cells = Vec::with_capacity(size.area());
+        for row in 0..size.rows {
+            cells.extend_from_slice(self.term.view_row(row));
+        }
+        let cursor = self.term.cursor();
+        Snapshot {
+            size,
+            cells,
+            cursor: Cursor {
+                row: cursor.row,
+                col: cursor.col,
+                visible: cursor.visible,
+            },
+            modes: modes(self.term.modes()).term,
+        }
+    }
+
+    fn scroll(&mut self, lines: i32) {
+        self.term.scroll(lines);
+    }
+
+    fn scroll_position(&self) -> (usize, usize) {
+        self.term.scroll_position()
+    }
+
+    fn reset_scroll(&mut self) {
+        self.term.reset_scroll();
+    }
+
+    fn pane_modes(&self) -> PaneModes {
+        modes(self.term.modes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resize_changes_the_size_and_the_snapshot() {
+        let mut s = TermScreen::new(Size::new(4, 2), 0);
+        s.resize(Size::new(6, 3));
+        assert_eq!(s.size(), Size::new(6, 3));
+        assert_eq!(s.snapshot().cells.len(), 18);
+    }
+}

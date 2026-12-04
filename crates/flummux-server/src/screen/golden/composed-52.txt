@@ -1,0 +1,26 @@
+size 20x10
+cursor Cursor { row: 9, col: 1, visible: false }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Click, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 3 of 24
+replies "\x1b[8;6;20t\x1b[8;6;20t\x1b[8;6;20t\x1b[?9999;0$y\x1b[?1;2$y\x1b[?25;2$y\x1b[?0;0$y\x1b[?2;0$y\x1b[?65535;0$y\x1b[99;0$y\x1b[0;0$y\x1b[99;0$y\x1b[?12;2$y\x1b[?12;1$y\x1b[?12;1$y\x1b[?12;2$y\x1b[?12;1$y\x1b[?25;2$y\x1b[?25;1$y\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[0n\x1b[3;7R\x1b[3;4R\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?3;0$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y\x1b[1;19R\x1b[8;9;20t\x1b[8;9;20t\x1b[8;9;20t\x1b[?1007;2$y\x1b[?1007;1$y\x1b[?1007;1$y\x1b[?1007;2$y\x1b[?1007;1$y\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?6c\x1b[?1003;2$y\x1b[?1003;1$y\x1b[?1003;1$y\x1b[?1003;2$y\x1b[?1003;1$y\x1b[?1049;2$y\x1b[?1000;2$y\x1b[?1002;1$y\x1b[?1000;1$y\x1b[?1003;2$y\x1b[3;5R\x1b[3;5R\x1b[2;2R\x1b[8;6;20t\x1b[3;5R\x1b[5;5R\x1b[?1;2$y\x1b[?3;0$y\x1b[?6;2$y\x1b[?7;1$y\x1b[?12;2$y\x1b[?25;1$y\x1b[?1000;1$y\x1b[?1002;2$y\x1b[?1003;2$y\x1b[?1004;2$y\x1b[?1005;2$y\x1b[?1006;2$y\x1b[?1007;2$y\x1b[?1042;1$y\x1b[?1049;2$y\x1b[?2004;2$y\x1b[4;2$y\x1b[20;2$y\x1b[3;5R\x1b[3;5R\x1b[2;2R\x1b[8;6;20t\x1b[3;5R\x1b[?1049;2$y\x1b[?25;2$y\x1b[?25;1$y"
+|ecdbcdefgheab       |
+|cb	g aa	  b	c	     d|
+|cbgf  ae           d|
+|gf  e              h|
+|abacdebfedcgh       |
+|  fone              |
+|two                 |
+|three               |
+|aaaaaaaaaaf   our   |
+|eeeeeeeeeedddddddddd|
+0:
+1:
+2:
+3:
+4: (0, 1, Indexed(8), Default, Attrs(0), Normal) (1, 1, Indexed(9), Default, Attrs(0), Normal) (2, 1, Indexed(15), Default, Attrs(0), Normal) (3, 1, Indexed(10), Default, Attrs(0), Normal) (4, 1, Indexed(11), Default, Attrs(0), Normal) (5, 1, Indexed(12), Default, Attrs(0), Normal) (6, 1, Indexed(15), Default, Attrs(0), Normal) (7, 1, Indexed(13), Default, Attrs(0), Normal) (8, 3, Indexed(15), Default, Attrs(0), Normal) (11, 1, Indexed(14), Default, Attrs(0), Normal) (12, 1, Indexed(15), Default, Attrs(0), Normal)
+5: (2, 4, Indexed(15), Default, Attrs(0), Normal)
+6: (0, 3, Indexed(15), Default, Attrs(0), Normal)
+7: (0, 5, Indexed(15), Default, Attrs(0), Normal)
+8: (0, 10, Indexed(2), Indexed(4), Attrs(1), Normal) (10, 1, Indexed(15), Default, Attrs(0), Normal) (11, 3, Default, Indexed(4), Attrs(0), Normal) (14, 3, Indexed(15), Default, Attrs(0), Normal)
+9: (0, 20, Indexed(2), Indexed(4), Attrs(1), Normal)

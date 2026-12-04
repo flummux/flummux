@@ -1,0 +1,14 @@
+size 10x4
+cursor Cursor { row: 1, col: 1, visible: true }
+modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+scroll 0 of 2
+replies ""
+|abcdefghi |
+|中         |
+|          |
+|          |
+0: (0, 9, Default, Indexed(1), Attrs(0), Normal)
+1: (0, 1, Default, Indexed(1), Attrs(0), Wide) (1, 1, Default, Indexed(1), Attrs(0), WideSpacer)
+2:
+3:

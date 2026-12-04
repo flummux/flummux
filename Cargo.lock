@@ -378,6 +378,7 @@ dependencies = [
  "flummux-config",
  "flummux-protocol",
  "flummux-pty",
+ "flummux-term",
  "regex-lite",
  "rustix",
  "tempfile",

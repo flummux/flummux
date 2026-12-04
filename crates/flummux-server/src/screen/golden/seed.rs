@@ -1,0 +1,173 @@
+//! Seeded variation of test inputs, with no dependency beyond `std`.
+
+use std::ops::RangeInclusive;
+
+use super::hazard::hazard;
+use super::{Feature, Step, corpus};
+
+/// The largest read a split produces.
+const MAX_CHUNK: u64 = 32;
+
+/// The state a zero seed starts from, since xorshift never leaves zero.
+const ZERO_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// A xorshift64 generator: the same seed always gives the same numbers.
+pub(super) struct Rng(u64);
+
+impl Rng {
+    /// A generator started from `seed`.
+    pub(super) fn new(seed: u64) -> Rng {
+        Rng(if seed == 0 { ZERO_SEED } else { seed })
+    }
+
+    /// The next number.
+    pub(super) fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// The low 16 bits of the next number.
+    fn next_u16(&mut self) -> u16 {
+        let [low, high, ..] = self.next().to_le_bytes();
+        u16::from_le_bytes([low, high])
+    }
+
+    /// A number in `range`.
+    fn within(&mut self, range: RangeInclusive<u8>) -> u16 {
+        let span = u16::from(range.end() - range.start()) + 1;
+        u16::from(*range.start()) + self.next_u16() % span
+    }
+
+    /// An index below `len`. Panics if `len` is zero.
+    fn index(&mut self, len: usize) -> usize {
+        usize::from(self.next_u16()) % len
+    }
+}
+
+/// The size a composed stream starts at, columns by rows. Its resizes keep
+/// the columns.
+pub(super) const COMPOSED_SIZE: (u16, u16) = (20, 6);
+
+/// Rows a composed resize picks from.
+const COMPOSED_ROWS: RangeInclusive<u8> = 1..=10;
+
+/// Lines a composed scroll moves the view, as an offset from `-5`.
+const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
+
+/// `len` steps drawn by `seed`: mostly the feeds of the corpus, with
+/// resizes, scrolls and returns to the live screen between them.
+///
+/// A composed feed meets whatever state the feeds before it left, so no
+/// feed is trusted by where it came from. Each one is read, and
+/// [`hazard`](super::hazard::hazard) keeps out every feed holding an input
+/// that could reach a named divergence from some state. The captured app
+/// streams are left out as well: they were recorded at 80 columns. Why
+/// each divergence cannot be reached:
+///
+/// - X1 REP, X4 synchronized updates, X13 DECALN, X15 `?47`/`?1047`: no
+///   feed that sends them is composed.
+/// - X2 one column, X3 message layout: the columns stay at
+///   [`COMPOSED_SIZE`]'s, and nothing lays out messages.
+/// - X5 the view over a full history: only a scroll with a top margin
+///   below row 1 moves it differently. No feed sets such a margin, nor
+///   sends DL, which below the top row scrolls just such a region.
+/// - X6 long OSC/DCS strings: no feed longer than 1024 bytes is composed.
+/// - X7 ED 1, X8 DCH: no feed that sends them is composed.
+/// - X9 half a wide character erased or cut, X10 insert mode pushing a
+///   wide pair: no feed that prints a wide character is composed, so the
+///   screen never holds one.
+/// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
+/// - X12 what DECSC saves: with origin mode off and no feed sending SO,
+///   both are the same whenever a cursor is saved and restored.
+/// - X16 rejoining wrapped lines, X18 coloured blanks left after widening:
+///   they show only when the columns change, and resizes here change only
+///   the rows. The hand-written `Resize` cases and flummux-term's own tests
+///   cover column changes.
+/// - X17 a wrapped line's continuation removed: a row shrink can still cut
+///   one off, leaving the oracle a wrap marker on the last row. Rows-only
+///   resizes never rejoin it, but ED 2 on the primary screen counts it when
+///   deciding which rows go to history. No feed sends ED 2 there: only a
+///   feed that has itself switched to the alternate screen may.
+/// - X19 characters after a UTF-8 character split across reads: it
+///   depends on where reads split, not on the bytes, so no feed is kept
+///   out for it. Each composed stream's golden file was written at its own
+///   seed's split, which the oracle got right.
+///
+/// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
+/// no divergence: the oracle re-anchors a scrolled-back view once per
+/// read, not per sequence.
+pub(super) fn compose(seed: u64, len: usize) -> Vec<Step> {
+    let fragments: Vec<&'static [u8]> = corpus::CASES
+        .iter()
+        .copied()
+        .flatten()
+        .filter(|c| c.feature != Feature::Apps)
+        .flat_map(|c| c.steps)
+        .filter_map(|s| match s {
+            Step::Feed(bytes) if hazard(bytes).is_none() => Some(*bytes),
+            _ => None,
+        })
+        .collect();
+    assert!(!fragments.is_empty(), "no feed can be composed");
+    let mut rng = Rng::new(seed);
+    (0..len)
+        .map(|_| composed_step(&mut rng, &fragments))
+        .collect()
+}
+
+/// One composed step: a feed three times in four, else a resize, a scroll
+/// or a return to the live screen.
+fn composed_step(rng: &mut Rng, fragments: &[&'static [u8]]) -> Step {
+    match rng.next() % 16 {
+        0 | 1 => Step::Resize(COMPOSED_SIZE.0, rng.within(COMPOSED_ROWS)),
+        2 | 3 => Step::Scroll(i32::from(rng.within(COMPOSED_SCROLL)) - 5),
+        4 => Step::ResetScroll,
+        _ => Step::Feed(fragments[rng.index(fragments.len())]),
+    }
+}
+
+/// `bytes` cut into reads of 1 to 32 bytes, as a PTY might deliver them.
+pub(super) fn split<'a>(bytes: &'a [u8], rng: &mut Rng) -> Vec<&'a [u8]> {
+    let mut chunks = Vec::new();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let want = usize::try_from(rng.next() % MAX_CHUNK + 1).unwrap_or(1);
+        let (chunk, tail) = rest.split_at(want.min(rest.len()));
+        chunks.push(chunk);
+        rest = tail;
+    }
+    chunks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_is_deterministic_and_covers_the_input() {
+        let input: Vec<u8> = (0..=255).cycle().take(1000).collect();
+        for seed in 0..8 {
+            let first = split(&input, &mut Rng::new(seed));
+            let second = split(&input, &mut Rng::new(seed));
+            assert_eq!(first, second, "seed {seed}");
+            assert_eq!(first.concat(), input, "seed {seed}");
+            assert!(
+                first.iter().all(|c| (1..=32).contains(&c.len())),
+                "seed {seed}"
+            );
+            assert!(first.len() > 1000 / 32, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn different_seeds_split_differently() {
+        let input = [0u8; 256];
+        let a = split(&input, &mut Rng::new(1));
+        let b = split(&input, &mut Rng::new(2));
+        assert_ne!(a, b);
+    }
+}

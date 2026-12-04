@@ -5,6 +5,10 @@
 
 mod capped;
 mod convert;
+#[cfg(test)]
+mod golden;
+#[cfg(test)]
+mod term;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
