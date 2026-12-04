@@ -105,6 +105,11 @@ const FOCUS_ON: &str = "\x1b[?1004h";
 /// Undoes [`FOCUS_ON`].
 const FOCUS_OFF: &str = "\x1b[?1004l";
 
+/// Starts a synchronized update: the host holds its display until [`END_SYNC`].
+const BEGIN_SYNC: &str = "\x1b[?2026h";
+/// Ends a synchronized update. Hosts without the mode ignore both sequences.
+const END_SYNC: &str = "\x1b[?2026l";
+
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
     queue!(out, Print(if on { enable } else { disable }))
@@ -127,8 +132,18 @@ impl Painter {
         Painter::default()
     }
 
-    /// Draws `frame` into `out` and flushes once.
+    /// Draws `frame` into `out` as one synchronized update and flushes once.
     pub(crate) fn paint<W: Write>(&mut self, out: &mut W, frame: &FrameUpdate) -> io::Result<()> {
+        queue!(out, Print(BEGIN_SYNC))?;
+        let drawn = self.queue_frame(out, frame);
+        // Queued even when drawing failed: an unterminated update freezes the
+        // host terminal's view.
+        queue!(out, Print(END_SYNC))?;
+        drawn?;
+        out.flush()
+    }
+
+    fn queue_frame<W: Write>(&mut self, out: &mut W, frame: &FrameUpdate) -> io::Result<()> {
         // Hidden while drawing so the cursor does not flicker across the screen.
         queue!(out, Hide)?;
         if frame.full {
@@ -142,7 +157,7 @@ impl Painter {
         if frame.cursor.visible {
             queue!(out, Show)?;
         }
-        out.flush()
+        Ok(())
     }
 
     /// Turns every mirrored mode off; used when the client exits.
