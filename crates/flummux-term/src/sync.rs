@@ -59,6 +59,7 @@ pub(crate) fn set(emu: &mut Emulator, on: bool) {
         emu.frozen = None;
     } else if emu.frozen.is_none() {
         emu.frozen = Some(Frozen::of(emu));
+        emu.freezes = emu.freezes.wrapping_add(1);
     }
 }
 

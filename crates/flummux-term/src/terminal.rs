@@ -156,6 +156,9 @@ pub(crate) struct Emulator {
     pub(crate) replies: Vec<u8>,
     /// The view while a synchronized update is open.
     pub(crate) frozen: Option<Frozen>,
+    /// How many freezes of the view have begun. A reset keeps it, so it
+    /// never repeats a value a reader has seen.
+    pub(crate) freezes: u64,
     /// Cells written since the terminal was made, to prove work is bounded.
     #[cfg(test)]
     pub(crate) cells_written: u64,
@@ -195,6 +198,7 @@ impl Emulator {
             history: History::new(config.history),
             replies: Vec::new(),
             frozen: None,
+            freezes: 0,
             #[cfg(test)]
             cells_written: 0,
         }
@@ -274,6 +278,7 @@ impl Emulator {
         *self = Emulator {
             preceding: self.preceding,
             replies: std::mem::take(&mut self.replies),
+            freezes: self.freezes,
             #[cfg(test)]
             cells_written: self.cells_written,
             ..fresh
@@ -372,6 +377,15 @@ impl Terminal {
     /// next BSU.
     pub fn release_sync(&mut self) {
         self.emu.frozen = None;
+    }
+
+    /// How many freezes of the view have begun, wrapping. A BSU while the
+    /// view is frozen already begins none. So a caller that sees the count
+    /// change across a feed knows a freeze began in it: the view is the
+    /// screen as it stood then, a whole frame even though an update is
+    /// open, and any update that was open before has ended.
+    pub fn sync_epoch(&self) -> u64 {
+        self.emu.freezes
     }
 
     /// The emulator, for tests that look inside it.
