@@ -129,12 +129,18 @@ module**. The renderer, copy mode and the MCP "read pane" tool all go through
 alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
 
-**Known limitation.** The bound is per sequence, not per read. One read of
-hostile or heavy output costs O(area × sequences in the read), and it runs
-in the single state task. A 64 KiB read of `ESC[H ESC[65535b` repeated takes
-about 0.1 s at 80×24, 0.7 s at 200×60 and 3.8 s at 500×200 (release build),
-so a very large pane can stall the server for seconds. A per-feed work budget
-is a possible future fix.
+**Known limitation.** The bound is per sequence, not per read. Most
+sequences that touch the whole screen (erases, DECALN, scrolls) share one
+blank row across the rows they clear, so they cost O(rows), but REP writes
+every cell it repeats. One read of hostile output can then cost
+O(area × sequences in the read), and it runs in the single state task. A
+64 KiB read of `ESC[H ESC[65535b` repeated takes about 0.1 s at 80×24, 0.7 s
+at 200×60 and 4 s at 500×200 (release build; 5.3 s with a wide character),
+so a very large pane can stall the server for seconds. The planned fix is a
+per-feed work budget: `flummux-term` stops a feed once it has written a
+budget of cells and keeps the rest (vte 0.15's `advance_until_terminated`
+allows this), the server feeds each pane's backlog in turns with its other
+work, and a pane's reader stops reading while it has a backlog.
 
 ### PTYs: the `unsafe` exception
 
