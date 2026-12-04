@@ -31,7 +31,8 @@ adding ignores without the user's explicit approval.
 
 **Architecture boundaries.** The TUI client, the MCP bridge and the server are
 independent: each depends only on shared leaf crates (`flummux-protocol`,
-`flummux-config`), and only the `flummux` binary knows about all of them. If a
+`flummux-config`) and crates of its own (the server's `flummux-pty` and
+`flummux-term`), and only the `flummux` binary knows about all of them. If a
 change needs one of them to call another, move the shared logic down into a
 leaf crate or send it over the protocol. Third-party crates stay confined to
 the crate that wraps them, and every crate inherits the workspace lints.
@@ -63,7 +64,8 @@ reason is itself a lint error.
 - Every state change goes through the `Command` dispatch with an `Actor`.
   Policy checks live only there. No front end (keybinding, CLI, MCP) changes
   state directly.
-- No `alacritty_terminal` type appears outside the `Screen` wrapper module.
+- No `vte` type appears outside `flummux-term`, and no `flummux-term` type
+  outside the server's `screen` module.
 - A new `unsafe` block, or `unsafe` anywhere outside
   `crates/flummux-pty/src/spawn.rs` or `foreground.rs`, needs the user's
   approval. Every
