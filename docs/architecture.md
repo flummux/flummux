@@ -87,6 +87,7 @@ Consequences:
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in three blocks (see below). |
+| `flummux-term` | The terminal emulator panes are moving to: parses a pane's output with `vte`'s parser into a screen of protocol cells. Not yet used by the server. |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
@@ -100,10 +101,12 @@ Dependency direction:
 ```
 
 The client and MCP bridge depend only on `flummux-protocol`. The server also
-depends on `flummux-config` and `flummux-pty`. The front ends never call into the server's code
+depends on `flummux-config` and `flummux-pty`. `flummux-term` depends only on
+`flummux-protocol`, whose cell types it uses. The front ends never call into the server's code
 or each other's: they talk to the server over the socket. These rules, plus
 the confinement of `alacritty_terminal`, `rmcp` and `crossterm` to their
-crates, are checked in review.
+crates and of `vte` and `unicode-width` to `flummux-term`, are checked in
+review.
 
 ## Key technical decisions
 
@@ -121,8 +124,8 @@ if needed.
 character for `CSI n b` (REP) up to 65535 times however large the screen is, so
 hostile or broken output can occupy the server for seconds (about 2 s for each
 64 KiB of such sequences in a release build). Memory stays bounded. Flummux's
-own terminal emulator backend (`flummux-term`), planned, will cap REP at the
-cells remaining on screen.
+own terminal emulator (`flummux-term`), which panes do not run on yet, caps
+REP at the cells remaining on screen.
 
 ### PTYs: the `unsafe` exception
 
