@@ -69,6 +69,7 @@ impl State {
             screen: new_screen(size, self.config.panes.history),
             size,
             highlight: None,
+            sync_since: None,
         })
     }
 }

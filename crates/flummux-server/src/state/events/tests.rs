@@ -3,6 +3,7 @@ use flummux_protocol::{Attrs, Color, Size};
 
 use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
 use super::*;
+use crate::clock::Clock;
 use crate::command::{Axis, WindowTarget};
 use crate::render::{BorderStyle, PulseOptions};
 use crate::settings::ServerConfig;
@@ -302,4 +303,144 @@ fn display_time_zero_keeps_the_message_until_a_key() {
     assert!(has_message(&h));
     h.state.feed_keys(ClientId(1), b"x");
     assert!(!has_message(&h));
+}
+
+const BSU: &[u8] = b"\x1b[?2026h";
+const ESU: &[u8] = b"\x1b[?2026l";
+
+fn first_cell(h: &Harness) -> char {
+    h.state.view(SessionId(0)).unwrap().panes[0].snapshot.cells[0].ch
+}
+
+/// Feeds `parts` to the first pane as one read, and says whether the
+/// session was redrawn and what its first cell shows.
+fn drawn_after(h: &mut Harness, parts: &[&[u8]]) -> (bool, char) {
+    h.state.pane_output(P0, &parts.concat());
+    (h.take_dirty(0), first_cell(h))
+}
+
+/// Moves the clock on by `ms`, ends the held updates that are due and says
+/// whether the session was redrawn.
+fn redrawn_after(h: &mut Harness, ms: u64) -> bool {
+    h.clock.advance(Duration::from_millis(ms));
+    h.state.expire_syncs();
+    h.take_dirty(0)
+}
+
+fn sync_harness() -> Harness {
+    let mut h = Harness::safe();
+    h.create(Some("a"));
+    h.take_dirty(0);
+    h
+}
+
+#[test]
+fn output_inside_an_update_is_not_drawn_until_it_ends() {
+    let mut h = sync_harness();
+    assert_eq!(
+        drawn_after(&mut h, &[BSU, b"x"]),
+        (true, ' '),
+        "the screen as the update began is drawn"
+    );
+    assert_eq!(drawn_after(&mut h, &[ESU]), (true, 'x'));
+}
+
+#[test]
+fn an_update_that_never_ends_is_shown_after_the_deadline() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    h.take_dirty(0);
+    assert!(!redrawn_after(&mut h, 149));
+    assert_eq!(first_cell(&h), ' ');
+    assert!(redrawn_after(&mut h, 1));
+    assert_eq!(first_cell(&h), 'x');
+    h.state.pane_output(P0, b"y");
+    assert!(h.take_dirty(0));
+    assert_eq!(first_cell(&h), 'x');
+}
+
+#[test]
+fn the_sync_deadline_is_the_next_deadline() {
+    let mut h = sync_harness();
+    assert_eq!(h.state.next_deadline(), None);
+    let start = h.clock.now();
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    assert_eq!(h.state.next_deadline(), Some(start + SYNC_TIMEOUT));
+    h.state.pane_output(P0, ESU);
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn a_resize_ends_the_deadline_of_the_update_it_ended() {
+    let (mut h, _rx) = Harness::viewing(16);
+    h.state.pane_output(P0, BSU);
+    assert!(h.state.next_deadline().is_some());
+    h.clock.advance(Duration::from_millis(100));
+    h.resize(1, Size::new(60, 20)).unwrap();
+    assert_eq!(h.state.next_deadline(), None);
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    redrawn_after(&mut h, 60);
+    assert_eq!(first_cell(&h), ' ', "the new freeze is still held");
+    assert_eq!(
+        h.state.next_deadline(),
+        Some(h.clock.now() + Duration::from_millis(90))
+    );
+}
+
+#[test]
+fn a_second_begin_keeps_the_first_timestamp() {
+    let mut h = sync_harness();
+    let start = h.clock.now();
+    h.state.pane_output(P0, BSU);
+    h.clock.advance(Duration::from_millis(100));
+    h.state.pane_output(P0, BSU);
+    assert_eq!(h.state.next_deadline(), Some(start + SYNC_TIMEOUT));
+}
+
+#[test]
+fn an_update_closing_on_a_hidden_pane_draws_nothing() {
+    let mut h = sync_harness();
+    h.new_window(0, false);
+    h.take_dirty(0);
+    h.state.pane_output(P1, &[BSU, b"x", ESU].concat());
+    assert!(!h.take_dirty(0));
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn output_after_a_released_update_renders_at_once() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, BSU);
+    h.clock.advance(SYNC_TIMEOUT);
+    h.state.expire_syncs();
+    h.take_dirty(0);
+    assert_eq!(h.state.next_deadline(), None);
+    for _ in 0..2 {
+        h.state.pane_output(P0, b"z");
+        assert!(h.take_dirty(0));
+    }
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn output_before_a_begin_in_the_same_read_is_drawn() {
+    let mut h = sync_harness();
+    assert_eq!(drawn_after(&mut h, &[b"x", BSU, b"\ry"]), (true, 'x'));
+}
+
+#[test]
+fn an_update_ending_and_another_beginning_in_one_read_draws_the_first() {
+    let mut h = sync_harness();
+    h.state.pane_output(P0, &[BSU, b"a"].concat());
+    h.clock.advance(Duration::from_millis(100));
+    assert_eq!(
+        drawn_after(&mut h, &[ESU, BSU, b"\rb"]),
+        (true, 'a'),
+        "the finished update is drawn"
+    );
+    assert!(
+        !redrawn_after(&mut h, 60),
+        "the new update has its own 150 ms"
+    );
+    assert_eq!(first_cell(&h), 'a');
 }

@@ -44,6 +44,15 @@ pub(crate) trait Screen: Send {
     /// Everything the program running in the pane asked of its terminal that
     /// changes what input must be sent.
     fn pane_modes(&self) -> PaneModes;
+    /// Whether the view is held back by a synchronized update that has not
+    /// ended.
+    fn sync_open(&self) -> bool;
+    /// Ends a held update early, so the view shows what has arrived.
+    fn release_sync(&mut self);
+    /// How many held updates have begun, wrapping. A change across a feed
+    /// means one began in it: the view is a whole frame, and any update
+    /// held before has ended.
+    fn sync_epoch(&self) -> u64;
 }
 
 /// How much of the mouse a program asked to be told about.
