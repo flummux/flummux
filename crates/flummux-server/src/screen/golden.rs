@@ -3,12 +3,13 @@
 //! and the scroll position) must equal the case's file in `golden/`.
 //!
 //! The files are the answers of `alacritty_terminal`, the emulator panes ran
-//! on before `flummux-term`, written out at split seed 0 before it was
-//! removed. Where flummux-term deliberately differs from it, its own tests
-//! pin the behaviour, and no case here reaches it; the one exception, X19,
-//! depends on the split, and seed 0 avoids it. `FLUMMUX_BLESS=1` rewrites
-//! the files from `TermScreen`, so a blessed change must be one of those
-//! deliberate differences.
+//! on before `flummux-term`, written out before it was removed: each
+//! hand-written and captured case at split seed 0, each composed stream at
+//! its own seed. Where flummux-term deliberately differs from it, its own
+//! tests pin the behaviour, and no case here reaches it; the one exception,
+//! X19, depends on the split, and the blessing splits avoid it.
+//! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
+//! change must be one of those deliberate differences.
 
 mod corpus;
 mod hazard;
@@ -170,6 +171,7 @@ pub(super) fn dump(screen: &dyn Screen, replies: &[u8]) -> String {
     }
     out
 }
+
 /// Where the golden files are.
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/screen/golden")

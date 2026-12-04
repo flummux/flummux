@@ -94,8 +94,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   feed that has itself switched to the alternate screen may.
 /// - X19 characters after a UTF-8 character split across reads: it
 ///   depends on where reads split, not on the bytes, so no feed is kept
-///   out for it. The golden files were written at a split the oracle gets
-///   right, and only that split is checked against it.
+///   out for it. Each composed stream's golden file was written at its own
+///   seed's split, which the oracle got right.
 ///
 /// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
 /// no divergence: the oracle re-anchors a scrolled-back view once per

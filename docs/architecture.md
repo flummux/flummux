@@ -96,10 +96,10 @@ Dependency direction:
                  flummux (bin: composition root)
                /        |          \
    flummux-client  flummux-server  flummux-mcp     ← independent of each other
-              |         |          |
-              |    flummux-term    |               ← the server's emulator
                \        |          /
    flummux-protocol  flummux-config  flummux-pty    ← leaves
+
+   flummux-server ──► flummux-term ──► flummux-protocol   (the server's emulator)
 ```
 
 The client and MCP bridge depend only on `flummux-protocol`. The server also

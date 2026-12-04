@@ -7,6 +7,7 @@
 //! The golden files hold the answers of the oracle, `alacritty_terminal`,
 //! written at split seed 0: other seeds can end a read inside a character
 //! that the next read completes, where the oracle drops what follows (X19).
+//!
 //! No case feeds an input where flummux-term deliberately differs from the
 //! oracle, nor a synchronized update (`?2026`, set or queried), nor the
 //! alternate screen modes `?47` and `?1047`, which the oracle does not

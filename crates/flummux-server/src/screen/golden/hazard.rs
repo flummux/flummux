@@ -5,7 +5,8 @@
 use flummux_term::char_width;
 
 /// The longest feed composed. An OSC or DCS string longer than this is
-/// where the backends differ (X6), and no shorter feed can hold one.
+/// where flummux-term differs from the oracle the golden files were written
+/// from (X6), and no shorter feed can hold one.
 const MAX_FEED: usize = 1024;
 
 /// Why `bytes` is kept out of composed streams, or `None` if it may go in.
