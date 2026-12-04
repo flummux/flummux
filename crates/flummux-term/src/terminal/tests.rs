@@ -299,3 +299,15 @@ fn su_and_sd_with_huge_counts_cost_one_region() {
         assert_eq!(t.emu.cells_written, 80 * 24, "{bytes:?}");
     }
 }
+
+#[test]
+fn blank_rows_scrolled_into_history_stay_shared() {
+    let t = term(4, 3, b"\x1b[3S\x1b[3S");
+    let rows = &t.emu.history.rows;
+    assert_eq!(rows.len(), 6);
+    assert!(
+        rows.iter()
+            .skip(3)
+            .all(|row| std::sync::Arc::ptr_eq(row, &rows[3]))
+    );
+}

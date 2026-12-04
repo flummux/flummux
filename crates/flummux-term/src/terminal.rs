@@ -1,5 +1,7 @@
 //! The public face of the emulator.
 
+use std::sync::Arc;
+
 use flummux_protocol::Cell;
 
 use crate::alt::Stash;
@@ -214,7 +216,7 @@ impl Emulator {
         match row.checked_sub(1) {
             Some(above) => self.grid.row_mut(above),
             None if self.modes.alt_screen => None,
-            None => self.history.rows.back_mut(),
+            None => self.history.rows.back_mut().map(Arc::make_mut),
         }
     }
 
