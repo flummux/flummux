@@ -309,7 +309,7 @@ impl Terminal {
     /// and the cursor stays on its character. The alternate screen is cut
     /// or padded at the right. Rows go from the top into history, or come
     /// back from it, to keep the cursor's row on screen; the view stays
-    /// within history.
+    /// within history. A new size ends a freeze of the view.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }

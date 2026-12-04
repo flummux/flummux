@@ -165,10 +165,10 @@ fn row(slots: Vec<Slot>) -> Row {
     for (col, slot) in slots.into_iter().enumerate() {
         let col = u16::try_from(col).unwrap_or(u16::MAX);
         if slot.wrap {
-            row.set(col, End::Wrap);
+            row.add(col, End::Wrap);
         }
         if slot.padding {
-            row.set(col, End::Padding);
+            row.add(col, End::Padding);
         }
         row.cells.push(slot.cell);
     }
