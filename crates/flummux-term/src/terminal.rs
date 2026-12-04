@@ -6,10 +6,11 @@ use crate::alt::Stash;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
-use crate::grid::{Grid, History, Row};
+use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
 use crate::perform::Performer;
 use crate::reflow;
+use crate::sync::Frozen;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +153,8 @@ pub(crate) struct Emulator {
     /// neither.
     pub(crate) history: History,
     pub(crate) replies: Vec<u8>,
+    /// The view while a synchronized update is open.
+    pub(crate) frozen: Option<Frozen>,
     /// Cells written since the terminal was made, to prove work is bounded.
     #[cfg(test)]
     pub(crate) cells_written: u64,
@@ -190,6 +193,7 @@ impl Emulator {
             stash: Stash::new(size),
             history: History::new(config.history),
             replies: Vec::new(),
+            frozen: None,
             #[cfg(test)]
             cells_written: 0,
         }
@@ -226,11 +230,12 @@ impl Emulator {
     /// Changes the size. The primary screen reflows, the alternate one is
     /// cut or padded; each keeps its cursor's row on screen. Tab stops keep
     /// the columns that remain, and the scroll region becomes the whole
-    /// screen.
+    /// screen. A freeze of the view ends, unless the size is unchanged.
     fn resize(&mut self, size: Size) {
         if size == self.size() {
             return;
         }
+        self.frozen = None;
         let mut none = History::new(0);
         let alt = self.modes.alt_screen;
         let (shown, hidden) = if alt {
@@ -249,6 +254,16 @@ impl Emulator {
         self.stash.resize(size, hidden, alt);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
+    }
+
+    /// The live cursor, kept to the last column; `visible` is whether the
+    /// program shows it.
+    pub(crate) fn cursor_shown(&self) -> Cursor {
+        Cursor {
+            row: self.cursor.row,
+            col: self.cursor.col.min(self.grid.cols() - 1),
+            visible: self.show_cursor,
+        }
     }
 
     /// RIS: everything but the character REP repeats and the replies not yet
@@ -304,28 +319,61 @@ impl Terminal {
         self.emu.size()
     }
 
+    /// The screen the view shows, and how many lines of history it shows
+    /// above it: the frozen screen while an update is open, the live one
+    /// otherwise.
+    fn view(&self) -> (&Grid, usize) {
+        match &self.emu.frozen {
+            Some(frozen) => frozen.view(&self.emu.history),
+            None => (&self.emu.grid, self.scroll_position().0),
+        }
+    }
+
     /// The cells of row `row` of the view, left to right. While the view is
-    /// back, its top rows are lines of history and the live screen follows.
-    /// A row past the bottom of the screen has none.
+    /// back, its top rows are lines of history and the screen follows.
+    /// While a synchronized update is open, that screen is as it was when
+    /// the update began. A row past the bottom of the screen has none.
     pub fn view_row(&self, row: u16) -> &[Cell] {
         if row >= self.emu.grid.rows() {
             return &[];
         }
-        let offset = self.scroll_position().0;
-        let line = match usize::from(row).checked_sub(offset) {
-            Some(live) => self.emu.grid.row(u16::try_from(live).unwrap_or(u16::MAX)),
-            None => self.emu.history.view_row(row),
-        };
-        line.map_or(&[], |r| r.cells.as_slice())
+        let (grid, shown) = self.view();
+        grid::view_row(grid, &self.emu.history, shown, row).map_or(&[], |r| r.cells.as_slice())
     }
 
-    /// The cursor as it should be drawn on the view.
+    /// Whether the view is frozen: a synchronized update began (BSU) and
+    /// has not ended. It ends with ESU, a reset, a change of size or
+    /// [`Terminal::release_sync`]. Output, modes and replies are applied
+    /// at once all the same; only the view waits.
+    pub fn sync_open(&self) -> bool {
+        self.emu.frozen.is_some()
+    }
+
+    /// Ends a freeze of the view, as for an update that took too long. The
+    /// mode stays as the program set it, and the view stays live until the
+    /// next BSU.
+    pub fn release_sync(&mut self) {
+        self.emu.frozen = None;
+    }
+
+    /// The emulator, for tests that look inside it.
+    #[cfg(test)]
+    pub(crate) fn emulator(&self) -> &Emulator {
+        &self.emu
+    }
+
+    /// The cursor as it should be drawn on the view: hidden while the view
+    /// shows history, and where it was when an update began while one is
+    /// open.
     pub fn cursor(&self) -> Cursor {
-        let (offset, _) = self.scroll_position();
+        let cursor = self
+            .emu
+            .frozen
+            .as_ref()
+            .map_or_else(|| self.emu.cursor_shown(), Frozen::cursor);
         Cursor {
-            row: self.emu.cursor.row,
-            col: self.emu.cursor.col.min(self.emu.grid.cols() - 1),
-            visible: self.emu.show_cursor && offset == 0,
+            visible: cursor.visible && self.view().1 == 0,
+            ..cursor
         }
     }
 

@@ -282,6 +282,16 @@ impl Grid {
         }
     }
 
+    /// Whether row `row` of this screen and of `other` are one shared row.
+    #[cfg(test)]
+    pub(crate) fn shares_row(&self, other: &Grid, row: u16) -> bool {
+        let row = usize::from(row);
+        match (self.rows.get(row), other.rows.get(row)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Takes every row out, top first, leaving the screen empty.
     pub(crate) fn take_rows(&mut self) -> Vec<Row> {
         mem::take(&mut self.rows)
@@ -297,6 +307,20 @@ impl Grid {
     }
 }
 
+/// Row `row` of a view whose top `shown` rows are lines of `history`, as
+/// far back as its view is, with `grid` below them.
+pub(crate) fn view_row<'a>(
+    grid: &'a Grid,
+    history: &'a History,
+    shown: usize,
+    row: u16,
+) -> Option<&'a Row> {
+    match usize::from(row).checked_sub(shown) {
+        Some(on_screen) => grid.row(u16::try_from(on_screen).ok()?),
+        None => history.view_row(row),
+    }
+}
+
 /// The lines that scrolled off the top of the primary screen, oldest
 /// first, and how far back the view is into them.
 #[derive(Debug, Clone)]
@@ -305,6 +329,8 @@ pub(crate) struct History {
     limit: usize,
     /// Lines of history the view shows above the live screen.
     offset: usize,
+    /// Lines ever pushed, wrapping. Clearing leaves it.
+    pushed: u64,
 }
 
 impl History {
@@ -314,7 +340,14 @@ impl History {
             rows: VecDeque::new(),
             limit,
             offset: 0,
+            pushed: 0,
         }
+    }
+
+    /// How many lines have been pushed, wrapping. Only the difference
+    /// between two counts means anything.
+    pub(crate) fn pushed(&self) -> u64 {
+        self.pushed
     }
 
     /// Lines held.
@@ -349,6 +382,7 @@ impl History {
             self.rows.pop_front();
         }
         self.rows.push_back(Arc::unwrap_or_clone(row));
+        self.pushed = self.pushed.wrapping_add(1);
         if self.offset > 0 {
             self.offset = (self.offset + 1).min(self.rows.len());
         }

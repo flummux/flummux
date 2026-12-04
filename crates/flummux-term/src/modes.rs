@@ -10,7 +10,7 @@ use vte::Params;
 use crate::alt::{self, Switch};
 use crate::reply;
 use crate::terminal::{Emulator, MouseMode};
-use crate::{cursor, edit};
+use crate::{cursor, edit, sync};
 
 /// Insert mode (IRM).
 const INSERT: u16 = 4;
@@ -168,7 +168,7 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
         ALTERNATE_SCROLL => emu.dec.alternate_scroll = on,
         URGENCY_HINTS => emu.dec.urgency_hints = on,
         BRACKETED_PASTE => emu.modes.bracketed_paste = on,
-        SYNCHRONIZED => emu.dec.synchronized = on,
+        SYNCHRONIZED => sync::set(emu, on),
         _ => {}
     }
 }
