@@ -87,7 +87,7 @@ Consequences:
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in three blocks (see below). |
-| `flummux-term` | The terminal emulator panes are moving to: parses a pane's output with `vte`'s parser into a screen of protocol cells. Not yet used by the server. |
+| `flummux-term` | The terminal emulator panes are moving to: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. Not yet used by the server. |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
 Dependency direction:
