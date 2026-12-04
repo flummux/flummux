@@ -160,11 +160,13 @@ impl Painter {
         Ok(())
     }
 
-    /// Turns every mirrored mode off; used when the client exits.
+    /// Turns every mirrored mode off, and ends any synchronized update a
+    /// paint cut short left open; used when the client exits.
     pub(crate) fn reset_modes<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         // Unconditional: on exit the terminal must be clean even if our
         // mirror of its state has drifted.
         self.modes = TermModes::default();
+        queue!(out, Print(END_SYNC))?;
         queue_mode(out, false, "\x1b[?1h", "\x1b[?1l")?;
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
