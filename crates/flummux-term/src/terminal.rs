@@ -425,11 +425,27 @@ impl Terminal {
     /// Moves the view `lines` back into history, or towards the live screen
     /// when negative. The view stops at the oldest line and at the live
     /// screen. The alternate screen has no history, so there this does
-    /// nothing.
+    /// nothing. While an update is open it moves from the rows on show, and
+    /// a view moved down to the frozen screen is live once the update ends.
     pub fn scroll(&mut self, lines: i32) {
-        if !self.emu.modes.alt_screen {
-            self.emu.history.scroll(lines);
+        if self.emu.modes.alt_screen {
+            return;
         }
+        let history = &mut self.emu.history;
+        let since = self
+            .emu
+            .frozen
+            .as_ref()
+            .and_then(|frozen| frozen.pushed_since(history))
+            .unwrap_or(0);
+        let shown = history.offset().saturating_sub(since);
+        let shown = i64::try_from(shown).unwrap_or(i64::MAX);
+        let target = usize::try_from(shown.saturating_add(i64::from(lines))).unwrap_or(0);
+        history.set_offset(if target == 0 {
+            0
+        } else {
+            target.saturating_add(since)
+        });
     }
 
     /// How far back the view is, and how many lines of history there are.

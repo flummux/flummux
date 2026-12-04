@@ -408,15 +408,6 @@ impl History {
         }
     }
 
-    /// Moves the view `lines` back, or forward when negative, stopping at
-    /// the oldest line and at the live screen.
-    pub(crate) fn scroll(&mut self, lines: i32) {
-        let len = i64::try_from(self.rows.len()).unwrap_or(i64::MAX);
-        let offset = i64::try_from(self.offset).unwrap_or(i64::MAX);
-        let moved = offset.saturating_add(i64::from(lines)).clamp(0, len);
-        self.offset = usize::try_from(moved).unwrap_or(0);
-    }
-
     /// Returns the view to the live screen.
     pub(crate) fn reset_view(&mut self) {
         self.offset = 0;

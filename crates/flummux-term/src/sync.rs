@@ -37,12 +37,21 @@ impl Frozen {
     /// began, which the frozen screen still shows itself. So a view that is
     /// back keeps showing the lines it did, as it moves back with them.
     pub(crate) fn view(&self, history: &History) -> (&Grid, usize) {
+        match self.pushed_since(history) {
+            Some(since) => (&self.grid, history.offset().saturating_sub(since)),
+            None => (&self.grid, 0),
+        }
+    }
+
+    /// The lines pushed into `history` since the update began, which the
+    /// frozen screen still shows itself; none on a frozen view of the
+    /// alternate screen, which shows no history.
+    pub(crate) fn pushed_since(&self, history: &History) -> Option<usize> {
         if self.alt {
-            return (&self.grid, 0);
+            return None;
         }
         let since = history.pushed().wrapping_sub(self.pushed);
-        let since = usize::try_from(since).unwrap_or(usize::MAX);
-        (&self.grid, history.offset().saturating_sub(since))
+        Some(usize::try_from(since).unwrap_or(usize::MAX))
     }
 
     /// The cursor on the frozen screen.
