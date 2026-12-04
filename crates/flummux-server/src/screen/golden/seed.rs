@@ -75,7 +75,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// - X5 the view over a full history: only a scroll with a top margin
 ///   below row 1 moves it differently. No feed sets such a margin, nor
 ///   sends DL, which below the top row scrolls just such a region.
-/// - X6 long OSC/DCS strings: no feed longer than 1024 bytes is composed.
+/// - X6 long OSC strings: no feed longer than 1024 bytes is composed, nor
+///   one that leaves an OSC open for the next feed to grow.
 /// - X7 ED 1, X8 DCH: no feed that sends them is composed.
 /// - X9 half a wide character erased or cut, X10 insert mode pushing a
 ///   wide pair: no feed that prints a wide character is composed, so the
