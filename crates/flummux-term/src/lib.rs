@@ -23,6 +23,7 @@ mod sync;
 mod terminal;
 #[cfg(test)]
 mod testing;
+mod utf8;
 mod width;
 
 pub use terminal::{Config, Cursor, Modes, MouseMode, Size, Terminal};
