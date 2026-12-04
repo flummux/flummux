@@ -1,5 +1,5 @@
 use crate::Size;
-use crate::testing::{at, rows, term};
+use crate::testing::{at, cell, rows, term};
 
 #[test]
 fn widening_rejoins_a_wrapped_line() {
@@ -108,6 +108,15 @@ fn one_column_turns_wide_characters_into_question_marks() {
     assert_eq!(rows(&t), ["a", "?", "b"]);
     t.resize(Size::new(10, 3));
     assert!(rows(&t).contains(&"a?b".to_owned()), "{:?}", rows(&t));
+}
+
+#[test]
+fn one_column_puts_a_cursor_on_a_spacer_on_the_question_mark() {
+    let mut t = term(10, 3, "\r\n\r\na中b\x1b[3;3H".as_bytes());
+    t.resize(Size::new(1, 3));
+    assert_eq!(rows(&t), ["a", "?", "b"]);
+    let (row, col) = at(&t);
+    assert_eq!(cell(&t, row, col).ch, '?');
 }
 
 #[test]

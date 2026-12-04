@@ -154,16 +154,16 @@ fn cursor_state(point: Point) -> CursorState {
 
 /// Turns each wide character of `line` into a one-column `?`, as one
 /// printed into a single column becomes (X2). Its spacer goes, and what the
-/// spacer carried moves onto the `?`. Returns how many spacers went before
-/// column `col`.
+/// spacer carried moves onto the `?`. Returns how many spacers went at or
+/// before column `col`, so a cursor on a spacer lands on its `?`.
 fn narrow_wide_chars(line: &mut Vec<Slot>, col: usize) -> usize {
     let mut narrowed: Vec<Slot> = Vec::with_capacity(line.len());
-    let mut before_col = 0;
-    for (at, slot) in line.drain(..).enumerate() {
+    let mut up_to_col = 0;
+    for (at, mut slot) in line.drain(..).enumerate() {
         match slot.cell.width {
             CellWidth::WideSpacer => {
-                if at < col {
-                    before_col += 1;
+                if at <= col {
+                    up_to_col += 1;
                 }
                 if let Some(wide) = narrowed.last_mut() {
                     wide.wrap |= slot.wrap;
@@ -171,16 +171,20 @@ fn narrow_wide_chars(line: &mut Vec<Slot>, col: usize) -> usize {
                 }
             }
             CellWidth::Wide => {
-                let mut slot = slot;
-                slot.cell.ch = TOO_WIDE;
-                slot.cell.width = CellWidth::Normal;
+                make_too_wide(&mut slot);
                 narrowed.push(slot);
             }
             CellWidth::Normal => narrowed.push(slot),
         }
     }
     *line = narrowed;
-    before_col
+    up_to_col
+}
+
+/// Turns `slot`'s wide character into a one-column `?` (X2).
+fn make_too_wide(slot: &mut Slot) {
+    slot.cell.ch = TOO_WIDE;
+    slot.cell.width = CellWidth::Normal;
 }
 
 /// Whether every slot of `line` is empty.
@@ -370,7 +374,11 @@ fn split(
         };
         let last = state.cols - 1;
         if line.len() >= state.cols && line[last].is_wide() {
-            rest.insert(0, mem::replace(&mut line[last], Slot::padding()));
+            if state.cols < 2 {
+                make_too_wide(&mut line[last]);
+            } else {
+                rest.insert(0, mem::replace(&mut line[last], Slot::padding()));
+            }
         }
         if rest.last().is_some_and(|s| s.padding) {
             if rest.len() == 1 {
