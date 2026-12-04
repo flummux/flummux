@@ -6,6 +6,7 @@
 //! the cursor's line is `rows - 1 - cursor row`, and the view's offset is
 //! compared against it the same way.
 
+use std::collections::VecDeque;
 use std::mem;
 use std::sync::Arc;
 
@@ -370,39 +371,35 @@ fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
 fn split(
     state: &mut Width,
     out: &mut Vec<Vec<Slot>>,
-    mut line: Vec<Slot>,
+    line: Vec<Slot>,
     below: usize,
 ) -> Option<Vec<Slot>> {
+    let mut rest = VecDeque::from(line);
     loop {
-        let rest = cut(&mut line, state.cols);
-        let mut rest = match rest {
-            Some(rest) if state.reflow => rest,
-            _ if state.reflow && state.is_cursor_line(below) && state.cursor.col > state.cols => {
-                Vec::new()
-            }
-            _ => {
-                out.push(line);
-                return None;
-            }
-        };
+        let mut line = cut(&mut rest, state.cols);
+        let cursor_past = state.is_cursor_line(below) && state.cursor.col > state.cols;
+        if !state.reflow || (rest.is_empty() && !cursor_past) {
+            out.push(line);
+            return None;
+        }
         let last = state.cols - 1;
         let mut kept = state.cols;
         if line.len() >= state.cols && line[last].is_wide() {
             if state.cols < 2 {
                 make_too_wide(&mut line[last]);
             } else {
-                rest.insert(0, mem::replace(&mut line[last], Slot::padding()));
+                rest.push_front(mem::replace(&mut line[last], Slot::padding()));
                 kept = last;
             }
         }
-        if rest.last().is_some_and(|s| s.padding) {
+        if rest.back().is_some_and(|s| s.padding) {
             if rest.len() == 1 {
                 line[last].wrap = true;
                 out.push(line);
                 return None;
             }
-            rest.pop();
-            if let Some(end) = rest.last_mut() {
+            rest.pop_back();
+            if let Some(end) = rest.back_mut() {
                 end.wrap = true;
             }
         }
@@ -410,16 +407,15 @@ fn split(
             end.wrap = true;
         }
         out.push(line);
-        if below >= 1 && rest.len() < state.cols && rest.last().is_some_and(|s| s.wrap) {
-            if let Some(end) = rest.last_mut() {
+        if below >= 1 && rest.len() < state.cols && rest.back().is_some_and(|s| s.wrap) {
+            if let Some(end) = rest.back_mut() {
                 end.wrap = false;
             }
             carry_cursor(state, below, kept);
-            return Some(rest);
+            return Some(rest.into());
         }
         new_line_under(state, below, kept);
         rest.resize_with(state.cols.max(rest.len()), Slot::default);
-        line = rest;
     }
 }
 
@@ -450,19 +446,14 @@ fn carry_cursor(state: &mut Width, below: usize, kept: usize) {
     }
 }
 
-/// Cuts `line` to `cols` cells. Returns the cells cut off, up to the last
-/// one with content, or `None` if none had any.
-fn cut(line: &mut Vec<Slot>, cols: usize) -> Option<Vec<Slot>> {
-    if line.len() <= cols {
-        return None;
+/// Takes the first `cols` cells of `rest`, and drops the empty cells left
+/// at its end. Each cell is moved once, however many times a line is cut.
+fn cut(rest: &mut VecDeque<Slot>, cols: usize) -> Vec<Slot> {
+    let line = rest.drain(..cols.min(rest.len())).collect();
+    while rest.back().is_some_and(Slot::is_empty) {
+        rest.pop_back();
     }
-    let mut rest = line.split_off(cols);
-    let used = rest
-        .iter()
-        .rposition(|s| !s.is_empty())
-        .map_or(0, |i| i + 1);
-    rest.truncate(used);
-    (!rest.is_empty()).then_some(rest)
+    line
 }
 
 /// Puts the cursor back on the screen after narrowing: a cursor just past
