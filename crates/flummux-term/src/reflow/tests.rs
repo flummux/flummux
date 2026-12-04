@@ -1,5 +1,17 @@
-use crate::Size;
+use flummux_protocol::Color;
+
 use crate::testing::{at, cell, rows, term};
+use crate::{Size, Terminal};
+
+/// Asserts no view row of `t` keeps a background colour.
+fn no_background(t: &Terminal) {
+    for row in 0..t.size().rows {
+        assert!(
+            t.view_row(row).iter().all(|c| c.bg == Color::Default),
+            "row {row} keeps a background"
+        );
+    }
+}
 
 #[test]
 fn widening_rejoins_a_wrapped_line() {
@@ -164,4 +176,32 @@ fn x17_a_row_pushed_off_by_il_ends_the_line_that_wrapped_onto_it() {
     t.feed(b"\x1b[3;1H\nzz");
     t.resize(Size::new(20, 3));
     assert_eq!(rows(&t), ["x", "aaaaaaaaaa", "zz"]);
+}
+
+/// Feeds `colour` at 20 columns, widens to 24, feeds `clear`, and asserts
+/// no cell keeps a background (X18).
+fn x18_cleared_after_widening(colour: &[u8], clear: &[u8]) {
+    let mut t = term(20, 3, colour);
+    t.resize(Size::new(24, 3));
+    t.feed(clear);
+    no_background(&t);
+}
+
+#[test]
+fn x18_a_reset_after_widening_clears_every_cell() {
+    x18_cleared_after_widening(b"\x1b[44m\x1b[2J\x1b[0m", b"\x1bc");
+}
+
+#[test]
+fn x18_entering_the_alternate_screen_after_widening_clears_every_cell() {
+    x18_cleared_after_widening(b"\x1b[41m\x1b[?1049h\x1b[?1049l\x1b[0m", b"\x1b[?1049h");
+}
+
+#[test]
+fn x9_a_wide_char_cut_by_narrowing_the_alternate_screen_leaves_no_orphan() {
+    let mut t = term(20, 3, "\x1b[?1049habc中".as_bytes());
+    t.resize(Size::new(4, 3));
+    t.feed(b"x");
+    assert_eq!(rows(&t)[0], "abcx");
+    assert_eq!(cell(&t, 0, 2).ch, 'c');
 }
