@@ -2,6 +2,7 @@
 
 use flummux_protocol::Cell;
 
+use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
 use crate::grid::Grid;
@@ -132,7 +133,7 @@ pub(crate) struct Emulator {
     pub(crate) grid: Grid,
     pub(crate) cursor: CursorState,
     /// The colours and attributes printed characters take.
-    pub(crate) pen: Cell,
+    pub(crate) pen: Pen,
     pub(crate) config: Config,
     /// Whether each column is a tab stop.
     pub(crate) tabs: Vec<bool>,
@@ -177,7 +178,7 @@ impl Emulator {
         Emulator {
             grid: Grid::new(size.cols, size.rows),
             cursor: CursorState::default(),
-            pen: Cell::default(),
+            pen: Pen::default(),
             config,
             tabs,
             region: Region::full(size.rows),

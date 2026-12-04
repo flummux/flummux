@@ -33,9 +33,15 @@ fn g2_and_g3_are_set_but_never_shifted_to() {
 }
 
 #[test]
-fn other_designations_change_nothing() {
+fn other_designations_leave_graphics_on() {
     let t = term(10, 1, b"\x1b(0\x1b(Aq\x1b(2q\x1b%0q\x1b((0q");
     assert_eq!(text(&t, 0), "────");
+}
+
+#[test]
+fn other_designations_leave_ascii_on() {
+    let t = term(10, 1, b"\x1b(B\x1b(Aq\x1b(2q\x1b%0q\x1b((0q\x1b(1q");
+    assert_eq!(text(&t, 0), "qqqqq");
 }
 
 #[test]
