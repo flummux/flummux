@@ -120,12 +120,13 @@ fn a_full_reset_on_the_alternate_screen_returns_to_a_blank_primary_screen() {
 }
 
 #[test]
-fn a_resize_cuts_both_screens_without_reflowing() {
+fn a_resize_cuts_the_alternate_screen_and_reflows_the_primary() {
     let mut t = term(6, 3, b"abcdef\x1b[?1049h\x1b[Hghijkl");
     t.resize(crate::Size::new(3, 2));
     assert_eq!(rows(&t), ["ghi", ""]);
     t.feed(b"\x1b[?1049l");
-    assert_eq!(rows(&t), ["abc", ""]);
+    assert_eq!(rows(&t), ["def", ""]);
+    assert_eq!(t.scroll_position(), (0, 1));
     let blank = Cell::default();
     assert_eq!(*cell(&t, 1, 2), blank);
 }

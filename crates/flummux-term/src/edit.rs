@@ -44,9 +44,7 @@ fn scroll_region(emu: &mut Emulator, lines: u16, up: bool) {
     if up {
         lift(emu, region.top, region.bottom, lines);
     } else {
-        let blank = blank(emu);
-        emu.grid
-            .scroll_down(region.top, region.bottom, lines, &blank);
+        lower(emu, region.top, region.bottom, lines);
     }
     emu.wrote(usize::from(lines) * usize::from(emu.grid.cols()));
 }
@@ -62,6 +60,32 @@ fn lift(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
             .scroll_up(top, bottom, lines, &blank, |row| history.push(row));
     } else {
         emu.grid.scroll_up(top, bottom, lines, &blank, drop);
+        cut_wrap(emu, top);
+    }
+}
+
+/// Moves rows `top..bottom` down by `lines`, dropping the bottom ones and
+/// filling the top with blank rows in the pen's background.
+fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
+    let blank = blank(emu);
+    emu.grid.scroll_down(top, bottom, lines, &blank);
+    if lines == 0 {
+        return;
+    }
+    let bottom = bottom.min(emu.grid.rows());
+    let first_dropped = if lines < bottom.saturating_sub(top) {
+        bottom
+    } else {
+        top
+    };
+    cut_wrap(emu, first_dropped);
+}
+
+/// X17: the line now above `row` lost the row it wrapped onto, so it no
+/// longer wraps, and a later, unrelated row never joins it on a resize.
+fn cut_wrap(emu: &mut Emulator, row: u16) {
+    if let Some(line) = emu.line_before(row) {
+        line.clear_wraps();
     }
 }
 
@@ -140,8 +164,7 @@ fn shift_lines(emu: &mut Emulator, count: u16, insert: bool) {
     }
     let lines = count.min(region.bottom - row);
     if insert {
-        let blank = blank(emu);
-        emu.grid.scroll_down(row, region.bottom, lines, &blank);
+        lower(emu, row, region.bottom, lines);
     } else {
         lift(emu, row, region.bottom, lines);
     }
@@ -183,7 +206,7 @@ fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     };
     tail[vacated].fill(blank);
     let moved = tail.len();
-    line.wrapped = false;
+    line.shift_ends(col, count, insert);
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
 }
@@ -259,9 +282,7 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
         return;
     };
     cells.fill(blank);
-    if to == line.cells.len() {
-        line.wrapped = false;
-    }
+    line.clear_ends(from, to);
     let fixed = line.blank_orphans();
     emu.wrote(to - from + fixed);
 }

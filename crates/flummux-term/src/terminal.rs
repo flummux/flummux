@@ -6,9 +6,10 @@ use crate::alt::Stash;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
-use crate::grid::{Grid, History};
+use crate::grid::{Grid, History, Row};
 use crate::modes::DecModes;
 use crate::perform::Performer;
+use crate::reflow;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,17 +95,6 @@ pub(crate) struct CursorState {
     /// The last column was printed to, so the next printed character wraps
     /// to the next row first.
     pub(crate) pending_wrap: bool,
-}
-
-impl CursorState {
-    /// The cursor moved back onto a screen of `size`, with no wrap pending.
-    pub(crate) fn fitted(self, size: Size) -> CursorState {
-        CursorState {
-            row: self.row.min(size.rows - 1),
-            col: self.col.min(size.cols - 1),
-            pending_wrap: false,
-        }
-    }
 }
 
 /// The rows that scroll: `top..bottom`.
@@ -209,6 +199,16 @@ impl Emulator {
         Size::new(self.grid.cols(), self.grid.rows())
     }
 
+    /// The line just above screen row `row`: the row before it, or, above
+    /// the top row of the primary screen, the newest line of history.
+    pub(crate) fn line_before(&mut self, row: u16) -> Option<&mut Row> {
+        match row.checked_sub(1) {
+            Some(above) => self.grid.row_mut(above),
+            None if self.modes.alt_screen => None,
+            None => self.history.rows.back_mut(),
+        }
+    }
+
     /// Counts `n` cell writes.
     #[cfg(test)]
     pub(crate) fn wrote(&mut self, n: usize) {
@@ -223,13 +223,32 @@ impl Emulator {
     )]
     pub(crate) fn wrote(&mut self, _: usize) {}
 
+    /// Changes the size. The primary screen reflows, the alternate one is
+    /// cut or padded; each keeps its cursor's row on screen. Tab stops keep
+    /// the columns that remain, and the scroll region becomes the whole
+    /// screen.
     fn resize(&mut self, size: Size) {
-        self.grid.resize(size.cols, size.rows);
+        if size == self.size() {
+            return;
+        }
+        let mut none = History::new(0);
+        let alt = self.modes.alt_screen;
+        let (shown, hidden) = if alt {
+            (&mut none, &mut self.history)
+        } else {
+            (&mut self.history, &mut none)
+        };
+        let mut screen = reflow::Screen {
+            grid: &mut self.grid,
+            cursor: &mut self.cursor,
+            saved: &mut self.saved.cursor,
+            history: shown,
+            reflow: !alt,
+        };
+        reflow::resize(&mut screen, size);
+        self.stash.resize(size, hidden, alt);
         resize_tabs(&mut self.tabs, size.cols);
         self.region = Region::full(size.rows);
-        self.cursor = self.cursor.fitted(size);
-        self.saved.cursor = self.saved.cursor.fitted(size);
-        self.stash.resize(size);
     }
 
     /// RIS: everything but the character REP repeats and the replies not yet
@@ -270,8 +289,12 @@ impl Terminal {
         std::mem::take(&mut self.emu.replies)
     }
 
-    /// Changes the screen size, cutting or padding rows and columns at the
-    /// bottom and right.
+    /// Changes the screen size. On the primary screen, lines that wrapped
+    /// are rejoined and wrapped again at the new width, history included,
+    /// and the cursor stays on its character. The alternate screen is cut
+    /// or padded at the right. Rows go from the top into history, or come
+    /// back from it, to keep the cursor's row on screen; the view stays
+    /// within history.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }
