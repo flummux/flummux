@@ -2,6 +2,7 @@
 
 use flummux_protocol::Cell;
 
+use crate::alt::Stash;
 use crate::cell::Pen;
 use crate::charset::Charset;
 use crate::cursor::Saved;
@@ -154,6 +155,9 @@ pub(crate) struct Emulator {
     /// Nothing else changes it, not even a reset.
     pub(crate) preceding: Option<char>,
     pub(crate) show_cursor: bool,
+    /// The screen that is not on show: the primary one while the alternate
+    /// one is, and the other way round.
+    pub(crate) stash: Stash,
     pub(crate) replies: Vec<u8>,
     /// Cells written since the terminal was made, to prove work is bounded.
     #[cfg(test)]
@@ -190,6 +194,7 @@ impl Emulator {
             saved: Saved::default(),
             preceding: None,
             show_cursor: true,
+            stash: Stash::new(size),
             replies: Vec::new(),
             #[cfg(test)]
             cells_written: 0,
@@ -220,6 +225,7 @@ impl Emulator {
         self.region = Region::full(size.rows);
         self.cursor = self.cursor.fitted(size);
         self.saved.cursor = self.saved.cursor.fitted(size);
+        self.stash.resize(size);
     }
 
     /// RIS: everything but the character REP repeats and the replies not yet

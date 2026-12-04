@@ -11,6 +11,8 @@ use vte::Params;
 
 use crate::cell::Pen;
 
+/// Keeps the 16 palette entries the basic colours name.
+const PALETTE_MASK: u8 = 0x0f;
 /// Palette index of the first bright colour.
 const BRIGHT: u16 = 8;
 
@@ -79,9 +81,11 @@ fn simple(pen: &mut Pen, param: &[u16]) {
     }
 }
 
-/// Palette entry `n`, which is below 16.
+/// Palette entry `n`, which is below 16: the mask makes it so whatever `n`
+/// is.
 fn palette(n: u16) -> Color {
-    Color::Indexed(u8::try_from(n).unwrap_or(0))
+    let [low, _] = n.to_le_bytes();
+    Color::Indexed(low & PALETTE_MASK)
 }
 
 /// The colour after a bare 38, 48 or 58, read from the parameters that

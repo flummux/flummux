@@ -95,6 +95,13 @@ pub(crate) fn align_test(emu: &mut Emulator) {
     cursor::goto_origin(emu, 0, 0);
 }
 
+/// DECCOLM: resets the scroll region, homes the cursor and clears the
+/// screen. The width stays as it is.
+pub(crate) fn column_mode(emu: &mut Emulator) {
+    set_region(emu, 1, None);
+    reset_rows(emu, 0, emu.grid.rows());
+}
+
 /// IL: inserts `count` blank rows at the cursor's, pushing the rows below
 /// it down and off the bottom of the region. Outside the region it does
 /// nothing.

@@ -1,0 +1,163 @@
+use flummux_protocol::{Cell, Color};
+
+use crate::testing::{at, cell, rows, term, text};
+
+#[test]
+fn the_alternate_screen_has_its_own_text() {
+    let t = term(10, 3, b"main\x1b[?1049h\x1b[Halt");
+    assert_eq!(rows(&t), ["alt", "", ""]);
+    assert!(t.modes().alt_screen);
+    let t = term(10, 3, b"main\x1b[?1049h\x1b[Halt\x1b[?1049l");
+    assert_eq!(rows(&t), ["main", "", ""]);
+    assert!(!t.modes().alt_screen);
+}
+
+#[test]
+fn entering_clears_the_alternate_screen_each_time() {
+    let t = term(10, 3, b"\x1b[?1049hxyz\x1b[?1049l\x1b[?1049h");
+    assert_eq!(rows(&t), ["", "", ""]);
+}
+
+#[test]
+fn entering_clears_with_the_pen_background() {
+    let t = term(4, 2, b"\x1b[42m\x1b[?1049h");
+    assert_eq!(cell(&t, 1, 3).bg, Color::Indexed(2));
+}
+
+#[test]
+fn leaving_restores_the_cursor_and_the_pen_of_entry() {
+    let t = term(
+        10,
+        4,
+        b"\x1b[31m\x1b[3;4H\x1b[?1049h\x1b[44m\x1b[1;1H\x1b[?1049lx",
+    );
+    assert_eq!(text(&t, 2), "   x");
+    let x = cell(&t, 2, 3);
+    assert_eq!((x.fg, x.bg), (Color::Indexed(1), Color::Default));
+}
+
+#[test]
+fn the_alternate_screen_starts_where_the_cursor_was() {
+    let t = term(10, 4, b"\x1b[2;5H\x1b[?1049hx");
+    assert_eq!(text(&t, 1), "    x");
+}
+
+#[test]
+fn each_screen_has_its_own_saved_cursor() {
+    let t = term(
+        10,
+        4,
+        b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?1049h\x1b8x\x1b[3;3H\x1b7\x1b[?1049l\x1b8y",
+    );
+    assert_eq!(rows(&t), ["", "", "", "y"]);
+    let t = t_after(b"\x1b[?1049h\x1b8z");
+    assert_eq!(rows(&t), ["", "", "  z", ""]);
+}
+
+/// The terminal of [`each_screen_has_its_own_saved_cursor`] after `more`.
+fn t_after(more: &[u8]) -> crate::Terminal {
+    let mut t = term(
+        10,
+        4,
+        b"\x1b[2;3H\x1b7\x1b[4;1H\x1b[?1049h\x1b8x\x1b[3;3H\x1b7\x1b[?1049l\x1b8y",
+    );
+    t.feed(more);
+    t
+}
+
+#[test]
+fn entering_saves_the_cursor_over_a_save_of_the_primary_screen() {
+    let t = term(
+        10,
+        4,
+        b"\x1b[2;3H\x1b7\x1b[4;5H\x1b[?1049h\x1b[?1049l\x1b8x",
+    );
+    assert_eq!(text(&t, 3), "    x");
+}
+
+#[test]
+fn the_region_and_tab_stops_are_shared() {
+    let bytes =
+        b"\x1b[2;4r\x1b[?1049h\x1b[1;1Hx\x1b[2;1Hb\x1b[3;1Hc\x1b[4;1Hd\x1b[5;1He\x1b[2;1H\x1b[S";
+    assert_eq!(rows(&term(10, 5, bytes)), ["x", "c", "d", "", "e"]);
+    let t = term(20, 2, b"\x1b[3g\x1b[1;5H\x1bH\x1b[?1049h\x1b[Hx\ty");
+    assert_eq!(cell(&t, 0, 4).ch, 'y');
+}
+
+#[test]
+fn character_sets_belong_to_each_screen() {
+    let t = term(6, 2, b"\x1b(0\x1b[?1049h\x1b(B\x1b[?1049lq");
+    assert_eq!(text(&t, 0), "─");
+    let t = term(6, 2, b"\x1b[?1049h\x1b(0\x1b[?1049lq");
+    assert_eq!(text(&t, 0), "q");
+}
+
+#[test]
+fn a_pending_wrap_goes_to_the_alternate_screen_and_back() {
+    let t = term(5, 3, b"abcde\x1b[?1049hx\x1b[?1049l\x1b[?1049h\x1b[?1049ly");
+    assert_eq!(text(&t, 0), "abcde");
+    assert_eq!(text(&t, 1), "y");
+}
+
+#[test]
+fn entering_while_on_the_alternate_screen_does_nothing() {
+    let t = term(10, 3, b"main\x1b[?1049h\x1b[Halt\x1b[?1049hmore");
+    assert_eq!(text(&t, 0), "altmore");
+}
+
+#[test]
+fn leaving_while_on_the_primary_screen_does_nothing() {
+    let t = term(10, 3, b"a\x1b[?1049l\x1b[2;2Hb\x1b[?1049lc");
+    assert_eq!(rows(&t), ["a", " bc", ""]);
+}
+
+#[test]
+fn a_full_reset_on_the_alternate_screen_returns_to_a_blank_primary_screen() {
+    let t = term(8, 3, b"main\x1b[?1049halt\x1bcx\x1b[?1049lz");
+    assert!(!t.modes().alt_screen);
+    assert_eq!(rows(&t), ["xz", "", ""]);
+}
+
+#[test]
+fn a_resize_cuts_both_screens_without_reflowing() {
+    let mut t = term(6, 3, b"abcdef\x1b[?1049h\x1b[Hghijkl");
+    t.resize(crate::Size::new(3, 2));
+    assert_eq!(rows(&t), ["ghi", ""]);
+    t.feed(b"\x1b[?1049l");
+    assert_eq!(rows(&t), ["abc", ""]);
+    let blank = Cell::default();
+    assert_eq!(*cell(&t, 1, 2), blank);
+}
+
+/// X15: the oracle does not know `?47` and `?1047`, so it ignores them and
+/// stays on the primary screen. flummux-term switches screens.
+#[test]
+fn x15_47_switches_screens_and_keeps_the_cursor_and_the_alternate_text() {
+    let t = term(10, 3, b"main\x1b[?47h\x1b[Halt\x1b[?47l");
+    assert_eq!(text(&t, 0), "main");
+    assert_eq!(at(&t), (0, 3));
+    let t = term(10, 3, b"main\x1b[?47h\x1b[Halt\x1b[?47l\x1b[?47h");
+    assert_eq!(text(&t, 0), "alt");
+    assert_eq!(at(&t), (0, 3));
+}
+
+#[test]
+fn x15_1047_clears_the_alternate_screen_when_left() {
+    let t = term(10, 3, b"main\x1b[?1047h\x1b[Halt\x1b[?1047l\x1b[?1047h");
+    assert_eq!(rows(&t), ["", "", ""]);
+    let t = term(10, 3, b"main\x1b[?1047h\x1b[Halt\x1b[?1047l");
+    assert_eq!(text(&t, 0), "main");
+}
+
+#[test]
+fn x15_the_three_modes_report_the_same_state() {
+    let mut t = crate::Terminal::new(crate::Size::new(10, 3), crate::testing::CONFIG);
+    assert_eq!(
+        t.feed(b"\x1b[?47$p\x1b[?1047$p\x1b[?1049$p"),
+        b"\x1b[?47;2$y\x1b[?1047;2$y\x1b[?1049;2$y"
+    );
+    assert_eq!(
+        t.feed(b"\x1b[?47h\x1b[?47$p\x1b[?1047$p\x1b[?1049$p"),
+        b"\x1b[?47;1$y\x1b[?1047;1$y\x1b[?1049;1$y"
+    );
+}
