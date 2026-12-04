@@ -359,6 +359,45 @@ fn the_sync_deadline_is_the_next_deadline() {
 }
 
 #[test]
+fn a_resize_ends_the_deadline_of_the_update_it_ended() {
+    let (mut h, _rx) = Harness::viewing(16);
+    h.state.pane_output(P0, BSU);
+    assert!(h.state.next_deadline().is_some());
+    h.clock.advance(Duration::from_millis(100));
+    h.resize(1, Size::new(60, 20)).unwrap();
+    assert_eq!(h.state.next_deadline(), None);
+    h.state.pane_output(P0, &[BSU, b"x"].concat());
+    h.clock.advance(Duration::from_millis(60));
+    h.state.expire_syncs();
+    h.take_dirty(0);
+    assert_eq!(first_cell(&h), ' ', "the new freeze is still held");
+    assert_eq!(
+        h.state.next_deadline(),
+        Some(h.clock.now() + Duration::from_millis(90))
+    );
+}
+
+#[test]
+fn a_second_begin_keeps_the_first_timestamp() {
+    let mut h = sync_harness();
+    let start = h.clock.now();
+    h.state.pane_output(P0, BSU);
+    h.clock.advance(Duration::from_millis(100));
+    h.state.pane_output(P0, BSU);
+    assert_eq!(h.state.next_deadline(), Some(start + SYNC_TIMEOUT));
+}
+
+#[test]
+fn an_update_closing_on_a_hidden_pane_draws_nothing() {
+    let mut h = sync_harness();
+    h.new_window(0, false);
+    h.take_dirty(0);
+    h.state.pane_output(P1, &[BSU, b"x", ESU].concat());
+    assert!(!h.take_dirty(0));
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
 fn output_after_a_released_update_renders_at_once() {
     let mut h = sync_harness();
     h.state.pane_output(P0, BSU);

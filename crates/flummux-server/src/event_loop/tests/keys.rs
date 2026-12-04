@@ -212,6 +212,15 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
     assert_eq!(resizes(&mut split), 0);
 }
 
+fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>) {
+    let (tx, rx) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    state.handle(StateMsg::ClientConnected { client, tx });
+    let msg = new_session(true);
+    state.handle(StateMsg::ClientRequest { client, msg });
+    (client, rx)
+}
+
 #[test]
 fn deadline_message_expires_escape() {
     let keys = keyed("C-b", "none", &[("Escape", "new-window")]);
@@ -220,11 +229,7 @@ fn deadline_message_expires_escape() {
         ..test_config()
     };
     let (mut state, spawned, _receivers, clock) = fake_state(config, 16);
-    let (tx, mut rx) = mpsc::channel(OUTBOX);
-    let client = ClientId(1);
-    state.handle(StateMsg::ClientConnected { client, tx });
-    let msg = new_session(true);
-    state.handle(StateMsg::ClientRequest { client, msg });
+    let (client, mut rx) = attach_client(&mut state);
     assert_eq!(state.next_deadline(), None);
     let msg = ClientMessage::Input(b"\x02\x1b".to_vec());
     state.handle(StateMsg::ClientRequest { client, msg });
@@ -241,6 +246,24 @@ fn deadline_message_expires_escape() {
     while let Ok(msg) = rx.try_recv() {
         assert!(!matches!(msg, ServerMessage::Error { .. }), "{msg:?}");
     }
+}
+
+#[test]
+fn deadline_releases_a_held_update() {
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (_client, mut rx) = attach_client(&mut state);
+    let bytes = b"\x1b[?2026hx".to_vec();
+    state.handle(StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes }));
+    state.render_dirty();
+    while rx.try_recv().is_ok() {}
+    clock.advance(Duration::from_millis(150));
+    state.handle(StateMsg::Deadline);
+    state.render_dirty();
+    let drew = std::iter::from_fn(|| rx.try_recv().ok()).any(|msg| match msg {
+        ServerMessage::Frame(update) => draws(&update, 0, 0, 'x'),
+        _ => false,
+    });
+    assert!(drew, "the deadline showed the held output");
 }
 
 #[tokio::test(start_paused = true)]

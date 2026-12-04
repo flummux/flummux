@@ -25,6 +25,9 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
         Ok(()) => {
             pane.size = size;
             pane.screen.resize(size);
+            if !pane.screen.sync_open() {
+                pane.sync_since = None;
+            }
             Resize::Done
         }
         Err(TrySendError::Full(_)) => {
