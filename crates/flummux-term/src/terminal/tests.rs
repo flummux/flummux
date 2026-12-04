@@ -1,3 +1,5 @@
+use flummux_protocol::{Cell, Color};
+
 use super::CursorState;
 use crate::testing::{CONFIG, at, cell, term, text};
 use crate::{Size, Terminal, char_width};
@@ -101,7 +103,7 @@ fn resize_truncates_and_pads() {
 fn resize_blanks_a_wide_char_cut_in_half() {
     let mut t = term(4, 2, "a中".as_bytes());
     t.resize(Size::new(2, 2));
-    assert_eq!(cell(&t, 0, 1), &flummux_protocol::Cell::default());
+    assert_eq!(cell(&t, 0, 1), &Cell::default());
 }
 
 #[test]
@@ -129,6 +131,10 @@ fn printing_into_the_last_column_clears_wrapped() {
     assert!(t.emu.grid.row(0).is_some_and(|r| !r.wrapped));
 }
 
+/// Counts write cells, so only the sequences that write cells (`@ P X L M S
+/// T` and REP) are tested by it. The motion and tab sequences (`A B C D I Z`)
+/// write none and pass trivially; the differential corpus checks where their
+/// counts leave the cursor.
 #[test]
 fn huge_counts_do_bounded_work() {
     let mut inputs: Vec<Vec<u8>> = b"@PXLMSTIZABCD"
@@ -171,4 +177,87 @@ fn resize_keeps_custom_tab_stops_and_adds_defaults() {
     t.feed(b"\r\ta\tb");
     assert_eq!(cell(&t, 0, 3).ch, 'a');
     assert_eq!(cell(&t, 0, 16).ch, 'b');
+}
+#[test]
+fn scrolling_fills_with_the_pen_background() {
+    let mut t = term(4, 3, b"a");
+    t.emu.pen.bg = Color::Indexed(4);
+    t.feed(b"\x1b[S\x1b[T");
+    assert_eq!(cell(&t, 0, 0).bg, Color::Indexed(4));
+    assert_eq!(cell(&t, 2, 3).bg, Color::Default);
+}
+
+#[test]
+fn save_and_restore_keep_the_position_pen_sets_and_pending_wrap() {
+    let mut t = term(5, 3, b"abcde\x1b(0");
+    t.emu.pen.fg = Color::Indexed(2);
+    t.feed(b"\x1b7");
+    t.emu.pen.fg = Color::Default;
+    t.feed(b"\x1b(B\x1b[3;3H\x1b8q");
+    assert_eq!(at(&t), (1, 1));
+    assert_eq!(cell(&t, 1, 0).ch, '─');
+    assert_eq!(cell(&t, 1, 0).fg, Color::Indexed(2));
+}
+
+#[test]
+fn restore_with_nothing_saved_homes_the_cursor_and_clears_the_pen() {
+    let mut t = term(5, 3, b"\x1b[3;3H");
+    t.emu.pen.fg = Color::Indexed(2);
+    t.feed(b"\x1b8x");
+    assert_eq!(at(&t), (0, 1));
+    assert_eq!(cell(&t, 0, 0).fg, Color::Default);
+}
+
+/// X12: alacritty saves neither the shift nor origin mode.
+#[test]
+fn x12_save_keeps_the_shift_and_origin_mode() {
+    let t = term(10, 5, b"\x1b)0\x1b[2;4r\x1b7\x0e\x1b[?6h\x1b8\x1b[1;1HqA");
+    assert_eq!(text(&t, 0), "qA");
+    let t = term(
+        10,
+        5,
+        b"\x1b)0\x1b[2;4r\x1b[?6h\x0e\x1b7\x0f\x1b[?6l\x1b8qA\x1b[1;1HX",
+    );
+    assert_eq!(text(&t, 1), "XA");
+    let t = term(10, 5, b"\x1b[2;4r\x1b[?6l\x1b7\x1b[?6h\x1b8\x1b[1;1Hx");
+    assert_eq!(text(&t, 0), "x");
+}
+
+#[test]
+fn reset_restores_every_default() {
+    let mut t = term(
+        10,
+        5,
+        b"\x1b[2;4r\x1b[?6h\x1b[?7l\x1b[4h\x1b[3g\x1b[3;3H\x1b7\x1b(0\x1b)0\x0eq",
+    );
+    t.emu.pen.fg = Color::Indexed(2);
+    t.feed(b"\x1bc");
+    assert_eq!(at(&t), (0, 0));
+    assert_eq!(t.emu.pen, Cell::default());
+    t.feed(b"abcdefghijklmn\x1b[1;1H\ta");
+    assert_eq!(text(&t, 0), "abcdefghaj");
+    assert_eq!(text(&t, 1), "klmn");
+    t.feed(b"\x1b[5;1H\n\x1b8q");
+    assert_eq!(text(&t, 0), "qlmn");
+}
+
+#[test]
+fn reset_clears_the_screen_and_a_pending_wrap() {
+    let t = term(5, 3, b"abcde\x1bcx");
+    assert_eq!(text(&t, 0), "x");
+    assert_eq!(text(&t, 1), "");
+}
+
+#[test]
+fn reset_keeps_the_character_rep_repeats() {
+    let t = term(10, 2, b"a\x1bc\x1b[3b");
+    assert_eq!(text(&t, 0), "aaa");
+}
+
+#[test]
+fn su_and_sd_with_huge_counts_cost_one_region() {
+    for bytes in [&b"\x1b[65535S"[..], b"\x1b[65535T"] {
+        let t = term(80, 24, bytes);
+        assert_eq!(t.emu.cells_written, 80 * 24, "{bytes:?}");
+    }
 }

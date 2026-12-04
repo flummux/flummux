@@ -3,9 +3,9 @@
 use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
 
 use crate::cell::{clear_wide, printed, push_mark};
-use crate::edit;
 use crate::terminal::Emulator;
 use crate::width::printable_width;
+use crate::{charset, edit};
 
 /// What a wide character becomes in a screen too narrow to hold it.
 const TOO_WIDE: char = '?';
@@ -16,7 +16,7 @@ pub(crate) fn input(emu: &mut Emulator, c: char) {
     match printable_width(c) {
         None => {}
         Some(0) => add_mark(emu, c),
-        Some(1) => print_narrow(emu, c),
+        Some(1) => print_narrow(emu, charset::map(emu, c)),
         Some(_) if emu.grid.cols() < 2 => print_narrow(emu, TOO_WIDE),
         Some(_) => print_wide(emu, c),
     }
@@ -62,6 +62,10 @@ fn print_wide(emu: &mut Emulator, c: char) {
     }
     make_room(emu, 2);
     if emu.cursor.col + 1 >= emu.grid.cols() {
+        if !emu.dec.wrap {
+            emu.cursor.pending_wrap = true;
+            return;
+        }
         write(emu, ' ', CellWidth::Normal);
         wrap_line(emu);
     }
@@ -206,8 +210,12 @@ fn advance(emu: &mut Emulator) {
 }
 
 /// Moves the cursor to the start of the next row, scrolling at the bottom
-/// of the region, and marks the row it leaves as wrapped onto the next.
+/// of the region, and marks the row it leaves as wrapped onto the next. With
+/// wrap mode off it does nothing.
 pub(crate) fn wrap_line(emu: &mut Emulator) {
+    if !emu.dec.wrap {
+        return;
+    }
     if let Some(row) = emu.grid.row_mut(emu.cursor.row) {
         row.wrapped = true;
     }
