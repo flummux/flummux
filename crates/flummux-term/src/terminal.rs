@@ -114,7 +114,7 @@ pub(crate) struct Region {
 
 impl Region {
     /// The whole of a screen `rows` high.
-    fn full(rows: u16) -> Region {
+    pub(crate) fn full(rows: u16) -> Region {
         Region {
             top: 0,
             bottom: rows,

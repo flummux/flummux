@@ -10,13 +10,15 @@ use crate::charset::Charset;
 use crate::terminal::{CursorState, Emulator};
 
 /// What DECSC saves and DECRC restores: the cursor and whether a wrap is
-/// pending, the pen, and the character sets. Not which set is shifted to,
-/// and not origin mode.
+/// pending, the pen, the character sets, which one is shifted to, and
+/// origin mode.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Saved {
     pub(crate) cursor: CursorState,
     pen: Cell,
     charsets: [Charset; 4],
+    shifted_to: usize,
+    origin: bool,
 }
 
 /// DECSC and `CSI s`: saves the cursor.
@@ -25,6 +27,8 @@ pub(crate) fn save(emu: &mut Emulator) {
         cursor: emu.cursor,
         pen: emu.pen.clone(),
         charsets: emu.charsets,
+        shifted_to: emu.shifted_to,
+        origin: emu.dec.origin,
     };
 }
 
@@ -35,6 +39,8 @@ pub(crate) fn restore(emu: &mut Emulator) {
     emu.cursor = saved.cursor;
     emu.pen = saved.pen;
     emu.charsets = saved.charsets;
+    emu.shifted_to = saved.shifted_to;
+    emu.dec.origin = saved.origin;
 }
 
 /// BS: one column left, unless at the first.

@@ -79,8 +79,9 @@ pub(crate) fn set_region(emu: &mut Emulator, top: usize, bottom: Option<usize>) 
     cursor::goto_origin(emu, 0, 0);
 }
 
-/// DECALN: fills the screen with `E` in the default colours. The cursor and
-/// the region stay as they are.
+/// DECALN: fills the screen with `E` in the default colours, resets the
+/// scroll region to the whole screen and homes the cursor. Origin mode is
+/// left as it is.
 pub(crate) fn align_test(emu: &mut Emulator) {
     let fill = Cell {
         ch: 'E',
@@ -90,6 +91,8 @@ pub(crate) fn align_test(emu: &mut Emulator) {
         emu.grid.reset_row(row, &fill);
     }
     emu.wrote(usize::from(emu.grid.rows()) * usize::from(emu.grid.cols()));
+    emu.region = Region::full(emu.grid.rows());
+    cursor::goto_origin(emu, 0, 0);
 }
 
 /// IL: inserts `count` blank rows at the cursor's, pushing the rows below

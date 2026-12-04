@@ -9,7 +9,9 @@
 //! `CSI 1 J` on the second row, DCH past the end of the row, printing over
 //! a half-erased wide character, insert mode pushing the spacer of a wide
 //! character at the end of the row under the cursor, and relative cursor
-//! motion (CUU, CUD, CNL, CPL, CHA, HPA) in origin mode.
+//! motion (CUU, CUD, CNL, CPL, CHA, HPA) in origin mode (X11), saving the
+//! shift or origin mode (X12), DECALN with margins or a cursor to keep
+//! (X13), and resetting origin mode without a cursor move after it (X14).
 
 use super::{Case, Feature, Step};
 
@@ -679,7 +681,7 @@ const REGION: &[Case] = &[
         &[Step::Feed(
             concat!(
                 five_rows!(),
-                "\x1b[2;4r\x1b[?6hx\x1b[1;1Ha\x1b[3;5Hb\x1b[99;99Hc\x1b[5dd\x1b[0;3He\x1b[Hf\x1b[2dg\x1b[?6l\x1b[1;1Hh\x1b[5;1Hi"
+                "\x1b[2;4r\x1b[?6hx\x1b[1;1Ha\x1b[3;5Hb\x1b[99;99Hc\x1b[5dd\x1b[0;3He\x1b[Hf\x1b[2dg\x1b[r\x1b[?6l\x1b[1;1Hh\x1b[5;1Hi"
             )
             .as_bytes(),
         )],
@@ -690,7 +692,7 @@ const REGION: &[Case] = &[
         &[Step::Feed(
             concat!(
                 five_rows!(),
-                "\x1b[?6h\x1b[3;5Ha\x1b[2;4rb\x1b[3;4H\x1b[r\x1b[2;2Hc\x1b[?6l\x1b[?6l\x1b[2;2Hd"
+                "\x1b[?6h\x1b[3;5Ha\x1b[2;4rb\x1b[3;4H\x1b[r\x1b[2;2Hc\x1b[r\x1b[?6l\x1b[?6l\x1b[2;2Hd"
             )
             .as_bytes(),
         )],
@@ -699,7 +701,7 @@ const REGION: &[Case] = &[
         "origin mode on an empty region",
         (10, 5),
         &[Step::Feed(
-            b"\x1b[?6h\x1b[30;99r\x1b[3;3Ha\x1b[?6l\x1b[3;3Hb",
+            b"\x1b[?6h\x1b[30;99r\x1b[3;3Ha\x1b[r\x1b[?6l\x1b[3;3Hb",
         )],
     ),
     region(
@@ -767,7 +769,7 @@ const REGION: &[Case] = &[
                 .as_bytes(),
             ),
             Step::Feed(b"\x1bc"),
-            Step::Feed(b"abcdefghijklmnop\tq\x1b[1;1H\x1b[2;4r\x1b[S\x1b8z\x1b[?6lw"),
+            Step::Feed(b"abcdefghijklmnop\tq\x1b[1;1H\x1b[2;4r\x1b[S\x1b8zw"),
         ],
     ),
     region(
@@ -778,13 +780,13 @@ const REGION: &[Case] = &[
     region(
         "decaln",
         (10, 4),
-        &[Step::Feed("中文字体ab\x1b#8\x1b[2;3Hx".as_bytes())],
+        &[Step::Feed("中文字体ab\x1b[H\x1b#8\x1b[2;3Hx".as_bytes())],
     ),
     region(
-        "decaln keeps the cursor, region and wrap",
+        "decaln with a pending wrap and wrap mode off",
         (6, 4),
         &[Step::Feed(
-            b"\x1b[2;3r\x1b[3;3Hab\x1b#8x\x1b[S\x1b[1;1Habcdefg\x1b[?7l\x1b#8h",
+            b"\x1b[3;3Hab\x1b[H\x1b#8\x1b[2;2Hx\x1b[1;1Habcdefg\x1b[?7l\x1b[H\x1b#8\x1b[3;1Hh",
         )],
     ),
 ];
@@ -830,10 +832,10 @@ const CHARSET: &[Case] = &[
         )],
     ),
     charset(
-        "save and restore keep the sets, not the shift",
+        "save and restore keep the sets",
         (20, 4),
         &[Step::Feed(
-            b"\x1b(0q\x1b7\x1b(Bq\x1b8q\x1b)0\x0eq\x1b[s\x0fq\x1b[uq\x1b[s\x1b)B\x1b[uq",
+            b"\x1b(0q\x1b7\x1b(Bq\x1b8q\x1b)0\x1b[s\x1b(Bq\x1b[uq\x1b[s\x1b)B\x1b[uq",
         )],
     ),
     charset(

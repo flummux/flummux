@@ -146,10 +146,18 @@ fn su_and_sd_clamp_their_counts_to_the_region() {
 }
 
 #[test]
-fn decaln_fills_the_screen_with_e_and_keeps_the_cursor() {
+fn decaln_fills_the_screen_with_e() {
     let t = term(4, 3, "中ab\x1b[2;3H\x1b#8".as_bytes());
-    for row in 0..3 {
-        assert_eq!(text(&t, row), "EEEE");
-    }
-    assert_eq!(at(&t), (1, 2));
+    assert_eq!(rows(&t), ["EEEE", "EEEE", "EEEE"]);
+}
+
+/// X13: alacritty leaves the margins and the cursor alone.
+#[test]
+fn x13_decaln_resets_the_region_and_homes_the_cursor() {
+    let t = term(4, 4, b"\x1b[2;3r\x1b[3;3H\x1b#8");
+    assert_eq!(at(&t), (0, 0));
+    let t = term(4, 4, b"\x1b[2;3r\x1b[3;3H\x1b#8\x1b[4;1H\n");
+    assert_eq!(rows(&t), ["EEEE", "EEEE", "EEEE", ""]);
+    let t = term(4, 4, b"\x1b[2;3r\x1b[?6h\x1b#8\x1b[2;2Hx");
+    assert_eq!(text(&t, 1), "ExEE");
 }

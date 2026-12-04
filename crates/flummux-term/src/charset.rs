@@ -2,7 +2,7 @@
 //!
 //! Four slots (G0 to G3) each hold ASCII or the DEC special graphics set.
 //! Only G0 and G1 can be shifted to, with SI and SO. A save keeps the slots
-//! but not which one is shifted to.
+//! and which one is shifted to.
 
 use crate::terminal::Emulator;
 

@@ -45,9 +45,9 @@ fn setting_origin_mode_homes_the_cursor_to_the_region() {
 }
 
 #[test]
-fn resetting_origin_mode_leaves_the_cursor() {
+fn x14_resetting_origin_mode_homes_the_cursor() {
     let t = term(10, 5, b"\x1b[2;4r\x1b[?6h\x1b[3;3H\x1b[?6l");
-    assert_eq!(at(&t), (3, 2));
+    assert_eq!(at(&t), (0, 0));
 }
 
 #[test]
@@ -58,12 +58,12 @@ fn cup_and_vpa_count_from_the_region_and_stop_at_its_edges() {
     assert_eq!(text(&t, 1), "         z");
 }
 
-/// Alacritty adds the region's top a second time to a move that starts from
+/// X11: alacritty adds the region's top a second time to a move that starts from
 /// the cursor's own row, so in origin mode these jump to the region's
 /// bottom. flummux-term keeps them inside the region, relative to where
 /// the cursor is.
 #[test]
-fn relative_moves_in_origin_mode_stay_in_the_region() {
+fn x11_relative_moves_in_origin_mode_stay_in_the_region() {
     let t = term(10, 6, b"\x1b[3;5r\x1b[?6h\x1b[Ba\x1b[99Bb\x1b[99Ac\x1b[5Gd");
     assert_eq!(text(&t, 3), "a");
     assert_eq!(text(&t, 4), " b");

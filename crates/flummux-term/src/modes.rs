@@ -43,16 +43,14 @@ pub(crate) fn set_ansi(emu: &mut Emulator, params: &Params, on: bool) {
     }
 }
 
-/// DECSET and DECRST: sets or resets each listed mode. Setting origin mode
-/// homes the cursor, resetting it leaves the cursor where it is.
+/// DECSET and DECRST: sets or resets each listed mode. Setting or resetting
+/// origin mode homes the cursor.
 pub(crate) fn set_private(emu: &mut Emulator, params: &Params, on: bool) {
     for mode in params.iter().filter_map(|p| p.first()) {
         match *mode {
             ORIGIN_MODE => {
                 emu.dec.origin = on;
-                if on {
-                    cursor::goto_origin(emu, 0, 0);
-                }
+                cursor::goto_origin(emu, 0, 0);
             }
             WRAP_MODE => emu.dec.wrap = on,
             _ => {}

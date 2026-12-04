@@ -208,14 +208,19 @@ fn restore_with_nothing_saved_homes_the_cursor_and_clears_the_pen() {
     assert_eq!(cell(&t, 0, 0).fg, Color::Default);
 }
 
+/// X12: alacritty saves neither the shift nor origin mode.
 #[test]
-fn save_does_not_keep_the_shift_or_origin_mode() {
+fn x12_save_keeps_the_shift_and_origin_mode() {
     let t = term(10, 5, b"\x1b)0\x1b[2;4r\x1b7\x0e\x1b[?6h\x1b8\x1b[1;1HqA");
-    assert_eq!(text(&t, 1), "─A");
-    let t = term(10, 5, b"\x1b[2;4r\x1b[?6h\x1b7\x1b[?6l\x1b8\x1b[1;1Hx");
-    assert_eq!(text(&t, 0), "x");
+    assert_eq!(text(&t, 0), "qA");
+    let t = term(
+        10,
+        5,
+        b"\x1b)0\x1b[2;4r\x1b[?6h\x0e\x1b7\x0f\x1b[?6l\x1b8qA\x1b[1;1HX",
+    );
+    assert_eq!(text(&t, 1), "XA");
     let t = term(10, 5, b"\x1b[2;4r\x1b[?6l\x1b7\x1b[?6h\x1b8\x1b[1;1Hx");
-    assert_eq!(text(&t, 1), "x");
+    assert_eq!(text(&t, 0), "x");
 }
 
 #[test]
