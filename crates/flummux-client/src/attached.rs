@@ -252,7 +252,9 @@ async fn await_attached(reader: &mut ServerReader) -> Result<Option<String>, Cli
 /// teardown. `events` also carries host resizes.
 ///
 /// After a stop it waits at most `grace` for the teardown; otherwise it waits
-/// until the teardown is written, unless a stop arrives meanwhile.
+/// until the teardown is written, unless a stop arrives meanwhile. A failure
+/// to write the teardown is returned as the error, unless the attachment
+/// already ended with one.
 pub(crate) async fn run_attached<S, I, W>(
     conn: S,
     input: I,
@@ -279,9 +281,12 @@ where
     renderer.close(result.as_ref().ok());
     tokio::select! {
         () = renderer.ended() => {}
-        _ = &mut stop => {}
+        _ = &mut stop => return result,
     }
-    result
+    match renderer.failure() {
+        Some(failure) if result.is_ok() => Err(ClientError::Io(failure)),
+        _ => result,
+    }
 }
 
 /// The error for a paint thread that ended on its own, which it only does
@@ -614,11 +619,15 @@ mod tests {
         probe.released_writer().await;
     }
 
-    #[tokio::test]
-    async fn a_closed_terminal_ends_the_attachment_with_an_error() {
-        let (terminal, probe) = TestTerminal::failing();
+    /// Runs the client against a server that sends `msgs` and then reads
+    /// until the client closes, painting to `terminal`, and checks that the
+    /// attachment ended with the terminal's `BrokenPipe` and dropped it.
+    async fn assert_ends_on_broken_pipe(
+        (terminal, probe): (TestTerminal, Probe),
+        msgs: Vec<ServerMessage>,
+    ) {
         let ran = drive_on(terminal, GRACE, b"", &[], |mut s, _stop| async move {
-            send(&mut s, &[attached()]).await;
+            send(&mut s, &msgs).await;
             until_closed(&mut s).await
         })
         .await;
@@ -629,6 +638,16 @@ mod tests {
             run.result
         );
         assert!(run.writer_dropped);
+    }
+
+    #[tokio::test]
+    async fn a_closed_terminal_ends_the_attachment_with_an_error() {
+        assert_ends_on_broken_pipe(TestTerminal::failing(), vec![attached()]).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_teardown_write_is_returned_as_the_error() {
+        assert_ends_on_broken_pipe(TestTerminal::failing_from(1), vec![attached(), detach()]).await;
     }
 
     #[tokio::test]
@@ -865,7 +884,16 @@ mod tests {
         let error = ServerMessage::Error {
             message: "pane busy".into(),
         };
-        let run = drive_painted(vec![hi_frame()], vec![error, detach()]).await;
+        let (terminal, mut probe) = TestTerminal::open();
+        let waits = &mut probe;
+        let ran = drive_on(terminal, GRACE, b"", &[], |mut s, _stop| async move {
+            send(&mut s, &[attached(), error, hi_frame()]).await;
+            waits.written(2).await;
+            send(&mut s, &[detach()]).await;
+            Vec::new()
+        })
+        .await;
+        let run = Run::new(ran, &probe);
         assert!(run.out.contains("hi"), "{:?}", run.out);
         assert!(matches!(run.result, Ok(AttachOutcome::Detached { .. })));
     }

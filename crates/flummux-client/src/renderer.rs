@@ -213,12 +213,16 @@ impl Renderer {
 
     /// The write error or panic the thread ended with, or an error saying it
     /// stopped unexpectedly if it panicked again while restoring the terminal.
+    /// For a thread that ended on its own, which it does only on a failure.
     pub(crate) fn take_failure(&mut self) -> io::Error {
-        self.shared
-            .lock()
-            .failure
-            .take()
+        self.failure()
             .unwrap_or_else(|| io::Error::other("the paint thread stopped unexpectedly"))
+    }
+
+    /// The write error or panic the thread ended with, if it recorded one;
+    /// `None` after a clean teardown.
+    pub(crate) fn failure(&mut self) -> Option<io::Error> {
+        self.shared.lock().failure.take()
     }
 
     /// The host modes not yet written.
@@ -358,8 +362,8 @@ pub(crate) mod test_terminal {
             started: Option<oneshot::Sender<()>>,
             gate: mpsc::Receiver<()>,
         },
-        /// Fails every write with `BrokenPipe`.
-        Failing,
+        /// Fails write number `at` and every later one with `BrokenPipe`.
+        FailsFrom { at: usize },
         /// Panics in every write.
         Panicking,
         /// Panics in write number `at` and takes every other write.
@@ -405,7 +409,13 @@ pub(crate) mod test_terminal {
 
         /// A terminal whose every write fails with `BrokenPipe`.
         pub(crate) fn failing() -> (TestTerminal, Probe) {
-            TestTerminal::with(|_, _| Behaviour::Failing)
+            TestTerminal::failing_from(0)
+        }
+
+        /// A terminal whose `at`th write call (from 0) and every later one
+        /// fail with `BrokenPipe`.
+        pub(crate) fn failing_from(at: usize) -> (TestTerminal, Probe) {
+            TestTerminal::with(|_, _| Behaviour::FailsFrom { at })
         }
 
         /// A terminal whose every write panics.
@@ -458,7 +468,11 @@ pub(crate) mod test_terminal {
                         let _ = gate.recv();
                     }
                 }
-                Behaviour::Failing => return Err(io::ErrorKind::BrokenPipe.into()),
+                Behaviour::FailsFrom { at } => {
+                    if call >= *at {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
+                }
                 Behaviour::Panicking => panic!("the test terminal panics on write"),
                 Behaviour::PanicsAt { at } => {
                     assert_ne!(call, *at, "the test terminal panics on this write");

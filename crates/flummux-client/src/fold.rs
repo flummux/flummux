@@ -14,11 +14,11 @@ use flummux_protocol::{Cell, CellRun, FrameUpdate, Size};
 ///
 /// A full `newer` replaces `pending`. A non-full `newer` of a different size
 /// breaks the server's contract (a size change always comes full); it replaces
-/// `pending` too but keeps its clear. Otherwise the runs are appended and, once
-/// they hold more than one screen of cells, compacted to the latest value of
-/// each cell inside the screen. The screen is the claimed size clamped as the
-/// server clamps it, so a frame the server should not have sent cannot make
-/// this panic or grow without bound.
+/// `pending` too but keeps its clear. Otherwise the runs that hold cells are
+/// appended and, once they hold more than one screen of cells, compacted to
+/// the latest value of each cell inside the screen. The screen is the claimed
+/// size clamped as the server clamps it, so a frame the server should not have
+/// sent cannot make this panic or grow without bound.
 pub(crate) fn fold(pending: &mut FrameUpdate, newer: FrameUpdate) {
     if newer.full {
         *pending = newer;
@@ -30,7 +30,9 @@ pub(crate) fn fold(pending: &mut FrameUpdate, newer: FrameUpdate) {
         pending.full = full;
         return;
     }
-    pending.runs.extend(newer.runs);
+    pending
+        .runs
+        .extend(newer.runs.into_iter().filter(|run| !run.cells.is_empty()));
     pending.cursor = newer.cursor;
     pending.modes = newer.modes;
     let screen = Size::new(pending.size.cols, pending.size.rows);
@@ -147,6 +149,11 @@ mod tests {
             .collect()
     }
 
+    /// A delta on a 4x2 screen that writes `abcd` across the top row.
+    fn abcd_on_a_small_screen() -> FrameUpdate {
+        frame(Size::new(4, 2), false, vec![run(0, 0, text("abcd"))])
+    }
+
     fn cell_count(frame: &FrameUpdate) -> usize {
         frame.runs.iter().map(|r| r.cells.len()).sum()
     }
@@ -242,8 +249,8 @@ mod tests {
 
     #[test]
     fn a_frame_the_server_should_not_have_sent_is_clipped_or_replaces() {
-        let size = Size::new(4, 2);
-        let mut pending = frame(size, false, vec![run(0, 0, text("abcd"))]);
+        let mut pending = abcd_on_a_small_screen();
+        let size = pending.size;
         let stray = [
             run(9, 0, text("ab")),
             run(0, u16::MAX, text("ab")),
@@ -276,5 +283,13 @@ mod tests {
             fold(&mut pending, frame(huge, false, vec![line()]));
         }
         assert!(cell_count(&pending) <= usize::from(MAX_COLS) * usize::from(MAX_ROWS));
+    }
+
+    #[test]
+    fn runs_without_cells_are_not_kept() {
+        let mut pending = abcd_on_a_small_screen();
+        let empty = frame(pending.size, false, vec![run(1, 0, Vec::new()); 100]);
+        fold(&mut pending, empty);
+        assert_eq!(pending.runs, abcd_on_a_small_screen().runs);
     }
 }
