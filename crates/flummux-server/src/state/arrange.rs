@@ -77,14 +77,16 @@ fn resolve_pane(
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::InputMode;
     use flummux_protocol::{ServerMessage, Size};
     use tokio::sync::mpsc;
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, agent, human,
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, agent, denied_kind,
+        human, new_window,
     };
     use super::*;
-    use crate::command::{Axis, WindowTarget};
+    use crate::command::{Axis, CommandKind, WindowTarget};
     use crate::model::SessionId;
 
     const W0: WindowId = WindowId(0);
@@ -339,18 +341,80 @@ mod tests {
         h.assert_agent_focus_moves_need_allow(select(PaneTarget::Id(P1)), window);
     }
 
-    #[test]
-    fn agent_resize_and_zoom_pane_allowed_in_safe_mode() {
-        let (mut h, _rx) = pair();
-        let resize = Command::ResizePane {
-            pane: P0,
+    /// Moves a border of `%pane` left by 2 cells.
+    fn narrow(pane: PaneId) -> Command {
+        Command::ResizePane {
+            pane,
             direction: Direction::Left,
             cells: 2,
-        };
-        assert_eq!(h.run(agent(7), resize).ok(), Some(Outcome::PaneResized));
+        }
+    }
+
+    #[test]
+    fn agent_resize_pane_on_its_own_pane_moves_the_neighbours_border() {
+        let (mut h, _rx) = pair();
+        assert_eq!(h.agent_split(7, 1), P2);
+        let before = h.pane(1).size;
+        assert_eq!(h.run(agent(7), narrow(P2)).ok(), Some(Outcome::PaneResized));
+        assert_eq!(h.pane(1).size, Size::new(before.cols - 2, before.rows));
+    }
+
+    #[test]
+    fn agent_resize_pane_on_a_persons_pane_needs_allow() {
+        let (mut h, _rx) = pair();
+        let denied = h.run(agent(7), narrow(P0));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::ResizePane));
+        assert_eq!(h.pane(0).size, Size::new(40, 24));
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::ResizePane], InputMode::OwnPanes);
+        assert_eq!(h.run(agent(7), narrow(P0)).ok(), Some(Outcome::PaneResized));
         assert_eq!(h.pane(0).size, Size::new(38, 24));
-        let zoom = Command::ZoomPane { window: W0 };
-        assert_eq!(h.run(agent(7), zoom).ok(), Some(zoomed(true)));
-        assert_eq!(h.pane(1).size, Size::new(80, 24));
+    }
+
+    fn agent_zoom(h: &mut Harness, window: WindowId) -> Result<Outcome, CommandError> {
+        h.run(agent(7), Command::ZoomPane { window })
+    }
+
+    /// Opens a window as agent 7, returning it and its pane.
+    fn agent_window(h: &mut Harness) -> (WindowId, PaneId) {
+        let Ok(Outcome::WindowCreated { window, pane }) = h.run(agent(7), new_window(0, false))
+        else {
+            panic!("agent 7 could not open a window");
+        };
+        (window, pane)
+    }
+
+    #[test]
+    fn agent_zoom_pane_needs_every_pane_it_hides() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), P1);
+        assert_eq!(agent_zoom(&mut h, W0).ok(), Some(zoomed(true)));
+        assert_eq!(h.window_of(0).active, P0);
+
+        let out_of_a_persons = agent_zoom(&mut h, W0);
+        assert_eq!(denied_kind(&out_of_a_persons), Some(CommandKind::ZoomPane));
+        assert!(h.window_of(0).zoomed);
+        assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(false)));
+
+        h.human_selects(1);
+        let hiding_a_persons = agent_zoom(&mut h, W0);
+        assert_eq!(denied_kind(&hiding_a_persons), Some(CommandKind::ZoomPane));
+        assert!(!h.window_of(0).zoomed);
+        assert_eq!(h.window_of(0).active, P1);
+
+        let (window, pane) = agent_window(&mut h);
+        h.agent_split(7, pane.0);
+        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(true)));
+        assert_eq!(h.window_of(pane.0).active, pane);
+        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
+    }
+
+    #[test]
+    fn agent_zoom_of_a_one_pane_window_needs_its_pane() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let denied = agent_zoom(&mut h, W0);
+        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
+        let (window, _) = agent_window(&mut h);
+        assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
     }
 }

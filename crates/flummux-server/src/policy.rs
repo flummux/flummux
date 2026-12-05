@@ -1,5 +1,5 @@
 //! The safe-by-default policy for agents. This is the only place that decides
-//! whether an actor may run a command; `State::dispatch` is its only caller.
+//! whether an actor may run a command; `State::authorize` is its only caller.
 //!
 //! The policy decides what an `Actor::Agent` may do. Key bindings and the
 //! command line dispatch as `Actor::Human`, which it never restricts.
@@ -21,6 +21,8 @@ pub(crate) enum Access {
     Safe,
     /// Denied unless the config allows it.
     Dangerous,
+    /// Allowed on panes the agent created, denied on others unless the config allows it.
+    OwnPanes,
     /// Governed by `[agents] input`, not by the lists.
     Input,
     /// Denied unless the config requests it, and never allowed outright.
@@ -30,20 +32,18 @@ pub(crate) enum Access {
 /// The default access class of `kind`. The only place a kind's class is written.
 pub(crate) fn access(kind: CommandKind) -> Access {
     match kind {
-        CommandKind::NewSession
-        | CommandKind::SplitPane
-        | CommandKind::NewWindow
-        | CommandKind::ResizePane
-        | CommandKind::ZoomPane
-        | CommandKind::ScrollPane
-        | CommandKind::BreakPane => Access::Safe,
+        CommandKind::NewSession | CommandKind::SplitPane | CommandKind::NewWindow => Access::Safe,
         CommandKind::AttachClient
         | CommandKind::DetachClient
         | CommandKind::ResizeClient
         | CommandKind::SelectPane
         | CommandKind::SelectWindow
-        | CommandKind::KillPane
         | CommandKind::DisplayMessage => Access::Dangerous,
+        CommandKind::ResizePane
+        | CommandKind::ZoomPane
+        | CommandKind::ScrollPane
+        | CommandKind::BreakPane
+        | CommandKind::KillPane => Access::OwnPanes,
         CommandKind::SendInput => Access::Input,
         CommandKind::SourceFile => Access::ConfirmOnly,
     }
@@ -72,8 +72,9 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    /// The default: agents may create sessions and windows, split, resize and
-    /// zoom panes, and type into their own panes. Everything else is refused.
+    /// The default: agents may create sessions, windows and panes, and may
+    /// type into, resize, zoom, scroll, break out and close the panes they
+    /// created, but not anyone else's. Everything else is refused.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn safe() -> Policy {
@@ -124,7 +125,7 @@ impl Policy {
                     });
                 }
                 if rule == Rule::Allow
-                    && access(kind) == Access::Dangerous
+                    && matches!(access(kind), Access::Dangerous | Access::OwnPanes)
                     && !allowed.contains(&name.as_str())
                 {
                     allowed.push(name.as_str());
@@ -195,7 +196,8 @@ pub struct Denied {
     pub reason: &'static str,
 }
 
-/// The owner of the pane a `SendInput` targets, `None` for an unowned pane.
+/// The agent that created every pane a check is about. `None` when a person
+/// created one, two agents did, or the pane does not exist.
 ///
 /// A named type because `Option<Option<AgentId>>` trips `clippy::option_option`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +205,8 @@ pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 
 /// Decides whether `actor` may run a command of `kind`.
 ///
-/// `pane_owner` is `Some` only for `SendInput`, describing the target pane.
+/// `pane_owner` is `Some` for `SendInput` and every [`Access::OwnPanes`]
+/// kind, naming who created the panes the command is about.
 pub(crate) fn check(
     policy: &Policy,
     actor: &Actor,
@@ -214,33 +217,41 @@ pub(crate) fn check(
         return Ok(());
     };
     let denied = |reason| Err(Denied { kind, reason });
+    let own = pane_owner == Some(PaneOwner(Some(*id)));
     match (access(kind), policy.rules.get(&kind)) {
-        (Access::Input, _) => {
-            let own = pane_owner == Some(PaneOwner(Some(*id)));
-            match policy.input {
-                InputMode::Any => Ok(()),
-                _ if own => Ok(()),
-                InputMode::Confirm => denied(NEEDS_CONFIRMATION),
-                InputMode::OwnPanes => denied("agents may only type into panes they created"),
-            }
-        }
+        (Access::Input, _) => match policy.input {
+            InputMode::Any => Ok(()),
+            _ if own => Ok(()),
+            InputMode::Confirm => denied(NEEDS_CONFIRMATION),
+            InputMode::OwnPanes => denied("agents may only type into panes they created"),
+        },
         (Access::ConfirmOnly, Some(Rule::Allow) | None) => denied(
             "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
         ),
         (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(()),
+        (Access::OwnPanes, None) if own => Ok(()),
         (_, Some(Rule::Request)) => denied(NEEDS_CONFIRMATION),
         (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
         (_, None) => denied(dangerous_reason(kind)),
     }
 }
 
-/// Why a dangerous kind the config did not allow is refused.
+/// Why a dangerous kind, or an own-pane kind on another's pane, is refused
+/// when the config did not allow it.
 fn dangerous_reason(kind: CommandKind) -> &'static str {
     match kind {
         CommandKind::SelectPane | CommandKind::SelectWindow => {
             "agents may not move a human's focus unless allowed in [agents] allow"
         }
-        CommandKind::KillPane => "agents may not close panes unless allowed in [agents] allow",
+        CommandKind::ResizePane
+        | CommandKind::ZoomPane
+        | CommandKind::ScrollPane
+        | CommandKind::BreakPane => {
+            "agents may not change a pane they did not create unless allowed in [agents] allow"
+        }
+        CommandKind::KillPane => {
+            "agents may not close a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
         }
@@ -254,24 +265,34 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 7] = [
+    const DANGEROUS_ONLY: [CommandKind; 6] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
         CommandKind::SelectPane,
         CommandKind::SelectWindow,
-        CommandKind::KillPane,
         CommandKind::DisplayMessage,
     ];
 
-    const SAFE: [CommandKind; 6] = [
+    const SAFE: [CommandKind; 3] = [
         CommandKind::NewSession,
         CommandKind::SplitPane,
         CommandKind::NewWindow,
+    ];
+
+    const OWN_PANES: [CommandKind; 5] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
+        CommandKind::ScrollPane,
         CommandKind::BreakPane,
+        CommandKind::KillPane,
     ];
+
+    /// Panes agent 1 created.
+    const OWN: Option<PaneOwner> = Some(PaneOwner(Some(AgentId(1))));
+
+    /// A pane a person created.
+    const A_PERSONS: Option<PaneOwner> = Some(PaneOwner(None));
 
     fn agent(n: u64) -> Actor {
         Actor::Agent {
@@ -300,21 +321,51 @@ mod tests {
             let result = check(&dangerous(kind), &agent(1), other, None);
             assert_eq!(result.map_err(|d| d.kind), Err(other));
         }
-        for unrelated in SAFE.into_iter().chain([CommandKind::SendInput]) {
+        for unrelated in SAFE
+            .into_iter()
+            .chain(OWN_PANES)
+            .chain([CommandKind::SendInput])
+        {
             let policy = dangerous(unrelated);
             let result = check(&policy, &agent(1), kind, None);
             assert_eq!(result.map_err(|d| d.kind), Err(kind));
         }
     }
 
+    /// Allowed on agent 1's own pane by default, denied on a person's or
+    /// agent 2's, allowed everywhere once listed, and listing it leaks to no
+    /// other kind.
+    fn assert_own_panes_only(kind: CommandKind) {
+        assert_eq!(check(&Policy::safe(), &agent(1), kind, OWN), Ok(()));
+        for other in [None, Some(AgentId(2))] {
+            let other = Some(PaneOwner(other));
+            let denied = check(&Policy::safe(), &agent(1), kind, other);
+            assert_eq!(denied.map_err(|d| d.kind), Err(kind));
+            assert_eq!(check(&dangerous(kind), &agent(1), kind, other), Ok(()));
+            for unrelated in OWN_PANES.into_iter().filter(|k| *k != kind) {
+                let result = check(&dangerous(kind), &agent(1), unrelated, other);
+                assert_eq!(result.map_err(|d| d.kind), Err(unrelated));
+            }
+        }
+        let unknown = check(&Policy::safe(), &agent(1), kind, None);
+        assert_eq!(unknown.map_err(|d| d.kind), Err(kind));
+    }
+
+    /// Every kind but `send-input` and `source-file`, each with the owners
+    /// its check is made with: none, or for an own-pane kind both an
+    /// agent's and a person's.
+    fn kinds_with_owners() -> impl Iterator<Item = (CommandKind, Option<PaneOwner>)> {
+        let unowned = SAFE.into_iter().chain(DANGEROUS_ONLY).map(|k| (k, None));
+        let owned = OWN_PANES
+            .into_iter()
+            .flat_map(|k| [(k, OWN), (k, A_PERSONS)]);
+        unowned.chain(owned)
+    }
+
     #[test]
     fn humans_may_do_everything() {
-        let all = SAFE
-            .into_iter()
-            .chain(DANGEROUS_ONLY)
-            .chain([CommandKind::SendInput]);
-        for kind in all {
-            let owner = (kind == CommandKind::SendInput).then_some(PaneOwner(None));
+        let all = kinds_with_owners().chain([(CommandKind::SendInput, A_PERSONS)]);
+        for (kind, owner) in all {
             assert_eq!(check(&Policy::safe(), &human(), kind, owner), Ok(()));
         }
     }
@@ -336,38 +387,35 @@ mod tests {
         assert_safe(&[CommandKind::SplitPane, CommandKind::NewWindow]);
     }
 
-    #[test]
-    fn agent_resize_and_zoom_pane_allowed_in_safe_mode() {
-        assert_safe(&[CommandKind::ResizePane, CommandKind::ZoomPane]);
-    }
-
-    #[test]
-    fn agent_scroll_pane_allowed() {
-        assert_safe(&[CommandKind::ScrollPane]);
-    }
-
-    /// One `assert_dangerous_only` test per kind, so each kind's policy test
-    /// is named after it.
-    macro_rules! dangerous_only_tests {
-    ($($name:ident: $kind:ident,)*) => {
+    /// One test per kind, each running `$assert` on its kind, so each kind's
+    /// policy test is named after it.
+    macro_rules! kind_tests {
+    ($assert:ident { $($name:ident: $kind:ident,)* }) => {
         $(
             #[test]
             fn $name() {
-                assert_dangerous_only(CommandKind::$kind);
+                $assert(CommandKind::$kind);
             }
         )*
     };
 }
 
-    dangerous_only_tests! {
+    kind_tests!(assert_dangerous_only {
         agent_attach_client_denied_in_safe_mode_allowed_when_dangerous: AttachClient,
         agent_detach_client_denied_in_safe_mode_allowed_when_dangerous: DetachClient,
         agent_resize_client_denied_in_safe_mode_allowed_when_dangerous: ResizeClient,
         agent_select_pane_denied_in_safe_mode_allowed_when_dangerous: SelectPane,
         agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
-        agent_kill_pane_denied_by_default_allowed_when_listed: KillPane,
         agent_display_message_denied_by_default: DisplayMessage,
-    }
+    });
+
+    kind_tests!(assert_own_panes_only {
+        agent_resize_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ResizePane,
+        agent_zoom_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ZoomPane,
+        agent_scroll_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ScrollPane,
+        agent_break_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: BreakPane,
+        agent_kill_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: KillPane,
+    });
 
     #[test]
     fn focus_moves_are_denied_with_their_own_reason() {
@@ -378,6 +426,42 @@ mod tests {
                 Err("agents may not move a human's focus unless allowed in [agents] allow")
             );
         }
+    }
+
+    #[test]
+    fn changes_to_others_panes_are_denied_with_their_own_reason() {
+        let reason_on_a_persons =
+            |kind| check(&Policy::safe(), &agent(1), kind, A_PERSONS).map_err(|d: Denied| d.reason);
+        for kind in [
+            CommandKind::ResizePane,
+            CommandKind::ZoomPane,
+            CommandKind::ScrollPane,
+            CommandKind::BreakPane,
+        ] {
+            assert_eq!(
+                reason_on_a_persons(kind),
+                Err(
+                    "agents may not change a pane they did not create unless allowed in [agents] allow"
+                )
+            );
+        }
+        assert_eq!(
+            reason_on_a_persons(CommandKind::KillPane),
+            Err("agents may not close a pane they did not create unless allowed in [agents] allow")
+        );
+    }
+
+    #[test]
+    fn deny_and_request_apply_to_own_panes_too() {
+        let denied = from_lists(&[], &[], &["kill-pane"]).unwrap();
+        let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
+        assert_eq!(
+            result.map_err(|d| d.reason),
+            Err("agents may not run this command: denied in [agents] deny")
+        );
+        let requested = from_lists(&[], &["kill-pane"], &[]).unwrap();
+        let result = check(&requested, &agent(1), CommandKind::KillPane, OWN);
+        assert_eq!(result.map_err(|d| d.reason), Err(NEEDS_CONFIRMATION));
     }
 
     #[test]
@@ -478,8 +562,17 @@ mod tests {
     fn empty_config_is_safe() {
         let policy = Policy::from_config(&Agents::default()).unwrap();
         assert_eq!(policy.warnings(), [] as [String; 0]);
+        let all: Vec<_> = kinds_with_owners()
+            .chain([
+                (CommandKind::SendInput, OWN),
+                (CommandKind::SendInput, A_PERSONS),
+                (CommandKind::SourceFile, None),
+            ])
+            .collect();
         for kind in CommandKind::ALL {
-            let owner = (kind == CommandKind::SendInput).then_some(PaneOwner(None));
+            assert!(all.iter().any(|(k, _)| *k == kind), "{kind} is not checked");
+        }
+        for (kind, owner) in all {
             assert_eq!(
                 check(&policy, &agent(1), kind, owner),
                 check(&Policy::safe(), &agent(1), kind, owner),
@@ -505,6 +598,17 @@ mod tests {
         let quiet = Policy::from_config(&quiet).unwrap();
         assert_eq!(quiet.warnings(), [] as [String; 0]);
         assert_eq!(quiet.rules, policy.rules);
+    }
+
+    #[test]
+    fn allowing_an_own_pane_kind_warns() {
+        let policy = from_lists(&["kill-pane", "zoom-pane"], &[], &[]).unwrap();
+        assert_eq!(
+            policy.warnings(),
+            [
+                "agents may run dangerous actions: kill-pane, zoom-pane (set warning = false in [agents] to hide this)"
+            ]
+        );
     }
 
     #[test]

@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use super::State;
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome};
+use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, PaneTarget};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
@@ -261,10 +261,30 @@ impl Harness {
 
     /// Splits `%pane` as a human, expecting success.
     pub(super) fn split(&mut self, pane: u32, axis: Axis, focus: bool) -> PaneId {
-        match self.run(human(0), split(pane, axis, focus)) {
+        self.split_as(human(0), split(pane, axis, focus))
+    }
+
+    /// Agent `n` splits `%pane` left/right without focus, expecting success.
+    pub(super) fn agent_split(&mut self, n: u64, pane: u32) -> PaneId {
+        self.split_as(agent(n), split(pane, Axis::LeftRight, false))
+    }
+
+    /// Runs the split `cmd` as `actor`, expecting success.
+    fn split_as(&mut self, actor: Actor, cmd: Command) -> PaneId {
+        match self.run(actor, cmd) {
             Ok(Outcome::PaneCreated { pane }) => pane,
             other => panic!("split failed: {other:?}"),
         }
+    }
+
+    /// Client 1's human selects `%pane` in its window, expecting success.
+    pub(super) fn human_selects(&mut self, pane: u32) {
+        let cmd = Command::SelectPane {
+            window: self.state.locate(PaneId(pane)).unwrap().window,
+            origin: None,
+            target: PaneTarget::Id(PaneId(pane)),
+        };
+        assert!(self.run(human(1), cmd).is_ok());
     }
 
     /// Opens a window in session `$n` as a human, expecting success.
@@ -323,7 +343,7 @@ impl Harness {
 }
 
 /// The kind of command policy refused, if it did.
-fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
+pub(super) fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
     match result {
         Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
         _ => None,

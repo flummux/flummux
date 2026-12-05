@@ -60,7 +60,8 @@ id_type!(
 pub(crate) struct Pane {
     /// This pane's id.
     pub(crate) id: PaneId,
-    /// The agent that created it, which may type into it in safe mode.
+    /// The agent that created it. By default that agent may type into,
+    /// resize, zoom, scroll, break out and close it, and no other agent may.
     pub(crate) owner: Option<AgentId>,
     /// The way to talk to the running process.
     pub(crate) handle: PaneHandle,
