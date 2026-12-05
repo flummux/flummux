@@ -46,6 +46,14 @@ fn sgr_mouse_decoded() {
         decode(b"\x1b[<65;3;3M"),
         [mouse(MouseKind::WheelDown, 2, 2)]
     );
+    assert_eq!(decode(b"\x1b[<35;5;6M"), [mouse(MouseKind::Move, 4, 5)]);
+    assert_eq!(
+        decode(b"\x1b[<39;1;1M"),
+        [InputAction::Mouse(MouseEvent {
+            mods: Mods::SHIFT,
+            ..event(MouseKind::Move, 0, 0)
+        })]
+    );
     let InputAction::Mouse(modified) = decode(b"\x1b[<28;1;1M")[0].clone() else {
         panic!("not a mouse event");
     };
@@ -90,7 +98,7 @@ fn unhandled_mouse_reports_are_swallowed() {
     for bytes in [
         &b"\x1b[<0;10M"[..],
         b"\x1b[<0;0;5M",
-        b"\x1b[<35;4;4M",
+        b"\x1b[<35;4;4m",
         b"\x1b[<66;4;4M",
         b"\x1b[<67;4;4M",
         b"\x1b[<128;4;4M",
@@ -191,6 +199,48 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
     assert_eq!(
         encode_mouse(&ctrl_wheel, (0, 0), modes(MouseReport::Click, true)),
         Some(b"\x1b[<80;1;1M".to_vec())
+    );
+}
+
+#[test]
+fn encode_mouse_motion_only_for_all_motion() {
+    let motion = event(MouseKind::Move, 0, 0);
+    for level in [MouseReport::Off, MouseReport::Click, MouseReport::Drag] {
+        assert_eq!(encode_mouse(&motion, (1, 1), modes(level, true)), None);
+    }
+    assert_eq!(
+        encode_mouse(&motion, (1, 1), modes(MouseReport::Motion, true)),
+        Some(b"\x1b[<35;2;2M".to_vec())
+    );
+    assert_eq!(
+        encode_mouse(&motion, (1, 1), modes(MouseReport::Motion, false)),
+        Some(vec![0x1b, b'[', b'M', 32 + 35, 34, 34])
+    );
+}
+
+#[test]
+fn motion_keeps_the_prefix_and_repeat_mode() {
+    let motion: &[u8] = b"\x1b[<35;2;2M";
+    assert_eq!(
+        decode(b"\x02\x1b[<35;2;2Mc"),
+        [mouse(MouseKind::Move, 1, 1), key("c")]
+    );
+    let (mut decoder, keys) = after_repeatable(500);
+    let keys = keys.with_mouse(true);
+    assert_eq!(
+        at(&mut decoder, &keys, 100, motion),
+        [mouse(MouseKind::Move, 1, 1)]
+    );
+    assert_eq!(at(&mut decoder, &keys, 200, C_UP), [key("C-Up")]);
+    let click = decode(b"\x02\x1b[<0;2;2Mc");
+    assert_eq!(click.last(), Some(&forward(b"c")), "{click:?}");
+}
+
+#[test]
+fn motion_after_a_key_that_ended_is_only_motion() {
+    assert_eq!(
+        decode(b"\x02\x1b[99Z\x1b[<35;2;2Mc"),
+        [mouse(MouseKind::Move, 1, 1), forward(b"c")]
     );
 }
 

@@ -8,7 +8,7 @@ use flummux_config::Table;
 
 use super::mouse::decode_sgr;
 use super::paste::{Bracket, PASTE_END, PASTE_IDLE, PASTE_START};
-use super::{InputAction, Key, KeyCode, Mods, MouseEvent};
+use super::{InputAction, Key, KeyCode, Mods, MouseEvent, MouseKind};
 use crate::bindings::KeyTable;
 use crate::command::Direction;
 
@@ -96,6 +96,16 @@ enum State {
     Paste { end: Bracket },
 }
 
+/// A prefix or repeat mode that an escape sequence cut into, which pointer
+/// motion leaves pending.
+#[derive(Debug, Clone, Copy)]
+enum Pending {
+    /// The prefix was typed.
+    Prefix,
+    /// A repeatable key was typed; keys typed until `until` need no prefix.
+    Repeat { until: Instant },
+}
+
 /// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
 #[derive(Debug)]
 struct Output<'a> {
@@ -164,6 +174,8 @@ pub(crate) struct PrefixDecoder {
     /// that a key that is not a binding can still reach the pane as it was
     /// typed.
     typed: Option<Vec<u8>>,
+    /// The prefix or repeat mode the escape sequence being decoded cut into.
+    pending: Option<Pending>,
     /// Whether the prefix was pressed since [`PrefixDecoder::take_prefix_press`]
     /// was last called. A bare prefix yields no action, yet it is a key typed.
     prefix_pressed: bool,
@@ -296,7 +308,7 @@ impl PrefixDecoder {
         }
         match state {
             State::Normal => self.normal(byte, out),
-            State::Prefix => self.prefix(byte, out),
+            State::Prefix => self.after_prefix(byte, out),
             State::Esc { meta, .. } => self.esc(meta, byte, out),
             State::Csi { params, meta } => self.csi(params, meta, byte, out),
             State::Ss3 { meta } => self.ss3(meta, byte, out),
@@ -335,6 +347,9 @@ impl PrefixDecoder {
         } else if out.keys.is_prefix(byte) {
             self.press_prefix();
         } else {
+            if byte == ESC {
+                self.pending = Some(Pending::Repeat { until });
+            }
             self.table = Table::Prefix;
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
@@ -373,7 +388,7 @@ impl PrefixDecoder {
             out.forward.push(byte);
         }
         self.table = Table::Root;
-        self.typed = None;
+        self.end_key();
         self.paste_start = Bracket::default();
         self.state = State::Paste {
             end: Bracket::default(),
@@ -387,7 +402,7 @@ impl PrefixDecoder {
     /// to.
     fn emit(&mut self, key: Key, out: &mut Output<'_>) {
         let table = self.table;
-        let typed = self.typed.take();
+        let typed = self.end_key();
         if table == Table::Root {
             match typed {
                 Some(typed) if out.keys.root(&key).is_none() => out.forward.extend(typed),
@@ -411,18 +426,25 @@ impl PrefixDecoder {
     /// A key that ended without being one: what was typed of it reaches the
     /// pane when it was typed in repeat mode.
     fn dropped(&mut self, out: &mut Output<'_>) {
-        if let Some(typed) = self.typed.take() {
+        if let Some(typed) = self.end_key() {
             out.forward.extend(typed);
         }
     }
 
     /// A key cut short by `byte`, which is then read as ordinary input.
     fn abort(&mut self, byte: u8, out: &mut Output<'_>) {
-        if let Some(mut typed) = self.typed.take() {
+        if let Some(mut typed) = self.end_key() {
             typed.pop();
             out.forward.extend(typed);
         }
         self.normal(byte, out);
+    }
+
+    /// Ends the key being decoded, returning the bytes typed of it if they
+    /// were kept.
+    fn end_key(&mut self) -> Option<Vec<u8>> {
+        self.pending = None;
+        self.typed.take()
     }
 
     /// The prefix was typed: the next key is a multiplexer key.
@@ -444,6 +466,14 @@ impl PrefixDecoder {
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
         }
+    }
+
+    /// A byte typed straight after the prefix.
+    fn after_prefix(&mut self, byte: u8, out: &mut Output<'_>) {
+        if byte == ESC {
+            self.pending = Some(Pending::Prefix);
+        }
+        self.prefix(byte, out);
     }
 
     fn prefix(&mut self, byte: u8, out: &mut Output<'_>) {
@@ -509,14 +539,11 @@ impl PrefixDecoder {
         }
         if (0x40..=0x7E).contains(&byte) {
             if out.keys.mouse() && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
-                self.typed = None;
-                if let Some(event) = decode_sgr(&params, byte) {
-                    out.mouse(event);
-                }
+                self.mouse_report(&params, byte, out);
                 return;
             }
             if out.keys.focus_events() && params.is_empty() && matches!(byte, b'I' | b'O') {
-                self.typed = None;
+                self.end_key();
                 out.focus(byte == b'I');
                 return;
             }
@@ -537,6 +564,28 @@ impl PrefixDecoder {
         } else {
             self.dropped(out);
         }
+    }
+
+    /// A finished SGR mouse report. Pointer motion leaves the prefix or
+    /// repeat mode it cut into pending, so a nudge of the mouse cannot cancel
+    /// a key binding. Any other report ends it.
+    fn mouse_report(&mut self, params: &[u8], final_byte: u8, out: &mut Output<'_>) {
+        let pending = self.pending;
+        self.end_key();
+        let Some(event) = decode_sgr(params, final_byte) else {
+            return;
+        };
+        if event.kind == MouseKind::Move {
+            match pending {
+                Some(Pending::Prefix) => {
+                    self.table = Table::Prefix;
+                    self.state = State::Prefix;
+                }
+                Some(Pending::Repeat { until }) => self.state = State::Repeat { until },
+                None => {}
+            }
+        }
+        out.mouse(event);
     }
 
     fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output<'_>) {
