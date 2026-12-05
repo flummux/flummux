@@ -131,14 +131,18 @@ impl State {
 }
 
 /// Gives the windows of `session` consecutive indices from `base`, keeping
-/// their order.
+/// their order counted from `base`. Indices wrap from `u32::MAX` to 0, as
+/// [`lowest_free_index`] does.
 fn renumber(session: &mut Session, base: u32) {
-    let mut order: Vec<(u32, WindowId)> =
-        session.windows.values().map(|w| (w.index, w.id)).collect();
+    let mut order: Vec<(u32, WindowId)> = session
+        .windows
+        .values()
+        .map(|w| (w.index.wrapping_sub(base), w.id))
+        .collect();
     order.sort_unstable();
     for (offset, (_, id)) in (0u32..).zip(order) {
         if let Some(window) = session.windows.get_mut(&id) {
-            window.index = base.saturating_add(offset);
+            window.index = base.wrapping_add(offset);
         }
     }
 }
@@ -540,14 +544,15 @@ mod tests {
     }
 
     #[test]
-    fn indices_at_the_top_of_the_range_do_not_overflow() {
+    fn renumbering_wraps_past_the_top_of_the_range_in_order() {
         let mut h = Harness::with_options(|o| o.renumber_windows = true);
-        h.state.config.windows.base_index = u32::MAX - 1;
+        h.state.config.windows.base_index = u32::MAX;
         h.create(None);
         h.new_window(0, false);
         h.new_window(0, false);
+        assert_eq!(indices(&h), [(W1, 0), (WindowId(2), 1), (W0, u32::MAX)]);
         h.state.pane_exited(P0);
-        assert_eq!(h.session(0).windows.len(), 2);
+        assert_eq!(indices(&h), [(WindowId(2), 0), (W1, u32::MAX)]);
     }
 
     fn kill(pane: u32) -> Command {
