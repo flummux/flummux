@@ -215,3 +215,87 @@ async fn foreground_none_after_exit() {
     wait(&mut child).await;
     assert_eq!(probe.command(), None);
 }
+
+/// `_POSIX_VDISABLE`, which differs between the platforms.
+#[cfg(target_os = "macos")]
+const DISABLED: u8 = 0xff;
+#[cfg(target_os = "linux")]
+const DISABLED: u8 = 0;
+
+fn assert_flags(t: &rustix::termios::Termios) {
+    use rustix::termios::{ControlModes as C, InputModes as I, LocalModes as L, OutputModes as O};
+    assert_eq!(t.input_modes, I::ICRNL | I::IXON | I::IUTF8);
+    assert_eq!(t.output_modes, O::OPOST | O::ONLCR);
+    let cooked = [
+        L::ISIG,
+        L::ICANON,
+        L::IEXTEN,
+        L::ECHO,
+        L::ECHOE,
+        L::ECHOK,
+        L::ECHOCTL,
+        L::ECHOKE,
+    ];
+    assert_eq!(
+        t.local_modes,
+        cooked.into_iter().fold(L::empty(), |a, b| a | b)
+    );
+    assert!(t.control_modes.contains(C::CS8 | C::CREAD | C::HUPCL));
+    assert!(
+        !t.control_modes
+            .intersects(C::PARENB | C::CSTOPB | C::CLOCAL)
+    );
+    assert_eq!((t.input_speed(), t.output_speed()), (38400, 38400));
+}
+
+fn codes<const N: usize>(
+    t: &rustix::termios::Termios,
+    indices: [rustix::termios::SpecialCodeIndex; N],
+) -> [u8; N] {
+    indices.map(|index| t.special_codes[index])
+}
+
+fn assert_control_characters(t: &rustix::termios::Termios) {
+    use rustix::termios::SpecialCodeIndex as V;
+    assert_eq!(
+        codes(t, [V::VINTR, V::VQUIT, V::VSUSP, V::VEOF]),
+        [0x03, 0x1c, 0x1a, 0x04]
+    );
+    assert_eq!(
+        codes(t, [V::VERASE, V::VKILL, V::VWERASE, V::VREPRINT, V::VLNEXT]),
+        [0x7f, 0x15, 0x17, 0x12, 0x16]
+    );
+    assert_eq!(
+        codes(t, [V::VSTART, V::VSTOP, V::VDISCARD]),
+        [0x11, 0x13, 0x0f]
+    );
+    assert_eq!(
+        codes(t, [V::VEOL, V::VEOL2, V::VMIN, V::VTIME]),
+        [DISABLED, DISABLED, 1, 0]
+    );
+    #[cfg(target_os = "macos")]
+    assert_eq!(codes(t, [V::VDSUSP, V::VSTATUS]), [0x19, 0x14]);
+    #[cfg(target_os = "linux")]
+    assert_eq!(codes(t, [V::VSWTC]), [0]);
+    assert_eq!(t.special_codes[V::VERASE], ERASE);
+}
+
+#[test]
+fn slave_attributes_are_explicit() {
+    let pair = open::open(SIZE).expect("open succeeds");
+    let t = rustix::termios::tcgetattr(&pair.slave).expect("tcgetattr succeeds");
+    assert_flags(&t);
+    assert_control_characters(&t);
+}
+
+#[tokio::test]
+async fn erase_removes_a_whole_utf8_character() {
+    let (mut reader, mut writer, mut child) = start_sh(r#"read line; printf '<%s>' "$line""#);
+    writer
+        .write_all("é\x7fx\n".as_bytes())
+        .await
+        .expect("write succeeds");
+    let out = read_all(&mut reader).await;
+    assert!(out.contains("<x>"), "{out:?}");
+    assert!(wait(&mut child).await.success());
+}
