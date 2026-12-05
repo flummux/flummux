@@ -24,11 +24,11 @@ pub struct Fed {
 impl Terminal {
     /// Applies a program's output until a budget of work is spent.
     ///
-    /// The terminal works in steps: one sequence or control, or one run of
-    /// plain text of at most 1 KiB. Each is charged the cells it writes, and
-    /// a reset (RIS) a screen. The feed stops after the step that brings
-    /// the cells written in this call to `budget`; a budget of 0 acts as 1,
-    /// so a feed always takes a step.
+    /// The terminal works in steps: one escape sequence, or a run of up to
+    /// 1 KiB of text and the C0 controls within it, up to the next ESC. Each
+    /// is charged the cells it writes, and a reset (RIS) a screen. The feed
+    /// stops after the step that brings the cells written in this call to
+    /// `budget`; a budget of 0 acts as 1, so a feed always takes a step.
     ///
     /// `consumed` is at most `bytes.len()`. The caller passes
     /// `bytes[consumed..]`, followed by later output, to the next call. A

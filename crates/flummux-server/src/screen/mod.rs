@@ -41,8 +41,9 @@ pub(crate) struct Fed {
 /// A terminal emulator holding one pane's screen.
 pub(crate) trait Screen: Send {
     /// Parses PTY output until the step that brings the cells written to
-    /// `budget`; a budget of 0 acts as 1. A step is one sequence or control,
-    /// or a short run of text, and a reset is charged a screen.
+    /// `budget`; a budget of 0 acts as 1. A step is one escape sequence,
+    /// or a run of up to 1 KiB of text and the C0 controls within it, and a
+    /// reset is charged a screen.
     ///
     /// The caller passes `bytes[consumed..]`, followed by later output, to
     /// the next call. A stop inside a sequence or a character keeps the

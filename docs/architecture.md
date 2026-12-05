@@ -149,13 +149,14 @@ cost at most 1 ms per read and are not charged.
 
 `Terminal::feed_within(bytes, budget)` takes steps until the cells written
 in the call reach `budget`, then stops and returns how many bytes it
-consumed. A step is one sequence or control, or one run of plain text of at
-most 1 KiB, cut at a character boundary. The parser keeps its place, so a
-stop inside a sequence or a character is resumed by the next call with the
-rest of the input. The server's budget is one constant, `FEED_BUDGET`,
-65,536 cells. A turn can overshoot it by one step, so the longest turn is
-the budget plus one sequence, and the sequences are themselves clamped to
-the screen.
+consumed. A step is one escape sequence, or a run of up to 1 KiB of text
+and the C0 controls within it, up to the next ESC, cut at a character
+boundary. The parser keeps its place, so a stop inside a sequence or a
+character is resumed by the next call with the rest of the input. The
+server's budget is one constant, `FEED_BUDGET`, 65,536 cells. A turn can
+overshoot it by one step, so the longest turn is the budget plus one step.
+A sequence is clamped to the screen, but a run can hold up to 1,024 line
+feeds, each of which may scroll a row.
 
 The server keeps what a turn did not take as the pane's backlog and feeds
 it in turns between its other work, as set out under Concurrency below. A
@@ -173,8 +174,9 @@ cells per turn):
 | Turns per read | 171 | 993 | 2,980 |
 | All turns together | 116 ms | 716 ms | 3,990 ms |
 
-The total work is unchanged; it is cut into turns, and the server does its
-other work between them, so expensive output slows only its own pane.
+The total work is about the same (3% more at 500×200). It is cut into
+turns, and the server does its other work between them, so expensive output
+slows only its own pane.
 
 The reader gate costs throughput when reads are small, because each read now
 waits a round trip through the state task. A simulation at 200×60 with
@@ -244,12 +246,13 @@ hold no layout logic.
 - Each PTY reader and each client connection is a separate task that sends
   messages to the state task.
 - Blocking work (PTY syscalls if needed) runs off the async runtime.
-- Pane output is fed in turns of bounded work. Between two turns the state
-  task handles the next queued message (a keystroke, a command, another
-  pane's output, a client attach), because messages and turns alternate in
-  each batch. Every pane with a backlog gets a turn before any gets a
-  second. Frames are built at least every 16 ms, so one may show a read part
-  way through: a terminal draws as it goes.
+- Pane output is fed in turns of bounded work. A read is fed one turn as it
+  is handled; what is left joins the back of the queue. Within a batch,
+  queued turns and messages (a keystroke, a command, another pane's output,
+  a client attach) then alternate. Every pane with a backlog gets a turn
+  before any gets a second. While output is being fed the server renders
+  about every 16 ms, so a frame may show a read part way through: a
+  terminal draws as it goes.
 
 This rules out a whole class of deadlock and race bugs.
 

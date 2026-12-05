@@ -177,9 +177,10 @@ enum Flow {
 /// Pane output is fed in turns of bounded work, and panes with backlogs
 /// take turns in the order their reads came. Within a batch, turns and
 /// messages alternate, so a keystroke, a command or another pane's output
-/// waits for at most one turn. While a backlog is left, the loop yields to
-/// the runtime between batches and then goes on at once: with the next
-/// message if there is one, else with a [`StateMsg::Turn`].
+/// waits for at most one turn, besides the turn a newly arrived read takes
+/// as it is handled. While a backlog is left, the loop yields to the runtime
+/// between batches and then goes on at once: with the next message if there
+/// is one, else with a [`StateMsg::Turn`].
 ///
 /// After each batch `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
