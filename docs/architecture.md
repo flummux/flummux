@@ -409,8 +409,9 @@ state and exits, and the thread ends with the process.
   keystroke; the inbox's 1,024 slots and the forwarder's 64 are not what
   bounds it. A keystroke, Ctrl-C included, waits one turn for each message
   ahead of it, and each of those messages takes at most one turn. So the
-  wait is at most about two turns per flooding pane, plus a render for each
-  frame gap (16 ms) the wait spans. Measured from an `Input` decoded to its
+  wait is at most about two turns per flooding pane, plus one turn for each
+  other message ahead of it (a client's command or attach), plus a render for
+  each frame gap (16 ms) the wait spans. Measured from an `Input` decoded to its
   bytes written to the PTY (400 keystrokes, release build, server under
   `block_on`), median / p99 in ms:
 
