@@ -475,33 +475,39 @@ killing a session.
 
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
-- **Safe on an agent's own panes:** `resize-pane`, `scroll-pane`, `break-pane`
-  and `kill-pane` are allowed on a pane the agent created and are dangerous on
-  any other. A pane's creator is its owner for good, through `break-pane` and
-  a reload.
-- **`zoom-pane` is judged by the panes it hides or reveals**, not by the pane
+- **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`
+  and `pane.kill` are allowed on a pane the agent created and are dangerous on
+  any other. A pane's creator is its owner for good, through breaking a pane
+  out and a reload.
+- **`pane.zoom` is judged by the panes it hides or reveals**, not by the pane
   it zooms: zooming in is allowed when the agent created every pane the zoom
   hides, zooming out when it created the zoomed pane, and in a one-pane window
   when it created that pane. Otherwise it is dangerous.
 - **Dangerous actions** (client control such as detaching, moving a human's
-  focus by selecting a pane or window, and the own-pane kinds and `zoom-pane`
+  focus by selecting a pane or window, and the own-pane kinds and `pane.zoom`
   beyond the panes the agent created) are denied until the user lists them in
   `[agents] allow`. Moving focus redirects a human's keystrokes, so it is
   treated like controlling a client.
 - An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
-  would unzoom a window is checked as `zoom-pane` on the zoomed pane.
+  would unzoom a window is checked as `pane.zoom` on the zoomed pane.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say.
-- The kinds are `new-session`, `split-window` and `new-window` (safe),
-  `resize-pane`, `scroll-pane`, `break-pane` and `kill-pane` (safe on panes the
-  agent created, dangerous on others), `zoom-pane` (safe on the panes it hides
-  or reveals, as above), and `attach-client`,
-  `detach-client`, `resize-client`, `select-pane`, `select-window` and
-  `display-message` (dangerous). `break-pane` that moves focus
-  also needs `select-window`. Text on a human's screen could pass for
-  flummux's own, so `display-message` is dangerous. `if-pane-command` has no
-  kind: the branch that runs is checked.
+- Kinds are capabilities spelled `object.verb` (`pane.zoom`, `pane.focus`,
+  `config.reload`), separate from command names because several sources share
+  one kind: `select-pane`, `last-pane`, a click and a focusing split all need
+  `pane.focus`. An MCP tool maps to a `Command`, and so to its kind and its
+  side-effect kinds (`Command::kind`, `Command::focus_kind`, the unzoom check).
+  A new command reuses a kind when it exercises the same capability; otherwise
+  it adds an `object.verb` and a row to the table in
+  [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
+  `session.new`, `pane.split`, `window.new`. Safe on panes the agent created,
+  dangerous on others: `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`
+  and `pane.zoom` (as above). Dangerous: `client.attach`, `client.detach`,
+  `client.resize`, `pane.focus`, `window.focus` and `client.message`. A
+  `break-pane` that moves focus also needs `window.focus`. Text on a human's
+  screen could pass for flummux's own, so `client.message` is dangerous.
+  `if-pane-command` has no kind: the branch that runs is checked.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every
   pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a shell in a
@@ -512,9 +518,9 @@ killing a session.
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
-- Agents may never run `source-file` unconfirmed, because a reload can change
-  this policy. It is denied by default, `request` is accepted and `allow` is a
-  config error.
+- Agents may never run `config.reload` (`source-file`) unconfirmed, because a
+  reload can change this policy. It is denied by default, `request` is
+  accepted and `allow` is a config error.
 
 ### 2. Typing into panes
 
@@ -534,7 +540,7 @@ the full reference:
 
 ```toml
 [agents]
-allow = ["select-pane"]            # dangerous kinds here trigger the warning
+allow = ["pane.focus"]             # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"

@@ -46,8 +46,9 @@ Once agents connect, by default:
 - They type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
-- `source-file` can never be allowed unconfirmed, because a reload can change
-  the policy. Listing it in `allow` is a config error.
+- `config.reload` (the `source-file` command) can never be allowed
+  unconfirmed, because a reload can change the policy. Listing it in `allow`
+  is a config error.
 - A dangerous grant (a dangerous kind in `allow`, or `input = "any"`) produces
   a warning each time the config is loaded, unless `warning = false`.
 
@@ -68,7 +69,7 @@ Every pane has the server's socket in its environment (`FLUMMUX`, with
 included, can run the flummux command line as you: `flummux kill-pane`,
 `flummux send-keys`, `flummux select-pane`. That includes
 `flummux source-file`, so a process that can write your config file can change
-the policy. The rule that agents never run `source-file` unconfirmed holds for
+the policy. The rule that agents never run `config.reload` unconfirmed holds for
 the agent interface only. If you rely on `[agents]`, deny the `flummux` command
 in the agent's own permission system, and keep the agent's shell from reaching
 the socket by other means, which only isolation such as a sandbox does; see

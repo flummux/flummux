@@ -252,7 +252,12 @@ pub enum Command {
     },
 }
 
-/// The kind of a [`Command`], used by policy and config.
+/// The capability a [`Command`] exercises, which the agent policy checks.
+///
+/// Several commands, keys and side effects can share a kind, and one command
+/// can need two. The [`Display`](fmt::Display) name (`object.verb`) is how
+/// `[agents]`, denials and warnings spell it; `docs/configuration.md` maps
+/// commands to kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CommandKind {
     /// [`Command::NewSession`].
@@ -332,22 +337,22 @@ impl CommandKind {
 impl fmt::Display for CommandKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            CommandKind::NewSession => "new-session",
-            CommandKind::AttachClient => "attach-client",
-            CommandKind::DetachClient => "detach-client",
-            CommandKind::ResizeClient => "resize-client",
-            CommandKind::SendInput => "send-input",
-            CommandKind::SplitPane => "split-window",
-            CommandKind::NewWindow => "new-window",
-            CommandKind::SelectPane => "select-pane",
-            CommandKind::SelectWindow => "select-window",
-            CommandKind::ResizePane => "resize-pane",
-            CommandKind::ZoomPane => "zoom-pane",
-            CommandKind::KillPane => "kill-pane",
-            CommandKind::BreakPane => "break-pane",
-            CommandKind::ScrollPane => "scroll-pane",
-            CommandKind::DisplayMessage => "display-message",
-            CommandKind::SourceFile => "source-file",
+            CommandKind::NewSession => "session.new",
+            CommandKind::AttachClient => "client.attach",
+            CommandKind::DetachClient => "client.detach",
+            CommandKind::ResizeClient => "client.resize",
+            CommandKind::SendInput => "pane.input",
+            CommandKind::SplitPane => "pane.split",
+            CommandKind::NewWindow => "window.new",
+            CommandKind::SelectPane => "pane.focus",
+            CommandKind::SelectWindow => "window.focus",
+            CommandKind::ResizePane => "pane.resize",
+            CommandKind::ZoomPane => "pane.zoom",
+            CommandKind::KillPane => "pane.kill",
+            CommandKind::BreakPane => "pane.break",
+            CommandKind::ScrollPane => "pane.scroll",
+            CommandKind::DisplayMessage => "client.message",
+            CommandKind::SourceFile => "config.reload",
         })
     }
 }

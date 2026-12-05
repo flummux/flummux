@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn warnings_are_exposed() {
         let mut config = Config::default();
-        config.agents.allow = vec!["select-pane".to_owned()];
+        config.agents.allow = vec!["pane.focus".to_owned()];
         let resolved = ServerConfig::resolve(&config, None).unwrap();
         assert_eq!(resolved.warnings().len(), 1);
         assert_eq!(ServerConfig::defaults(None).warnings(), [] as [String; 0]);
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn warnings_join_policy_and_prefix_clashes() {
         let mut config = Config::default();
-        config.agents.allow = vec!["select-pane".to_owned()];
+        config.agents.allow = vec!["pane.focus".to_owned()];
         config.options.prefix = "c".to_owned();
         let warnings = ServerConfig::resolve(&config, None).unwrap().warnings();
         assert_eq!(warnings.len(), 2);

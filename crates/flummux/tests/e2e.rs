@@ -546,11 +546,11 @@ async fn missing_default_config_is_fine() {
 #[tokio::test]
 async fn dangerous_allow_warns_but_starts() {
     let h = Harness::new("c5");
-    h.write_default_config("[agents]\nallow = [\"select-pane\"]\n");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
     let (status, out) = h.run_to_end(NEW_DETACHED).await;
     assert!(status.success(), "{out}");
     assert!(
-        out.contains("agents may run dangerous actions: select-pane"),
+        out.contains("agents may run dangerous actions: pane.focus"),
         "{out}"
     );
     assert!(out.contains("warning = false"), "{out}");
@@ -576,7 +576,7 @@ async fn starts_silently(name: &str, config: &str) {
 async fn warning_false_silences_the_warning() {
     starts_silently(
         "c6",
-        "[agents]\nallow = [\"select-pane\"]\nwarning = false\n",
+        "[agents]\nallow = [\"pane.focus\"]\nwarning = false\n",
     )
     .await;
 }
