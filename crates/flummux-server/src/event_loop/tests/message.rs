@@ -109,7 +109,10 @@ async fn a_message_shown_while_the_client_is_behind_is_in_the_frame_it_takes() {
     let rig = showing("hello");
     let mut rx = rig.connect_real(1, 3).await;
     rig.request(1, new_session(true)).await;
+    rig.settle().await;
+    latest(&mut rx).expect("the attach frame is waiting");
     rig.output(b"x").await;
+    rig.settle().await;
     rig.input(1, b"\x02m").await;
     rig.settle().await;
     let it = latest(&mut rx).expect("a frame is waiting");
