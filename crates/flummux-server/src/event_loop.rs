@@ -26,8 +26,9 @@ use crate::state::{Effect, ReloadEnv, StartReply, State};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
-/// `read_task`), so a flood does not fill the inbox: a keystroke waits behind
-/// at most one read per pane with output.
+/// `read_task`), so a flood fills the inbox only when more than `INBOX` panes
+/// print at once: a keystroke waits behind at most one read per pane with
+/// output.
 pub(crate) const INBOX: usize = 1024;
 /// How many messages other than frames may queue for one client before more
 /// are refused; a client's frames take one slot (see `outbox`).
