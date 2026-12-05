@@ -27,6 +27,9 @@ checked against the code. The long-form reference is
 7. Do not invent keys, options, kind names or command lines. If something is
    not in this page, it is not supported (see
    [Not supported](#not-supported)).
+8. Do not use the `flummux` command line from a shell to do what `[agents]`
+   denies you. See
+   [What the policy does not cover](#what-the-policy-does-not-cover).
 
 ## Where the file is
 
@@ -257,6 +260,25 @@ Grants that trigger a warning: a dangerous kind in `allow`, and
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
 Narrowing access, for example adding to `deny`, is safe to do when asked.
 
+### What the policy does not cover
+
+The policy governs what you do through your flummux tools (the MCP bridge,
+`flummux mcp`, which is not built yet). It does not govern the command line.
+`flummux <command line>` runs as the user who owns the socket, whichever pane
+it names, and is never checked against `[agents]`. Every pane has `$FLUMMUX`
+and `$FLUMMUX_PANE` in its environment, so with a shell in a pane you could
+run `flummux select-pane -L`, `flummux kill-pane`,
+`FLUMMUX_PANE=%0 flummux send-keys ...` or `flummux source-file`.
+
+- Do not use the `flummux` command line from a shell to do what the policy
+  would deny you through your tools.
+- Do not tell the user the policy makes something impossible when a shell can
+  do it. Say it is denied to your tools, and that what your shell may run is
+  decided by your own permission system.
+
+The user-facing version is in
+[configuration.md](configuration.md#what-the-policy-does-not-cover).
+
 ## Validating a change
 
 The check that works today starts a throwaway server with its own socket. Use
@@ -280,7 +302,8 @@ name in the socket directory (under `$XDG_RUNTIME_DIR` or `$TMPDIR`), which
 are safe to delete.
 
 Do not run the check against the user's own server name, and do not run
-`source-file` yourself: you cannot, and it would not check anything.
+`source-file` yourself: the policy denies it to you, and it would not check
+anything.
 
 ## Checklist for editing a config
 
@@ -376,9 +399,7 @@ Do not write these. They are errors or do nothing.
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
-`flummux <command line>` (for example `flummux select-pane -L`) runs one
-command line as the human who owns the socket. It is not checked against
-`[agents]`, so do not use it to get around the policy. The MCP bridge
-(`flummux mcp`) and the rest of the scripting commands are planned for
-milestone 4 and do not exist yet. Do not write config that depends on them.
+The MCP bridge (`flummux mcp`) and the rest of the scripting commands are
+planned for milestone 4 and do not exist yet. Do not write config that depends
+on them.
 `choose-tree`, `join-pane`, the status bar and copy mode are milestone 5.

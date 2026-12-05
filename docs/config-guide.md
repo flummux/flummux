@@ -320,8 +320,12 @@ for at least 1 ms so that reports split across two reads stay whole.
 
 AI agents are subject to a policy that is safe by default. They may create
 sessions, windows and panes, resize and zoom panes, and type into panes they
-created. They may not move your focus or control your terminal. `[agents]`
-changes that. You have three lists, which name command kinds:
+created. They may not move your focus or control your terminal. The policy
+covers what an agent does through its flummux tools, not what a shell in a pane
+can run with the `flummux` command: see
+[what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
+`[agents]` changes the defaults. You have three lists, which name command
+kinds:
 
 - `allow`: agents may run these.
 - `request`: agents need your confirmation.
@@ -388,7 +392,8 @@ Reloading can change the policy. An agent that could edit a file and reload it
 could grant itself anything. So agents may never run `source-file` unconfirmed.
 It is denied by default. You can move it to `request`, which will ask you each
 time once the confirmation prompt exists (today it is denied). Listing it in
-`allow` is an error. Listing it in `deny` is accepted.
+`allow` is an error. Listing it in `deny` is accepted. This holds for the agent
+interface: a shell in a pane can still run `flummux source-file`.
 
 ## Reading a config error
 
@@ -454,6 +459,5 @@ These are deliberately not built yet.
 - The confirmation prompt, so `request` and `input = "confirm"` deny for now.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.
-- Today the CLI runs one command line at a time (`flummux select-pane -L`) as
-  you, with no `[agents]` check. The MCP bridge and the rest of the scripting
-  commands arrive in milestone 4.
+- The MCP bridge and the scripting commands beyond `flummux <command line>`
+  arrive in milestone 4.

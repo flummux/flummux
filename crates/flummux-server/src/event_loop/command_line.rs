@@ -1,5 +1,8 @@
 //! Commands sent by `flummux <command>` from a shell, rather than typed as
 //! keys by an attached client.
+//!
+//! They run as the human who owns the socket (`Actor::Human`), whatever pane
+//! they name. `[agents]` governs the agent interface, not the command line.
 
 use flummux_protocol::ServerMessage;
 
@@ -27,8 +30,9 @@ enum CommandLineFailure {
 }
 
 impl State {
-    /// Runs the command line `args` for the command-line client `client`,
-    /// aimed at `pane` or, without one, at the most recently used session.
+    /// Runs the command line `args` as the human, for the command-line client
+    /// `client`, aimed at `pane` or, without one, at the most recently used
+    /// session.
     ///
     /// The result is the reply to send, except for a `source-file`, which
     /// replies once the file has been read.
