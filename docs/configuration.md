@@ -131,13 +131,13 @@ may be in both tables.
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
 pane except the prefix, and outside a paste. With one, a key that is not bound
-still reaches the pane byte for byte, as typed. An Escape is held for `escape-time` (at least
-1 ms), as in tmux, so that an arrow key split across two reads is still one
-key and cannot fire a binding on its last byte. Bytes that arrive in one read are
-always read as one sequence, so `ESC` followed by `C-\` is the unbound key
-`M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
-bound, then `ESC [` and nothing more) is forwarded once `escape-time` has
-passed, and never sooner than 1 ms.
+still reaches the pane byte for byte, as typed. An Escape is held for
+`escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
+reads is still one key and cannot fire a binding on its last byte. Bytes that
+arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
+is the unbound key `M-C-\`, not an `ESC` and a `C-\`. A key that stops part
+way (a `M-` key bound, then `ESC [` and nothing more) is forwarded once
+`escape-time` has passed, and never sooner than 1 ms.
 
 Pastes are never read as keys. While the active pane asks for bracketed paste
 (mode 2004), the client turns it on in the host terminal, which then wraps each
@@ -193,8 +193,8 @@ A backslash before a blank, or at the end of the line, is a backslash, so
 digit `0` to `7`, `u` or `U` starts a numeric escape, and one that does not
 match the table, such as `\4`, `\08` or `\u12`, is an error. A backslash
 before any other character is that character: `\\`, `\"`, `\'`, `\;` and `\$`
-give `\`, `"`, `'`, `;` and `$`. A regular expression is best in single quotes, since
-double quotes take its backslashes.
+give `\`, `"`, `'`, `;` and `$`. A regular expression is best in single quotes,
+since double quotes take its backslashes.
 
 **Semicolons.** `;` is reserved for command sequences, which flummux does not
 have yet. An unquoted `;` is an error. Write `\;` or `';'` for the character.
@@ -203,7 +203,9 @@ have yet. An unquoted `;` is an error. Write `\;` or `';'` for the character.
 `-h -d`. A flag that takes a value takes the rest of its word or else the next
 word: `-t :.+` and `-t:.+` are the same. Flags end at the first argument or at
 `--`, so `send-keys -l -- -n` types `-n`, and in `send-keys ls -la Enter` the
-`-la` is text. Which flags a command allows together is up to the command.
+`-la` is text. A `--` after the first argument is an argument like any other
+word, in every command. Which flags a command allows together is up to the
+command.
 
 **Nesting.** An argument that is a command line (a branch of `if-pane-command`)
 is one quoted word, parsed by the same rules, to any depth. Quote it with
@@ -228,7 +230,8 @@ g = "display-message 'two  spaces'"                  # quote a blank; a\ b is tw
 **From the shell.** `flummux <command line>` gets its words from the shell.
 Each argument is one word as is: no quotes or escapes are processed again,
 except that a trailing `;` is reserved (`'a\;'` gives `a;`). A branch is still
-a command line: `flummux if-pane-command vim 'send-keys "a b"' 'select-pane -L'`.
+a command line:
+`flummux if-pane-command vim 'send-keys "a b"' 'select-pane -L'`.
 
 **Differences from tmux.**
 
@@ -261,11 +264,12 @@ a command line: `flummux if-pane-command vim 'send-keys "a b"' 'select-pane -L'`
 | `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
-| `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
+| `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program-n'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
-`source`, `killp`, `breakp`, `display`, `last`, `lastp`, `next`, `prev` and `detach`.
+`source`, `killp`, `breakp`, `display`, `last`, `lastp`, `next`, `prev` and
+`detach`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -302,6 +306,10 @@ start of a key sequence by waiting `escape-time`; see below.
 `prefix` and `prefix2` must each be a one-byte key (a character or `C-letter`);
 `prefix2 = "none"` disables the second one. `prefix = "C-Up"` or `"none"` is an
 error.
+
+A focus report, or a mouse report that carries on a gesture (motion, a drag, a
+release), arriving between the prefix and its key leaves the prefix pending. A
+button press or a wheel turn ends it, as in tmux.
 
 Choose a control key. A printable prefix that also occurs inside terminal
 escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
@@ -416,9 +424,9 @@ for at least 1 ms, as with `mouse`.
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
 and commands share the server and take turns, so expensive output (for example
 `CSI n b`, REP, repeated) holds anything else up for at most a turn at a time,
-while its own pane takes as many turns as it needs. The
-program is held back by its terminal: at most one read (64 KiB) per pane
-waits to be fed. Memory stays bounded. See
+while its own pane takes as many turns as it needs. The program is held back by
+its terminal: at most one read (64 KiB) per pane waits to be fed. Memory stays
+bounded. See
 [terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
 
 ### Styles
@@ -479,8 +487,10 @@ not cover the command line: see
   windows too, since each holds a pane. `0` lets agents create none. The lists
   do not lift it, and no value means unlimited: to lift it in practice, set a
   large number such as `pane-limit = 1000`.
-- A dangerous kind in `allow`, or `input = "any"`, produces a warning each time
-  the config is loaded, for example `agents may run dangerous actions:
+- A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
+  a warning each time the config is loaded. Those kinds are every dangerous
+  kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
+  `pane.break`, `pane.kill`). For example `agents may run dangerous actions:
   pane.focus, client.detach (set warning = false in [agents] to hide this)`.
   `warning = false` turns it off. The client that starts the server prints it to
   stderr and carries on; the server logs it at start and on every reload.
@@ -489,13 +499,13 @@ not cover the command line: see
 
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
-| `session.new` | `flummux new` | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d` | dangerous: denied | dangerous: denied |
+| `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
-| `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed | safe: allowed |
+| `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane | dangerous: denied | dangerous: denied |
 | `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
@@ -512,7 +522,9 @@ Keys, the mouse and the command line run as you and are never checked: the
 An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
 would unzoom a window is checked as `pane.zoom` on the zoomed pane. A program
 exiting in a hidden pane unzooms its window, as in tmux, and the policy does
-not govern a program exiting.
+not govern a program exiting. Selecting another pane of a zoomed window unzooms
+it too, as in tmux, but is checked only as `pane.focus`, so allowing
+`pane.focus` also lets an agent unzoom any window.
 
 A kind that is safe on an agent's own panes is dangerous on others: listing it
 in `allow` grants it on every pane and warns; `deny` and `request` refuse it on
