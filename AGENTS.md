@@ -20,8 +20,8 @@ ones are checked in review.
 | Code is formatted with rustfmt (`rustfmt.toml`) | CI |
 | Formatting, clippy (pedantic, `-D warnings`), tests, rustdoc warnings, **code duplication**, supply chain, unused deps all pass | CI (`.github/workflows/ci.yml`) |
 | `unsafe` appears only in `crates/flummux-pty/src/spawn.rs` and `foreground.rs`; every other crate root has `#![forbid(unsafe_code)]` | `scripts/check-unsafe-confinement.sh`, run by CI |
-| The workspace compiles with the declared `rust-version` (`Cargo.toml`) | CI's `msrv` job (Linux) |
-| Nothing is merged unless CI passes on macOS and Linux | Required status checks on `main` |
+| The workspace compiles with the declared `rust-version` (`Cargo.toml`) | CI's `msrv` job (Linux; runs on every pull request, not a required check) |
+| Nothing is merged into `main` unless CI's `gate` job passes on macOS and Linux | Required status checks on `main` (the two `gate` jobs) |
 
 **Code duplication** is checked by jscpd (`.jscpd.json`). It rejects exact
 copies, copies with renamed identifiers, and functions whose syntax trees are
@@ -36,9 +36,10 @@ independent: each depends only on shared leaf crates (`flummux-protocol`,
 `flummux-term`), and only the `flummux` binary knows about all of them. If a
 change needs one of them to call another, move the shared logic down into a
 leaf crate or send it over the protocol. Third-party crates stay confined to
-the crate that wraps them, and every crate inherits the workspace lints.
-Adding a crate or a dependency between crates is a design decision: raise it,
-don't make it silently.
+the crate that wraps them, and every crate inherits the workspace lints. CI
+does not check them; they are checked in review. Adding a crate or a
+dependency between crates is a design decision: raise it, don't make it
+silently.
 
 **No suppressing failures.** Do not add `#[allow(...)]`, raise lint
 thresholds, mark tests `#[ignore]`, or use `--no-verify` to get a change
@@ -90,9 +91,9 @@ reason is itself a lint error.
   stay true when the code changes.
 - No comments that narrate what the code does: if it is hard to follow,
   refactor it (name a constant, extract a function). A comment that records
-  why a choice was made belongs in the commit message; a hack it would justify gets
-  fixed instead. Comments that explain a constraint the code must keep (an
-  ordering, a platform quirk, a `SAFETY` argument) stay.
+  why a choice was made belongs in the commit message; a hack it would
+  justify gets fixed instead. Comments that explain a constraint the code
+  must keep (an ordering, a platform quirk, a `SAFETY` argument) stay.
 
 **Dependencies**
 - Don't add a dependency for something a few lines of code can do. When you add
@@ -118,5 +119,6 @@ cargo machete
 cargo test -p <crate>       # fast inner loop
 ```
 
-Required tools: stable Rust (pinned in `rust-toolchain.toml`), `cargo-deny`,
-`cargo-machete`, Node.js (for `npx jscpd`).
+Required tools: stable Rust (`rust-toolchain.toml` selects the stable channel
+and pins no version; `rust-version` in `Cargo.toml` is the oldest supported),
+`cargo-deny`, `cargo-machete`, Node.js (for `npx jscpd`).

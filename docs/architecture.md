@@ -23,7 +23,8 @@ output.
 - Being a terminal emulator.
 - Windows support. Only macOS and Linux are targeted.
 - Reading `.tmux.conf`. Configuration is TOML.
-- Filtering the shell commands an agent types into a pane (see [Safety](#safety)).
+- Filtering the shell commands an agent types into a pane (see
+  [Safety](#safety)).
 
 ## Processes
 
@@ -44,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Planned for milestone 4; it does not exist yet. Speaks MCP over stdio to the agent and the flummux protocol to the server. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -91,7 +92,7 @@ Consequences:
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
-| `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
+| `flummux-mcp` | Planned for milestone 4; it does not exist yet, and the workspace's members are the other seven crates. MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
@@ -109,16 +110,21 @@ Dependency direction:
    flummux-server ──► flummux-term ──► flummux-protocol   (the server's emulator)
 ```
 
+`flummux-mcp` is planned for milestone 4 and does not exist yet, so its place
+in the diagram is where it will go.
+
 The client and MCP bridge depend only on `flummux-protocol`. The server also
 depends on `flummux-config`, `flummux-pty` and `flummux-term`. `flummux-term`
 depends only on `flummux-protocol`, whose cell types it uses. The front ends
 never call into the server's code or each other's: they talk to the server
 over the socket. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
-crates, are checked in review.
+crates, are checked in review: CI does not check them, and a reviewer reads
+each crate's `Cargo.toml` against them. The confinement of `rmcp` applies once
+`flummux-mcp` exists.
 
 `fuzz/` is a `cargo fuzz` package outside the workspace, with its own
-lockfile, so `cargo deny` and `cargo archcheck` do not cover it. Each target
+lockfile, so `cargo deny` does not cover it. Each target
 calls the `fuzz` module of its subject crate, which is test support and not
 supported API, and which `cargo test` also runs over the committed seeds. The
 emulator target sits on `flummux-term` itself because its invariants live
@@ -203,12 +209,13 @@ the option.
 **Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
 thin pointer that is null when there are none; a cell that has marks also
 allocates 16 bytes plus 4 per mark. History lines keep their cells
-only up to the last non-blank one (a cell equal to `Cell::default()` with no
-wrap end), and empty lines share one row. Reflow pads lines back to the width
+only up to the last non-blank one (a cell equal to `Cell::default()` that
+carries no end: no wrap and no wide-character padding), and empty lines share
+one row. Reflow pads lines back to the width
 while it runs, so a resize briefly holds every line at full width. Measured
 with a counting allocator, 24-row panes, bytes per line of history:
 
-| Pane | Before | After |
+| Case | Before | After |
 |---|---|---|
 | `Cell` size | 40 B | 24 B |
 | 80 columns, 2000 lines, full-width lines | 3,309 B (6.63 MB) | 2,015 B (4.03 MB) |
@@ -360,18 +367,23 @@ in brackets, the share a write-and-scroll flag would mark.
 Per-row dirty flags would not help the cases that cost time. They save
 nearly all the work only when one row changes (a prompt, typing), where
 frames are rare and already cheap. In floods, full-screen redraws and
-repaints every row is scrolled or rewritten, so a flag marks every row and
+repaints, every row is scrolled or rewritten, so a flag marks every row and
 saves nothing. They are worth revisiting only if a case appears where frames
 are frequent and most rows stay unchanged.
 
-During a flood from one pane the server renders once per PTY read (1 KiB on macOS), not
-once per 16 ms, so frame building takes 11–84 % of the state task's time.
-Pacing frames, rendering at most once per short interval while output keeps
-arriving, is the change the profile points at: in the same runs, pacing at 4
-or 16 ms cut the render share to 0.1–40 %. It delays an echo by up to the
-interval, so it is a separate decision, not made here.
+During a flood from one pane the server renders once per PTY read (1 KiB on
+macOS), not once per 16 ms, so frame building takes 11–84 % of the state
+task's time. Pacing frames, rendering at most once per short interval while
+output keeps arriving, is the change the profile points at: in the same runs,
+pacing at 4 or 16 ms cut the render share to 0.1–40 %. It delays an echo by up
+to the interval, so it is a separate decision, not made here.
 
-Round-trip tests in the `flummux` crate check the two halves together: they feed output to a pane's emulator, paint every frame the server would send, feed the painted bytes to a second emulator and compare the screens cell by cell and the cursor. The server's `LonePane` and the client's `FramePainter` exist only for them, take and give only bytes and protocol types, and reach no server or client state.
+Round-trip tests in the `flummux` crate check the two halves together: they
+feed output to a pane's emulator, paint every frame the server would send, feed
+the painted bytes to a second emulator and compare the screens cell by cell and
+the cursor. The server's `LonePane` and the client's `FramePainter` exist only
+for them, take and give only bytes and protocol types, and reach no server or
+client state.
 
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it two slots: the unpainted
@@ -500,9 +512,10 @@ state and exits, and the thread ends with the process.
   ahead of the 16 ms frame gap. A due one is acted on there, and the batch
   ends and renders. So a timer is acted on at most one step late: the turn
   and the message under way when it came due (a turn is at most about
-  1.5 ms at 500×200, as measured above), or a render under way. A held synchronized update (mode 2026) is therefore
-  drawn within 150 ms plus that step and the render that shows it, however
-  much output is queued. It is not a strict 150 ms.
+  1.5 ms at 500×200, as measured above), or a render under way. A held
+  synchronized update (mode 2026) is therefore drawn within 150 ms plus that
+  step and the render that shows it, however much output is queued. It is not a
+  strict 150 ms.
 - Pane sizes are applied in the render that ends a batch (a hidden window's
   only once it is shown), so the latest size wins. That is once per batch
   unless the render finds a client gone: it then renders again, and if
@@ -624,7 +637,8 @@ warning = true                     # warn when agents are granted dangerous acti
    - **3.3, flummux-term (done):** our own terminal emulator in place of
      `alacritty_terminal`, with synchronized updates (mode 2026) held for
      150 ms (released within one step of the state task after that; see
-     Concurrency), coalesced rendering under heavy output, and each client
+     Concurrency), rendering coalesced when a backlog spans turns (a flood the
+     state task keeps up with is still rendered once per read), and each client
      frame painted as one synchronized update.
 4. **CLI commands and the MCP bridge**, with policy enforcement and attribution
    of MCP agents. The CLI already runs any parseable command line except
