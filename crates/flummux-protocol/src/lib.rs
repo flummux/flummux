@@ -7,6 +7,7 @@
 
 mod codec;
 mod frame;
+pub mod fuzz;
 mod handshake;
 mod message;
 mod socket;
