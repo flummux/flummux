@@ -1,5 +1,5 @@
-//! What the event loop needs from the state besides `dispatch`: feeding pane
-//! output into screens, decoding client keys and delivering frames.
+//! What the event loop needs from the state besides `dispatch`: decoding
+//! client keys, holding synchronized updates and delivering frames.
 //!
 //! Nothing here waits. Client outboxes are only ever offered messages with
 //! `try_send`, and pane input and sizes go through channels whose senders
@@ -17,7 +17,6 @@ use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, Message, PaneId, SessionId};
-use crate::pty::input::Refused;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
@@ -377,54 +376,6 @@ impl State {
             window: window.id,
             pane: window.active,
         })
-    }
-
-    /// Feeds a pane's output to its screen and writes the terminal's replies
-    /// (such as cursor position reports) back to the pane. Only output in a
-    /// session's active window changes what its clients see. A held update
-    /// is drawn as it stood when it began, and has [`SYNC_TIMEOUT`] from
-    /// then; one beginning in the read that ended another starts afresh.
-    pub(crate) fn pane_output(&mut self, pane: PaneId, bytes: &[u8]) {
-        let Some(loc) = self.locate(pane) else {
-            // Output can race the pane's removal; there is nothing to draw.
-            tracing::debug!(%pane, "output from an unknown pane dropped");
-            return;
-        };
-        let Some(session) = self.sessions.get_mut(&loc.session) else {
-            return;
-        };
-        let active = session.active == loc.window;
-        let Some(window) = session.windows.get_mut(&loc.window) else {
-            return;
-        };
-        let shown = active && window.shows(pane);
-        let Some(target) = window.panes.get_mut(&pane) else {
-            return;
-        };
-        let epoch = target.screen.sync_epoch();
-        let replies = target.screen.feed(bytes);
-        let held = target.screen.sync_open();
-        let began = target.screen.sync_epoch() != epoch;
-        target.sync_since = match target.sync_since {
-            _ if !held => None,
-            Some(since) if !began => Some(since),
-            _ => Some(self.clock.now()),
-        };
-        if shown && (began || !held) {
-            session.dirty = true;
-        }
-        if replies.is_empty() {
-            return;
-        }
-        match target.handle.input.write(replies) {
-            Ok(()) => {}
-            Err(Refused::Full) => {
-                tracing::warn!(%pane, "pane input backlog full; terminal reply dropped");
-            }
-            Err(Refused::Gone) => {
-                tracing::debug!(%pane, "pane is gone; terminal reply dropped");
-            }
-        }
     }
 
     /// Ends `session` because nothing in it is left running, telling its

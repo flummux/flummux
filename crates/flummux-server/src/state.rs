@@ -1,6 +1,6 @@
 //! The server's state and the one place it changes: [`State::dispatch`].
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
@@ -11,6 +11,7 @@ use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
 use crate::policy::{self, PaneOwner};
 use crate::pty::PaneSpawner;
+use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
 mod arrange;
@@ -19,6 +20,7 @@ mod focus;
 #[cfg(test)]
 mod harness;
 mod mouse;
+mod output;
 mod panes;
 mod reload;
 mod sessions;
@@ -26,6 +28,7 @@ mod sizing;
 mod spawn;
 mod windows;
 
+use output::Backlog;
 pub(crate) use reload::{Effect, ReloadEnv};
 use spawn::Start;
 
@@ -68,6 +71,11 @@ pub(crate) struct State {
     reloads_issued: u64,
     /// The latest reload, until its result arrives.
     pending_reload: Option<reload::PendingReload>,
+    /// The output read from panes and not yet fed, in the order the panes'
+    /// turns come. At most one per pane.
+    backlogs: VecDeque<Backlog>,
+    /// How many cells one turn of a pane's output may write.
+    feed_budget: usize,
 }
 
 impl State {
@@ -97,6 +105,18 @@ impl State {
             effects: Vec::new(),
             reloads_issued: 0,
             pending_reload: None,
+            backlogs: VecDeque::new(),
+            feed_budget: FEED_BUDGET,
+        }
+    }
+
+    /// This state with turns of pane output that write `cells` cells, so a
+    /// test can watch a read fed over several turns.
+    #[cfg(test)]
+    pub(crate) fn with_feed_budget(self, cells: usize) -> State {
+        State {
+            feed_budget: cells,
+            ..self
         }
     }
 

@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
-use tokio::sync::mpsc::{self, error::TrySendError};
+use tokio::sync::mpsc::{
+    self,
+    error::{TryRecvError, TrySendError},
+};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 
@@ -60,7 +63,8 @@ pub(crate) enum StateMsg {
         /// Who left.
         client: ClientId,
     },
-    /// A pane printed something or exited.
+    /// A pane printed something or exited. Its output is fed in turns, so a
+    /// read that leaves a backlog is not all fed when this is handled.
     Pane(PaneEvent),
     /// A connection that was counted as pending ended. Only a wake-up: it
     /// lets a server that was waiting on that connection re-check whether it
@@ -72,6 +76,9 @@ pub(crate) enum StateMsg {
     /// The state's next deadline came. Sent by [`run_state`] itself, and by
     /// tests that move their clock.
     Deadline,
+    /// A pane with a backlog is due a turn. Made by [`run_state`] itself
+    /// when its inbox is empty; never sent.
+    Turn,
     /// Highlights a pane or clears its highlight. Nothing in the server
     /// sets highlights yet, so only tests send this.
     #[cfg(test)]
@@ -167,6 +174,14 @@ enum Flow {
 /// already queued behind it, until a frame is due (see [`drain_queued`]).
 /// Clients get one frame per batch.
 ///
+/// Pane output is fed in turns of bounded work, and panes with backlogs
+/// take turns in the order their reads came. Within a batch, turns and
+/// messages alternate, so a keystroke, a command or another pane's output
+/// waits for at most one turn, besides the turn a newly arrived read takes
+/// as it is handled. While a backlog is left, the loop yields to the runtime
+/// between batches and then goes on at once: with the next message if there
+/// is one, else with a [`StateMsg::Turn`].
+///
 /// After each batch `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
 pub(crate) async fn run_state(
@@ -179,9 +194,13 @@ pub(crate) async fn run_state(
     // Remembered across wake-ups: a removal emptied the state, and the server
     // is waiting for pending connections to decide whether to exit.
     let mut candidate = false;
-    while let Some(msg) = next_message(state.until_deadline(), &mut rx).await {
+    while let Some(msg) = next_message(state.until_deadline(), state.has_backlog(), &mut rx).await {
         let started = state.now();
-        let mut flow = handle_one(&mut state, msg, &inbox);
+        let mut flow = match msg {
+            // `drain_queued` takes this turn, so that a message comes next.
+            StateMsg::Turn => Flow::Continue,
+            msg => handle_one(&mut state, msg, &inbox),
+        };
         if flow != Flow::Stop {
             flow = flow.max(drain_queued(&mut state, &mut rx, &inbox, started));
         }
@@ -197,25 +216,35 @@ pub(crate) async fn run_state(
 }
 
 /// The next message for the state: the first one in the inbox, or
-/// [`StateMsg::Deadline`] once `until_deadline` has passed. `None` when the
-/// inbox is closed and empty.
+/// [`StateMsg::Deadline`] once `until_deadline` has passed. When
+/// `turn_waiting`, it does not wait: an empty inbox gives
+/// [`StateMsg::Turn`]. `None` when the inbox is closed and empty.
 ///
 /// A deadline that has already passed comes first, so a flood of messages
-/// cannot hold it back; the messages wait at most one batch.
+/// or turns cannot hold it back; the messages wait at most one batch.
 async fn next_message(
     until_deadline: Option<Duration>,
+    turn_waiting: bool,
     rx: &mut mpsc::Receiver<StateMsg>,
 ) -> Option<StateMsg> {
-    let Some(wait) = until_deadline else {
-        return rx.recv().await;
-    };
-    if wait.is_zero() {
-        // A deadline can stay due across passes, so yield here: without an
-        // await, returning at once would starve the other tasks on this
-        // thread.
+    // A deadline or a turn can stay due across passes, so these yield
+    // first: without an await, returning at once would starve the other
+    // tasks on this thread.
+    if until_deadline.is_some_and(|wait| wait.is_zero()) {
         tokio::task::yield_now().await;
         return Some(StateMsg::Deadline);
     }
+    if turn_waiting {
+        tokio::task::yield_now().await;
+        return match rx.try_recv() {
+            Ok(msg) => Some(msg),
+            Err(TryRecvError::Empty) => Some(StateMsg::Turn),
+            Err(TryRecvError::Disconnected) => None,
+        };
+    }
+    let Some(wait) = until_deadline else {
+        return rx.recv().await;
+    };
     tokio::select! {
         msg = rx.recv() => msg,
         () = tokio::time::sleep(wait) => Some(StateMsg::Deadline),
@@ -275,11 +304,13 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
     flow
 }
 
-/// Handles the messages already queued in `rx`, without rendering, until the
-/// queue is empty, a message stops the loop, or a frame is due for changes
-/// that began at `started`. Returns the batch's flow: [`Flow::Stop`] if any
-/// message stopped, else [`Flow::Removed`] if any removed, else
-/// [`Flow::Continue`]. Messages left in `rx` wait for the next batch.
+/// Takes turns of pane output and handles the messages already queued in
+/// `rx`, without rendering, until neither is left, a message stops the
+/// loop, or a frame is due for changes that began at `started`. Turns and
+/// messages alternate, a turn first; when one runs out the other goes on
+/// alone. Returns the batch's flow: [`Flow::Stop`] if any message stopped,
+/// else [`Flow::Removed`] if any removed, else [`Flow::Continue`]. Turns
+/// and messages left wait for the next batch.
 fn drain_queued(
     state: &mut State,
     rx: &mut mpsc::Receiver<StateMsg>,
@@ -288,10 +319,15 @@ fn drain_queued(
 ) -> Flow {
     let mut flow = Flow::Continue;
     while flow != Flow::Stop && !state.frame_due(started) {
-        let Ok(msg) = rx.try_recv() else {
-            break;
-        };
-        flow = flow.max(handle_one(state, msg, inbox));
+        let turned = state.has_backlog();
+        if turned {
+            state.take_turn();
+        }
+        match rx.try_recv() {
+            Ok(msg) => flow = flow.max(handle_one(state, msg, inbox)),
+            Err(_) if turned => {}
+            Err(_) => break,
+        }
     }
     flow
 }
@@ -399,9 +435,10 @@ pub(crate) fn pty_state(
 }
 
 /// A channel for pane events whose contents are passed on to the state in
-/// order. It waits when the state's inbox is full, so a pane printing faster
-/// than the state can keep up is slowed down rather than buffered without
-/// bound. The state never sends to panes on this path, so it cannot stall.
+/// order. It waits when the state's inbox is full. Each pane's reader also
+/// waits until its last read is fed, so a pane printing faster than the
+/// state can keep up is slowed down rather than buffered without bound. The
+/// state never sends to panes on this path, so it cannot stall.
 fn forward_pane_events(inbox: mpsc::Sender<StateMsg>) -> mpsc::Sender<PaneEvent> {
     let (tx, mut rx) = mpsc::channel(PANE_EVENTS);
     tokio::spawn(async move {
@@ -464,8 +501,8 @@ impl State {
                 self.remove_client(client);
                 Flow::Removed
             }
-            StateMsg::Pane(PaneEvent::Output { pane, bytes }) => {
-                self.pane_output(pane, &bytes);
+            StateMsg::Pane(PaneEvent::Output { pane, bytes, next }) => {
+                self.pane_read(pane, bytes, next);
                 Flow::Continue
             }
             StateMsg::Pane(PaneEvent::Exited { pane }) => {
@@ -487,6 +524,10 @@ impl State {
             }
             StateMsg::Deadline => {
                 self.on_deadline();
+                Flow::Continue
+            }
+            StateMsg::Turn => {
+                self.take_turn();
                 Flow::Continue
             }
             StateMsg::ConfigLoaded { seq, result } => {

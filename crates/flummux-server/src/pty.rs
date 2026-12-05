@@ -27,7 +27,10 @@ const MAX_CHUNK: usize = 64 * 1024;
 /// pane's program can hold in memory by not reading its input.
 pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// How long to keep collecting output after the pane's process has exited, for
-/// a descendant that still holds the slave open.
+/// a descendant that still holds the slave open. Time spent waiting for a read
+/// to be fed does not count, so this is not a wall-clock bound: a descendant
+/// that never stops writing keeps the pane open for this long plus however
+/// long each of its reads takes to feed.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
 /// dropped, before it is killed.
@@ -122,8 +125,25 @@ impl PaneHandle {
     }
 }
 
+/// Held with a read until all of it is fed. Dropping it lets the pane's
+/// reader read again. The receiver resolves, with an error, when it is
+/// dropped.
+#[derive(Debug)]
+pub(crate) struct NextRead {
+    /// Never sent on: only its drop matters.
+    _unfed: oneshot::Sender<()>,
+}
+
+impl NextRead {
+    /// A new `NextRead`, and the receiver the pane's reader waits on.
+    pub(crate) fn new() -> (NextRead, oneshot::Receiver<()>) {
+        let (tx, rx) = oneshot::channel();
+        (NextRead { _unfed: tx }, rx)
+    }
+}
+
 /// Something a pane reports back.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) enum PaneEvent {
     /// The pane printed these bytes.
     Output {
@@ -131,8 +151,13 @@ pub(crate) enum PaneEvent {
         pane: PaneId,
         /// At most 64 KiB of output.
         bytes: Vec<u8>,
+        /// Dropped once all of `bytes` is fed. Until then the pane's reader
+        /// reads nothing more.
+        next: NextRead,
     },
-    /// The pane's process is gone. Sent exactly once, after all output.
+    /// The pane's process is gone. Sent exactly once, after all output and,
+    /// unless the pane's handle was dropped first, once the last output is
+    /// fed.
     Exited {
         /// The pane that ended.
         pane: PaneId,
@@ -337,6 +362,19 @@ impl PaneReader for PtyReader {
 
 /// Forwards output until EOF or hang-up, then reports the exit.
 ///
+/// One read is in flight at a time: after sending an
+/// [`Output`](PaneEvent::Output), the task reads again only once its
+/// [`NextRead`] is dropped, when all of it is fed. Until then the kernel's
+/// PTY buffer fills and holds the program back, so the server never holds
+/// more than one read of a pane's output. Time spent in that wait does not
+/// count against [`EXIT_DRAIN`], so output a program leaves behind as it
+/// exits is still read however long its last read takes to feed, and
+/// `Exited` follows the full feeding of the last read. The drain therefore
+/// bounds the time spent reading and sending after the exit, not the time
+/// until `Exited`: a descendant that never stops writing keeps the pane open
+/// for as long as its reads take to feed. A hang-up ends the
+/// wait at once: nobody wants the rest of a dropped pane's output.
+///
 /// Sending to `events` waits when the state inbox is full. That backpressure
 /// is intentional and bounded by the inbox: a flooding child stalls its own
 /// pane, not the server. A stalled send is not interrupted by the handle being
@@ -379,14 +417,28 @@ async fn read_task<R: PaneReader>(
         match read {
             Ok(0) => break,
             Ok(n) => {
+                let (next, fed) = NextRead::new();
                 let output = PaneEvent::Output {
                     pane,
                     bytes: buf[..n].to_vec(),
+                    next,
                 };
                 if events.send(output).await.is_err() {
                     cancelled = true;
                     break;
                 }
+                let waiting_since = Instant::now();
+                // Both only ever resolve with `Err`: their senders are
+                // dropped, never used.
+                tokio::select! {
+                    _ = fed => {}
+                    _ = &mut hangup => {
+                        cancelled = true;
+                        break;
+                    }
+                }
+                let waited = waiting_since.elapsed();
+                drain_until = drain_until.map(|at| at + waited);
             }
             Err(err) => {
                 tracing::warn!(%pane, %err, "reading from the pane failed");
@@ -420,6 +472,10 @@ async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus>
 
 #[cfg(test)]
 mod tests {
+    use std::pin::{Pin, pin};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Waker};
     use std::time::Duration;
 
     use tokio::task::JoinHandle;
@@ -462,7 +518,7 @@ mod tests {
         let mut out = String::new();
         while needle.is_none_or(|n| !out.contains(n)) {
             match next(rx).await.expect("channel open until Exited") {
-                PaneEvent::Output { pane, bytes } => {
+                PaneEvent::Output { pane, bytes, .. } => {
                     assert_eq!(pane, PANE);
                     assert!(bytes.len() <= MAX_CHUNK);
                     out.push_str(&String::from_utf8_lossy(&bytes));
@@ -487,7 +543,7 @@ mod tests {
         // The tasks end after `Exited`, so the channel closes with nothing
         // further, unless the handle's sender is what keeps it open.
         drop(handle);
-        assert_eq!(next(&mut rx).await, None);
+        assert!(next(&mut rx).await.is_none());
     }
 
     #[tokio::test]
@@ -556,7 +612,7 @@ mod tests {
             std::future::poll_fn(move |_| {
                 let n = bytes.len().min(self.most);
                 let _ = self.did.send(Did::Write(bytes[..n].to_vec()));
-                std::task::Poll::Ready(Ok(n))
+                Poll::Ready(Ok(n))
             })
         }
 
@@ -758,7 +814,99 @@ mod tests {
             }
         };
         let last = timeout(GUARD, after_output).await.expect("the pane exits");
-        assert_eq!(last, Some(PaneEvent::Exited { pane: PANE }));
+        assert!(matches!(last, Some(PaneEvent::Exited { pane: PANE })));
+    }
+
+    /// A reader that always has four bytes ready and counts its reads.
+    struct Counting(Arc<AtomicUsize>);
+
+    impl PaneReader for Counting {
+        fn read(&mut self, buf: &mut [u8]) -> impl Future<Output = std::io::Result<usize>> + Send {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            buf[..4].fill(b'y');
+            std::future::ready(Ok(4))
+        }
+    }
+
+    /// Polls `task` once, without a waker: the tests poll again by hand.
+    fn poll_once<F: Future>(task: Pin<&mut F>) -> Poll<F::Output> {
+        task.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    #[tokio::test]
+    async fn the_reader_reads_again_only_once_its_read_is_fed() {
+        let child = tokio::process::Command::new("/bin/sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn succeeds");
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (events, mut rx) = mpsc::channel(64);
+        let (_hangup_tx, hangup_rx) = oneshot::channel();
+        let reader = Counting(Arc::clone(&reads));
+        let mut task = pin!(read_task(PANE, reader, child, events, hangup_rx));
+
+        assert!(poll_once(task.as_mut()).is_pending());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        let Ok(PaneEvent::Output { next, .. }) = rx.try_recv() else {
+            panic!("the first read is sent");
+        };
+
+        assert!(poll_once(task.as_mut()).is_pending());
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "no read while one is unfed"
+        );
+        assert!(rx.try_recv().is_err());
+
+        drop(next);
+        assert!(poll_once(task.as_mut()).is_pending());
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        assert!(matches!(rx.try_recv(), Ok(PaneEvent::Output { .. })));
+    }
+
+    /// A reader that hands out the chunks sent to it, one per read, and
+    /// reaches EOF once their sender is gone.
+    struct Chunks(mpsc::UnboundedReceiver<Vec<u8>>);
+
+    impl PaneReader for Chunks {
+        async fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.0.recv().await else {
+                return Ok(0);
+            };
+            buf[..chunk.len()].copy_from_slice(&chunk);
+            Ok(chunk.len())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn time_waiting_for_a_read_to_be_fed_does_not_count_against_the_exit_drain() {
+        let mut child = tokio::process::Command::new("/usr/bin/true")
+            .spawn()
+            .expect("spawn succeeds");
+        child.wait().await.expect("the child exits");
+        let (chunks, reader) = mpsc::unbounded_channel();
+        let (events, mut rx) = mpsc::channel(64);
+        let (_hangup_tx, hangup_rx) = oneshot::channel();
+        let mut task = pin!(read_task(PANE, Chunks(reader), child, events, hangup_rx));
+        assert!(poll_once(task.as_mut()).is_pending(), "the drain starts");
+
+        chunks.send(b"one".to_vec()).expect("reader is listening");
+        assert!(poll_once(task.as_mut()).is_pending());
+        let Ok(PaneEvent::Output { bytes, next, .. }) = rx.try_recv() else {
+            panic!("the first read is sent");
+        };
+        assert_eq!(bytes, b"one");
+
+        tokio::time::advance(EXIT_DRAIN * 2).await;
+        chunks.send(b"two".to_vec()).expect("reader is listening");
+        drop(next);
+        let _ = poll_once(task.as_mut());
+        match rx.try_recv() {
+            Ok(PaneEvent::Output { bytes, .. }) => assert_eq!(bytes, b"two"),
+            other => panic!("expected the second read, got {other:?}"),
+        }
     }
 
     #[tokio::test]
