@@ -346,7 +346,11 @@ where
             },
             outcome = &mut stop => return Ok(outcome),
         };
-        if !send(&mut write, &outgoing).await? {
+        let sent = tokio::select! {
+            sent = send(&mut write, &outgoing) => sent?,
+            outcome = &mut stop => return Ok(outcome),
+        };
+        if !sent {
             return Ok(AttachOutcome::LostServer);
         }
     }
@@ -498,6 +502,37 @@ mod tests {
             let (painted, reset) = (run.out.find("hi"), run.out.find("\x1b[?2004l"));
             assert!(painted.is_some() && painted < reset, "{:?}", run.out);
         }
+    }
+
+    /// The connection buffer is smaller than one input frame and nothing
+    /// reads it, so the client's write stays pending until the stop.
+    #[tokio::test]
+    async fn a_stop_signal_ends_the_attachment_while_an_input_write_is_pending() {
+        let (client, mut server) = tokio::io::duplex(4);
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let (_size_tx, size) = watch::channel(Size::new(80, 24));
+        let events = HostEvents {
+            size,
+            stop: stop_rx,
+        };
+        let mut out = Vec::new();
+        let mut painter = Painter::new();
+        let script = async {
+            send(&mut server, &[attached()]).await;
+            tokio::task::yield_now().await;
+            stop_tx.send(AttachOutcome::Terminated).unwrap();
+        };
+        let both = async {
+            tokio::join!(
+                run_attached(client, &b"xxxxxxxx"[..], &mut out, events, &mut painter),
+                script
+            )
+            .0
+        };
+        let result = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("a pending write blocked the stop");
+        assert_eq!(result.unwrap(), AttachOutcome::Terminated);
     }
 
     #[tokio::test]
