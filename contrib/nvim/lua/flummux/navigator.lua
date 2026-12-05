@@ -19,8 +19,10 @@ local crossed = false
 --- Number of the latest `flummux select-pane` request; only it may clear `crossed`.
 local latest_request = 0
 
+local DEFAULT_BIN = "flummux"
+
 --- The flummux executable: a name looked up on `$PATH`, or a path.
-local bin = "flummux"
+local bin = DEFAULT_BIN
 
 --- Whether both variables the flummux client needs to find its pane are set.
 local function inside_flummux()
@@ -113,13 +115,32 @@ function M.previous()
   end
 end
 
+--- `path` with a leading `~` or `~/` replaced by the home directory; nothing
+--- else is expanded.
+---@param path string
+---@return string
+local function expand_home(path)
+  if path ~= "~" and not vim.startswith(path, "~/") then
+    return path
+  end
+  local home = vim.uv.os_homedir()
+  if home == nil then
+    return path
+  end
+  return home .. path:sub(2)
+end
+
 --- Define `:FlummuxNavigateLeft/Down/Up/Right/Previous`; with `opts.keys`
 --- also map `<C-h/j/k/l>` and `<C-\>`. `opts.bin` is the flummux executable
---- to run (default `flummux`, found on `$PATH`); `~` is expanded.
+--- to run: a name found on `$PATH` (`flummux` when nil or empty) or a path.
+--- A leading `~` or `~/` becomes the home directory; every other character
+--- is literal (no `~name`, `$VAR`, wildcards, `%` or backticks).
 function M.setup(opts)
   opts = opts or {}
-  if opts.bin ~= nil then
-    bin = vim.fn.expand(opts.bin)
+  if opts.bin == nil or opts.bin == "" then
+    bin = DEFAULT_BIN
+  else
+    bin = expand_home(opts.bin)
   end
   vim.api.nvim_create_autocmd("WinEnter", {
     group = vim.api.nvim_create_augroup("FlummuxNavigator", { clear = true }),
