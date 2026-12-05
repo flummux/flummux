@@ -2,7 +2,8 @@
 //!
 //! Colours are palette indices, never brightened by bold. Blink (5, 6) and
 //! the underline colour (58, 59) are accepted and ignored, and every
-//! underline style is a plain underline. Colours come in the semicolon form
+//! underline style, and 21's double underline, is a plain underline. 21
+//! leaves bold alone (X33). Colours come in the semicolon form
 //! (`38;5;n`, `38;2;r;g;b`) and the colon form (`38:5:n`, `38:2:r:g:b`,
 //! `38:2::r:g:b`).
 
@@ -61,11 +62,10 @@ fn simple(pen: &mut Pen, param: &[u16]) {
         [2] => pen.attrs.insert(Attrs::DIM),
         [3] => pen.attrs.insert(Attrs::ITALIC),
         [4, 0] | [24] => pen.attrs = pen.attrs.without(Attrs::UNDERLINE),
-        [4, ..] => pen.attrs.insert(Attrs::UNDERLINE),
+        [4, ..] | [21] => pen.attrs.insert(Attrs::UNDERLINE),
         [7] => pen.attrs.insert(Attrs::REVERSE),
         [8] => pen.attrs.insert(Attrs::HIDDEN),
         [9] => pen.attrs.insert(Attrs::STRIKE),
-        [21] => pen.attrs = pen.attrs.without(Attrs::BOLD),
         [22] => pen.attrs = pen.attrs.without(Attrs::BOLD | Attrs::DIM),
         [23] => pen.attrs = pen.attrs.without(Attrs::ITALIC),
         [27] => pen.attrs = pen.attrs.without(Attrs::REVERSE),
@@ -166,7 +166,6 @@ mod tests {
     #[test]
     fn attributes_set_and_reset() {
         let pairs = [
-            ("1", "21", Attrs::BOLD),
             ("1", "22", Attrs::BOLD),
             ("2", "22", Attrs::DIM),
             ("3", "23", Attrs::ITALIC),
@@ -181,10 +180,48 @@ mod tests {
         }
     }
 
+    /// X33: alacritty reads 21 as cancelling bold, where ECMA-48, xterm and
+    /// tmux read it as double underline. There is one underline flag, so
+    /// 21 sets a plain underline, as 4:2 does, and leaves bold and faint
+    /// alone.
     #[test]
-    fn reset_with_21_clears_bold_only() {
-        assert_eq!(attrs("1;2;21"), Attrs::DIM);
+    fn x33_21_underlines_and_keeps_bold_and_faint() {
+        assert_eq!(attrs("1;21"), Attrs::BOLD | Attrs::UNDERLINE);
+        assert_eq!(attrs("2;21"), Attrs::DIM | Attrs::UNDERLINE);
+        assert_eq!(attrs("1;2;21"), Attrs::BOLD | Attrs::DIM | Attrs::UNDERLINE);
+        assert_eq!(pen("\x1b[1m\x1b[21m").attrs, Attrs::BOLD | Attrs::UNDERLINE);
+        assert_eq!(attrs("21"), attrs("4:2"));
+    }
+
+    /// X33: 21 is an underline where alacritty cancels bold (see
+    /// `x33_21_underlines_and_keeps_bold_and_faint`), so 24 clears it.
+    #[test]
+    fn x33_24_clears_the_underline_21_set() {
+        assert_eq!(attrs("21;24"), Attrs::EMPTY);
+        assert_eq!(attrs("1;21;24"), Attrs::BOLD);
+        assert_eq!(attrs("21;4:0"), Attrs::EMPTY);
+    }
+
+    /// X33: 21 is an underline where alacritty cancels bold (see
+    /// `x33_21_underlines_and_keeps_bold_and_faint`), so 22 clears bold and
+    /// faint but not the underline.
+    #[test]
+    fn x33_22_clears_bold_and_faint_but_not_the_underline() {
+        assert_eq!(attrs("1;2;21;22"), Attrs::UNDERLINE);
+        assert_eq!(pen("\x1b[1;21m\x1b[22m").attrs, Attrs::UNDERLINE);
         assert_eq!(attrs("1;2;22"), Attrs::EMPTY);
+    }
+
+    /// X33: 21 is an underline where alacritty cancels bold (see
+    /// `x33_21_underlines_and_keeps_bold_and_faint`); in a list it takes
+    /// only its own parameter.
+    #[test]
+    fn x33_21_in_a_list_takes_only_its_own_parameter() {
+        let p = sgr("1;21;31");
+        assert_eq!(
+            (p.fg, p.attrs),
+            (Color::Indexed(1), Attrs::BOLD | Attrs::UNDERLINE)
+        );
     }
 
     #[test]
@@ -280,7 +317,9 @@ mod tests {
 
     #[test]
     fn unknown_parameters_do_nothing() {
-        for params in ["10", "11", "53", "66", "98", "108", "300", "1:2", "0:1"] {
+        for params in [
+            "10", "11", "53", "66", "98", "108", "300", "1:2", "0:1", "21:1",
+        ] {
             assert_eq!(sgr(params), Pen::default(), "{params}");
         }
         assert_eq!(attrs("300;1"), Attrs::BOLD);

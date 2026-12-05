@@ -21,6 +21,9 @@
 //! The two reply cases that ask for the cursor's position in origin mode
 //! (X32) lost their files when flummux-term began counting from the region;
 //! they too run with their invariants checked.
+//! The case that sets every attribute and then sends SGR 21 (X33) lost its
+//! file when 21 became an underline; it too runs with its invariants
+//! checked.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -324,13 +327,19 @@ const X32: &[&str] = &[
     "a query inside a scroll region and origin mode",
 ];
 
-/// Whether `case` has no golden file because X20, X23, X27 or X32 changes
-/// its answer.
+/// Cases whose answer X33 changes: SGR 21 sets the underline and keeps bold,
+/// where the oracle cleared bold. They still run, with the invariants
+/// checked, but have no golden file.
+const X33: &[&str] = &["sgr 1;2;3;4;7;8;9 then 21"];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32 or X33
+/// changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
     X20.contains(&case.name)
         || X23.contains(&case.name)
         || X27.contains(&case.name)
         || X32.contains(&case.name)
+        || X33.contains(&case.name)
 }
 
 /// Every hand-written and captured case of `feature`, of which there must
