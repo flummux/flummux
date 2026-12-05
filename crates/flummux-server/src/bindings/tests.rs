@@ -161,6 +161,20 @@ fn bad_key_and_command_name_their_origin() {
 }
 
 #[test]
+fn a_bad_escape_in_a_binding_names_the_binding() {
+    let at = user("x", None).origin.to_string();
+    let err = build("C-b", vec![user("x", Some(r"send-keys \4"))]).expect_err("bad escape");
+    assert_eq!(err.at, at);
+    assert_eq!(err.message, r"invalid escape \4");
+    let err = build("C-b", vec![user("x", Some("send-keys a;b"))]).expect_err("reserved ;");
+    assert_eq!(err.at, at);
+    assert_eq!(
+        err.message,
+        r"command sequences (;) are not supported yet; write \; for a semicolon"
+    );
+}
+
+#[test]
 fn prefix_must_be_one_byte() {
     let specs = Config::default().bindings().expect("the defaults flatten");
     for (prefix, prefix2, at) in [

@@ -1,7 +1,11 @@
 //! The key table: which command each key typed after the prefix runs.
 
+#[cfg(test)]
+mod compat_tests;
+mod lex;
 mod parse;
 mod pattern;
+mod scan;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

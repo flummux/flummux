@@ -167,16 +167,89 @@ spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
 
 ### Command lines
 
-Words are separated by whitespace; single or double quotes group them (there
-are no escapes). A command takes at most one flag. `--` ends the flags, so
-everything after it is an argument: `send-keys -l -- -n` types `-n`.
+A command line is a command name, its flags and its arguments, split into
+words by the rules below. They follow tmux's, with the differences listed at the
+end. They apply to a binding in the config and to a branch of
+`if-pane-command`. From a shell, the shell splits the words, and only the flag
+rules and the reserved trailing `;` apply: see "From the shell".
+
+**Words.** Words are separated by blanks. Single quotes group a word and
+nothing inside them is special. Inside double quotes, and outside quotes, a
+backslash escapes the next character. Quoted and bare parts of one word join:
+`f'g h'i` is the one word `fg hi`.
+
+**Escapes.** These work in double quotes and outside quotes:
+
+| Escape | Is |
+|---|---|
+| `\a` `\b` `\e` `\f` | U+0007, U+0008, escape (U+001B), U+000C |
+| `\n` `\r` `\t` `\v` | newline, carriage return, tab, U+000B |
+| `\s` | a space |
+| `\ooo` | exactly three octal digits, `\001` to `\177` |
+| `\uXXXX`, `\UXXXXXXXX` | the character with that hex code: exactly 4 or 8 digits, not zero, a valid character |
+
+A backslash before a blank, or at the end of the line, is a backslash, so
+`send-keys C-\ C-n` is the two keys `C-\` and `C-n`. A backslash before a
+digit `0` to `7`, `u` or `U` starts a numeric escape, and one that does not
+match the table, such as `\4`, `\08` or `\u12`, is an error. A backslash
+before any other character is that character: `\\`, `\"`, `\'`, `\;` and `\$`
+give `\`, `"`, `'`, `;` and `$`. A regular expression is best in single quotes, since
+double quotes take its backslashes.
+
+**Semicolons.** `;` is reserved for command sequences, which flummux does not
+have yet. An unquoted `;` is an error. Write `\;` or `';'` for the character.
+
+**Flags.** A command may take several flags, in any order, each once. `-hd` is
+`-h -d`. A flag that takes a value takes the rest of its word or else the next
+word: `-t :.+` and `-t:.+` are the same. Flags end at the first argument or at
+`--`, so `send-keys -l -- -n` types `-n`, and in `send-keys ls -la Enter` the
+`-la` is text. Which flags a command allows together is up to the command.
+
+**Nesting.** An argument that is a command line (a branch of `if-pane-command`)
+is one quoted word, parsed by the same rules, to any depth. Quote it with
+whichever quote characters it does not hold, or escape them in double quotes.
+
+**TOML first.** A binding is a TOML string before it is a command line. In a
+`"..."` TOML string `\\` is one backslash and `\"` a quote. A TOML literal
+string, `'...'` or `'''...'''`, passes backslashes and double quotes through
+untouched, which suits command lines:
+
+```toml
+[bindings]
+a = 'display-message "say \"hi\""'                  # say "hi"
+b = '''display-message "it's \"done\""'''           # both quote characters
+c = "send-keys C-\\ C-n"                            # the keys C-\ and C-n
+d = 'send-keys -l \;'                               # types ;
+e = 'send-keys -l "tab:\t."'                        # a real tab
+f = '''if-pane-command '^n?vim$' 'send-keys C-w' "if-pane-command fzf 'send-keys C-c' \"display-message 'not vim or fzf'\"" '''
+g = "display-message 'two  spaces'"                  # quote a blank; a\ b is two words
+```
+
+**From the shell.** `flummux <command line>` gets its words from the shell.
+Each argument is one word as is: no quotes or escapes are processed again,
+except that a trailing `;` is reserved (`'a\;'` gives `a;`). A branch is still
+a command line: `flummux if-pane-command vim 'send-keys "a b"' 'select-pane -L'`.
+
+**Differences from tmux.**
+
+- Unlike tmux, a backslash does not escape a blank: `a\ b` is the two words
+  `a\` and `b`. To put a blank in a word, quote it: `'a b'`.
+- A backslash at the end of a line is a backslash, not an error.
+- Octal escapes are only `\001` to `\177`; use `\u` or `\U` for the rest.
+- A repeated flag, or two flags a command cannot combine, is an error naming
+  them.
+- `\;` is a literal semicolon, not a command separator, so tmux's
+  `send-keys foo \; send-keys Enter` does not chain: it is one `send-keys`
+  that types `foo`, `;`, `send-keys` and `Enter`.
+- `$VAR`, `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
+  sequences are not supported, and `$ ~ # { } %` are ordinary characters.
 
 | Command line | Meaning |
 |---|---|
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
-| `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text |
+| `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
 | `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
@@ -188,7 +261,7 @@ everything after it is an argument: `send-keys -l -- -n` types `-n`.
 | `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
-| `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read matches nothing. Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. A branch with several words can hold another `if-pane-command` only two levels deep, because there are two quote types and no escapes. Agent policy is that of the branch that runs |
+| `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read matches nothing. Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
