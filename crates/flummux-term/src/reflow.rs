@@ -6,8 +6,6 @@
 //! padded instead. Both keep the cursor's row on screen as rows go, pushing
 //! lines into history or pulling them back.
 
-use std::sync::Arc;
-
 use flummux_protocol::{Cell, CellWidth};
 
 use crate::grid::{End, Grid, History, Row, shows_nothing};
@@ -65,15 +63,10 @@ fn grow_rows(
 ) {
     let added = usize::from(rows - grid.rows());
     let pulled = added.min(history.len());
-    let mut lines = Vec::with_capacity(usize::from(rows));
-    lines.extend(
-        history
-            .rows
-            .drain(history.len() - pulled..)
-            .map(Arc::unwrap_or_clone),
-    );
-    lines.extend(grid.take_rows());
     let cols = grid.cols();
+    let mut lines = Vec::with_capacity(usize::from(rows));
+    lines.extend(history.take_newest(pulled, cols));
+    lines.extend(grid.take_rows());
     lines.resize_with(usize::from(rows), || blank_row(usize::from(cols)));
     grid.set_rows(lines, cols);
     let pulled = u16::try_from(pulled).unwrap_or(u16::MAX);

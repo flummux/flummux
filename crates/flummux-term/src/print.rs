@@ -274,7 +274,7 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
         && col <= 1
         && let Some(above) = emu.line_before(row)
     {
-        above.unpad();
+        above.unset(last, End::Padding);
     }
 }
 

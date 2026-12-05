@@ -1,7 +1,5 @@
 //! The public face of the emulator.
 
-use std::sync::Arc;
-
 use flummux_protocol::Cell;
 
 use crate::alt::Stash;
@@ -216,7 +214,7 @@ impl Emulator {
         match row.checked_sub(1) {
             Some(above) => self.grid.row_mut(above),
             None if self.modes.alt_screen => None,
-            None => self.history.rows.back_mut().map(Arc::make_mut),
+            None => self.history.newest_mut(),
         }
     }
 
@@ -364,6 +362,10 @@ impl Terminal {
     /// back, its top rows are lines of history and the screen follows.
     /// While a synchronized update is open, that screen is as it was when
     /// the update began. A row past the bottom of the screen has none.
+    ///
+    /// A line of history holds only its cells up to the last that is not
+    /// a default blank, so its slice can be shorter than the width: the
+    /// cells it leaves out, up to the width, are default blanks.
     pub fn view_row(&self, row: u16) -> &[Cell] {
         if row >= self.emu.grid.rows() {
             return &[];
@@ -782,12 +784,12 @@ mod tests {
     fn history_keeps_each_row_as_it_was() {
         let mut t = Terminal::new(Size::new(4, 2), CONFIG);
         t.feed("abcde\u{301}\r\n\r\n\r\n".as_bytes());
-        let oldest = &t.emu.history.rows[0];
+        let oldest = &t.emu.history.rows()[0];
         assert!(oldest.wraps());
         assert_eq!(oldest.cells[3].ch, 'd');
-        assert!(!t.emu.history.rows[1].wraps());
+        assert!(!t.emu.history.rows()[1].wraps());
         assert_eq!(
-            t.emu.history.rows[1].cells[0].zerowidth.as_slice(),
+            t.emu.history.rows()[1].cells[0].zerowidth.as_slice(),
             ['\u{301}']
         );
     }
@@ -803,8 +805,9 @@ mod tests {
     #[test]
     fn blank_rows_scrolled_into_history_stay_shared() {
         let t = term(4, 3, b"\x1b[3S\x1b[3S");
-        let rows = &t.emu.history.rows;
+        let rows = t.emu.history.rows();
         assert_eq!(rows.len(), 6);
+        assert_eq!(rows[3].cells.len(), 0);
         assert!(
             rows.iter()
                 .skip(3)

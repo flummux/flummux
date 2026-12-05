@@ -20,9 +20,11 @@ pub(crate) fn text(t: &Terminal, row: u16) -> String {
     line.trim_end_matches(' ').to_owned()
 }
 
-/// View cell (`row`, `col`).
+/// View cell (`row`, `col`). A column past the end of a line of history
+/// is a default blank.
 pub(crate) fn cell(t: &Terminal, row: u16, col: u16) -> &Cell {
-    &t.view_row(row)[usize::from(col)]
+    static BLANK: Cell = Cell::blank();
+    t.view_row(row).get(usize::from(col)).unwrap_or(&BLANK)
 }
 
 /// The cursor's (row, column).
