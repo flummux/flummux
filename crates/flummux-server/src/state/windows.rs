@@ -17,7 +17,8 @@ impl State {
         focus: bool,
     ) -> Result<Outcome, CommandError> {
         let target = self.session(session)?;
-        let index = lowest_free_index(target, self.config.windows.base_index);
+        let index = lowest_free_index(target, self.config.windows.base_index)
+            .ok_or(CommandError::NoFreeWindowIndex)?;
         let size = target.size;
         let pane = self.spawn_in(actor, session, start, size)?;
         let pane_id = pane.id;
@@ -50,7 +51,10 @@ impl State {
         if in_layout.len() < 2 {
             return Err(CommandError::OnlyPane);
         }
-        let session_size = self.session(loc.session)?.size;
+        let session = self.session(loc.session)?;
+        let session_size = session.size;
+        let index = lowest_free_index(session, self.config.windows.base_index)
+            .ok_or(CommandError::NoFreeWindowIndex)?;
         let old = self
             .window_mut(loc)
             .ok_or(CommandError::PaneNotFound(pane))?;
@@ -62,9 +66,7 @@ impl State {
             }
         };
         let window = self.take_window_id();
-        let base = self.config.windows.base_index;
         let session = self.session_mut(loc.session)?;
-        let index = lowest_free_index(session, base);
         let mut broken = Window::new(window, index, taken);
         broken.layout.set_size(session_size);
         session.windows.insert(window, broken);
@@ -129,29 +131,28 @@ impl State {
 }
 
 /// Gives the windows of `session` consecutive indices from `base`, keeping
-/// their order.
+/// their index order, as tmux's `session_renumber_windows` does. Indices
+/// wrap from `u32::MAX` to 0, as [`lowest_free_index`] does.
 fn renumber(session: &mut Session, base: u32) {
     let mut order: Vec<(u32, WindowId)> =
         session.windows.values().map(|w| (w.index, w.id)).collect();
     order.sort_unstable();
     for (offset, (_, id)) in (0u32..).zip(order) {
         if let Some(window) = session.windows.get_mut(&id) {
-            window.index = base.saturating_add(offset);
+            window.index = base.wrapping_add(offset);
         }
     }
 }
 
-/// The smallest index from `base` up that no window of `session` has.
-fn lowest_free_index(session: &Session, base: u32) -> u32 {
+/// The first index from `base` up to `u32::MAX`, then from 0 to just below
+/// `base`, that no window of `session` has, as tmux's `winlink_next_index`
+/// wraps.
+/// `None` when every index is taken.
+fn lowest_free_index(session: &Session, base: u32) -> Option<u32> {
     let used: BTreeSet<u32> = session.windows.values().map(|w| w.index).collect();
-    let mut free = base;
-    while used.contains(&free) {
-        match free.checked_add(1) {
-            Some(next) => free = next,
-            None => break,
-        }
-    }
-    free
+    (base..=u32::MAX)
+        .chain(0..base)
+        .find(|index| !used.contains(index))
 }
 
 /// The window with the nearest index below `index`, otherwise the nearest
@@ -240,6 +241,17 @@ mod tests {
         h.new_window(0, false);
         h.state.pane_exited(P1);
         (h, rx)
+    }
+
+    #[test]
+    fn the_index_after_the_last_wraps_to_the_lowest_free_one() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let only = session_mut(&mut h).windows.get_mut(&W0).unwrap();
+        only.index = u32::MAX;
+        assert_eq!(lowest_free_index(h.session(0), u32::MAX), Some(0));
+        h.new_window(0, false);
+        assert_eq!(h.window_of(1).index, 0);
+        assert_eq!(lowest_free_index(h.session(0), u32::MAX), Some(1));
     }
 
     #[test]
@@ -529,14 +541,26 @@ mod tests {
     }
 
     #[test]
-    fn indices_at_the_top_of_the_range_do_not_overflow() {
+    fn renumbering_wraps_past_the_top_of_the_range_in_order() {
         let mut h = Harness::with_options(|o| o.renumber_windows = true);
-        h.state.config.windows.base_index = u32::MAX - 1;
+        h.state.config.windows.base_index = u32::MAX;
         h.create(None);
         h.new_window(0, false);
         h.new_window(0, false);
+        assert_eq!(indices(&h), [(W1, 0), (WindowId(2), 1), (W0, u32::MAX)]);
         h.state.pane_exited(P0);
-        assert_eq!(h.session(0).windows.len(), 2);
+        assert_eq!(indices(&h), [(WindowId(2), 0), (W1, u32::MAX)]);
+    }
+
+    #[test]
+    fn renumbering_after_a_base_index_change_keeps_index_order() {
+        let mut h = Harness::with_options(|o| o.renumber_windows = true);
+        h.create(None);
+        h.new_window(0, false);
+        let (_, last) = h.new_window(0, false);
+        h.state.config.windows.base_index = 1;
+        h.state.pane_exited(last);
+        assert_eq!(indices(&h), [(W0, 1), (W1, 2)]);
     }
 
     fn kill(pane: u32) -> Command {

@@ -189,7 +189,10 @@ fn template_for(action: &str, variant: &str, table: &[Entry]) -> Option<Entry> {
     if let Some(e) = found {
         return Some(e.with_keys(variant, Vec::new()));
     }
-    let n: u32 = variant.parse().ok().filter(|_| action == "select-window")?;
+    let n: u32 = variant
+        .parse()
+        .ok()
+        .filter(|n: &u32| action == "select-window" && n.to_string() == variant)?;
     Some(Entry::new(
         "select-window",
         Some(variant),
@@ -398,6 +401,18 @@ mod tests {
         let list = specs("[actions.select-window]\n12 = \"F12\"");
         assert!(has(&list, "F12", "select-window -t :=12", false));
         assert!(has(&list, "0", "select-window -t :=0", false));
+    }
+
+    #[test]
+    fn select_window_numbers_are_plain_decimal() {
+        for variant in ["007", "\"+5\"", "00"] {
+            let (at, message) = invalid(&format!("[actions.select-window]\n{variant} = \"x\""));
+            assert_eq!(
+                at,
+                format!("[actions.select-window] {}", variant.trim_matches('"'))
+            );
+            assert!(message.contains("unknown variant"), "{message}");
+        }
     }
 
     #[test]

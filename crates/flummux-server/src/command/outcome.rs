@@ -116,6 +116,9 @@ pub enum CommandError {
     /// The window has no pane that was active before the current one.
     #[error("no last pane")]
     NoLastPane,
+    /// Every window index of the session is taken.
+    #[error("no free window index")]
+    NoFreeWindowIndex,
     /// The pane has too few cells to split.
     #[error("pane {0} is too small to split")]
     PaneTooSmall(PaneId),

@@ -60,7 +60,8 @@ enum Direction {
 }
 
 /// Runs a non-blocking syscall on the master once the reactor reports it
-/// ready, retrying whenever readiness turns out to be stale.
+/// ready, retrying whenever readiness turns out to be stale and whenever a
+/// signal interrupts the call.
 fn poll_master<T>(
     master: &AsyncFd<OwnedFd>,
     cx: &mut Context<'_>,
@@ -74,8 +75,20 @@ fn poll_master<T>(
         })?;
         // `EAGAIN` converts to `WouldBlock`, which makes `try_io` clear the
         // stale readiness and hand back `Err`, so we wait again.
-        if let Ok(result) = guard.try_io(|fd| op(fd.as_fd()).map_err(io::Error::from)) {
+        if let Ok(result) = guard.try_io(|fd| uninterrupted(|| op(fd.as_fd()))) {
             return Poll::Ready(result);
+        }
+    }
+}
+
+/// Repeats `call` while a signal interrupts it (`EINTR`). Linux's tty layer
+/// checks for a pending signal before `O_NONBLOCK`, so even a non-blocking
+/// PTY read or write can fail with `EINTR`.
+fn uninterrupted<T>(mut call: impl FnMut() -> rustix::io::Result<T>) -> io::Result<T> {
+    loop {
+        match call() {
+            Err(Errno::INTR) => {}
+            other => return other.map_err(io::Error::from),
         }
     }
 }
@@ -119,5 +132,32 @@ impl AsyncWrite for PtyWriter {
         // A PTY cannot be half-closed: closing the master hangs up the child,
         // which happens when both halves are dropped.
         Poll::Ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::os::unix::net::UnixStream;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn an_interrupted_call_is_made_again() {
+        let (end, _peer) = UnixStream::pair().expect("socket pair");
+        end.set_nonblocking(true).expect("non-blocking");
+        let fd = crate::spawn::register(OwnedFd::from(end)).expect("registered");
+        let calls = Cell::new(0);
+        let op = |_: BorrowedFd<'_>| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err(Errno::INTR)
+            } else {
+                Ok(7)
+            }
+        };
+        let result = std::future::poll_fn(|cx| poll_master(&fd, cx, Direction::Write, op)).await;
+        assert_eq!(result.expect("the call is retried"), 7);
+        assert_eq!(calls.get(), 2);
     }
 }
