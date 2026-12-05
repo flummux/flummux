@@ -330,9 +330,11 @@ the queue drains) and one slot for its newest frame. A frame the client has not
 taken when the next is ready is replaced by a full frame, because the client
 never saw the frame it would be diffed against. A frame keeps its place after
 the messages queued before it, and a replaced frame moves behind those queued
-since. So a slow client paints the current screen next, never a backlog, and
-the server holds at most one unsent frame per client: about 70 KB at 200×50,
-and 0.7–1.5 MB at 500×200 depending on colour and script.
+since. So a slow client paints the current screen next, never a backlog. The
+server holds at most one frame per client waiting in the slot, besides the one
+being written. A full frame is 24 bytes a cell in memory (about 240 KB at
+200×50 and 2.4 MB at 500×200) and, depending on colour and script, 70–150 KB
+and 0.7–1.5 MB on the wire.
 
 Round-trip tests in the `flummux` crate check the two halves together: they feed output to a pane's emulator, paint every frame the server would send, feed the painted bytes to a second emulator and compare the screens cell by cell and the cursor. The server's `LonePane` and the client's `FramePainter` exist only for them, take and give only bytes and protocol types, and reach no server or client state.
 

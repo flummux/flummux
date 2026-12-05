@@ -240,7 +240,8 @@ pub(crate) struct ClientEntry {
     /// The session it shows, if any.
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff: set
-    /// when it attaches, resizes or the config is reloaded.
+    /// when it connects or attaches, when it or its session is resized, and
+    /// when the config is reloaded.
     pub(crate) needs_full: bool,
     /// Whether it is owed `HostModes`, and what it was last sent.
     pub(crate) host_modes: HostModesSent,

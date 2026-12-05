@@ -200,6 +200,7 @@ impl Drop for OutboxReceiver {
 /// What both ends of an outbox share.
 #[derive(Debug)]
 struct Shared {
+    /// The outbox's contents and flags.
     inner: Mutex<Inner>,
     /// Woken on every push and when the sender goes. Its stored permit
     /// keeps a push made before the receiver waits from being missed.
@@ -292,6 +293,7 @@ mod tests {
         }
     }
 
+    /// The frame `f(n)` as a message.
     fn frame(n: u16) -> ServerMessage {
         ServerMessage::Frame(f(n))
     }
@@ -416,6 +418,19 @@ mod tests {
         tx.send(c(1));
         let received = waiting.await.expect("the receiving task ran");
         assert_eq!(received, Some(c(1)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_sender_ends_a_waiting_recv() {
+        let (tx, mut rx) = channel(4);
+        let waiting = tokio::spawn(async move { rx.recv().await });
+        tokio::task::yield_now().await;
+        drop(tx);
+        let received = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .expect("the waiting recv is woken")
+            .expect("the receiving task ran");
+        assert_eq!(received, None);
     }
 
     #[test]
