@@ -1,0 +1,279 @@
+//! Splits a command's arguments into flags and positionals, as tmux's
+//! `args_parse` does.
+
+use std::slice::Iter;
+
+use super::parse::{CommandLineError, Spec};
+
+/// The arguments of one command line: its flags, each at most once, in the
+/// order given, then its positionals.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Scanned {
+    /// Each flag given and its value, if it takes one.
+    flags: Vec<(&'static str, Option<String>)>,
+    /// The non-flag arguments, in order.
+    pub(super) positional: Vec<String>,
+}
+
+impl Scanned {
+    /// Whether `flag` was given.
+    pub(super) fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|(given, _)| *given == flag)
+    }
+
+    /// The value given to `flag`, if it was given one.
+    pub(super) fn value(&self, flag: &str) -> Option<&str> {
+        self.flags
+            .iter()
+            .find(|(given, _)| *given == flag)
+            .and_then(|(_, value)| value.as_deref())
+    }
+
+    /// The one flag of `group` given to `command`, if any; two of them are
+    /// an error naming the first two given.
+    pub(super) fn one_of(
+        &self,
+        command: &'static str,
+        group: &[&'static str],
+    ) -> Result<Option<&'static str>, CommandLineError> {
+        let mut given = self
+            .flags
+            .iter()
+            .map(|(flag, _)| *flag)
+            .filter(|flag| group.contains(flag));
+        match (given.next(), given.next()) {
+            (Some(with), Some(flag)) => Err(CommandLineError::ConflictingFlags {
+                command,
+                flag,
+                with,
+            }),
+            (first, _) => Ok(first),
+        }
+    }
+}
+
+impl Spec {
+    /// Splits `args` into flags and positionals. Flags come first, in any
+    /// order and clustered (`-hd`), each at most once; a flag's value is the
+    /// rest of its word or else the next word. They end at the first word
+    /// that is not a flag, or at `--`, which is dropped.
+    pub(super) fn scan(&self, args: &[String]) -> Result<Scanned, CommandLineError> {
+        let mut scanned = Scanned {
+            flags: Vec::new(),
+            positional: Vec::new(),
+        };
+        let mut words = args.iter();
+        let first = self.scan_flags(&mut words, &mut scanned)?;
+        for word in first.into_iter().chain(words) {
+            if scanned.positional.len() == self.positionals {
+                return Err(self.bad(word));
+            }
+            scanned.positional.push(word.clone());
+        }
+        Ok(scanned)
+    }
+
+    /// Reads flags from `words` into `scanned`, up to and returning the first
+    /// positional, if any.
+    fn scan_flags<'a>(
+        &self,
+        words: &mut Iter<'a, String>,
+        scanned: &mut Scanned,
+    ) -> Result<Option<&'a String>, CommandLineError> {
+        while let Some(word) = words.next() {
+            if word == "--" {
+                return Ok(None);
+            }
+            match word.strip_prefix('-') {
+                Some(cluster) if !cluster.is_empty() => {
+                    self.scan_cluster(cluster, words, scanned)?;
+                }
+                _ => return Ok(Some(word)),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Reads the flags of one word, its `-` stripped, into `scanned`. A flag
+    /// that takes a value ends the word: the value is the rest of it, or else
+    /// the next of `words`.
+    fn scan_cluster(
+        &self,
+        cluster: &str,
+        words: &mut Iter<'_, String>,
+        scanned: &mut Scanned,
+    ) -> Result<(), CommandLineError> {
+        for (at, letter) in cluster.char_indices() {
+            let written = format!("-{letter}");
+            let Some(flag) = self.flag_name(&written) else {
+                return Err(CommandLineError::UnknownFlag {
+                    command: self.name,
+                    flag: written,
+                });
+            };
+            if scanned.has(flag) {
+                return Err(CommandLineError::RepeatedFlag {
+                    command: self.name,
+                    flag,
+                });
+            }
+            if !self.valued.contains(&flag) {
+                scanned.flags.push((flag, None));
+                continue;
+            }
+            let rest = &cluster[at + letter.len_utf8()..];
+            let value = if rest.is_empty() {
+                words.next().ok_or_else(|| self.needs(flag))?.clone()
+            } else {
+                rest.to_owned()
+            };
+            scanned.flags.push((flag, Some(value)));
+            return Ok(());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Binding;
+    use super::super::lex;
+    use super::super::parse::Build;
+    use super::*;
+
+    const PROBE: Spec = Spec {
+        name: "probe",
+        alias: None,
+        switches: &["-d", "-h"],
+        valued: &["-t", "-F"],
+        directions: false,
+        positionals: 2,
+        build: Build::Infallible(|_| Binding::KillPane),
+    };
+
+    fn scan(words: &[&str]) -> Result<Scanned, CommandLineError> {
+        let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+        PROBE.scan(&words)
+    }
+
+    fn scanned(flags: &[(&'static str, Option<&str>)], positional: &[&str]) -> Scanned {
+        Scanned {
+            flags: flags
+                .iter()
+                .map(|(flag, value)| (*flag, value.map(str::to_owned)))
+                .collect(),
+            positional: positional.iter().map(|w| (*w).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn flags_combine_in_any_order() {
+        assert_eq!(
+            scan(&["-h", "-t", "%3", "-d", "x"]),
+            Ok(scanned(
+                &[("-h", None), ("-t", Some("%3")), ("-d", None)],
+                &["x"]
+            ))
+        );
+        for words in [["-d", "-h"], ["-h", "-d"]] {
+            let scanned = scan(&words).expect("both flags are known");
+            assert!(scanned.has("-d") && scanned.has("-h"), "{words:?}");
+            assert!(!scanned.has("-t"), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn switches_cluster_and_values_attach() {
+        assert_eq!(scan(&["-hd"]), scan(&["-h", "-d"]));
+        assert_eq!(
+            scan(&["-t%3"]).map(|s| s.value("-t").map(str::to_owned)),
+            Ok(Some("%3".to_owned()))
+        );
+        let expected = Ok(scanned(&[("-h", None), ("-t", Some("%3"))], &[]));
+        assert_eq!(scan(&["-ht", "%3"]), expected);
+        assert_eq!(scan(&["-ht%3"]), expected);
+        assert_eq!(scan(&["-t", "-d"]), Ok(scanned(&[("-t", Some("-d"))], &[])));
+    }
+
+    #[test]
+    fn flags_end_at_the_first_argument_or_double_dash() {
+        assert_eq!(scan(&["x", "-h"]), Ok(scanned(&[], &["x", "-h"])));
+        assert_eq!(scan(&["--", "-h"]), Ok(scanned(&[], &["-h"])));
+        assert_eq!(
+            scan(&["-h", "--", "--"]),
+            Ok(scanned(&[("-h", None)], &["--"]))
+        );
+        assert_eq!(scan(&["-"]), Ok(scanned(&[], &["-"])));
+    }
+
+    #[test]
+    fn unknown_repeated_and_valueless_flags_are_errors_naming_them() {
+        let unknown = Err(CommandLineError::UnknownFlag {
+            command: "probe",
+            flag: "-x".to_owned(),
+        });
+        let repeated = Err(CommandLineError::RepeatedFlag {
+            command: "probe",
+            flag: "-h",
+        });
+        let missing = Err(CommandLineError::MissingArgument {
+            command: "probe",
+            flag: "-t",
+        });
+        let table: [(&[&str], _); 6] = [
+            (&["-x"], &unknown),
+            (&["-hx"], &unknown),
+            (&["-h", "-h"], &repeated),
+            (&["-hh"], &repeated),
+            (&["-t"], &missing),
+            (&["-ht"], &missing),
+        ];
+        for (words, error) in table {
+            assert_eq!(&scan(words), error, "{words:?}");
+        }
+        assert_eq!(
+            scan(&["a", "b", "c"]),
+            Err(CommandLineError::BadArgument {
+                command: "probe",
+                argument: "c".to_owned()
+            })
+        );
+    }
+
+    #[test]
+    fn one_of_names_the_two_first_flags_of_a_group() {
+        let scanned = scanned(&[("-t", Some("%3")), ("-h", None), ("-d", None)], &[]);
+        assert_eq!(scanned.one_of("probe", &["-F"]), Ok(None));
+        assert_eq!(scanned.one_of("probe", &["-d", "-F"]), Ok(Some("-d")));
+        assert_eq!(
+            scanned.one_of("probe", &["-d", "-h", "-t"]),
+            Err(CommandLineError::ConflictingFlags {
+                command: "probe",
+                flag: "-h",
+                with: "-t"
+            })
+        );
+    }
+
+    #[test]
+    fn values_fit_targets_and_formats() {
+        let table = [
+            ("-t work:2.1", "-t", "work:2.1"),
+            ("-t %3", "-t", "%3"),
+            ("-t '$1'", "-t", "$1"),
+            ("-t @4", "-t", "@4"),
+            ("-F '#{pane_id}'", "-F", "#{pane_id}"),
+            ("-F #{pane_id}", "-F", "#{pane_id}"),
+            (
+                r##"-F "#{?pane_active,\"*\",}""##,
+                "-F",
+                "#{?pane_active,\"*\",}",
+            ),
+        ];
+        for (line, flag, value) in table {
+            let words = lex::words(line).expect("the line lexes");
+            let scanned = PROBE.scan(&words).expect("the words scan");
+            assert_eq!(scanned.value(flag), Some(value), "{line:?}");
+        }
+    }
+}

@@ -191,6 +191,78 @@ fn argument_lists_keep_their_meaning() {
     }
 }
 
+/// The rows of [`inputs_whose_meaning_changes`] that change because flags now
+/// combine, each at most once, and end at the first argument or `--`, as
+/// tmux's do.
+fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 8] {
+    [
+        // Was a resize up by 5: flags end at the first argument.
+        (
+            "resize-pane 5 -U",
+            Err(CommandLineError::BadArgument {
+                command: "resize-pane",
+                argument: "-U".into(),
+            }),
+        ),
+        // Was the text `Up`, sent literally.
+        (
+            "send-keys Up -l",
+            Ok(Binding::SendKeys(vec![
+                SendKey::Key(key("Up")),
+                SendKey::Text("-l".into()),
+            ])),
+        ),
+        // Was the message `a b`.
+        (
+            "display-message a -- b",
+            Ok(Binding::DisplayMessage("a -- b".into())),
+        ),
+        // Was the unknown flag `-la`.
+        (
+            "send-keys ls -la Enter",
+            Ok(Binding::SendKeys(vec![
+                SendKey::Text("ls".into()),
+                SendKey::Text("-la".into()),
+                SendKey::Key(key("Enter")),
+            ])),
+        ),
+        // Was a bad argument `-h`.
+        (
+            "split-window -h -h",
+            Err(CommandLineError::RepeatedFlag {
+                command: "split-window",
+                flag: "-h",
+            }),
+        ),
+        // Was a bad argument `-v`.
+        (
+            "split-window -h -v",
+            Err(CommandLineError::ConflictingFlags {
+                command: "split-window",
+                flag: "-v",
+                with: "-h",
+            }),
+        ),
+        // Was a bad argument `-L`.
+        (
+            "select-pane -t :.+ -L",
+            Err(CommandLineError::ConflictingFlags {
+                command: "select-pane",
+                flag: "-L",
+                with: "-t",
+            }),
+        ),
+        // Was the unknown flag `-hx`.
+        (
+            "split-window -hx",
+            Err(CommandLineError::UnknownFlag {
+                command: "split-window",
+                flag: "-x".into(),
+            }),
+        ),
+    ]
+}
+
 /// The inputs this grammar reads differently from the one before issue #63,
 /// and what they mean now. Everything else in this module keeps its meaning.
 #[test]
@@ -216,7 +288,7 @@ fn inputs_whose_meaning_changes() {
         ("send-keys ;", Err(CommandLineError::Sequence)),
         ("display-message a;b", Err(CommandLineError::Sequence)),
     ];
-    for (line, meaning) in lines {
+    for (line, meaning) in lines.into_iter().chain(flag_changes()) {
         assert_eq!(parse_command(line), meaning, "{line:?}");
     }
     let argv: [(&[&str], _); 2] = [
