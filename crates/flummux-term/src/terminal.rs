@@ -336,7 +336,8 @@ impl Terminal {
     /// are rejoined and wrapped again at the new width, history included,
     /// and the cursor stays on its character. The alternate screen is cut
     /// or padded at the right. Rows go from the top into history, or come
-    /// back from it, to keep the cursor's row on screen; the view stays
+    /// back from it, to keep the cursor's row on screen; a saved cursor moves
+    /// with its row too. The view stays
     /// within history. A new size ends a freeze of the view; a resize to
     /// the size it already has changes nothing, so it leaves one open.
     pub fn resize(&mut self, size: Size) {

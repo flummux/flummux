@@ -263,3 +263,71 @@ fn x17_sd_at_the_top_ends_the_newest_line_of_history() {
     t.scroll(1);
     assert_eq!(rows(&t), ["abcd", ""]);
 }
+
+/// Shrinks `t` by its top row, then restores the saved cursor and types
+/// where it lands: on the line it was saved on, whose row moved up.
+fn x24_restored_after_losing_a_row(t: &mut Terminal) {
+    t.resize(Size::new(10, 3));
+    assert_eq!(rows(t), ["r1", "r2", "r3"]);
+    t.feed(b"\x1b8x");
+    assert_eq!(rows(t), ["r1", "r2x", "r3"]);
+}
+
+/// X24: alacritty only clamps the saved cursor when rows shrink, so after
+/// the top rows go into history it restores onto different text.
+#[test]
+fn x24_the_saved_cursor_moves_up_with_its_row() {
+    let mut t = term(10, 4, b"r0\r\nr1\r\nr2\x1b7\r\nr3");
+    x24_restored_after_losing_a_row(&mut t);
+    assert_eq!(at(&t), (1, 3));
+    let mut t = term(10, 4, b"r0\r\nr1\r\nr2\x1b7\r\nr3");
+    t.resize(Size::new(10, 3));
+    t.resize(Size::new(10, 4));
+    t.feed(b"\x1b8x");
+    assert_eq!(rows(&t), ["r0", "r1", "r2x", "r3"]);
+}
+
+/// X24: a saved cursor whose row went into history goes to the top row,
+/// keeping its column.
+#[test]
+fn x24_a_saved_cursor_whose_row_is_lifted_goes_to_the_top_row() {
+    let mut t = term(10, 4, b"r0\x1b7\r\nr1\r\nr2\r\nr3");
+    t.resize(Size::new(10, 2));
+    t.feed(b"\x1b8x");
+    assert_eq!(rows(&t), ["r2x", "r3"]);
+}
+
+/// X24: the primary screen's saved cursor follows its rows while the
+/// alternate screen is on show, shrinking and growing.
+#[test]
+fn x24_the_primary_saved_cursor_moves_with_its_row_behind_the_alternate_screen() {
+    let mut t = term(10, 4, b"r0\r\nr1\r\nr2\x1b7\r\nr3\x1b[?47h");
+    t.resize(Size::new(10, 3));
+    t.feed(b"\x1b[?47l\x1b8x");
+    assert_eq!(rows(&t), ["r1", "r2x", "r3"]);
+    let mut t = term(
+        10,
+        3,
+        b"r0\r\nr1\r\nr2\r\nr3\x1b[2;3H\x1b7\x1b[3;3H\x1b[?47h",
+    );
+    t.resize(Size::new(10, 4));
+    t.feed(b"\x1b[?47l\x1b8x");
+    assert_eq!(rows(&t), ["r0", "r1", "r2x", "r3"]);
+}
+
+/// X24: the alternate screen's top rows are dropped when it shrinks, and
+/// its saved cursor moves up with the rest.
+#[test]
+fn x24_the_alternate_screen_saved_cursor_moves_up_with_its_row() {
+    let mut t = term(10, 4, b"\x1b[?1049hr0\r\nr1\r\nr2\x1b7\r\nr3");
+    x24_restored_after_losing_a_row(&mut t);
+}
+
+#[test]
+fn a_saved_cursor_moves_down_with_rows_pulled_back_from_history() {
+    let mut t = term(10, 3, b"r0\r\nr1\r\nr2\r\nr3\x1b[2;3H\x1b7\x1b[3;3H");
+    assert_eq!(rows(&t), ["r1", "r2", "r3"]);
+    t.resize(Size::new(10, 4));
+    t.feed(b"\x1b8x");
+    assert_eq!(rows(&t), ["r0", "r1", "r2x", "r3"]);
+}
