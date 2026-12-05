@@ -85,9 +85,11 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
 
 /// X17: the line now above `row` lost the row it wrapped onto, so it no
 /// longer wraps, and a later, unrelated row never joins it on a resize.
+/// Its padding goes too, where alacritty keeps it and narrowing then wraps
+/// the line again (X31).
 fn cut_wrap(emu: &mut Emulator, row: u16) {
     if let Some(line) = emu.line_before(row) {
-        line.clear_wraps();
+        line.clear_continuation();
     }
 }
 

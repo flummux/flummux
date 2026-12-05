@@ -1,6 +1,6 @@
 use flummux_protocol::Color;
 
-use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
+use crate::testing::{at, cell, pads, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
 /// Asserts no view row of `t` keeps a background colour.
@@ -262,6 +262,108 @@ fn x17_sd_at_the_top_ends_the_newest_line_of_history() {
     t.resize(Size::new(8, 2));
     t.scroll(1);
     assert_eq!(rows(&t), ["abcd", ""]);
+}
+
+/// X31: alacritty keeps the padding when a row shrink cuts the wrap (X17),
+/// so narrowing past it wraps the row again and widening joins the
+/// unrelated text typed below. flummux-term takes the padding with the wrap,
+/// leaving the blank a printed blank would.
+#[test]
+fn x31_a_row_shrink_takes_the_padding_with_the_wrap() {
+    for (printed, below) in [("abc界", "界"), ("abc xy", "xy")] {
+        let mut t = term(4, 2, format!("{printed}\x1b[1;1H").as_bytes());
+        assert_eq!(rows(&t), ["abc", below]);
+        t.resize(Size::new(4, 1));
+        assert!(!pads(&t, 0), "{printed:?}");
+        t.resize(Size::new(3, 1));
+        assert_eq!(rows(&t), ["abc"], "{printed:?}");
+        t.resize(Size::new(3, 2));
+        t.feed(b"\x1b[2;1Hzz");
+        for cols in [8, 2, 8, 3] {
+            t.resize(Size::new(cols, 2));
+            let top = if cols == 2 { "c" } else { "abc" };
+            assert_eq!(rows(&t), [top, "zz"], "{printed:?} at {cols} columns");
+        }
+    }
+}
+
+/// Feeds `abc界` at 4 x 4, then `cut` and `zz` on row 2, and asserts the
+/// row above keeps no padding and stays apart from `zz` while the screen
+/// narrows and widens (X31). `abcde`, whose row wrapped onto a narrow
+/// character, does the same (X17).
+fn x31_cut_under(cut: &str) {
+    for (printed, kept) in [("abc界", "abc"), ("abcde", "abcd")] {
+        let mut t = term(4, 4, format!("{printed}{cut}\x1b[2;1Hzz").as_bytes());
+        assert!(!pads(&t, 0), "{cut:?}");
+        let before = rows(&t);
+        assert_eq!(before[..2], [kept, "zz"], "{cut:?}");
+        for cols in [3, 8, 2, 8] {
+            t.resize(Size::new(cols, 4));
+        }
+        assert_eq!(rows(&t), before, "{printed:?} {cut:?}");
+    }
+}
+
+/// X31: IL, DL, SU and SD in a region take the padding with the wrap they
+/// cut, where alacritty keeps it and narrowing joins the rows again.
+#[test]
+fn x31_il_dl_su_and_sd_take_the_padding_with_the_wrap() {
+    x31_cut_under("\x1b[2;1H\x1b[L");
+    x31_cut_under("\x1b[2;1H\x1b[M");
+    x31_cut_under("\x1b[2;4r\x1b[S\x1b[r");
+    x31_cut_under("\x1b[2;4r\x1b[T\x1b[r");
+}
+
+/// X31: a row lowered onto the bottom row loses the row it wrapped onto, and
+/// its padding with it.
+#[test]
+fn x31_a_row_lowered_to_the_bottom_takes_the_padding_with_the_wrap() {
+    for lower in ["\x1b[T", "\x1b[1;1H\x1b[L"] {
+        let mut t = term(4, 3, format!("\r\nabc界{lower}").as_bytes());
+        assert!(!pads(&t, 2), "{lower:?}");
+        t.resize(Size::new(3, 3));
+        t.resize(Size::new(3, 4));
+        t.feed(b"\x1b[4;1Hzz");
+        t.resize(Size::new(8, 4));
+        assert_eq!(rows(&t), ["", "", "abc", "zz"], "{lower:?}");
+    }
+}
+
+/// X31: SD at the top cuts the newest line of history (X17), which keeps
+/// no padding either, so it stays in history through a narrow and a widen.
+#[test]
+fn x31_sd_at_the_top_takes_the_padding_from_history() {
+    let mut t = term(4, 2, "abc界\r\nij\x1b[T".as_bytes());
+    assert_eq!(rows(&t), ["", "界"]);
+    t.resize(Size::new(3, 2));
+    t.resize(Size::new(8, 2));
+    assert_eq!(rows(&t), ["", "界"]);
+    assert_eq!(t.scroll_position(), (0, 1));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["abc", ""]);
+}
+
+/// X31 on the alternate screen: a cut takes the padding there too. The
+/// screen does not reflow, so the rows look the same either way.
+#[test]
+fn x31_a_cut_on_the_alternate_screen_takes_the_padding() {
+    let mut t = term(4, 4, "\x1b[?1049habc界\x1b[2;1H\x1b[L".as_bytes());
+    assert!(!pads(&t, 0));
+    t.resize(Size::new(8, 4));
+    assert_eq!(rows(&t), ["abc", "", "界", ""]);
+}
+
+/// X31: padding written in the pen's background is a coloured blank once
+/// the wrap is cut. Narrowing carries it as it would one printed, and
+/// widening brings it back, so nothing on screen is lost.
+#[test]
+fn x31_coloured_padding_stays_a_coloured_blank_after_a_cut() {
+    let mut t = term(4, 4, "\x1b[44mabc界\x1b[0m\x1b[2;1H\x1b[Lzz".as_bytes());
+    t.resize(Size::new(2, 4));
+    assert_eq!(rows(&t), ["c", "zz", "界", ""]);
+    t.resize(Size::new(8, 4));
+    assert_eq!(rows(&t), ["abc", "zz", "界", ""]);
+    assert_eq!(cell(&t, 0, 3).bg, Color::Indexed(4));
 }
 
 /// Shrinks `t` by its top row, then restores the saved cursor and types
