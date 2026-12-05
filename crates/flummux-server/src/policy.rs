@@ -206,6 +206,10 @@ pub struct Denied {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 
+/// Why an agent may not unzoom a window whose zoomed pane it did not create.
+const UNZOOM: &str =
+    "this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow";
+
 /// Decides whether `actor` may run a command of `kind`.
 ///
 /// `pane_owner` is `Some` for `SendInput` and every [`Access::OwnPanes`]
@@ -237,6 +241,27 @@ pub(crate) fn check(
         (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
         (_, None) => denied(dangerous_reason(kind)),
     }
+}
+
+/// Decides whether `actor` may run a command that unzooms a window: checked
+/// as `zoom-pane` on `zoomed`, the zoomed pane. A refusal that no list in
+/// `[agents]` caused names the unzoom, since the command's own kind was
+/// allowed.
+pub(crate) fn check_unzoom(
+    policy: &Policy,
+    actor: &Actor,
+    zoomed: PaneOwner,
+) -> Result<(), Denied> {
+    check(policy, actor, CommandKind::ZoomPane, Some(zoomed)).map_err(|denied| {
+        if policy.rules.contains_key(&CommandKind::ZoomPane) {
+            denied
+        } else {
+            Denied {
+                reason: UNZOOM,
+                ..denied
+            }
+        }
+    })
 }
 
 /// Why a dangerous kind, or an own-pane kind on another's pane, is refused
@@ -550,6 +575,29 @@ mod tests {
         match check(policy, &agent(1), kind, None) {
             Ok(()) => Err(()),
             Err(denied) => Ok(denied.reason),
+        }
+    }
+
+    #[test]
+    fn unzooming_a_persons_pane_is_denied_with_its_own_reason() {
+        let zoomed = |policy: &Policy, owner| check_unzoom(policy, &agent(1), PaneOwner(owner));
+        assert_eq!(
+            zoomed(&Policy::safe(), None),
+            Err(Denied {
+                kind: CommandKind::ZoomPane,
+                reason: "this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow",
+            })
+        );
+        assert_eq!(zoomed(&Policy::safe(), Some(AgentId(1))), Ok(()));
+        let allowed = dangerous(CommandKind::ZoomPane);
+        assert_eq!(zoomed(&allowed, None), Ok(()));
+        let denying = from_lists(&[], &[], &["zoom-pane"]).unwrap();
+        for owner in [None, Some(AgentId(1))] {
+            let denied = zoomed(&denying, owner).unwrap_err();
+            assert_eq!(
+                denied.reason,
+                "agents may not run this command: denied in [agents] deny"
+            );
         }
     }
 

@@ -8,7 +8,7 @@ use crate::policy::{self, PaneOwner};
 
 impl State {
     /// Refuses `cmd` unless `actor` may run it: its own kind on the panes it
-    /// alters, then the focus move it makes. The only caller of
+    /// alters, then the focus move it makes, then the unzoom it causes. The only caller of
     /// `policy::check`.
     ///
     /// # Errors
@@ -21,7 +21,24 @@ impl State {
         if let Some(kind) = cmd.focus_kind() {
             policy::check(policy, actor, kind, None).map_err(CommandError::Denied)?;
         }
+        if let Some(zoomed) = self.unzoom_owner(cmd) {
+            policy::check_unzoom(policy, actor, zoomed).map_err(CommandError::Denied)?;
+        }
         Ok(())
+    }
+
+    /// Who created the zoomed pane `cmd` would unzoom: the commands that
+    /// unzoom their window, in a window that is zoomed.
+    fn unzoom_owner(&self, cmd: &Command) -> Option<PaneOwner> {
+        let (Command::SplitPane { pane, .. }
+        | Command::ResizePane { pane, .. }
+        | Command::KillPane { pane }
+        | Command::BreakPane { pane, .. }) = cmd
+        else {
+            return None;
+        };
+        let window = self.window(self.locate(*pane)?)?;
+        window.zoomed.then(|| self.owner_of(window.active))
     }
 
     /// Who created every pane `cmd` alters, for the kinds whose policy

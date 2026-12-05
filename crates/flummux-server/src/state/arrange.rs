@@ -83,7 +83,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, agent, denied_kind,
-        human, new_window,
+        human, new_window, split,
     };
     use super::*;
     use crate::command::{Axis, CommandKind, WindowTarget};
@@ -416,5 +416,54 @@ mod tests {
         assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
         let (window, _) = agent_window(&mut h);
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
+    }
+
+    const UNZOOM_DENIED: &str = "zoom-pane denied: this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow";
+
+    #[test]
+    fn agent_changes_that_would_unzoom_a_persons_pane_need_zoom_pane() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), P1);
+        assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
+        let spawned = h.spawned.lock().unwrap().len();
+        let changes = [
+            split(1, Axis::TopBottom, false),
+            Command::ResizePane {
+                pane: P1,
+                direction: Direction::Left,
+                cells: 1,
+            },
+            Command::KillPane { pane: P1 },
+            Command::BreakPane {
+                pane: P1,
+                focus: false,
+            },
+        ];
+        for change in changes {
+            let result = h.run(agent(7), change.clone());
+            assert_eq!(denied_kind(&result), Some(CommandKind::ZoomPane));
+            assert_eq!(result.unwrap_err().to_string(), UNZOOM_DENIED, "{change:?}");
+            assert!(h.window_of(0).zoomed, "{change:?}");
+            assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+            assert_eq!(h.spawned.lock().unwrap().len(), spawned);
+        }
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::ZoomPane], InputMode::OwnPanes);
+        assert!(h.run(agent(7), Command::KillPane { pane: P1 }).is_ok());
+        assert!(!h.window_of(0).zoomed);
+    }
+
+    #[test]
+    fn agent_split_in_a_window_zoomed_on_its_own_pane_unzooms_it() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), P1);
+        h.human_selects(1);
+        assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
+        let result = h.run(agent(7), split(1, Axis::TopBottom, false));
+        assert!(
+            matches!(result, Ok(Outcome::PaneCreated { .. })),
+            "{result:?}"
+        );
+        assert!(!h.window_of(0).zoomed);
     }
 }
