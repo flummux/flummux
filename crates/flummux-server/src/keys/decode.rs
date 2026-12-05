@@ -227,7 +227,7 @@ impl PrefixDecoder {
 
     /// How many input bytes the decoder holds: those typed of a key in
     /// progress, a control sequence's parameters and a character's bytes so
-    /// far. The `keys` fuzz body checks it stays within [`MAX_PENDING`].
+    /// far. The `keys` fuzz target checks it stays within [`MAX_PENDING`].
     pub(crate) fn pending_len(&self) -> usize {
         let held = match &self.state {
             State::Csi { params, .. } => params.len(),

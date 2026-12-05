@@ -1,7 +1,7 @@
-//! Test support for the `term` fuzz body and its seed tests; not part of
-//! this crate's supported API.
+//! Test support for the `term` fuzz target in `fuzz/`; not part of this
+//! crate's supported API.
 //!
-//! The body makes a terminal of a size the input picks, then feeds it
+//! The target makes a terminal of a size the input picks, then feeds it
 //! output within budgets, resizes it, scrolls its view and ends its
 //! synchronized updates, as the input says. Output from a pane is untrusted,
 //! so after every step it checks the terminal from the inside:
@@ -32,8 +32,8 @@ const RELEASE: u8 = 0xFD;
 /// The budget byte of a feed that has no budget.
 const UNLIMITED: u8 = 0xFC;
 
-/// Test support: the `term` fuzz body, run over the committed seeds by this
-/// module's seed test; the crate itself does not call it.
+/// Test support: the body of the `term` fuzz target, also run over the seed
+/// corpus by this module's seed test; the crate itself does not call it.
 ///
 /// Reads `data` as `cols rows history op*`, a byte each for a terminal of
 /// `1 + cols % 64` columns and `1 + rows % 32` rows keeping `history % 64`
