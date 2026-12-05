@@ -83,7 +83,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, agent, denied_kind,
-        human, new_window, split,
+        human, new_window, side_by_side, split,
     };
     use super::*;
     use crate::command::{Axis, CommandKind, WindowTarget};
@@ -125,8 +125,8 @@ mod tests {
     fn zoomed_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
         let (mut h, rx) = pair();
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
-        h.requests(1);
         h.state.render_dirty();
+        h.requests(1);
         (h, rx)
     }
 
@@ -234,11 +234,10 @@ mod tests {
 
     #[test]
     fn resize_pane_moves_border_and_resizes_both_ptys() {
-        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        h.requests(0);
-        h.requests(1);
+        let (mut h, _rx) = side_by_side();
         h.state.render_dirty();
         assert_eq!(widen(&mut h, 0, 5).ok(), Some(Outcome::PaneResized));
+        h.settle();
         assert_eq!(h.requests(0), resized(45, 24));
         assert_eq!(h.requests(1), resized(34, 24));
         assert!(h.session(0).dirty);
@@ -250,8 +249,10 @@ mod tests {
         let (mut h, _rx) = zoomed_pair();
         assert_eq!(error(widen(&mut h, 9, 5)), "can't find pane: %9");
         assert!(h.window_of(0).zoomed);
+        h.settle();
         assert_eq!(h.requests(1), NOTHING);
         assert_eq!(widen(&mut h, 1, 5).ok(), Some(Outcome::PaneResized));
+        h.settle();
         assert_eq!(h.requests(0), resized(45, 24));
         assert_unzoomed(&h, 34, 24);
     }
@@ -262,12 +263,14 @@ mod tests {
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
         assert!(h.window_of(0).zoomed);
         assert!(h.session(0).dirty);
+        h.settle();
         assert_eq!(h.requests(1), resized(80, 24));
         assert_eq!(h.requests(0), NOTHING);
         let view = h.state.view(SessionId(0)).unwrap();
         assert_eq!((view.panes.len(), view.separators.len()), (1, 0));
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(false)));
         assert!(!h.window_of(0).zoomed);
+        h.settle();
         assert_eq!(h.requests(1), resized(39, 24));
         assert_eq!(h.requests(0), NOTHING);
         let view = h.state.view(SessionId(0)).unwrap();
@@ -285,6 +288,7 @@ mod tests {
             assert!(!h.window_of(0).zoomed);
         }
         assert!(!h.session(0).dirty);
+        h.settle();
         assert_eq!(h.requests(0), NOTHING);
     }
 
@@ -292,11 +296,13 @@ mod tests {
     fn split_and_select_unzoom_first() {
         let (mut h, _rx) = zoomed_pair();
         h.split(1, Axis::TopBottom, false);
+        h.settle();
         assert_eq!(h.requests(0), NOTHING);
         assert_unzoomed(&h, 39, 12);
 
         let (mut h, _rx) = zoomed_pair();
         h.assert_selects(&[to(PaneTarget::Next, P0)]);
+        h.settle();
         assert_unzoomed(&h, 39, 24);
     }
 
@@ -312,6 +318,7 @@ mod tests {
             assert!(h.window_of(0).zoomed, "{target:?} unzoomed");
         }
         assert!(!h.session(0).dirty);
+        h.settle();
         assert_eq!(h.requests(1), NOTHING);
     }
 
@@ -320,14 +327,17 @@ mod tests {
         let (mut h, _rx) = zoomed_pair();
         assert!(!h.state.pane_exited(P1));
         assert!(!h.window_of(0).zoomed);
+        h.settle();
         assert_eq!(h.requests(0), resized(80, 24));
 
         let (mut h, _rx) =
             Harness::viewing_split(&[(0, Axis::LeftRight, true), (1, Axis::TopBottom, true)]);
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
+        h.settle();
         h.requests(1);
         assert!(!h.state.pane_exited(P2));
         assert_eq!(h.focus_of(0), (P1, None));
+        h.settle();
         assert_unzoomed(&h, 39, 24);
     }
 
@@ -354,8 +364,10 @@ mod tests {
     fn agent_resize_pane_on_its_own_pane_moves_the_neighbours_border() {
         let (mut h, _rx) = pair();
         assert_eq!(h.agent_split(7, 1), P2);
+        h.settle();
         let before = h.pane(1).size;
         assert_eq!(h.run(agent(7), narrow(P2)).ok(), Some(Outcome::PaneResized));
+        h.settle();
         assert_eq!(h.pane(1).size, Size::new(before.cols - 2, before.rows));
     }
 
@@ -368,6 +380,7 @@ mod tests {
         h.state.config.policy =
             Policy::with_dangerous([CommandKind::ResizePane], InputMode::OwnPanes);
         assert_eq!(h.run(agent(7), narrow(P0)).ok(), Some(Outcome::PaneResized));
+        h.settle();
         assert_eq!(h.pane(0).size, Size::new(38, 24));
     }
 

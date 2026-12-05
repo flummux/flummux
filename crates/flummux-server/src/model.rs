@@ -69,7 +69,9 @@ pub(crate) struct Pane {
     pub(crate) handle: PaneHandle,
     /// What the pane currently shows.
     pub(crate) screen: Box<dyn Screen>,
-    /// The size its PTY and screen last accepted.
+    /// The size its PTY and screen last accepted; it catches up with the
+    /// layout at the next render while its window is on show, and when the
+    /// window is next shown otherwise.
     pub(crate) size: Size,
     /// Whether its borders are highlighted, and since when.
     pub(crate) highlight: Option<Highlight>,
@@ -91,7 +93,8 @@ impl Highlight {
     }
 }
 
-/// A window: panes arranged by a layout, one of them active.
+/// A window: panes arranged by a layout, one of them active. Its panes
+/// follow the layout's sizes only while it is its session's active window.
 pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,

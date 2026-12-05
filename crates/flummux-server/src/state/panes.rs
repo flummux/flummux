@@ -270,6 +270,7 @@ mod tests {
         assert_eq!(spec.argv, ["/bin/sh"]);
         assert_eq!(spec.cwd, Some(CWD.into()));
         assert_eq!(size, Size::new(39, 24));
+        h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
         assert_eq!(h.requests(1), [] as [PaneRequest; 0]);
         assert_eq!(h.pane(1).size, Size::new(39, 24));
@@ -300,18 +301,14 @@ mod tests {
     fn split_unzooms_the_window() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.window_of_mut(0).zoomed = true;
-        h.split(0, Axis::LeftRight, false);
+        h.assert_split_resizes_p0_after(Harness::settle);
         assert!(!h.window_of(0).zoomed);
-        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
     }
 
     #[test]
     fn split_too_small_spawns_nothing() {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(2, 24));
-        assert!(matches!(
-            h.run(human(1), split(0, Axis::LeftRight, true)),
-            Err(CommandError::PaneTooSmall(P0))
-        ));
+        h.assert_too_small_to_split();
         assert_eq!(h.spawned.lock().unwrap().len(), 1);
         assert!(matches!(
             h.run(human(1), split(9, Axis::LeftRight, true)),
@@ -337,6 +334,7 @@ mod tests {
         let window = h.window_of(0);
         assert_eq!(window.layout.panes(), [P0]);
         assert_eq!((window.active, window.zoomed), (P0, true));
+        h.settle();
         assert_eq!(h.requests(0), [] as [PaneRequest; 0]);
         assert_eq!(h.split(0, Axis::LeftRight, false), P1);
     }
@@ -367,6 +365,7 @@ mod tests {
         }
         h.window_of_mut(0).zoomed = true;
         assert!(!h.state.pane_exited(P0));
+        h.settle();
         let window = h.window_of(1);
         let rects: Vec<_> = window
             .layout
@@ -441,16 +440,15 @@ mod tests {
             (0, Axis::LeftRight, false),
             (1, Axis::LeftRight, false),
         ]);
+        h.settle();
         let one = Size::new(1, 1);
         for pane in 0..4 {
             assert_eq!(h.pane(pane).size, one);
         }
-        assert!(matches!(
-            h.run(human(1), split(0, Axis::LeftRight, false)),
-            Err(CommandError::PaneTooSmall(P0))
-        ));
+        h.assert_too_small_to_split();
         h.resize(1, Size::new(2, 1)).unwrap();
         assert_eq!(h.window_of(0).layout.size(), Size::new(7, 1));
+        h.settle();
         for pane in 0..4 {
             assert_eq!(h.pane(pane).size, one);
         }
@@ -509,6 +507,7 @@ mod tests {
         assert_eq!(window.layout.panes(), [P0]);
         assert!(!window.panes.contains_key(&P1));
         assert_eq!(h.focus_of(0), (P0, None));
+        h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
         assert!(matches!(
             h.run(human(1), kill(1)),

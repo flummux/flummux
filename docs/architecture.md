@@ -216,6 +216,51 @@ with a counting allocator, 24-row panes, bytes per line of history:
 | 200 columns, 1000000 lines, full-width lines | 8,095 B (about 8.1 GB) | 4,888 B (about 4.9 GB) |
 | 200 columns, 1000000 lines, 40-character lines | 8,095 B (about 8.1 GB) | 1,048 B (about 1.05 GB) |
 
+**Resizing.** A command that changes a size records it at once, in the
+session and in its windows' layouts. It does not touch the panes. At the start
+of every render, `render_pass` calls `settle_sizes`, which fits each pane to
+its layout: the PTY's size and the emulator's change together, so they never
+disagree. A burst of `Resize` messages or border-drag steps handled in one
+batch therefore reflows each pane once, to its final size, and the program is
+told that size once. Output that arrives before that render is fed at the size
+its program was last told, because the program wrote it for that size.
+
+`settle_sizes` fits only each session's active window. The panes of a hidden
+window keep their size, program and screen alike, until the window is shown,
+and are then fitted once, to the size their layout gives them by then. They
+cannot be fitted earlier with only one half changed: the emulator clamps
+drawing to its own size, and the alternate screen is cut or padded rather than
+reflowed, so a program told a size its screen lacks would be drawn wrong. This
+departs from tmux, which resizes hidden windows at once. The cost: a program
+in a hidden window keeps its old size until the window is shown, and is then
+told the final size once. A command that reads a pane's content or size (a
+future `capture-pane`, the MCP read tools of milestone 4) sees the applied
+size, which for a pane in a hidden window is the size it was last given: at
+spawn, or when its window was last on show.
+
+Measured on an Apple M2, release build, best of three, each batch ending with
+the render that the event loop runs. Panes are 200 columns wide, "short" lines
+are 20 characters and "full" lines are 200:
+
+| Cost of one batch | 10k short | 10k full | 100k short | 100k full |
+|---|---|---|---|---|
+| One `Resize`, before | 28 ms | 64 ms | 406 ms | 0.87 s |
+| One `Resize`, after | 28 ms | 52 ms | 387 ms | 1.24 s |
+| Burst of 10 `Resize`, before | 240 ms | 425 ms | 2.12 s | 14.7 s |
+| Burst of 10 `Resize`, after | 28 ms | 47 ms | 402 ms | 1.21 s |
+| One drag step (two panes), before | 64 ms | 96 ms | 1.23 s | 3.24 s |
+| One drag step (two panes), after | 62 ms | 66 ms | 875 ms | 2.56 s |
+| Burst of 10 drag steps, before | 395 ms | 620 ms | 6.34 s | 28.3 s |
+| Burst of 10 drag steps, after | 50 ms | 70 ms | 382 ms | 2.63 s |
+| Burst of 10 `Resize`, 3 hidden windows, before | 833 ms | 1.57 s | 9.83 s | 67.4 s |
+| Burst of 10 `Resize`, 3 hidden windows, after | 19 ms | 35 ms | 206 ms | 1.20 s |
+| Then showing a hidden window, before | 0.1 ms | 0.1 ms | 0.1 ms | 0.1 ms |
+| Then showing a hidden window, after | 19 ms | 36 ms | 195 ms | 0.71 s |
+
+A burst now costs about one reflow instead of one per message. Showing a hidden
+window pays that reflow once, when it is shown. The cost of a single reflow is
+unchanged (#37); the spread in the single-reflow rows is run-to-run noise.
+
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
@@ -317,6 +362,10 @@ state and exits, and the thread ends with the process.
   before any gets a second. While output is being fed the server renders
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
+- Pane sizes are applied in the render that ends a batch (a hidden window's
+  only once it is shown), so the latest size wins. That is once per batch
+  unless the render finds a client gone: it then renders again, and if
+  losing that client changed its session's size, the panes are fitted again.
 
 This rules out a whole class of deadlock and race bugs.
 

@@ -154,7 +154,19 @@ impl Harness {
     ) -> (Harness, mpsc::Receiver<ServerMessage>) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.splits(splits);
+        h.settle();
         (h, rx)
+    }
+
+    /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
+    pub(super) fn viewed_twice(second: Size) -> (Harness, [mpsc::Receiver<ServerMessage>; 2]) {
+        let mut h = Harness::safe();
+        let rxs = [h.client(1, 80, 24), h.client(2, second.cols, second.rows)];
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.attach(2, Some("a")).unwrap();
+        h.settle();
+        (h, rxs)
     }
 
     /// Like [`Harness::viewing`], with client 1 at `size`.
@@ -175,6 +187,7 @@ impl Harness {
         let rx = h.client(1, size.cols, size.rows);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
+        h.settle();
         (h, rx)
     }
 
@@ -220,6 +233,12 @@ impl Harness {
             size,
         };
         self.run(human(n), cmd)
+    }
+
+    /// Fits the panes to their layouts as the next render would, without
+    /// sending frames.
+    pub(super) fn settle(&mut self) {
+        self.state.settle_sizes();
     }
 
     /// What the state sent `pane` since the last look: its writes in order,
@@ -323,6 +342,23 @@ impl Harness {
         ));
     }
 
+    /// Splits `%0` left/right as a human, without focus, and asserts that
+    /// `%0` is told nothing until `fit` runs and is then told it is 40x24.
+    pub(super) fn assert_split_resizes_p0_after(&mut self, fit: impl FnOnce(&mut Harness)) {
+        self.split(0, Axis::LeftRight, false);
+        assert_eq!(self.requests(0), [] as [PaneRequest; 0]);
+        fit(self);
+        assert_eq!(self.requests(0), [PaneRequest::Resize(Size::new(40, 24))]);
+    }
+
+    /// Asserts that `%0` has no room to be split left/right.
+    pub(super) fn assert_too_small_to_split(&mut self) {
+        assert!(matches!(
+            self.run(human(1), split(0, Axis::LeftRight, false)),
+            Err(CommandError::PaneTooSmall(P0))
+        ));
+    }
+
     /// Runs each `(pane, axis, focus)` split as a human, in order.
     pub(super) fn splits(&mut self, splits: &[(u32, Axis, bool)]) {
         for &(pane, axis, focus) in splits {
@@ -419,6 +455,15 @@ pub(super) fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<Comm
         Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
         _ => None,
     }
+}
+
+/// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
+/// to 79) with a border on column 40, and every request so far drained.
+pub(super) fn side_by_side() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    let (h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+    h.requests(0);
+    h.requests(1);
+    (h, rx)
 }
 
 /// Every message queued for a client so far.
