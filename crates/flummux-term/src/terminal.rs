@@ -69,7 +69,7 @@ pub enum MouseMode {
 
 /// What the program asked of its terminal that changes the input it must
 /// be sent.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each flag is a separate mode the program sets or resets on its own"
@@ -89,6 +89,23 @@ pub struct Modes {
     pub focus_events: bool,
     /// The alternate screen is shown.
     pub alt_screen: bool,
+    /// The wheel sends cursor keys on the alternate screen (1007).
+    pub alternate_scroll: bool,
+}
+
+impl Default for Modes {
+    fn default() -> Modes {
+        Modes {
+            app_cursor: false,
+            app_keypad: false,
+            bracketed_paste: false,
+            mouse: MouseMode::Off,
+            sgr_mouse: false,
+            focus_events: false,
+            alt_screen: false,
+            alternate_scroll: true,
+        }
+    }
 }
 
 /// The cursor as the emulator tracks it.

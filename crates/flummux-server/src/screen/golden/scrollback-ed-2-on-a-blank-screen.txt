@@ -1,7 +1,7 @@
 size 10x5
 cursor Cursor { row: 0, col: 0, visible: false }
 modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }
-pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: false }, mouse: Off, sgr_mouse: false, focus_events: false, alt_screen: false, alternate_scroll: true }
 scroll 1 of 1
 replies ""
 |          |

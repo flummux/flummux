@@ -44,6 +44,7 @@ fn modes(m: term::Modes) -> PaneModes {
         sgr_mouse: m.sgr_mouse,
         focus_events: m.focus_events,
         alt_screen: m.alt_screen,
+        alternate_scroll: m.alternate_scroll,
     }
 }
 

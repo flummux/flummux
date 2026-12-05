@@ -94,8 +94,6 @@ pub(crate) struct DecModes {
     /// Mouse reports use UTF-8 coordinates. Setting it clears the SGR form
     /// and the other way round.
     utf8_mouse: bool,
-    /// The wheel sends cursor keys on the alternate screen.
-    alternate_scroll: bool,
     /// Bells ask for attention.
     urgency_hints: bool,
     /// The cursor blinks.
@@ -113,7 +111,6 @@ impl Default for DecModes {
             origin: false,
             wrap: true,
             utf8_mouse: false,
-            alternate_scroll: true,
             urgency_hints: true,
             blinking: false,
             line_feed_new_line: false,
@@ -171,7 +168,7 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
             emu.modes.sgr_mouse = on;
             emu.dec.utf8_mouse &= !on;
         }
-        ALTERNATE_SCROLL => emu.dec.alternate_scroll = on,
+        ALTERNATE_SCROLL => emu.modes.alternate_scroll = on,
         URGENCY_HINTS => emu.dec.urgency_hints = on,
         BRACKETED_PASTE => emu.modes.bracketed_paste = on,
         SYNCHRONIZED => sync::set(emu, on),
@@ -238,7 +235,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
         FOCUS_EVENTS => modes.focus_events.into(),
         UTF8_MOUSE => emu.dec.utf8_mouse.into(),
         SGR_MOUSE => modes.sgr_mouse.into(),
-        ALTERNATE_SCROLL => emu.dec.alternate_scroll.into(),
+        ALTERNATE_SCROLL => emu.modes.alternate_scroll.into(),
         URGENCY_HINTS => emu.dec.urgency_hints.into(),
         BRACKETED_PASTE => modes.bracketed_paste.into(),
         SYNCHRONIZED => emu.dec.synchronized.into(),

@@ -186,9 +186,10 @@ impl State {
     }
 
     /// Where the wheel is routed: to the program under the pointer if it
-    /// asked for the mouse; else, on the alternate screen, as arrow keys,
-    /// which is how full-screen programs without mouse support are scrolled;
-    /// else into the pane's history.
+    /// asked for the mouse; else, on the alternate screen, as arrow keys
+    /// (which is how full-screen programs without mouse support are
+    /// scrolled) unless the program reset alternate scroll (1007), when it
+    /// does nothing; else into the pane's history.
     fn mouse_wheel(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         let hit = self
             .focused_window(focus)
@@ -205,6 +206,9 @@ impl State {
         }
         let back = event.kind == MouseKind::WheelUp;
         let command = if modes.alt_screen {
+            if !modes.alternate_scroll {
+                return;
+            }
             Command::SendInput {
                 pane,
                 bytes: wheel_arrows(back, modes.term),
@@ -425,6 +429,21 @@ mod tests {
             "only the pane under the pointer scrolls"
         );
         assert_eq!(h.focus_of(0).0, P0, "the wheel does not focus");
+    }
+
+    #[test]
+    fn wheel_on_alt_screen_does_nothing_once_alternate_scroll_is_reset() {
+        let (mut h, _rx) = side_by_side();
+        h.state.pane_output(P1, b"\x1b[?1049h\x1b[?1007l");
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_eq!(h.typed(1), nothing());
+        assert_eq!(scrolled(&h, 1), 0);
+        h.state.pane_output(P1, b"\x1b[?1007h");
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_eq!(h.typed(1), [b"\x1b[A\x1b[A\x1b[A".to_vec()]);
+        h.state.pane_output(P1, b"\x1b[?1007l\x1bc\x1b[?1049h");
+        h.mouse(MouseKind::WheelDown, 50, 5);
+        assert_eq!(h.typed(1), [b"\x1b[B\x1b[B\x1b[B".to_vec()]);
     }
 
     #[test]

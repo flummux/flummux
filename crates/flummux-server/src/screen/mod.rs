@@ -99,7 +99,11 @@ pub(crate) enum MouseReport {
 
 /// What the program in a pane asked of its terminal, apart from how it is
 /// drawn.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate mode the program sets or resets on its own"
+)]
 pub(crate) struct PaneModes {
     /// Modes that change the bytes keys send.
     pub(crate) term: TermModes,
@@ -111,6 +115,21 @@ pub(crate) struct PaneModes {
     pub(crate) focus_events: bool,
     /// Whether it is on the alternate screen.
     pub(crate) alt_screen: bool,
+    /// Whether the wheel sends cursor keys on the alternate screen (1007).
+    pub(crate) alternate_scroll: bool,
+}
+
+impl Default for PaneModes {
+    fn default() -> PaneModes {
+        PaneModes {
+            term: TermModes::default(),
+            mouse: MouseReport::Off,
+            sgr_mouse: false,
+            focus_events: false,
+            alt_screen: false,
+            alternate_scroll: true,
+        }
+    }
 }
 
 /// Creates the default emulator.
