@@ -170,15 +170,17 @@ fn refocus(window: &mut Window, dead: PaneId, order: &[PaneId]) {
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::InputMode;
     use flummux_protocol::{ServerMessage, Size};
+    use tokio::sync::mpsc;
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, drain, human, new_window, split, type_into,
+        agent, denied_kind, drain, human, new_window, split, type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
-    use crate::command::{CommandKind, Requester};
+    use crate::command::{CommandKind, Direction, PaneTarget, Requester};
     use crate::model::ClientId;
 
     #[test]
@@ -484,7 +486,7 @@ mod tests {
         assert_eq!(h.requests(1), [PaneRequest::Write(b"ls".to_vec())]);
 
         let agents = flummux_config::Agents {
-            input: flummux_config::InputMode::Any,
+            input: InputMode::Any,
             ..flummux_config::Agents::default()
         };
         let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
@@ -514,13 +516,67 @@ mod tests {
         ));
     }
 
+    /// A person's `%0` beside agent 7's `%1`, which the person has selected.
+    fn agent_7_pane_selected() -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), P1);
+        h.human_selects(1);
+        (h, rx)
+    }
+
+    #[test]
+    fn agent_kill_pane_closes_its_own_panes_only() {
+        let (mut h, _rx) = agent_7_pane_selected();
+        let stolen = h.run(agent(8), kill(1));
+        assert_eq!(denied_kind(&stolen), Some(CommandKind::KillPane));
+        let a_persons = h.run(agent(7), kill(0));
+        assert_eq!(denied_kind(&a_persons), Some(CommandKind::KillPane));
+        assert_eq!(h.run(agent(7), kill(1)).ok(), Some(Outcome::PaneKilled));
+        assert_eq!(h.focus_of(0), (P0, None));
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::KillPane], InputMode::OwnPanes);
+        assert_eq!(h.run(agent(7), kill(0)).ok(), Some(Outcome::PaneKilled));
+    }
+
+    #[test]
+    fn agent_own_pane_kinds_on_an_unknown_pane_are_denied() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let unknown = PaneId(9);
+        let resize = Command::ResizePane {
+            pane: unknown,
+            direction: Direction::Left,
+            cells: 1,
+        };
+        let break_out = Command::BreakPane {
+            pane: unknown,
+            focus: false,
+        };
+        for cmd in [kill(9), scroll(9, 1), resize, break_out] {
+            let kind = cmd.kind();
+            assert_eq!(denied_kind(&h.run(agent(7), cmd)), Some(kind));
+        }
+    }
+
+    #[test]
+    fn agent_scroll_pane_only_scrolls_its_own_panes() {
+        let mut h = with_history();
+        assert_eq!(h.agent_split(7, 0), P1);
+        let a_persons = h.run(agent(7), scroll(0, 5));
+        assert_eq!(denied_kind(&a_persons), Some(CommandKind::ScrollPane));
+        assert_eq!(h.pane(0).screen.scroll_position().0, 0);
+        assert_eq!(
+            h.run(agent(7), scroll(1, 0)).ok(),
+            Some(Outcome::PaneScrolled)
+        );
+    }
+
     #[test]
     fn agent_if_pane_command_checked_as_its_branch() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (mut h, _rx) = agent_7_pane_selected();
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new("^nvim$").unwrap(),
             then: Box::new(Binding::KillPane),
-            otherwise: Some(Box::new(Binding::ZoomPane)),
+            otherwise: Some(Box::new(Binding::SelectPane(PaneTarget::Next))),
         };
         let focus = h.state.focus(ClientId(1)).unwrap();
         let run_as_agent = |h: &mut Harness, process: &str| {
@@ -529,12 +585,13 @@ mod tests {
             let command = command_for(branch, Requester::Attached(ClientId(1)), focus).unwrap();
             h.run(agent(7), command)
         };
-        let denied = run_as_agent(&mut h, "nvim");
-        assert!(
-            matches!(&denied, Err(CommandError::Denied(d)) if d.kind == CommandKind::KillPane),
+        let denied = run_as_agent(&mut h, "zsh");
+        assert_eq!(
+            denied_kind(&denied),
+            Some(CommandKind::SelectPane),
             "{denied:?}"
         );
-        let allowed = run_as_agent(&mut h, "zsh");
+        let allowed = run_as_agent(&mut h, "nvim");
         assert!(allowed.is_ok(), "{allowed:?}");
     }
 
@@ -657,7 +714,7 @@ mod tests {
     #[test]
     fn refused_agent_input_shows_no_message() {
         let agents = flummux_config::Agents {
-            input: flummux_config::InputMode::Any,
+            input: InputMode::Any,
             ..flummux_config::Agents::default()
         };
         let mut h = at_bound(Policy::from_config(&agents).unwrap());

@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 
 use super::State;
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome};
+use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, PaneTarget};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
@@ -88,6 +88,23 @@ impl Harness {
     /// holds `backlog_bytes` bytes. The receiver is client 1's outbox.
     pub(super) fn viewing(backlog_bytes: usize) -> (Harness, mpsc::Receiver<ServerMessage>) {
         Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
+    }
+
+    /// A [`Harness::safe`] with clients 1 and 2 at 80x24 and the person's
+    /// session `a`, attached by neither.
+    pub(super) fn two_clients_and_a() -> (Harness, [mpsc::Receiver<ServerMessage>; 2]) {
+        let mut h = Harness::safe();
+        let rxs = [h.client(1, 80, 24), h.client(2, 80, 24)];
+        h.create(Some("a"));
+        (h, rxs)
+    }
+
+    /// Like [`Harness::viewing`], with agent 7's pane `%1` split off the
+    /// person's `%0` without focus.
+    pub(super) fn viewing_agent_split() -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), PaneId(1));
+        (h, rx)
     }
 
     /// Like [`Harness::viewing`], with each `(pane, axis, focus)` split
@@ -261,10 +278,30 @@ impl Harness {
 
     /// Splits `%pane` as a human, expecting success.
     pub(super) fn split(&mut self, pane: u32, axis: Axis, focus: bool) -> PaneId {
-        match self.run(human(0), split(pane, axis, focus)) {
+        self.split_as(human(0), split(pane, axis, focus))
+    }
+
+    /// Agent `n` splits `%pane` left/right without focus, expecting success.
+    pub(super) fn agent_split(&mut self, n: u64, pane: u32) -> PaneId {
+        self.split_as(agent(n), split(pane, Axis::LeftRight, false))
+    }
+
+    /// Runs the split `cmd` as `actor`, expecting success.
+    fn split_as(&mut self, actor: Actor, cmd: Command) -> PaneId {
+        match self.run(actor, cmd) {
             Ok(Outcome::PaneCreated { pane }) => pane,
             other => panic!("split failed: {other:?}"),
         }
+    }
+
+    /// Client 1's human selects `%pane` in its window, expecting success.
+    pub(super) fn human_selects(&mut self, pane: u32) {
+        let cmd = Command::SelectPane {
+            window: self.state.locate(PaneId(pane)).unwrap().window,
+            origin: None,
+            target: PaneTarget::Id(PaneId(pane)),
+        };
+        assert!(self.run(human(1), cmd).is_ok());
     }
 
     /// Opens a window in session `$n` as a human, expecting success.
@@ -323,7 +360,7 @@ impl Harness {
 }
 
 /// The kind of command policy refused, if it did.
-fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
+pub(super) fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<CommandKind> {
     match result {
         Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
         _ => None,

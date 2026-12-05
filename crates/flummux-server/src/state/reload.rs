@@ -333,6 +333,15 @@ mod tests {
     }
 
     #[test]
+    fn agents_keep_their_panes_through_a_reload() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let pane = h.agent_split(7, 0);
+        h.state.apply_config(config_from(""));
+        let kill = Command::KillPane { pane };
+        assert_eq!(h.run(agent(7), kill).ok(), Some(Outcome::PaneKilled));
+    }
+
+    #[test]
     fn failed_reload_changes_nothing() {
         let mut h = Harness::safe();
         h.state

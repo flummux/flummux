@@ -277,7 +277,8 @@ pub enum CommandKind {
     SelectWindow,
     /// [`Command::ResizePane`].
     ResizePane,
-    /// [`Command::ZoomPane`].
+    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill or break
+    /// does in a zoomed window.
     ZoomPane,
     /// [`Command::KillPane`].
     KillPane,

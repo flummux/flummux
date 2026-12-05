@@ -76,6 +76,13 @@ fn agents_table_defaults() {
 }
 
 #[test]
+fn agents_pane_limit_defaults_to_32_and_parses() {
+    assert_eq!(Agents::default().pane_limit, 32);
+    let agents = parse("[agents]\npane-limit = 5").expect("parses").agents;
+    assert_eq!(agents.pane_limit, 5);
+}
+
+#[test]
 fn old_dangerous_tables_are_rejected() {
     assert!(parse("[dangerous]\nallow = []").is_err());
     assert!(parse("[agents.danger]\nx = true").is_err());
