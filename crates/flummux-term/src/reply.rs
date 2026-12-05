@@ -3,6 +3,7 @@
 
 use vte::Params;
 
+use crate::cursor;
 use crate::terminal::Emulator;
 
 /// The device status report that says the terminal is working.
@@ -27,13 +28,17 @@ pub(crate) fn send(emu: &mut Emulator, text: &str) {
 }
 
 /// DSR: answers 5 with the all-clear and 6 with the cursor's row and column
-/// counted from 1 on the screen, whatever origin mode says. Other requests
-/// get no answer.
+/// counted from 1. In origin mode the row counts from the region's top
+/// margin, as the VT100 and xterm count it, where alacritty counts from the
+/// screen (X32); a cursor above the region, which only DECRC or leaving
+/// 1049 can leave there, reports row 1. With no left and right margins the column counts
+/// from the screen's edge. Other requests get no answer.
 pub(crate) fn device_status(emu: &mut Emulator, request: u16) {
     match request {
         DEVICE_STATUS => send(emu, STATUS_OK),
         CURSOR_POSITION => {
-            let (row, col) = (emu.cursor.row + 1, emu.cursor.col + 1);
+            let row = emu.cursor.row.saturating_sub(cursor::origin_row(emu)) + 1;
+            let col = emu.cursor.col + 1;
             send(emu, &format!("\x1b[{row};{col}R"));
         }
         _ => {}
@@ -71,7 +76,7 @@ pub(crate) fn window_operation(emu: &mut Emulator, operation: u16) {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::replies;
+    use crate::testing::{at, replies, term};
 
     #[test]
     fn device_status_answers_5_with_the_all_clear() {
@@ -85,9 +90,91 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_report_is_on_the_screen_not_in_the_region() {
-        let bytes = b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[6n";
-        assert_eq!(replies(10, 6, bytes), "\x1b[4;2R");
+    fn the_cursor_report_without_origin_mode_counts_from_the_screen() {
+        assert_eq!(replies(10, 6, b"\x1b[3;5r\x1b[4;2H\x1b[6n"), "\x1b[4;2R");
+    }
+
+    /// X32: alacritty reports the row counted from the top of the screen
+    /// whatever origin mode says. flummux-term counts it, in origin mode,
+    /// from the region's top margin, as the VT100 and xterm count it. There
+    /// are no left and right margins, so the column counts from the screen's
+    /// edge, a pending wrap's included.
+    #[test]
+    fn x32_the_cursor_report_in_origin_mode_counts_from_the_region() {
+        assert_eq!(
+            replies(10, 6, b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[6n"),
+            "\x1b[2;2R"
+        );
+        assert_eq!(
+            replies(10, 6, b"\x1b[3;5r\x1b[?6h\x1b[3;1Habcdefghij\x1b[6n"),
+            "\x1b[3;10R"
+        );
+    }
+
+    /// X32: alacritty reports the row counted from the top of the screen
+    /// whatever origin mode says. flummux-term reports 1;1 after homing in
+    /// origin mode, by setting it, by CUP or by DECSTBM.
+    #[test]
+    fn x32_home_in_origin_mode_reports_one_one() {
+        for bytes in [
+            &b"\x1b[3;5r\x1b[?6h\x1b[6n"[..],
+            b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[H\x1b[6n",
+            b"\x1b[?6h\x1b[3;5r\x1b[6n",
+        ] {
+            assert_eq!(replies(10, 6, bytes), "\x1b[1;1R", "{bytes:?}");
+        }
+    }
+
+    /// X32: alacritty reports the row counted from the top of the screen
+    /// whatever origin mode says. DECRC can restore origin mode with the
+    /// cursor outside a region set since, as can leaving 1049. flummux-term reports the row as 1
+    /// above the region, and below it lets the count run on past the
+    /// region's bottom, as xterm's does. The report moves nothing.
+    #[test]
+    fn x32_a_cursor_outside_the_region_in_origin_mode() {
+        let above = b"\x1b[?6h\x1b[2;2H\x1b7\x1b[4;6r\x1b8\x1b[6n";
+        assert_eq!(replies(10, 6, above), "\x1b[1;2R");
+        assert_eq!(at(&term(10, 6, above)), (1, 1));
+        let restored = b"\x1b[?6h\x1b[2;2H\x1b[?1049h\x1b[4;6r\x1b[?1049l\x1b[6n";
+        assert_eq!(replies(10, 6, restored), "\x1b[1;2R");
+        assert_eq!(at(&term(10, 6, restored)), (1, 1));
+        let below = b"\x1b[?6h\x1b[6;3H\x1b7\x1b[2;3r\x1b8\x1b[6n";
+        assert_eq!(replies(10, 6, below), "\x1b[5;3R");
+        assert_eq!(at(&term(10, 6, below)), (5, 2));
+    }
+
+    /// X32: alacritty reports the row counted from the top of the screen
+    /// whatever origin mode says. flummux-term's report follows the origin
+    /// mode DECRC restores, either way.
+    #[test]
+    fn x32_the_report_follows_the_origin_mode_decrc_restores() {
+        assert_eq!(
+            replies(
+                10,
+                6,
+                b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b7\x1b[?6l\x1b[6n\x1b8\x1b[6n"
+            ),
+            "\x1b[1;1R\x1b[2;2R"
+        );
+        assert_eq!(
+            replies(10, 6, b"\x1b[3;5r\x1b[4;2H\x1b7\x1b[?6h\x1b8\x1b[6n"),
+            "\x1b[4;2R"
+        );
+    }
+
+    /// X32: alacritty reports the row counted from the top of the screen
+    /// whatever origin mode says. flummux-term's alternate screen shares the
+    /// region and origin mode, and its report counts from the region too.
+    #[test]
+    fn x32_the_cursor_report_on_the_alternate_screen_counts_from_the_region() {
+        assert_eq!(
+            replies(10, 6, b"\x1b[?1049h\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[6n"),
+            "\x1b[2;2R"
+        );
+        assert_eq!(
+            replies(10, 6, b"\x1b[3;5r\x1b[?6h\x1b[?1049h\x1b[2;2H\x1b[6n"),
+            "\x1b[2;2R"
+        );
     }
 
     #[test]

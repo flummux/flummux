@@ -287,7 +287,7 @@ pub(super) const REPLIES: &[Case<'static>] = &[
         )],
     ),
     reply(
-        "the cursor report ignores origin mode",
+        "the cursor report in origin mode",
         (10, 6),
         &[Step::Feed(b"\x1b[3;5r\x1b[?6h\x1b[2;2H\x1b[6n\x1b[r\x1b[?6l\x1b[3;3H\x1b[6n")],
     ),

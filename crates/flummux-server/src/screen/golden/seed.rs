@@ -83,7 +83,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   wrapped row keeping the padding above, X31 a cut taking a row's
 ///   padding with its wrap: no feed that prints a wide character is
 ///   composed, so the screen never holds one.
-/// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
+/// - X11, X14 origin mode, and X32 the cursor report counting from the region
+///   in it: no feed sets or resets it, so it stays off.
 ///   Nor, with X12, can leaving 1049 restore an origin mode or shift that
 ///   differs (X22).
 /// - X12 what DECSC saves: with origin mode off and no feed sending SO,

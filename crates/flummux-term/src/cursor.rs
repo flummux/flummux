@@ -90,12 +90,13 @@ pub(crate) fn goto(emu: &mut Emulator, row: usize, col: usize) {
 /// Moves to (`row`, `col`), counted from the region's top row in origin
 /// mode and from the screen's otherwise.
 pub(crate) fn goto_origin(emu: &mut Emulator, row: usize, col: usize) {
-    let offset = if emu.dec.origin {
-        usize::from(emu.region.top)
-    } else {
-        0
-    };
-    goto(emu, row + offset, col);
+    goto(emu, row + usize::from(origin_row(emu)), col);
+}
+
+/// The row that row numbers count from: the scroll region's top in origin
+/// mode, the screen's first row otherwise.
+pub(crate) fn origin_row(emu: &Emulator) -> u16 {
+    if emu.dec.origin { emu.region.top } else { 0 }
 }
 
 /// The cursor's (row, column).
