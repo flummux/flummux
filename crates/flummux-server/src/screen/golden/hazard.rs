@@ -1,6 +1,9 @@
 //! Which feeds a composed stream may use: a feed is read for every input
 //! that could reach a named divergence from whatever state the feeds
 //! before it left, so the rule holds for corpus cases added later.
+//! The divergences a composed stream reaches through state alone, with no
+//! single feed to blame (X21, X23 at one row, X24), are not read here: the
+//! seeds that reach them are listed in `golden.rs` instead.
 
 use flummux_term::char_width;
 

@@ -85,7 +85,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   Nor, with X12, can leaving 1049 restore an origin mode or shift that
 ///   differs (X22).
 /// - X12 what DECSC saves: with origin mode off and no feed sending SO,
-///   both are the same whenever a cursor is saved and restored.
+///   both are the same whenever a cursor is saved and restored, unless a
+///   row shrink lifted the saved row's line first (X24).
 /// - X16 rejoining wrapped lines, X18 coloured blanks left after widening,
 ///   X20 the cursor moving with cells narrowing carries or pads: they show
 ///   only when the columns change, and resizes here change only the rows.
@@ -101,9 +102,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   out for it. Each composed stream's golden file was written at its own
 ///   seed's split, which the oracle got right.
 ///
-/// X21, CBT with no stop left of the cursor, is one of two divergences a
-/// composed stream can reach (X23 is the other): one feed clears the stops and a later one sends CBT. Keeping
-/// TBC out would change every stream, so the seeds that reach it run
+/// X21, CBT with no stop left of the cursor, is one of three divergences a
+/// composed stream can reach (X23 and X24 are the others): one feed clears
+/// the stops and a later one sends CBT. Keeping TBC out would change every stream, so the seeds that reach it run
 /// without a golden file (`X21_COMPOSED`).
 ///
 /// X23, margins that cut to fewer than two rows being ignored, needs a top
@@ -111,6 +112,12 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// and so kept out by the X5 rule: no feed sets such a margin. At one row, which composed resizes reach,
 /// `CSI 1;N r` cuts to one row, so the seeds that reach it run without a
 /// golden file (`X23_COMPOSED`), as X21's do.
+///
+/// X24, the saved cursor moving up with its row when rows shrink: feeds
+/// save and restore the cursor and composed resizes shrink the rows, so a
+/// restore after a shrink that lifted rows reaches it. Keeping DECSC and
+/// DECRC out would change most streams, so the seeds that reach it run
+/// without a golden file (`X24_COMPOSED`), as X21's do.
 ///
 /// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
 /// no divergence: the oracle re-anchors a scrolled-back view once per

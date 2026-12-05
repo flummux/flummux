@@ -77,7 +77,9 @@ fn grow_rows(
 
 /// Removes rows. When the cursor would fall off the bottom, the top rows
 /// go into history so it stays on the last row; the rest go from the
-/// bottom, and the row left last no longer wraps onto them (X17).
+/// bottom, and the row left last no longer wraps onto them (X17). The
+/// saved cursor moves up with its row (X24): to the top row if its row
+/// went into history, to the last row if its row went from the bottom.
 fn shrink_rows(
     grid: &mut Grid,
     cursor: &mut CursorState,
@@ -98,7 +100,7 @@ fn shrink_rows(
     }
     grid.set_rows(kept, grid.cols());
     cursor.row = cursor.row.min(rows - 1);
-    saved.row = saved.row.min(rows - 1);
+    saved.row = saved.row.saturating_sub(lifted).min(rows - 1);
 }
 
 /// A row of `cols` default cells.
