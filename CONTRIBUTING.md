@@ -21,6 +21,19 @@ cargo machete
 cargo test -p <crate>       # fast inner loop
 ```
 
+## Fuzzing
+
+The fuzz targets are `term`, `keys` and `codec`. Their bodies also run on
+stable as part of `cargo test`, over the seeds in `fuzz/seeds/`, and CI checks
+that the wrappers compile. To fuzz, run `cargo install cargo-fuzz` and use
+nightly: `mkdir -p fuzz/corpus/term`, then
+`cargo +nightly fuzz run term fuzz/corpus/term fuzz/seeds/term`. Use the same
+shape for `keys` and `codec` with their own corpus and seed directories. For
+`codec`, add `-- -malloc_limit_mb=32` after those paths, as in
+`cargo +nightly fuzz run codec fuzz/corpus/codec fuzz/seeds/codec -- -malloc_limit_mb=32`.
+To keep a crash as a regression test, copy its file from
+`fuzz/artifacts/<target>/` into `fuzz/seeds/<target>/`.
+
 ## Pull requests
 
 Each pull request solves one issue, to keep pull requests small. Open or find

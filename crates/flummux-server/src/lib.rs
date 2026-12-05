@@ -5,6 +5,7 @@ mod bindings;
 mod clock;
 mod command;
 mod event_loop;
+pub mod fuzz;
 mod keys;
 mod layout;
 mod listener;
