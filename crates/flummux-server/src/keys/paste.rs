@@ -41,6 +41,11 @@ impl Bracket {
         false
     }
 
+    /// Whether some of the bracket has been seen.
+    pub(super) fn started(self) -> bool {
+        self.matched > 0
+    }
+
     /// Whether `byte` carries on a part of `bracket` already seen.
     pub(super) fn extends(self, bracket: &[u8], byte: u8) -> bool {
         self.matched > 0 && bracket.get(self.matched) == Some(&byte)

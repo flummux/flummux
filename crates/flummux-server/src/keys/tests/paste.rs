@@ -183,3 +183,21 @@ fn a_prefix_byte_that_closes_the_start_bracket_starts_the_paste() {
     assert_eq!(d.feed(paste, t0(), &keys), [forward(paste)]);
     assert_eq!(d.feed(b"~c", t0(), &keys), [key("c")]);
 }
+
+#[test]
+fn reset_after_the_prefix_keeps_a_start_bracket_held_part_way() {
+    for_every_mode(|keys, mode| {
+        let mut d = PrefixDecoder::default();
+        let mut bytes = forwarded(&d.feed(b"\x02\x1b[20", ms(0), keys));
+        bytes.extend(forwarded(&d.reset()));
+        bytes.extend(forwarded(&d.feed(b"0~\x02d\x1b[201~", ms(1), keys)));
+        assert_eq!(bytes, b"\x1b[200~\x02d\x1b[201~", "mode {mode}");
+        assert_eq!(d.feed(b"\x02d", ms(1), keys), [key("d")], "mode {mode}");
+
+        let mut d = PrefixDecoder::default();
+        let mut bytes = forwarded(&d.feed(b"\x02\x1b[2", ms(0), keys));
+        bytes.extend(forwarded(&d.reset()));
+        bytes.extend(forwarded(&d.feed(b"~", ms(1), keys)));
+        assert_eq!(bytes, b"~", "mode {mode}");
+    });
+}
