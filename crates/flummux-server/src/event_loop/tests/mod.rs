@@ -11,6 +11,7 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
+use crate::outbox::{self, OutboxReceiver};
 use crate::pty::{INPUT_BACKLOG, NextRead, SpawnSpec};
 use crate::render::PULSE_TICKS;
 use crate::screen::FEED_BUDGET;
@@ -129,8 +130,30 @@ impl Rig {
         self.tx.send(msg).await.expect("state task is running");
     }
 
-    async fn connect(&self, n: u64, capacity: usize) -> mpsc::Receiver<ServerMessage> {
-        let (tx, rx) = mpsc::channel(capacity);
+    /// Connects client `n` through an outbox that keeps every frame: what a
+    /// client that reads each frame at once would see.
+    async fn connect(&self, n: u64, capacity: usize) -> OutboxReceiver {
+        self.register(n, outbox::recording(capacity)).await
+    }
+
+    /// Connects client `n` through the outbox a real connection has, where a
+    /// frame not taken yet is replaced by the next.
+    async fn connect_real(&self, n: u64, capacity: usize) -> OutboxReceiver {
+        self.register(n, outbox::channel(capacity)).await
+    }
+
+    /// Connects client `n` through a real outbox and has it create session
+    /// `w` and attach to it, reading nothing.
+    async fn create_unread(&self, n: u64) -> OutboxReceiver {
+        let rx = self.connect_real(n, OUTBOX).await;
+        self.request(n, new_session(true)).await;
+        rx
+    }
+
+    /// Registers client `n` with the sending end of `outbox` and returns the
+    /// receiving end.
+    async fn register(&self, n: u64, outbox: (OutboxSender, OutboxReceiver)) -> OutboxReceiver {
+        let (tx, rx) = outbox;
         let client = ClientId(n);
         self.send(StateMsg::ClientConnected { client, tx }).await;
         rx
@@ -155,11 +178,7 @@ impl Rig {
 
     /// Connects client `n`, sends `join` and checks it is attached with a
     /// full first frame, which is returned.
-    async fn join(
-        &self,
-        n: u64,
-        join: ClientMessage,
-    ) -> (mpsc::Receiver<ServerMessage>, FrameUpdate) {
+    async fn join(&self, n: u64, join: ClientMessage) -> (OutboxReceiver, FrameUpdate) {
         let mut rx = self.connect(n, OUTBOX).await;
         self.request(n, join).await;
         let first = first_frame(&mut rx).await;
@@ -167,20 +186,20 @@ impl Rig {
     }
 
     /// Connects client `n` and attaches it to a new session `w`.
-    async fn create(&self, n: u64) -> mpsc::Receiver<ServerMessage> {
+    async fn create(&self, n: u64) -> OutboxReceiver {
         self.join(n, new_session(true)).await.0
     }
 
     /// Connects client 1 to a new session and takes the first pane's
     /// writer end.
-    async fn create_with_pane(&self) -> (mpsc::Receiver<ServerMessage>, FakePane) {
+    async fn create_with_pane(&self) -> (OutboxReceiver, FakePane) {
         let rx = self.create(1).await;
         (rx, self.pane(PANE).await)
     }
 
     /// Like [`Rig::create_with_pane`], then splits the pane left/right and
     /// takes the new pane's writer end too.
-    async fn create_split(&self) -> (mpsc::Receiver<ServerMessage>, FakePane, FakePane) {
+    async fn create_split(&self) -> (OutboxReceiver, FakePane, FakePane) {
         let (rx, first) = self.create_with_pane().await;
         self.input(1, b"\x02%").await;
         (rx, first, self.pane(PaneId(1)).await)
@@ -296,9 +315,30 @@ fn spawn_reporting_tap(
     (tap, reported)
 }
 
+/// Everything queued for `rx` now.
+fn queued(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+/// Splits what was queued for a client that attached to session `w` and
+/// has read nothing since: the one frame waiting after the replies to
+/// attaching, and whatever comes after it.
+fn waiting_frame(told: &[ServerMessage]) -> (&FrameUpdate, &[ServerMessage]) {
+    let [
+        ServerMessage::Attached { .. },
+        ServerMessage::HostModes { .. },
+        ServerMessage::Frame(latest),
+        rest @ ..,
+    ] = told
+    else {
+        panic!("one frame after the replies to attaching: {told:?}");
+    };
+    (latest, rest)
+}
+
 /// Checks `rx` is told it is attached to session `w` and returns the full
 /// first frame that follows.
-async fn first_frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
+async fn first_frame(rx: &mut OutboxReceiver) -> FrameUpdate {
     let name = "w".to_owned();
     assert_eq!(recv(rx).await, ServerMessage::Attached { name });
     assert_eq!(recv(rx).await, host_modes(false));
@@ -342,7 +382,7 @@ pub(super) fn command(line: &[&str], pane: Option<u32>) -> ClientMessage {
 }
 
 /// The error of the next message, which must be a `CommandResult`.
-pub(super) async fn result(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<String> {
+pub(super) async fn result(rx: &mut OutboxReceiver) -> Option<String> {
     match recv(rx).await {
         ServerMessage::CommandResult { error } => error,
         other => panic!("expected a command result, got {other:?}"),
@@ -361,7 +401,7 @@ fn attach_session(target: &str, size: Size) -> ClientMessage {
     }
 }
 
-async fn recv(rx: &mut mpsc::Receiver<ServerMessage>) -> ServerMessage {
+async fn recv(rx: &mut OutboxReceiver) -> ServerMessage {
     let msg = timeout(GUARD, rx.recv()).await.expect("message in time");
     msg.expect("outbox open")
 }
@@ -375,7 +415,7 @@ fn host_modes(mouse: bool) -> ServerMessage {
     }
 }
 
-async fn frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
+async fn frame(rx: &mut OutboxReceiver) -> FrameUpdate {
     match recv(rx).await {
         ServerMessage::Frame(update) => update,
         other => panic!("expected a frame, got {other:?}"),
@@ -407,7 +447,7 @@ fn numbered_lines() -> impl Iterator<Item = StateMsg> {
 
 #[tokio::test]
 async fn queued_pane_output_renders_once() {
-    let (tx, mut rx) = mpsc::channel(OUTBOX);
+    let (tx, mut rx) = outbox::recording(OUTBOX);
     let client = ClientId(1);
     let msg = new_session(true);
     let queued = [
@@ -447,7 +487,7 @@ fn drain_stops_when_a_frame_is_due() {
 #[test]
 fn a_removal_inside_a_batch_is_not_lost() {
     let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let (tx, _outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
     let started = clock.now();
@@ -508,7 +548,7 @@ fn cpr(col: usize) -> Vec<u8> {
 
 #[tokio::test]
 async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
-    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let (tx, _outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
     let (next, mut fed) = NextRead::new();
     let queued = vec![
@@ -551,7 +591,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
         feed_budget: 1,
         ..Limits::default()
     });
-    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let (tx, _outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
     state.handle(StateMsg::ClientRequest {

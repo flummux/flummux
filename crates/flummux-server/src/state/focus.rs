@@ -95,8 +95,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use crate::outbox::OutboxReceiver;
     use flummux_protocol::ServerMessage;
-    use tokio::sync::mpsc;
 
     use super::super::harness::{Harness, P0, P1, WindowId, human};
     use crate::command::{Axis, Command, PaneTarget};
@@ -113,7 +113,7 @@ mod tests {
     }
 
     /// Client 1 looking at `%0` (active) and `%1`, with `focus-events` on.
-    fn viewing(on: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn viewing(on: bool) -> (Harness, OutboxReceiver) {
         let mut h = Harness::with_options(|options| options.focus_events = on);
         let rx = h.client(1, 80, 24);
         h.create(Some("a"));
@@ -223,7 +223,7 @@ mod tests {
 
     /// Client 1 connected, not attached, with focus events on; session `a` has
     /// `%0`, which asked for focus reports.
-    fn detached() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn detached() -> (Harness, OutboxReceiver) {
         let mut h = Harness::with_options(|options| options.focus_events = true);
         let rx = h.client(1, 80, 24);
         h.create(Some("a"));

@@ -199,9 +199,9 @@ pub(super) fn select(session: &mut Session, window: WindowId) {
 
 #[cfg(test)]
 mod tests {
+    use crate::outbox::OutboxReceiver;
     use flummux_config::InputMode;
     use flummux_protocol::{DetachReason, ServerMessage, Size};
-    use tokio::sync::mpsc;
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
@@ -223,7 +223,7 @@ mod tests {
     /// Session `$0` with windows `@0` (index 0, `%0`), `@2` (index 2, `%2`)
     /// and `@3` (index 1, `%3`), so index order differs from id order.
     /// `@0` is active and there is no last window.
-    fn gapped() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn gapped() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = with_a_gap();
         let (window, pane) = h.new_window(0, false);
         assert_eq!((window, pane), (WindowId(3), P3));
@@ -234,7 +234,7 @@ mod tests {
 
     /// Session `$0` with windows at indices 0 and 2: index 1's window
     /// closed when its pane exited.
-    fn with_a_gap() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn with_a_gap() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         h.new_window(0, false);
@@ -362,7 +362,7 @@ mod tests {
     }
 
     /// Asserts the session is gone and `rx`'s client was told why.
-    fn assert_session_ended(h: &Harness, rx: &mut mpsc::Receiver<ServerMessage>) {
+    fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
         let detached = ServerMessage::Detached {
             reason: DetachReason::SessionExited,
         };
@@ -567,7 +567,7 @@ mod tests {
     }
 
     /// Two split panes in window `@0`, with `%1` broken out as a human.
-    fn broken_second_pane(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn broken_second_pane(focus: bool) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
         h.requests(0);
         let outcome = h.run(human(1), break_pane(1, focus));
@@ -636,7 +636,7 @@ mod tests {
     }
 
     /// `%0`, active, beside `%1`, both a person's.
-    fn split_by_a_person() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn split_by_a_person() -> (Harness, OutboxReceiver) {
         Harness::viewing_split(&[(0, Axis::LeftRight, false)])
     }
 

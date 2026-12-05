@@ -4,8 +4,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use flummux_config::ConfigSource;
-use flummux_protocol::{ServerMessage, Size};
-use tokio::sync::mpsc;
+use flummux_protocol::Size;
 
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, Outcome};
@@ -13,6 +12,7 @@ use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
 };
+use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
@@ -244,7 +244,7 @@ impl State {
 
     /// Registers a connected client. The event loop passes a placeholder
     /// size and sends `ResizeClient` with the real one before attaching it.
-    pub(crate) fn add_client(&mut self, id: ClientId, tx: mpsc::Sender<ServerMessage>, size: Size) {
+    pub(crate) fn add_client(&mut self, id: ClientId, tx: OutboxSender, size: Size) {
         self.clients.insert(
             id,
             ClientEntry {

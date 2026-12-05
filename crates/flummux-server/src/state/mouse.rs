@@ -300,8 +300,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use crate::outbox::OutboxReceiver;
     use flummux_protocol::{ServerMessage, Size};
-    use tokio::sync::mpsc;
 
     use super::super::harness::{Harness, P0, P1, PaneRequest, WindowId, human, side_by_side};
     use super::*;
@@ -464,7 +464,7 @@ mod tests {
 
     /// The `HostModes` messages waiting in `rx`; every other message is
     /// dropped.
-    fn host_modes(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
+    fn host_modes(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter(|msg| matches!(msg, ServerMessage::HostModes { .. }))
             .collect()
@@ -481,7 +481,7 @@ mod tests {
 
     /// `side_by_side` with the mouse option on and `%1` asking for all
     /// motion, once the client has been told to report it.
-    fn showing_a_pane_that_wants_motion() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn showing_a_pane_that_wants_motion() -> (Harness, OutboxReceiver) {
         let (mut h, mut rx) = side_by_side();
         h.state
             .apply_config(config_from("[options]\nmouse = true\n"));

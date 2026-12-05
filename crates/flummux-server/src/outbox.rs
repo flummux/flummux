@@ -1,0 +1,444 @@
+//! A client's outbox: what the state has for one client, waiting for its
+//! connection to write it.
+//!
+//! Messages other than frames queue in order, up to a capacity, and are
+//! refused past it. Frames take one slot: a frame the client has not taken
+//! yet is replaced by the next one, so a client that falls behind is sent
+//! the current screen next instead of every screen it missed. A frame keeps
+//! its place among the other messages: it is taken after those queued
+//! before it and before those queued after it.
+//!
+//! Nothing here waits for the client. The state only ever locks the
+//! outbox for a push, a swap or a check, and never across an `.await`.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use flummux_protocol::{FrameUpdate, ServerMessage};
+use tokio::sync::Notify;
+#[cfg(test)]
+use tokio::sync::mpsc::error::TryRecvError;
+
+/// What became of a message offered to a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    /// It is queued.
+    Sent,
+    /// The client is not keeping up; the message was dropped. Frames are
+    /// never refused.
+    Full,
+    /// The client's connection is gone.
+    Closed,
+}
+
+/// An outbox that queues at most `capacity` messages other than frames.
+pub(crate) fn channel(capacity: usize) -> (OutboxSender, OutboxReceiver) {
+    open(capacity, Frames::Latest)
+}
+
+/// An outbox that queues frames in order like every other message, never
+/// replaces them and never counts them against `capacity`: what a client
+/// that reads each frame at once would see. A frame is never waiting in it.
+#[cfg(test)]
+pub(crate) fn recording(capacity: usize) -> (OutboxSender, OutboxReceiver) {
+    open(capacity, Frames::Every)
+}
+
+/// Which frames an outbox keeps.
+#[derive(Debug, Clone, Copy)]
+enum Frames {
+    /// Only the latest: a frame not taken yet is replaced by the next.
+    Latest,
+    /// Every one, queued in order with the other messages.
+    #[cfg(test)]
+    Every,
+}
+
+/// An outbox holding at most `capacity` messages other than frames, which
+/// keeps `frames`.
+fn open(capacity: usize, frames: Frames) -> (OutboxSender, OutboxReceiver) {
+    let shared = Arc::new(Shared {
+        inner: Mutex::new(Inner {
+            queue: VecDeque::new(),
+            capacity,
+            frame: None,
+            refused: false,
+            sender_gone: false,
+            receiver_gone: false,
+            frames,
+        }),
+        wake: Notify::new(),
+    });
+    let sender = OutboxSender {
+        shared: Arc::clone(&shared),
+    };
+    (sender, OutboxReceiver { shared })
+}
+
+/// The state's end of an outbox.
+#[derive(Debug)]
+pub(crate) struct OutboxSender {
+    shared: Arc<Shared>,
+}
+
+impl OutboxSender {
+    /// Queues `msg`, which is not a frame, unless `capacity` messages are
+    /// already queued. A refusal is remembered for
+    /// [`OutboxReceiver::drained_after_refusal`].
+    pub(crate) fn send(&self, msg: ServerMessage) -> Delivery {
+        debug_assert!(
+            !matches!(msg, ServerMessage::Frame(_)),
+            "frames go through send_frame"
+        );
+        let mut inner = self.shared.lock();
+        if inner.receiver_gone {
+            return Delivery::Closed;
+        }
+        if inner.replies_queued() >= inner.capacity {
+            inner.refused = true;
+            return Delivery::Full;
+        }
+        inner.queue.push_back(msg);
+        drop(inner);
+        self.shared.wake.notify_one();
+        Delivery::Sent
+    }
+
+    /// Whether the last frame given to [`OutboxSender::send_frame`] has not
+    /// been taken yet.
+    pub(crate) fn frame_waiting(&self) -> bool {
+        self.shared.lock().frame.is_some()
+    }
+
+    /// Puts `update` in the frame slot, behind every message queued so far,
+    /// replacing a frame still waiting there. Never refused.
+    pub(crate) fn send_frame(&self, update: FrameUpdate) -> Delivery {
+        let mut inner = self.shared.lock();
+        if inner.receiver_gone {
+            return Delivery::Closed;
+        }
+        let replaced = match inner.frames {
+            Frames::Latest => {
+                let ahead = inner.queue.len();
+                inner.frame.replace((ahead, update))
+            }
+            #[cfg(test)]
+            Frames::Every => {
+                inner.queue.push_back(ServerMessage::Frame(update));
+                None
+            }
+        };
+        drop(inner);
+        // Freed outside the lock: a full frame can be large.
+        drop(replaced);
+        self.shared.wake.notify_one();
+        Delivery::Sent
+    }
+}
+
+impl Drop for OutboxSender {
+    fn drop(&mut self) {
+        self.shared.lock().sender_gone = true;
+        self.shared.wake.notify_one();
+    }
+}
+
+/// The connection's end of an outbox.
+#[derive(Debug)]
+pub(crate) struct OutboxReceiver {
+    shared: Arc<Shared>,
+}
+
+impl OutboxReceiver {
+    /// The next message, waiting for one if none is queued. `None` once the
+    /// sender is gone and everything it queued has been taken.
+    pub(crate) async fn recv(&mut self) -> Option<ServerMessage> {
+        loop {
+            {
+                let mut inner = self.shared.lock();
+                if let Some(msg) = inner.pop() {
+                    return Some(msg);
+                }
+                if inner.sender_gone {
+                    return None;
+                }
+            }
+            self.shared.wake.notified().await;
+        }
+    }
+
+    /// The next message if one is queued, like `mpsc::Receiver::try_recv`.
+    #[cfg(test)]
+    pub(crate) fn try_recv(&mut self) -> Result<ServerMessage, TryRecvError> {
+        let mut inner = self.shared.lock();
+        match inner.pop() {
+            Some(msg) => Ok(msg),
+            None if inner.sender_gone => Err(TryRecvError::Disconnected),
+            None => Err(TryRecvError::Empty),
+        }
+    }
+
+    /// Whether the queue has emptied since a message was refused for want
+    /// of room. True once each time it empties after refusals, so the state
+    /// is woken once to offer again what it was refused.
+    pub(crate) fn drained_after_refusal(&self) -> bool {
+        let mut inner = self.shared.lock();
+        let drained = inner.refused && inner.queue.is_empty();
+        if drained {
+            inner.refused = false;
+        }
+        drained
+    }
+}
+
+impl Drop for OutboxReceiver {
+    fn drop(&mut self) {
+        self.shared.lock().receiver_gone = true;
+    }
+}
+
+/// What both ends of an outbox share.
+#[derive(Debug)]
+struct Shared {
+    /// The outbox's contents and flags.
+    inner: Mutex<Inner>,
+    /// Woken on every push and when the sender goes. Its stored permit
+    /// keeps a push made before the receiver waits from being missed.
+    wake: Notify,
+}
+
+impl Shared {
+    /// Locks the outbox, taking a poisoned lock as it is.
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What an outbox holds, behind its lock.
+#[derive(Debug)]
+struct Inner {
+    /// Messages in the order they were sent; frames too when every frame
+    /// is kept.
+    queue: VecDeque<ServerMessage>,
+    /// How many messages other than frames `queue` may hold.
+    capacity: usize,
+    /// The waiting frame, and how many queued messages go before it.
+    frame: Option<(usize, FrameUpdate)>,
+    /// Whether a message was refused since the queue was last empty.
+    refused: bool,
+    /// Whether the state dropped its end.
+    sender_gone: bool,
+    /// Whether the connection dropped its end.
+    receiver_gone: bool,
+    /// Whether frames use the slot or queue like other messages.
+    frames: Frames,
+}
+
+impl Inner {
+    /// How many messages other than frames are queued.
+    fn replies_queued(&self) -> usize {
+        match self.frames {
+            Frames::Latest => self.queue.len(),
+            #[cfg(test)]
+            Frames::Every => self
+                .queue
+                .iter()
+                .filter(|msg| !matches!(msg, ServerMessage::Frame(_)))
+                .count(),
+        }
+    }
+
+    /// Takes the next message: the waiting frame once every message queued
+    /// before it has gone, otherwise the head of the queue.
+    fn pop(&mut self) -> Option<ServerMessage> {
+        match &mut self.frame {
+            Some((0, _)) => self
+                .frame
+                .take()
+                .map(|(_, update)| ServerMessage::Frame(update)),
+            Some((ahead, _)) => {
+                *ahead -= 1;
+                self.queue.pop_front()
+            }
+            None => self.queue.pop_front(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_protocol::{Cursor, DetachReason, Size, TermModes};
+
+    use super::*;
+
+    /// A message that is not a frame, told apart by `n`.
+    fn c(n: u16) -> ServerMessage {
+        ServerMessage::Error {
+            message: n.to_string(),
+        }
+    }
+
+    /// A frame update told apart by `n`.
+    fn f(n: u16) -> FrameUpdate {
+        FrameUpdate {
+            size: Size::new(n, 1),
+            full: false,
+            runs: Vec::new(),
+            cursor: Cursor {
+                row: 0,
+                col: 0,
+                visible: true,
+            },
+            modes: TermModes::default(),
+        }
+    }
+
+    /// The frame `f(n)` as a message.
+    fn frame(n: u16) -> ServerMessage {
+        ServerMessage::Frame(f(n))
+    }
+
+    /// One thing sent to an outbox.
+    #[derive(Clone, Copy)]
+    enum Step {
+        /// `c(n)`, a message that is not a frame.
+        C(u16),
+        /// `f(n)`, a frame.
+        F(u16),
+    }
+
+    /// Sends `steps` to `tx` in order.
+    fn send_all(tx: &OutboxSender, steps: &[Step]) {
+        for step in steps {
+            match *step {
+                Step::C(n) => tx.send(c(n)),
+                Step::F(n) => tx.send_frame(f(n)),
+            };
+        }
+    }
+
+    /// Everything `rx` holds now.
+    fn taken(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    /// What a new outbox with room to spare holds after `steps`.
+    fn received_after(steps: &[Step]) -> Vec<ServerMessage> {
+        let (tx, mut rx) = channel(4);
+        send_all(&tx, steps);
+        taken(&mut rx)
+    }
+
+    #[test]
+    fn a_new_frame_replaces_one_not_yet_taken() {
+        let (tx, mut rx) = channel(4);
+        for n in 1..=100 {
+            assert_eq!(tx.send_frame(f(n)), Delivery::Sent);
+        }
+        assert!(tx.frame_waiting());
+        assert_eq!(rx.try_recv(), Ok(frame(100)));
+        assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+        assert!(!tx.frame_waiting());
+    }
+
+    /// One test per ordering rule, each checking what a new outbox holds
+    /// after its steps, so each rule's test is named after it.
+    macro_rules! order_tests {
+        ($($name:ident: [$($step:expr),*] => [$($received:expr),*],)*) => {
+            $(
+                #[test]
+                fn $name() {
+                    assert_eq!(received_after(&[$($step),*]), [$($received),*]);
+                }
+            )*
+        };
+    }
+
+    order_tests! {
+        replies_keep_their_order_and_a_frame_its_place_among_them:
+            [Step::C(1), Step::F(1), Step::C(2)] => [c(1), frame(1), c(2)],
+        a_replaced_frame_goes_behind_the_replies_queued_since:
+            [Step::F(1), Step::C(1), Step::F(2)] => [c(1), frame(2)],
+    }
+
+    #[test]
+    fn replies_past_capacity_are_refused_but_frames_are_not() {
+        let (tx, _rx) = channel(2);
+        let sent: Vec<_> = (1..=3).map(|n| tx.send(c(n))).collect();
+        assert_eq!(sent, [Delivery::Sent, Delivery::Sent, Delivery::Full]);
+        assert_eq!(tx.send_frame(f(1)), Delivery::Sent);
+    }
+
+    #[tokio::test]
+    async fn a_frame_waiting_before_detached_is_written_before_it() {
+        let (tx, mut rx) = channel(4);
+        tx.send_frame(f(1));
+        let reason = DetachReason::SessionExited;
+        tx.send(ServerMessage::Detached { reason });
+        drop(tx);
+        assert_eq!(rx.recv().await, Some(frame(1)));
+        assert_eq!(rx.recv().await, Some(ServerMessage::Detached { reason }));
+        assert_eq!(rx.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn what_is_queued_is_received_after_the_sender_drops() {
+        let (tx, mut rx) = channel(4);
+        send_all(&tx, &[Step::C(1), Step::F(1)]);
+        drop(tx);
+        assert_eq!(rx.recv().await, Some(c(1)));
+        assert_eq!(rx.recv().await, Some(frame(1)));
+        assert_eq!(rx.recv().await, None);
+    }
+
+    #[test]
+    fn a_dropped_receiver_closes_the_outbox() {
+        let (tx, rx) = channel(4);
+        drop(rx);
+        assert_eq!(tx.send(c(1)), Delivery::Closed);
+        assert_eq!(tx.send_frame(f(1)), Delivery::Closed);
+    }
+
+    #[test]
+    fn drained_after_refusal_reports_once() {
+        let (tx, mut rx) = channel(1);
+        tx.send(c(1));
+        assert_eq!(tx.send(c(2)), Delivery::Full);
+        assert!(!rx.drained_after_refusal(), "c1 is still queued");
+        assert_eq!(rx.try_recv(), Ok(c(1)));
+        assert!(rx.drained_after_refusal());
+        assert!(!rx.drained_after_refusal(), "reported once");
+    }
+
+    #[tokio::test]
+    async fn recv_waits_for_a_message() {
+        let (tx, mut rx) = channel(4);
+        let waiting = tokio::spawn(async move { rx.recv().await });
+        tokio::task::yield_now().await;
+        tx.send(c(1));
+        let received = waiting.await.expect("the receiving task ran");
+        assert_eq!(received, Some(c(1)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_sender_ends_a_waiting_recv() {
+        let (tx, mut rx) = channel(4);
+        let waiting = tokio::spawn(async move { rx.recv().await });
+        tokio::task::yield_now().await;
+        drop(tx);
+        let received = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .expect("the waiting recv is woken")
+            .expect("the receiving task ran");
+        assert_eq!(received, None);
+    }
+
+    #[test]
+    fn the_recording_outbox_keeps_every_frame() {
+        let (tx, mut rx) = recording(1);
+        send_all(&tx, &[Step::F(1), Step::C(1), Step::F(2)]);
+        assert!(!tx.frame_waiting());
+        assert_eq!(taken(&mut rx), [frame(1), c(1), frame(2)]);
+        assert!(!tx.frame_waiting());
+    }
+}

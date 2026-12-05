@@ -206,8 +206,8 @@ fn failure(pane: PaneId, error: &SpawnError) -> String {
 mod tests {
     use std::path::Path;
 
+    use crate::outbox::OutboxReceiver;
     use flummux_protocol::{DetachReason, ServerMessage};
-    use tokio::sync::mpsc;
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, SpawnError,
@@ -349,7 +349,7 @@ mod tests {
 
     /// A [`Harness::viewing`] whose starts are held, with `%1` split off
     /// `%0` left/right, taking focus when `focus`, and both panes fitted.
-    fn viewing_a_held_split(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn viewing_a_held_split(focus: bool) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.holding_starts();
         assert_eq!(h.split(0, Axis::LeftRight, focus), P1);

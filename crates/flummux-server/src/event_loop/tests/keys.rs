@@ -5,7 +5,7 @@ use crate::clock::Clock;
 use crate::testing::{PaneRequest, fake_state};
 
 /// Sends `input` as client 1 and checks the client is detached by request.
-async fn assert_input_detaches(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>, input: &[u8]) {
+async fn assert_input_detaches(rig: &Rig, rx: &mut OutboxReceiver, input: &[u8]) {
     rig.request(1, ClientMessage::Input(input.to_vec())).await;
     let reason = DetachReason::Requested;
     assert_eq!(recv(rx).await, ServerMessage::Detached { reason });
@@ -202,8 +202,8 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
 }
 
 /// Connects client 1 to a new session, with its first pane started.
-pub(super) fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>) {
-    let (tx, rx) = mpsc::channel(OUTBOX);
+pub(super) fn attach_client(state: &mut State) -> (ClientId, OutboxReceiver) {
+    let (tx, rx) = outbox::recording(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
     let msg = new_session(true);
