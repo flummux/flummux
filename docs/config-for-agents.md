@@ -17,9 +17,10 @@ checked against the code. The long-form reference is
    `[agents] warning` is `false`, because then no warning will appear.
 3. Never set `warning = false` on your own initiative. The warning is how the
    user sees what agents are allowed to do.
-4. `config.reload` (the `source-file` command) is denied to agents by default and can only be put in
-   `request`, never in `allow` (that is an error). Do not add it to `request`
-   unless the user asks. Do not try to reload the config as an agent.
+4. `config.reload` (the `source-file` command) is denied to agents by default
+   and can only be put in `request`, never in `allow` (that is an error). Do
+   not add it to `request` unless the user asks. Do not try to reload the
+   config as an agent.
 5. Change only what the user asked about. Do not reformat or "tidy" the rest.
    Keep their comments.
 6. Validate every edit before telling the user it works (see
@@ -249,12 +250,9 @@ else its default.
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
-Kinds are capabilities, not commands, and the table in
-[configuration.md](configuration.md#kinds-and-their-defaults) maps one to the
-other. `pane.zoom` is
-judged by the panes the zoom hides or reveals, not by the pane it zooms: to zoom
-in you need to have created every pane the zoom hides (in a one-pane window,
-that pane); to zoom out, the zoomed pane.
+`pane.zoom` is judged by the panes the zoom hides or reveals, not by the pane
+it zooms: to zoom in you need to have created every pane the zoom hides (in a
+one-pane window, that pane); to zoom out, the zoomed pane.
 
 A split, resize, kill or break that would unzoom a pane you did not create is
 denied as `pane.zoom`. `pane-limit` caps the panes you own. A program exiting

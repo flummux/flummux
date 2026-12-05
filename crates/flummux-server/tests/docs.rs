@@ -1,5 +1,6 @@
 //! The config examples in `docs/*.md` must stay valid: every `toml` block
-//! parses and resolves, and every `toml-invalid` block is refused.
+//! parses and resolves, and every `toml-invalid` block is refused. The kinds
+//! table in `docs/configuration.md` must name every command kind.
 #![cfg(test)]
 
 use std::fs;

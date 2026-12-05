@@ -363,8 +363,8 @@ deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", 
 ```
 
 Agents can still split panes (`pane.split`), and still type into their own
-panes (`pane.input` is set by `input`, below). `deny` can tighten any kind that is
-allowed by default.
+panes (`pane.input` is set by `input`, below). `deny` can tighten any kind
+that is allowed by default.
 
 ### Agents may type anywhere
 
@@ -392,11 +392,12 @@ yet`. The settings are valid today and take effect when the prompt exists.
 ### Why `config.reload` can only be requested
 
 Reloading can change the policy. An agent that could edit a file and reload it
-could grant itself anything. So agents may never run `config.reload` (the `source-file`
-command) unconfirmed. It is denied by default. You can move it to `request`, which will ask you each
-time once the confirmation prompt exists (today it is denied). Listing it in
-`allow` is an error. Listing it in `deny` is accepted. This holds for the agent
-interface: a shell in a pane can still run `flummux source-file`.
+could grant itself anything. So agents may never run `config.reload` (the
+`source-file` command) unconfirmed. It is denied by default. You can move it
+to `request`, which will ask you each time once the confirmation prompt exists
+(today it is denied). Listing it in `allow` is an error. Listing it in `deny`
+is accepted. This holds for the agent interface: a shell in a pane can still
+run `flummux source-file`.
 
 ## Reading a config error
 

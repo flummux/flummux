@@ -46,8 +46,9 @@ Once agents connect, by default:
 - They type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
-- `config.reload` (the `source-file` command) can never be allowed unconfirmed, because a reload can change
-  the policy. Listing it in `allow` is a config error.
+- `config.reload` (the `source-file` command) can never be allowed
+  unconfirmed, because a reload can change the policy. Listing it in `allow`
+  is a config error.
 - A dangerous grant (a dangerous kind in `allow`, or `input = "any"`) produces
   a warning each time the config is loaded, unless `warning = false`.
 

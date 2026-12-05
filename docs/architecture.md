@@ -484,7 +484,7 @@ killing a session.
   hides, zooming out when it created the zoomed pane, and in a one-pane window
   when it created that pane. Otherwise it is dangerous.
 - **Dangerous actions** (client control such as detaching, moving a human's
-  focus by focusing a pane or window, and the own-pane kinds and `pane.zoom`
+  focus by selecting a pane or window, and the own-pane kinds and `pane.zoom`
   beyond the panes the agent created) are denied until the user lists them in
   `[agents] allow`. Moving focus redirects a human's keystrokes, so it is
   treated like controlling a client.
@@ -518,9 +518,9 @@ killing a session.
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
-- Agents may never run `config.reload` (`source-file`) unconfirmed, because a reload can change
-  this policy. It is denied by default, `request` is accepted and `allow` is a
-  config error.
+- Agents may never run `config.reload` (`source-file`) unconfirmed, because a
+  reload can change this policy. It is denied by default, `request` is
+  accepted and `allow` is a config error.
 
 ### 2. Typing into panes
 
@@ -540,7 +540,7 @@ the full reference:
 
 ```toml
 [agents]
-allow = ["pane.focus"]            # dangerous kinds here trigger the warning
+allow = ["pane.focus"]             # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"
