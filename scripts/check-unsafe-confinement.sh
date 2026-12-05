@@ -13,7 +13,7 @@ for root in crates/*/src/lib.rs crates/*/src/main.rs; do
         status=1
     fi
 done
-hits=$(find crates/flummux-pty/src -type f \
+hits=$(find -H crates/flummux-pty/src -type f \
     ! -path crates/flummux-pty/src/spawn.rs \
     ! -path crates/flummux-pty/src/foreground.rs \
     -exec grep -naw unsafe {} + || true)
