@@ -104,13 +104,17 @@ impl State {
             session.dirty = true;
         }
         if !fed.replies.is_empty() {
+            let len = fed.replies.len();
             match target.handle.input.reply(fed.replies) {
                 Ok(()) => {}
                 Err(Refused::Full) => {
-                    tracing::warn!(
-                        %pane,
-                        "pane is not reading its input; terminal replies dropped"
-                    );
+                    if let Some(bytes) = target.dropped_replies.record(len, self.clock.now()) {
+                        tracing::warn!(
+                            %pane,
+                            bytes,
+                            "pane is not reading its input; terminal replies dropped"
+                        );
+                    }
                 }
                 Err(Refused::Gone) => {
                     tracing::debug!(%pane, "pane is gone; terminal reply dropped");
