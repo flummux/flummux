@@ -327,8 +327,10 @@ for at least 1 ms, as with `mouse`.
 | `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
-work, the longest about 1.5 ms at 500×200 in a release build, so expensive
-output (for example `CSI n b`, REP, repeated) slows only its own pane. The
+work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
+and commands share the server and take turns, so expensive output (for example
+`CSI n b`, REP, repeated) holds anything else up for at most a turn at a time,
+while its own pane takes as many turns as it needs. The
 program is held back by its terminal: at most one read (64 KiB) per pane
 waits to be fed. Memory stays bounded. See
 [terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).

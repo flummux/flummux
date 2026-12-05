@@ -76,7 +76,8 @@ do.
 
 Output in a pane cannot stall the server. It is fed to the terminal in turns
 of bounded work, the longest about 1.5 ms at 500×200 in a release build, and
-expensive output slows only its own pane. See
+expensive output holds up other panes, keystrokes and clients for at most a
+turn at a time. See
 [bounded work per read](docs/architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
 A report of output that holds other panes, keystrokes or clients for much
 longer than that is welcome.

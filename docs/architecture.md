@@ -176,7 +176,8 @@ cells per turn):
 
 The total work is about the same (3% more at 500×200). It is cut into
 turns, and the server does its other work between them, so expensive output
-slows only its own pane.
+holds up other panes, keystrokes and commands for at most a turn at a time,
+while its own pane takes as many turns as it needs.
 
 The reader gate costs throughput when reads are small, because each read now
 waits a round trip through the state task. A simulation at 200×60 with

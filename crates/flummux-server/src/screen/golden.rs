@@ -235,14 +235,20 @@ fn run(case: &Case<'_>, seed: u64, stride: usize, budget: usize) -> String {
 
 /// Runs `case` once per seed in `splits`, fed in turns of `budget` cells,
 /// and asserts each dump equals the golden file `file`. When blessing, and
-/// reads are fed whole, the first seed's dump is written to the file first.
+/// reads are fed whole, the first seed's dump is written to the file first;
+/// when blessing with any other budget, the dumps are not compared.
 fn check(case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize, budget: usize) {
     let path = golden_dir().join(file);
     let mut expected = None;
     for seed in splits {
         let actual = run(case, seed, stride, budget);
+        // Tests run in parallel, and the whole-read tests rewrite the file
+        // while blessing: reading it here could see it old or half written.
+        if blessing() && budget != WHOLE {
+            continue;
+        }
         let expected = expected.get_or_insert_with(|| {
-            if blessing() && budget == WHOLE {
+            if blessing() {
                 std::fs::write(&path, &actual)
                     .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
             }
