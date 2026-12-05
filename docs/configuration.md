@@ -426,7 +426,10 @@ unconfirmed holds for the agent interface only.
 
 The policy protects you from what an agent does through its tools. What the
 agent's shell may run is decided by the agent's own permission system. If you
-rely on `[agents]`, deny the `flummux` command there. See also
+rely on `[agents]`, deny the `flummux` command there. That alone is not enough:
+any process running as you that can reach the socket can send it commands
+without the `flummux` binary. Only isolation that keeps the agent's shell away
+from the socket, such as a sandbox, closes that. See also
 [SECURITY.md](../SECURITY.md#what-it-does-not-promise).
 
 ## Reloading

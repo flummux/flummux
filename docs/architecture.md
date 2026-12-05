@@ -298,9 +298,10 @@ warning = true                     # warn when agents are granted dangerous acti
      most 150 ms, coalesced rendering under heavy output, and each client
      frame painted as one synchronized update.
 4. **CLI commands and the MCP bridge**, with policy enforcement and attribution
-   of MCP agents. The CLI already runs any parseable command line as the human
-   who owns the socket (milestone 3.2); this milestone adds scripting-oriented
-   commands and the agent path.
+   of MCP agents. The CLI already runs any parseable command line except
+   `detach-client` and `send-prefix` as the human who owns the socket
+   (milestone 3.2); this milestone adds scripting-oriented commands and the
+   agent path.
 5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,
    polish.**
 
