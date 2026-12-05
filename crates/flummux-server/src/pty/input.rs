@@ -3,8 +3,10 @@
 //!
 //! The state side never waits. [`Backlog::write`] queues a write or refuses it
 //! at once, so a program that is not reading its input can never stall the
-//! state task. Both ends hold the lock only for O(1) work (a push, a pop or a
-//! flag), so neither holds up the other. The backlog carries writes only: a
+//! state task. Both ends hold the lock only for a push (amortised constant
+//! time: now and then the queue's slots grow), a pop or a flag, and queued
+//! writes are freed after it is released, so neither end holds up the other
+//! for long. The backlog carries writes only: a
 //! pane's size travels on its own channel, so queued input never delays a
 //! resize.
 
