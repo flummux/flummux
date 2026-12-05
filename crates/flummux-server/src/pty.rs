@@ -25,8 +25,9 @@ const MAX_CHUNK: usize = 64 * 1024;
 /// How many bytes of typed input may queue for a pane before it is busy: the
 /// largest message, so that any one `Input` a client can send fits an empty
 /// backlog. It is far beyond any paste a person makes. With
-/// [`REPLY_BACKLOG`], it bounds what one pane's program can hold in memory
-/// by not reading its input: at most `INPUT_BACKLOG + REPLY_BACKLOG` bytes.
+/// [`REPLY_BACKLOG`], it bounds what one pane's program can keep queued by
+/// not reading its input: at most `INPUT_BACKLOG + REPLY_BACKLOG` bytes,
+/// plus the one write being written, which has left the queue.
 pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// How many bytes of terminal replies (answers to the program's queries,
 /// such as cursor position reports) may queue for a pane besides its typed
