@@ -11,6 +11,24 @@ use crate::model::{ClientId, Session, SessionId, Window};
 /// The longest session name, in bytes.
 const MAX_NAME_BYTES: usize = 64;
 
+/// The bidirectional formatting characters of Unicode Standard Annex #9
+/// (Unicode Bidirectional Algorithm), section 2: ALM, LRM, RLM, LRE, RLE, PDF,
+/// LRO, RLO, LRI, RLI, FSI and PDI. These code points only, not all of
+/// category Cf.
+const BIDI_FORMATTING: [char; 12] = [
+    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// The zero-width characters: ZERO WIDTH SPACE, ZERO WIDTH NON-JOINER, ZERO
+/// WIDTH JOINER, WORD JOINER and ZERO WIDTH NO-BREAK SPACE. These code points
+/// only, not all of category Cf.
+const ZERO_WIDTH: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
+
+fn is_invisible_format(c: char) -> bool {
+    BIDI_FORMATTING.contains(&c) || ZERO_WIDTH.contains(&c)
+}
+
 impl State {
     pub(super) fn new_session(
         &mut self,
@@ -62,8 +80,9 @@ impl State {
             || name.contains(':')
             || name.contains('.')
             // The exit line prints the name to the user's terminal, where a
-            // control character would be interpreted as an escape sequence.
-            || name.chars().any(char::is_control)
+            // control character would be interpreted as an escape sequence and
+            // a bidi or zero-width character can make one name look like another.
+            || name.chars().any(|c| c.is_control() || is_invisible_format(c))
         {
             return Err(CommandError::InvalidSessionName(name));
         }
@@ -216,12 +235,30 @@ mod tests {
             "a\x1b[2J",
             "a\nb",
             "\u{9b}",
+            "a\u{202e}b",
+            "\u{2066}a",
+            "a\u{200b}",
+            "a\u{200d}b",
+            "\u{feff}a",
+            "\u{61c}",
             &"x".repeat(65),
         ] {
             let result = h.run(human(0), new_session(Some(bad)));
             assert!(matches!(result, Err(CommandError::InvalidSessionName(_))));
         }
         assert_eq!(h.spawned.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn format_characters_are_shown_escaped_and_other_text_is_accepted() {
+        let mut h = Harness::safe();
+        let err = h
+            .run(human(0), new_session(Some("a\u{202e}b")))
+            .unwrap_err();
+        assert_eq!(err.to_string(), r#"invalid session name: "a\u{202e}b""#);
+        for name in ["e\u{301}", "🙂", "作業"] {
+            assert!(h.run(human(0), new_session(Some(name))).is_ok(), "{name}");
+        }
     }
 
     #[test]
