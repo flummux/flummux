@@ -353,6 +353,16 @@ state and exits, and the thread ends with the process.
   if its process had exited, and the clients attached to its session are
   told why: with a message on their bottom row or, when that ends the
   session, with an error just before they are detached.
+- Closing a pane closes its PTY master, which hangs up its process. If the
+  process is still running `TEARDOWN_GRACE` (1 s) later, its whole process
+  group gets `SIGKILL` (the process is a session leader, so its pid names the
+  group), and the process is reaped so its exit status is collected.
+  The limit, plainly: the group is signalled only while its leader is
+  unreaped, because only then is its pid sure to still name the pane's group.
+  So when the leader exits within the grace, members of its group that ignore
+  the hang-up are left running. Processes that left the group, such as a
+  shell's jobs under job control or anything that called `setsid`, are not
+  the pane's and are not killed.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`) is answered once the pane's process
   has started or failed to, as `source-file` is answered once its file is

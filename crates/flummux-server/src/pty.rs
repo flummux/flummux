@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use flummux_protocol::Size;
 use flummux_pty::{ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter};
+use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -33,7 +34,7 @@ pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// long each of its reads takes to feed.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
-/// dropped, before it is killed.
+/// dropped, before its process group is killed.
 const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// What to run in a pane.
@@ -80,8 +81,8 @@ impl ProcessProbe for ForegroundProbe {
 }
 
 /// The way to talk to a running pane. Dropping it ends the pane: the master
-/// closes, which hangs up the child, and a child that ignores the hang-up is
-/// killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
+/// closes, which hangs up the child, and a child that ignores the hang-up has
+/// its process group killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
 /// yet is ended as soon as it starts.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
@@ -506,7 +507,10 @@ async fn read_task<R: PaneReader>(
 
 /// Waits for the pane's process. When the pane was cancelled nobody wants its
 /// output, so a process that outlasts the hang-up and [`TEARDOWN_GRACE`] (one
-/// that ignores `SIGHUP`) is killed rather than waited for forever.
+/// that ignores `SIGHUP`) has its whole process group killed rather than being
+/// waited for forever. The group is signalled only in that case, while the
+/// leader is still unreaped; the leader is then reaped, so its status is
+/// collected.
 async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus> {
     if !cancelled {
         return child.wait().await;
@@ -514,18 +518,44 @@ async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus>
     if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
         return status;
     }
-    child.start_kill()?;
+    kill_group(child)?;
     child.wait().await
+}
+
+/// Sends `SIGKILL` to the process group of the pane's process.
+///
+/// The process is a session leader ([`flummux_pty::spawn`]), so its pid names
+/// its group. This is only called while the leader is unreaped, which keeps
+/// that pid from naming anyone else's group. Processes that moved to another
+/// group are not the pane's and are left alone. If the group cannot be
+/// signalled, the leader alone is killed.
+fn kill_group(child: &mut Child) -> std::io::Result<()> {
+    let Some(leader) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw)
+    else {
+        return Ok(());
+    };
+    if let Err(err) = kill_process_group(leader, Signal::KILL) {
+        tracing::warn!(%err, "cannot kill the pane's process group; killing its leader");
+        return child.start_kill();
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::os::unix::process::ExitStatusExt;
+    use std::path::Path;
     use std::pin::{Pin, pin};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
 
+    use tokio::net::unix::pipe;
     use tokio::task::JoinHandle;
 
     use super::*;
@@ -1012,12 +1042,90 @@ mod tests {
         }
     }
 
+    fn fifo(dir: &Path) -> PathBuf {
+        let path = dir.join("held");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo failed");
+        path
+    }
+
     #[tokio::test]
-    async fn dropping_handle_ends_a_pane_that_ignores_hangup() {
-        let (handle, mut rx) = start(sh("trap '' HUP; printf R; while :; do sleep 1; done"));
+    async fn closing_a_pane_kills_the_process_group_of_a_leader_that_ignores_hangup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = fifo(dir.path());
+        let held = pipe::OpenOptions::new()
+            .open_receiver(&path)
+            .expect("open the FIFO")
+            .into_blocking_fd()
+            .expect("make the FIFO blocking");
+        // The background job stays in the leader's group (no job control in
+        // `sh -c`) and inherits the ignored SIGHUP. It prints `R` only once its
+        // redirection holds the FIFO, and only its death closes it.
+        let script = format!(
+            "trap '' HUP; {{ printf R; sleep 30; }} 3>'{}' & wait",
+            path.display()
+        );
+        let (handle, mut rx) = start(sh(&script));
         collect(&mut rx, Some("R")).await;
+        // kqueue never reports end of file on a FIFO, so a blocking read in a
+        // detached thread watches it; a failing test abandons the thread
+        // instead of waiting for it. It starts only now: a read with no
+        // writer open ends at once, and the reader going away would block
+        // the writer's open.
+        let (closed, all_closed) = oneshot::channel();
+        std::thread::spawn(move || {
+            let mut rest = Vec::new();
+            let _ = closed.send(std::fs::File::from(held).read_to_end(&mut rest));
+        });
         drop(handle);
         collect_until_exit(&mut rx).await;
+        let read = timeout(GUARD, all_closed).await;
+        assert_eq!(
+            read.expect("every writer closes the FIFO")
+                .expect("the watcher reports")
+                .expect("read the FIFO"),
+            0
+        );
+    }
+
+    fn sleeper(own_group: bool) -> Child {
+        let mut command = tokio::process::Command::new("/bin/sleep");
+        command.arg("1000").kill_on_drop(true);
+        if own_group {
+            command.process_group(0);
+        }
+        command.spawn().expect("spawn sleep")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_outlasts_the_grace_is_killed_and_reaped() {
+        let mut child = sleeper(true);
+        let start = Instant::now();
+        let status = reap(&mut child, true).await.expect("reaped");
+        assert_eq!(start.elapsed(), TEARDOWN_GRACE);
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_outside_its_own_group_is_still_killed() {
+        let mut child = sleeper(false);
+        let status = reap(&mut child, true).await.expect("reaped");
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_has_exited_is_reaped_without_the_grace() {
+        let mut child = tokio::process::Command::new("/usr/bin/true")
+            .spawn()
+            .expect("spawn true");
+        child.wait().await.expect("first wait");
+        let start = Instant::now();
+        let status = reap(&mut child, true).await.expect("reaped");
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert!(status.success());
     }
 
     #[tokio::test]
