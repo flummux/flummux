@@ -80,7 +80,9 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
     use tokio::sync::mpsc;
 
-    use super::super::harness::{Command, Harness, P0, P1, P2, PaneRequest, agent, human};
+    use super::super::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, agent, human,
+    };
     use super::*;
     use crate::command::{Axis, WindowTarget};
     use crate::model::SessionId;
@@ -196,14 +198,14 @@ mod tests {
         let (mut h, _rx) = three();
         let (forward, back) = (PaneTarget::Next, PaneTarget::Previous);
         h.assert_selects(&[to(back, P2), to(back, P1), to(forward, P2), to(forward, P0)]);
-        let (mut one, _rx) = Harness::viewing(16);
+        let (mut one, _rx) = Harness::viewing(INPUT_BACKLOG);
         one.assert_selects(&[to(forward, P0), to(back, P0)]);
         assert_eq!(one.focus_of(0), (P0, None));
     }
 
     #[test]
     fn select_pane_last_toggles_and_errors_without_one() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let last = select(PaneTarget::Last);
         assert_eq!(error(h.run(human(1), last.clone())), "no last pane");
         h.split(0, Axis::LeftRight, false);
@@ -273,7 +275,7 @@ mod tests {
 
     #[test]
     fn zoom_single_pane_is_a_noop() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.requests(0);
         h.state.render_dirty();
         for _ in 0..2 {

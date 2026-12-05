@@ -10,12 +10,12 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
-use crate::pty::PaneRequest;
+use crate::pty::INPUT_BACKLOG;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
 use crate::testing::{
-    Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running, key_table,
-    test_config,
+    FakePane, Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running,
+    key_table, test_config,
 };
 
 /// Only a guard against hangs: every wait below ends on a condition.
@@ -48,22 +48,27 @@ impl Rig {
     /// Starts with `queued` already in the inbox, so the state task finds
     /// them in this order whatever the scheduling.
     fn start_with(queued: Vec<StateMsg>) -> Rig {
-        Rig::run(KeyTable::defaults(), queued)
+        Rig::run(KeyTable::defaults(), queued, INPUT_BACKLOG)
     }
 
     /// Starts with `keys` as the key table.
     fn start_keyed(keys: KeyTable) -> Rig {
-        Rig::run(keys, Vec::new())
+        Rig::run(keys, Vec::new(), INPUT_BACKLOG)
     }
 
-    fn run(keys: KeyTable, queued: Vec<StateMsg>) -> Rig {
+    /// Starts with panes whose input backlogs hold `backlog_bytes` bytes.
+    fn start_with_backlog_bytes(backlog_bytes: usize) -> Rig {
+        Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes)
+    }
+
+    fn run(keys: KeyTable, queued: Vec<StateMsg>, backlog_bytes: usize) -> Rig {
         let config = ServerConfig {
             keys,
             ..test_config()
         };
         let foreground = Foreground::default();
         let (state, spawned, receivers, clock) =
-            fake_state_running(config, 16, Arc::clone(&foreground));
+            fake_state_running(config, backlog_bytes, Arc::clone(&foreground));
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");
@@ -126,23 +131,15 @@ impl Rig {
     }
 
     /// Connects client 1 to a new session and takes the first pane's
-    /// request queue.
-    async fn create_with_pane(
-        &self,
-    ) -> (mpsc::Receiver<ServerMessage>, mpsc::Receiver<PaneRequest>) {
+    /// writer end.
+    async fn create_with_pane(&self) -> (mpsc::Receiver<ServerMessage>, FakePane) {
         let rx = self.create(1).await;
         (rx, self.pane(PANE))
     }
 
     /// Like [`Rig::create_with_pane`], then splits the pane left/right and
-    /// takes the new pane's request queue too.
-    async fn create_split(
-        &self,
-    ) -> (
-        mpsc::Receiver<ServerMessage>,
-        mpsc::Receiver<PaneRequest>,
-        mpsc::Receiver<PaneRequest>,
-    ) {
+    /// takes the new pane's writer end too.
+    async fn create_split(&self) -> (mpsc::Receiver<ServerMessage>, FakePane, FakePane) {
         let (rx, first) = self.create_with_pane().await;
         self.input(1, b"\x02%").await;
         self.settle().await;
@@ -154,8 +151,8 @@ impl Rig {
         self.request(n, ClientMessage::Input(bytes.to_vec())).await;
     }
 
-    /// Takes `pane`'s request queue from the fake spawner.
-    fn pane(&self, pane: PaneId) -> mpsc::Receiver<PaneRequest> {
+    /// Takes `pane`'s writer end from the fake spawner.
+    fn pane(&self, pane: PaneId) -> FakePane {
         let mut receivers = self.receivers.lock().unwrap();
         receivers.remove(&pane).expect("pane was spawned")
     }
@@ -247,15 +244,10 @@ async fn frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
     }
 }
 
-/// The next bytes written to a pane, skipping resizes.
-async fn next_write(rx: &mut mpsc::Receiver<PaneRequest>) -> Vec<u8> {
-    loop {
-        let request = timeout(GUARD, rx.recv()).await.expect("request in time");
-        match request.expect("pane queue open") {
-            PaneRequest::Write(bytes) => return bytes,
-            PaneRequest::Resize(_) => {}
-        }
-    }
+/// The next bytes written to a pane.
+async fn next_write(pane: &mut FakePane) -> Vec<u8> {
+    let write = timeout(GUARD, pane.next_write()).await;
+    write.expect("write in time").expect("pane queue open")
 }
 
 fn text(run: &CellRun) -> String {
@@ -300,7 +292,7 @@ fn queued_inbox(
 
 #[test]
 fn drain_stops_when_a_frame_is_due() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let started = clock.now();
     clock.advance(Duration::from_millis(16));
     let (mut rx, inbox) = queued_inbox(numbered_lines().skip(1));
@@ -311,7 +303,7 @@ fn drain_stops_when_a_frame_is_due() {
 
 #[test]
 fn a_removal_inside_a_batch_is_not_lost() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (tx, _outbox) = mpsc::channel(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
@@ -326,7 +318,7 @@ fn a_removal_inside_a_batch_is_not_lost() {
 
 #[test]
 fn a_stop_ends_the_batch_at_once() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let started = clock.now();
     let queued = [StateMsg::Shutdown, StateMsg::ConnectionEnded];
     let (mut rx, inbox) = queued_inbox(queued.into_iter());

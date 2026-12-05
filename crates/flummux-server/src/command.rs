@@ -513,7 +513,7 @@ pub enum CommandError {
     /// `break-pane` on a window's only pane.
     #[error("can't break with only one pane")]
     OnlyPane,
-    /// The pane's input queue is full.
+    /// The pane's input backlog has no room for the write.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
     /// `source-file` named no file and the server has none of its own.

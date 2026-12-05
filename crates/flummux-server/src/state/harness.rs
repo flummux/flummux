@@ -13,8 +13,9 @@ pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 use crate::pty::SpawnSpec;
-pub(super) use crate::pty::{PaneRequest, SpawnError};
+pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::settings::ServerConfig;
+pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, fake_state_running, test_config,
 };
@@ -42,19 +43,19 @@ pub(super) struct Harness {
 }
 
 impl Harness {
-    pub(super) fn new(policy: Policy, capacity: usize) -> Harness {
+    pub(super) fn new(policy: Policy, backlog_bytes: usize) -> Harness {
         let config = ServerConfig {
             policy,
             ..test_config()
         };
-        Harness::configured(config, capacity)
+        Harness::configured(config, backlog_bytes)
     }
 
     /// A harness run by `config`.
-    pub(super) fn configured(config: ServerConfig, capacity: usize) -> Harness {
+    pub(super) fn configured(config: ServerConfig, backlog_bytes: usize) -> Harness {
         let foreground = Foreground::default();
         let (state, spawned, receivers, clock) =
-            fake_state_running(config, capacity, Arc::clone(&foreground));
+            fake_state_running(config, backlog_bytes, Arc::clone(&foreground));
         Harness {
             state,
             spawned,
@@ -69,11 +70,11 @@ impl Harness {
         let mut config = Config::default();
         edit(&mut config.options);
         let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        Harness::configured(resolved, 16)
+        Harness::configured(resolved, INPUT_BACKLOG)
     }
 
     pub(super) fn safe() -> Harness {
-        Harness::new(Policy::safe(), 16)
+        Harness::new(Policy::safe(), INPUT_BACKLOG)
     }
 
     /// A [`Harness::safe`] with one unnamed session, `$0`, and its pane `%0`.
@@ -83,10 +84,10 @@ impl Harness {
         h
     }
 
-    /// Client 1 (80x24) attached to session `a`, whose pane queue holds
-    /// `capacity` requests. The receiver is client 1's outbox.
-    pub(super) fn viewing(capacity: usize) -> (Harness, mpsc::Receiver<ServerMessage>) {
-        Harness::viewing_sized(capacity, Size::new(80, 24))
+    /// Client 1 (80x24) attached to session `a`, whose pane's input backlog
+    /// holds `backlog_bytes` bytes. The receiver is client 1's outbox.
+    pub(super) fn viewing(backlog_bytes: usize) -> (Harness, mpsc::Receiver<ServerMessage>) {
+        Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
     }
 
     /// Like [`Harness::viewing`], with each `(pane, axis, focus)` split
@@ -94,17 +95,26 @@ impl Harness {
     pub(super) fn viewing_split(
         splits: &[(u32, Axis, bool)],
     ) -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let (mut h, rx) = Harness::viewing(16);
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.splits(splits);
         (h, rx)
     }
 
     /// Like [`Harness::viewing`], with client 1 at `size`.
     pub(super) fn viewing_sized(
-        capacity: usize,
+        backlog_bytes: usize,
         size: Size,
     ) -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let mut h = Harness::new(Policy::safe(), capacity);
+        Harness::viewing_under(Policy::safe(), backlog_bytes, size)
+    }
+
+    /// Like [`Harness::viewing_sized`], with the agents held to `policy`.
+    pub(super) fn viewing_under(
+        policy: Policy,
+        backlog_bytes: usize,
+        size: Size,
+    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let mut h = Harness::new(policy, backlog_bytes);
         let rx = h.client(1, size.cols, size.rows);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
@@ -149,11 +159,17 @@ impl Harness {
         self.run(human(n), cmd)
     }
 
-    /// Everything queued for `pane` so far.
+    /// What the state sent `pane` since the last look: its writes in order,
+    /// then its newest size if it was sent one. Sizes travel apart from
+    /// writes, so their order against the writes is not recorded, and several
+    /// sizes sent between looks show as the newest only.
     pub(super) fn requests(&self, pane: u32) -> Vec<PaneRequest> {
-        let mut receivers = self.receivers.lock().unwrap();
-        let rx = receivers.get_mut(&PaneId(pane)).unwrap();
-        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+        self.receivers
+            .lock()
+            .unwrap()
+            .get_mut(&PaneId(pane))
+            .unwrap()
+            .take()
     }
 
     /// What was typed into `%n` since the last look.
@@ -177,11 +193,6 @@ impl Harness {
     pub(super) fn pane(&self, n: u32) -> &Pane {
         let loc = self.state.locate(PaneId(n)).unwrap();
         &self.state.sessions[&loc.session].windows[&loc.window].panes[&PaneId(n)]
-    }
-
-    /// Whether session `$n` has a pane resize waiting to be retried.
-    pub(super) fn resize_pending(&self, n: u32) -> bool {
-        self.state.sessions[&SessionId(n)].resize_pending
     }
 
     /// Session `$n`.

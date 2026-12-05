@@ -204,12 +204,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::super::harness::{
-        CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
+        CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
+        agent, drain, human, new_window,
     };
     use super::*;
     use crate::command::{Axis, CommandKind};
     use crate::policy::Denied;
-    use crate::pty::PaneRequest;
 
     const W0: WindowId = WindowId(0);
     const W1: WindowId = WindowId(1);
@@ -235,7 +235,7 @@ mod tests {
     /// Session `$0` with windows at indices 0 and 2: index 1's window
     /// closed when its pane exited.
     fn with_a_gap() -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let (mut h, rx) = Harness::viewing(16);
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         h.new_window(0, false);
         h.state.pane_exited(P1);
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn new_window_without_focus_keeps_the_current_window() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, pane) = h.new_window(0, false);
         assert_eq!((window, pane), (WindowId(1), P1));
         assert_eq!(h.window_of(1).index, 1);
@@ -269,7 +269,7 @@ mod tests {
 
     #[test]
     fn new_window_for_unknown_session_errors() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         assert!(matches!(
             h.run(human(1), new_window(9, true)),
             Err(CommandError::UnknownSession(SessionId(9)))
@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn failed_new_window_adds_nothing() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let cmd = Command::NewWindow {
             session: SessionId(0),
             command: Some(Vec::new()),
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn new_window_honours_an_explicit_cwd() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let cmd = Command::NewWindow {
             session: SessionId(0),
             command: None,
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn agent_new_window_without_focus_allowed_in_safe_mode() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let outcome = h.run(agent(7), new_window(0, false));
         assert!(matches!(outcome, Ok(Outcome::WindowCreated { .. })));
         h.assert_agent_owns(7, 1);
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn exiting_last_pane_of_active_window_selects_last_window() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         h.new_window(0, true);
         assert_eq!(h.session(0).last_window, Some(W0));
@@ -345,7 +345,7 @@ mod tests {
 
     #[test]
     fn closing_an_inactive_window_keeps_the_active_one() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, _) = h.new_window(0, true);
         assert_eq!(h.active_after_exit(P0), window);
         assert_eq!(h.session(0).last_window, None);
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn exiting_last_pane_of_last_window_ends_session() {
-        let (mut h, mut rx) = Harness::viewing(16);
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, true);
         assert!(!h.state.pane_exited(P1));
         assert!(h.state.pane_exited(P0));
@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn select_remembers_the_previous_window_only_when_focus_moves() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, _) = h.new_window(0, false);
         let session = session_mut(&mut h);
         select(session, W0);
@@ -399,7 +399,7 @@ mod tests {
 
     #[test]
     fn select_window_next_previous_wrap_and_last_toggles() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         h.new_window(0, true);
         session_mut(&mut h).dirty = false;
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn select_window_missing_index_and_no_last_error() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, false);
         let mut error = |cmd: Command| h.run(human(1), cmd).unwrap_err().to_string();
         let missing = select_in_session(WindowTarget::Index(7));
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn selecting_the_active_window_changes_nothing() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.assert_selects(&[to(WindowTarget::Next, W0), to(WindowTarget::Previous, W0)]);
         h.new_window(0, true);
         session_mut(&mut h).dirty = false;
@@ -551,7 +551,7 @@ mod tests {
 
     #[test]
     fn kill_last_pane_closes_window() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, pane) = h.new_window(0, true);
         assert_eq!(pane, P1);
         assert!(matches!(h.run(human(1), kill(1)), Ok(Outcome::PaneKilled)));
@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn kill_last_pane_of_session_ends_it() {
-        let (mut h, mut rx) = Harness::viewing(16);
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.run(human(1), kill(0)).unwrap();
         assert_session_ended(&h, &mut rx);
     }
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn break_only_pane_is_an_error() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let err = h.run(human(1), break_pane(0, true)).unwrap_err();
         assert_eq!(err.to_string(), "can't break with only one pane");
         assert_eq!(h.session(0).windows.len(), 1);

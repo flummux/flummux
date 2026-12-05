@@ -1,12 +1,10 @@
 //! Typing into panes, splitting them, and closing them when they exit.
 
-use tokio::sync::mpsc::error::TrySendError;
-
 use super::{Start, State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
-use crate::model::{Pane, PaneId, Window};
-use crate::pty::PaneRequest;
+use crate::model::{ClientId, Pane, PaneId, Window};
+use crate::pty::input::Refused;
 
 impl State {
     pub(super) fn send_input(
@@ -17,10 +15,21 @@ impl State {
         let target = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
-        match target.handle.tx.try_send(PaneRequest::Write(bytes)) {
+        match target.handle.input.write(bytes) {
             Ok(()) => Ok(Outcome::InputSent),
-            Err(TrySendError::Full(_)) => Err(CommandError::PaneBusy(pane)),
-            Err(TrySendError::Closed(_)) => Err(CommandError::PaneNotFound(pane)),
+            Err(Refused::Full) => Err(CommandError::PaneBusy(pane)),
+            Err(Refused::Gone) => Err(CommandError::PaneNotFound(pane)),
+        }
+    }
+
+    /// Shows `err`, which refused what `client` typed, on its bottom row if
+    /// it is still attached, replacing any message already there.
+    pub(crate) fn show_refused_input(&mut self, client: ClientId, err: &CommandError) {
+        if self.focus(client).is_none() {
+            return;
+        }
+        if let Err(shown) = self.display_message(client, err.to_string()) {
+            tracing::debug!(%shown, "refused input not shown");
         }
     }
 
@@ -164,8 +173,8 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
-        split, type_into,
+        CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
+        agent, drain, human, new_window, split, type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
@@ -186,25 +195,72 @@ mod tests {
         ));
     }
 
+    /// A person typing `bytes` into `%0`.
+    fn send(bytes: &[u8]) -> Command {
+        Command::SendInput {
+            pane: P0,
+            bytes: bytes.to_vec(),
+            typed: true,
+        }
+    }
+
     #[test]
-    fn full_pane_queue_is_pane_busy_not_a_panic() {
-        let mut h = Harness::new(Policy::safe(), 1);
+    fn input_queued_behind_a_stalled_pane_is_all_delivered_in_order() {
+        // The issue's regression test: one more write than the old 256-request queue held.
+        let mut h = Harness::with_session();
+        let chunks: Vec<Vec<u8>> = (0..257)
+            .map(|i| format!("{i:04}").repeat(1024).into_bytes())
+            .collect();
+        for chunk in &chunks {
+            assert!(matches!(
+                h.run(human(0), send(chunk)),
+                Ok(Outcome::InputSent)
+            ));
+        }
+        assert_eq!(h.typed(0), chunks);
+    }
+
+    #[test]
+    fn input_past_the_backlog_bound_is_refused_and_leaves_it_intact() {
+        let mut h = Harness::new(Policy::safe(), 2);
         h.create(None);
-        h.run(human(0), type_into(0)).unwrap();
         assert!(matches!(
-            h.run(human(0), type_into(0)),
-            Err(CommandError::PaneBusy(PaneId(0)))
+            h.run(human(0), send(b"ab")),
+            Ok(Outcome::InputSent)
+        ));
+        assert!(matches!(
+            h.run(human(0), send(b"c")),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert_eq!(h.typed(0), [b"ab"]);
+        assert!(matches!(
+            h.run(human(0), send(b"cd")),
+            Ok(Outcome::InputSent)
         ));
         h.receivers.lock().unwrap().clear();
         assert!(matches!(
-            h.run(human(0), type_into(0)),
-            Err(CommandError::PaneNotFound(PaneId(0)))
+            h.run(human(0), send(b"e")),
+            Err(CommandError::PaneNotFound(P0))
         ));
     }
 
     #[test]
+    fn a_pane_that_exits_with_a_backlog_lets_it_go() {
+        let mut h = Harness::with_session();
+        h.run(human(0), send(b"ab")).unwrap();
+        h.run(human(0), send(b"cd")).unwrap();
+        let mut pane = h.receivers.lock().unwrap().remove(&P0).unwrap();
+        h.state.pane_exited(P0);
+        let left = pane.take();
+        assert!(
+            !left.iter().any(|r| matches!(r, PaneRequest::Write(_))),
+            "the queued writes were freed: {left:?}"
+        );
+    }
+
+    #[test]
     fn split_spawns_new_pane_at_its_rect_and_resizes_the_original() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let outcome = h.run(human(1), split(0, Axis::LeftRight, true));
         assert!(matches!(outcome, Ok(Outcome::PaneCreated { pane: P1 })));
         let (id, spec, size) = h.last_spawn();
@@ -222,7 +278,7 @@ mod tests {
 
     #[test]
     fn split_without_focus_keeps_the_active_pane_and_honours_cwd() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let cmd = Command::SplitPane {
             pane: P0,
             axis: Axis::TopBottom,
@@ -240,7 +296,7 @@ mod tests {
 
     #[test]
     fn split_unzooms_the_window() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.window_of_mut(0).zoomed = true;
         h.split(0, Axis::LeftRight, false);
         assert!(!h.window_of(0).zoomed);
@@ -249,7 +305,7 @@ mod tests {
 
     #[test]
     fn split_too_small_spawns_nothing() {
-        let (mut h, _rx) = Harness::viewing_sized(16, Size::new(2, 24));
+        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(2, 24));
         assert!(matches!(
             h.run(human(1), split(0, Axis::LeftRight, true)),
             Err(CommandError::PaneTooSmall(P0))
@@ -263,7 +319,7 @@ mod tests {
 
     #[test]
     fn failed_spawn_leaves_layout_unchanged() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.window_of_mut(0).zoomed = true;
         let cmd = Command::SplitPane {
             pane: P0,
@@ -285,7 +341,7 @@ mod tests {
 
     #[test]
     fn agent_split_pane_is_owned_by_the_agent() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let outcome = h.run(agent(7), split(0, Axis::LeftRight, false));
         assert!(matches!(outcome, Ok(Outcome::PaneCreated { pane: P1 })));
         h.assert_agent_owns(7, 1);
@@ -293,7 +349,7 @@ mod tests {
 
     #[test]
     fn agent_focus_moves_need_dangerous() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let (pane, window) = (split(0, Axis::LeftRight, true), new_window(0, true));
         h.assert_agent_focus_moves_need_allow(pane, window);
     }
@@ -350,7 +406,7 @@ mod tests {
 
     #[test]
     fn output_from_an_exited_pane_is_ignored() {
-        let (mut h, mut rx) = Harness::viewing(16);
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.split(0, Axis::LeftRight, false);
         h.state.pane_exited(P1);
         h.state.render_dirty();
@@ -363,7 +419,7 @@ mod tests {
 
     #[test]
     fn output_from_inactive_window_does_not_redraw() {
-        let (mut h, mut rx) = Harness::viewing(16);
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, true);
         h.state.render_dirty();
         drain(&mut rx);
@@ -377,7 +433,7 @@ mod tests {
 
     #[test]
     fn client_smaller_than_layout_minimum_is_clipped_not_panicking() {
-        let (mut h, mut rx) = Harness::viewing_sized(16, Size::new(7, 1));
+        let (mut h, mut rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(7, 1));
         h.splits(&[
             (0, Axis::LeftRight, false),
             (0, Axis::LeftRight, false),
@@ -421,7 +477,7 @@ mod tests {
         assert_eq!(h.requests(0), [] as [PaneRequest; 0]);
         assert!(matches!(h.run(human(0), cmd), Ok(Outcome::InputSent)));
 
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.run(agent(1), split(0, Axis::LeftRight, false)).unwrap();
         let own = typing(&h, 1);
         assert!(matches!(h.run(agent(1), own), Ok(Outcome::InputSent)));
@@ -431,7 +487,7 @@ mod tests {
             input: flummux_config::InputMode::Any,
             ..flummux_config::Agents::default()
         };
-        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), 16);
+        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
         h.create(None);
         let cmd = typing(&h, 0);
         assert!(matches!(h.run(agent(1), cmd), Ok(Outcome::InputSent)));
@@ -460,7 +516,7 @@ mod tests {
 
     #[test]
     fn agent_if_pane_command_checked_as_its_branch() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new("^nvim$").unwrap(),
             then: Box::new(Binding::KillPane),
@@ -540,5 +596,79 @@ mod tests {
             Err(CommandError::PaneBusy(_))
         ));
         assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+    }
+
+    /// Client 1 attached to session `a`, whose pane `%0` has a backlog of
+    /// one byte, already full.
+    fn at_bound(policy: Policy) -> Harness {
+        let (mut h, _outbox) = Harness::viewing_under(policy, 1, Size::new(80, 24));
+        h.run(human(1), type_into(0)).unwrap();
+        h
+    }
+
+    fn type_keys(h: &mut Harness, bytes: &[u8]) -> Result<(), CommandError> {
+        let actions = h.state.feed_keys(ClientId(1), bytes);
+        h.state.act_on(ClientId(1), actions)
+    }
+
+    fn shown(h: &Harness) -> Option<String> {
+        h.state.clients[&ClientId(1)]
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+    }
+
+    #[test]
+    fn refused_typing_is_reported_on_screen() {
+        let mut h = at_bound(Policy::safe());
+        assert!(matches!(
+            type_keys(&mut h, b"y"),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+    }
+
+    #[test]
+    fn a_flood_of_refused_input_leaves_one_message_showing() {
+        let mut h = at_bound(Policy::safe());
+        for _ in 0..100 {
+            assert!(matches!(
+                type_keys(&mut h, b"y"),
+                Err(CommandError::PaneBusy(_))
+            ));
+        }
+        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+        h.requests(0);
+        assert!(type_keys(&mut h, b"z").is_ok());
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn a_refusal_is_not_shown_to_a_client_that_detached() {
+        let mut h = at_bound(Policy::safe());
+        assert!(matches!(
+            type_keys(&mut h, b"y\x02d"),
+            Err(CommandError::PaneBusy(_))
+        ));
+        assert!(h.state.focus(ClientId(1)).is_none());
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn refused_agent_input_shows_no_message() {
+        let agents = flummux_config::Agents {
+            input: flummux_config::InputMode::Any,
+            ..flummux_config::Agents::default()
+        };
+        let mut h = at_bound(Policy::from_config(&agents).unwrap());
+        assert!(matches!(
+            h.run(agent(1), type_into(0)),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert!(matches!(
+            h.run(human(1), type_into(0)),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert_eq!(shown(&h), None);
     }
 }
