@@ -254,7 +254,7 @@ fn combining_char_is_zerowidth() {
     let snap = screen(10, 3, "e\u{301}".as_bytes()).0.snapshot();
     let c = cell(&snap, 0, 0);
     assert_eq!(c.ch, 'e');
-    assert_eq!(c.zerowidth, vec!['\u{301}']);
+    assert_eq!(c.zerowidth.as_slice(), ['\u{301}']);
 }
 
 #[test]

@@ -8,7 +8,6 @@
 
 use std::collections::VecDeque;
 use std::mem;
-use std::sync::Arc;
 
 use flummux_protocol::CellWidth;
 
@@ -112,9 +111,8 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     let old_cols = usize::from(screen.grid.cols());
     let mut lines: Vec<Vec<Slot>> = screen
         .history
-        .rows
-        .drain(..)
-        .map(|r| slots(Arc::unwrap_or_clone(r)))
+        .take_newest(screen.history.len(), screen.grid.cols())
+        .map(slots)
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));
     let mut cursor_col = usize::from(screen.cursor.col);
@@ -147,10 +145,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     };
     let history_len = lines.len() - rows;
     let mut lines = lines.into_iter().map(row);
-    screen
-        .history
-        .rows
-        .extend(lines.by_ref().take(history_len).map(Arc::new));
+    screen.history.refill(lines.by_ref().take(history_len));
     screen.history.set_offset(state.offset);
     screen.grid.set_rows(lines.collect(), cols);
     *screen.cursor = cursor_state(state.cursor);

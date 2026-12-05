@@ -42,14 +42,29 @@ impl Row {
         }
     }
 
-    fn last_col(&self) -> Option<u16> {
-        u16::try_from(self.cells.len().checked_sub(1)?).ok()
+    /// The row with its cells extended with default blanks to `cols`.
+    pub(crate) fn padded(mut self, cols: u16) -> Row {
+        self.cells.resize(usize::from(cols), Cell::default());
+        self
+    }
+
+    /// How many of its cells the row needs: up to the last that is not a
+    /// default blank or that carries an end.
+    fn needed(&self) -> usize {
+        const BLANK: Cell = Cell::blank();
+        let shown = self.cells.iter().rposition(|cell| *cell != BLANK);
+        let ended = self.ends.iter().map(|&(col, _)| usize::from(col)).max();
+        shown
+            .max(ended)
+            .map_or(0, |col| (col + 1).min(self.cells.len()))
     }
 
     /// Whether the row continues on the next: its last cell wrapped.
     #[cfg(test)]
     pub(crate) fn wraps(&self) -> bool {
-        self.last_col().is_some_and(|col| self.has(col, End::Wrap))
+        let last = self.cells.len().checked_sub(1);
+        let last = last.and_then(|col| u16::try_from(col).ok());
+        last.is_some_and(|col| self.has(col, End::Wrap))
     }
 
     /// Whether cell `col` carries `end`.
@@ -73,13 +88,6 @@ impl Row {
     /// Takes `end` from cell `col`.
     pub(crate) fn unset(&mut self, col: u16, end: End) {
         self.ends.retain(|&e| e != (col, end));
-    }
-
-    /// Takes the padding from the last cell.
-    pub(crate) fn unpad(&mut self) {
-        if let Some(col) = self.last_col() {
-            self.unset(col, End::Padding);
-        }
     }
 
     /// Takes every end from the cells in columns `from..to`, as writing or
@@ -343,9 +351,15 @@ pub(crate) fn view_row<'a>(
 
 /// The lines that scrolled off the top of the primary screen, oldest
 /// first, and how far back the view is into them.
+///
+/// A line holds its cells only up to the last that is not a default blank
+/// or that carries an end; the cells after it, up to the width, are
+/// default blanks.
 #[derive(Debug, Clone)]
 pub(crate) struct History {
-    pub(crate) rows: VecDeque<Arc<Row>>,
+    rows: VecDeque<Arc<Row>>,
+    /// The row with no cells that every line holding none shares.
+    empty: Arc<Row>,
     limit: usize,
     /// Lines of history the view shows above the live screen.
     offset: usize,
@@ -358,10 +372,38 @@ impl History {
     pub(crate) fn new(limit: usize) -> History {
         History {
             rows: VecDeque::new(),
+            empty: Arc::new(Row::of(Vec::new())),
             limit,
             offset: 0,
             pushed: 0,
         }
+    }
+
+    /// The lines, oldest first.
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> &VecDeque<Arc<Row>> {
+        &self.rows
+    }
+
+    /// `row` cut after its last cell that is not a default blank or that
+    /// carries an end. A row shared elsewhere is copied rather than cut.
+    fn trimmed(&self, mut row: Arc<Row>) -> Arc<Row> {
+        let keep = row.needed();
+        if keep == row.cells.len() {
+            return row;
+        }
+        if keep == 0 {
+            return Arc::clone(&self.empty);
+        }
+        if let Some(owned) = Arc::get_mut(&mut row) {
+            owned.cells.truncate(keep);
+            owned.cells.shrink_to_fit();
+            return row;
+        }
+        Arc::new(Row {
+            cells: row.cells[..keep].to_vec(),
+            ends: row.ends.clone(),
+        })
     }
 
     /// How many lines have been pushed, wrapping. Only the difference
@@ -401,11 +443,36 @@ impl History {
         if self.rows.len() == self.limit {
             self.rows.pop_front();
         }
+        let row = self.trimmed(row);
         self.rows.push_back(row);
         self.pushed = self.pushed.wrapping_add(1);
         if self.offset > 0 {
             self.offset = (self.offset + 1).min(self.rows.len());
         }
+    }
+
+    /// Removes the newest `n` lines and yields them oldest first, each
+    /// `cols` cells long, padding each only as it is taken. The view stays
+    /// where it is.
+    pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
+        let from = self.rows.len().saturating_sub(n);
+        self.rows
+            .drain(from..)
+            .map(move |row| Arc::unwrap_or_clone(row).padded(cols))
+    }
+
+    /// Adds `rows` as the newest lines, oldest first, with no limit and no
+    /// move of the view: the caller has applied both.
+    pub(crate) fn refill(&mut self, rows: impl IntoIterator<Item = Row>) {
+        for row in rows {
+            let row = self.trimmed(Arc::new(row));
+            self.rows.push_back(row);
+        }
+    }
+
+    /// The newest line for writing, copied first if it is shared.
+    pub(crate) fn newest_mut(&mut self) -> Option<&mut Row> {
+        self.rows.back_mut().map(Arc::make_mut)
     }
 
     /// Returns the view to the live screen.
@@ -435,7 +502,7 @@ mod tests {
     use flummux_protocol::{Cell, Color};
 
     use crate::cell::blank_with_bg;
-    use crate::testing::rows;
+    use crate::testing::{cell, rows, text};
     use crate::{Config, Size, Terminal};
 
     fn grid_with_rows(labels: &str) -> Grid {
@@ -678,6 +745,86 @@ mod tests {
         t.scroll(3);
         t.feed(b"\x1bc");
         assert_eq!(t.scroll_position(), (0, 0));
+    }
+
+    #[test]
+    fn a_line_entering_history_keeps_only_its_cells_up_to_the_last_that_is_not_blank() {
+        let t = with_history(100, b"ab\r\n\r\n\r\n");
+        let oldest = &t.emulator().history.rows()[0];
+        assert_eq!(oldest.cells.len(), 2);
+        assert_eq!(oldest.cells.capacity(), 2);
+    }
+
+    #[test]
+    fn trailing_cells_that_are_not_default_blanks_stay_in_history() {
+        for bytes in [
+            &b"a\x1b[41m \x1b[m"[..],
+            b"a\x1b[1m \x1b[m",
+            b"a\t",
+            "a \u{301}".as_bytes(),
+        ] {
+            let t = with_history(100, &[bytes, b"\r\n\r\n\r\n"].concat());
+            let oldest = &t.emulator().history.rows()[0];
+            assert_ne!(oldest.cells[1], Cell::default(), "{bytes:?}");
+            assert_eq!(oldest.cells.len(), 2, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_line_that_wraps_keeps_its_last_cell_in_history() {
+        let mut t = with_history(100, b"abc       def\r\n\r\n\r\n");
+        let oldest = &t.emulator().history.rows()[0];
+        assert_eq!(oldest.cells.len(), 10);
+        assert!(oldest.wraps());
+        t.resize(Size::new(20, 3));
+        t.scroll(99);
+        assert_eq!(text(&t, 0), "abc       def");
+    }
+
+    #[test]
+    fn a_wrap_moved_off_the_last_column_does_not_join_lines_from_history() {
+        let mut t = with_history(100, b"abcdefghijkl\x1b[1;1H\x1b[5P\x1b[3;1H\r\n\r\n\r\n");
+        assert_eq!(t.emulator().history.rows()[0].cells.len(), 5);
+        t.resize(Size::new(20, 3));
+        t.scroll(99);
+        assert_eq!(rows(&t), ["fghij", "kl", ""]);
+    }
+
+    #[test]
+    fn a_scrolled_view_shows_a_short_line_padded_with_blanks() {
+        let mut t = with_history(100, b"ab\r\n\r\n\r\n");
+        t.scroll(1);
+        assert_eq!(t.view_row(0).len(), 2);
+        assert_eq!(cell(&t, 0, 9), &Cell::default());
+        assert_eq!(text(&t, 0), "ab");
+    }
+
+    #[test]
+    fn rows_pulled_back_from_history_are_full_width() {
+        let mut t = Terminal::new(Size::new(10, 2), Config { history: 100 });
+        t.feed(b"ab\r\ncd\r\nef");
+        t.resize(Size::new(10, 4));
+        t.feed(b"\x1b[1;10Hx");
+        assert_eq!(text(&t, 0), "ab       x");
+        assert_eq!(t.view_row(0).len(), 10);
+    }
+
+    #[test]
+    fn a_line_pushed_during_a_freeze_is_trimmed_and_the_frozen_view_keeps_it() {
+        let t = with_history(100, b"ab\x1b[?2026h\r\n\r\n\r\n");
+        assert_eq!(t.emulator().history.rows()[0].cells.len(), 2);
+        let frozen = t.view_row(0);
+        assert_eq!(frozen.len(), 10);
+        assert_eq!((frozen[0].ch, frozen[1].ch), ('a', 'b'));
+    }
+
+    #[test]
+    fn padding_moved_off_the_last_column_stays_when_the_wide_character_below_goes() {
+        let mut t = with_history(100, "abcdefghi中\x1b[1;1H\x1b[5P\x1b[3;1H\r\n".as_bytes());
+        t.feed(b"\x1b[1;1Hx");
+        t.resize(Size::new(4, 3));
+        t.scroll(99);
+        assert_eq!(rows(&t), ["fghi", "x", ""]);
     }
 
     #[test]
