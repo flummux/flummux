@@ -299,8 +299,8 @@ where
     }
 }
 
-/// The error for a paint thread that ended on its own, which it only does
-/// when writing to the terminal failed.
+/// The error for a paint thread that stopped painting on its own, which it
+/// only does when writing to the terminal failed.
 fn terminal_failed(renderer: &mut Renderer) -> ClientError {
     ClientError::Io(renderer.take_failure())
 }
@@ -321,7 +321,7 @@ where
     I: AsyncRead + Unpin,
 {
     if !renderer.entered().await {
-        renderer.ended().await;
+        renderer.stopped_painting().await;
         return Err(terminal_failed(renderer));
     }
     let (read, mut write) = tokio::io::split(conn);
@@ -346,7 +346,7 @@ where
             Some(session) => session,
             None => return Ok(AttachOutcome::LostServer),
         },
-        () = renderer.ended() => return Err(terminal_failed(renderer)),
+        () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
     };
     let mut buf = [0u8; 4096];
     let mut input_open = true;
@@ -376,11 +376,11 @@ where
                 resizes_open = false;
                 continue;
             },
-            () = renderer.ended() => return Err(terminal_failed(renderer)),
+            () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
         let sent = tokio::select! {
             sent = send(&mut write, &outgoing) => sent?,
-            () = renderer.ended() => return Err(terminal_failed(renderer)),
+            () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
         if !sent {
             return Ok(AttachOutcome::LostServer);
@@ -753,6 +753,24 @@ mod tests {
         let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
             send(&mut s, &[attached(), detach()]).await;
             until_closed(&mut s).await
+        })
+        .await;
+        assert_ended_on_broken_pipe(&Run::new(ran, &probe));
+    }
+
+    /// The connection closes while the terminal is still blocked in the write
+    /// that would restore it, so no input reaches a session the client has
+    /// stopped showing.
+    #[tokio::test]
+    async fn a_failed_paint_ends_the_attachment_before_the_terminal_is_restored() {
+        let (terminal, mut probe) = TestTerminal::failing_at_then_gated(1);
+        let gate = &mut probe;
+        let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
+            send(&mut s, &[attached(), hi_frame()]).await;
+            gate.blocked().await;
+            let seen = until_closed(&mut s).await;
+            gate.release();
+            seen
         })
         .await;
         assert_ended_on_broken_pipe(&Run::new(ran, &probe));

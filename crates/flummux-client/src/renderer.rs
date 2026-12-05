@@ -130,6 +130,7 @@ pub(crate) struct Renderer {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     ended: Option<oneshot::Receiver<()>>,
+    stopped: Option<oneshot::Receiver<()>>,
     entered: Option<oneshot::Receiver<()>>,
     entry_written: bool,
     grace: Duration,
@@ -145,6 +146,7 @@ impl Renderer {
     ) -> io::Result<Renderer> {
         let shared = Arc::new(Shared::default());
         let (ended_tx, ended_rx) = oneshot::channel();
+        let (stopped_tx, stopped_rx) = oneshot::channel();
         let (entered_tx, entered_rx) = oneshot::channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -154,12 +156,13 @@ impl Renderer {
                     shared: thread_shared,
                     ended: Some(ended_tx),
                 };
-                run(&end.shared, out, entered_tx);
+                run(&end.shared, out, entered_tx, stopped_tx);
             })?;
         Ok(Renderer {
             shared,
             thread: Some(thread),
             ended: Some(ended_rx),
+            stopped: Some(stopped_rx),
             entered: Some(entered_rx),
             entry_written: false,
             grace,
@@ -219,16 +222,22 @@ impl Renderer {
     /// Resolves once the thread has ended: the teardown written, a write
     /// failed, or it panicked. Resolves at once from then on. Cancel-safe.
     pub(crate) async fn ended(&mut self) {
-        if let Some(ended) = &mut self.ended {
-            // An error means the sender was dropped, which also ends the thread.
-            let _ = ended.await;
-            self.ended = None;
-        }
+        fired(&mut self.ended).await;
+    }
+
+    /// Resolves once the thread has stopped painting: it recorded a write
+    /// failure or a panic, or it ended. Unlike [`Renderer::ended`], this does
+    /// not wait for the attempt to restore the terminal after a failure,
+    /// which can block on a terminal that is not reading. Resolves at once
+    /// from then on. Cancel-safe.
+    pub(crate) async fn stopped_painting(&mut self) {
+        fired(&mut self.stopped).await;
     }
 
     /// The write error or panic the thread ended with, or an error saying it
     /// stopped unexpectedly if it panicked again while restoring the terminal.
-    /// For a thread that ended on its own, which it does only on a failure.
+    /// For a thread that stopped painting on its own, which it does only on a
+    /// failure.
     pub(crate) fn take_failure(&mut self) -> io::Error {
         self.failure()
             .unwrap_or_else(|| io::Error::other("the paint thread stopped unexpectedly"))
@@ -271,6 +280,17 @@ impl Drop for Renderer {
     }
 }
 
+/// Resolves once the thread has sent on `signal` or dropped its sender, and
+/// at once from then on. Cancel-safe.
+async fn fired(signal: &mut Option<oneshot::Receiver<()>>) {
+    if let Some(receiver) = signal {
+        // An error means the sender was dropped, which the thread does only
+        // when the signal holds too: on ending or unwinding.
+        let _ = receiver.await;
+        *signal = None;
+    }
+}
+
 /// The message a panic was raised with, if it was a string.
 fn panic_message(payload: &(dyn Any + Send)) -> &str {
     payload
@@ -281,8 +301,14 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 }
 
 /// The thread body: serves the slots until closed, and on a write error or a
-/// panic records the failure and tries once to restore the terminal.
-fn run<W: Write>(shared: &Shared, mut out: W, entered: oneshot::Sender<()>) {
+/// panic records the failure, reports it through `stopped`, and tries once to
+/// restore the terminal.
+fn run<W: Write>(
+    shared: &Shared,
+    mut out: W,
+    entered: oneshot::Sender<()>,
+    stopped: oneshot::Sender<()>,
+) {
     let mut painter = Painter::new();
     let mut buf = Vec::new();
     let served = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -301,6 +327,8 @@ fn run<W: Write>(shared: &Shared, mut out: W, entered: oneshot::Sender<()>) {
         }
     };
     shared.update(|slots| slots.failure = Some(failure));
+    // The renderer may already be gone, and then nobody is waiting.
+    let _ = stopped.send(());
     buf.clear();
     let restored =
         queue_teardown(&mut painter, &mut buf, None).and_then(|()| write_out(&mut out, &mut buf));
@@ -375,9 +403,11 @@ pub(crate) mod test_terminal {
     enum Behaviour {
         /// Takes every write.
         Open,
-        /// Blocks write number `at` until the probe releases it.
+        /// Blocks write number `at` until the probe releases it, and fails
+        /// write number `fails`, if given, with `BrokenPipe`.
         Gated {
             at: usize,
+            fails: Option<usize>,
             started: Option<oneshot::Sender<()>>,
             gate: mpsc::Receiver<()>,
         },
@@ -421,6 +451,18 @@ pub(crate) mod test_terminal {
         pub(crate) fn gated_at(at: usize) -> (TestTerminal, Probe) {
             TestTerminal::with(|started, gate| Behaviour::Gated {
                 at,
+                fails: None,
+                started: Some(started),
+                gate,
+            })
+        }
+
+        /// A terminal whose `at`th write call (from 0) fails with
+        /// `BrokenPipe` and whose next one blocks until [`Probe::release`].
+        pub(crate) fn failing_at_then_gated(at: usize) -> (TestTerminal, Probe) {
+            TestTerminal::with(|started, gate| Behaviour::Gated {
+                at: at + 1,
+                fails: Some(at),
                 started: Some(started),
                 gate,
             })
@@ -477,7 +519,15 @@ pub(crate) mod test_terminal {
             self.calls += 1;
             match &mut self.behaviour {
                 Behaviour::Open => {}
-                Behaviour::Gated { at, started, gate } => {
+                Behaviour::Gated {
+                    at,
+                    fails,
+                    started,
+                    gate,
+                } => {
+                    if *fails == Some(call) {
+                        return Err(io::ErrorKind::BrokenPipe.into());
+                    }
                     if call == *at {
                         if let Some(started) = started.take() {
                             let _ = started.send(());
@@ -765,6 +815,19 @@ mod tests {
         assert!(out.ends_with("\x1b[?1049l\x1b[?25h"), "{out:?}");
         drop(r);
         assert!(probe.writer_dropped());
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_reported_before_the_restore_write_finishes() {
+        let (mut r, mut probe) = spawn(TestTerminal::failing_at_then_gated(1));
+        r.frame(full_frame("a"));
+        r.stopped_painting().await;
+        probe.blocked().await;
+        assert_eq!(r.take_failure().kind(), io::ErrorKind::BrokenPipe);
+        probe.release();
+        r.ended().await;
+        r.stopped_painting().await;
+        assert!(probe.output().ends_with("\x1b[?1049l\x1b[?25h"));
     }
 
     #[tokio::test]
