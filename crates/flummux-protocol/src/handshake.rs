@@ -114,28 +114,27 @@ mod tests {
         let err = server_handshake(&mut s).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch { ours: 3, theirs } if theirs == version
+            HandshakeError::VersionMismatch { ours: PROTOCOL_VERSION, theirs } if theirs == version
         ));
         let reply: Option<ServerMessage> = read_message(&mut c).await.unwrap();
         assert_eq!(
             reply,
-            Some(ServerMessage::VersionMismatch { server_version: 3 })
+            Some(ServerMessage::VersionMismatch {
+                server_version: PROTOCOL_VERSION
+            })
         );
     }
 
     #[tokio::test]
-    async fn mismatched_client_gets_version_mismatch() {
-        assert_hello_refused(99).await;
+    async fn newer_client_is_refused() {
+        assert_hello_refused(PROTOCOL_VERSION + 1).await;
     }
 
     #[tokio::test]
-    async fn v1_peer_is_rejected() {
-        assert_hello_refused(1).await;
-    }
-
-    #[tokio::test]
-    async fn v2_peer_is_rejected() {
-        assert_hello_refused(2).await;
+    async fn older_clients_are_refused() {
+        for version in 1..PROTOCOL_VERSION {
+            assert_hello_refused(version).await;
+        }
     }
 
     #[tokio::test]
@@ -143,14 +142,17 @@ mod tests {
         let (mut c, mut s) = duplex(1024);
         write_message(
             &mut s,
-            &ServerMessage::VersionMismatch { server_version: 7 },
+            &ServerMessage::VersionMismatch {
+                server_version: PROTOCOL_VERSION + 1,
+            },
         )
         .await
         .unwrap();
         let err = client_handshake(&mut c).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch { ours: 3, theirs: 7 }
+            HandshakeError::VersionMismatch { ours: PROTOCOL_VERSION, theirs }
+                if theirs == PROTOCOL_VERSION + 1
         ));
     }
 

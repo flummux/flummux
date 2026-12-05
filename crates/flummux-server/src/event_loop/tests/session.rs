@@ -1,3 +1,5 @@
+use flummux_protocol::PROTOCOL_VERSION;
+
 use super::*;
 
 #[tokio::test]
@@ -79,7 +81,13 @@ async fn command_errors_are_reported_not_fatal() {
     rig.request(1, attach_session("nope", SIZE)).await;
     let message = "can't find session: nope".to_owned();
     assert_eq!(recv(&mut rx).await, ServerMessage::Error { message });
-    rig.request(1, ClientMessage::Hello { version: 1 }).await;
+    rig.request(
+        1,
+        ClientMessage::Hello {
+            version: PROTOCOL_VERSION,
+        },
+    )
+    .await;
     assert!(matches!(recv(&mut rx).await, ServerMessage::Error { .. }));
     // Still running: the session is there to attach to.
     rig.request(1, attach_session("w", SIZE)).await;
