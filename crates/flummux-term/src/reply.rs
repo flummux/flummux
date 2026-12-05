@@ -205,7 +205,7 @@ mod tests {
     /// X34: alacritty answers with its own crate version packed into Pv
     /// (`0;2600;1`); flummux-term answers tmux's fixed `84;0;0` (84 is `T`),
     /// not derived from any version, because flummux sits where tmux sits
-    /// and programs that tailor themselves to tmux should do the same here.
+    /// so programs that tell terminals apart by this reply treat flummux as tmux.
     #[test]
     fn x34_secondary_device_attributes_answer_as_tmux_does() {
         for request in ["\x1b[>c", "\x1b[>0c", "\x1b[>00c"] {
