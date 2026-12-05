@@ -82,13 +82,12 @@ impl CommandKind {
     pub fn from_name(name: &str) -> Option<CommandKind> {
         CommandKind::ALL
             .into_iter()
-            .find(|kind| kind.to_string() == name)
+            .find(|kind| kind.name() == name)
     }
-}
 
-impl fmt::Display for CommandKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+    /// The name `[agents]`, denials and warnings use.
+    const fn name(self) -> &'static str {
+        match self {
             CommandKind::NewSession => "session.new",
             CommandKind::AttachClient => "client.attach",
             CommandKind::DetachClient => "client.detach",
@@ -105,7 +104,13 @@ impl fmt::Display for CommandKind {
             CommandKind::ScrollPane => "pane.scroll",
             CommandKind::DisplayMessage => "client.message",
             CommandKind::SourceFile => "config.reload",
-        })
+        }
+    }
+}
+
+impl fmt::Display for CommandKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
     }
 }
 
