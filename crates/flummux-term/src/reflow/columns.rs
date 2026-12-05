@@ -388,7 +388,11 @@ fn first_kept(state: &Width, lines: &[Vec<Slot>]) -> usize {
     if !state.reflow {
         return 0;
     }
-    let needed = (state.rows + state.limit).saturating_sub(1) * state.cols;
+    let needed = state
+        .rows
+        .saturating_add(state.limit)
+        .saturating_sub(1)
+        .saturating_mul(state.cols);
     let mut shown = 0;
     for (above, pair) in lines.windows(2).enumerate().rev() {
         if shown <= needed {

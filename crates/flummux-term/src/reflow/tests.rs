@@ -350,3 +350,19 @@ fn narrowing_with_little_history_keeps_the_newest_rows() {
         assert_eq!(rows(&t), expected);
     }
 }
+
+#[test]
+fn narrowing_with_an_unbounded_history_limit_keeps_every_row() {
+    let mut t = Terminal::new(
+        Size::new(6, 3),
+        Config {
+            history: usize::MAX,
+        },
+    );
+    t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123");
+    t.resize(Size::new(2, 3));
+    assert_eq!(rows(&t), ["yz", "01", "23"]);
+    assert_eq!(t.scroll_position(), (0, 12));
+    t.scroll(100);
+    assert_eq!(rows(&t), ["ab", "cd", "ef"]);
+}
