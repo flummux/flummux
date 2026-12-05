@@ -98,9 +98,7 @@ async fn read_exact_or_truncated<R: AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, ServerMessage, Size, TermModes,
-    };
+    use crate::{Cell, CellRun, CellWidth, Cursor, FrameUpdate, ServerMessage, Size, TermModes};
     use tokio::io::duplex;
 
     /// Feeds raw bytes to `read_message` and closes the stream.
@@ -113,14 +111,7 @@ mod tests {
 
     #[tokio::test]
     async fn round_trips_frame_update() {
-        let wide = Cell {
-            ch: '漢',
-            zerowidth: vec!['\u{301}', '\u{302}'].into(),
-            width: CellWidth::Wide,
-            fg: Color::Rgb(1, 2, 3),
-            bg: Color::Indexed(4),
-            attrs: Attrs::BOLD | Attrs::REVERSE,
-        };
+        let wide = Cell::fully_marked('漢');
         let spacer = Cell {
             width: CellWidth::WideSpacer,
             ..Cell::blank()

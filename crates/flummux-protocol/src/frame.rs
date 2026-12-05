@@ -247,6 +247,22 @@ impl Default for Cell {
     }
 }
 
+#[cfg(test)]
+impl Cell {
+    /// A wide `ch` with two combining marks, bold reverse, and colours of
+    /// every kind: a cell that uses every field.
+    pub(crate) fn fully_marked(ch: char) -> Cell {
+        Cell {
+            ch,
+            zerowidth: vec!['\u{301}', '\u{302}'].into(),
+            width: CellWidth::Wide,
+            fg: Color::Rgb(1, 2, 3),
+            bg: Color::Indexed(4),
+            attrs: Attrs::BOLD | Attrs::REVERSE,
+        }
+    }
+}
+
 /// Cursor position and visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cursor {
@@ -326,14 +342,7 @@ mod tests {
 
     #[test]
     fn cell_encoding_is_unchanged() {
-        let marked = Cell {
-            ch: 'e',
-            zerowidth: vec!['\u{301}', '\u{302}'].into(),
-            width: CellWidth::Wide,
-            fg: Color::Rgb(1, 2, 3),
-            bg: Color::Indexed(4),
-            attrs: Attrs::BOLD | Attrs::REVERSE,
-        };
+        let marked = Cell::fully_marked('e');
         for (cell, bytes) in [
             (Cell::blank(), &[1, 32, 0, 0, 0, 0, 0][..]),
             (
