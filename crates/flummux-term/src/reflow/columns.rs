@@ -412,8 +412,8 @@ fn fill_screen(state: &mut Width, out: &mut Vec<Vec<Slot>>) {
     }
 }
 
-/// The cursor's line rose `up` rows in the join. Blank lines under the
-/// cursor are dropped so that it stays on its screen row, with lines of
+/// The cursor's line rose `up` rows in the join. Blank lines at the bottom
+/// of the screen are dropped so that it stays on its screen row, with lines of
 /// history coming down above; where there are none to drop, the cursor
 /// moves up instead (X16: lines with content are never dropped). A cursor
 /// that would go above the screen goes to the top left, its character

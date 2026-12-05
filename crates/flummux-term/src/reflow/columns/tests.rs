@@ -243,9 +243,10 @@ fn x27_a_cursor_mid_line_follows_its_character_back_onto_the_screen() {
     assert_eq!(rows(&t), ["ABCDXF", "G"]);
 }
 
-/// X27 ends where every row under the cursor has content: none can go, so
-/// its character stays in history and the cursor goes to the top left, as
-/// in alacritty.
+/// X27 ends where the rest of the cursor's line keeps cells and no blank
+/// row at the bottom of the screen can go to make room, even with a blank
+/// row under the cursor: its character stays in history and the cursor goes
+/// to the top left, as in alacritty.
 #[test]
 fn x27_a_cursor_whose_character_stays_in_history_goes_to_the_top_left() {
     let mut t = term(4, 1, b"ABCDEFG\x1b[1;1H");
@@ -258,6 +259,11 @@ fn x27_a_cursor_whose_character_stays_in_history_goes_to_the_top_left() {
     let mut t = term(4, 2, b"h\r\nABCDEFG\r\nzz\x1b[1;1H");
     t.resize(Size::new(6, 2));
     assert_eq!(rows(&t), ["G", "zz"]);
+    assert_eq!(at(&t), (0, 0));
+
+    let mut t = term(4, 3, b"h\r\nABCDEFG\r\n\r\nzz\x1b[1;1H");
+    t.resize(Size::new(6, 3));
+    assert_eq!(rows(&t), ["G", "", "zz"]);
     assert_eq!(at(&t), (0, 0));
 }
 

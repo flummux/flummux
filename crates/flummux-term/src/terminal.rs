@@ -343,8 +343,10 @@ impl Terminal {
     /// are rejoined and wrapped again at the new width, history included,
     /// and the cursor stays on its character. When widening joins the
     /// cursor's line onto the newest line of history, that line comes back
-    /// onto the screen with the cursor (X27); if every row under the cursor
-    /// has content, the cursor goes to the top left instead. The alternate
+    /// onto the screen with the cursor (X27). If the rest of the cursor's
+    /// line keeps cells and there is no blank row at the bottom of the
+    /// screen to make room, its character stays in history and the cursor
+    /// goes to the top left instead. The alternate
     /// screen is cut or padded at the right. Rows go from the top into
     /// history, or come back from it, to keep the cursor's row on screen.
     /// When the rows change, a saved cursor moves with its row too; a width
