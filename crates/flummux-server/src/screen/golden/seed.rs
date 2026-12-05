@@ -101,14 +101,14 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   out for it. Each composed stream's golden file was written at its own
 ///   seed's split, which the oracle got right.
 ///
-/// X21, CBT with no stop left of the cursor, is the one a composed stream
-/// can reach: one feed clears the stops and a later one sends CBT. Keeping
+/// X21, CBT with no stop left of the cursor, is one of two divergences a
+/// composed stream can reach (X23 is the other): one feed clears the stops and a later one sends CBT. Keeping
 /// TBC out would change every stream, so the seeds that reach it run
 /// without a golden file (`X21_COMPOSED`).
 ///
 /// X23, margins that cut to fewer than two rows being ignored, needs a top
-/// past the last row, which the X5 rule already keeps out: no feed sets a
-/// top margin below row 1. At one row, which composed resizes reach,
+/// on or past the last row, which on two rows or more is a top below row 1
+/// and so kept out by the X5 rule: no feed sets such a margin. At one row, which composed resizes reach,
 /// `CSI 1;N r` cuts to one row, so the seeds that reach it run without a
 /// golden file (`X23_COMPOSED`), as X21's do.
 ///

@@ -128,7 +128,7 @@ impl Csi {
             b'P' => Some("DCH (X8)"),
             b'M' => Some("DL, which scrolls a region with a top margin (X5)"),
             b'r' if self.first() > 1 => {
-                Some("a top margin below row 1 (X5), or past the last row (X23)")
+                Some("a top margin below row 1 (X5), or on or past the last row (X23)")
             }
             _ => None,
         }
