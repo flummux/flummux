@@ -348,11 +348,12 @@ mod tests {
     }
 
     /// A [`Harness::viewing`] whose starts are held, with `%1` split off
-    /// `%0` left/right, taking focus when `focus`.
+    /// `%0` left/right, taking focus when `focus`, and both panes fitted.
     fn viewing_a_held_split(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.holding_starts();
         assert_eq!(h.split(0, Axis::LeftRight, focus), P1);
+        h.settle();
         (h, rx)
     }
 
@@ -390,6 +391,7 @@ mod tests {
     fn a_resize_while_starting_is_the_size_the_process_starts_at() {
         let (mut h, _rx) = viewing_a_held_split(false);
         h.resize(1, Size::new(60, 24)).unwrap();
+        h.settle();
         assert!(!h.start(P1));
         assert_eq!(h.last_spawn().2, Size::new(29, 24));
         assert_eq!(
@@ -465,6 +467,7 @@ mod tests {
         assert!(!h.fail(P1));
         assert_eq!(h.window_of(0).layout.panes(), [P0]);
         assert_eq!(h.focus_of(0), (P0, None));
+        h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
         let shown = message(&h, 1).unwrap_or_default();
         assert!(
