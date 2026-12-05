@@ -90,6 +90,15 @@ impl Harness {
         Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
     }
 
+    /// A [`Harness::safe`] with clients 1 and 2 at 80x24 and the person's
+    /// session `a`, attached by neither.
+    pub(super) fn two_clients_and_a() -> (Harness, [mpsc::Receiver<ServerMessage>; 2]) {
+        let mut h = Harness::safe();
+        let rxs = [h.client(1, 80, 24), h.client(2, 80, 24)];
+        h.create(Some("a"));
+        (h, rxs)
+    }
+
     /// Like [`Harness::viewing`], with agent 7's pane `%1` split off the
     /// person's `%0` without focus.
     pub(super) fn viewing_agent_split() -> (Harness, mpsc::Receiver<ServerMessage>) {

@@ -438,8 +438,8 @@ Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
 with a shell in a pane, such as its shell tool, can run the command line as
 you:
 
-- `flummux select-pane -L` or `flummux kill-pane`, which the policy denies it
-  through the agent interface.
+- `flummux select-pane -L`, or `flummux kill-pane` on a pane it did not
+  create, which the policy denies it through the agent interface.
 - `FLUMMUX_PANE=%0 flummux send-keys ...`, which names any pane as its own and
   types into it.
 
