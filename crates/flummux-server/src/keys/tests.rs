@@ -9,6 +9,7 @@ use crate::keys::encode::encode_key;
 
 mod focus;
 mod mouse;
+mod paste;
 mod root;
 
 fn table() -> KeyTable {

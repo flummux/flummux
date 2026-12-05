@@ -129,14 +129,28 @@ may be in both tables.
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
-pane except the prefix. With one, a key that is not bound still reaches the
-pane byte for byte, as typed. An Escape is held for `escape-time` (at least
+pane except the prefix, and outside a paste. With one, a key that is not bound
+still reaches the pane byte for byte, as typed. An Escape is held for `escape-time` (at least
 1 ms), as in tmux, so that an arrow key split across two reads is still one
 key and cannot fire a binding on its last byte. Bytes that arrive in one read are
 always read as one sequence, so `ESC` followed by `C-\` is the unbound key
 `M-C-\`, not an `ESC` and a `C-\`. A key that stops part way (a `M-` key
 bound, then `ESC [` and nothing more) is forwarded once `escape-time` has
 passed, and never sooner than 1 ms.
+
+Pastes are never read as keys. While the active pane asks for bracketed paste
+(mode 2004), the client turns it on in the host terminal, which then wraps each
+paste in `ESC [200~` and `ESC [201~`. Everything from the start bracket to the
+end bracket reaches the pane exactly as it arrived, brackets included: the
+prefix, root keys, mouse and focus reports inside a paste do nothing, as in
+tmux. A pane that did not ask for bracketed paste can see the brackets only in
+the moment between a focus or mode change and the host terminal hearing about
+it. A paste cancels a prefix pressed just before it. The start bracket is
+recognised even when it arrives in pieces further apart than `escape-time`.
+The part that came before `escape-time` ran out is then read as typed keys, as
+it would be without a paste, but nothing inside the paste is. If the end
+bracket never comes, the paste is over once no input has arrived for 5
+seconds, and keys work again.
 
 ### Precedence
 
