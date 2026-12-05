@@ -44,7 +44,10 @@ impl State {
             dirty: false,
         };
         self.sessions.insert(id, session);
-        self.touch(id);
+        match actor {
+            Actor::Agent { .. } => self.usage.insert(0, id),
+            Actor::Human { .. } => self.touch(id),
+        }
         Ok(Outcome::SessionCreated { session: id, name })
     }
 
@@ -244,6 +247,23 @@ mod tests {
         h.state.remove_session(a);
         // `c` has the highest id, but `b` was used more recently.
         assert_eq!(session_name(&h.attach(1, None).unwrap()), "b");
+    }
+
+    #[test]
+    fn attach_without_a_name_prefers_sessions_a_person_used() {
+        let mut h = Harness::safe();
+        let _one = h.client(1, 80, 24);
+        let _two = h.client(2, 80, 24);
+        h.create(Some("a"));
+        h.run(agent(7), new_session(Some("b"))).unwrap();
+        assert_eq!(session_name(&h.attach(1, None).unwrap()), "a");
+        h.attach(1, Some("b")).unwrap();
+        assert_eq!(session_name(&h.attach(2, None).unwrap()), "b");
+
+        let mut only = Harness::safe();
+        let _rx = only.client(1, 80, 24);
+        only.run(agent(7), new_session(Some("b"))).unwrap();
+        assert_eq!(session_name(&only.attach(1, None).unwrap()), "b");
     }
 
     #[test]

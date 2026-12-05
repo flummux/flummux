@@ -361,6 +361,10 @@ not cover the command line: see
   `request` or `deny`), else its default: safe kinds are allowed, dangerous
   kinds (controlling a client, moving a human's focus) are denied. So `request`
   and `deny` can also tighten safe kinds.
+- `flummux attach` without a name picks the session you created or attached to
+  most recently. A session an agent creates counts as the least recent, so a
+  bare attach does not land you in it while another session is alive. If it is
+  the only session, a bare attach picks it.
 - An unknown name is an error naming the name. A kind in more than one list is
   an error naming both lists.
 - The kinds are below. `zoom-pane` is a kind name, not a command line: its

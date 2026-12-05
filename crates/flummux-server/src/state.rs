@@ -48,9 +48,9 @@ pub(crate) struct State {
     next_pane: u32,
     next_window: u32,
     next_session: u32,
-    /// Sessions in the order they were last created or attached, most recent
-    /// last, so an attach that names no session picks the most recent one
-    /// still alive.
+    /// Sessions in the order a person last created or attached them, most
+    /// recent last, so an attach that names no session picks the most recent
+    /// one still alive. A session an agent creates starts least recent.
     usage: Vec<SessionId>,
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
