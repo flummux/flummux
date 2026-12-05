@@ -8,8 +8,7 @@ use serde::Deserialize;
 pub struct Config {
     /// The `[options]` table.
     pub options: Options,
-    /// The `[agents]` table: what agents may do through the agent interface. The
-/// command line is not checked against it.
+    /// The `[agents]` table.
     pub agents: Agents,
     pub(crate) actions: toml::Table,
     pub(crate) bindings: toml::Table,
@@ -124,7 +123,8 @@ pub enum InputMode {
     Any,
 }
 
-/// The `[agents]` table.
+/// The `[agents]` table: what agents may do through the agent interface. The
+/// command line is not checked against it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Agents {
