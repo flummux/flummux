@@ -185,6 +185,8 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     tracing::info!(pid = std::process::id(), cwd = %cwd.display(), "server starting");
+    // A pane start or config read stuck on a hung mount must not hold up the
+    // exit: `serve` has already waited, bounded, for every pane.
     let outcome = run_then_abandon(Runtime::new()?, serve(options))?;
     // Another server already running is the expected result of a start-up
     // race between two clients, not a failure.
@@ -246,12 +248,12 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
     }
 }
 
-/// Runs `future` to completion, then shuts the runtime down without waiting.
+/// Runs `future` to completion, then shuts the runtime down without waiting
+/// for its blocking pool.
 ///
-/// Tasks are dropped, and work still on the blocking pool (a pane start or a
-/// config read stuck on a hung mount) is left to end with the process, since
-/// its result has nowhere to go: `serve` has already waited, bounded, for
-/// every pane.
+/// Tasks are dropped, and work still on the pool is left to end with the
+/// process. Callers use this once nothing on the pool has anywhere left to
+/// report.
 fn run_then_abandon<F: Future>(runtime: Runtime, future: F) -> F::Output {
     let output = runtime.block_on(future);
     runtime.shutdown_background();
