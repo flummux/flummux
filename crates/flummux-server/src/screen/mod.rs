@@ -97,20 +97,49 @@ pub(crate) enum MouseReport {
     Motion,
 }
 
+/// The form a program asked its mouse reports to take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MouseEncoding {
+    /// The X10 form: one byte for each coordinate, so nothing past 222.
+    #[default]
+    X10,
+    /// The X10 form with each coordinate as UTF-8 (1005), so nothing past
+    /// 2014.
+    Utf8,
+    /// The SGR form (1006): decimal coordinates, and a release says which
+    /// button.
+    Sgr,
+}
+
 /// What the program in a pane asked of its terminal, apart from how it is
 /// drawn.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PaneModes {
     /// Modes that change the bytes keys send.
     pub(crate) term: TermModes,
     /// How much of the mouse it wants.
     pub(crate) mouse: MouseReport,
-    /// Whether it wants mouse reports in the SGR form.
-    pub(crate) sgr_mouse: bool,
+    /// The form it wants mouse reports in.
+    pub(crate) mouse_encoding: MouseEncoding,
     /// Whether it wants to be told when the terminal gains or loses focus.
     pub(crate) focus_events: bool,
     /// Whether it is on the alternate screen.
     pub(crate) alt_screen: bool,
+    /// Whether the wheel sends cursor keys on the alternate screen (1007).
+    pub(crate) alternate_scroll: bool,
+}
+
+impl Default for PaneModes {
+    fn default() -> PaneModes {
+        PaneModes {
+            term: TermModes::default(),
+            mouse: MouseReport::Off,
+            mouse_encoding: MouseEncoding::X10,
+            focus_events: false,
+            alt_screen: false,
+            alternate_scroll: true,
+        }
+    }
 }
 
 /// Creates the default emulator.

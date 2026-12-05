@@ -343,21 +343,25 @@ happens over SSH, is still one.
 ### mouse
 
 With `mouse = true` the client asks the host terminal to report the mouse
-(button-event tracking, SGR encoding) and the server acts on it:
+(button-event tracking, SGR encoding, and all pointer motion while a pane on
+show asks for it (mode 1003)) and the server acts on it:
 
 - A left click in a pane makes it the active pane.
 - Pressing the left button on a border and dragging moves the border to follow
   the pointer. Releasing ends the drag.
 - A pane whose program asked for mouse reporting also receives the events
   inside it, with coordinates relative to the pane, in SGR form if the program
-  asked for it and in the older X10 form otherwise (X10 cannot report
-  coordinates past 222). That includes the click that focused the pane and the
-  mouse wheel.
+  asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
+  older X10 form otherwise (X10 cannot report coordinates past 222, the UTF-8
+  form past 2014). That includes the click that focused the pane and the
+  mouse wheel. A program that asked for all motion is also told where the
+  pointer moves over its pane with no button held.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
-  Up or Down arrow keys instead. A pane scrolled back shows `[offset/history]`
-  in its top-right corner. Scrolling forward to the bottom, or typing into the
-  pane, returns it to live output.
+  Up or Down arrow keys instead, unless the program turned alternate scroll
+  (mode 1007) off, in which case the wheel does nothing there. A pane scrolled
+  back shows `[offset/history]` in its top-right corner. Scrolling forward to
+  the bottom, or typing into the pane, returns it to live output.
 - In a zoomed window only the zoomed pane can be hit.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is

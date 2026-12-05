@@ -101,7 +101,29 @@ impl State {
                 }
             }
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
+            MouseKind::Move => self.mouse_move(client, focus, event),
         }
+    }
+
+    /// Whether `client`'s terminal should report all pointer motion: the
+    /// mouse option is on and a program on show in its session's active
+    /// window asked for all motion (1003).
+    pub(crate) fn wants_host_motion(&self, client: ClientId) -> bool {
+        if !self.config.keys.mouse() {
+            return false;
+        }
+        let Some(window) = self
+            .focus(client)
+            .and_then(|focus| self.focused_window(focus))
+        else {
+            return false;
+        };
+        window.visible_rects().into_iter().any(|(id, _)| {
+            window
+                .panes
+                .get(&id)
+                .is_some_and(|pane| pane.screen.pane_modes().mouse == MouseReport::Motion)
+        })
     }
 
     /// The window `focus` names.
@@ -112,6 +134,12 @@ impl State {
             .get(&focus.window)
     }
 
+    /// What is under `event`'s pointer in the window `focus` names.
+    fn hit(&self, focus: Focus, event: &MouseEvent) -> Hit {
+        self.focused_window(focus)
+            .map_or(Hit::Nothing, |window| hit(window, event.col, event.row))
+    }
+
     fn set_grab(&mut self, client: ClientId, grab: Option<Grab>) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = grab;
@@ -119,10 +147,7 @@ impl State {
     }
 
     fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
-        let hit = self
-            .focused_window(focus)
-            .map_or(Hit::Nothing, |window| hit(window, event.col, event.row));
-        match hit {
+        match self.hit(focus, &event) {
             Hit::Pane(pane, _) => {
                 self.set_grab(client, Some(Grab::Pane(pane)));
                 if button == Button::Left && pane != focus.pane {
@@ -185,15 +210,21 @@ impl State {
         self.mouse_command(client, resize);
     }
 
+    /// Tells the program under the pointer that it moved, if it asked for all
+    /// motion. Moving neither selects a pane nor touches a grab.
+    fn mouse_move(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
+        if let Hit::Pane(pane, _) = self.hit(focus, &event) {
+            self.forward_mouse(client, focus, pane, event);
+        }
+    }
+
     /// Where the wheel is routed: to the program under the pointer if it
-    /// asked for the mouse; else, on the alternate screen, as arrow keys,
-    /// which is how full-screen programs without mouse support are scrolled;
-    /// else into the pane's history.
+    /// asked for the mouse; else, on the alternate screen, as arrow keys
+    /// (which is how full-screen programs without mouse support are
+    /// scrolled) unless the program reset alternate scroll (1007), when it
+    /// does nothing; else into the pane's history.
     fn mouse_wheel(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
-        let hit = self
-            .focused_window(focus)
-            .map_or(Hit::Nothing, |window| hit(window, event.col, event.row));
-        let Hit::Pane(pane, _) = hit else {
+        let Hit::Pane(pane, _) = self.hit(focus, &event) else {
             return;
         };
         let Some(modes) = self.pane_input_modes(pane) else {
@@ -205,6 +236,9 @@ impl State {
         }
         let back = event.kind == MouseKind::WheelUp;
         let command = if modes.alt_screen {
+            if !modes.alternate_scroll {
+                return;
+            }
             Command::SendInput {
                 pane,
                 bytes: wheel_arrows(back, modes.term),
@@ -280,6 +314,7 @@ mod tests {
     const PRESS: MouseKind = MouseKind::Press(Button::Left);
     const RELEASE: MouseKind = MouseKind::Release(Button::Left);
     const DRAG: MouseKind = MouseKind::Drag(Button::Left);
+    const MOVE: MouseKind = MouseKind::Move;
     /// What was typed when nothing was.
     fn nothing() -> Vec<Vec<u8>> {
         Vec::new()
@@ -391,17 +426,98 @@ mod tests {
         assert_eq!(h.typed(1), nothing());
     }
 
+    /// Asserts that `kind` over `%1` reaches the program there, as `report`,
+    /// only once it has written `asks`, that over the border or over `%0`
+    /// (whose program never asked) it reaches no one, and that it does not
+    /// focus.
+    fn assert_reaches_only_a_program_that_asked(
+        h: &mut Harness,
+        kind: MouseKind,
+        asks: &[u8],
+        report: &[u8],
+    ) {
+        h.mouse(kind, 50, 5);
+        assert_eq!(h.typed(1), nothing(), "before %1 asked");
+        h.state.pane_output(P1, asks);
+        h.mouse(kind, 50, 5);
+        assert_eq!(h.typed(1), [report.to_vec()]);
+        h.mouse(kind, 40, 5);
+        h.mouse(kind, 10, 5);
+        assert_eq!((h.typed(0), h.typed(1)), (nothing(), nothing()));
+        assert_eq!(h.focus_of(0).0, P0, "{kind:?} does not focus");
+    }
+
     #[test]
     fn wheel_goes_to_the_program_under_the_pointer_if_it_wants_the_mouse() {
         let (mut h, _rx) = side_by_side();
-        h.mouse(MouseKind::WheelUp, 50, 5);
-        assert_eq!(h.typed(1), nothing());
+        let wheel = MouseKind::WheelDown;
+        assert_reaches_only_a_program_that_asked(&mut h, wheel, WANTS_MOUSE, b"\x1b[<65;10;6M");
+    }
+
+    #[test]
+    fn motion_goes_to_the_program_under_the_pointer_only_if_it_asked_for_all_motion() {
+        let (mut h, _rx) = side_by_side();
         h.wants_mouse(P1);
-        h.mouse(MouseKind::WheelDown, 50, 5);
-        assert_eq!(h.typed(1), [b"\x1b[<65;10;6M".to_vec()]);
-        assert_eq!(h.focus_of(0).0, P0, "the wheel does not focus");
-        h.mouse(MouseKind::WheelDown, 40, 5);
-        assert_eq!(h.typed(1), nothing());
+        let report = b"\x1b[<35;10;6M";
+        assert_reaches_only_a_program_that_asked(&mut h, MOVE, b"\x1b[?1003h", report);
+    }
+
+    /// The `HostModes` messages waiting in `rx`; every other message is
+    /// dropped.
+    fn host_modes(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|msg| matches!(msg, ServerMessage::HostModes { .. }))
+            .collect()
+    }
+
+    /// The `HostModes` the client is sent with the mouse option on.
+    fn mouse_on(motion: bool) -> Vec<ServerMessage> {
+        vec![ServerMessage::HostModes {
+            mouse: true,
+            focus_events: false,
+            motion,
+        }]
+    }
+
+    /// `side_by_side` with the mouse option on and `%1` asking for all
+    /// motion, once the client has been told to report it.
+    fn showing_a_pane_that_wants_motion() -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, mut rx) = side_by_side();
+        h.state
+            .apply_config(config_from("[options]\nmouse = true\n"));
+        host_modes(&mut rx);
+        h.state.pane_output(P1, b"\x1b[?1003h");
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), mouse_on(true));
+        (h, rx)
+    }
+
+    #[test]
+    fn host_motion_follows_the_panes_on_show() {
+        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), [], "sent only when it changes");
+        h.zoom();
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), mouse_on(false), "%1 is hidden");
+        h.zoom();
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), mouse_on(true), "%1 is back");
+
+        let (mut h, mut rx) = side_by_side();
+        h.state.pane_output(P1, b"\x1b[?1003h");
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), [], "the mouse option is off");
+        assert!(!h.state.wants_host_motion(CLIENT));
+    }
+
+    #[test]
+    fn a_detached_client_is_not_sent_host_modes_for_motion() {
+        let (mut h, mut rx) = showing_a_pane_that_wants_motion();
+        let detach = Command::DetachClient { client: CLIENT };
+        h.run(human(1), detach).unwrap();
+        h.state.render_dirty();
+        assert_eq!(host_modes(&mut rx), []);
     }
 
     fn scrolled(h: &Harness, pane: u32) -> usize {
@@ -425,6 +541,21 @@ mod tests {
             "only the pane under the pointer scrolls"
         );
         assert_eq!(h.focus_of(0).0, P0, "the wheel does not focus");
+    }
+
+    #[test]
+    fn wheel_on_alt_screen_does_nothing_once_alternate_scroll_is_reset() {
+        let (mut h, _rx) = side_by_side();
+        h.state.pane_output(P1, b"\x1b[?1049h\x1b[?1007l");
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_eq!(h.typed(1), nothing());
+        assert_eq!(scrolled(&h, 1), 0);
+        h.state.pane_output(P1, b"\x1b[?1007h");
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        assert_eq!(h.typed(1), [b"\x1b[A\x1b[A\x1b[A".to_vec()]);
+        h.state.pane_output(P1, b"\x1b[?1007l\x1bc\x1b[?1049h");
+        h.mouse(MouseKind::WheelDown, 50, 5);
+        assert_eq!(h.typed(1), [b"\x1b[B\x1b[B\x1b[B".to_vec()]);
     }
 
     #[test]

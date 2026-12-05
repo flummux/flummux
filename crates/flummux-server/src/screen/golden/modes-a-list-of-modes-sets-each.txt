@@ -1,7 +1,7 @@
 size 10x4
 cursor Cursor { row: 0, col: 0, visible: false }
 modes TermModes { app_cursor: false, app_keypad: false, bracketed_paste: true }
-pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: true }, mouse: Off, sgr_mouse: true, focus_events: false, alt_screen: false }
+pane modes PaneModes { term: TermModes { app_cursor: false, app_keypad: false, bracketed_paste: true }, mouse: Off, mouse_encoding: Sgr, focus_events: false, alt_screen: false, alternate_scroll: true }
 scroll 0 of 0
 replies "\x1b[?1;1$y\x1b[?2004;1$y\x1b[?25;2$y\x1b[?1;2$y\x1b[?2004;1$y"
 |          |

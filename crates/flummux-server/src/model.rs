@@ -216,6 +216,18 @@ pub(crate) enum Grab {
     Pane(PaneId),
 }
 
+/// Where a client stands with the reporting modes its terminal should have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostModesSent {
+    /// `HostModes` was dropped on a full outbox and is owed again.
+    Owed,
+    /// Nothing is owed.
+    Current {
+        /// The `motion` it was last sent in `HostModes`, `false` before any.
+        motion: bool,
+    },
+}
+
 /// A connected client as the state sees it.
 pub(crate) struct ClientEntry {
     /// Where messages for this client go. Only ever `try_send` to it.
@@ -226,8 +238,8 @@ pub(crate) struct ClientEntry {
     pub(crate) attached: Option<SessionId>,
     /// Whether its next frame must be a full one rather than a diff.
     pub(crate) needs_full: bool,
-    /// Whether `HostModes` was dropped on a full outbox and is owed again.
-    pub(crate) needs_host_modes: bool,
+    /// Whether it is owed `HostModes`, and what it was last sent.
+    pub(crate) host_modes: HostModesSent,
     /// The last frame the client was sent, which the next one is diffed
     /// against.
     pub(crate) last_frame: Option<Grid>,

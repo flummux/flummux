@@ -286,6 +286,7 @@ impl TestClient {
         self.expect(ServerMessage::HostModes {
             mouse: false,
             focus_events: false,
+            motion: false,
         })
         .await;
     }
