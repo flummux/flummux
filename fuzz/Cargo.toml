@@ -1,0 +1,39 @@
+[package]
+name = "flummux-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+flummux-term = { path = "../crates/flummux-term" }
+flummux-server = { path = "../crates/flummux-server" }
+flummux-protocol = { path = "../crates/flummux-protocol" }
+
+[[bin]]
+name = "term"
+path = "fuzz_targets/term.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keys"
+path = "fuzz_targets/keys.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codec"
+path = "fuzz_targets/codec.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
