@@ -363,8 +363,10 @@ mod tests {
         Cell, CellRun, Cursor, DetachReason, FrameUpdate, TermModes, read_message, write_message,
     };
     use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
     use std::time::Duration;
-    use tokio::io::DuplexStream;
+    use tokio::io::{DuplexStream, ReadBuf};
     use tokio::sync::{oneshot, watch};
 
     struct Run {
@@ -504,11 +506,59 @@ mod tests {
         }
     }
 
+    /// A connection that reports through `pending` the first time a write
+    /// returns `Pending`.
+    struct SignalsPendingWrite {
+        inner: DuplexStream,
+        pending: Option<oneshot::Sender<()>>,
+    }
+
+    impl AsyncRead for SignalsPendingWrite {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.inner).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for SignalsPendingWrite {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
+            if polled.is_pending()
+                && let Some(pending) = self.pending.take()
+            {
+                let _ = pending.send(());
+            }
+            polled
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.inner).poll_shutdown(cx)
+        }
+    }
+
     /// The connection buffer is smaller than one input frame and nothing
-    /// reads it, so the client's write stays pending until the stop.
+    /// reads it, so the client's write stays pending until the stop. The stop
+    /// is sent only once a write has returned `Pending`, which proves the
+    /// client is in the send.
     #[tokio::test]
     async fn a_stop_signal_ends_the_attachment_while_an_input_write_is_pending() {
         let (client, mut server) = tokio::io::duplex(4);
+        let (pending_tx, pending_rx) = oneshot::channel();
+        let client = SignalsPendingWrite {
+            inner: client,
+            pending: Some(pending_tx),
+        };
         let (stop_tx, stop_rx) = oneshot::channel();
         let (_size_tx, size) = watch::channel(Size::new(80, 24));
         let events = HostEvents {
@@ -519,7 +569,9 @@ mod tests {
         let mut painter = Painter::new();
         let script = async {
             send(&mut server, &[attached()]).await;
-            tokio::task::yield_now().await;
+            pending_rx
+                .await
+                .expect("the client never blocked on a write");
             stop_tx.send(AttachOutcome::Terminated).unwrap();
         };
         let both = async {
