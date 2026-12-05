@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::{Cell, Size};
 
@@ -77,6 +77,60 @@ pub(crate) struct Pane {
     pub(crate) highlight: Option<Highlight>,
     /// When the update its screen holds frames for began, if one is open.
     pub(crate) sync_since: Option<Instant>,
+    /// The terminal replies this pane's full queue refused, not yet logged.
+    pub(crate) dropped_replies: DroppedReplies,
+}
+
+/// The shortest time between two log lines about one pane's dropped replies.
+pub(crate) const REPLY_DROP_LOG_EVERY: Duration = Duration::from_secs(10);
+
+/// Counts the terminal replies a pane's queue refused, so a program that
+/// floods queries without reading its input does not flood the log too.
+pub(crate) struct DroppedReplies {
+    /// The pane the replies were for.
+    pane: PaneId,
+    /// Bytes dropped since the last line.
+    bytes: usize,
+    /// When the last line was written, if one was.
+    logged: Option<Instant>,
+}
+
+impl DroppedReplies {
+    /// A count for `pane` with nothing dropped yet.
+    pub(crate) fn new(pane: PaneId) -> DroppedReplies {
+        DroppedReplies {
+            pane,
+            bytes: 0,
+            logged: None,
+        }
+    }
+
+    /// Counts `bytes` dropped at `now`. Returns the bytes to report when a
+    /// line is due (none written yet, or [`REPLY_DROP_LOG_EVERY`] since the
+    /// last) and starts the count again.
+    pub(crate) fn record(&mut self, bytes: usize, now: Instant) -> Option<usize> {
+        self.bytes += bytes;
+        let due = self
+            .logged
+            .is_none_or(|last| now.saturating_duration_since(last) >= REPLY_DROP_LOG_EVERY);
+        if !due {
+            return None;
+        }
+        self.logged = Some(now);
+        Some(std::mem::take(&mut self.bytes))
+    }
+}
+
+impl Drop for DroppedReplies {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            tracing::warn!(
+                pane = %self.pane,
+                bytes = self.bytes,
+                "pane closed with terminal replies dropped"
+            );
+        }
+    }
 }
 
 /// A pane's highlight.
@@ -289,6 +343,20 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_replies_are_logged_at_once_then_at_most_every_interval() {
+        let t0 = Instant::now();
+        let mut dropped = DroppedReplies::new(PaneId(0));
+        assert_eq!(dropped.record(6, t0), Some(6));
+        assert_eq!(dropped.record(6, t0 + Duration::from_secs(1)), None);
+        assert_eq!(dropped.record(6, t0 + Duration::from_secs(9)), None);
+        assert_eq!(dropped.record(6, t0 + REPLY_DROP_LOG_EVERY), Some(18));
+        assert_eq!(
+            dropped.record(6, t0 + REPLY_DROP_LOG_EVERY + Duration::from_secs(1)),
+            None
+        );
+    }
 
     #[test]
     fn pane_id_displays_with_percent_prefix() {

@@ -252,13 +252,7 @@ mod tests {
         let mut h = Harness::with_session();
         h.run(human(0), send(b"ab")).unwrap();
         h.run(human(0), send(b"cd")).unwrap();
-        let mut pane = h.receivers.lock().unwrap().remove(&P0).unwrap();
-        h.state.pane_exited(P0);
-        let left = pane.take();
-        assert!(
-            !left.iter().any(|r| matches!(r, PaneRequest::Write(_))),
-            "the queued writes were freed: {left:?}"
-        );
+        h.assert_exit_frees_queued_writes();
     }
 
     #[test]
