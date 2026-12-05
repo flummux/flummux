@@ -327,14 +327,15 @@ covers what an agent does through its flummux tools, not what a shell in a pane
 can run with the `flummux` command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 `[agents]` changes the defaults. You have three lists, which name command
-kinds:
+kinds, such as `pane.focus` or `config.reload`:
 
 - `allow`: agents may run these.
 - `request`: agents need your confirmation.
 - `deny`: agents are refused these, even kinds they have by default.
 
 The kind names and their defaults are in the
-[reference](configuration.md#agent-policy).
+[reference](configuration.md#kinds-and-their-defaults), with the commands that
+reach each.
 
 ### Let my agent move focus
 
@@ -347,7 +348,7 @@ allow = ["pane.focus", "window.focus"]
 ```
 
 This is a dangerous grant, so every time the config loads you see a warning:
-`agents may run dangerous actions: select-pane, select-window (set warning =
+`agents may run dangerous actions: pane.focus, window.focus (set warning =
 false in [agents] to hide this)`. The warning is there to keep the grant in
 view. Set `warning = false` only if you have decided you no longer need it.
 
@@ -361,8 +362,8 @@ safe, and keeps the default for the rest:
 deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill"]
 ```
 
-Agents can still run `split-window`, and still type into their own panes
-(`send-input` is set by `input`, below). `deny` can tighten any kind that is
+Agents can still split panes (`pane.split`), and still type into their own
+panes (`pane.input` is set by `input`, below). `deny` can tighten any kind that is
 allowed by default.
 
 ### Agents may type anywhere
@@ -388,11 +389,11 @@ prompt yet, so it cannot ask. Rather than allow silently, it denies the action
 with the reason `needs the user's confirmation, which flummux cannot ask for
 yet`. The settings are valid today and take effect when the prompt exists.
 
-### Why `source-file` can only be requested
+### Why `config.reload` can only be requested
 
 Reloading can change the policy. An agent that could edit a file and reload it
-could grant itself anything. So agents may never run `source-file` unconfirmed.
-It is denied by default. You can move it to `request`, which will ask you each
+could grant itself anything. So agents may never run `config.reload` (the `source-file`
+command) unconfirmed. It is denied by default. You can move it to `request`, which will ask you each
 time once the confirmation prompt exists (today it is denied). Listing it in
 `allow` is an error. Listing it in `deny` is accepted. This holds for the agent
 interface: a shell in a pane can still run `flummux source-file`.

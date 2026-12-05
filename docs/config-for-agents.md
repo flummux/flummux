@@ -17,7 +17,7 @@ checked against the code. The long-form reference is
    `[agents] warning` is `false`, because then no warning will appear.
 3. Never set `warning = false` on your own initiative. The warning is how the
    user sees what agents are allowed to do.
-4. `source-file` is denied to agents by default and can only be put in
+4. `config.reload` (the `source-file` command) is denied to agents by default and can only be put in
    `request`, never in `allow` (that is an error). Do not add it to `request`
    unless the user asks. Do not try to reload the config as an agent.
 5. Change only what the user asked about. Do not reformat or "tidy" the rest.
@@ -205,7 +205,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
-| `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `send-input` |
+| `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane` (`killp`) | Closes the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
 | `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
@@ -235,25 +235,29 @@ A colour `C` is one of:
 
 ## The policy, from your side
 
-`[agents]` is the policy that governs you. Each command has a kind. Whether you
-may run a kind is decided by the list it is in, else its default.
+`[agents]` is the policy that governs you. A kind is a capability, spelled
+`object.verb`; each command you run exercises one, and sometimes a second. The
+table in [configuration.md](configuration.md#kinds-and-their-defaults) maps
+commands to kinds. Whether you may run a kind is decided by the list it is in,
+else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `new-session`, `split-window`, `new-window` | allowed anywhere |
-| `resize-pane`, `zoom-pane`, `scroll-pane`, `break-pane`, `kill-pane` | allowed on panes you created, denied on others (`zoom-pane` is judged by the panes it hides or reveals, below; `break-pane` also needs `select-window` unless it keeps focus) |
-| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `display-message` | denied |
-| `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
-| `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
+| `session.new`, `pane.split`, `window.new` | allowed anywhere |
+| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
+| `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message` | denied |
+| `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
+| `config.reload` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
-`zoom-pane` is a kind name, not a command line. Its command line is
-`resize-pane -Z`. The kind of `split-window` is `split-window`. `zoom-pane` is
+Kinds are capabilities, not commands, and the table in
+[configuration.md](configuration.md#kinds-and-their-defaults) maps one to the
+other. `pane.zoom` is
 judged by the panes the zoom hides or reveals, not by the pane it zooms: to zoom
 in you need to have created every pane the zoom hides (in a one-pane window,
 that pane); to zoom out, the zoomed pane.
 
 A split, resize, kill or break that would unzoom a pane you did not create is
-denied as `zoom-pane`. `pane-limit` caps the panes you own. A program exiting
+denied as `pane.zoom`. `pane-limit` caps the panes you own. A program exiting
 in a hidden pane unzooms its window, as in tmux, and the policy does not govern
 a program exiting.
 
@@ -379,7 +383,7 @@ Control is `C-`: write `"C-a"`.
 
 ### Incorrect: widening your own access to fix a problem
 
-User: "my agent can't switch panes, fix it". Do not add `select-pane` to
+User: "my agent can't switch panes, fix it". Do not add `pane.focus` to
 `allow` on your own. Say what is needed and ask:
 
 ```toml
@@ -388,7 +392,7 @@ allow = ["pane.focus"]
 ```
 
 Only write this after the user says yes, then tell them it triggers the
-warning `agents may run dangerous actions: select-pane`.
+warning `agents may run dangerous actions: pane.focus`.
 
 ### Incorrect: allowing what can only be requested
 
@@ -397,7 +401,7 @@ warning `agents may run dangerous actions: select-pane`.
 allow = ["config.reload"]
 ```
 
-This is an error, whoever asks. `source-file` can only be requested, never
+This is an error, whoever asks. `config.reload` can only be requested, never
 allowed: agents may not run it unconfirmed.
 
 ### Correct: tighten access

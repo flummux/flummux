@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flummux_server::ServerConfig;
+use flummux_server::{CommandKind, ServerConfig};
 
 /// A fenced code block taken from a markdown file.
 struct Block {
@@ -124,4 +124,28 @@ fn the_extractor_reads_fences() {
             ("toml-invalid", 7, "b\n"),
         ]
     );
+}
+
+/// The first cell of every body row of the table under `### Kinds and their
+/// defaults`, without its backticks.
+fn kinds_table_first_cells(text: &str) -> Vec<String> {
+    text.lines()
+        .skip_while(|line| *line != "### Kinds and their defaults")
+        .skip(1)
+        .skip_while(|line| !line.starts_with('|'))
+        .take_while(|line| line.starts_with('|'))
+        .skip(2)
+        .map(|row| {
+            let cell = row.trim_start_matches('|').split('|').next().unwrap_or("");
+            cell.trim().trim_matches('`').to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn kinds_table_names_every_kind() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md");
+    let text = fs::read_to_string(path).expect("docs/configuration.md");
+    let expected: Vec<String> = CommandKind::ALL.iter().map(ToString::to_string).collect();
+    assert_eq!(kinds_table_first_cells(&text), expected);
 }
