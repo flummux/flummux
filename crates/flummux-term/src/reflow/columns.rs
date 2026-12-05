@@ -1,5 +1,7 @@
 //! Changing the width: the primary screen and its history reflow as one
-//! text, the alternate screen is cut or padded.
+//! text, the alternate screen is cut or padded. Widening takes a pending
+//! wrap off the cursor on both screens, leaving it after the last cell
+//! printed (X30).
 //!
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
@@ -131,7 +133,7 @@ impl Width {
     /// A wrap pending at the last column becomes a column past it, so the
     /// cursor moves with what it would print next.
     fn take_pending_wrap(&mut self) {
-        if self.cursor.pending_wrap && self.reflow {
+        if self.cursor.pending_wrap {
             self.cursor.pending_wrap = false;
             self.cursor.col += 1;
         }
@@ -298,6 +300,11 @@ fn takes_more(state: &Width, line: &[Slot]) -> bool {
 
 /// Widens `lines`, pulling the start of each wrapped continuation up onto
 /// the line before it.
+///
+/// On either screen, and with autowrap on or off, a wrap pending at the old
+/// last column becomes the column after it, which on the alternate screen,
+/// not reflowed, is on the same row (X30). alacritty takes it back only
+/// when it reflows.
 fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     state.take_pending_wrap();
     let count = lines.len();
@@ -441,7 +448,9 @@ fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
 /// Narrows `lines` from line `first` on, as [`shrink`] does; the lines
 /// before it are dropped unsplit.
 fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Vec<Slot>> {
-    state.take_pending_wrap();
+    if state.reflow {
+        state.take_pending_wrap();
+    }
     let count = lines.len();
     let mut out: Vec<Vec<Slot>> = Vec::with_capacity(count - first);
     let mut carried: Option<Vec<Slot>> = None;

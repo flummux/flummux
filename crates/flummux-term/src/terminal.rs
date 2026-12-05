@@ -347,7 +347,9 @@ impl Terminal {
     /// line keeps cells and there is no blank row at the bottom of the
     /// screen to make room, its character stays in history and the cursor
     /// goes to the top left instead. The alternate
-    /// screen is cut or padded at the right. Rows go from the top into
+    /// screen is cut or padded at the right; widening it moves a cursor
+    /// waiting to wrap at the old last column to the column after it, so the
+    /// next character lands there as on the primary screen (X30). Rows go from the top into
     /// history, or come back from it, to keep the cursor's row on screen.
     /// When the rows change, a saved cursor moves with its row too; a width
     /// change keeps its row and clamps only its column. A view scrolled back
