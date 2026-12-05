@@ -24,10 +24,15 @@ local LOG_LINE = [[printf '%s\n' "$*" >> "$FLUMMUX_TEST_LOG"]]
 local ok_dir = root .. "/ok"
 local fail_dir = root .. "/fail"
 local none_dir = root .. "/none"
+local slow_fail_dir = root .. "/slow_fail"
 write_executable(ok_dir, "#!/bin/sh\n" .. LOG_LINE .. "\nexit 0")
 write_executable(
   fail_dir,
   "#!/bin/sh\n" .. LOG_LINE .. "\necho 'flummux: no server running on /tmp/fake' >&2\nexit 1"
+)
+write_executable(
+  slow_fail_dir,
+  "#!/bin/sh\n" .. LOG_LINE .. "\n[ \"$2\" = -L ] && { sleep 0.3; exit 1; }\nexit 0"
 )
 vim.fn.mkdir(none_dir, "p")
 
@@ -152,6 +157,18 @@ cases.failed_crossing_leaves_previous_to_wincmd = function()
   eq(1, #log_lines(), "log lines")
 end
 
+cases.stale_failure_keeps_a_newer_crossing = function()
+  fresh(slow_fail_dir, INSIDE, PANE)
+  navigator.navigate("Left")
+  navigator.navigate("Up")
+  wait_exits(2)
+  navigator.previous()
+  wait_exits(3)
+  local lines = log_lines()
+  eq(3, #lines, "log lines")
+  eq("select-pane -l", lines[3], "last log line")
+end
+
 cases.missing_executable_warns_once = function()
   fresh(none_dir, INSIDE, PANE)
   local left = vim.api.nvim_get_current_win()
@@ -184,6 +201,7 @@ local order = {
   "move_inside_neovim_runs_nothing",
   "non_zero_exit_warns_once",
   "failed_crossing_leaves_previous_to_wincmd",
+  "stale_failure_keeps_a_newer_crossing",
   "missing_executable_warns_once",
   "success_rearms_the_warning",
 }

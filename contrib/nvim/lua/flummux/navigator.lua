@@ -16,6 +16,9 @@ local DIRECTIONS = {
 
 local crossed = false
 
+--- Number of the latest `flummux select-pane` request; only it may clear `crossed`.
+local latest_request = 0
+
 --- The flummux executable: a name looked up on `$PATH`, or a path.
 local bin = "flummux"
 
@@ -58,12 +61,16 @@ local function select_pane(flag)
   if not inside_flummux() then
     return
   end
+  latest_request = latest_request + 1
+  local request = latest_request
   local function on_exit(out)
     vim.schedule(function()
       if out.code == 0 and out.signal == 0 then
         warned = false
       else
-        crossed = false
+        if request == latest_request then
+          crossed = false
+        end
         warn(failure_reason(flag, out))
       end
     end)
