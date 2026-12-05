@@ -1126,7 +1126,7 @@ mod tests {
         let mut child = tokio::process::Command::new("/bin/sh")
             .args(["-c", "exit 0"])
             .spawn()
-            .expect("spawn true");
+            .expect("spawn succeeds");
         child.wait().await.expect("first wait");
         let start = Instant::now();
         let status = reap(&mut child, true).await.expect("reaped");
