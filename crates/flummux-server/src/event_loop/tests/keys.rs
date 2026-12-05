@@ -212,14 +212,20 @@ pub(super) fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<Serv
     (client, rx)
 }
 
-#[test]
-fn deadline_message_expires_escape() {
-    let keys = keyed("C-b", "none", &[("Escape", "new-window")]);
+/// A state whose prefix table binds Escape to `command`.
+fn escape_bound(command: &str) -> (State, Spawned, ManualClock) {
+    let keys = keyed("C-b", "none", &[("Escape", command)]);
     let config = ServerConfig {
         keys,
         ..test_config()
     };
-    let (mut state, spawned, _receivers, clock) = fake_state(config, INPUT_BACKLOG);
+    let (state, spawned, _receivers, clock) = fake_state(config, INPUT_BACKLOG);
+    (state, spawned, clock)
+}
+
+#[test]
+fn deadline_message_expires_escape() {
+    let (mut state, spawned, clock) = escape_bound("new-window");
     let (client, mut rx) = attach_client(&mut state);
     assert_eq!(state.next_deadline(), None);
     let msg = ClientMessage::Input(b"\x02\x1b".to_vec());
@@ -347,4 +353,45 @@ async fn unreadable_foreground_without_else_does_nothing() {
     let (_rx, mut pane) = rig.create_with_pane().await;
     rig.input(1, b"\x02hx").await;
     assert_eq!(next_write(&mut pane).await, b"x");
+}
+
+#[tokio::test]
+async fn a_refused_keystroke_before_the_last_pane_exits_reports_no_error() {
+    let rig = Rig::start_with_backlog_bytes(1);
+    let mut rx = rig.create(1).await;
+    rig.input(1, b"x").await;
+    rig.input(1, b"y").await;
+    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
+        .await;
+    loop {
+        match recv(&mut rx).await {
+            ServerMessage::Detached { reason } => {
+                assert_eq!(reason, DetachReason::SessionExited);
+                break;
+            }
+            ServerMessage::Error { message } => panic!("an Error came first: {message}"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_held_escape_whose_binding_fails_shows_the_error() {
+    let (mut state, _spawned, clock) = escape_bound("last-pane");
+    let (client, mut rx) = attach_client(&mut state);
+    let msg = ClientMessage::Input(b"\x02\x1b".to_vec());
+    state.handle(StateMsg::ClientRequest { client, msg });
+    clock.advance(Duration::from_millis(10));
+    state.handle(StateMsg::Deadline);
+    state.render_dirty();
+    let mut last = None;
+    while let Ok(msg) = rx.try_recv() {
+        match msg {
+            ServerMessage::Error { .. } => panic!("no Error is sent: {msg:?}"),
+            ServerMessage::Frame(update) => last = Some(update),
+            _ => {}
+        }
+    }
+    let (row, reversed) = message::bottom(&last.expect("a frame")).expect("bottom row");
+    assert!(row.starts_with("no last pane") && reversed, "{row:?}");
 }

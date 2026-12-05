@@ -609,7 +609,10 @@ impl State {
             }
             ClientMessage::Input(bytes) => {
                 let actions = self.feed_keys(client, &bytes);
-                self.act_on(client, actions).map(|()| None)
+                if let Err(err) = self.act_on(client, actions) {
+                    tracing::debug!(%client, "key press failed: {err}");
+                }
+                Ok(None)
             }
             ClientMessage::Resize(size) => {
                 let size = Size::new(size.cols, size.rows);
@@ -686,21 +689,26 @@ impl State {
         self.expire_syncs();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
-                let message = err.to_string();
-                self.send_to(client, ServerMessage::Error { message });
+                tracing::debug!(%client, "key press failed: {err}");
             }
         }
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere.
+    ///
+    /// Shows one failure per batch on the client's screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
     pub(crate) fn act_on(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let mut first_error = None;
+        let mut failed_key = None;
         let mut refused = None;
+        let mut lost = None;
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
@@ -713,23 +721,37 @@ impl State {
                 self.host_focus(client, gained);
                 continue;
             }
+            let is_key = matches!(action, InputAction::Key { .. });
             let Some(cmd) = self.command_for_action(client, focus, action) else {
                 continue;
             };
-            // A failed forward (a pane whose input backlog is full) must not
-            // stop a later detach, so the first error is reported once every
-            // action has run.
-            if let Err(err) = self.dispatch(&human(client), cmd) {
-                if let CommandError::PaneBusy(pane) = err {
-                    refused.get_or_insert(pane);
+            // A failure must not stop later actions, such as a detach, so
+            // the one to report is kept until every action has run.
+            let Err(err) = self.dispatch(&human(client), cmd) else {
+                continue;
+            };
+            if is_key {
+                if let Some(replaced) = failed_key.replace(err) {
+                    tracing::debug!(%client, "key press failed: {replaced}");
                 }
-                first_error.get_or_insert(err);
+            } else if let (CommandError::PaneBusy(pane), None) = (&err, refused) {
+                refused = Some(*pane);
+            } else if let Some(dropped) = lost.replace(err) {
+                tracing::debug!(%client, "key press failed: {dropped}");
             }
         }
-        if let Some(pane) = refused {
-            self.show_refused_input(client, &CommandError::PaneBusy(pane));
+        let busy = refused.map(CommandError::PaneBusy);
+        if let (Some(_), Some(busy)) = (&failed_key, &busy) {
+            tracing::debug!(%client, "key press failed: {busy}");
         }
-        first_error.map_or(Ok(()), Err)
+        if let Some(err) = failed_key.or(busy) {
+            if let Some(lost) = &lost {
+                tracing::debug!(%client, "key press failed: {lost}");
+            }
+            self.show_failed_key(client, &err);
+            return Err(err);
+        }
+        lost.map_or(Ok(()), Err)
     }
 
     /// The command `action` stands for when `client` is looking at `focus`,

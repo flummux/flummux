@@ -256,8 +256,11 @@ fn handle_server(
             focus_events,
             motion,
         } => renderer.host_modes(mouse, focus_events, motion),
-        // After attaching, the server reports refused input or resizes with
-        // Error and carries on; ending the session over one would be wrong.
+        // After attaching, an error does not end the attachment by itself;
+        // it is kept only to explain a session that ends right after it (a
+        // first pane that failed to start). Key-press failures, refused
+        // typing included, are shown on screen by the server and never
+        // arrive here.
         ServerMessage::Error { message } => {
             tracing::warn!(%message, "server reported a non-fatal error");
             *last_error = Some(message);
