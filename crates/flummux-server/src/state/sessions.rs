@@ -302,14 +302,10 @@ mod tests {
 
     #[test]
     fn removing_attached_client_detaches_it() {
-        let mut h = Harness::safe();
-        let _a = h.client(1, 80, 24);
-        let _b = h.client(2, 40, 10);
-        h.create(Some("a"));
-        h.attach(1, Some("a")).unwrap();
-        h.attach(2, Some("a")).unwrap();
+        let (mut h, _rxs) = Harness::viewed_twice(Size::new(40, 10));
         h.requests(0);
         h.state.remove_client(ClientId(2));
+        h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
         assert!(h.state.locate(PaneId(0)).is_some());
         assert!(!h.state.is_empty());

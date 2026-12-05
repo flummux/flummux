@@ -576,13 +576,14 @@ mod tests {
 
     #[test]
     fn break_pane_moves_it_to_new_window_and_focuses() {
-        let (h, _rx) = broken_second_pane(true);
+        let (mut h, _rx) = broken_second_pane(true);
         let session = h.session(0);
         assert_eq!((session.active, session.last_window), (W1, Some(W0)));
         assert_eq!(session.windows[&W1].index, 1);
         assert_eq!(h.window_of(1).layout.panes(), [P1]);
         assert_eq!(h.window_of(0).layout.panes(), [P0]);
         assert_eq!(h.focus_of(0), (P0, None));
+        h.settle();
         assert_eq!(h.pane(1).size, Size::new(80, 24));
         assert_eq!(
             h.requests(0).last(),

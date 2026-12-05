@@ -69,7 +69,8 @@ pub(crate) struct Pane {
     pub(crate) handle: PaneHandle,
     /// What the pane currently shows.
     pub(crate) screen: Box<dyn Screen>,
-    /// The size its PTY and screen last accepted.
+    /// The size its PTY and screen last accepted; it catches up with the
+    /// layout at the next render.
     pub(crate) size: Size,
     /// Whether its borders are highlighted, and since when.
     pub(crate) highlight: Option<Highlight>,

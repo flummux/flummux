@@ -446,15 +446,16 @@ impl State {
         removed
     }
 
-    /// Sends a frame to every attached client whose session changed or who
-    /// needs a full redraw, then removes the clients found gone during this
-    /// event (closed outboxes, undeliverable `Detached`). Returns whether any
-    /// were removed.
+    /// Fits the panes to the sizes commands gave their layouts since the last
+    /// render, sends a frame to every attached client whose session changed
+    /// or who needs a full redraw, then removes the clients found gone during
+    /// this event (closed outboxes, undeliverable `Detached`). Returns whether
+    /// any were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
         let mut removed = false;
         // Removing a client can resize its session, which marks every other
-        // viewer as needing a redraw; render again so that redraw is not left
-        // waiting for the next event.
+        // viewer as needing a redraw; render again so that the panes are
+        // fitted and that redraw is sent without waiting for the next event.
         loop {
             self.render_pass();
             if !self.reap_gone() {
@@ -551,10 +552,12 @@ impl State {
             .map(|session| session.id)
     }
 
-    /// One round of frames for every client that needs one, after the host
-    /// modes of every client that is owed them or that is attached and whose
-    /// panes on show changed whether they want all pointer motion.
+    /// Fits every pane to its layout, then sends one round of frames to every
+    /// client that needs one, after the host modes of every client that is
+    /// owed them or that is attached and whose panes on show changed whether
+    /// they want all pointer motion.
     fn render_pass(&mut self) {
+        self.settle_sizes();
         let owed: Vec<ClientId> = self
             .clients
             .iter()
@@ -1012,6 +1015,7 @@ mod tests {
         assert!(h.state.next_deadline().is_some());
         h.clock.advance(Duration::from_millis(100));
         h.resize(1, Size::new(60, 20)).unwrap();
+        h.settle();
         assert_eq!(h.state.next_deadline(), None);
         h.state.pane_output(P0, &[BSU, b"x"].concat());
         redrawn_after(&mut h, 60);

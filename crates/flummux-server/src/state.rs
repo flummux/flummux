@@ -392,10 +392,10 @@ impl State {
         id
     }
 
-    /// Fits `session`'s panes to their layouts after one of its windows
-    /// changed, and marks it as needing new frames.
+    /// Marks `session` as needing new frames after one of its windows'
+    /// layouts changed. Its panes are fitted to their layouts at the next
+    /// render.
     fn relayout(&mut self, session: SessionId) {
-        self.sync_panes(session);
         self.mark_dirty(session);
     }
 

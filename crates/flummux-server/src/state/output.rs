@@ -269,6 +269,7 @@ mod tests {
         let mut h = one_cell();
         read(&mut h, P0, R);
         h.resize(1, Size::new(4, 4)).unwrap();
+        h.settle();
         finish(&mut h);
         let snapshot = h.pane(0).screen.snapshot();
         assert!(
