@@ -322,3 +322,35 @@ fn if_pane_command_nests_to_any_depth() {
     });
     assert_eq!(parse_command(&nested_line(8)), Ok(expected));
 }
+
+#[test]
+fn reference_examples_mean_what_the_docs_say() {
+    let nested = if_pane(
+        "^n?vim$",
+        keys(&["C-w"]),
+        Binding::IfPaneCommand {
+            pattern: PanePattern::new("fzf").expect("a valid pattern"),
+            then: Box::new(keys(&["C-c"])),
+            otherwise: Some(Box::new(Binding::DisplayMessage("not vim or fzf".into()))),
+        },
+    );
+    let display = |message: &str| Binding::DisplayMessage(message.into());
+    let examples = [
+        (r#"display-message "say \"hi\"""#, display("say \"hi\"")),
+        (
+            r#"display-message "it's \"done\"""#,
+            display("it's \"done\""),
+        ),
+        (r"send-keys C-\ C-n", keys(&["C-\\", "C-n"])),
+        (r"send-keys -l \;", text(&[";"])),
+        (r#"send-keys -l "tab:\t.""#, text(&["tab:\t."])),
+        (
+            r#"if-pane-command '^n?vim$' 'send-keys C-w' "if-pane-command fzf 'send-keys C-c' \"display-message 'not vim or fzf'\"" "#,
+            nested,
+        ),
+        ("display-message 'two  spaces'", display("two  spaces")),
+    ];
+    for (line, expected) in examples {
+        assert_eq!(parse_command(line), Ok(expected), "{line}");
+    }
+}

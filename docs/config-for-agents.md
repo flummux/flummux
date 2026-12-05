@@ -180,8 +180,19 @@ alias    = PageUp (PPage) | PageDown (NPage) | Insert (IC) | Delete (DC)
 
 ### Command lines
 
-Words split on whitespace. Single or double quotes group a word. There are no
-escapes. At most one flag.
+```
+line    = word (blank+ word)*                 a ';' outside quotes is an error
+word    = (bare | '...' | "...")+             adjacent parts join
+'...'   : nothing is special
+"..." and bare : \a \b \e \f \n \r \s \t \v, \001-\177, \uXXXX, \UXXXXXXXX,
+          \ before any other char is that char, \ before a blank or at the end is \
+flags   = several, any order, each once; -hd = -h -d; -t V or -tV; end at the first argument or --
+```
+
+A command line that is an argument (an `if-pane-command` branch) is one quoted
+word, parsed by these rules, to any depth. From `flummux <command line>` in a
+shell, each argument is one word as is; only a trailing `;` is reserved
+(`a\;` gives `a;`). `docs/configuration.md` has the full reference.
 
 | Command line | Notes |
 |---|---|
@@ -202,9 +213,7 @@ escapes. At most one flag.
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `breakp`, `send`, `display`, `last`, `lastp`, `next`,
-`prev` and `detach`. Branches of `if-pane-command` may hold another
-`if-pane-command` at most two levels deep when a branch has several words,
-because there are two quote types and no escapes.
+`prev` and `detach`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.

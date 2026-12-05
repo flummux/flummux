@@ -308,7 +308,7 @@ r = "source-file"
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
-| `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. There is no `\;` chaining and no need for it: a reload shows `Reloaded PATH`, or the error, on its own |
+| `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. `;` is reserved, so `\;` chaining is an error, and there is no need for it, because a reload reports itself: it shows `Reloaded PATH`, or the error |
 | the `tpm` plugin lines (commented out) | Nothing. flummux has no plugins |
 | `status-*` and `window-status-*` lines | Not supported yet: the status bar arrives in milestone 5 |
 
