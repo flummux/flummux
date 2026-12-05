@@ -106,6 +106,12 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// TBC out would change every stream, so the seeds that reach it run
 /// without a golden file (`X21_COMPOSED`).
 ///
+/// X23, margins that cut to fewer than two rows being ignored, needs a top
+/// past the last row, which the X5 rule already keeps out: no feed sets a
+/// top margin below row 1. At one row, which composed resizes reach,
+/// `CSI 1;N r` cuts to one row, so the seeds that reach it run without a
+/// golden file (`X23_COMPOSED`), as X21's do.
+///
 /// Bytes after RIS or `CSI 3 J` in the same feed are kept out too. That is
 /// no divergence: the oracle re-anchors a scrolled-back view once per
 /// read, not per sequence.

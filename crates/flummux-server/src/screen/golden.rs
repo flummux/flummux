@@ -8,7 +8,7 @@
 //! its own seed. Where flummux-term deliberately differs from it, its own
 //! tests pin the behaviour, and no case here reaches it, with two kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
-//! And the few cases that reach X20 or X21, found after the oracle was
+//! And the few cases that reach X20, X21 or X23, found after the oracle was
 //! gone, still run with their invariants checked but have no file.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
@@ -271,6 +271,21 @@ const X20: &[&str] = &[
     "a wide character moves down and back up",
 ];
 
+/// Cases whose answer X23 changes: margins that, cut to the screen, span
+/// fewer than two rows are ignored, where the oracle set an empty or
+/// one-row region and homed the cursor. They still run, with the
+/// invariants checked, but have no golden file.
+const X23: &[&str] = &[
+    "decstbm entirely past the screen",
+    "origin mode on an empty region",
+    "column mode on a single row",
+];
+
+/// Whether `case` has no golden file because X20 or X23 changes its answer.
+fn has_no_file(case: &Case<'_>) -> bool {
+    X20.contains(&case.name) || X23.contains(&case.name)
+}
+
 /// Every hand-written and captured case of `feature`, of which there must
 /// be at least one.
 fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
@@ -288,7 +303,7 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
 fn check_features(features: &[Feature]) {
     for &feature in features {
         for case in cases_of(feature) {
-            if X20.contains(&case.name) {
+            if has_no_file(case) {
                 for seed in 0..8 {
                     run(case, seed, 1);
                 }
@@ -326,6 +341,18 @@ fn composed_file(seed: u64) -> String {
 /// have no golden file.
 const X21_COMPOSED: &[u64] = &[25];
 
+/// Composed streams whose answer X23 changes: at one row they send
+/// `CSI 1;N r`, which the oracle applied as a one-row region with the
+/// cursor homed. They still run, with the invariants checked, but have no
+/// golden file.
+const X23_COMPOSED: &[u64] = &[48, 54];
+
+/// Whether the composed stream of `seed` has no golden file because X21 or
+/// X23 changes its answer.
+fn composed_has_no_file(seed: u64) -> bool {
+    X21_COMPOSED.contains(&seed) || X23_COMPOSED.contains(&seed)
+}
+
 /// Checks every composed stream, each split by its own seed.
 fn check_composed() {
     for seed in 0..COMPOSED_SEEDS {
@@ -337,7 +364,7 @@ fn check_composed() {
             history: 30,
             steps: &steps,
         };
-        if X21_COMPOSED.contains(&seed) {
+        if composed_has_no_file(seed) {
             run(&case, seed, 1);
         } else {
             check(&case, &composed_file(seed), seed..seed + 1, 1);
@@ -461,11 +488,11 @@ mod tests {
             .iter()
             .copied()
             .flatten()
-            .filter(|case| !X20.contains(&case.name))
+            .filter(|case| !has_no_file(case))
             .map(Case::file_name)
             .chain(
                 (0..COMPOSED_SEEDS)
-                    .filter(|seed| !X21_COMPOSED.contains(seed))
+                    .filter(|&seed| !composed_has_no_file(seed))
                     .map(composed_file),
             )
             .collect();
