@@ -49,8 +49,10 @@ Once agents connect, by default:
 - `config.reload` (the `source-file` command) can never be allowed
   unconfirmed, because a reload can change the policy. Listing it in `allow`
   is a config error.
-- A dangerous grant (a dangerous kind in `allow`, or `input = "any"`) produces
-  a warning each time the config is loaded, unless `warning = false`.
+- A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
+  every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
+  `pane.scroll`, `pane.break` and `pane.kill`, or `input = "any"`) produces a
+  warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in
 [docs/configuration.md](docs/configuration.md#agent-policy).

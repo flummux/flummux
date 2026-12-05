@@ -110,8 +110,14 @@ impl Pty {
 /// Runs `cmd` on a new PTY of the given size.
 ///
 /// The child is a session leader whose controlling terminal is the PTY, with
-/// the slave as its stdin, stdout and stderr and no other descriptors. The
-/// child starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
+/// the slave as its stdin, stdout and stderr and no other descriptor, as long
+/// as every descriptor open in this process, inherited ones included, is
+/// close-on-exec. This crate opens its own that way (`open.rs`, `O_CLOEXEC`
+/// from creation, so a concurrent spawn cannot inherit them), but nothing
+/// closes the rest: a descriptor without the flag, such as one the server
+/// inherited from the shell that started its client, reaches every pane. The
+/// test `no_fds_leak_into_child` pins this on a clean process. The child
+/// starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
 /// erase, [`ERASE`] as the erase character, 38400 baud and no tab expansion.
 /// It starts with every standard signal at its default disposition and none
 /// blocked, whatever this process ignores or blocks.

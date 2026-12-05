@@ -77,15 +77,17 @@ pub(crate) struct Pane {
     pub(crate) highlight: Option<Highlight>,
     /// When the update its screen holds frames for began, if one is open.
     pub(crate) sync_since: Option<Instant>,
-    /// The terminal replies this pane's full queue refused, not yet logged.
+    /// The terminal replies refused because this pane's reply budget
+    /// ([`REPLY_BACKLOG`](crate::pty::REPLY_BACKLOG)) was full, not yet logged.
     pub(crate) dropped_replies: DroppedReplies,
 }
 
 /// The shortest time between two log lines about one pane's dropped replies.
 pub(crate) const REPLY_DROP_LOG_EVERY: Duration = Duration::from_secs(10);
 
-/// Counts the terminal replies a pane's queue refused, so a program that
-/// floods queries without reading its input does not flood the log too.
+/// Counts the terminal replies refused because a pane's reply budget
+/// (`REPLY_BACKLOG`) was full, so a program that floods queries without
+/// reading its input does not flood the log too.
 pub(crate) struct DroppedReplies {
     /// The pane the replies were for.
     pane: PaneId,

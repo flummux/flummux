@@ -153,7 +153,8 @@ fn validate_name(name: &str) -> Result<(), SocketError> {
         || name == "."
         || name == ".."
         || Path::new(name).extension().is_some_and(|ext| {
-            // Case-insensitive: macOS filesystems are, so `foo.LOCK` collides too.
+            // Case-insensitive: macOS filesystems are, so `foo.LOCK` collides
+            // too.
             ext.eq_ignore_ascii_case("lock") || ext.eq_ignore_ascii_case("log")
         })
     {

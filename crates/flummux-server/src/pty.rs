@@ -91,8 +91,8 @@ impl ProcessProbe for ForegroundProbe {
 
 /// The way to talk to a running pane. Dropping it ends the pane: the master
 /// closes, which hangs up the child, and a child that ignores the hang-up has
-/// its process group killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
-/// yet is ended as soon as it starts.
+/// its process group killed after [`TEARDOWN_GRACE`]. A pane whose process has
+/// not started yet is ended as soon as it starts.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
     /// Bytes for the pane's writer task to type into the pane, in order:
@@ -1257,7 +1257,8 @@ mod tests {
         let (events, _rx) = mpsc::channel(64);
         let (teardowns, mut reaped) = mpsc::channel(1);
         let spawner = PtySpawner::new(events, teardowns);
-        // A start whose handle is already gone, like one finishing after shutdown.
+        // A start whose handle is already gone, like one finishing after
+        // shutdown.
         let _probe = spawner
             .spawn(a_start(spec(&["/bin/cat"])))
             .expect("spawn succeeds");

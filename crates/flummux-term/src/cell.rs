@@ -1,7 +1,8 @@
 //! Operations on the protocol's [`Cell`] that the emulator needs.
 //!
-//! The emulator never sets `Attrs::BLINK`: the cells it replaces never
-//! carried it, and SGR handling must keep it that way.
+//! No cell the emulator writes carries `Attrs::BLINK`: SGR accepts blink
+//! (5, 6) and ignores it (see `crate::sgr`, test `blink_is_never_set`), and
+//! SGR handling must keep it that way.
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color, MAX_ZEROWIDTH, Marks};
 

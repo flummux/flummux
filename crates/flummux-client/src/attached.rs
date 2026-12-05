@@ -129,9 +129,9 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 ///
 /// # Errors
 ///
-/// Fails if the terminal cannot enter raw mode or be written to, the
-/// connection breaks while the request is sent, or the server refuses it or
-/// sends an undecodable message.
+/// Fails if the signal handlers cannot be registered, the terminal cannot
+/// enter raw mode or be written to, the connection breaks while the request
+/// is sent, or the server refuses it or sends an undecodable message.
 pub async fn attach(
     stream: UnixStream,
     target: AttachTarget,

@@ -476,7 +476,8 @@ mod tests {
         windows
     }
 
-    /// Session `$0` with windows `@0`, `@1` and `@2` numbered from 1 under `edit`.
+    /// Session `$0` with windows `@0`, `@1` and `@2` numbered from 1 under
+    /// `edit`.
     fn three_from_one(edit: impl FnOnce(&mut flummux_config::Options)) -> Harness {
         let mut h = Harness::with_options(|o| {
             o.base_index = 1;

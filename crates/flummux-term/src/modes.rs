@@ -128,7 +128,8 @@ pub(crate) fn set_ansi(emu: &mut Emulator, params: &Params, on: bool) {
 }
 
 /// DECSET and DECRST: sets or resets each listed mode. Setting or resetting
-/// origin mode homes the cursor, and column mode clears the screen and homes the cursor.
+/// origin mode homes the cursor, and column mode clears the screen and homes
+/// the cursor.
 pub(crate) fn set_private(emu: &mut Emulator, params: &Params, on: bool) {
     for mode in params.iter().filter_map(|p| p.first()) {
         private(emu, *mode, on);
@@ -302,10 +303,10 @@ mod tests {
         assert_eq!(text(&t, 1), "         z");
     }
 
-    /// X11: alacritty adds the region's top a second time to a move that starts from
-    /// the cursor's own row, so in origin mode these jump to the region's
-    /// bottom. flummux-term keeps them inside the region, relative to where
-    /// the cursor is.
+    /// X11: alacritty adds the region's top a second time to a move that
+    /// starts from the cursor's own row, so in origin mode these jump to the
+    /// region's bottom. flummux-term keeps them inside the region, relative
+    /// to where the cursor is.
     #[test]
     fn x11_relative_moves_in_origin_mode_stay_in_the_region() {
         let t = term(10, 6, b"\x1b[3;5r\x1b[?6h\x1b[Ba\x1b[99Bb\x1b[99Ac\x1b[5Gd");
@@ -392,7 +393,8 @@ mod tests {
         assert!(t.cursor().visible);
     }
 
-    /// Feeds `bytes` to a fresh 10 by 3 terminal and returns what it wrote back.
+    /// Feeds `bytes` to a fresh 10 by 3 terminal and returns what it wrote
+    /// back.
     fn answers(bytes: &[u8]) -> String {
         crate::testing::replies(10, 3, bytes)
     }

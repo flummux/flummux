@@ -257,7 +257,9 @@ one-pane window, that pane); to zoom out, the zoomed pane.
 A split, resize, kill or break that would unzoom a pane you did not create is
 denied as `pane.zoom`. `pane-limit` caps the panes you own. A program exiting
 in a hidden pane unzooms its window, as in tmux, and the policy does not govern
-a program exiting.
+a program exiting. Selecting another pane of a zoomed window unzooms it too, as
+in tmux, but is checked only as `pane.focus`: if you may focus a pane, you may
+unzoom any window.
 
 What the lists mean for you:
 
@@ -276,8 +278,10 @@ What `input` means for you:
 | `"confirm"` | your own panes; other panes need confirmation, so they are denied for now |
 | `"any"` | every pane. This triggers a warning on every load. |
 
-Grants that trigger a warning: a dangerous kind in `allow`, and
-`input = "any"`. The warning is `warning = true` by default.
+Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
+(every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
+`pane.scroll`, `pane.break` and `pane.kill`), and `input = "any"`. The warning
+is `warning = true` by default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
 Narrowing access, for example adding to `deny`, is safe to do when asked.

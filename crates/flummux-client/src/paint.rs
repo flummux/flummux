@@ -161,7 +161,8 @@ impl Painter {
     }
 
     fn queue_frame<W: Write>(&mut self, out: &mut W, frame: &FrameUpdate) -> io::Result<()> {
-        // Hidden while drawing so the cursor does not flicker across the screen.
+        // Hidden while drawing so the cursor does not flicker across the
+        // screen.
         queue!(out, Hide)?;
         if frame.full {
             queue!(out, Clear(ClearType::All))?;

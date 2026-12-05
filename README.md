@@ -54,7 +54,7 @@ is `C-b`. After it:
 Close a pane by exiting its shell. `kill-pane` exists but is unbound.
 
 ```sh
-flummux attach               # reattach to the most recent session
+flummux attach               # reattach to the session you created or attached to last
 flummux new -s work          # a named session
 flummux attach -t work
 flummux new -d               # start a session without attaching
@@ -69,16 +69,18 @@ client is attached.
 flummux reads one TOML file, `~/.config/flummux/config.toml` (or under
 `$XDG_CONFIG_HOME`, or the file given with `-f`). `-f` applies only when the
 command starts a server; a server that is already running keeps the
-configuration it has. It does not read `.tmux.conf`. Start with the [configuration guide](docs/config-guide.md), which
-is organised by task and translates common `.tmux.conf` lines. The
-[reference](docs/configuration.md) lists every option. If you want an AI agent
-to edit your config, point it at [docs/config-for-agents.md](docs/config-for-agents.md).
+configuration it has. It does not read `.tmux.conf`. Start with the
+[configuration guide](docs/config-guide.md), which is organised by task and
+translates common `.tmux.conf` lines. The [reference](docs/configuration.md)
+lists every option. If you want an AI agent to edit your config, point it at
+[docs/config-for-agents.md](docs/config-for-agents.md).
 
 ## Documentation
 
 - [docs/config-guide.md](docs/config-guide.md): configure flummux by task.
 - [docs/configuration.md](docs/configuration.md): every option, key and default.
-- [docs/config-for-agents.md](docs/config-for-agents.md): for an AI agent editing a config.
+- [docs/config-for-agents.md](docs/config-for-agents.md): for an AI agent
+  editing a config.
 - [docs/architecture.md](docs/architecture.md): design and milestones.
 - [contrib/nvim/README.md](contrib/nvim/README.md): the Neovim plugin.
 

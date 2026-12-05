@@ -115,7 +115,7 @@ impl Csi {
             return Some("`?47` or `?1047` (X15)");
         }
         if private_modes(&[6]) && matches!(self.last, b'h' | b'l') {
-            return Some("origin mode (X11, X14)");
+            return Some("origin mode (X11, X14, X32)");
         }
         if self.private.is_some() || self.intermediate {
             return None;

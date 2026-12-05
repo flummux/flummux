@@ -27,11 +27,11 @@ impl State {
         removed
     }
 
-    /// Fits the panes on show to the sizes commands gave their layouts since the
-    /// last render, sends a frame to every attached client whose session changed
-    /// or who needs a full redraw, then removes the clients found gone during
-    /// this event (closed outboxes, undeliverable `Detached`). Returns whether
-    /// any were removed.
+    /// Fits the panes on show to the sizes commands gave their layouts since
+    /// the last render, sends a frame to every attached client whose session
+    /// changed or who needs a full redraw, then removes the clients found gone
+    /// during this event (closed outboxes, undeliverable `Detached`). Returns
+    /// whether any were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
         let mut removed = false;
         // Removing a client can resize its session, which marks every other
@@ -77,10 +77,10 @@ impl State {
         })
     }
 
-    /// Fits every pane on show to its layout, then sends one round of frames to every
-    /// client that needs one, after the host modes of every client that is
-    /// owed them or that is attached and whose panes on show changed whether
-    /// they want all pointer motion.
+    /// Fits every pane on show to its layout, then sends one round of frames
+    /// to every client that needs one, after the host modes of every client
+    /// that is owed them or that is attached and whose panes on show changed
+    /// whether they want all pointer motion.
     fn render_pass(&mut self) {
         self.settle_sizes();
         let owed: Vec<ClientId> = self
