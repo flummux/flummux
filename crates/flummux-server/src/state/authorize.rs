@@ -8,8 +8,8 @@ use crate::policy::{self, PaneOwner};
 
 impl State {
     /// Refuses `cmd` unless `actor` may run it: its own kind on the panes it
-    /// alters, then the focus move it makes, then the unzoom it causes. The only caller of
-    /// `policy::check`.
+    /// alters, then the focus move it makes, then the unzoom it causes. The
+    /// only place the server asks `policy`.
     ///
     /// # Errors
     ///
