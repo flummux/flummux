@@ -142,6 +142,21 @@ budget of cells and keeps the rest (vte 0.15's `advance_until_terminated`
 allows this), the server feeds each pane's backlog in turns with its other
 work, and a pane's reader stops reading while it has a backlog.
 
+**Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
+thin pointer that is null when there are none. History lines keep their cells
+only up to the last non-blank one (a cell equal to `Cell::default()` with no
+wrap end), and empty lines share one row. Reflow pads lines back to the width
+while it runs, so a resize briefly holds every line at full width. Measured
+with a counting allocator, 24-row panes, bytes per line of history:
+
+| Pane | Before | After |
+|---|---|---|
+| `Cell` size | 40 B | 24 B |
+| 80 columns, 2000 lines, full-width lines | 3,309 B (6.63 MB) | 2,015 B (4.03 MB) |
+| 80 columns, 2000 lines, 40-character lines | 3,309 B (6.63 MB) | 1,055 B (2.11 MB) |
+| 200 columns, 1000000 lines, full-width lines | 8,095 B (about 8.1 GB) | 4,888 B (about 4.9 GB) |
+| 200 columns, 1000000 lines, 40-character lines | 8,095 B (about 8.1 GB) | 1,048 B (about 1.05 GB) |
+
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
