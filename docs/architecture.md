@@ -242,6 +242,26 @@ wrappers. The quality gate checks the confinement: every other crate root has
 `#![forbid(unsafe_code)]`, and the word `unsafe` appears nowhere else in
 `flummux-pty`.
 
+### A pane's terminal attributes
+
+`flummux-pty` sets the slave's termios in the parent, right after opening it
+and before the child is spawned, so neither the child nor input written early
+ever meets the system's defaults. Doing it in the child's `pre_exec` hook
+would grow the audited `unsafe` surface and report failures only as an opaque
+spawn error. The set is the same on macOS and Linux, which otherwise differ
+(`BRKINT`, `IXANY`, `IMAXBEL`, `ECHOK`, 9600 against 38400 baud) and neither of
+which has `IUTF8`: cooked mode with `ICRNL IXON IUTF8`, `OPOST ONLCR` without
+tab expansion, `CS8 CREAD HUPCL`, `ISIG ICANON IEXTEN ECHO ECHOE ECHOK ECHOCTL
+ECHOKE`, 38400 baud and the usual control characters, with `VERASE` = DEL. The
+full table is in `crates/flummux-pty/src/attrs.rs`. Only `VDSUSP` and
+`VSTATUS` (macOS) and `VSWTC` (Linux) differ, because each platform lacks the
+other's. The erase character equals what the server's Backspace key sends
+(`flummux_pty::ERASE`), and a test pins the two together.
+
+A pane's control characters are fixed: they do not follow the terminal a
+client is attached from. On macOS the visible change is that after `^S` only
+`^Q` resumes output, where the system default let any key resume it.
+
 ### Rendering: the server composes, the client paints
 
 Attached clients can have different sizes. For each client, the server lays out

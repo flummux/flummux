@@ -1,8 +1,9 @@
 //! Pseudoterminals for flummux panes.
 //!
-//! [`spawn()`] allocates a PTY, starts a child on its slave side as a session
-//! leader with the PTY as its controlling terminal, and returns the master as
-//! an async reader and writer.
+//! [`spawn()`] allocates a PTY, gives it the same terminal attributes on every
+//! platform, starts a child on its slave side as a session leader with the PTY
+//! as its controlling terminal, and returns the master as an async reader and
+//! writer.
 //!
 //! This is the one workspace crate that does not forbid `unsafe_code`. Two
 //! blocks in the `spawn` module need it: the `pre_exec` hook that
@@ -10,6 +11,7 @@
 //! reactor. A third, in the `foreground` module on macOS alone, asks the
 //! kernel for a process's name. Everything else here uses safe `rustix` calls.
 
+mod attrs;
 mod foreground;
 mod io;
 mod open;
@@ -25,6 +27,10 @@ use tokio::process::Child;
 
 pub use foreground::ForegroundProbe;
 pub use io::{PtyReader, PtyWriter};
+
+/// The erase character (`VERASE`) every pane's terminal starts with: DEL, the
+/// byte the Backspace key sends.
+pub const ERASE: u8 = 0x7f;
 
 /// A terminal size in character cells.
 ///
@@ -103,7 +109,9 @@ impl Pty {
 /// Runs `cmd` on a new PTY of the given size.
 ///
 /// The child is a session leader whose controlling terminal is the PTY, with
-/// the slave as its stdin, stdout and stderr and no other descriptors.
+/// the slave as its stdin, stdout and stderr and no other descriptors. The
+/// child starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
+/// erase, [`ERASE`] as the erase character, 38400 baud and no tab expansion.
 ///
 /// # Errors
 ///
