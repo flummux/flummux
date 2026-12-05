@@ -226,7 +226,8 @@ confined to four small blocks: three in `src/spawn.rs` and one in
    terminal, so that job control, `SIGHUP` on close and `SIGWINCH` on resize
    work. That has to happen in the child between `fork` and `exec`, which on
    stable Rust needs a `pre_exec` hook, and registering one is `unsafe`. The
-   hook makes two raw, async-signal-safe syscalls (`setsid` and `TIOCSCTTY`).
+   hook first makes two raw, async-signal-safe syscalls (`setsid` and
+   `TIOCSCTTY`).
 2. The same hook gives signals 1 to 31, all but `SIGKILL` and `SIGSTOP`,
    their default disposition and empties the signal mask, through `libc`
    because neither std nor rustix can do it safely. A server inherits ignored
