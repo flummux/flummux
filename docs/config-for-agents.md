@@ -152,6 +152,7 @@ with is held for `escape-time`.
 | `request` | array of kind names | `[]` | need the user's confirmation. Denied for now. |
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
+| `pane-limit` | integer | `32` | the most panes you may have created and still open at once. 0: you may create none |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 
 ## Grammars

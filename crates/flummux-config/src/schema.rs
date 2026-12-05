@@ -136,6 +136,9 @@ pub struct Agents {
     pub deny: Vec<String>,
     /// Which panes agents may send input to.
     pub input: InputMode,
+    /// The most panes one agent may have created and still open at once; 0
+    /// lets agents create none.
+    pub pane_limit: u32,
     /// Warn when the file grants agents dangerous actions or `input = "any"`.
     pub warning: bool,
 }
@@ -147,6 +150,7 @@ impl Default for Agents {
             request: Vec::new(),
             deny: Vec::new(),
             input: InputMode::OwnPanes,
+            pane_limit: 32,
             warning: true,
         }
     }

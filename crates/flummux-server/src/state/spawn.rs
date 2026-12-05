@@ -79,9 +79,11 @@ mod tests {
     use std::path::Path;
 
     use super::super::harness::{
-        CWD, Command, Harness, SpawnError, WindowId, agent, new_session, type_into,
+        CWD, Command, Harness, INPUT_BACKLOG, P1, Policy, SpawnError, WindowId, agent, denied_kind,
+        new_session, new_window, split, type_into,
     };
     use super::*;
+    use crate::command::{Axis, CommandKind};
 
     #[test]
     fn new_session_spawns_default_command_with_pane_env() {
@@ -145,5 +147,40 @@ mod tests {
             h.run(agent(8), type_into(0)),
             Err(CommandError::Denied(_))
         ));
+    }
+
+    #[test]
+    fn an_agent_at_its_pane_limit_creates_nothing_until_it_closes_one() {
+        const REASON: &str =
+            "agents may not own more panes at once than [agents] pane-limit allows";
+        let agents = flummux_config::Agents {
+            pane_limit: 2,
+            ..flummux_config::Agents::default()
+        };
+        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
+        h.run(agent(7), new_session(None)).unwrap();
+        let second = h.agent_split(7, 0);
+        assert_eq!(second, P1);
+
+        for (cmd, kind) in [
+            (split(0, Axis::LeftRight, false), CommandKind::SplitPane),
+            (new_window(0, false), CommandKind::NewWindow),
+            (new_session(Some("x")), CommandKind::NewSession),
+        ] {
+            let result = h.run(agent(7), cmd);
+            assert_eq!(denied_kind(&result), Some(kind));
+            assert!(
+                matches!(result, Err(CommandError::Denied(d)) if d.reason == REASON),
+                "{kind}"
+            );
+        }
+        assert_eq!(h.spawned.lock().unwrap().len(), 2);
+
+        h.agent_split(8, 0);
+        h.split(0, Axis::LeftRight, false);
+
+        let kill = Command::KillPane { pane: P1 };
+        h.run(agent(7), kill).unwrap();
+        h.agent_split(7, 0);
     }
 }

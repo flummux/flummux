@@ -106,6 +106,7 @@ allow = []
 request = []
 deny = []
 input = "own-panes"
+pane-limit = 32
 warning = true
 ```
 
@@ -381,6 +382,13 @@ not cover the command line: see
   unconfirmed. Listing it in `allow` is an error. It is denied until the
   confirmation prompt exists, and is then confirmed by the user each time.
   Listing it in `deny` is accepted. It never produces a warning.
+- `pane-limit` (default 32) is the most panes one agent may have created and
+  still open at once. At the limit `new-session`, `new-window` and
+  `split-window` are denied with `agents may not own more panes at once than
+  [agents] pane-limit allows` until it closes one. It bounds sessions and
+  windows too, since each holds a pane. `0` lets agents create none. The lists
+  do not lift it, and no value means unlimited: to lift it in practice, set a
+  large number such as `pane-limit = 1000`.
 - A dangerous kind in `allow`, or `input = "any"`, produces a warning each time
   the config is loaded, for example `agents may run dangerous actions:
   select-pane, detach-client (set warning = false in [agents] to hide this)`.

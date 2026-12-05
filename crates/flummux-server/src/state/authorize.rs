@@ -3,12 +3,12 @@
 
 use super::State;
 use crate::command::{Actor, Command, CommandError};
-use crate::model::{PaneId, WindowId};
+use crate::model::{AgentId, PaneId, WindowId};
 use crate::policy::{self, PaneOwner};
 
 impl State {
     /// Refuses `cmd` unless `actor` may run it: its own kind on the panes it
-    /// alters, then the focus move it makes, then the unzoom it causes. The
+    /// alters, then the focus move it makes, then the unzoom it causes, then the panes it adds. The
     /// only place the server asks `policy`.
     ///
     /// # Errors
@@ -23,6 +23,12 @@ impl State {
         }
         if let Some(zoomed) = self.unzoom_owner(cmd) {
             policy::check_unzoom(policy, actor, zoomed).map_err(CommandError::Denied)?;
+        }
+        if let Actor::Agent { id, .. } = actor
+            && policy::creates_pane(cmd.kind())
+        {
+            policy::check_pane_limit(policy, actor, cmd.kind(), self.panes_owned_by(*id))
+                .map_err(CommandError::Denied)?;
         }
         Ok(())
     }
@@ -77,6 +83,16 @@ impl State {
             .map(|pane| pane.owner);
         let first = hidden.next().flatten();
         PaneOwner(first.filter(|agent| hidden.all(|owner| owner == Some(*agent))))
+    }
+
+    /// How many live panes, in every session, `agent` created.
+    fn panes_owned_by(&self, agent: AgentId) -> usize {
+        self.sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .flat_map(|window| window.panes.values())
+            .filter(|pane| pane.owner == Some(agent))
+            .count()
     }
 
     /// Who owns `pane`; unowned when it does not exist, so an agent probing

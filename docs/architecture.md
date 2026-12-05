@@ -277,6 +277,7 @@ allow = ["select-pane"]            # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"
+pane-limit = 32                    # panes one agent may own at once
 warning = true                     # warn when agents are granted dangerous actions
 ```
 

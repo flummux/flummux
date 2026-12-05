@@ -67,6 +67,8 @@ pub(crate) struct Policy {
     rules: BTreeMap<CommandKind, Rule>,
     /// Which panes agents may type into.
     input: InputMode,
+    /// The most panes one agent may own at once.
+    pane_limit: u32,
     /// What the config grants that the user should be told about.
     warnings: Vec<String>,
 }
@@ -84,6 +86,7 @@ impl Policy {
         Policy {
             rules: BTreeMap::new(),
             input: InputMode::OwnPanes,
+            pane_limit: Agents::default().pane_limit,
             warnings: Vec::new(),
         }
     }
@@ -99,6 +102,7 @@ impl Policy {
         Policy {
             rules: kinds.into_iter().map(|kind| (kind, Rule::Allow)).collect(),
             input,
+            pane_limit: Agents::default().pane_limit,
             warnings: Vec::new(),
         }
     }
@@ -152,6 +156,7 @@ impl Policy {
                 .map(|(kind, (_, rule))| (kind, rule))
                 .collect(),
             input: agents.input,
+            pane_limit: agents.pane_limit,
             warnings: if agents.warning {
                 warnings
                     .into_iter()
@@ -262,6 +267,38 @@ pub(crate) fn check_unzoom(
             }
         }
     })
+}
+
+/// Why an agent may not create another pane.
+const PANE_LIMIT: &str = "agents may not own more panes at once than [agents] pane-limit allows";
+
+/// Whether a command of `kind` adds a pane: every session and window holds one.
+pub(crate) fn creates_pane(kind: CommandKind) -> bool {
+    matches!(
+        kind,
+        CommandKind::NewSession | CommandKind::NewWindow | CommandKind::SplitPane
+    )
+}
+
+/// Decides whether `actor` may create another pane when it already owns
+/// `owned`. Humans and kinds that create no pane are never limited, and no
+/// list lifts the limit.
+pub(crate) fn check_pane_limit(
+    policy: &Policy,
+    actor: &Actor,
+    kind: CommandKind,
+    owned: usize,
+) -> Result<(), Denied> {
+    if matches!(actor, Actor::Agent { .. })
+        && creates_pane(kind)
+        && owned >= policy.pane_limit as usize
+    {
+        return Err(Denied {
+            kind,
+            reason: PANE_LIMIT,
+        });
+    }
+    Ok(())
 }
 
 /// Why a dangerous kind, or an own-pane kind on another's pane, is refused
@@ -551,6 +588,39 @@ mod tests {
         assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
         assert_eq!(CommandKind::ScrollPane.to_string(), "scroll-pane");
         assert_eq!(CommandKind::SourceFile.to_string(), "source-file");
+    }
+
+    #[test]
+    fn pane_limit_bounds_what_an_agent_creates() {
+        const REASON: &str =
+            "agents may not own more panes at once than [agents] pane-limit allows";
+        let policy = Policy::safe();
+        let split = CommandKind::SplitPane;
+        assert_eq!(check_pane_limit(&policy, &agent(1), split, 31), Ok(()));
+        let denied = check_pane_limit(&policy, &agent(1), split, 32);
+        assert_eq!(
+            denied,
+            Err(Denied {
+                kind: split,
+                reason: REASON
+            })
+        );
+        assert_eq!(check_pane_limit(&policy, &human(), split, 1000), Ok(()));
+        let resize = CommandKind::ResizePane;
+        assert_eq!(check_pane_limit(&policy, &agent(1), resize, 1000), Ok(()));
+
+        let none = Policy::from_config(&Agents {
+            pane_limit: 0,
+            ..Agents::default()
+        })
+        .unwrap();
+        let session = CommandKind::NewSession;
+        let denied = check_pane_limit(&none, &agent(1), session, 0);
+        assert_eq!(denied.map_err(|d| d.kind), Err(session));
+
+        let allowed = Policy::from_config(&agents(&["split-window"], &[], &[])).unwrap();
+        let denied = check_pane_limit(&allowed, &agent(1), split, 32);
+        assert_eq!(denied.map_err(|d| d.reason), Err(REASON));
     }
 
     fn agents(allow: &[&str], request: &[&str], deny: &[&str]) -> Agents {
