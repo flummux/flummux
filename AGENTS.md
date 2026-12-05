@@ -101,7 +101,9 @@ reason is itself a lint error.
 
 ## Commands
 
-CI (`.github/workflows/ci.yml`) runs every automated check on macOS and Linux (the MSRV check on Linux).
+CI (`.github/workflows/ci.yml`) runs every automated check on Linux, and on
+macOS for pull requests into `main` and pushes to `main` (the MSRV check is
+Linux only). A pull request into any other branch gets no macOS run in CI.
 Run them locally before opening a pull request:
 
 ```sh

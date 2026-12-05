@@ -13,7 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS runners cost far more than Linux ones, so the macOS leg
+        # runs only for pushes to main and pull requests into main. Other pull
+        # requests get the Linux leg; run the checks on a Mac before opening one.
+        os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
