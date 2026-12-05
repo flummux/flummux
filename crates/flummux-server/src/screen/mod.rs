@@ -97,22 +97,30 @@ pub(crate) enum MouseReport {
     Motion,
 }
 
+/// The form a program asked its mouse reports to take.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MouseEncoding {
+    /// The X10 form: one byte for each coordinate, so nothing past 222.
+    #[default]
+    X10,
+    /// The X10 form with each coordinate as UTF-8 (1005), so nothing past
+    /// 2014.
+    Utf8,
+    /// The SGR form (1006): decimal coordinates, and a release says which
+    /// button.
+    Sgr,
+}
+
 /// What the program in a pane asked of its terminal, apart from how it is
 /// drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each flag is a separate mode the program sets or resets on its own"
-)]
 pub(crate) struct PaneModes {
     /// Modes that change the bytes keys send.
     pub(crate) term: TermModes,
     /// How much of the mouse it wants.
     pub(crate) mouse: MouseReport,
-    /// Whether it wants mouse reports in the SGR form.
-    pub(crate) sgr_mouse: bool,
-    /// Whether it wants mouse reports with UTF-8 coordinates (1005).
-    pub(crate) utf8_mouse: bool,
+    /// The form it wants mouse reports in.
+    pub(crate) mouse_encoding: MouseEncoding,
     /// Whether it wants to be told when the terminal gains or loses focus.
     pub(crate) focus_events: bool,
     /// Whether it is on the alternate screen.
@@ -126,8 +134,7 @@ impl Default for PaneModes {
         PaneModes {
             term: TermModes::default(),
             mouse: MouseReport::Off,
-            sgr_mouse: false,
-            utf8_mouse: false,
+            mouse_encoding: MouseEncoding::X10,
             focus_events: false,
             alt_screen: false,
             alternate_scroll: true,

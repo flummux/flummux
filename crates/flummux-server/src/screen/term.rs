@@ -3,7 +3,7 @@
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{Fed, MouseReport, PaneModes, Screen, Snapshot};
+use super::{Fed, MouseEncoding, MouseReport, PaneModes, Screen, Snapshot};
 
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
@@ -41,8 +41,13 @@ fn modes(m: term::Modes) -> PaneModes {
             term::MouseMode::Drag => MouseReport::Drag,
             term::MouseMode::Motion => MouseReport::Motion,
         },
-        sgr_mouse: m.sgr_mouse,
-        utf8_mouse: m.utf8_mouse,
+        mouse_encoding: if m.sgr_mouse {
+            MouseEncoding::Sgr
+        } else if m.utf8_mouse {
+            MouseEncoding::Utf8
+        } else {
+            MouseEncoding::X10
+        },
         focus_events: m.focus_events,
         alt_screen: m.alt_screen,
         alternate_scroll: m.alternate_scroll,
@@ -133,5 +138,40 @@ mod tests {
         let cells = s.snapshot().cells;
         assert_eq!(cells.len(), 12);
         assert!(cells[2..6].iter().all(|c| *c == Cell::blank()));
+    }
+
+    #[test]
+    fn sgr_mouse_wins_over_utf8_mouse_when_both_are_set() {
+        let encoding = |sgr_mouse, utf8_mouse| {
+            let m = term::Modes {
+                sgr_mouse,
+                utf8_mouse,
+                ..term::Modes::default()
+            };
+            modes(m).mouse_encoding
+        };
+        assert_eq!(encoding(false, false), MouseEncoding::X10);
+        assert_eq!(encoding(false, true), MouseEncoding::Utf8);
+        assert_eq!(encoding(true, false), MouseEncoding::Sgr);
+        assert_eq!(encoding(true, true), MouseEncoding::Sgr);
+    }
+
+    #[test]
+    fn the_mouse_encoding_falls_back_to_utf8_when_sgr_is_reset() {
+        let encoding = |bytes: &[u8]| {
+            let mut s = TermScreen::new(Size::new(10, 3), 0);
+            s.feed(bytes);
+            s.pane_modes().mouse_encoding
+        };
+        assert_eq!(encoding(b"\x1b[?1005h"), MouseEncoding::Utf8);
+        assert_eq!(encoding(b"\x1b[?1006h"), MouseEncoding::Sgr);
+        assert_eq!(
+            encoding(b"\x1b[?1006h\x1b[?1005h\x1b[?1006l"),
+            MouseEncoding::Utf8
+        );
+        assert_eq!(
+            encoding(b"\x1b[?1005h\x1b[?1006h\x1b[?1006l"),
+            MouseEncoding::X10
+        );
     }
 }

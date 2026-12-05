@@ -288,7 +288,8 @@ fn pane_modes_report_mouse_focus_and_alt_screen() {
     s.feed(b"\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[?1049h");
     let modes = s.pane_modes();
     assert_eq!(modes.mouse, MouseReport::Click);
-    assert!(modes.sgr_mouse && modes.focus_events && modes.alt_screen);
+    assert_eq!(modes.mouse_encoding, MouseEncoding::Sgr);
+    assert!(modes.focus_events && modes.alt_screen);
     s.feed(b"\x1b[?1002h");
     assert_eq!(s.pane_modes().mouse, MouseReport::Drag);
     s.feed(b"\x1b[?1003h");

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::keys::{Button, MouseEvent, MouseKind};
-use crate::screen::{MouseReport, PaneModes};
+use crate::screen::{MouseEncoding, MouseReport, PaneModes};
 use crate::testing::key_table;
 
 fn mouse_on() -> KeyTable {
@@ -141,10 +141,10 @@ fn escape_then_text_in_one_read_is_forwarded_with_the_mouse_on() {
     assert_eq!(decode(b"\x1b:w\r"), [forward(b"\x1b:w\r")]);
 }
 
-fn modes(mouse: MouseReport, sgr_mouse: bool) -> PaneModes {
+fn modes(mouse: MouseReport, mouse_encoding: MouseEncoding) -> PaneModes {
     PaneModes {
         mouse,
-        sgr_mouse,
+        mouse_encoding,
         ..PaneModes::default()
     }
 }
@@ -152,7 +152,7 @@ fn modes(mouse: MouseReport, sgr_mouse: bool) -> PaneModes {
 #[test]
 fn encode_mouse_sgr_and_x10() {
     let press = event(MouseKind::Press(Button::Left), 0, 0);
-    let sgr = modes(MouseReport::Click, true);
+    let sgr = modes(MouseReport::Click, MouseEncoding::Sgr);
     assert_eq!(
         encode_mouse(&press, (9, 4), sgr),
         Some(b"\x1b[<0;10;5M".to_vec())
@@ -162,7 +162,7 @@ fn encode_mouse_sgr_and_x10() {
         encode_mouse(&release, (0, 0), sgr),
         Some(b"\x1b[<2;1;1m".to_vec())
     );
-    let x10 = modes(MouseReport::Click, false);
+    let x10 = modes(MouseReport::Click, MouseEncoding::X10);
     assert_eq!(
         encode_mouse(&press, (9, 4), x10),
         Some(vec![0x1b, b'[', b'M', 32, 32 + 10, 32 + 5])
@@ -188,14 +188,14 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         (MouseReport::Drag, true),
         (MouseReport::Motion, true),
     ] {
-        let wants = modes(level, true);
+        let wants = modes(level, MouseEncoding::Sgr);
         assert_eq!(encode_mouse(&drag, (1, 1), wants).is_some(), drags);
         let any = level != MouseReport::Off;
         assert_eq!(encode_mouse(&wheel, (1, 1), wants).is_some(), any);
         assert_eq!(encode_mouse(&press, (1, 1), wants).is_some(), any);
     }
     assert_eq!(
-        encode_mouse(&drag, (1, 1), modes(MouseReport::Drag, true)),
+        encode_mouse(&drag, (1, 1), modes(MouseReport::Drag, MouseEncoding::Sgr)),
         Some(b"\x1b[<32;2;2M".to_vec())
     );
     let ctrl_wheel = MouseEvent {
@@ -203,7 +203,11 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         ..wheel
     };
     assert_eq!(
-        encode_mouse(&ctrl_wheel, (0, 0), modes(MouseReport::Click, true)),
+        encode_mouse(
+            &ctrl_wheel,
+            (0, 0),
+            modes(MouseReport::Click, MouseEncoding::Sgr)
+        ),
         Some(b"\x1b[<80;1;1M".to_vec())
     );
 }
@@ -212,14 +216,25 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
 fn encode_mouse_motion_only_for_all_motion() {
     let motion = event(MouseKind::Move, 0, 0);
     for level in [MouseReport::Off, MouseReport::Click, MouseReport::Drag] {
-        assert_eq!(encode_mouse(&motion, (1, 1), modes(level, true)), None);
+        assert_eq!(
+            encode_mouse(&motion, (1, 1), modes(level, MouseEncoding::Sgr)),
+            None
+        );
     }
     assert_eq!(
-        encode_mouse(&motion, (1, 1), modes(MouseReport::Motion, true)),
+        encode_mouse(
+            &motion,
+            (1, 1),
+            modes(MouseReport::Motion, MouseEncoding::Sgr)
+        ),
         Some(b"\x1b[<35;2;2M".to_vec())
     );
     assert_eq!(
-        encode_mouse(&motion, (1, 1), modes(MouseReport::Motion, false)),
+        encode_mouse(
+            &motion,
+            (1, 1),
+            modes(MouseReport::Motion, MouseEncoding::X10)
+        ),
         Some(vec![0x1b, b'[', b'M', 32 + 35, 34, 34])
     );
 }
@@ -287,7 +302,7 @@ fn modifiers_survive_x10() {
         mods,
         ..event(MouseKind::Press(Button::Middle), 0, 0)
     };
-    let x10 = modes(MouseReport::Click, false);
+    let x10 = modes(MouseReport::Click, MouseEncoding::X10);
     let shift = encode_mouse(&keys(Mods::SHIFT), (0, 0), x10);
     assert_eq!(shift, Some(vec![0x1b, b'[', b'M', 32 + 1 + 4, 33, 33]));
     let ctrl_meta = Mods {
@@ -343,23 +358,19 @@ fn thumb_buttons_are_not_read_as_left_or_middle() {
 
 #[test]
 fn encode_mouse_utf8_carries_coordinates_past_94_in_two_bytes() {
-    let press = event(MouseKind::Press(Button::Left), 0, 0);
-    let utf8 = PaneModes {
-        utf8_mouse: true,
-        ..modes(MouseReport::Click, false)
+    let utf8 = |at| {
+        let press = event(MouseKind::Press(Button::Left), 0, 0);
+        encode_mouse(&press, at, modes(MouseReport::Click, MouseEncoding::Utf8))
     };
+    assert_eq!(utf8((94, 0)), Some(vec![0x1b, b'[', b'M', 32, 127, 33]));
     assert_eq!(
-        encode_mouse(&press, (94, 0), utf8),
-        Some(vec![0x1b, b'[', b'M', 32, 127, 33])
-    );
-    assert_eq!(
-        encode_mouse(&press, (95, 0), utf8),
+        utf8((95, 0)),
         Some(vec![0x1b, b'[', b'M', 32, 0xc2, 0x80, 33])
     );
     assert_eq!(
-        encode_mouse(&press, (300, 2014), utf8),
+        utf8((300, 2014)),
         Some(vec![0x1b, b'[', b'M', 32, 0xc5, 0x8d, 0xdf, 0xbf])
     );
-    assert_eq!(encode_mouse(&press, (2015, 0), utf8), None);
-    assert_eq!(encode_mouse(&press, (0, 2015), utf8), None);
+    assert_eq!(utf8((2015, 0)), None);
+    assert_eq!(utf8((0, 2015)), None);
 }

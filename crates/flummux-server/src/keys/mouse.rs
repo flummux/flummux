@@ -3,9 +3,10 @@
 
 use super::Mods;
 use super::decode::ESC;
-use crate::screen::{MouseReport, PaneModes};
+use crate::screen::{MouseEncoding, MouseReport, PaneModes};
 
-/// Added to every X10 byte so it is a printable character.
+/// Added to every byte after `CSI M` in the X10 and UTF-8 forms so it is a
+/// printable character.
 const X10_OFFSET: u8 = 32;
 /// The last code point the UTF-8 form (mode 1005) carries: two bytes.
 const UTF8_MAX: u16 = 0x7FF;
@@ -16,8 +17,8 @@ const WHEEL: u16 = 64;
 /// Button bit: one of the extra buttons (thumb back and forward), which
 /// nothing here acts on.
 const EXTRA_BUTTON: u16 = 128;
-/// The low bits of a button code that name no button: X10's release, and
-/// motion with no button held.
+/// The low bits of a button code that name no button: a release in the X10
+/// and UTF-8 forms, and motion with no button held.
 const NO_BUTTON: u16 = 3;
 
 /// A mouse button.
@@ -173,14 +174,18 @@ pub(crate) fn encode_mouse(
     }
     let (col, row) = at;
     let code = button_code(event);
-    if modes.sgr_mouse {
-        let last = if matches!(event.kind, MouseKind::Release(_)) {
-            'm'
-        } else {
-            'M'
-        };
-        return Some(format!("\x1b[<{code};{};{}{last}", col + 1, row + 1).into_bytes());
-    }
+    let utf8 = match modes.mouse_encoding {
+        MouseEncoding::Sgr => {
+            let last = if matches!(event.kind, MouseKind::Release(_)) {
+                'm'
+            } else {
+                'M'
+            };
+            return Some(format!("\x1b[<{code};{};{}{last}", col + 1, row + 1).into_bytes());
+        }
+        MouseEncoding::Utf8 => true,
+        MouseEncoding::X10 => false,
+    };
     let code = if matches!(event.kind, MouseKind::Release(_)) {
         NO_BUTTON + (code & !3)
     } else {
@@ -192,8 +197,8 @@ pub(crate) fn encode_mouse(
         b'M',
         X10_OFFSET.checked_add(u8::try_from(code).ok()?)?,
     ];
-    push_coordinate(&mut bytes, col + 1, modes.utf8_mouse)?;
-    push_coordinate(&mut bytes, row + 1, modes.utf8_mouse)?;
+    push_coordinate(&mut bytes, col + 1, utf8)?;
+    push_coordinate(&mut bytes, row + 1, utf8)?;
     Some(bytes)
 }
 
