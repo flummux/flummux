@@ -336,6 +336,41 @@ being written. A full frame is 24 bytes a cell in memory (about 240 KB at
 200×50 and 2.4 MB at 500×200) and, depending on colour and script, 70–150 KB
 and 0.7–1.5 MB on the wire.
 
+**Skipping unchanged rows: measured 2026-12-05, not needed yet.** The
+profile was taken on a release build on an Apple M2 (8 cores) under macOS,
+on a host loaded by other builds, so the medians are reliable and the p99s
+are upper bounds, not a baseline. Linux, whose PTY reads can be larger, was
+not measured. Frame building (a snapshot once per session, then compose and
+diff once per client) costs about 1 ns per cell plus 5.5 ns per cell per
+client. Diff is about half of it and compose a third. Medians are 12–15 µs
+(80×24), 71–86 µs (200×60) and 640–715 µs (500×200) with one client, and
+42–52 µs, 255–362 µs and 2.2–2.8 ms with four.
+
+| Case | 80×24, 1 / 4 clients | 200×60, 1 / 4 clients | 500×200, 1 / 4 clients | Rows that differ (a flag would mark) |
+|---|---|---|---|---|
+| Prompt, one cell changes | 15 / 45 | 77 / 269 | 640 / 2,816 | 0.5–4.2 % (the same) |
+| `yes` flood, 1 KiB read | 15 / 47 | 86 / 362 | 656 / 2,273 | 0 % (all) |
+| `seq` flood, 1 KiB read | 13 / 47 | 79 / 275 | 715 / 2,571 | 96–99.5 % (all) |
+| vim page-down | 15 / 52 | 82 / 290 | 671 / 2,236 | 100 % (all) |
+| htop-like repaint | 12 / 42 | 71 / 255 | 650 / 2,600 | 1.0–8.3 % (all) |
+
+Render medians in µs. The last column is the share of rows that differ and,
+in brackets, the share a write-and-scroll flag would mark.
+
+Per-row dirty flags would not help the cases that cost time. They save
+nearly all the work only when one row changes (a prompt, typing), where
+frames are rare and already cheap. In floods, full-screen redraws and
+repaints every row is scrolled or rewritten, so a flag marks every row and
+saves nothing. They are worth revisiting only if a case appears where frames
+are frequent and most rows stay unchanged.
+
+During a flood from one pane the server renders once per PTY read (1 KiB on macOS), not
+once per 16 ms, so frame building takes 11–84 % of the state task's time.
+Pacing frames, rendering at most once per short interval while output keeps
+arriving, is the change the profile points at: in the same runs, pacing at 4
+or 16 ms cut the render share to 0.1–40 %. It delays an echo by up to the
+interval, so it is a separate decision, not made here.
+
 Round-trip tests in the `flummux` crate check the two halves together: they feed output to a pane's emulator, paint every frame the server would send, feed the painted bytes to a second emulator and compare the screens cell by cell and the cursor. The server's `LonePane` and the client's `FramePainter` exist only for them, take and give only bytes and protocol types, and reach no server or client state.
 
 The client paints on a dedicated thread that is the only writer to the host
@@ -421,9 +456,14 @@ state and exits, and the thread ends with the process.
   is handled; what is left joins the back of the queue. Within a batch,
   queued turns and messages (a keystroke, a command, another pane's output,
   a client attach) then alternate. Every pane with a backlog gets a turn
-  before any gets a second. While output is being fed the server renders
-  about every 16 ms, so a frame may show a read part way through: a
-  terminal draws as it goes.
+  before any gets a second. While a read's backlog is fed across turns, the
+  server renders about every 16 ms, so a frame may show a read part way
+  through: a terminal draws as it goes. A read fed in one turn, which is
+  every ordinary read, leaves no backlog. If no other pane has a backlog, its
+  batch ends once the inbox is empty and is rendered at once; otherwise the
+  batch goes on, taking turns for that backlog, until the backlog clears or a
+  deadline or frame gap ends it. So a flood of small reads from one pane, with
+  no other pane's backlog, is drawn about once per read (see Rendering).
 - A keystroke during a flood. Each pane's reader has one read in flight, so
   at most one `Output` per pane with output sits in the inbox ahead of a
   keystroke; the inbox's 1,024 slots and the forwarder's 64 are not what
