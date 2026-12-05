@@ -162,7 +162,13 @@ fn read_all<T: Serialize + DeserializeOwned + PartialEq + Debug>(data: &[u8]) {
                 );
                 return;
             }
-            Err(_) => return,
+            Err(_) => {
+                assert!(
+                    declared.is_none_or(|len| len <= MAX_MESSAGE_LEN),
+                    "a length over the cap was not refused as TooLarge"
+                );
+                return;
+            }
         }
     }
 }
@@ -237,5 +243,12 @@ mod tests {
         assert!(input.is_empty());
         assert_eq!(input.byte(), 0);
         assert_eq!(input.take(2), []);
+    }
+
+    #[test]
+    fn oversized_and_truncated_headers_satisfy_the_stream_check() {
+        read_messages(&[0x01, 0x00, 0x00, 0x01]);
+        read_messages(&[0x00, 0x00, 0x00, 0x09, 0x01]);
+        read_messages(&[0x00, 0x00]);
     }
 }

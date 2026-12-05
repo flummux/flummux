@@ -26,7 +26,8 @@ cargo test -p <crate>       # fast inner loop
 The fuzz targets are `term`, `keys` and `codec`. Their bodies also run on
 stable as part of `cargo test`, over the seeds in `fuzz/seeds/`, and CI checks
 that the wrappers compile. To fuzz, run `cargo install cargo-fuzz` and use
-nightly: `cargo +nightly fuzz run term fuzz/corpus/term fuzz/seeds/term`. For
+nightly: `mkdir -p fuzz/corpus/term`, then
+`cargo +nightly fuzz run term fuzz/corpus/term fuzz/seeds/term`. For
 `codec`, append `-- -malloc_limit_mb=32`. To keep a crash as a regression
 test, copy its file from `fuzz/artifacts/<target>/` into
 `fuzz/seeds/<target>/`.
