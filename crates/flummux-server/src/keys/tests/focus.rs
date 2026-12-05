@@ -56,3 +56,50 @@ fn focus_report_split_across_reads_is_one_report() {
         [InputAction::Focus(false)]
     );
 }
+
+#[test]
+fn a_focus_report_after_the_prefix_leaves_it_pending() {
+    assert_eq!(decode(b"\x02\x1b[Ic"), [InputAction::Focus(true), key("c")]);
+    assert_eq!(
+        decode(b"\x02\x1b[Oc"),
+        [InputAction::Focus(false), key("c")]
+    );
+    assert_eq!(
+        decode(b"\x02\x1b[I\x1b[Oc"),
+        [
+            InputAction::Focus(true),
+            InputAction::Focus(false),
+            key("c")
+        ]
+    );
+    assert_eq!(
+        decode(b"\x02\x1b[IYx"),
+        [InputAction::Focus(true), key("Y"), forward(b"x")]
+    );
+}
+
+#[test]
+fn an_escape_before_a_focus_report_is_kept() {
+    assert_eq!(
+        decode(b"\x02\x1b\x1b[Ic"),
+        [key("Escape"), InputAction::Focus(true), forward(b"c")]
+    );
+    assert_eq!(
+        decode(b"\x1b\x1b[Ix"),
+        [forward(b"\x1b"), InputAction::Focus(true), forward(b"x")]
+    );
+}
+
+#[test]
+fn a_focus_report_keeps_repeat_mode_without_extending_it() {
+    let focus = [InputAction::Focus(true)];
+    let (mut d, keys) = after_repeatable(500);
+    let keys = keys.with_focus_events(true);
+    assert_eq!(at(&mut d, &keys, 100, b"\x1b[I"), focus);
+    assert_eq!(at(&mut d, &keys, 200, C_UP), [key("C-Up")]);
+
+    let (mut d, keys) = after_repeatable(500);
+    let keys = keys.with_focus_events(true);
+    assert_eq!(at(&mut d, &keys, 400, b"\x1b[I"), focus);
+    assert_eq!(at(&mut d, &keys, 501, C_UP), [forward(C_UP)]);
+}

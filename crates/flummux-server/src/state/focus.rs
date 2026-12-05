@@ -134,6 +134,16 @@ mod tests {
         (h, rx)
     }
 
+    /// `viewing(true)` with `%0` and `%1` both asking for focus reports.
+    fn viewing_with_both_wanting_focus() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing(true);
+        h.state.pane_output(P0, WANTS_FOCUS);
+        h.state.pane_output(P1, WANTS_FOCUS);
+        h.requests(0);
+        h.requests(1);
+        (h, rx)
+    }
+
     impl Harness {
         /// `%from` was told it lost focus and `%to` that it gained it.
         fn assert_moved(&self, from: u32, to: u32) {
@@ -174,9 +184,7 @@ mod tests {
 
     #[test]
     fn select_pane_sends_out_then_in() {
-        let (mut h, _rx) = viewing(true);
-        h.state.pane_output(P0, WANTS_FOCUS);
-        h.state.pane_output(P1, WANTS_FOCUS);
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
         h.select(P1);
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         assert_eq!(h.typed(1), [IN.to_vec()]);
@@ -189,9 +197,7 @@ mod tests {
 
     #[test]
     fn killing_the_active_pane_focuses_the_survivor_once() {
-        let (mut h, _rx) = viewing(true);
-        h.state.pane_output(P0, WANTS_FOCUS);
-        h.state.pane_output(P1, WANTS_FOCUS);
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
         h.run(human(1), Command::KillPane { pane: P0 }).unwrap();
         assert_eq!(h.typed(1), [IN.to_vec()]);
     }
@@ -234,9 +240,7 @@ mod tests {
 
     #[test]
     fn host_focus_out_silences_pane_switches_until_focus_returns() {
-        let (mut h, _rx) = viewing(true);
-        h.state.pane_output(P0, WANTS_FOCUS);
-        h.state.pane_output(P1, WANTS_FOCUS);
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
         h.state.host_focus(CLIENT, false);
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         h.select(P1);
@@ -292,5 +296,16 @@ mod tests {
         h.state.host_focus(CLIENT, false);
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+    }
+
+    #[test]
+    fn a_focus_report_after_the_prefix_leaves_it_pending() {
+        let (mut h, _rx) = viewing_with_both_wanting_focus();
+        for read in [&b"\x02"[..], IN, b"o"] {
+            let actions = h.state.feed_keys(CLIENT, read);
+            h.state.act_on(CLIENT, actions).unwrap();
+        }
+        assert_eq!(h.typed(0), [OUT.to_vec()]);
+        assert_eq!(h.typed(1), [IN.to_vec()]);
     }
 }

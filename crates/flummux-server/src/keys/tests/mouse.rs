@@ -374,3 +374,48 @@ fn encode_mouse_utf8_carries_coordinates_past_94_in_two_bytes() {
     assert_eq!(utf8((2015, 0)), None);
     assert_eq!(utf8((0, 2015)), None);
 }
+
+#[test]
+fn reports_that_carry_on_a_gesture_keep_the_prefix_and_presses_end_it() {
+    for (report, keeps) in [
+        (&b"\x1b[<35;2;2M"[..], true), // motion
+        (b"\x1b[<32;2;2M", true),      // drag
+        (b"\x1b[<0;2;2m", true),       // release
+        (b"\x1b[<128;2;2M", true),     // thumb button: dropped, no event
+        (b"\x1b[<35;2;2m", true),      // release of no button: dropped
+        (b"\x1b[<0;2;2M", false),      // press
+        (b"\x1b[<64;2;2M", false),     // wheel up
+        (b"\x1b[<65;2;2M", false),     // wheel down
+    ] {
+        let actions = decode(&[b"\x02", report, b"c"].concat());
+        let expected = if keeps { key("c") } else { forward(b"c") };
+        assert_eq!(actions.last(), Some(&expected), "{report:?}: {actions:?}");
+    }
+}
+
+#[test]
+fn a_report_split_across_reads_keeps_the_prefix() {
+    let keys = mouse_on().with_focus_events(true);
+    let release = mouse(MouseKind::Release(Button::Left), 1, 1);
+    for (reads, expected) in [
+        (
+            &[&b"\x02"[..], b"\x1b", b"[I", b"c"][..],
+            vec![InputAction::Focus(true), key("c")],
+        ),
+        (
+            &[&b"\x02\x1b[<35;2"[..], b";2M", b"c"],
+            vec![mouse(MouseKind::Move, 1, 1), key("c")],
+        ),
+        (
+            &[&b"\x02\x1b["[..], b"I\x1b[<0;2;2m", b"c"],
+            vec![InputAction::Focus(true), release, key("c")],
+        ),
+    ] {
+        let mut decoder = PrefixDecoder::default();
+        let actions: Vec<_> = reads
+            .iter()
+            .flat_map(|read| decoder.feed(read, t0(), &keys))
+            .collect();
+        assert_eq!(actions, expected);
+    }
+}
