@@ -430,10 +430,13 @@ impl PaneReader for PtyReader {
 /// for as long as its reads take to feed. A hang-up ends the
 /// wait at once: nobody wants the rest of a dropped pane's output.
 ///
-/// Sending to `events` waits when the state inbox is full. That backpressure
-/// is intentional and bounded by the inbox: a flooding child stalls its own
-/// pane, not the server. A stalled send is not interrupted by the handle being
-/// dropped; the pane ends once the inbox drains.
+/// The backpressure on a flooding child is the read gate above: it reads again
+/// only once its read is fed, so it stalls its own pane, not the server.
+/// Sending to `events` waits only when the state inbox is full, which output
+/// alone causes only when more panes than the inbox has slots have a read
+/// queued at once (one `Output` per pane). A stalled send is not
+/// interrupted by the handle being dropped; the pane ends once the inbox
+/// drains.
 async fn read_task<R: PaneReader>(
     pane: PaneId,
     mut reader: R,
