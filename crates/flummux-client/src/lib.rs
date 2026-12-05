@@ -4,9 +4,10 @@
 
 mod attached;
 mod exit_line;
+mod fold;
 mod paint;
+mod renderer;
 mod signals;
 mod terminal;
 
 pub use attached::{AttachOutcome, AttachTarget, ClientError, attach};
-pub use exit_line::{report_exit, write_exit_line};
