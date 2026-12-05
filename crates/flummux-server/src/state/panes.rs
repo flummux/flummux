@@ -3,7 +3,7 @@
 use super::{Start, State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
-use crate::model::{Pane, PaneId, Window};
+use crate::model::{ClientId, Pane, PaneId, Window};
 use crate::pty::input::Refused;
 
 impl State {
@@ -19,6 +19,17 @@ impl State {
             Ok(()) => Ok(Outcome::InputSent),
             Err(Refused::Full) => Err(CommandError::PaneBusy(pane)),
             Err(Refused::Gone) => Err(CommandError::PaneNotFound(pane)),
+        }
+    }
+
+    /// Shows `err`, which refused what `client` typed, on its bottom row if
+    /// it is still attached, replacing any message already there.
+    pub(crate) fn show_refused_input(&mut self, client: ClientId, err: &CommandError) {
+        if self.focus(client).is_none() {
+            return;
+        }
+        if let Err(shown) = self.display_message(client, err.to_string()) {
+            tracing::debug!(%shown, "refused input not shown");
         }
     }
 
@@ -585,5 +596,79 @@ mod tests {
             Err(CommandError::PaneBusy(_))
         ));
         assert_eq!(h.pane(0).screen.scroll_position().0, 5);
+    }
+
+    /// Client 1 attached to session `a`, whose pane `%0` has a backlog of
+    /// one byte, already full.
+    fn at_bound(policy: Policy) -> Harness {
+        let (mut h, _outbox) = Harness::viewing_under(policy, 1, Size::new(80, 24));
+        h.run(human(1), type_into(0)).unwrap();
+        h
+    }
+
+    fn type_keys(h: &mut Harness, bytes: &[u8]) -> Result<(), CommandError> {
+        let actions = h.state.feed_keys(ClientId(1), bytes);
+        h.state.act_on(ClientId(1), actions)
+    }
+
+    fn shown(h: &Harness) -> Option<String> {
+        h.state.clients[&ClientId(1)]
+            .message
+            .as_ref()
+            .map(|m| m.text.clone())
+    }
+
+    #[test]
+    fn refused_typing_is_reported_on_screen() {
+        let mut h = at_bound(Policy::safe());
+        assert!(matches!(
+            type_keys(&mut h, b"y"),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+    }
+
+    #[test]
+    fn a_flood_of_refused_input_leaves_one_message_showing() {
+        let mut h = at_bound(Policy::safe());
+        for _ in 0..100 {
+            assert!(matches!(
+                type_keys(&mut h, b"y"),
+                Err(CommandError::PaneBusy(_))
+            ));
+        }
+        assert_eq!(shown(&h).as_deref(), Some("pane %0 is busy"));
+        h.requests(0);
+        assert!(type_keys(&mut h, b"z").is_ok());
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn a_refusal_is_not_shown_to_a_client_that_detached() {
+        let mut h = at_bound(Policy::safe());
+        assert!(matches!(
+            type_keys(&mut h, b"y\x02d"),
+            Err(CommandError::PaneBusy(_))
+        ));
+        assert!(h.state.focus(ClientId(1)).is_none());
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn refused_agent_input_shows_no_message() {
+        let agents = flummux_config::Agents {
+            input: flummux_config::InputMode::Any,
+            ..flummux_config::Agents::default()
+        };
+        let mut h = at_bound(Policy::from_config(&agents).unwrap());
+        assert!(matches!(
+            h.run(agent(1), type_into(0)),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert!(matches!(
+            h.run(human(1), type_into(0)),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        assert_eq!(shown(&h), None);
     }
 }

@@ -105,7 +105,16 @@ impl Harness {
         backlog_bytes: usize,
         size: Size,
     ) -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let mut h = Harness::new(Policy::safe(), backlog_bytes);
+        Harness::viewing_under(Policy::safe(), backlog_bytes, size)
+    }
+
+    /// Like [`Harness::viewing_sized`], with the agents held to `policy`.
+    pub(super) fn viewing_under(
+        policy: Policy,
+        backlog_bytes: usize,
+        size: Size,
+    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let mut h = Harness::new(policy, backlog_bytes);
         let rx = h.client(1, size.cols, size.rows);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
