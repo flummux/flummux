@@ -270,6 +270,14 @@ tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
 
+When a bound key's command fails (`select-window -t 9` with no window 9,
+`last-pane` with no last pane, a split of a pane too small to split,
+including the branch an `if-pane-command` runs), the error shows on the bottom
+row of the client that pressed the key, as `display-message` would, for
+`display-time`, as in tmux. Other clients attached to the session see nothing.
+A command line run as `flummux ...` prints its error instead (see "The command
+line").
+
 ### Key names
 
 Names follow tmux:

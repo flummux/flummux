@@ -22,14 +22,15 @@ impl State {
         }
     }
 
-    /// Shows `err`, which refused what `client` typed, on its bottom row if
-    /// it is still attached, replacing any message already there.
-    pub(crate) fn show_refused_input(&mut self, client: ClientId, err: &CommandError) {
+    /// Shows `err`, which a key press of `client`'s ran into (a bound
+    /// command that failed, or typing a busy pane refused), on its bottom
+    /// row if it is still attached, replacing any message already there.
+    pub(crate) fn show_failed_key(&mut self, client: ClientId, err: &CommandError) {
         if self.focus(client).is_none() {
             return;
         }
         if let Err(shown) = self.display_message(client, err.to_string()) {
-            tracing::debug!(%shown, "refused input not shown");
+            tracing::debug!(%shown, "failed key not shown");
         }
     }
 
@@ -707,6 +708,65 @@ mod tests {
             Err(CommandError::PaneBusy(_))
         ));
         assert!(h.state.focus(ClientId(1)).is_none());
+        assert_eq!(shown(&h), None);
+        let h = after_failing(b"\x02;\x02d");
+        assert!(h.state.focus(ClientId(1)).is_none());
+        assert_eq!(shown(&h), None);
+    }
+
+    /// A harness at the bound whose client typed `keys`, which fail with
+    /// `last-pane`'s error.
+    fn after_failing(keys: &[u8]) -> Harness {
+        let mut h = at_bound(Policy::safe());
+        assert!(matches!(
+            type_keys(&mut h, keys),
+            Err(CommandError::NoLastPane)
+        ));
+        h
+    }
+
+    #[test]
+    fn a_failed_binding_is_reported_on_screen() {
+        let h = after_failing(b"\x02;");
+        assert_eq!(shown(&h).as_deref(), Some("no last pane"));
+    }
+
+    #[test]
+    fn a_failed_binding_outranks_the_busy_notice_in_its_batch() {
+        for keys in [&b"y\x02;"[..], &b"\x02;y"[..]] {
+            assert_eq!(shown(&after_failing(keys)).as_deref(), Some("no last pane"));
+        }
+    }
+
+    fn typed_into_a_gone_pane(keys: &[u8]) -> (Harness, Result<(), CommandError>) {
+        let (mut h, _outbox) = Harness::viewing_under(Policy::safe(), 1, Size::new(80, 24));
+        h.receivers.lock().unwrap().remove(&P0);
+        let result = type_keys(&mut h, keys);
+        (h, result)
+    }
+
+    #[test]
+    fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
+        let (h, result) = typed_into_a_gone_pane(b"y");
+        assert!(matches!(result, Err(CommandError::PaneNotFound(P0))));
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn a_failed_binding_outranks_typing_into_a_gone_pane() {
+        let (h, result) = typed_into_a_gone_pane(b"y\x02;");
+        assert!(matches!(result, Err(CommandError::NoLastPane)));
+        assert_eq!(shown(&h).as_deref(), Some("no last pane"));
+    }
+
+    #[test]
+    fn an_agents_failed_command_shows_no_message() {
+        let mut h = at_bound(Policy::safe());
+        let split = split(9, Axis::LeftRight, false);
+        assert!(matches!(
+            h.run(agent(1), split),
+            Err(CommandError::PaneNotFound(PaneId(9)))
+        ));
         assert_eq!(shown(&h), None);
     }
 

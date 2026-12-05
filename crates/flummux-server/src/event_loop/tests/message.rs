@@ -103,3 +103,95 @@ async fn message_truncated_to_width() {
     let (row, _) = show(&rig, &mut rx).await;
     assert_eq!(row, "w".repeat(usize::from(SIZE.cols)));
 }
+
+/// What a client's queued messages hold: its frames, and whether any
+/// `ServerMessage::Error` came with them.
+fn drained(rx: &mut mpsc::Receiver<ServerMessage>) -> (Vec<FrameUpdate>, bool) {
+    let mut frames = Vec::new();
+    let mut errored = false;
+    while let Ok(msg) = rx.try_recv() {
+        match msg {
+            ServerMessage::Frame(update) => frames.push(update),
+            ServerMessage::Error { .. } => errored = true,
+            _ => {}
+        }
+    }
+    (frames, errored)
+}
+
+/// Whether `update` draws a message on the bottom row.
+fn shows_a_message(update: &FrameUpdate) -> bool {
+    matches!(bottom(update), Some((_, true)))
+}
+
+/// `text` as the bottom row draws it: cut to the width, padded with blanks.
+fn as_drawn(text: &str) -> String {
+    let cols = usize::from(SIZE.cols);
+    format!("{text:<cols$}").chars().take(cols).collect()
+}
+
+#[tokio::test]
+async fn failed_bindings_show_their_error_only_to_the_client_that_pressed_them() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[
+            (Table::Prefix, "h", "if-pane-command zsh last-window", false),
+            (Table::Prefix, "r", "source-file", false),
+        ],
+    );
+    let rig = Rig::start_keyed(keys);
+    *rig.foreground.lock().unwrap() = Some("zsh".into());
+    let (mut rx1, _pane) = rig.create_with_pane().await;
+    let (mut rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
+    let cases: [(&[u8], &str); 4] = [
+        (b"\x029", "can't find window: 9"),
+        (b"\x02;", "no last pane"),
+        (b"\x02r", "no config file to reload"),
+        (b"\x02h", "no last window"),
+    ];
+    for (keys, text) in cases {
+        rig.clock.advance(DISPLAY_TIME);
+        rig.send(StateMsg::Deadline).await;
+        rig.settle().await;
+        drained(&mut rx1);
+        drained(&mut rx2);
+        rig.input(1, keys).await;
+        rig.settle().await;
+        let (own, errored) = drained(&mut rx1);
+        assert!(!errored, "{text}: no Error is sent");
+        let row = own.iter().rev().find_map(bottom).expect(text);
+        assert_eq!(row, (as_drawn(text), true), "{text}");
+        let (other, _) = drained(&mut rx2);
+        assert!(!other.iter().any(shows_a_message), "{text}: leaked");
+    }
+}
+
+#[tokio::test]
+async fn a_binding_that_succeeds_shows_no_message() {
+    let rig = Rig::start();
+    let (mut rx, _pane) = rig.create_with_pane().await;
+    drained(&mut rx);
+    rig.input(1, b"\x02c").await;
+    rig.settle().await;
+    let (shown, errored) = drained(&mut rx);
+    assert!(!errored && !shown.iter().any(shows_a_message));
+}
+
+#[tokio::test]
+async fn a_failed_command_line_shows_no_message() {
+    let rig = Rig::start();
+    let mut viewer = rig.create(1).await;
+    let mut cli = rig.connect(2, OUTBOX).await;
+    drained(&mut viewer);
+    rig.request(2, command(&["select-window", "-t", "9"], None))
+        .await;
+    assert_eq!(
+        result(&mut cli).await.as_deref(),
+        Some("can't find window: 9")
+    );
+    rig.settle().await;
+    let (shown, _) = drained(&mut viewer);
+    assert!(!shown.iter().any(shows_a_message));
+}
