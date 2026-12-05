@@ -6,7 +6,7 @@
 
 use flummux_protocol::ServerMessage;
 
-use super::human;
+use super::request::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
 use crate::command::{Command, CommandError, Outcome, Requester};
 use crate::model::{ClientId, Focus, PaneId};

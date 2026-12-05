@@ -1,0 +1,336 @@
+//! How the state task answers each message: client requests and key presses
+//! become commands run as the human.
+
+use flummux_protocol::{ClientMessage, ServerMessage, Size};
+
+use super::{Flow, StateMsg, UNATTACHED_SIZE};
+use crate::bindings::{Binding, command_for, send_keys_command};
+use crate::command::{Actor, Command, CommandError, Outcome, Requester};
+use crate::keys::InputAction;
+use crate::model::{ClientId, Focus};
+use crate::pty::PaneEvent;
+use crate::state::{StartReply, State};
+
+/// [`Flow::Removed`] when a session `ended`, else [`Flow::Continue`].
+fn removed_if(ended: bool) -> Flow {
+    if ended { Flow::Removed } else { Flow::Continue }
+}
+
+/// The actor a client's requests run as.
+pub(super) fn human(client: ClientId) -> Actor {
+    Actor::Human { client }
+}
+
+/// The reply a client gets for a successful command, if any.
+fn reply(outcome: Outcome) -> Option<ServerMessage> {
+    match outcome {
+        Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated { name }),
+        Outcome::Attached { name, .. } => Some(ServerMessage::Attached { name }),
+        Outcome::Detached
+        | Outcome::Resized
+        | Outcome::InputSent
+        | Outcome::PaneCreated { .. }
+        | Outcome::WindowCreated { .. }
+        | Outcome::WindowSelected { .. }
+        | Outcome::PaneSelected { .. }
+        | Outcome::PaneResized
+        | Outcome::ZoomToggled { .. }
+        | Outcome::PaneKilled
+        | Outcome::PaneBroken { .. }
+        | Outcome::PaneScrolled
+        | Outcome::MessageShown
+        | Outcome::ReloadQueued => None,
+    }
+}
+
+impl State {
+    /// Handles one message. Nothing a client or pane sends can make this
+    /// fail: problems are replied to or logged.
+    pub(super) fn handle(&mut self, msg: StateMsg) -> Flow {
+        match msg {
+            StateMsg::ClientConnected { client, tx } => {
+                self.add_client(client, tx, UNATTACHED_SIZE);
+                Flow::Continue
+            }
+            StateMsg::ClientRequest { client, msg } => {
+                self.client_request(client, msg);
+                Flow::Continue
+            }
+            StateMsg::ClientGone { client } => {
+                // Only a removal may end the server: an unregistered client
+                // leaving must not stop a server that has just started.
+                if !self.has_client(client) {
+                    tracing::debug!(%client, "unknown client gone");
+                    return Flow::Continue;
+                }
+                self.remove_client(client);
+                Flow::Removed
+            }
+            StateMsg::Pane(PaneEvent::Output { pane, bytes, next }) => {
+                self.pane_read(pane, bytes, next);
+                Flow::Continue
+            }
+            StateMsg::Pane(PaneEvent::Exited { pane }) => {
+                removed_if(self.tracking_focus(|state| state.process_exited(pane)))
+            }
+            StateMsg::PaneStarted { pane, result } => {
+                removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))
+            }
+            StateMsg::OutboxDrained { client } => {
+                // The render after every batch offers the owed host modes.
+                tracing::trace!(%client, "outbox drained");
+                Flow::Continue
+            }
+            StateMsg::ConnectionEnded => Flow::Continue,
+            StateMsg::Tick => {
+                self.tick();
+                Flow::Continue
+            }
+            StateMsg::Deadline => {
+                self.on_deadline();
+                Flow::Continue
+            }
+            StateMsg::Turn => {
+                self.take_turn();
+                Flow::Continue
+            }
+            StateMsg::ConfigLoaded { seq, result } => {
+                self.config_loaded(seq, *result);
+                Flow::Continue
+            }
+            #[cfg(test)]
+            StateMsg::Highlight { pane, on } => {
+                self.set_highlight(pane, on);
+                Flow::Continue
+            }
+            StateMsg::Shutdown => {
+                self.notify_shutdown();
+                Flow::Stop
+            }
+        }
+    }
+
+    /// Translates a client request into commands and replies with the
+    /// result.
+    fn client_request(&mut self, client: ClientId, msg: ClientMessage) {
+        // A request can arrive after its client was removed (for example
+        // when its outbox was found closed); it must not act for nobody.
+        if !self.has_client(client) {
+            tracing::debug!(%client, "request from an unknown client ignored");
+            return;
+        }
+        let result = match msg {
+            ClientMessage::Hello { .. } => Ok(Some(ServerMessage::Error {
+                message: "unexpected hello: the handshake is already done".to_owned(),
+            })),
+            ClientMessage::NewSession {
+                name,
+                command,
+                cwd,
+                size,
+                attach,
+            } => self.new_session_request(client, name, command, cwd, size, attach),
+            ClientMessage::AttachSession { target, size } => {
+                self.attach_request(client, target, size)
+            }
+            ClientMessage::Input(bytes) => {
+                let actions = self.feed_keys(client, &bytes);
+                if let Err(err) = self.act_on(client, actions) {
+                    tracing::debug!(%client, "key press failed: {err}");
+                }
+                Ok(None)
+            }
+            ClientMessage::Resize(size) => {
+                let size = Size::new(size.cols, size.rows);
+                let cmd = Command::ResizeClient { client, size };
+                self.dispatch(&human(client), cmd).map(reply)
+            }
+            ClientMessage::Command { args, pane } => {
+                Ok(self.command_line_request(client, &args, pane))
+            }
+        };
+        match result {
+            Ok(Some(msg @ ServerMessage::Attached { .. })) => {
+                self.send_to(client, msg);
+                self.send_host_modes(client);
+            }
+            Ok(Some(msg)) => self.send_to(client, msg),
+            Ok(None) => {}
+            Err(err) => {
+                let message = err.to_string();
+                self.send_to(client, ServerMessage::Error { message });
+            }
+        }
+    }
+
+    /// Creates a session and, if asked, attaches the client to it. The reply
+    /// is `Attached`, at once, when attaching. Otherwise the client is owed
+    /// `SessionCreated`, or the error, once the session's first pane has
+    /// started or failed to.
+    fn new_session_request(
+        &mut self,
+        client: ClientId,
+        name: Option<String>,
+        command: Option<Vec<String>>,
+        cwd: Option<std::path::PathBuf>,
+        size: Size,
+        attach: bool,
+    ) -> Result<Option<ServerMessage>, CommandError> {
+        let size = Size::new(size.cols, size.rows);
+        let cmd = Command::NewSession {
+            name,
+            command,
+            cwd,
+            size,
+        };
+        let outcome = self.dispatch(&human(client), cmd)?;
+        let Outcome::SessionCreated { name, pane, .. } = outcome else {
+            return Ok(reply(outcome));
+        };
+        if !attach {
+            self.owe_start_reply(pane, client, StartReply::SessionCreated { name });
+            return Ok(None);
+        }
+        self.attach_request(client, Some(name), size)
+    }
+
+    /// Records the client's real size, then attaches it, so the session is
+    /// sized for it before its first frame.
+    fn attach_request(
+        &mut self,
+        client: ClientId,
+        target: Option<String>,
+        size: Size,
+    ) -> Result<Option<ServerMessage>, CommandError> {
+        let size = Size::new(size.cols, size.rows);
+        self.dispatch(&human(client), Command::ResizeClient { client, size })?;
+        let outcome = self.dispatch(&human(client), Command::AttachClient { client, target })?;
+        Ok(reply(outcome))
+    }
+
+    /// Takes down the messages whose time is up, and acts on every Escape the
+    /// clients held that is now due, as if it had just been typed.
+    fn on_deadline(&mut self) {
+        self.expire_messages();
+        self.expire_syncs();
+        for (client, actions) in self.expire_keys() {
+            if let Err(err) = self.act_on(client, actions) {
+                tracing::debug!(%client, "key press failed: {err}");
+            }
+        }
+    }
+
+    /// Acts on what `client`'s input decoded to, in order, so bytes typed
+    /// after a detach go nowhere.
+    ///
+    /// Shows one failure per batch on the client's screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
+    pub(crate) fn act_on(
+        &mut self,
+        client: ClientId,
+        actions: Vec<InputAction>,
+    ) -> Result<(), CommandError> {
+        let mut failed_key = None;
+        let mut refused = None;
+        let mut lost = None;
+        for action in actions {
+            let Some(focus) = self.focus(client) else {
+                continue;
+            };
+            if let InputAction::Mouse(event) = action {
+                self.mouse(client, event);
+                continue;
+            }
+            if let InputAction::Focus(gained) = action {
+                self.host_focus(client, gained);
+                continue;
+            }
+            let is_key = matches!(action, InputAction::Key { .. });
+            let Some(cmd) = self.command_for_action(client, focus, action) else {
+                continue;
+            };
+            // A failure must not stop later actions, such as a detach, so
+            // the one to report is kept until every action has run.
+            let Err(err) = self.dispatch(&human(client), cmd) else {
+                continue;
+            };
+            if is_key {
+                if let Some(replaced) = failed_key.replace(err) {
+                    tracing::debug!(%client, "key press failed: {replaced}");
+                }
+            } else if let (CommandError::PaneBusy(pane), None) = (&err, refused) {
+                refused = Some(*pane);
+            } else if let Some(dropped) = lost.replace(err) {
+                tracing::debug!(%client, "key press failed: {dropped}");
+            }
+        }
+        let busy = refused.map(CommandError::PaneBusy);
+        if let (Some(_), Some(busy)) = (&failed_key, &busy) {
+            tracing::debug!(%client, "key press failed: {busy}");
+        }
+        if let Some(err) = failed_key.or(busy) {
+            if let Some(lost) = &lost {
+                tracing::debug!(%client, "key press failed: {lost}");
+            }
+            self.show_failed_key(client, &err);
+            return Err(err);
+        }
+        lost.map_or(Ok(()), Err)
+    }
+
+    /// The command `action` stands for when `client` is looking at `focus`,
+    /// or `None` for a key that is unbound or has nothing to run.
+    fn command_for_action(
+        &self,
+        client: ClientId,
+        focus: Focus,
+        action: InputAction,
+    ) -> Option<Command> {
+        match action {
+            InputAction::Mouse(_) | InputAction::Focus(_) => None,
+            InputAction::Forward(bytes) => Some(Command::SendInput {
+                pane: focus.pane,
+                bytes,
+                typed: true,
+            }),
+            InputAction::Key { key, table } => {
+                let Some(bound) = self.binding(key, table) else {
+                    tracing::trace!(?key, ?table, "key is not bound");
+                    return None;
+                };
+                let binding = self.resolve_binding(&bound.binding, focus)?;
+                self.command_for_binding(binding, Requester::Attached(client), focus)
+            }
+        }
+    }
+
+    /// The command a resolved `binding` stands for when `requester` is
+    /// looking at `focus`, or `None` when it has nothing to run. Key presses
+    /// and command lines both come through here.
+    pub(crate) fn command_for_binding(
+        &self,
+        binding: &Binding,
+        requester: Requester,
+        focus: Focus,
+    ) -> Option<Command> {
+        let pane = focus.pane;
+        match binding {
+            Binding::SendPrefix { second } => {
+                let byte = if *second {
+                    self.prefix2_byte()
+                } else {
+                    Some(self.prefix_byte())
+                };
+                byte.map(|byte| Command::SendInput {
+                    pane,
+                    bytes: vec![byte],
+                    typed: true,
+                })
+            }
+            Binding::SendKeys(keys) => send_keys_command(pane, keys, self.pane_modes(pane)?),
+            binding => command_for(binding, requester, focus),
+        }
+    }
+}

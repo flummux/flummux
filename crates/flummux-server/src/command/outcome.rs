@@ -1,0 +1,167 @@
+//! What comes back from a command: [`Outcome`] on success, [`CommandError`] on failure.
+
+use std::path::PathBuf;
+
+use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::policy::Denied;
+use crate::pty::SpawnError;
+
+/// What a successful command did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// A session was created.
+    SessionCreated {
+        /// Its id.
+        session: SessionId,
+        /// Its name.
+        name: String,
+        /// Its first pane.
+        pane: PaneId,
+    },
+    /// A client now shows a session.
+    Attached {
+        /// The session's id.
+        session: SessionId,
+        /// The session's name.
+        name: String,
+    },
+    /// A client was detached.
+    Detached,
+    /// A client's size was recorded.
+    Resized,
+    /// Input was queued for the pane.
+    InputSent,
+    /// A pane was split.
+    PaneCreated {
+        /// The new pane.
+        pane: PaneId,
+    },
+    /// A window was opened.
+    WindowCreated {
+        /// The new window.
+        window: WindowId,
+        /// Its pane.
+        pane: PaneId,
+    },
+    /// A session's active window is this one.
+    WindowSelected {
+        /// The selected window.
+        window: WindowId,
+    },
+    /// A window's active pane is this one.
+    PaneSelected {
+        /// The selected pane.
+        pane: PaneId,
+    },
+    /// A pane's border was moved.
+    PaneResized,
+    /// A window's zoom was toggled.
+    ZoomToggled {
+        /// Whether the window is now zoomed.
+        zoomed: bool,
+    },
+    /// A pane was closed.
+    PaneKilled,
+    /// A pane was moved into a window of its own.
+    PaneBroken {
+        /// The new window.
+        window: WindowId,
+    },
+    /// A pane's view was moved.
+    PaneScrolled,
+    /// A message was put on a client's screen.
+    MessageShown,
+    /// A configuration reload was queued; the result is applied when the
+    /// file has been read.
+    ReloadQueued,
+}
+
+/// Why a command failed. Messages are user-facing.
+#[derive(Debug, thiserror::Error)]
+pub enum CommandError {
+    /// Policy refused the actor.
+    #[error("{} denied: {}", .0.kind, .0.reason)]
+    Denied(Denied),
+    /// A session with this name exists.
+    #[error("duplicate session: {0}")]
+    DuplicateSession(String),
+    /// The requested name cannot be used.
+    #[error("invalid session name: {0:?}")]
+    InvalidSessionName(String),
+    /// There is nothing to attach to.
+    #[error("no sessions")]
+    NoSessions,
+    /// No session has this name.
+    #[error("can't find session: {0}")]
+    SessionNotFound(String),
+    /// No client has this id.
+    #[error("can't find client: {0}")]
+    ClientNotFound(ClientId),
+    /// No pane has this id.
+    #[error("can't find pane: {0}")]
+    PaneNotFound(PaneId),
+    /// No session has this id.
+    #[error("can't find session: {0}")]
+    UnknownSession(SessionId),
+    /// No window has this id.
+    #[error("can't find window: {0}")]
+    WindowNotFound(WindowId),
+    /// The session has no window with this index.
+    #[error("can't find window: {0}")]
+    WindowIndexNotFound(u32),
+    /// The session has no window that was active before the current one.
+    #[error("no last window")]
+    NoLastWindow,
+    /// The window has no pane that was active before the current one.
+    #[error("no last pane")]
+    NoLastPane,
+    /// The pane has too few cells to split.
+    #[error("pane {0} is too small to split")]
+    PaneTooSmall(PaneId),
+    /// `break-pane` on a window's only pane.
+    #[error("can't break with only one pane")]
+    OnlyPane,
+    /// The pane's input backlog has no room for the write.
+    #[error("pane {0} is busy")]
+    PaneBusy(PaneId),
+    /// `source-file` named no file and the server has none of its own.
+    #[error("no config file to reload")]
+    NoConfigFile,
+    /// `source-file` named a path that is not absolute.
+    #[error("source-file needs an absolute path: {}", .0.display())]
+    RelativeConfigPath(PathBuf),
+    /// The pane's process could not start.
+    #[error(transparent)]
+    Spawn(#[from] SpawnError),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_errors_read_like_tmux() {
+        assert_eq!(
+            CommandError::UnknownSession(SessionId(9)).to_string(),
+            "can't find session: $9"
+        );
+        assert_eq!(
+            CommandError::PaneTooSmall(PaneId(2)).to_string(),
+            "pane %2 is too small to split"
+        );
+        assert_eq!(
+            CommandError::WindowNotFound(WindowId(3)).to_string(),
+            "can't find window: @3"
+        );
+        assert_eq!(
+            CommandError::WindowIndexNotFound(3).to_string(),
+            "can't find window: 3"
+        );
+        assert_eq!(
+            CommandError::OnlyPane.to_string(),
+            "can't break with only one pane"
+        );
+        assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
+        assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");
+    }
+}
