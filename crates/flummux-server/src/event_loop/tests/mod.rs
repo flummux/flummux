@@ -10,7 +10,7 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
-use crate::pty::INPUT_BACKLOG;
+use crate::pty::{INPUT_BACKLOG, NextRead};
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
 use crate::testing::{
@@ -108,8 +108,13 @@ impl Rig {
 
     async fn output(&self, bytes: &[u8]) {
         let bytes = bytes.to_vec();
-        self.send(StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes }))
-            .await;
+        let next = NextRead::new().0;
+        self.send(StateMsg::Pane(PaneEvent::Output {
+            pane: PANE,
+            bytes,
+            next,
+        }))
+        .await;
     }
 
     /// Connects client `n`, sends `join` and checks it is attached with a
@@ -258,7 +263,12 @@ fn text(run: &CellRun) -> String {
 fn numbered_lines() -> impl Iterator<Item = StateMsg> {
     (0..50).map(|i| {
         let bytes = format!("\r\n{i}").into_bytes();
-        StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes })
+        let next = NextRead::new().0;
+        StateMsg::Pane(PaneEvent::Output {
+            pane: PANE,
+            bytes,
+            next,
+        })
     })
 }
 

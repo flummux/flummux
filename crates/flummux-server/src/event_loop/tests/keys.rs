@@ -253,7 +253,12 @@ fn deadline_releases_a_held_update() {
     let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (_client, mut rx) = attach_client(&mut state);
     let bytes = b"\x1b[?2026hx".to_vec();
-    state.handle(StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes }));
+    let next = NextRead::new().0;
+    state.handle(StateMsg::Pane(PaneEvent::Output {
+        pane: PANE,
+        bytes,
+        next,
+    }));
     state.render_dirty();
     while rx.try_recv().is_ok() {}
     clock.advance(Duration::from_millis(150));

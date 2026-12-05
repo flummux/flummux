@@ -464,8 +464,9 @@ impl State {
                 self.remove_client(client);
                 Flow::Removed
             }
-            StateMsg::Pane(PaneEvent::Output { pane, bytes }) => {
+            StateMsg::Pane(PaneEvent::Output { pane, bytes, next }) => {
                 self.pane_output(pane, &bytes);
+                drop(next);
                 Flow::Continue
             }
             StateMsg::Pane(PaneEvent::Exited { pane }) => {
