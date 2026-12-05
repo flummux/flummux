@@ -209,7 +209,7 @@ the option.
 **Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
 thin pointer that is null when there are none; a cell that has marks also
 allocates 16 bytes plus 4 per mark. History lines keep their cells
-only up to the last non-blank one (a cell equal to `Cell::default()` that
+only up to the last non-blank one (a blank cell equals `Cell::default()` and
 carries no end: no wrap and no wide-character padding), and empty lines share
 one row. Reflow pads lines back to the width
 while it runs, so a resize briefly holds every line at full width. Measured
