@@ -128,7 +128,7 @@ pub(crate) fn set_ansi(emu: &mut Emulator, params: &Params, on: bool) {
 }
 
 /// DECSET and DECRST: sets or resets each listed mode. Setting or resetting
-/// origin mode homes the cursor, and column mode clears the screen.
+/// origin mode homes the cursor, and column mode clears the screen and homes the cursor.
 pub(crate) fn set_private(emu: &mut Emulator, params: &Params, on: bool) {
     for mode in params.iter().filter_map(|p| p.first()) {
         private(emu, *mode, on);
@@ -446,5 +446,29 @@ mod tests {
         let t = term(6, 4, b"\x1b[2;3r\x1b[?3l\x1b[4;1H\n\x1b[Hx");
         assert_eq!(text(&t, 0), "x");
         assert_eq!(at(&t), (0, 1));
+    }
+
+    /// X28: alacritty resets the region for DECCOLM through DECSTBM, which
+    /// ignores a one-row region, so on a one-row screen it clears the row
+    /// but leaves the cursor where it was, a pending wrap included.
+    /// flummux-term homes it on every screen.
+    #[test]
+    fn x28_column_mode_homes_the_cursor_on_a_one_row_screen() {
+        for mode in [&b"\x1b[?3h"[..], b"\x1b[?3l"] {
+            let t = term(10, 1, &[b"abc", mode].concat());
+            assert_eq!(rows(&t), [""], "{mode:?}");
+            assert_eq!(at(&t), (0, 0), "{mode:?}");
+        }
+        let t = term(5, 1, b"abcde\x1b[?3hx");
+        assert_eq!(rows(&t), ["x"]);
+        assert_eq!(at(&t), (0, 1));
+        assert_eq!(t.scroll_position(), (0, 0));
+        let t = term(10, 1, b"\x1b[?6habc\x1b[?3hx");
+        assert_eq!(rows(&t), ["x"]);
+        let t = term(10, 1, b"\x1b[?1049habc\x1b[?3lx");
+        assert_eq!(rows(&t), ["x"]);
+        assert_eq!(at(&t), (0, 1));
+        let t = term(6, 4, b"\x1b[2;3r\x1b[?6h\x1b[3;4H\x1b[?3hx\x1b[4;1Hy");
+        assert_eq!(rows(&t), ["x", "", "", "y"]);
     }
 }
