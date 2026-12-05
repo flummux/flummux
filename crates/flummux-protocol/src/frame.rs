@@ -10,7 +10,8 @@ pub const MAX_ROWS: u16 = 256;
 /// Most combining marks kept on one cell.
 ///
 /// The emulator keeps at most this many marks on a cell, which keeps a frame
-/// of worst-case cells within one message.
+/// of worst-case cells within one message, and decoding rejects a cell with
+/// more.
 pub const MAX_ZEROWIDTH: usize = 16;
 
 /// A terminal size in cells. Both dimensions are always between one and
@@ -207,9 +208,33 @@ impl Serialize for Marks {
     }
 }
 
+/// Decoding rejects more than [`MAX_ZEROWIDTH`] marks: no emulator cell holds
+/// more, and a client keeps unpainted cells, so an uncapped cell would let a
+/// peer pin memory well beyond one message.
 impl<'de> Deserialize<'de> for Marks {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Marks, D::Error> {
-        Vec::<char>::deserialize(deserializer).map(Marks::from)
+        deserializer.deserialize_seq(MarksVisitor)
+    }
+}
+
+struct MarksVisitor;
+
+impl<'de> serde::de::Visitor<'de> for MarksVisitor {
+    type Value = Marks;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "at most {MAX_ZEROWIDTH} combining marks")
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Marks, A::Error> {
+        let mut marks = Vec::new();
+        while let Some(mark) = seq.next_element::<char>()? {
+            if marks.len() == MAX_ZEROWIDTH {
+                return Err(serde::de::Error::invalid_length(MAX_ZEROWIDTH + 1, &self));
+            }
+            marks.push(mark);
+        }
+        Ok(Marks::from(marks))
     }
 }
 
@@ -368,6 +393,16 @@ mod tests {
             assert_eq!(postcard::to_stdvec(&cell).unwrap(), bytes);
             assert_eq!(postcard::from_bytes::<Cell>(bytes).unwrap(), cell);
         }
+    }
+
+    #[test]
+    fn decoding_rejects_more_marks_than_the_cap() {
+        let at_cap = Marks::from(vec!['\u{301}'; MAX_ZEROWIDTH]);
+        let bytes = postcard::to_stdvec(&at_cap).unwrap();
+        assert_eq!(postcard::from_bytes::<Marks>(&bytes).unwrap(), at_cap);
+        let over = Marks::from(vec!['\u{301}'; MAX_ZEROWIDTH + 1]);
+        let bytes = postcard::to_stdvec(&over).unwrap();
+        assert!(postcard::from_bytes::<Marks>(&bytes).is_err());
     }
 
     #[test]
