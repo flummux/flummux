@@ -364,7 +364,7 @@ repaints every row is scrolled or rewritten, so a flag marks every row and
 saves nothing. They are worth revisiting only if a case appears where frames
 are frequent and most rows stay unchanged.
 
-During a flood the server renders once per PTY read (1 KiB on macOS), not
+During a flood from one pane the server renders once per PTY read (1 KiB on macOS), not
 once per 16 ms, so frame building takes 11–84 % of the state task's time.
 Pacing frames, rendering at most once per short interval while output keeps
 arriving, is the change the profile points at: in the same runs, pacing at 4
@@ -459,8 +459,9 @@ state and exits, and the thread ends with the process.
   before any gets a second. While a read's backlog is fed across turns, the
   server renders about every 16 ms, so a frame may show a read part way
   through: a terminal draws as it goes. A read fed in one turn, which is
-  every ordinary read, ends its batch, and the batch is rendered at once. So
-  a flood of small reads is drawn once per read (see Rendering).
+  every ordinary read, leaves no backlog, so its batch ends once the inbox is
+  empty and is rendered at once. So a flood of small reads from one pane is
+  drawn about once per read (see Rendering).
 - A keystroke during a flood. Each pane's reader has one read in flight, so
   at most one `Output` per pane with output sits in the inbox ahead of a
   keystroke; the inbox's 1,024 slots and the forwarder's 64 are not what
