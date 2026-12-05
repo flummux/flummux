@@ -5,6 +5,7 @@
 mod attached;
 mod exit_line;
 mod paint;
+mod signals;
 mod terminal;
 
 pub use attached::{AttachOutcome, AttachTarget, ClientError, attach};

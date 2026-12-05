@@ -1,8 +1,8 @@
 //! The attached loop: raw input goes to the server, frames come back.
 
 use crate::paint::Painter;
+use crate::signals::{HostEvents, HostSignals, host_size};
 use crate::terminal::TerminalGuard;
-use crossterm::terminal::size as terminal_size;
 use flummux_protocol::{
     ClientMessage, CodecError, DetachReason, ServerMessage, Size, read_message, write_message,
 };
@@ -11,7 +11,6 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::UnixStream;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -78,21 +77,8 @@ pub enum ClientError {
     Server(String),
 }
 
-/// Fallback when the host terminal cannot report its size.
-const FALLBACK_SIZE: (u16, u16) = (80, 24);
-
 /// Capacity of the queue between the socket reader task and the loop.
 const SERVER_QUEUE: usize = 16;
-
-/// The host terminal's size; a terminal that cannot be queried still gets a
-/// usable attachment rather than a failure.
-fn host_size() -> Size {
-    let (cols, rows) = terminal_size().unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "cannot read the terminal size; assuming 80x24");
-        FALLBACK_SIZE
-    });
-    Size::new(cols, rows)
-}
 
 /// Raw mode plus the painter's mode mirror, undone together.
 ///
@@ -141,25 +127,19 @@ pub async fn attach(
     target: AttachTarget,
 ) -> Result<AttachOutcome, ClientError> {
     // Registered before the first size read so a resize in between is not lost.
-    let mut sigwinch = signal(SignalKind::window_change())?;
+    let signals = HostSignals::register()?;
     let mut term = HostTerminal {
         painter: Painter::new(),
         _guard: TerminalGuard::enter()?,
     };
-    write_message(&mut stream, &request(target, host_size())).await?;
-    let (tx, resizes) = mpsc::channel(4);
-    let watcher = tokio::spawn(async move {
-        while sigwinch.recv().await.is_some() {
-            if tx.send(host_size()).await.is_err() {
-                break;
-            }
-        }
-    });
+    let size = host_size();
+    write_message(&mut stream, &request(target, size)).await?;
+    let (events, watcher) = signals.spawn(size);
     let result = run_attached(
         stream,
         tokio::io::stdin(),
         &mut io::stdout(),
-        resizes,
+        events,
         &mut term.painter,
     )
     .await;
@@ -284,7 +264,7 @@ pub(crate) async fn run_attached<S, I, O>(
     conn: S,
     input: I,
     out: &mut O,
-    resizes: mpsc::Receiver<Size>,
+    events: HostEvents,
     painter: &mut Painter,
 ) -> Result<AttachOutcome, ClientError>
 where
@@ -292,7 +272,7 @@ where
     I: AsyncRead + Unpin,
     O: Write,
 {
-    let result = event_loop(conn, input, out, resizes, painter).await;
+    let result = event_loop(conn, input, out, events, painter).await;
     if let Err(e) = painter.reset_modes(out) {
         tracing::warn!(error = %e, "failed to reset terminal modes");
     }
@@ -303,7 +283,7 @@ async fn event_loop<S, I, O>(
     conn: S,
     mut input: I,
     out: &mut O,
-    mut resizes: mpsc::Receiver<Size>,
+    mut events: HostEvents,
     painter: &mut Painter,
 ) -> Result<AttachOutcome, ClientError>
 where
@@ -338,8 +318,8 @@ where
                 }
                 n => ClientMessage::Input(buf[..n].to_vec()),
             },
-            size = resizes.recv(), if resizes_open => if let Some(size) = size {
-                ClientMessage::Resize(Size::new(size.cols, size.rows))
+            changed = events.size.changed(), if resizes_open => if changed.is_ok() {
+                ClientMessage::Resize(*events.size.borrow_and_update())
             } else {
                 resizes_open = false;
                 continue;
@@ -360,6 +340,7 @@ mod tests {
     use std::future::Future;
     use std::time::Duration;
     use tokio::io::DuplexStream;
+    use tokio::sync::watch;
 
     struct Run {
         result: Result<AttachOutcome, ClientError>,
@@ -426,16 +407,16 @@ mod tests {
         Fut: Future<Output = Vec<ClientMessage>>,
     {
         let (client, server) = tokio::io::duplex(64 * 1024);
-        let (tx, rx) = mpsc::channel(8);
-        for size in resizes {
-            tx.send(*size).await.unwrap();
+        let (tx, size) = watch::channel(Size::new(80, 24));
+        for resize in resizes {
+            tx.send(*resize).unwrap();
         }
         drop(tx);
         let mut out = Vec::new();
         let mut painter = Painter::new();
         let both = async {
             tokio::join!(
-                run_attached(client, input, &mut out, rx, &mut painter),
+                run_attached(client, input, &mut out, HostEvents { size }, &mut painter),
                 script(server)
             )
         };
@@ -456,6 +437,16 @@ mod tests {
             Vec::new()
         })
         .await
+    }
+
+    #[tokio::test]
+    async fn a_resize_burst_sends_only_the_latest_size() {
+        let burst = [Size::new(100, 40), Size::new(110, 45), Size::new(120, 50)];
+        let run = drive(b"", &burst, |mut s| async move {
+            serve_until(&mut s, |m| !m.is_empty()).await
+        })
+        .await;
+        assert_eq!(run.seen, [ClientMessage::Resize(Size::new(120, 50))]);
     }
 
     fn detach() -> ServerMessage {
