@@ -698,8 +698,9 @@ impl State {
     /// after a detach go nowhere.
     ///
     /// Shows one failure per batch on the client's screen: the last bound
-    /// key's failure, else a busy pane's refusal of typing. Returns it for
-    /// the caller to log, never to send back.
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
     pub(crate) fn act_on(
         &mut self,
         client: ClientId,
@@ -707,6 +708,7 @@ impl State {
     ) -> Result<(), CommandError> {
         let mut failed_key = None;
         let mut refused = None;
+        let mut lost = None;
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
@@ -734,19 +736,19 @@ impl State {
                 }
             } else if let (CommandError::PaneBusy(pane), None) = (&err, refused) {
                 refused = Some(*pane);
-            } else {
-                tracing::debug!(%client, "key press failed: {err}");
+            } else if let Some(dropped) = lost.replace(err) {
+                tracing::debug!(%client, "key press failed: {dropped}");
             }
         }
         let busy = refused.map(CommandError::PaneBusy);
         if let (Some(_), Some(busy)) = (&failed_key, &busy) {
             tracing::debug!(%client, "key press failed: {busy}");
         }
-        let Some(err) = failed_key.or(busy) else {
-            return Ok(());
-        };
-        self.show_failed_key(client, &err);
-        Err(err)
+        if let Some(err) = failed_key.or(busy) {
+            self.show_failed_key(client, &err);
+            return Err(err);
+        }
+        lost.map_or(Ok(()), Err)
     }
 
     /// The command `action` stands for when `client` is looking at `focus`,

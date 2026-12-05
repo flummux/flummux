@@ -739,6 +739,17 @@ mod tests {
     }
 
     #[test]
+    fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
+        let (mut h, _outbox) = Harness::viewing_under(Policy::safe(), 1, Size::new(80, 24));
+        h.receivers.lock().unwrap().remove(&P0);
+        assert!(matches!(
+            type_keys(&mut h, b"y"),
+            Err(CommandError::PaneNotFound(P0))
+        ));
+        assert_eq!(shown(&h), None);
+    }
+
+    #[test]
     fn an_agents_failed_command_shows_no_message() {
         let mut h = at_bound(Policy::safe());
         let split = split(9, Axis::LeftRight, false);
