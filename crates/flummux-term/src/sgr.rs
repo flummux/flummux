@@ -124,4 +124,199 @@ fn colour(values: &mut dyn Iterator<Item = u16>) -> Option<Color> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    use flummux_protocol::{Attrs, Color};
+
+    use crate::cell::Pen;
+    use crate::testing::{cell, term};
+
+    /// The pen after `bytes` have been fed to a fresh terminal, as the cell
+    /// printed next shows it.
+    fn pen(bytes: &str) -> Pen {
+        let t = term(10, 2, format!("{bytes}x").as_bytes());
+        let c = cell(&t, 0, 0);
+        Pen {
+            fg: c.fg,
+            bg: c.bg,
+            attrs: c.attrs,
+        }
+    }
+
+    /// The pen after a sequence of SGR parameters.
+    fn sgr(params: &str) -> Pen {
+        pen(&format!("\x1b[{params}m"))
+    }
+
+    fn fg(params: &str) -> Color {
+        sgr(params).fg
+    }
+
+    fn attrs(params: &str) -> Attrs {
+        sgr(params).attrs
+    }
+
+    #[test]
+    fn bold_does_not_change_the_colour_index() {
+        let t = term(10, 1, b"\x1b[1;31mx");
+        let c = cell(&t, 0, 0);
+        assert_eq!(c.fg, Color::Indexed(1));
+        assert_eq!(c.attrs, Attrs::BOLD);
+    }
+
+    #[test]
+    fn attributes_set_and_reset() {
+        let pairs = [
+            ("1", "21", Attrs::BOLD),
+            ("1", "22", Attrs::BOLD),
+            ("2", "22", Attrs::DIM),
+            ("3", "23", Attrs::ITALIC),
+            ("4", "24", Attrs::UNDERLINE),
+            ("7", "27", Attrs::REVERSE),
+            ("8", "28", Attrs::HIDDEN),
+            ("9", "29", Attrs::STRIKE),
+        ];
+        for (on, off, attr) in pairs {
+            assert_eq!(attrs(on), attr, "{on}");
+            assert_eq!(attrs(&format!("{on};{off}")), Attrs::EMPTY, "{off}");
+        }
+    }
+
+    #[test]
+    fn reset_with_21_clears_bold_only() {
+        assert_eq!(attrs("1;2;21"), Attrs::DIM);
+        assert_eq!(attrs("1;2;22"), Attrs::EMPTY);
+    }
+
+    #[test]
+    fn zero_and_no_parameters_reset_everything() {
+        let busy = "1;3;4;7;31;42";
+        assert_eq!(sgr(&format!("{busy};0")), Pen::default());
+        assert_eq!(sgr(&format!("{busy};")), Pen::default());
+        assert_eq!(pen(&format!("\x1b[{busy}m\x1b[m")), Pen::default());
+        assert_eq!(pen(&format!("\x1b[{busy}m\x1b[;m")), Pen::default());
+    }
+
+    #[test]
+    fn blink_is_never_set() {
+        assert_eq!(attrs("5"), Attrs::EMPTY);
+        assert_eq!(attrs("6"), Attrs::EMPTY);
+        assert_eq!(attrs("1;5;6;25"), Attrs::BOLD);
+    }
+
+    #[test]
+    fn every_underline_style_is_an_underline() {
+        for style in ["4", "4:1", "4:2", "4:3", "4:4", "4:5", "4:9"] {
+            assert_eq!(attrs(style), Attrs::UNDERLINE, "{style}");
+        }
+        assert_eq!(attrs("4;4:0"), Attrs::EMPTY);
+        assert_eq!(attrs("4:3;24"), Attrs::EMPTY);
+    }
+
+    #[test]
+    fn the_sixteen_colours_are_palette_indices() {
+        for n in 0..8u8 {
+            assert_eq!(fg(&format!("{}", 30 + u16::from(n))), Color::Indexed(n));
+            assert_eq!(sgr(&format!("{}", 40 + u16::from(n))).bg, Color::Indexed(n));
+            assert_eq!(fg(&format!("{}", 90 + u16::from(n))), Color::Indexed(n + 8));
+            assert_eq!(
+                sgr(&format!("{}", 100 + u16::from(n))).bg,
+                Color::Indexed(n + 8)
+            );
+        }
+        assert_eq!(fg("31;39"), Color::Default);
+        assert_eq!(sgr("41;49").bg, Color::Default);
+    }
+
+    #[test]
+    fn extended_colours_in_the_semicolon_form() {
+        assert_eq!(fg("38;5;200"), Color::Indexed(200));
+        assert_eq!(fg("38;2;1;2;3"), Color::Rgb(1, 2, 3));
+        assert_eq!(sgr("48;5;9").bg, Color::Indexed(9));
+        assert_eq!(sgr("48;2;4;5;6").bg, Color::Rgb(4, 5, 6));
+    }
+
+    #[test]
+    fn extended_colours_in_the_colon_form() {
+        assert_eq!(fg("38:5:200"), Color::Indexed(200));
+        assert_eq!(fg("38:2:1:2:3"), Color::Rgb(1, 2, 3));
+        assert_eq!(fg("38:2::1:2:3"), Color::Rgb(1, 2, 3));
+        assert_eq!(fg("38:2:7:1:2:3"), Color::Rgb(1, 2, 3));
+        assert_eq!(sgr("48:2::4:5:6").bg, Color::Rgb(4, 5, 6));
+        assert_eq!(sgr("48:5:9").bg, Color::Indexed(9));
+    }
+
+    #[test]
+    fn a_colon_colour_takes_no_later_parameter() {
+        let p = sgr("38:5:7;1");
+        assert_eq!((p.fg, p.attrs), (Color::Indexed(7), Attrs::BOLD));
+    }
+
+    #[test]
+    fn a_malformed_semicolon_colour_takes_what_it_read() {
+        assert_eq!(sgr("38;1;31").fg, Color::Indexed(1));
+        assert_eq!(sgr("38;1;1").attrs, Attrs::BOLD);
+        assert_eq!(sgr("38;5;300;31").fg, Color::Indexed(1));
+        let p = sgr("38;2;1;300;1;1");
+        assert_eq!((p.fg, p.attrs), (Color::Default, Attrs::BOLD));
+        assert_eq!(sgr("38;5").fg, Color::Default);
+        assert_eq!(sgr("1;38;2;1;2").attrs, Attrs::BOLD);
+    }
+
+    #[test]
+    fn a_malformed_colon_colour_is_ignored() {
+        for params in ["38:5:300", "38:2:1:2", "38:1:2:3", "38:", "38:5"] {
+            assert_eq!(fg(params), Color::Default, "{params}");
+        }
+    }
+
+    #[test]
+    fn the_underline_colour_is_ignored_but_takes_its_parameters() {
+        assert_eq!(sgr("58;5;1"), Pen::default());
+        assert_eq!(sgr("58;2;1;2;3"), Pen::default());
+        assert_eq!(sgr("58:2::1:2:3"), Pen::default());
+        assert_eq!(attrs("58;5;1;3"), Attrs::ITALIC);
+        assert_eq!(sgr("59"), Pen::default());
+    }
+
+    #[test]
+    fn unknown_parameters_do_nothing() {
+        for params in ["10", "11", "53", "66", "98", "108", "300", "1:2", "0:1"] {
+            assert_eq!(sgr(params), Pen::default(), "{params}");
+        }
+        assert_eq!(attrs("300;1"), Attrs::BOLD);
+    }
+
+    #[test]
+    fn more_parameters_than_the_parser_keeps_ignore_the_sequence() {
+        let thirty_two = format!("{}31", "1;".repeat(31));
+        assert_eq!(fg(&thirty_two), Color::Indexed(1));
+        let thirty_three = format!("{}31", "1;".repeat(32));
+        assert_eq!(sgr(&thirty_three), Pen::default());
+    }
+
+    #[test]
+    fn marked_sequences_are_not_sgr() {
+        for seq in ["\x1b[>1m", "\x1b[?1m", "\x1b[ 1m", "\x1b[1$m"] {
+            assert_eq!(pen(seq), Pen::default(), "{seq:?}");
+        }
+    }
+
+    #[test]
+    fn printed_cells_take_the_whole_pen() {
+        let t = term(10, 1, b"\x1b[1;3;38;5;4;48;2;1;2;3mx");
+        let c = cell(&t, 0, 0);
+        assert_eq!(c.fg, Color::Indexed(4));
+        assert_eq!(c.bg, Color::Rgb(1, 2, 3));
+        assert_eq!(c.attrs, Attrs::BOLD | Attrs::ITALIC);
+    }
+
+    #[test]
+    fn erasing_takes_the_background_only() {
+        let t = term(10, 1, b"\x1b[1;31;44mabc\x1b[1G\x1b[2X");
+        let blank = cell(&t, 0, 0);
+        assert_eq!(blank.ch, ' ');
+        assert_eq!(blank.bg, Color::Indexed(4));
+        assert_eq!(blank.fg, Color::Default);
+        assert_eq!(blank.attrs, Attrs::EMPTY);
+    }
+}
