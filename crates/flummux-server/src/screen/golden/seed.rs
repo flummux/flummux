@@ -101,6 +101,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   depends on where reads split, not on the bytes, so no feed is kept
 ///   out for it. Each composed stream's golden file was written at its own
 ///   seed's split, which the oracle got right.
+/// - X25 DECRQM answering for mode 3: composed feeds ask about it, and the
+///   files carry flummux-term's answer, so no feed is kept out.
 ///
 /// X21, CBT with no stop left of the cursor, is one of three divergences a
 /// composed stream can reach (X23 and X24 are the others): one feed clears

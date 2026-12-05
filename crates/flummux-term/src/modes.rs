@@ -83,6 +83,8 @@ impl From<bool> for State {
     reason = "each flag is a separate mode the program sets or resets on its own"
 )]
 pub(crate) struct DecModes {
+    /// Column mode (DECCOLM) was last set. The width never changes (X25).
+    column: bool,
     /// Positions are relative to the scroll region, and the cursor stays
     /// inside it.
     pub(crate) origin: bool,
@@ -107,6 +109,7 @@ pub(crate) struct DecModes {
 impl Default for DecModes {
     fn default() -> DecModes {
         DecModes {
+            column: false,
             origin: false,
             wrap: true,
             utf8_mouse: false,
@@ -142,7 +145,10 @@ pub(crate) fn set_private(emu: &mut Emulator, params: &Params, on: bool) {
 fn private(emu: &mut Emulator, mode: u16, on: bool) {
     match mode {
         APP_CURSOR => emu.modes.app_cursor = on,
-        COLUMN => edit::column_mode(emu),
+        COLUMN => {
+            emu.dec.column = on;
+            edit::column_mode(emu);
+        }
         ORIGIN => {
             emu.dec.origin = on;
             cursor::goto_origin(emu, 0, 0);
@@ -220,6 +226,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
     let modes = &emu.modes;
     match mode {
         APP_CURSOR => modes.app_cursor.into(),
+        COLUMN => emu.dec.column.into(),
         ORIGIN => emu.dec.origin.into(),
         WRAP => emu.dec.wrap.into(),
         BLINK => emu.dec.blinking.into(),
@@ -397,7 +404,7 @@ mod tests {
     fn mode_queries_answer_set_reset_and_unsupported() {
         assert_eq!(answers(b"\x1b[?25$p"), "\x1b[?25;1$y");
         assert_eq!(answers(b"\x1b[?1$p"), "\x1b[?1;2$y");
-        assert_eq!(answers(b"\x1b[?3$p"), "\x1b[?3;0$y");
+        assert_eq!(answers(b"\x1b[?2$p"), "\x1b[?2;0$y");
         assert_eq!(answers(b"\x1b[?9999$p"), "\x1b[?9999;0$y");
         assert_eq!(answers(b"\x1b[$p"), "\x1b[0;0$y");
         assert_eq!(answers(b"\x1b[4$p"), "\x1b[4;2$y");
@@ -407,6 +414,19 @@ mod tests {
             answers(b"\x1b[?1007$p\x1b[?1042$p"),
             "\x1b[?1007;1$y\x1b[?1042;1$y"
         );
+    }
+
+    /// X25: alacritty runs DECCOLM but answers DECRQM 3 as unsupported.
+    /// flummux-term reports whether it was last set or reset; neither changes
+    /// the width.
+    #[test]
+    fn x25_column_mode_is_reported_as_set_or_reset() {
+        assert_eq!(
+            answers(b"\x1b[?3$p\x1b[?3h\x1b[?3$p\x1b[?3l\x1b[?3$p"),
+            "\x1b[?3;2$y\x1b[?3;1$y\x1b[?3;2$y"
+        );
+        assert_eq!(answers(b"\x1b[?3h\x1bc\x1b[?3$p"), "\x1b[?3;2$y");
+        assert_eq!(term(6, 4, b"\x1b[?3h").size().cols, 6);
     }
 
     #[test]
