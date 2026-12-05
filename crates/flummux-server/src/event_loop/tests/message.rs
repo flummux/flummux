@@ -32,7 +32,7 @@ pub(super) fn bottom(update: &FrameUpdate) -> Option<(String, bool)> {
 }
 
 /// The newest frame queued for `rx`, if any.
-fn latest(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<FrameUpdate> {
+fn latest(rx: &mut OutboxReceiver) -> Option<FrameUpdate> {
     frames(rx).pop()
 }
 
@@ -44,7 +44,7 @@ fn assert_message_gone(update: &FrameUpdate) {
 
 /// Presses the key that shows the message and returns the bottom row it
 /// drew, with whether that row is in reverse video.
-async fn show(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>) -> (String, bool) {
+async fn show(rig: &Rig, rx: &mut OutboxReceiver) -> (String, bool) {
     rig.input(1, b"\x02m").await;
     rig.settle().await;
     let shown = latest(rx).expect("the message was drawn");
@@ -104,9 +104,22 @@ async fn message_truncated_to_width() {
     assert_eq!(row, "w".repeat(usize::from(SIZE.cols)));
 }
 
+#[tokio::test]
+async fn a_message_shown_while_the_client_is_behind_is_in_the_frame_it_takes() {
+    let rig = showing("hello");
+    let mut rx = rig.connect_real(1, 3).await;
+    rig.request(1, new_session(true)).await;
+    rig.output(b"x").await;
+    rig.input(1, b"\x02m").await;
+    rig.settle().await;
+    let it = latest(&mut rx).expect("a frame is waiting");
+    assert!(it.full, "the frames it missed were replaced by a full one");
+    assert_eq!(bottom(&it), Some((as_drawn("hello"), true)));
+}
+
 /// What a client's queued messages hold: its frames, and whether any
 /// `ServerMessage::Error` came with them.
-fn drained(rx: &mut mpsc::Receiver<ServerMessage>) -> (Vec<FrameUpdate>, bool) {
+fn drained(rx: &mut OutboxReceiver) -> (Vec<FrameUpdate>, bool) {
     let mut frames = Vec::new();
     let mut errored = false;
     while let Ok(msg) = rx.try_recv() {

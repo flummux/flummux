@@ -24,22 +24,23 @@ async fn closed_outbox_is_treated_as_client_gone() {
     rig.ends().await;
 }
 
-/// Stalls client 1 (its outbox fills with frames it never reads, one per
-/// output handled on its own), has `event` handled while it is stalled, then
-/// drains the backlog and asserts the outbox is closed: the server dropped
-/// the client rather than leaving it connected with its `Detached` lost.
+/// Stalls client 1 (its outbox has room for one message, which `Attached`
+/// takes while it reads nothing), has `event` handled while it is stalled,
+/// then drains the backlog and asserts the outbox is closed: the server
+/// dropped the client rather than leaving it connected with its `Detached`
+/// lost.
 async fn stalled_client_after(event: StateMsg) -> Rig {
     let rig = Rig::start();
-    let mut rx = rig.create(1).await;
-    for _ in 0..OUTBOX {
-        rig.output(b"x").await;
-        rig.settle().await;
-    }
+    let mut rx = rig.connect_real(1, 1).await;
+    rig.request(1, new_session(true)).await;
+    rig.settle().await;
     rig.send(event).await;
     rig.settle().await;
-    for _ in 0..OUTBOX {
-        assert!(matches!(recv(&mut rx).await, ServerMessage::Frame(_)));
-    }
+    assert!(matches!(
+        recv(&mut rx).await,
+        ServerMessage::Attached { .. }
+    ));
+    assert!(matches!(recv(&mut rx).await, ServerMessage::Frame(_)));
     let end = timeout(GUARD, rx.recv()).await.expect("outbox closes");
     assert_eq!(end, None);
     rig
@@ -66,6 +67,27 @@ async fn stalled_client_is_dropped_when_it_detaches() {
     let name = "w".to_owned();
     let attached = ServerMessage::Attached { name };
     assert_new_client_reply(&rig, 2, attach_session("w", SIZE), attached).await;
+}
+
+#[tokio::test]
+async fn a_frame_waiting_when_the_session_ends_comes_before_detached() {
+    let rig = Rig::start();
+    let mut rx = rig.create_unread(1).await;
+    rig.settle().await;
+    rig.output(b"x").await;
+    rig.settle().await;
+    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
+        .await;
+    rig.settle().await;
+    let told = queued(&mut rx);
+    let (latest, rest) = waiting_frame(&told);
+    assert!(latest.full && draws(latest, 0, 0, 'x'), "{latest:?}");
+    let reason = DetachReason::SessionExited;
+    assert_eq!(
+        rest,
+        [ServerMessage::Detached { reason }],
+        "Detached is last"
+    );
 }
 
 #[tokio::test]
@@ -132,12 +154,12 @@ async fn pending_connection_keeps_an_emptied_server_alive() {
 
 #[tokio::test]
 async fn registration_queued_behind_the_last_removal_keeps_the_server_alive() {
-    let (tx, rx) = mpsc::channel(OUTBOX);
+    let (tx, rx) = outbox::recording(OUTBOX);
     let gone = ClientId(1);
     let rig = Rig::start_with(vec![
         StateMsg::ClientConnected {
             client: gone,
-            tx: mpsc::channel(OUTBOX).0,
+            tx: outbox::recording(OUTBOX).0,
         },
         StateMsg::ClientGone { client: gone },
         StateMsg::ClientConnected {

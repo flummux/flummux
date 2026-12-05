@@ -169,9 +169,9 @@ impl State {
 mod tests {
     use std::path::PathBuf;
 
+    use crate::outbox::OutboxReceiver;
     use flummux_config::{Agents, ConfigSource, InputMode};
     use flummux_protocol::ServerMessage;
-    use tokio::sync::mpsc;
 
     use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
     use super::*;
@@ -375,7 +375,7 @@ mod tests {
     }
 
     /// Client 1, attached, whose server reads `/path/config.toml`.
-    fn viewing_reloader() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn viewing_reloader() -> (Harness, OutboxReceiver) {
         let (mut h, outbox) = Harness::viewing(INPUT_BACKLOG);
         h.state.reload.source = Some(source("/path/config.toml"));
         (h, outbox)
@@ -466,13 +466,13 @@ mod tests {
     }
 
     /// A command-line client 2, next to the viewing client 1.
-    fn with_cli() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn with_cli() -> (Harness, OutboxReceiver) {
         let (mut h, _outbox) = viewing_reloader();
         let cli = h.client(2, 80, 24);
         (h, cli)
     }
 
-    fn results(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<Option<String>> {
+    fn results(rx: &mut OutboxReceiver) -> Vec<Option<String>> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|msg| match msg {
                 ServerMessage::CommandResult { error } => Some(error),

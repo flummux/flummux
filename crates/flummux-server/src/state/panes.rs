@@ -171,9 +171,9 @@ fn refocus(window: &mut Window, dead: PaneId, order: &[PaneId]) {
 
 #[cfg(test)]
 mod tests {
+    use crate::outbox::OutboxReceiver;
     use flummux_config::InputMode;
     use flummux_protocol::{ServerMessage, Size};
-    use tokio::sync::mpsc;
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
@@ -517,7 +517,7 @@ mod tests {
     }
 
     /// A person's `%0` beside agent 7's `%1`, which the person has selected.
-    fn agent_7_pane_selected() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn agent_7_pane_selected() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         assert_eq!(h.agent_split(7, 0), P1);
         h.human_selects(1);

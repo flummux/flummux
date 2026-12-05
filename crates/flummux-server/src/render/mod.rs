@@ -1,8 +1,9 @@
 //! Per-client frame composition and cell diffing.
 //!
 //! A client sees its session's window: panes joined by borders, composed into
-//! one [`Grid`]. The server keeps the last grid it sent to each client and
-//! ships only what changed.
+//! one [`Grid`]. The server keeps the last grid it offered to each client and
+//! ships only what changed, or a full frame to a client that has not taken
+//! the previous one.
 
 mod compose;
 mod glyphs;

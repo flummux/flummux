@@ -5,12 +5,12 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use flummux_protocol::{Cell, ServerMessage, Size};
-use tokio::sync::mpsc;
+use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
 use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
+use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::Grid;
 use crate::screen::{Screen, line_cells};
@@ -233,18 +233,19 @@ pub(crate) enum HostModesSent {
 
 /// A connected client as the state sees it.
 pub(crate) struct ClientEntry {
-    /// Where messages for this client go. Only ever `try_send` to it.
-    pub(crate) tx: mpsc::Sender<ServerMessage>,
+    /// Where messages for this client go. Never waits.
+    pub(crate) tx: OutboxSender,
     /// The client's terminal size.
     pub(crate) size: Size,
     /// The session it shows, if any.
     pub(crate) attached: Option<SessionId>,
-    /// Whether its next frame must be a full one rather than a diff.
+    /// Whether its next frame must be a full one rather than a diff: set
+    /// when it attaches, resizes or the config is reloaded.
     pub(crate) needs_full: bool,
     /// Whether it is owed `HostModes`, and what it was last sent.
     pub(crate) host_modes: HostModesSent,
-    /// The last frame the client was sent, which the next one is diffed
-    /// against.
+    /// The last frame handed to its outbox, which the next one is diffed
+    /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,

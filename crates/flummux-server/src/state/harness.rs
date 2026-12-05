@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use crate::outbox::{self, OutboxReceiver};
 use flummux_protocol::{ServerMessage, Size};
-use tokio::sync::mpsc;
 
 use super::{Limits, State};
 pub(super) use crate::command::Command;
@@ -126,13 +126,13 @@ impl Harness {
 
     /// Client 1 (80x24) attached to session `a`, whose pane's input backlog
     /// holds `backlog_bytes` bytes. The receiver is client 1's outbox.
-    pub(super) fn viewing(backlog_bytes: usize) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    pub(super) fn viewing(backlog_bytes: usize) -> (Harness, OutboxReceiver) {
         Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
     }
 
     /// A [`Harness::safe`] with clients 1 and 2 at 80x24 and the person's
     /// session `a`, attached by neither.
-    pub(super) fn two_clients_and_a() -> (Harness, [mpsc::Receiver<ServerMessage>; 2]) {
+    pub(super) fn two_clients_and_a() -> (Harness, [OutboxReceiver; 2]) {
         let mut h = Harness::safe();
         let rxs = [h.client(1, 80, 24), h.client(2, 80, 24)];
         h.create(Some("a"));
@@ -141,7 +141,7 @@ impl Harness {
 
     /// Like [`Harness::viewing`], with agent 7's pane `%1` split off the
     /// person's `%0` without focus.
-    pub(super) fn viewing_agent_split() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    pub(super) fn viewing_agent_split() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         assert_eq!(h.agent_split(7, 0), PaneId(1));
         (h, rx)
@@ -149,9 +149,7 @@ impl Harness {
 
     /// Like [`Harness::viewing`], with each `(pane, axis, focus)` split
     /// then run as a human, in order.
-    pub(super) fn viewing_split(
-        splits: &[(u32, Axis, bool)],
-    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    pub(super) fn viewing_split(splits: &[(u32, Axis, bool)]) -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.splits(splits);
         h.settle();
@@ -159,7 +157,7 @@ impl Harness {
     }
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
-    pub(super) fn viewed_twice(second: Size) -> (Harness, [mpsc::Receiver<ServerMessage>; 2]) {
+    pub(super) fn viewed_twice(second: Size) -> (Harness, [OutboxReceiver; 2]) {
         let mut h = Harness::safe();
         let rxs = [h.client(1, 80, 24), h.client(2, second.cols, second.rows)];
         h.create(Some("a"));
@@ -170,10 +168,7 @@ impl Harness {
     }
 
     /// Like [`Harness::viewing`], with client 1 at `size`.
-    pub(super) fn viewing_sized(
-        backlog_bytes: usize,
-        size: Size,
-    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    pub(super) fn viewing_sized(backlog_bytes: usize, size: Size) -> (Harness, OutboxReceiver) {
         Harness::viewing_under(Policy::safe(), backlog_bytes, size)
     }
 
@@ -182,7 +177,7 @@ impl Harness {
         policy: Policy,
         backlog_bytes: usize,
         size: Size,
-    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    ) -> (Harness, OutboxReceiver) {
         let mut h = Harness::new(policy, backlog_bytes);
         let rx = h.client(1, size.cols, size.rows);
         h.create(Some("a"));
@@ -205,8 +200,8 @@ impl Harness {
         self.run(human(0), new_session(name)).unwrap()
     }
 
-    pub(super) fn client(&mut self, n: u64, cols: u16, rows: u16) -> mpsc::Receiver<ServerMessage> {
-        let (tx, rx) = mpsc::channel(8);
+    pub(super) fn client(&mut self, n: u64, cols: u16, rows: u16) -> OutboxReceiver {
+        let (tx, rx) = outbox::recording(8);
         self.state
             .add_client(ClientId(n), tx, Size::new(cols, rows));
         rx
@@ -459,7 +454,7 @@ pub(super) fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<Comm
 
 /// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
 /// to 79) with a border on column 40, and every request so far drained.
-pub(super) fn side_by_side() -> (Harness, mpsc::Receiver<ServerMessage>) {
+pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
     let (h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
     h.requests(0);
     h.requests(1);
@@ -467,7 +462,7 @@ pub(super) fn side_by_side() -> (Harness, mpsc::Receiver<ServerMessage>) {
 }
 
 /// Every message queued for a client so far.
-pub(super) fn drain(rx: &mut mpsc::Receiver<ServerMessage>) -> Vec<ServerMessage> {
+pub(super) fn drain(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
 }
 

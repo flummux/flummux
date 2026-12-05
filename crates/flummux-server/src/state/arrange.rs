@@ -77,9 +77,9 @@ fn resolve_pane(
 
 #[cfg(test)]
 mod tests {
+    use crate::outbox::OutboxReceiver;
     use flummux_config::InputMode;
-    use flummux_protocol::{ServerMessage, Size};
-    use tokio::sync::mpsc;
+    use flummux_protocol::Size;
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, agent, denied_kind,
@@ -94,7 +94,7 @@ mod tests {
 
     /// Panes `%0` (left), `%1` (top right) and `%2` (bottom right) in
     /// window `@0`, with `%0` active and every request so far drained.
-    fn three() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn three() -> (Harness, OutboxReceiver) {
         let (h, rx) =
             Harness::viewing_split(&[(0, Axis::LeftRight, false), (1, Axis::TopBottom, false)]);
         for pane in 0..3 {
@@ -105,7 +105,7 @@ mod tests {
 
     /// `%0` and `%1` side by side in the active window `@0`, and `%2` alone
     /// in window `@1`, with `%0` active.
-    fn two_windows() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn two_windows() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
         h.new_window(0, false);
         (h, rx)
@@ -113,7 +113,7 @@ mod tests {
 
     /// `%0` and the active `%1` side by side in window `@0`, with every
     /// request so far drained and no frame owed.
-    fn pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn pair() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
         h.requests(0);
         h.requests(1);
@@ -122,7 +122,7 @@ mod tests {
     }
 
     /// [`pair`], zoomed.
-    fn zoomed_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn zoomed_pair() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = pair();
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
         h.state.render_dirty();
