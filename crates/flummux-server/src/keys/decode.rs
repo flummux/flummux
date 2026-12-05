@@ -586,8 +586,8 @@ impl PrefixDecoder {
     }
 
     /// A finished SGR mouse report. It leaves the prefix or repeat mode it
-    /// cut into pending, so a focus change or a nudge of the mouse cannot
-    /// cancel a key binding. A button press or wheel turn is an act of its
+    /// cut into pending, so moving the mouse, dragging or letting go of a
+    /// button cannot cancel a key binding. A button press or wheel turn is an act of its
     /// own and ends it, as in tmux. A report that follows a held Escape
     /// (`meta`) leaves that Escape as a key of its own, which then uses up
     /// the prefix or repeat mode.
