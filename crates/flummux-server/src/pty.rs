@@ -930,7 +930,8 @@ mod tests {
 
     #[tokio::test]
     async fn exits_when_a_descendant_never_stops_writing() {
-        let child = tokio::process::Command::new("/usr/bin/true")
+        let child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .spawn()
             .expect("spawn succeeds");
         let (events, mut rx) = mpsc::channel(64);
@@ -1015,7 +1016,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn time_waiting_for_a_read_to_be_fed_does_not_count_against_the_exit_drain() {
-        let mut child = tokio::process::Command::new("/usr/bin/true")
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .spawn()
             .expect("spawn succeeds");
         child.wait().await.expect("the child exits");
@@ -1109,16 +1111,20 @@ mod tests {
         assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_leader_outside_its_own_group_is_still_killed() {
         let mut child = sleeper(false);
-        let status = reap(&mut child, true).await.expect("reaped");
+        let status = timeout(GUARD, reap(&mut child, true))
+            .await
+            .expect("the leader is killed, not waited for")
+            .expect("reaped");
         assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_leader_that_has_exited_is_reaped_without_the_grace() {
-        let mut child = tokio::process::Command::new("/usr/bin/true")
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .spawn()
             .expect("spawn true");
         child.wait().await.expect("first wait");
