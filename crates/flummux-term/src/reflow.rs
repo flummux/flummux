@@ -110,7 +110,7 @@ fn blank_row(cols: usize) -> Row {
 
 /// A cell during reflow, with the row ends it carries: the end of a row
 /// that wraps, or padding for a wide character on the next row.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Slot {
     cell: Cell,
     wrap: bool,
@@ -122,6 +122,12 @@ impl Slot {
     /// wrapped row, or it is half or padding of a wide character.
     fn is_empty(&self) -> bool {
         !self.wrap && !self.padding && shows_nothing(&self.cell)
+    }
+
+    /// Whether the cell shows something and is not padding: it takes a
+    /// column of whatever row it lands on.
+    fn shows(&self) -> bool {
+        !self.padding && !shows_nothing(&self.cell)
     }
 
     fn is_wide(&self) -> bool {
