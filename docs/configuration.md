@@ -77,7 +77,7 @@ vertical = '"'                       # split-window -v
 next = "n"
 previous = "p"
 last = "l"
-0 = "0"                              # ... through 9 = "9"; any u32 is a variant
+0 = "0"                              # ... through 9 = "9"; any u32, written without a sign or leading zeros, is a variant
 
 [actions.select-pane]
 up = "Up"
