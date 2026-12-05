@@ -74,7 +74,9 @@ the socket by other means, which only isolation such as a sandbox does; see
 It is not a sandbox. It does not limit what a process running as your user can
 do.
 
-Output in a pane can keep the server busy for seconds: hostile output in a
-very large pane can stall it. See the known limitation under
-[terminal emulation](docs/architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
-This is known, and a report of it is a duplicate.
+Output in a pane cannot stall the server. It is fed to the terminal in turns
+of bounded work, the longest about 1.5 ms at 500×200 in a release build, and
+expensive output slows only its own pane. See
+[bounded work per read](docs/architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
+A report of output that holds other panes, keystrokes or clients for much
+longer than that is welcome.

@@ -131,18 +131,59 @@ module**. The renderer, copy mode and the MCP "read pane" tool all go through
 alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
 
-**Known limitation.** The bound is per sequence, not per read. Most
+**Bounded work per read.** Bounding one sequence was not enough. Most
 sequences that touch the whole screen (erases, DECALN, scrolls) share one
 blank row across the rows they clear, so they cost O(rows), but REP writes
-every cell it repeats. One read of hostile output can then cost
-O(area × sequences in the read), and it runs in the single state task. A
-64 KiB read of `ESC[H ESC[65535b` repeated takes about 0.1 s at 80×24, 0.7 s
-at 200×60 and 4 s at 500×200 (release build; 5.3 s with a wide character),
-so a very large pane can stall the server for seconds. The planned fix is a
-per-feed work budget: `flummux-term` stops a feed once it has written a
-budget of cells and keeps the rest (vte 0.15's `advance_until_terminated`
-allows this), the server feeds each pane's backlog in turns with its other
-work, and a pane's reader stops reading while it has a backlog.
+every cell it repeats, so one read of hostile output cost
+O(area × sequences in the read) in the single state task. A 64 KiB read of
+`a` followed by `ESC[H ESC[65535b` repeated took about 0.11 s at 80×24,
+0.7 s at 200×60 and 3.9 s at 500×200 (release build).
+
+The unit of work is cells written. Every write is charged, not REP alone,
+and a reset (RIS) is charged one screen, because the cost of a cell varies
+by about 50 times: from 0.2 ns for the sequences that share a blank row (ED,
+DECALN, SD, IL) to 11 ns for REP, and SU and DL by 65535 took up to 0.76 s
+per read at 500×200 and RIS 0.1 s. Charging the writes bounds all of them
+with one rule. Sequences that write no cells (TBC, HTS, `?47`, DSR, ED 3)
+cost at most 1 ms per read and are not charged.
+
+`Terminal::feed_within(bytes, budget)` takes steps until the cells written
+in the call reach `budget`, then stops and returns how many bytes it
+consumed. A step is one sequence or control, or one run of plain text of at
+most 1 KiB, cut at a character boundary. The parser keeps its place, so a
+stop inside a sequence or a character is resumed by the next call with the
+rest of the input. The server's budget is one constant, `FEED_BUDGET`,
+65,536 cells. A turn can overshoot it by one step, so the longest turn is
+the budget plus one sequence, and the sequences are themselves clamped to
+the screen.
+
+The server keeps what a turn did not take as the pane's backlog and feeds
+it in turns between its other work, as set out under Concurrency below. A
+pane's reader is gated: it does not read again until its last read has been
+fed in full, so a pane's backlog is at most one read, and the kernel's PTY
+buffer pushes back on the program for the rest.
+
+Measured in a release build (best of three; the issue's input at 65,536
+cells per turn):
+
+| Per 64 KiB read | 80×24 | 200×60 | 500×200 |
+|---|---|---|---|
+| One feed, before | 115 ms | 714 ms | 3,889 ms |
+| Longest turn, after | 0.7 ms | 0.8 ms | 1.5 ms |
+| Turns per read | 171 | 993 | 2,980 |
+| All turns together | 116 ms | 716 ms | 3,990 ms |
+
+The total work is unchanged; it is cut into turns, and the server does its
+other work between them, so expensive output slows only its own pane.
+
+The reader gate costs throughput when reads are small, because each read now
+waits a round trip through the state task. A simulation at 200×60 with
+80-column lines, the real emulator and no PTY system calls, gave 61 → 40 MB/s
+with 1 KiB reads, 62 → 52 MB/s with 4 KiB reads and 62 → 61 MB/s with 64 KiB
+reads: about 7 µs per gated round trip. macOS PTYs buffer 1,024 bytes, so
+reads there are about 1 KiB. This is a simulation, not a measurement of a
+live pane. If the trade is revisited, allowing one more read in flight is
+the option.
 
 **Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
 thin pointer that is null when there are none; a cell that has marks also
@@ -203,6 +244,12 @@ hold no layout logic.
 - Each PTY reader and each client connection is a separate task that sends
   messages to the state task.
 - Blocking work (PTY syscalls if needed) runs off the async runtime.
+- Pane output is fed in turns of bounded work. Between two turns the state
+  task handles the next queued message (a keystroke, a command, another
+  pane's output, a client attach), because messages and turns alternate in
+  each batch. Every pane with a backlog gets a turn before any gets a
+  second. Frames are built at least every 16 ms, so one may show a read part
+  way through: a terminal draws as it goes.
 
 This rules out a whole class of deadlock and race bugs.
 
