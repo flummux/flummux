@@ -300,10 +300,10 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::ServerMessage;
+    use flummux_protocol::{ServerMessage, Size};
     use tokio::sync::mpsc;
 
-    use super::super::harness::{Harness, P0, P1, WindowId, human};
+    use super::super::harness::{Harness, P0, P1, PaneRequest, WindowId, human, side_by_side};
     use super::*;
     use crate::command::Axis;
     use crate::model::ClientId;
@@ -321,15 +321,6 @@ mod tests {
     }
 
     const WANTS_MOUSE: &[u8] = b"\x1b[?1002h\x1b[?1006h";
-
-    /// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
-    /// to 79) with a border on column 40.
-    fn side_by_side() -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let (h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        h.requests(0);
-        h.requests(1);
-        (h, rx)
-    }
 
     fn event(kind: MouseKind, col: u16, row: u16) -> MouseEvent {
         MouseEvent {
@@ -352,6 +343,15 @@ mod tests {
 
         fn wants_mouse(&mut self, pane: PaneId) {
             self.state.pane_output(pane, WANTS_MOUSE);
+        }
+
+        /// Presses the border between `%0` and `%1` and drags it, on row 5,
+        /// to each column of `cols` in turn.
+        fn drag_border(&mut self, cols: &[u16]) {
+            self.mouse(PRESS, 40, 5);
+            for &col in cols {
+                self.mouse(DRAG, col, 5);
+            }
         }
 
         /// How many columns `%0` has.
@@ -587,8 +587,7 @@ mod tests {
     fn drag_border_resizes() {
         let (mut h, _rx) = side_by_side();
         assert_eq!(h.width_of_first(), 40);
-        h.mouse(PRESS, 40, 5);
-        h.mouse(DRAG, 50, 5);
+        h.drag_border(&[50]);
         assert_eq!(h.width_of_first(), 50);
         h.mouse(DRAG, 20, 9);
         assert_eq!(h.width_of_first(), 20);
@@ -597,10 +596,24 @@ mod tests {
     }
 
     #[test]
+    fn a_drag_in_one_batch_resizes_each_pane_once() {
+        let (mut h, _rx) = side_by_side();
+        h.drag_border(&[50, 45]);
+        assert_eq!(
+            h.width_of_first(),
+            45,
+            "the drag follows the layout, not the panes"
+        );
+        assert_eq!(h.requests(0), [] as [PaneRequest; 0]);
+        h.settle();
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(45, 24))]);
+        assert_eq!(h.requests(1), [PaneRequest::Resize(Size::new(34, 24))]);
+    }
+
+    #[test]
     fn release_ends_drag() {
         let (mut h, _rx) = side_by_side();
-        h.mouse(PRESS, 40, 5);
-        h.mouse(DRAG, 50, 5);
+        h.drag_border(&[50]);
         h.mouse(RELEASE, 50, 5);
         h.mouse(DRAG, 60, 5);
         assert_eq!(h.width_of_first(), 50);
