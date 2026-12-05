@@ -121,6 +121,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn size_encoding_is_frozen() {
+        use crate::{MAX_COLS, MAX_ROWS};
+        assert_eq!(
+            postcard::to_stdvec(&Size::new(80, 24)).unwrap(),
+            [0x50, 0x18]
+        );
+        assert_eq!(
+            postcard::to_stdvec(&Size::new(MAX_COLS, MAX_ROWS)).unwrap(),
+            [0x80, 0x04, 0x80, 0x02]
+        );
+    }
+
+    #[test]
     fn hello_encoding_is_frozen() {
         let bytes = postcard::to_stdvec(&ClientMessage::Hello { version: 1 }).unwrap();
         assert_eq!(bytes, [0x00, 0x01]);
