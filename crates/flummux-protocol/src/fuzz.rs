@@ -148,6 +148,10 @@ fn read_all<T: Serialize + DeserializeOwned + PartialEq + Debug>(data: &[u8]) {
             }
             Ok(Some(message)) => {
                 assert!(before - rest.len() >= 4, "a message consumed no frame");
+                assert!(
+                    declared.is_some_and(|len| len <= MAX_MESSAGE_LEN),
+                    "a length over the cap was read as a message"
+                );
                 round_trip(&message);
             }
             Err(CodecError::TooLarge { len }) => {
