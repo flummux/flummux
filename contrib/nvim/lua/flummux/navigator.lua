@@ -102,7 +102,7 @@ end
 --- Go to the previous flummux pane if the last move left Neovim, otherwise to
 --- the previous window (or the previous pane when there is none).
 function M.previous()
-  if crossed then
+  if crossed and inside_flummux() then
     select_pane("-l")
     return
   end

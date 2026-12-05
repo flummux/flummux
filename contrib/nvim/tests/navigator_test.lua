@@ -157,6 +157,17 @@ cases.failed_crossing_leaves_previous_to_wincmd = function()
   eq(1, #log_lines(), "log lines")
 end
 
+cases.previous_falls_back_when_flummux_env_is_cleared = function()
+  fresh(ok_dir, INSIDE, PANE)
+  local left = vim.api.nvim_get_current_win()
+  navigator.navigate("Left")
+  wait_exits(1)
+  vim.env.FLUMMUX = nil
+  navigator.previous()
+  assert(vim.api.nvim_get_current_win() ~= left, "previous did not use wincmd")
+  eq(1, #log_lines(), "log lines")
+end
+
 cases.stale_failure_keeps_a_newer_crossing = function()
   fresh(slow_fail_dir, INSIDE, PANE)
   navigator.navigate("Left")
@@ -201,6 +212,7 @@ local order = {
   "move_inside_neovim_runs_nothing",
   "non_zero_exit_warns_once",
   "failed_crossing_leaves_previous_to_wincmd",
+  "previous_falls_back_when_flummux_env_is_cleared",
   "stale_failure_keeps_a_newer_crossing",
   "missing_executable_warns_once",
   "success_rearms_the_warning",
