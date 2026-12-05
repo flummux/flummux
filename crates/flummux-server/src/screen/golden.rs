@@ -13,8 +13,10 @@
 //! file. And cases and composed streams that ask DECRQM about mode 3 (X25)
 //! keep their files: there the state digit of that one answer is
 //! flummux-term's, and the rest is the oracle's. Cases and composed streams
-//! that reach X28 keep their files too, since they end with the oracle's
-//! answer; `column mode on a single row` passes through X23 and X28
+//! that reach X28 or X30 keep their files too, since they end with the
+//! oracle's answer; `a wrap pending on the alternate screen` reaches X30,
+//! but its last steps overwrite the character X30 moved, so it ends as the
+//! oracle did; `column mode on a single row` passes through X23 and X28
 //! together, which home the cursor where the oracle's one-row DECSTBM did.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:

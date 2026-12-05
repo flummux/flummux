@@ -339,3 +339,117 @@ fn x27_a_scrolled_back_view_keeps_its_top_line_as_the_joined_line_returns() {
     assert_eq!(rows(&t), ["ABCDE"]);
     assert_eq!(t.scroll_position(), (0, 2));
 }
+
+/// `bytes` fed to a `cols` x 3 primary screen and to a `cols` x 3
+/// alternate one, each then resized to `to`.
+fn x30_on_both_screens(cols: u16, bytes: &[u8], to: Size) -> [Terminal; 2] {
+    [&b""[..], b"\x1b[?1049h"].map(|enter| {
+        let mut t = term(cols, 3, &[enter, bytes].concat());
+        t.resize(to);
+        t
+    })
+}
+
+/// X30: alacritty widens the alternate screen without touching a pending
+/// wrap, so after `abc` on three columns the next character goes to the
+/// next row. flummux-term puts the cursor after `c`, where the primary
+/// screen's reflow puts it, whether the rows change too or not.
+#[test]
+fn x30_widening_the_alternate_screen_takes_back_a_pending_wrap() {
+    for to in [Size::new(5, 3), Size::new(5, 2), Size::new(5, 4)] {
+        for mut t in x30_on_both_screens(3, b"abc", to) {
+            assert_eq!(at(&t), (0, 3), "{to:?}");
+            t.feed(b"d");
+            assert_eq!(rows(&t)[..2], ["abcd", ""], "{to:?}");
+            assert_eq!(at(&t), (0, 4), "{to:?}");
+        }
+    }
+}
+
+/// X30: widened by one, the cursor is on the new last column with no wrap
+/// pending; the next character fills it and waits there to wrap.
+#[test]
+fn x30_widening_by_one_lands_on_the_new_last_column() {
+    for mut t in x30_on_both_screens(3, b"abc", Size::new(4, 3)) {
+        assert_eq!(at(&t), (0, 3));
+        t.feed(b"d");
+        assert_eq!(at(&t), (0, 3));
+        t.feed(b"e");
+        assert_eq!(rows(&t)[..2], ["abcd", "e"]);
+    }
+}
+
+/// X30: a wide character ending in the last column leaves the cursor on
+/// its spacer; widening puts it after the spacer, not on it.
+#[test]
+fn x30_a_wide_character_in_the_last_column_is_followed_after_widening() {
+    for mut t in x30_on_both_screens(4, "ab中".as_bytes(), Size::new(6, 3)) {
+        assert_eq!(at(&t), (0, 4));
+        t.feed(b"x");
+        assert_eq!(cell(&t, 0, 2).ch, '中');
+        assert_eq!(cell(&t, 0, 4).ch, 'x');
+        assert_eq!(rows(&t)[1], "");
+    }
+}
+
+/// X30 with autowrap off: the last column still leaves a wrap pending
+/// that printing never takes, and alacritty keeps it through widening, so
+/// `d` overwrites `c` and the stale wrap moves `e` down once autowrap is
+/// back on. Widening takes it back as on the primary screen.
+#[test]
+fn x30_widening_with_autowrap_off_prints_after_the_last_cell() {
+    for mut t in x30_on_both_screens(3, b"\x1b[?7labc", Size::new(5, 3)) {
+        assert_eq!(at(&t), (0, 3));
+        t.feed(b"d\x1b[?7he");
+        assert_eq!(rows(&t)[..2], ["abcde", ""]);
+        assert_eq!(at(&t), (0, 4));
+    }
+}
+
+/// X30 is widening only: narrowing the alternate screen clamps the cursor
+/// to the new last column and keeps its wrap as it was, as alacritty and
+/// xterm do. Pending, the next character wraps; not pending, it
+/// overwrites the last cell (X9's rule).
+#[test]
+fn x30_narrowing_the_alternate_screen_keeps_the_wrap_as_it_was() {
+    let mut t = term(5, 3, b"\x1b[?1049habcde");
+    t.resize(Size::new(3, 3));
+    assert_eq!(at(&t), (0, 2));
+    t.feed(b"f");
+    assert_eq!(rows(&t), ["abc", "f", ""]);
+    let mut t = term(5, 3, b"\x1b[?1049habc");
+    t.resize(Size::new(3, 3));
+    t.feed(b"f");
+    assert_eq!(rows(&t), ["abf", "", ""]);
+}
+
+/// X30 needs the width to change: a resize of the rows alone keeps a
+/// pending wrap on either screen.
+#[test]
+fn x30_a_rows_only_resize_keeps_the_pending_wrap() {
+    for to in [Size::new(3, 2), Size::new(3, 4)] {
+        for mut t in x30_on_both_screens(3, b"abc", to) {
+            assert_eq!(at(&t), (0, 2), "{to:?}");
+            t.feed(b"d");
+            assert_eq!(rows(&t)[..2], ["abc", "d"], "{to:?}");
+        }
+    }
+}
+
+/// X30 and leaving: `?47` gives the primary screen the alternate cursor,
+/// no longer waiting to wrap; `?1049` brings back the primary's own
+/// cursor, whose pending wrap its reflow took back.
+#[test]
+fn x30_leaving_the_alternate_screen_after_widening() {
+    let mut t = term(3, 3, b"\x1b[?47habc");
+    t.resize(Size::new(5, 3));
+    t.feed(b"\x1b[?47lz");
+    assert_eq!(rows(&t), ["   z", "", ""]);
+    let mut t = term(3, 3, b"xyz\x1b[?1049h\x1b[2;1Habc");
+    t.resize(Size::new(5, 3));
+    t.feed(b"d");
+    assert_eq!(rows(&t)[1], "abcd");
+    t.feed(b"\x1b[?1049lw");
+    assert_eq!(rows(&t), ["xyzw", "", ""]);
+    assert_eq!(at(&t), (0, 4));
+}
