@@ -70,6 +70,15 @@ pub(crate) enum MouseKind {
     WheelDown,
 }
 
+impl MouseKind {
+    /// Whether this starts an act of its own, like a key: a button press or
+    /// a wheel turn (a press of buttons 4 and 5 in the X protocol). The
+    /// others carry on a gesture or only move the pointer.
+    pub(super) fn is_press(self) -> bool {
+        matches!(self, Self::Press(_) | Self::WheelUp | Self::WheelDown)
+    }
+}
+
 /// A mouse event at a cell of the client's screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MouseEvent {

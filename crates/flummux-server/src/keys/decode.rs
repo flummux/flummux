@@ -8,7 +8,7 @@ use flummux_config::Table;
 
 use super::mouse::decode_sgr;
 use super::paste::{Bracket, PASTE_END, PASTE_IDLE, PASTE_START};
-use super::{InputAction, Key, KeyCode, Mods, MouseEvent, MouseKind};
+use super::{InputAction, Key, KeyCode, Mods, MouseEvent};
 use crate::bindings::KeyTable;
 use crate::command::Direction;
 
@@ -102,8 +102,8 @@ enum State {
     Paste { end: Bracket },
 }
 
-/// A prefix or repeat mode that an escape sequence cut into, which pointer
-/// motion leaves pending.
+/// A prefix or repeat mode that an escape sequence cut into, which a report
+/// other than a press leaves pending.
 #[derive(Debug, Clone, Copy)]
 enum Pending {
     /// The prefix was typed.
@@ -561,7 +561,8 @@ impl PrefixDecoder {
                 return;
             }
             if out.keys.focus_events() && params.is_empty() && matches!(byte, b'I' | b'O') {
-                self.end_key();
+                let pending = self.end_report(meta, out);
+                self.resume(pending);
                 out.focus(byte == b'I');
                 return;
             }
@@ -584,35 +585,53 @@ impl PrefixDecoder {
         }
     }
 
-    /// A finished SGR mouse report. Pointer motion leaves the prefix or
-    /// repeat mode it cut into pending, so a nudge of the mouse cannot cancel
-    /// a key binding. Any other report ends it. A report that follows a held
-    /// Escape (`meta`) leaves that Escape as a key of its own, which then
-    /// uses up the prefix or repeat mode.
+    /// A finished SGR mouse report. It leaves the prefix or repeat mode it
+    /// cut into pending, so moving the mouse, dragging or letting go of a
+    /// button cannot cancel a key binding. A button press or wheel turn is an act of its
+    /// own and ends it, as in tmux. A report that follows a held Escape
+    /// (`meta`) leaves that Escape as a key of its own, which then uses up
+    /// the prefix or repeat mode.
     fn mouse_report(&mut self, params: &[u8], final_byte: u8, meta: bool, out: &mut Output<'_>) {
-        let mut pending = self.pending;
+        let pending = self.end_report(meta, out);
+        let Some(event) = decode_sgr(params, final_byte) else {
+            self.resume(pending);
+            return;
+        };
+        if !event.kind.is_press() {
+            self.resume(pending);
+        }
+        out.mouse(event);
+    }
+
+    /// Ends the escape sequence of a report and returns the prefix or repeat
+    /// mode it cut into. A held Escape (`meta`) is a key of its own: it is
+    /// emitted first, uses up that prefix or repeat mode, and nothing is
+    /// returned.
+    fn end_report(&mut self, meta: bool, out: &mut Output<'_>) -> Option<Pending> {
+        let pending = self.pending;
         if meta {
-            pending = None;
             if let Some(typed) = &mut self.typed {
                 typed.truncate(1);
             }
             self.emit(with_meta(KeyCode::Escape, Mods::default(), false), out);
+            self.end_key();
+            return None;
         }
         self.end_key();
-        let Some(event) = decode_sgr(params, final_byte) else {
-            return;
-        };
-        if event.kind == MouseKind::Move {
-            match pending {
-                Some(Pending::Prefix) => {
-                    self.table = Table::Prefix;
-                    self.state = State::Prefix;
-                }
-                Some(Pending::Repeat { until }) => self.state = State::Repeat { until },
-                None => {}
+        pending
+    }
+
+    /// Puts back the prefix or repeat mode that `end_report` returned, with
+    /// the repeat window's deadline unchanged.
+    fn resume(&mut self, pending: Option<Pending>) {
+        match pending {
+            Some(Pending::Prefix) => {
+                self.table = Table::Prefix;
+                self.state = State::Prefix;
             }
+            Some(Pending::Repeat { until }) => self.state = State::Repeat { until },
+            None => {}
         }
-        out.mouse(event);
     }
 
     fn ss3(&mut self, meta: bool, byte: u8, out: &mut Output<'_>) {
