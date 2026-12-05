@@ -93,7 +93,7 @@ impl State {
     }
 
     /// Ends each due client's held Escape, forwards a key left part way and
-    /// ends a paste that went quiet, as `InputState::expire` does, returning
+    /// ends a paste that went quiet, as [`PrefixDecoder::expire`](crate::keys::PrefixDecoder::expire) does, returning
     /// the actions in client order.
     pub(crate) fn expire_keys(&mut self) -> Vec<(ClientId, Vec<InputAction>)> {
         let now = self.clock.now();
