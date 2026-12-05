@@ -97,9 +97,11 @@ impl Row {
             .retain(|&(col, _)| !(from..to).contains(&usize::from(col)));
     }
 
-    /// Takes every wrap from the row, so it no longer joins the next.
-    pub(crate) fn clear_wraps(&mut self) {
-        self.ends.retain(|&(_, end)| end != End::Wrap);
+    /// Takes every wrap and every padding from the row, as when the row it
+    /// continued onto is gone (X17): it no longer joins the next row, and no
+    /// cell stands in for a wide character there (X31).
+    pub(crate) fn clear_continuation(&mut self) {
+        self.ends.clear();
     }
 
     /// Moves the ends of the cells from column `from` on by `by`, right
