@@ -104,10 +104,13 @@ impl State {
             session.dirty = true;
         }
         if !fed.replies.is_empty() {
-            match target.handle.input.write(fed.replies) {
+            match target.handle.input.reply(fed.replies) {
                 Ok(()) => {}
                 Err(Refused::Full) => {
-                    tracing::warn!(%pane, "pane input backlog full; terminal reply dropped");
+                    tracing::warn!(
+                        %pane,
+                        "pane is not reading its input; terminal replies dropped"
+                    );
                 }
                 Err(Refused::Gone) => {
                     tracing::debug!(%pane, "pane is gone; terminal reply dropped");
@@ -135,10 +138,10 @@ mod tests {
     use flummux_protocol::Size;
     use tokio::sync::oneshot::{self, error::TryRecvError};
 
-    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, human};
-    use crate::command::Axis;
+    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, Policy, human};
+    use crate::command::{Actor, Axis, CommandError, Outcome};
     use crate::model::PaneId;
-    use crate::pty::NextRead;
+    use crate::pty::{NextRead, REPLY_BACKLOG};
     use crate::state::Limits;
 
     /// A read that takes three steps that write: `a`, then REP 2 and REP 3,
@@ -146,6 +149,20 @@ mod tests {
     const R: &[u8] = b"a\x1b[2b\x1b[3b";
     const BSU: &[u8] = b"\x1b[?2026h";
     const ESU: &[u8] = b"\x1b[?2026l";
+    /// The cursor position report for the top left cell.
+    const CPR: &[u8] = b"\x1b[1;1R";
+    /// A query for the cursor position.
+    const DSR: &[u8] = b"\x1b[6n";
+
+    /// Has `actor` type `bytes` into `%0`.
+    fn type_into_p0(h: &mut Harness, actor: Actor, bytes: &[u8]) -> Result<Outcome, CommandError> {
+        let send = Command::SendInput {
+            pane: P0,
+            bytes: bytes.to_vec(),
+            typed: true,
+        };
+        h.run(actor, send)
+    }
 
     /// `h` with a feed budget of `cells`.
     fn budgeted(h: Harness, cells: usize) -> Harness {
@@ -295,5 +312,50 @@ mod tests {
         finish(&mut h);
         assert_eq!(h.pane(0).sync_since, None);
         assert!(h.take_dirty(0), "the update's end is drawn");
+    }
+
+    #[test]
+    fn a_reply_behind_a_full_input_backlog_arrives_after_it() {
+        let mut h = Harness::new(Policy::safe(), 2);
+        h.create(None);
+        type_into_p0(&mut h, human(0), b"a").unwrap();
+        type_into_p0(&mut h, human(0), b"b").unwrap();
+        assert!(matches!(
+            type_into_p0(&mut h, human(0), b"c"),
+            Err(CommandError::PaneBusy(P0))
+        ));
+        h.state.pane_output(P0, DSR);
+        assert_eq!(h.typed(0), [b"a".as_slice(), b"b", CPR]);
+        type_into_p0(&mut h, human(0), b"c").unwrap();
+        assert_eq!(h.typed(0), [b"c"]);
+    }
+
+    #[test]
+    fn a_flood_of_queries_stays_within_the_reply_bound_and_other_panes_carry_on() {
+        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+        let flood = DSR.repeat(2_000);
+        let replies_per_read = CPR.len() * 2_000;
+        for _ in 0..10 {
+            h.state.pane_output(P0, &flood);
+        }
+        type_into_p0(&mut h, human(1), b"x").unwrap();
+        h.state.pane_output(P1, DSR);
+        assert_eq!(h.typed(1), [CPR]);
+        let mut writes = h.typed(0);
+        assert_eq!(writes.pop().as_deref(), Some(b"x".as_slice()));
+        let replies = writes.concat();
+        assert!(replies.len() <= REPLY_BACKLOG && replies.len() > REPLY_BACKLOG - replies_per_read);
+        assert!(
+            replies.chunks(CPR.len()).all(|r| r == CPR),
+            "only whole replies are queued"
+        );
+    }
+
+    #[test]
+    fn a_pane_that_exits_with_replies_queued_lets_them_go() {
+        let mut h = Harness::with_session();
+        h.state.pane_output(P0, DSR);
+        h.state.pane_output(P0, DSR);
+        h.assert_exit_frees_queued_writes();
     }
 }

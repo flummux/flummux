@@ -125,7 +125,8 @@ impl Harness {
     }
 
     /// Client 1 (80x24) attached to session `a`, whose pane's input backlog
-    /// holds `backlog_bytes` bytes. The receiver is client 1's outbox.
+    /// holds `backlog_bytes` bytes of typed input. The receiver is client 1's
+    /// outbox.
     pub(super) fn viewing(backlog_bytes: usize) -> (Harness, OutboxReceiver) {
         Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
     }
@@ -258,6 +259,17 @@ impl Harness {
                 PaneRequest::Resize(_) => None,
             })
             .collect()
+    }
+
+    /// Checks that `%0` exiting frees whatever writes it had queued.
+    pub(super) fn assert_exit_frees_queued_writes(&mut self) {
+        let mut pane = self.receivers.lock().unwrap().remove(&P0).unwrap();
+        self.state.pane_exited(P0);
+        let left = pane.take();
+        assert!(
+            !left.iter().any(|r| matches!(r, PaneRequest::Write(_))),
+            "the queued writes were freed: {left:?}"
+        );
     }
 
     /// Has `%n` print `count` lines, so that most of them are history.

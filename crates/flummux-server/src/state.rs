@@ -23,7 +23,7 @@ use crate::settings::ServerConfig;
 pub(crate) struct Limits {
     /// Cells of output fed to a pane in one turn.
     pub(crate) feed_budget: usize,
-    /// Bytes an input backlog holds.
+    /// Bytes of typed input an input backlog holds.
     pub(crate) input_backlog: usize,
 }
 

@@ -156,8 +156,8 @@ pub(crate) fn test_config() -> ServerConfig {
     ServerConfig::defaults(Some("/bin/sh"))
 }
 
-/// A state run by `config` whose panes are fakes with input backlogs of
-/// `backlog_bytes` bytes, and the clock the state reads.
+/// A state run by `config` whose panes are fakes with input backlogs that
+/// hold `backlog_bytes` bytes of typed input, and the clock the state reads.
 pub(crate) fn fake_state(
     config: ServerConfig,
     backlog_bytes: usize,

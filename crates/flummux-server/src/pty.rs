@@ -22,11 +22,19 @@ use input::{Backlog, Drain};
 
 /// The largest chunk of output sent in one [`PaneEvent::Output`].
 const MAX_CHUNK: usize = 64 * 1024;
-/// How many bytes of writes may queue for a pane before it is busy: the
+/// How many bytes of typed input may queue for a pane before it is busy: the
 /// largest message, so that any one `Input` a client can send fits an empty
-/// backlog. It is far beyond any paste a person makes, and it bounds what one
-/// pane's program can hold in memory by not reading its input.
+/// backlog. It is far beyond any paste a person makes. With
+/// [`REPLY_BACKLOG`], it bounds what one pane's program can hold in memory
+/// by not reading its input: at most `INPUT_BACKLOG + REPLY_BACKLOG` bytes.
 pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
+/// How many bytes of terminal replies (answers to the program's queries,
+/// such as cursor position reports) may queue for a pane besides its typed
+/// input. Every reply is a few dozen bytes at most, and a well-behaved
+/// program asks a handful of questions and reads the answers, so only one
+/// that keeps asking without reading its input, thousands of replies deep,
+/// reaches it. Replies past it are dropped.
+pub(crate) const REPLY_BACKLOG: usize = 64 * 1024;
 /// How long to keep collecting output after the pane's process has exited, for
 /// a descendant that still holds the slave open. Time spent waiting for a read
 /// to be fed does not count, so this is not a wall-clock bound: a descendant
@@ -86,15 +94,17 @@ impl ProcessProbe for ForegroundProbe {
 /// yet is ended as soon as it starts.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
-    /// Bytes for the pane's writer task to type into the pane, in order.
+    /// Bytes for the pane's writer task to type into the pane, in order:
+    /// typed input, and the terminal's replies to the program's queries.
     ///
-    /// [`Backlog::write`] never waits, and the state loop must never wait on
-    /// a pane some other way. The reader task can be blocked on the state
-    /// inbox while the loop is busy, and the writer on a child that is not
-    /// reading; a loop waiting for room here could close that cycle and
-    /// stall the whole server. So a write that would take the backlog past
-    /// [`INPUT_BACKLOG`] is refused whole, as is any write once the writer
-    /// is gone.
+    /// [`Backlog::write`] and [`Backlog::reply`] never wait, and the state
+    /// loop must never wait on a pane some other way. The reader task can be
+    /// blocked on the state inbox while the loop is busy, and the writer on a
+    /// child that is not reading; a loop waiting for room here could close
+    /// that cycle and stall the whole server. So typed input that would take
+    /// the typed input queued past [`INPUT_BACKLOG`] is refused whole, as are
+    /// replies that would take the replies queued past their own bound,
+    /// [`REPLY_BACKLOG`], and any write once the writer is gone.
     pub(crate) input: Backlog,
     /// The pane's terminal size, for the writer task to apply to the PTY.
     /// Only the newest size counts: one sent before the writer applies the
@@ -112,8 +122,9 @@ pub(crate) struct PaneHandle {
 
 impl PaneHandle {
     /// A handle for a pane whose process has not started, at `size`, with an
-    /// input backlog of `backlog` bytes. Also returns the far ends of its
-    /// channels, which the spawner takes to start the process.
+    /// input backlog that holds `backlog` bytes of typed input. Also returns
+    /// the far ends of its channels, which the spawner takes to start the
+    /// process.
     pub(crate) fn starting(size: Size, backlog: usize) -> (PaneHandle, PaneIo) {
         let (input_tx, input_rx) = input::channel(backlog);
         let (size_tx, size_rx) = watch::channel(size);
@@ -860,6 +871,64 @@ mod tests {
         assert!(written == sent, "the writes arrive whole and in order");
         ends(handle, task).await;
         assert_eq!(records.recv().await, None, "nothing more was done");
+    }
+
+    /// A writer that makes each write only once it is given a permit, then
+    /// takes at most `most` bytes and records them, in the same poll: a
+    /// write dropped while it waits for a permit has written nothing.
+    struct Gated {
+        most: usize,
+        permits: mpsc::UnboundedReceiver<()>,
+        did: mpsc::UnboundedSender<Vec<u8>>,
+    }
+
+    impl PaneWriter for Gated {
+        async fn write(&mut self, bytes: &[u8]) -> Result<usize, String> {
+            self.permits
+                .recv()
+                .await
+                .ok_or_else(|| "no more permits".to_owned())?;
+            let taken = &bytes[..bytes.len().min(self.most)];
+            let _ = self.did.send(taken.to_vec());
+            Ok(taken.len())
+        }
+
+        fn resize(&self, _: PtySize) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_queued_mid_write_follows_the_whole_write() {
+        let paste = [b"\x1b[200~".as_slice(), &[b'p'; 64], b"\x1b[201~"].concat();
+        let reply = b"\x1b[1;1R";
+        let (permits, gate) = mpsc::unbounded_channel();
+        let (did, mut records) = mpsc::unbounded_channel();
+        let (handle, task, _hangup) = writer(Gated {
+            most: 16,
+            permits: gate,
+            did,
+        });
+        handle
+            .input
+            .write(paste.clone())
+            .expect("task is listening");
+        let mut written = Vec::new();
+        while written.len() < paste.len() + reply.len() {
+            permits.send(()).expect("the writer holds the gate");
+            let record = timeout(GUARD, records.recv()).await;
+            let record = record.expect("record in time").expect("writer is alive");
+            if written.is_empty() {
+                assert_eq!(record, paste[..16], "the paste is part way in");
+                handle
+                    .input
+                    .reply(reply.to_vec())
+                    .expect("task is listening");
+            }
+            written.extend(record);
+        }
+        assert_eq!(written, [paste.as_slice(), reply].concat());
+        ends(handle, task).await;
     }
 
     /// A writer whose first write signals that it started and then never
