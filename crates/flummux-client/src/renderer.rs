@@ -5,8 +5,8 @@
 //! never holds while writing. The loop's pending work is two slots, never a
 //! queue: the unpainted frame, into which newer frames are folded, and the
 //! latest host modes. Both are states the terminal only needs the latest of,
-//! so however long the terminal stalls, the client holds at most one screen of
-//! cells and one mode value.
+//! so however long the terminal stalls, the client holds at most two screens
+//! of cells and one mode value.
 
 use crate::AttachOutcome;
 use crate::exit_line::write_exit_line;

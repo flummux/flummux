@@ -15,10 +15,12 @@ use flummux_protocol::{Cell, CellRun, FrameUpdate, Size};
 /// A full `newer` replaces `pending`. A non-full `newer` of a different size
 /// breaks the server's contract (a size change always comes full); it replaces
 /// `pending` too but keeps its clear. Otherwise the runs that hold cells are
-/// appended and, once they hold more than one screen of cells, compacted to
-/// the latest value of each cell inside the screen. The screen is the claimed
-/// size clamped as the server clamps it, so a frame the server should not have
-/// sent cannot make this panic or grow without bound.
+/// appended and, once they hold more than two screens of cells, compacted to
+/// the latest value of each cell inside the screen, which is at most one
+/// screen: a compaction is paid for by a screen of new cells, not by every
+/// small frame folded into a full one. The screen is the claimed size clamped
+/// as the server clamps it, so a frame the server should not have sent cannot
+/// make this panic or grow without bound.
 pub(crate) fn fold(pending: &mut FrameUpdate, newer: FrameUpdate) {
     if newer.full {
         *pending = newer;
@@ -37,7 +39,7 @@ pub(crate) fn fold(pending: &mut FrameUpdate, newer: FrameUpdate) {
     pending.modes = newer.modes;
     let screen = Size::new(pending.size.cols, pending.size.rows);
     let held: usize = pending.runs.iter().map(|run| run.cells.len()).sum();
-    if held > screen.area() {
+    if held > 2 * screen.area() {
         pending.runs = compact(std::mem::take(&mut pending.runs), screen);
     }
 }
@@ -187,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn folding_stays_within_one_screen_of_cells() {
+    fn folding_stays_within_two_screens_of_cells() {
         let size = Size::new(4, 2);
         let rewrite = |letter: char| {
             frame(
@@ -205,8 +207,22 @@ mod tests {
             fold(&mut pending, rewrite(last));
             assert!(cell_count(&pending) <= 16);
         }
-        assert!(cell_count(&pending) <= 8, "{}", cell_count(&pending));
         assert!(final_cells(&pending).values().all(|c| c.ch == last));
+    }
+
+    #[test]
+    fn a_small_frame_folded_into_a_full_screen_is_not_a_compaction() {
+        let size = Size::new(4, 2);
+        let screen = (0..2).map(|row| run(row, 0, text("abcd"))).collect();
+        let mut pending = frame(size, true, screen);
+        for ch in ['x', 'y', 'z'] {
+            fold(
+                &mut pending,
+                frame(size, false, vec![run(1, 1, vec![cell(ch)])]),
+            );
+        }
+        assert_eq!(pending.runs.len(), 5, "{:?}", pending.runs);
+        assert_eq!(text_of(&final_cells(&pending), 1), "azcd");
     }
 
     #[test]
@@ -259,6 +275,8 @@ mod tests {
         for run in stray {
             fold(&mut pending, frame(size, false, vec![run]));
         }
+        // One more row takes the cells held past two screens, which compacts.
+        fold(&mut pending, abcd_on_a_small_screen());
         assert!(
             pending
                 .runs
@@ -282,7 +300,7 @@ mod tests {
         for _ in 0..100 {
             fold(&mut pending, frame(huge, false, vec![line()]));
         }
-        assert!(cell_count(&pending) <= usize::from(MAX_COLS) * usize::from(MAX_ROWS));
+        assert!(cell_count(&pending) <= 2 * usize::from(MAX_COLS) * usize::from(MAX_ROWS));
     }
 
     #[test]

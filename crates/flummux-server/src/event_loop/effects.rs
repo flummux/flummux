@@ -16,10 +16,11 @@ use crate::state::{Effect, ReloadEnv, State};
 /// pane's start runs on a blocking thread and posts its result to the inbox.
 pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
     for effect in state.take_effects() {
-        let Some(inbox) = inbox.upgrade() else {
+        if inbox.upgrade().is_none() {
             tracing::debug!("the server is stopping; queued work dropped");
             return;
-        };
+        }
+        let inbox = inbox.clone();
         match effect {
             Effect::LoadConfig { seq, source } => {
                 let shell = state.shell_env();
@@ -48,14 +49,19 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
 }
 
 /// Does `work` on a blocking thread and posts what `report` makes of the
-/// result to `inbox`, unless the server has stopped listening.
+/// result to `inbox`, unless the server has stopped listening. `inbox` stays
+/// weak while `work` runs, so the work cannot keep the channel open.
 async fn off_the_state_task<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     report: impl FnOnce(Result<T, JoinError>) -> StateMsg,
-    inbox: mpsc::Sender<StateMsg>,
+    inbox: mpsc::WeakSender<StateMsg>,
 ) {
     let done = tokio::task::spawn_blocking(work).await;
-    if inbox.send(report(done)).await.is_err() {
+    let posted = match inbox.upgrade() {
+        Some(inbox) => inbox.send(report(done)).await.is_ok(),
+        None => false,
+    };
+    if !posted {
         tracing::debug!("the server stopped before work off the state task finished");
     }
 }
@@ -98,4 +104,37 @@ fn forward_pane_events(inbox: mpsc::Sender<StateMsg>) -> mpsc::Sender<PaneEvent>
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// Only a guard against hangs: every wait below ends on a condition.
+    const GUARD: Duration = Duration::from_secs(10);
+
+    #[tokio::test]
+    async fn work_still_running_does_not_keep_the_inbox_open() {
+        let (inbox, mut rx) = mpsc::channel(1);
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let work = move || held.recv().is_ok();
+        let report = |_| StateMsg::Turn;
+        let task = tokio::spawn(off_the_state_task(work, report, inbox.downgrade()));
+        drop(inbox);
+        let closed = timeout(GUARD, rx.recv()).await;
+        assert!(
+            closed
+                .expect("the inbox closes while the work runs")
+                .is_none()
+        );
+        release.send(()).expect("the work is waiting");
+        timeout(GUARD, task)
+            .await
+            .expect("the work ends")
+            .expect("the task does not panic");
+    }
 }

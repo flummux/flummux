@@ -41,6 +41,11 @@ impl Bracket {
         false
     }
 
+    /// How many of the bracket's bytes the latest bytes spell.
+    pub(super) fn seen(self) -> usize {
+        self.matched
+    }
+
     /// Whether some of the bracket has been seen.
     pub(super) fn started(self) -> bool {
         self.matched > 0

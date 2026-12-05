@@ -138,6 +138,10 @@ pub(crate) struct PrefixDecoder {
     /// typed after the prefix that a reset then forgot, so the pane has not
     /// had it yet.
     start_held: bool,
+    /// Whether the bytes held with `start_held` are those after the bracket's
+    /// `ESC`, which ended as a key of its own, so they are the pane's if the
+    /// bracket does not complete.
+    start_owed: bool,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
     /// typed.
@@ -175,11 +179,17 @@ impl PrefixDecoder {
     /// start of an escape sequence at once would let the rest of it, in the
     /// next read, be decoded as keys of its own and fire a binding. A key
     /// typed straight after the prefix waits as long as it takes: it never
-    /// reaches the pane. A paste is given [`PASTE_IDLE`] from its latest read.
+    /// reaches the pane. A paste is given [`PASTE_IDLE`] from its latest read,
+    /// and the rest of a start bracket held after its `ESC` ended as a key
+    /// is given `escape-time` too.
     fn settle(&mut self, out: &mut Output<'_>) {
         self.partial_due = None;
         if let State::Paste { .. } = self.state {
             self.partial_due = Some(out.now + PASTE_IDLE);
+            return;
+        }
+        if self.start_owed {
+            self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             return;
         }
         if self.table != Table::Root && self.typed.is_none() {
@@ -213,8 +223,9 @@ impl PrefixDecoder {
     }
 
     /// When a held Escape becomes a key of its own, a key that stopped part
-    /// way (a root key, or one typed in the repeat window) is forwarded, or a
-    /// paste that went quiet is over, if any of them is waiting.
+    /// way (a root key, or one typed in the repeat window) or the held rest
+    /// of a start bracket is forwarded, or a paste that went quiet is over,
+    /// if any of them is waiting.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match self.state {
             State::Esc { due, .. } => Some(due),
@@ -223,14 +234,16 @@ impl PrefixDecoder {
             | State::Utf8 { .. }
             | State::Skip { .. }
             | State::Paste { .. } => self.partial_due,
+            State::Normal if self.start_owed => self.partial_due,
             _ => None,
         }
     }
 
     /// Ends a held Escape that nothing followed by `now`, returning the key
     /// it was, or the bytes it was typed as in repeat mode. A root or repeat
-    /// key left part way that long is forwarded as typed. A paste that went
-    /// quiet that long is over, and input after it is decoded again.
+    /// key left part way that long is forwarded as typed, and so is the rest
+    /// of a start bracket held after its `ESC` ended as a key. A paste that
+    /// went quiet that long is over, and input after it is decoded again.
     pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         if self.deadline().is_none_or(|due| now < due) {
             return Vec::new();
@@ -239,12 +252,20 @@ impl PrefixDecoder {
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
                 self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), &mut out);
+                // An Escape that was a key and not forwarded may still be a
+                // start bracket's first byte: the pane must get the bracket
+                // whole, so the rest is held until it completes or fails.
+                self.start_owed = self.paste_start.started() && out.forward.is_empty();
+                self.start_held |= self.start_owed;
             }
             State::Paste { .. } => {
                 tracing::debug!(
                     idle = ?PASTE_IDLE,
                     "a paste had no end bracket in time; decoding keys again"
                 );
+            }
+            State::Normal if self.start_owed => {
+                self.release_owed(self.paste_start.seen(), &mut out);
             }
             _ => self.dropped(&mut out),
         }
@@ -256,7 +277,8 @@ impl PrefixDecoder {
     /// A paste in progress, and a start bracket partly seen, survive it: the
     /// rest of the paste is still the pane's input. A start bracket held as a
     /// key after the prefix stays held until it completes, when the pane is
-    /// given all of it, or turns out to be a key, which is forgotten.
+    /// given all of it, or turns out to be a key, which is forgotten. One
+    /// held after its `ESC` ended as a key stays owed to the pane.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
         let start_held = self.start_held
@@ -274,6 +296,7 @@ impl PrefixDecoder {
         *self = PrefixDecoder {
             paste_start: self.paste_start,
             start_held,
+            start_owed: self.start_owed && start_held,
             ..kept
         };
         typed.map(InputAction::Forward).into_iter().collect()
@@ -305,8 +328,11 @@ impl PrefixDecoder {
     /// that closes the bracket starts the paste instead. Returns whether
     /// `byte` was used up: it started a paste, or it carries on a bracket
     /// whose earlier bytes were already forwarded, flushed or held through a
-    /// reset, so it is not decoded whatever the decoding mode.
+    /// reset, so it is not decoded whatever the decoding mode. A bracket held
+    /// after its `ESC` ended as a key and then broken off gives the pane the
+    /// bytes held, before `byte` is decoded.
     fn watch_paste_start(&mut self, state: &State, byte: u8, out: &mut Output<'_>) -> bool {
+        let seen = self.paste_start.seen();
         let continues = self.paste_start.extends(PASTE_START, byte);
         if self.paste_start.advance(PASTE_START, byte) {
             self.begin_paste(state, byte, out);
@@ -316,10 +342,22 @@ impl PrefixDecoder {
                 out.forward.push(byte);
             }
             true
+        } else if self.start_owed {
+            self.release_owed(seen, out);
+            false
         } else {
             self.start_held = false;
             false
         }
+    }
+
+    /// Gives the pane the bytes of a start bracket held after its `ESC`
+    /// ended as a key, `seen` bytes into the bracket, which did not complete.
+    fn release_owed(&mut self, seen: usize, out: &mut Output<'_>) {
+        self.start_owed = false;
+        self.start_held = false;
+        out.forward
+            .extend_from_slice(PASTE_START.get(1..seen).unwrap_or_default());
     }
 
     fn repeat(&mut self, until: Instant, byte: u8, out: &mut Output<'_>) {
@@ -355,6 +393,7 @@ impl PrefixDecoder {
     /// `escape-time` flush completes between keys, its earlier bytes already
     /// forwarded or read as keys, unless a reset left them held.
     fn begin_paste(&mut self, interrupted: &State, byte: u8, out: &mut Output<'_>) {
+        self.start_owed = false;
         if std::mem::take(&mut self.start_held) {
             out.forward.extend_from_slice(PASTE_START);
         } else if let State::Csi { .. } = interrupted {
