@@ -8,7 +8,7 @@
 //! its own seed. Where flummux-term deliberately differs from it, its own
 //! tests pin the behaviour, and no case here reaches it, with two kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
-//! And the few cases that reach X20, X21 or X23, found after the oracle was
+//! And the few cases that reach X20, X21, X23 or X24, found after the oracle was
 //! gone, still run with their invariants checked but have no file.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
@@ -347,10 +347,17 @@ const X21_COMPOSED: &[u64] = &[25];
 /// golden file.
 const X23_COMPOSED: &[u64] = &[48, 54];
 
-/// Whether the composed stream of `seed` has no golden file because X21 or
-/// X23 changes its answer.
+/// Composed streams whose answer X24 changes: the stream saves the cursor,
+/// a row shrink lifts rows into history, and a later restore lands on the
+/// row the saved line moved to, where the oracle kept the saved row and
+/// only clamped it. They still run, with the invariants checked, but have
+/// no golden file.
+const X24_COMPOSED: &[u64] = &[0];
+
+/// Whether the composed stream of `seed` has no golden file because X21, X23
+/// or X24 changes its answer.
 fn composed_has_no_file(seed: u64) -> bool {
-    X21_COMPOSED.contains(&seed) || X23_COMPOSED.contains(&seed)
+    X21_COMPOSED.contains(&seed) || X23_COMPOSED.contains(&seed) || X24_COMPOSED.contains(&seed)
 }
 
 /// Checks every composed stream, each split by its own seed.
