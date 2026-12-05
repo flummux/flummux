@@ -371,7 +371,8 @@ repaints, every row is scrolled or rewritten, so a flag marks every row and
 saves nothing. They are worth revisiting only if a case appears where frames
 are frequent and most rows stay unchanged.
 
-During a flood from one pane the server renders once per PTY read (1 KiB on
+During a flood from one pane that the state task keeps up with, the server
+renders once per PTY read (1 KiB on
 macOS), not once per 16 ms, so frame building takes 11–84 % of the state
 task's time. Pacing frames, rendering at most once per short interval while
 output keeps arriving, is the change the profile points at: in the same runs,
