@@ -31,7 +31,8 @@ impl FramePainter {
     ///
     /// Returns the error `out` fails with. The painter's mode state has then
     /// advanced past what the receiver applied, so stop painting: reset the
-    /// receiver and use a new painter.
+    /// receiver, use a new painter, and make the first frame painted a full
+    /// one, since deltas assume screen contents the reset receiver lacks.
     pub fn paint<W: Write>(&mut self, out: &mut W, frame: &FrameUpdate) -> io::Result<()> {
         self.painter.paint(out, frame)
     }
@@ -45,7 +46,8 @@ impl FramePainter {
     ///
     /// Returns the error `out` fails with. The painter's mode state has then
     /// advanced past what the receiver applied, so stop painting: reset the
-    /// receiver and use a new painter.
+    /// receiver, use a new painter, and make the first frame painted a full
+    /// one, since deltas assume screen contents the reset receiver lacks.
     pub fn paint_folded<W: Write>(
         &mut self,
         out: &mut W,
