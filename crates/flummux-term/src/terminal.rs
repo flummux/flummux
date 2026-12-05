@@ -8,10 +8,12 @@ use crate::charset::Charset;
 use crate::cursor::Saved;
 use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
-use crate::perform::Performer;
 use crate::reflow;
 use crate::sync::Frozen;
-use crate::utf8;
+
+mod feed;
+
+pub use feed::Fed;
 
 /// A screen size in cells. Both dimensions are at least 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,8 +161,8 @@ pub(crate) struct Emulator {
     /// How many freezes of the view have begun. A reset keeps it, so it
     /// never repeats a value a reader has seen.
     pub(crate) freezes: u64,
-    /// Cells written since the terminal was made, to prove work is bounded.
-    #[cfg(test)]
+    /// Cells written since the terminal was made: what a feed's budget is
+    /// charged.
     pub(crate) cells_written: u64,
 }
 
@@ -199,7 +201,6 @@ impl Emulator {
             replies: Vec::new(),
             frozen: None,
             freezes: 0,
-            #[cfg(test)]
             cells_written: 0,
         }
     }
@@ -219,18 +220,11 @@ impl Emulator {
     }
 
     /// Counts `n` cell writes.
-    #[cfg(test)]
     pub(crate) fn wrote(&mut self, n: usize) {
-        self.cells_written += u64::try_from(n).unwrap_or(u64::MAX);
+        self.cells_written = self
+            .cells_written
+            .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
     }
-
-    /// Counts `n` cell writes, which only tests look at.
-    #[cfg(not(test))]
-    #[expect(
-        clippy::unused_self,
-        reason = "the count exists only in test builds, and callers must not differ between builds"
-    )]
-    pub(crate) fn wrote(&mut self, _: usize) {}
 
     /// Changes the size. The primary screen reflows, the alternate one is
     /// cut or padded; each keeps its cursor's row on screen. Tab stops keep
@@ -272,14 +266,16 @@ impl Emulator {
     }
 
     /// RIS: everything but the character REP repeats and the replies not yet
-    /// taken goes back to how a new terminal starts.
+    /// taken goes back to how a new terminal starts. It is charged a screen
+    /// of cell writes.
     pub(crate) fn reset(&mut self) {
-        let fresh = Emulator::new(self.size(), self.config);
+        let size = self.size();
+        self.wrote(usize::from(size.cols) * usize::from(size.rows));
+        let fresh = Emulator::new(size, self.config);
         *self = Emulator {
             preceding: self.preceding,
             replies: std::mem::take(&mut self.replies),
             freezes: self.freezes,
-            #[cfg(test)]
             cells_written: self.cells_written,
             ..fresh
         };
@@ -314,22 +310,12 @@ impl Terminal {
         }
     }
 
-    /// Applies a program's output. Returns the bytes the terminal answers
-    /// with, to be written back to the program. A character or sequence split
-    /// across two calls is applied once the second call completes it.
+    /// Applies all of a program's output. Returns the bytes the terminal
+    /// answers with, to be written back to the program. A character or
+    /// sequence split across two calls is applied once the second call
+    /// completes it.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let joined;
-        let bytes = if self.held.is_empty() {
-            bytes
-        } else {
-            joined = [std::mem::take(&mut self.held).as_slice(), bytes].concat();
-            &joined
-        };
-        let (ready, tail) = bytes.split_at(bytes.len() - utf8::incomplete_tail(bytes));
-        self.held.extend_from_slice(tail);
-        self.parser
-            .advance(&mut Performer { emu: &mut self.emu }, ready);
-        std::mem::take(&mut self.emu.replies)
+        self.feed_within(bytes, usize::MAX).replies
     }
 
     /// Changes the screen size. On the primary screen, lines that wrapped

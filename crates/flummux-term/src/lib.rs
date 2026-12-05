@@ -26,5 +26,5 @@ mod testing;
 mod utf8;
 mod width;
 
-pub use terminal::{Config, Cursor, Modes, MouseMode, Size, Terminal};
+pub use terminal::{Config, Cursor, Fed, Modes, MouseMode, Size, Terminal};
 pub use width::char_width;

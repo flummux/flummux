@@ -326,12 +326,14 @@ for at least 1 ms, as with `mouse`.
 | `pane-highlight-colour` | Colour of the pulse |
 | `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
 
-**Known limitation.** A pane's output can keep the server busy. The terminal
-parser repeats a character for `CSI n b` (REP) up to 65535 times however large
-the screen is, so hostile or broken output can occupy the server for seconds
-(about 2 s for each 64 KiB of such sequences in a release build). Memory stays
-bounded. Flummux's own terminal emulator backend (`flummux-term`), planned,
-will cap REP at the cells remaining on screen.
+**Output cost.** A pane's output is fed to the terminal in turns of bounded
+work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
+and commands share the server and take turns, so expensive output (for example
+`CSI n b`, REP, repeated) holds anything else up for at most a turn at a time,
+while its own pane takes as many turns as it needs. The
+program is held back by its terminal: at most one read (64 KiB) per pane
+waits to be fed. Memory stays bounded. See
+[terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
 
 ### Styles
 

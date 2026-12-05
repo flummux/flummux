@@ -3,7 +3,7 @@
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{MouseReport, PaneModes, Screen, Snapshot};
+use super::{Fed, MouseReport, PaneModes, Screen, Snapshot};
 
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
@@ -48,8 +48,9 @@ fn modes(m: term::Modes) -> PaneModes {
 }
 
 impl Screen for TermScreen {
-    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
-        self.term.feed(bytes)
+    fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed {
+        let term::Fed { consumed, replies } = self.term.feed_within(bytes, budget);
+        Fed { consumed, replies }
     }
 
     fn resize(&mut self, size: Size) {
