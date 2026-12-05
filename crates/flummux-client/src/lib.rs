@@ -4,6 +4,7 @@
 
 mod attached;
 mod exit_line;
+mod fold;
 mod paint;
 mod signals;
 mod terminal;
