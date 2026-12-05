@@ -15,12 +15,19 @@ const CR: u8 = 0x0d;
 /// The most intermediate bytes a sequence may have and still be acted on.
 const MAX_INTERMEDIATES: usize = 2;
 
-/// The emulator, for the length of one [`vte::Parser::advance`].
+/// The emulator, for the length of one
+/// [`vte::Parser::advance_until_terminated`].
 pub(crate) struct Performer<'a> {
     pub(crate) emu: &'a mut Emulator,
+    /// The count of cells written at which the parser stops.
+    pub(crate) limit: u64,
 }
 
 impl vte::Perform for Performer<'_> {
+    fn terminated(&self) -> bool {
+        self.emu.cells_written >= self.limit
+    }
+
     fn print(&mut self, c: char) {
         self.emu.preceding = Some(c);
         print::input(self.emu, c);
