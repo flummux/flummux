@@ -20,8 +20,8 @@ impl ForegroundProbe {
     ///
     /// The name is the kernel's copy, cut to 15 bytes on Linux
     /// (`/proc/<pid>/comm`) and 31 on macOS (`proc_name(3)`), then converted
-    /// to UTF-8 (a character the cut split becomes `\u{FFFD}`, which makes the
-    /// string longer than the cut) and stripped of surrounding whitespace.
+    /// to UTF-8 (a character the cut split becomes `\u{FFFD}`, which can make
+    /// the string longer than the cut) and stripped of surrounding whitespace.
     pub fn command(&self) -> Option<String> {
         let group = rustix::termios::tcgetpgrp(self.master.get_ref()).ok()?;
         process_name(group.as_raw_nonzero().get())
