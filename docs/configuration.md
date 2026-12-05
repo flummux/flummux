@@ -189,9 +189,11 @@ backslash escapes the next character. Quoted and bare parts of one word join:
 | `\uXXXX`, `\UXXXXXXXX` | the character with that hex code: exactly 4 or 8 digits, not zero, a valid character |
 
 A backslash before a blank, or at the end of the line, is a backslash, so
-`send-keys C-\ C-n` is the two keys `C-\` and `C-n`. A backslash before any
-other character is that character: `\\`, `\"`, `\'`, `\;` and `\$` give `\`,
-`"`, `'`, `;` and `$`. A regular expression is best in single quotes, since
+`send-keys C-\ C-n` is the two keys `C-\` and `C-n`. A backslash before a
+digit `0` to `7`, `u` or `U` starts a numeric escape, and one that does not
+match the table, such as `\4`, `\08` or `\u12`, is an error. A backslash
+before any other character is that character: `\\`, `\"`, `\'`, `\;` and `\$`
+give `\`, `"`, `'`, `;` and `$`. A regular expression is best in single quotes, since
 double quotes take its backslashes.
 
 **Semicolons.** `;` is reserved for command sequences, which flummux does not

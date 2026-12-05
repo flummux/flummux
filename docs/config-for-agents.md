@@ -185,6 +185,7 @@ line    = word (blank+ word)*                 a ';' outside quotes is an error
 word    = (bare | '...' | "...")+             adjacent parts join
 '...'   : nothing is special
 "..." and bare : \a \b \e \f \n \r \s \t \v, \001-\177, \uXXXX, \UXXXXXXXX,
+          any other \0-\7, \u or \U is an error,
           \ before any other char is that char, \ before a blank or at the end is \
 flags   = several, any order, each once; -hd = -h -d; -t V or -tV; end at the first argument or --
 ```
