@@ -35,7 +35,7 @@ pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
 /// dropped, before its process group is killed.
-const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
+pub(crate) const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// What to run in a pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,12 +246,18 @@ pub(crate) trait PaneSpawner: Send + Sync {
 #[derive(Debug)]
 pub(crate) struct PtySpawner {
     events: mpsc::Sender<PaneEvent>,
+    /// Never sent on. Each pane's read task holds a clone until it ends, after
+    /// its process is reaped, so the receiver sees the channel close once this
+    /// spawner and every pane it started are gone.
+    teardowns: mpsc::Sender<()>,
 }
 
 impl PtySpawner {
-    /// A spawner whose panes send their events to `events`.
-    pub(crate) fn new(events: mpsc::Sender<PaneEvent>) -> Self {
-        Self { events }
+    /// A spawner whose panes send their events to `events`. The receiver of
+    /// `teardowns` sees that channel close once this spawner is dropped and
+    /// every pane it started has been torn down.
+    pub(crate) fn new(events: mpsc::Sender<PaneEvent>, teardowns: mpsc::Sender<()>) -> Self {
+        Self { events, teardowns }
     }
 }
 
@@ -285,13 +291,12 @@ impl PaneSpawner for PtySpawner {
         let (reader, writer) = pty.split();
         let (hangup_tx, hangup_rx) = oneshot::channel();
         tokio::spawn(write_task(writer, input, sizes, alive, hangup_tx));
-        tokio::spawn(read_task(
-            pane,
-            reader,
-            child,
-            self.events.clone(),
-            hangup_rx,
-        ));
+        let events = self.events.clone();
+        let teardown = self.teardowns.clone();
+        tokio::spawn(async move {
+            read_task(pane, reader, child, events, hangup_rx).await;
+            drop(teardown);
+        });
         Ok(probe)
     }
 }
@@ -556,6 +561,7 @@ mod tests {
     use std::time::Duration;
 
     use tokio::net::unix::pipe;
+    use tokio::sync::mpsc::error::TryRecvError;
     use tokio::task::JoinHandle;
 
     use super::*;
@@ -605,7 +611,8 @@ mod tests {
             spec,
             io,
         };
-        let probe = PtySpawner::new(events)
+        let (teardowns, _) = mpsc::channel(1);
+        let probe = PtySpawner::new(events, teardowns)
             .spawn(start)
             .expect("spawn succeeds");
         (probe, rx)
@@ -1147,17 +1154,41 @@ mod tests {
         assert!(out.contains(dir.to_str().expect("utf-8 path")), "{out}");
     }
 
+    #[tokio::test]
+    async fn the_spawner_and_each_pane_hold_the_teardown_channel_open() {
+        let (events, _rx) = mpsc::channel(64);
+        let (teardowns, mut reaped) = mpsc::channel(1);
+        let spawner = PtySpawner::new(events, teardowns);
+        // A start whose handle is already gone, like one finishing after shutdown.
+        let _probe = spawner
+            .spawn(a_start(spec(&["/bin/cat"])))
+            .expect("spawn succeeds");
+        drop(spawner);
+        assert!(
+            matches!(reaped.try_recv(), Err(TryRecvError::Empty)),
+            "the pane still holds it"
+        );
+        assert!(
+            timeout(GUARD, reaped.recv())
+                .await
+                .expect("the pane is reaped")
+                .is_none()
+        );
+    }
+
     #[test]
     fn empty_argv_is_rejected() {
         let (events, _rx) = mpsc::channel(1);
-        let result = PtySpawner::new(events).spawn(a_start(spec(&[])));
+        let (teardowns, _) = mpsc::channel(1);
+        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&[])));
         assert!(matches!(result, Err(SpawnError::EmptyCommand)));
     }
 
     #[tokio::test]
     async fn missing_binary_is_an_error_not_a_panic() {
         let (events, _rx) = mpsc::channel(8);
-        let result = PtySpawner::new(events).spawn(a_start(spec(&["/nonexistent"])));
+        let (teardowns, _) = mpsc::channel(1);
+        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&["/nonexistent"])));
         assert!(matches!(result, Err(SpawnError::Pty(_))), "{result:?}");
     }
 }

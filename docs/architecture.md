@@ -363,6 +363,11 @@ state and exits, and the thread ends with the process.
   the hang-up are left running. Processes that left the group, such as a
   shell's jobs under job control or anything that called `setsid`, are not
   the pane's and are not killed.
+  When the server stops it closes every pane this way, including a pane
+  whose start finishes after the stop, and waits for their teardown together
+  with its clients' farewells, for at most 2 s in all after its state stops.
+  A process that cannot be killed (stuck in the kernel) does not hold the
+  exit beyond that.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`) is answered once the pane's process
   has started or failed to, as `source-file` is answered once its file is
