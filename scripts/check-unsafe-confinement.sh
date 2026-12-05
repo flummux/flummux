@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Enforces: `unsafe` appears only in flummux-pty's spawn.rs and foreground.rs,
+# and every other crate root has #![forbid(unsafe_code)].
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+status=0
+for root in crates/*/src/lib.rs crates/*/src/main.rs; do
+    if [ -f "$root" ] && [ "$root" != crates/flummux-pty/src/lib.rs ] &&
+        ! grep -qxF '#![forbid(unsafe_code)]' "$root"; then
+        echo "$root: missing #![forbid(unsafe_code)]" >&2
+        status=1
+    fi
+done
+if grep -rnw --exclude=spawn.rs --exclude=foreground.rs unsafe crates/flummux-pty/src >&2; then
+    echo "flummux-pty: unsafe outside src/spawn.rs and src/foreground.rs" >&2
+    status=1
+fi
+exit "$status"

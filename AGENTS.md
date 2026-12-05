@@ -19,7 +19,7 @@ ones are checked in review.
 |---|---|
 | Code is formatted with rustfmt (`rustfmt.toml`) | CI |
 | Formatting, clippy (pedantic, `-D warnings`), tests, rustdoc warnings, **code duplication**, supply chain, unused deps all pass | CI (`.github/workflows/ci.yml`) |
-| `unsafe` appears only in `crates/flummux-pty/src/spawn.rs` and `foreground.rs`; every other crate root has `#![forbid(unsafe_code)]` | CI's "unsafe confinement" step |
+| `unsafe` appears only in `crates/flummux-pty/src/spawn.rs` and `foreground.rs`; every other crate root has `#![forbid(unsafe_code)]` | `scripts/check-unsafe-confinement.sh`, run by CI |
 | Nothing is merged unless CI passes on macOS and Linux | Required status checks on `main` |
 
 **Code duplication** is checked by jscpd (`.jscpd.json`). It rejects exact
@@ -105,6 +105,7 @@ Run them locally before opening a pull request:
 
 ```sh
 cargo fmt --all --check
+scripts/check-unsafe-confinement.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features

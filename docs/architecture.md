@@ -291,9 +291,9 @@ confined to four small blocks: three in `src/spawn.rs` and one in
    `/proc/<pid>/comm` with `std::fs`.
 
 Everything else (opening the PTY, `termios`, sizes) uses `rustix`'s safe
-wrappers. The quality gate checks the confinement: every other crate root has
-`#![forbid(unsafe_code)]`, and the word `unsafe` appears nowhere else in
-`flummux-pty`.
+wrappers. `scripts/check-unsafe-confinement.sh`, run by CI, checks the
+confinement: every other crate root has `#![forbid(unsafe_code)]`, and the word
+`unsafe` appears nowhere else in `flummux-pty`.
 
 ### A pane's terminal attributes
 
