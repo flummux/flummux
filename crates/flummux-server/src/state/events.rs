@@ -1,8 +1,9 @@
 //! What the event loop needs from the state besides `dispatch`: feeding pane
 //! output into screens, decoding client keys and delivering frames.
 //!
-//! Nothing here waits. Client outboxes and pane queues are only ever offered
-//! messages with `try_send`, so one stalled peer can never stall the server.
+//! Nothing here waits. Client outboxes are only ever offered messages with
+//! `try_send`, and pane input and sizes go through channels whose senders
+//! never wait, so one stalled peer can never stall the server.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, Message, PaneId, SessionId};
+use crate::pty::input::Refused;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
@@ -414,12 +416,12 @@ impl State {
         if replies.is_empty() {
             return;
         }
-        match target.handle.input.try_send(replies) {
+        match target.handle.input.write(replies) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                tracing::warn!(%pane, "pane queue full; terminal reply dropped");
+            Err(Refused::Full) => {
+                tracing::warn!(%pane, "pane input backlog full; terminal reply dropped");
             }
-            Err(TrySendError::Closed(_)) => {
+            Err(Refused::Gone) => {
                 tracing::debug!(%pane, "pane is gone; terminal reply dropped");
             }
         }
@@ -670,7 +672,7 @@ mod tests {
     use flummux_config::Options;
     use flummux_protocol::{Attrs, Color, Size};
 
-    use super::super::harness::{Command, Harness, P0, P1, WindowId, human};
+    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, WindowId, human};
     use super::*;
     use crate::clock::Clock;
     use crate::command::{Axis, WindowTarget};
@@ -786,7 +788,7 @@ mod tests {
 
     #[test]
     fn highlight_in_a_hidden_window_does_not_animate() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, true);
         h.take_dirty(0);
         h.state.set_highlight(P0, true);
@@ -838,7 +840,7 @@ mod tests {
 
     #[test]
     fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let show = |client: u64, text: &str| Command::DisplayMessage {
             client: ClientId(client),
             text: text.to_owned(),
@@ -903,7 +905,7 @@ mod tests {
     fn assert_deadline_clears_the_message(config_text: &str, first: &[u8], read: &[u8]) {
         let config = flummux_config::parse(config_text).unwrap();
         let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = showing_message(Harness::configured(resolved, 16));
+        let (mut h, _rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
         h.state.feed_keys(ClientId(1), first);
         show_message(&mut h, "hi");
         assert_eq!(h.state.feed_keys(ClientId(1), read), []);
@@ -946,7 +948,7 @@ mod tests {
 
     #[test]
     fn message_is_laid_out_again_when_the_client_resizes() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         show_message(&mut h, "a long message");
         let cells = |h: &Harness| {
             h.state.clients[&ClientId(1)]
@@ -1041,7 +1043,7 @@ mod tests {
 
     #[test]
     fn a_resize_ends_the_deadline_of_the_update_it_ended() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.state.pane_output(P0, BSU);
         assert!(h.state.next_deadline().is_some());
         h.clock.advance(Duration::from_millis(100));

@@ -10,6 +10,7 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
+use crate::pty::INPUT_BACKLOG;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
 use crate::testing::{
@@ -47,22 +48,27 @@ impl Rig {
     /// Starts with `queued` already in the inbox, so the state task finds
     /// them in this order whatever the scheduling.
     fn start_with(queued: Vec<StateMsg>) -> Rig {
-        Rig::run(KeyTable::defaults(), queued)
+        Rig::run(KeyTable::defaults(), queued, INPUT_BACKLOG)
     }
 
     /// Starts with `keys` as the key table.
     fn start_keyed(keys: KeyTable) -> Rig {
-        Rig::run(keys, Vec::new())
+        Rig::run(keys, Vec::new(), INPUT_BACKLOG)
     }
 
-    fn run(keys: KeyTable, queued: Vec<StateMsg>) -> Rig {
+    /// Starts with panes whose input backlogs hold `backlog_bytes` bytes.
+    fn start_with_backlog_bytes(backlog_bytes: usize) -> Rig {
+        Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes)
+    }
+
+    fn run(keys: KeyTable, queued: Vec<StateMsg>, backlog_bytes: usize) -> Rig {
         let config = ServerConfig {
             keys,
             ..test_config()
         };
         let foreground = Foreground::default();
         let (state, spawned, receivers, clock) =
-            fake_state_running(config, 16, Arc::clone(&foreground));
+            fake_state_running(config, backlog_bytes, Arc::clone(&foreground));
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");
@@ -286,7 +292,7 @@ fn queued_inbox(
 
 #[test]
 fn drain_stops_when_a_frame_is_due() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let started = clock.now();
     clock.advance(Duration::from_millis(16));
     let (mut rx, inbox) = queued_inbox(numbered_lines().skip(1));
@@ -297,7 +303,7 @@ fn drain_stops_when_a_frame_is_due() {
 
 #[test]
 fn a_removal_inside_a_batch_is_not_lost() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (tx, _outbox) = mpsc::channel(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
@@ -312,7 +318,7 @@ fn a_removal_inside_a_batch_is_not_lost() {
 
 #[test]
 fn a_stop_ends_the_batch_at_once() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let started = clock.now();
     let queued = [StateMsg::Shutdown, StateMsg::ConnectionEnded];
     let (mut rx, inbox) = queued_inbox(queued.into_iter());

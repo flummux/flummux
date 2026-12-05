@@ -15,10 +15,17 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::model::PaneId;
 
+pub(crate) mod input;
+
+use input::{Backlog, Drain};
+
 /// The largest chunk of output sent in one [`PaneEvent::Output`].
 const MAX_CHUNK: usize = 64 * 1024;
-/// How many writes may queue for a pane before it is busy.
-const REQUEST_QUEUE: usize = 256;
+/// How many bytes of writes may queue for a pane before it is busy: the
+/// largest message, so that any one `Input` a client can send fits an empty
+/// backlog. It is far beyond any paste a person makes, and it bounds what one
+/// pane's program can hold in memory by not reading its input.
+pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// How long to keep collecting output after the pane's process has exited, for
 /// a descendant that still holds the slave open.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
@@ -72,12 +79,14 @@ impl ProcessProbe for ForegroundProbe {
 pub(crate) struct PaneHandle {
     /// Bytes for the pane's writer task to type into the pane, in order.
     ///
-    /// Queue discipline: the state loop must only ever `try_send` here, never
-    /// `.await` a send. The reader task can be blocked on the state inbox
-    /// while the loop is busy, and the writer on a child that is not reading;
-    /// an awaited send from the loop could close that cycle and stall the
-    /// whole server.
-    pub(crate) input: mpsc::Sender<Vec<u8>>,
+    /// [`Backlog::write`] never waits, and the state loop must never wait on
+    /// a pane some other way. The reader task can be blocked on the state
+    /// inbox while the loop is busy, and the writer on a child that is not
+    /// reading; a loop waiting for room here could close that cycle and
+    /// stall the whole server. So a write that would take the backlog past
+    /// [`INPUT_BACKLOG`] is refused whole, as is any write once the writer
+    /// is gone.
+    pub(crate) input: Backlog,
     /// The pane's terminal size, for the writer task to apply to the PTY.
     /// Only the newest size counts: one sent before the writer applies the
     /// previous replaces it. `send` never waits, and it fails only once the
@@ -96,7 +105,7 @@ impl PaneHandle {
     /// `probe` what the pane runs. Also returns the receiver that resolves
     /// (with an error) when the handle drops, for the writer task.
     pub(crate) fn new(
-        input: mpsc::Sender<Vec<u8>>,
+        input: Backlog,
         size: watch::Sender<Size>,
         probe: Box<dyn ProcessProbe>,
     ) -> (PaneHandle, oneshot::Receiver<()>) {
@@ -197,7 +206,7 @@ impl PaneSpawner for PtySpawner {
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
         let probe = Box::new(pty.foreground());
         let (reader, writer) = pty.split();
-        let (input_tx, input_rx) = mpsc::channel(REQUEST_QUEUE);
+        let (input_tx, input_rx) = input::channel(INPUT_BACKLOG);
         let (size_tx, size_rx) = watch::channel(size);
         let (hangup_tx, hangup_rx) = oneshot::channel();
         let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
@@ -246,7 +255,7 @@ impl PaneWriter for PtyWriter {
 /// never see a hang-up.
 async fn write_task<W: PaneWriter>(
     mut writer: W,
-    mut input: mpsc::Receiver<Vec<u8>>,
+    mut input: Drain,
     mut sizes: watch::Receiver<Size>,
     mut handle_dropped: oneshot::Receiver<()>,
     hangup: oneshot::Sender<()>,
@@ -488,7 +497,7 @@ mod tests {
         collect(&mut rx, Some("24 80")).await;
         let resize = handle.size.send(Size::new(100, 30));
         resize.expect("pane is listening");
-        let newline = handle.input.send(b"\n".to_vec()).await;
+        let newline = handle.input.write(b"\n".to_vec());
         newline.expect("pane is listening");
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
@@ -508,7 +517,7 @@ mod tests {
     fn writer<W: PaneWriter + 'static>(
         w: W,
     ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<()>) {
-        let (input_tx, input) = mpsc::channel(REQUEST_QUEUE);
+        let (input_tx, input) = input::channel(INPUT_BACKLOG);
         let (size_tx, sizes) = watch::channel(SIZE);
         let probe = Box::new(FixedProbe::default());
         let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
@@ -568,7 +577,7 @@ mod tests {
             handle.size.send(size).expect("task is listening");
         }
         for bytes in writes {
-            let queued = handle.input.try_send(bytes.to_vec());
+            let queued = handle.input.write(bytes.to_vec());
             queued.expect("task is listening");
         }
         let mut recorded = Vec::new();
@@ -611,6 +620,33 @@ mod tests {
         assert_records(3, &[], &[b"hello", b"world"], &expected).await;
     }
 
+    #[tokio::test]
+    async fn writer_delivers_a_backlog_in_order() {
+        let (did, mut records) = mpsc::unbounded_channel();
+        let (handle, task, _hangup) = writer(Recording { most: 1000, did });
+        let chunks: Vec<Vec<u8>> = (0..257)
+            .map(|i| format!("{i:04}").repeat(1024).into_bytes())
+            .collect();
+        for chunk in &chunks {
+            handle
+                .input
+                .write(chunk.clone())
+                .expect("task is listening");
+        }
+        let sent = chunks.concat();
+        let mut written = Vec::new();
+        while written.len() < sent.len() {
+            let record = timeout(GUARD, records.recv()).await;
+            match record.expect("record in time").expect("writer is alive") {
+                Did::Write(bytes) => written.extend(bytes),
+                Did::Resize(size) => panic!("unexpected resize to {size:?}"),
+            }
+        }
+        assert!(written == sent, "the writes arrive whole and in order");
+        ends(handle, task).await;
+        assert_eq!(records.recv().await, None, "nothing more was done");
+    }
+
     /// A writer whose first write signals that it started and then never
     /// completes, like a write to a child that is not reading. It reports
     /// every resize.
@@ -649,7 +685,7 @@ mod tests {
             started: Some(started_tx),
             resized: resized_tx,
         });
-        handle.input.try_send(vec![0]).expect("task is listening");
+        handle.input.write(vec![0]).expect("task is listening");
         timeout(GUARD, started)
             .await
             .expect("the write starts in time")

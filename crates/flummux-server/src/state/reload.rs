@@ -192,7 +192,7 @@ mod tests {
     use flummux_protocol::ServerMessage;
     use tokio::sync::mpsc;
 
-    use super::super::harness::{Harness, WindowId, agent, human};
+    use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
     use super::*;
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
     use crate::model::ClientId;
@@ -260,7 +260,7 @@ mod tests {
         })
         .unwrap();
         for policy in [Policy::safe(), permissive(), requested] {
-            let mut h = Harness::new(policy, 16);
+            let mut h = Harness::new(policy, INPUT_BACKLOG);
             h.state.reload.source = Some(source("/etc/flummux.toml"));
             let denied = h.run(agent(1), source_file(None));
             assert!(
@@ -381,7 +381,7 @@ mod tests {
 
     /// Client 1, attached, whose server reads `/path/config.toml`.
     fn viewing_reloader() -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let (mut h, outbox) = Harness::viewing(16);
+        let (mut h, outbox) = Harness::viewing(INPUT_BACKLOG);
         h.state.reload.source = Some(source("/path/config.toml"));
         (h, outbox)
     }
@@ -412,7 +412,7 @@ mod tests {
         let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
-        let mut h = Harness::configured(resolved, 16);
+        let mut h = Harness::configured(resolved, INPUT_BACKLOG);
         let _rx = h.client(1, 80, 24);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();

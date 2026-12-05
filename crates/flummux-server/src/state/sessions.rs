@@ -158,8 +158,8 @@ mod tests {
     use flummux_protocol::ServerMessage;
 
     use super::super::harness::{
-        CWD, Command, Harness, PaneId, PaneRequest, WindowId, agent, human, new_session,
-        session_name,
+        CWD, Command, Harness, INPUT_BACKLOG, PaneId, PaneRequest, WindowId, agent, human,
+        new_session, session_name,
     };
     use super::*;
 
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn detach_sends_detached_requested() {
-        let (mut h, mut rx) = Harness::viewing(16);
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.detach(1);
         assert_eq!(
             rx.try_recv().unwrap(),

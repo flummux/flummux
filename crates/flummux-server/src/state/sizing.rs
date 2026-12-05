@@ -83,7 +83,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::super::harness::{Harness, PaneRequest, human, type_into};
+    use super::super::harness::{Harness, INPUT_BACKLOG, PaneRequest, human, type_into};
     use super::*;
     use crate::command::Outcome;
     use crate::model::{ClientId, PaneId};
@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn a_gone_pane_is_not_resized() {
-        let (mut h, _rx) = Harness::viewing(16);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.receivers.lock().unwrap().remove(&PaneId(0));
         h.resize(1, SMALL).unwrap();
         assert_eq!(h.pane(0).size, Size::new(80, 24));

@@ -103,13 +103,11 @@ async fn typing_goes_to_the_newly_focused_pane() {
 }
 
 #[tokio::test]
-async fn detach_works_when_the_pane_queue_is_full() {
-    let rig = Rig::start();
+async fn bindings_work_while_the_pane_is_at_its_backlog_bound() {
+    let rig = Rig::start_with_backlog_bytes(1);
     let mut rx = rig.create(1).await;
-    // The fake pane's queue holds 16 requests and nothing drains it.
-    for _ in 0..16 {
-        rig.request(1, ClientMessage::Input(b"x".to_vec())).await;
-    }
+    // Nothing drains the fake pane, so this fills its one-byte backlog.
+    rig.input(1, b"x").await;
     assert_input_detaches(&rig, &mut rx, b"x\x02d").await;
 }
 
@@ -230,7 +228,7 @@ fn deadline_message_expires_escape() {
         keys,
         ..test_config()
     };
-    let (mut state, spawned, _receivers, clock) = fake_state(config, 16);
+    let (mut state, spawned, _receivers, clock) = fake_state(config, INPUT_BACKLOG);
     let (client, mut rx) = attach_client(&mut state);
     assert_eq!(state.next_deadline(), None);
     let msg = ClientMessage::Input(b"\x02\x1b".to_vec());
@@ -252,7 +250,7 @@ fn deadline_message_expires_escape() {
 
 #[test]
 fn deadline_releases_a_held_update() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), 16);
+    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
     let (_client, mut rx) = attach_client(&mut state);
     let bytes = b"\x1b[?2026hx".to_vec();
     state.handle(StateMsg::Pane(PaneEvent::Output { pane: PANE, bytes }));
