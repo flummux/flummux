@@ -107,11 +107,12 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 /// must already be done, and runs until the attachment ends.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
-/// and [`AttachOutcome::LostTty`] rather than killing the process. The
-/// terminal is restored on every exit path, including those signals and
-/// panics. Every write to the terminal goes through the paint thread, which
-/// prints the outcome's exit line once the alternate screen is left, and
-/// nothing on an error. A stop ends the attachment within a second even if
+/// and [`AttachOutcome::LostTty`] rather than killing the process. Raw mode
+/// is left on every exit path, including those signals and panics, and the
+/// paint thread writes the rest of the teardown on each of them unless the
+/// terminal has stopped reading. Every write to the terminal goes through
+/// the paint thread, which prints the outcome's exit line once the alternate
+/// screen is left, and nothing on an error. A stop ends the attachment within a second even if
 /// the terminal never reads again; the paint thread, blocked in its write,
 /// then ends with the process.
 ///
@@ -502,8 +503,9 @@ mod tests {
 
     /// Runs the client against a server that attaches, sends each of
     /// `painted` once the terminal has taken the write for the one before,
-    /// then sends `last` and hangs up. Every message in `painted` must change
-    /// what is on the terminal, since an unwritten one is dropped at close.
+    /// then sends `last` and hangs up. Every message in `painted` must make
+    /// the paint thread write something: one that changes nothing makes no
+    /// write call, and the wait for it never ends.
     async fn drive_painted(painted: Vec<ServerMessage>, last: Vec<ServerMessage>) -> Run {
         let (terminal, mut probe) = TestTerminal::open();
         let waits = &mut probe;

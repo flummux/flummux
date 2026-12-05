@@ -18,6 +18,7 @@ use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use flummux_protocol::FrameUpdate;
 use std::any::Any;
 use std::io::{self, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -210,8 +211,8 @@ impl Renderer {
         }
     }
 
-    /// The write error the thread ended with, or an error saying it stopped
-    /// unexpectedly if it panicked.
+    /// The write error or panic the thread ended with, or an error saying it
+    /// stopped unexpectedly if it panicked again while restoring the terminal.
     pub(crate) fn take_failure(&mut self) -> io::Error {
         self.shared
             .lock()
@@ -260,15 +261,26 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("a non-string payload")
 }
 
-/// The thread body: serves the slots until closed, and on a write error
-/// records it and tries once to restore the terminal.
+/// The thread body: serves the slots until closed, and on a write error or a
+/// panic records the failure and tries once to restore the terminal.
 fn run<W: Write>(shared: &Shared, mut out: W) {
     let mut painter = Painter::new();
     let mut buf = Vec::new();
-    let Err(failure) = serve(shared, &mut painter, &mut buf, &mut out) else {
-        return;
+    let served = panic::catch_unwind(AssertUnwindSafe(|| {
+        serve(shared, &mut painter, &mut buf, &mut out)
+    }));
+    let failure = match served {
+        Ok(Ok(())) => return,
+        Ok(Err(failure)) => {
+            tracing::warn!(error = %failure, "writing to the terminal failed");
+            failure
+        }
+        Err(panic) => {
+            let message = panic_message(&*panic);
+            tracing::error!(panic = message, "the paint thread panicked");
+            io::Error::other(format!("the paint thread panicked: {message}"))
+        }
     };
-    tracing::warn!(error = %failure, "writing to the terminal failed");
     shared.update(|slots| slots.failure = Some(failure));
     buf.clear();
     let restored =
@@ -350,6 +362,8 @@ pub(crate) mod test_terminal {
         Failing,
         /// Panics in every write.
         Panicking,
+        /// Panics in write number `at` and takes every other write.
+        PanicsAt { at: usize },
     }
 
     /// A terminal writer for tests, watched and steered through its [`Probe`].
@@ -399,6 +413,12 @@ pub(crate) mod test_terminal {
             TestTerminal::with(|_, _| Behaviour::Panicking)
         }
 
+        /// A terminal whose `at`th write call (from 0) panics and whose
+        /// other writes are taken.
+        pub(crate) fn panicking_at(at: usize) -> (TestTerminal, Probe) {
+            TestTerminal::with(|_, _| Behaviour::PanicsAt { at })
+        }
+
         fn with(
             behaviour: impl FnOnce(oneshot::Sender<()>, mpsc::Receiver<()>) -> Behaviour,
         ) -> (TestTerminal, Probe) {
@@ -440,6 +460,9 @@ pub(crate) mod test_terminal {
                 }
                 Behaviour::Failing => return Err(io::ErrorKind::BrokenPipe.into()),
                 Behaviour::Panicking => panic!("the test terminal panics on write"),
+                Behaviour::PanicsAt { at } => {
+                    assert_ne!(call, *at, "the test terminal panics on this write");
+                }
             }
             self.output.lock().unwrap().extend_from_slice(buf);
             self.completed.send_modify(|n| *n += 1);
@@ -670,6 +693,24 @@ mod tests {
     #[tokio::test]
     async fn a_panicking_writer_ends_the_thread_and_is_reported() {
         assert_ends_with(TestTerminal::panicking(), io::ErrorKind::Other).await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_painting_still_restores_the_terminal() {
+        let (mut r, mut probe) = spawn(TestTerminal::panicking_at(2));
+        r.host_modes(true, true);
+        probe.written(2).await;
+        r.frame(full_frame("a"));
+        r.ended().await;
+        let failure = r.take_failure();
+        assert!(failure.to_string().contains("panicked"), "{failure}");
+        let out = probe.output();
+        let on = out.find("\x1b[?1000h").expect("mouse on written");
+        let off = out.rfind("\x1b[?1000l").expect("mouse off written");
+        assert!(on < off, "{out:?}");
+        assert!(out.ends_with("\x1b[?1049l\x1b[?25h"), "{out:?}");
+        drop(r);
+        assert!(probe.writer_dropped());
     }
 
     #[tokio::test]
