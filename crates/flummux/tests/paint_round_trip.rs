@@ -239,3 +239,36 @@ fn folded_frames_paint_as_the_frames_one_by_one() {
     ];
     round_trip("fold", (6, 3), &acts, 0..acts.len());
 }
+
+#[test]
+fn captured_apps_paint_as_the_emulator_holds_them() {
+    let apps: [(&str, &[u8]); 4] = [
+        (
+            "shell",
+            include_bytes!("../../flummux-server/src/screen/golden/apps/shell.bin"),
+        ),
+        (
+            "vim",
+            include_bytes!("../../flummux-server/src/screen/golden/apps/vim.bin"),
+        ),
+        (
+            "less",
+            include_bytes!("../../flummux-server/src/screen/golden/apps/less.bin"),
+        ),
+        (
+            "htop",
+            include_bytes!("../../flummux-server/src/screen/golden/apps/htop.bin"),
+        ),
+    ];
+    for (name, bytes) in apps {
+        for chunk in [7, 61, bytes.len()] {
+            let acts: Vec<Act<'_>> = bytes.chunks(chunk).map(Act::Output).collect();
+            round_trip(
+                &format!("{name}, {chunk}-byte reads"),
+                (80, 24),
+                &acts,
+                [0, acts.len() / 2],
+            );
+        }
+    }
+}
