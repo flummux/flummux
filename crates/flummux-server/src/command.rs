@@ -411,6 +411,8 @@ pub enum Outcome {
         session: SessionId,
         /// Its name.
         name: String,
+        /// Its first pane.
+        pane: PaneId,
     },
     /// A client now shows a session.
     Attached {

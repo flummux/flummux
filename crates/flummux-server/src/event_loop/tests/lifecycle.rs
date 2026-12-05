@@ -9,11 +9,7 @@ async fn pane_exit_detaches_with_session_exited_and_loop_ends_when_empty() {
     let reason = DetachReason::SessionExited;
     assert_eq!(recv(&mut rx).await, ServerMessage::Detached { reason });
     // The client is still connected, so the loop is still running.
-    rig.send(StateMsg::ClientGone {
-        client: ClientId(1),
-    })
-    .await;
-    rig.ends().await;
+    rig.ends_once_gone(1).await;
 }
 
 #[tokio::test]

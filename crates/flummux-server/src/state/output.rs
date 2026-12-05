@@ -149,23 +149,10 @@ mod tests {
 
     /// `h` with a feed budget of `cells`.
     fn budgeted(h: Harness, cells: usize) -> Harness {
-        let Harness {
-            state,
-            spawned,
-            receivers,
-            clock,
-            foreground,
-        } = h;
-        Harness {
-            state: state.with_limits(Limits {
-                feed_budget: cells,
-                ..Limits::default()
-            }),
-            spawned,
-            receivers,
-            clock,
-            foreground,
-        }
+        h.with_limits(Limits {
+            feed_budget: cells,
+            ..Limits::default()
+        })
     }
 
     /// Client 1 viewing session `a`, its pane fed one cell per turn.
@@ -192,14 +179,6 @@ mod tests {
         }
     }
 
-    /// The text of `%pane`'s first row, without trailing blanks.
-    fn row0(h: &Harness, pane: u32) -> String {
-        let snapshot = h.pane(pane).screen.snapshot();
-        let cols = usize::from(snapshot.size.cols);
-        let row: String = snapshot.cells[..cols].iter().map(|c| c.ch).collect();
-        row.trim_end().to_owned()
-    }
-
     #[test]
     fn a_read_is_fed_over_turns_and_the_reader_waits_until_it_is_all_fed() {
         let mut h = one_cell();
@@ -211,7 +190,7 @@ mod tests {
         h.state.take_turn();
         assert!(!h.state.has_backlog());
         assert_eq!(fed.try_recv(), Err(TryRecvError::Closed));
-        assert_eq!(row0(&h, 0), "aaaaaa");
+        assert_eq!(h.row0(0), "aaaaaa");
     }
 
     #[test]
@@ -242,20 +221,17 @@ mod tests {
         read(&mut h, P1, R);
         let mut grew = Vec::new();
         while h.state.has_backlog() {
-            let before = (row0(&h, 0), row0(&h, 1));
+            let before = (h.row0(0), h.row0(1));
             h.state.take_turn();
-            if row0(&h, 0) != before.0 {
+            if h.row0(0) != before.0 {
                 grew.push(P0);
             }
-            if row0(&h, 1) != before.1 {
+            if h.row0(1) != before.1 {
                 grew.push(P1);
             }
         }
         assert_eq!(grew, [P0, P1, P0, P1]);
-        assert_eq!(
-            (row0(&h, 0), row0(&h, 1)),
-            ("aaaaaa".into(), "aaaaaa".into())
-        );
+        assert_eq!((h.row0(0), h.row0(1)), ("aaaaaa".into(), "aaaaaa".into()));
     }
 
     #[test]
@@ -270,7 +246,7 @@ mod tests {
         }
         assert_eq!(first.try_recv(), Err(TryRecvError::Closed));
         assert_eq!(second.try_recv(), Err(TryRecvError::Closed));
-        assert_eq!(row0(&h, 0), "aaaaaabbb");
+        assert_eq!(h.row0(0), "aaaaaabbb");
     }
 
     #[test]
@@ -285,7 +261,7 @@ mod tests {
         assert_eq!(kept.try_recv(), Err(TryRecvError::Empty));
         finish(&mut h);
         assert_eq!(kept.try_recv(), Err(TryRecvError::Closed));
-        assert_eq!(row0(&h, 1), "aaaaaa");
+        assert_eq!(h.row0(1), "aaaaaa");
     }
 
     #[test]

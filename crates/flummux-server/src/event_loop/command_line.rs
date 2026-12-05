@@ -10,7 +10,7 @@ use super::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
 use crate::command::{Command, CommandError, Outcome, Requester};
 use crate::model::{ClientId, Focus, PaneId};
-use crate::state::State;
+use crate::state::{StartReply, State};
 
 /// Why a command line did not run.
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +35,8 @@ impl State {
     /// session.
     ///
     /// The result is the reply to send, except for a `source-file`, which
-    /// replies once the file has been read.
+    /// replies once the file has been read, and a command that creates a
+    /// pane, which replies once the pane's process has started or failed to.
     pub(super) fn command_line_request(
         &mut self,
         client: ClientId,
@@ -44,6 +45,10 @@ impl State {
     ) -> Option<ServerMessage> {
         let error = match self.run_command_line(client, args, pane) {
             Ok(Some(Outcome::ReloadQueued)) => return None,
+            Ok(Some(Outcome::PaneCreated { pane } | Outcome::WindowCreated { pane, .. })) => {
+                self.owe_start_reply(pane, client, StartReply::CommandResult);
+                return None;
+            }
             Ok(_) => None,
             Err(err) => Some(err.to_string()),
         };

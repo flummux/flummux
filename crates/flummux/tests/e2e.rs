@@ -332,13 +332,19 @@ async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
     h.server_exits().await;
 }
 
+/// Runs `flummux <args>` on a terminal and checks it prints `why`, exits
+/// with status 1 and leaves no server behind.
+async fn fails_on_a_terminal(h: &Harness, args: &[&str], why: &str) {
+    let mut term = h.run(args, &[]);
+    term.read_until(why).await;
+    assert_eq!(term.finish().await.code(), Some(1));
+    h.server_exits().await;
+}
+
 #[tokio::test]
 async fn attach_with_no_server_reports_no_sessions() {
     let h = Harness::new("t2");
-    let mut term = h.run(&["attach"], &[]);
-    term.read_until("no sessions").await;
-    assert_eq!(term.finish().await.code(), Some(1));
-    h.server_exits().await;
+    fails_on_a_terminal(&h, &["attach"], "no sessions").await;
 }
 
 #[tokio::test]
@@ -364,6 +370,28 @@ async fn detached_new_session_then_attach() {
     attached.read_until("BG").await;
     attached.end_session().await;
     h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_detached_whose_command_cannot_start_fails_with_why() {
+    let h = Harness::new("e1");
+    let (status, out) = h
+        .run_to_end(&["new", "-d", "--", "/nonexistent/flummux-e2e"])
+        .await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("%0 did not start: cannot start the pane's process"),
+        "{out}"
+    );
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_whose_command_cannot_start_exits_with_why() {
+    let h = Harness::new("e2");
+    let args = ["new", "--", "/nonexistent/flummux-e2e"];
+    let why = "[exited: %0 did not start: cannot start the pane's process";
+    fails_on_a_terminal(&h, &args, why).await;
 }
 
 #[tokio::test]

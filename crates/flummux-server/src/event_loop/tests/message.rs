@@ -23,7 +23,7 @@ fn showing(text: &str) -> Rig {
 
 /// The bottom row `update` draws, if it draws any of it: its text, and
 /// whether every cell is in reverse video.
-fn bottom(update: &FrameUpdate) -> Option<(String, bool)> {
+pub(super) fn bottom(update: &FrameUpdate) -> Option<(String, bool)> {
     let cells: Vec<_> = (0..SIZE.cols)
         .map(|col| cell_at(update, BOTTOM, col))
         .collect::<Option<_>>()?;

@@ -5,23 +5,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use flummux_config::ConfigSource;
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 use tokio::sync::mpsc::{
     self,
     error::{TryRecvError, TrySendError},
 };
 use tokio::sync::watch;
+use tokio::task::JoinError;
 use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::bindings::{Binding, command_for, send_keys_command};
 use crate::clock::SystemClock;
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::keys::InputAction;
-use crate::model::{ClientId, Focus};
-use crate::pty::{PaneEvent, PtySpawner};
+use crate::model::{ClientId, Focus, PaneId};
+use crate::pty::{PaneEvent, ProcessProbe, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
-use crate::state::{Effect, ReloadEnv, State};
+use crate::state::{Effect, ReloadEnv, StartReply, State};
 
 /// How many messages may queue for the state task.
 pub(crate) const INBOX: usize = 1024;
@@ -84,7 +84,7 @@ pub(crate) enum StateMsg {
     #[cfg(test)]
     Highlight {
         /// The pane.
-        pane: crate::model::PaneId,
+        pane: PaneId,
         /// Whether to highlight it or clear its highlight.
         on: bool,
     },
@@ -94,6 +94,13 @@ pub(crate) enum StateMsg {
         seq: u64,
         /// The configuration, or why there is none.
         result: Box<Result<ServerConfig, LoadError>>,
+    },
+    /// A pane's process started, or could not be.
+    PaneStarted {
+        /// The pane it is for.
+        pane: PaneId,
+        /// What names its foreground process, or why it did not start.
+        result: Result<Box<dyn ProcessProbe>, SpawnError>,
     },
     /// The server is stopping.
     Shutdown,
@@ -168,7 +175,8 @@ enum Flow {
 /// appear in the state.
 ///
 /// `inbox` is where the results of [`Effect`]s are posted. It is weak, so
-/// a load still running cannot keep the loop's own channel open.
+/// work still running off the state task (a load, a pane's start) cannot
+/// keep the loop's own channel open.
 ///
 /// Messages are handled in batches: the first one that arrives, then those
 /// already queued behind it, until a frame is due (see [`drain_queued`]).
@@ -377,8 +385,8 @@ fn may_exit(
     }
 }
 
-/// Starts the work the state queued. Nothing here waits: each load runs in
-/// its own task and posts its result to the inbox.
+/// Starts the work the state queued. Nothing here waits: each load and each
+/// pane's start runs on a blocking thread and posts its result to the inbox.
 fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
     for effect in state.take_effects() {
         let Some(inbox) = inbox.upgrade() else {
@@ -387,32 +395,41 @@ fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
         };
         match effect {
             Effect::LoadConfig { seq, source } => {
-                tokio::spawn(load_config(seq, source, state.shell_env(), inbox));
+                let shell = state.shell_env();
+                let load = move || load_server_config(&source, shell.as_deref());
+                let report = move |loaded: Result<_, JoinError>| StateMsg::ConfigLoaded {
+                    seq,
+                    result: Box::new(loaded.map_err(LoadError::from).and_then(|result| result)),
+                };
+                tokio::spawn(off_the_state_task(load, report, inbox));
+            }
+            Effect::StartPane(start) => {
+                let pane = start.pane;
+                let spawner = state.spawner();
+                let report = move |started: Result<_, JoinError>| StateMsg::PaneStarted {
+                    pane,
+                    result: started.map_err(SpawnError::Interrupted).and_then(|r| r),
+                };
+                tokio::spawn(off_the_state_task(
+                    move || spawner.spawn(start),
+                    report,
+                    inbox,
+                ));
             }
         }
     }
 }
 
-/// Reads and resolves `source` on a blocking task and posts the result to
-/// `inbox`, unless the server has stopped listening.
-async fn load_config(
-    seq: u64,
-    source: ConfigSource,
-    shell: Option<String>,
+/// Does `work` on a blocking thread and posts what `report` makes of the
+/// result to `inbox`, unless the server has stopped listening.
+async fn off_the_state_task<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    report: impl FnOnce(Result<T, JoinError>) -> StateMsg,
     inbox: mpsc::Sender<StateMsg>,
 ) {
-    let loaded =
-        tokio::task::spawn_blocking(move || load_server_config(&source, shell.as_deref())).await;
-    let result = loaded.map_err(LoadError::from).and_then(|result| result);
-    if inbox
-        .send(StateMsg::ConfigLoaded {
-            seq,
-            result: Box::new(result),
-        })
-        .await
-        .is_err()
-    {
-        tracing::debug!("the server stopped before a configuration finished loading");
+    let done = tokio::task::spawn_blocking(work).await;
+    if inbox.send(report(done)).await.is_err() {
+        tracing::debug!("the server stopped before work off the state task finished");
     }
 }
 
@@ -449,6 +466,11 @@ fn forward_pane_events(inbox: mpsc::Sender<StateMsg>) -> mpsc::Sender<PaneEvent>
         }
     });
     tx
+}
+
+/// [`Flow::Removed`] when a session `ended`, else [`Flow::Continue`].
+fn removed_if(ended: bool) -> Flow {
+    if ended { Flow::Removed } else { Flow::Continue }
 }
 
 /// The actor a client's requests run as.
@@ -506,11 +528,10 @@ impl State {
                 Flow::Continue
             }
             StateMsg::Pane(PaneEvent::Exited { pane }) => {
-                if self.tracking_focus(|state| state.pane_exited(pane)) {
-                    Flow::Removed
-                } else {
-                    Flow::Continue
-                }
+                removed_if(self.tracking_focus(|state| state.process_exited(pane)))
+            }
+            StateMsg::PaneStarted { pane, result } => {
+                removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))
             }
             StateMsg::OutboxDrained { client } => {
                 // Rendering after every batch is what acts on it.
@@ -597,7 +618,9 @@ impl State {
     }
 
     /// Creates a session and, if asked, attaches the client to it. The reply
-    /// is `Attached` when attaching and `SessionCreated` otherwise.
+    /// is `Attached`, at once, when attaching. Otherwise the client is owed
+    /// `SessionCreated`, or the error, once the session's first pane has
+    /// started or failed to.
     fn new_session_request(
         &mut self,
         client: ClientId,
@@ -615,11 +638,12 @@ impl State {
             size,
         };
         let outcome = self.dispatch(&human(client), cmd)?;
-        let Outcome::SessionCreated { name, .. } = outcome else {
+        let Outcome::SessionCreated { name, pane, .. } = outcome else {
             return Ok(reply(outcome));
         };
         if !attach {
-            return Ok(Some(ServerMessage::SessionCreated { name }));
+            self.owe_start_reply(pane, client, StartReply::SessionCreated { name });
+            return Ok(None);
         }
         self.attach_request(client, Some(name), size)
     }

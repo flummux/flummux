@@ -81,7 +81,8 @@ impl ProcessProbe for ForegroundProbe {
 
 /// The way to talk to a running pane. Dropping it ends the pane: the master
 /// closes, which hangs up the child, and a child that ignores the hang-up is
-/// killed after [`TEARDOWN_GRACE`].
+/// killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
+/// yet is ended as soon as it starts.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
     /// Bytes for the pane's writer task to type into the pane, in order.
@@ -218,6 +219,10 @@ pub enum SpawnError {
     /// The PTY could not be set up or the program could not start.
     #[error("cannot start the pane's process")]
     Pty(#[source] flummux_pty::PtyError),
+    /// The blocking task that was starting the process panicked or was
+    /// cancelled.
+    #[error("the pane's start was cut short")]
+    Interrupted(#[source] tokio::task::JoinError),
 }
 
 /// Starts pane processes. A trait so state tests can run without real PTYs.
@@ -226,6 +231,9 @@ pub(crate) trait PaneSpawner: Send + Sync {
     /// seen. On success the spawner owns `start.io`: it types the input,
     /// applies later sizes, and ends the process once the pane's handle is
     /// dropped, even if it already was.
+    ///
+    /// May block (fork, `chdir`, `exec`): it runs on a blocking thread, never
+    /// on the state task.
     ///
     /// # Errors
     ///
