@@ -117,6 +117,10 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// out for it. It costs no stream its golden file: the streams that reach it
 /// end with the same answer either way.
 ///
+/// X33, SGR 21 keeping bold, is reached: one composed feed sends it, but no
+/// stream ends with a cell printed under it on screen, so it costs no stream
+/// its golden file and no feed is kept out for it.
+///
 /// X21, CBT with no stop left of the cursor, is one of three divergences
 /// that cost a composed stream its golden file (X23 and X24 are the
 /// others): one feed clears the stops and a later one sends CBT. Keeping TBC out would change every stream, so the seeds that reach it run

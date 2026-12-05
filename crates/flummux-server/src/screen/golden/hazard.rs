@@ -4,8 +4,8 @@
 //! The divergences a composed stream reaches through state alone, with no
 //! single feed to blame (X21, X23 at one row, X24), are not read here: the
 //! seeds that reach them are listed in `golden.rs` instead. X25 changes only
-//! a reply, and X28 (DECCOLM at one row) no stream's final answer, so
-//! neither is read here.
+//! a reply, and X28 (DECCOLM at one row) and X33 (SGR 21) no stream's final
+//! answer, so none of them is read here.
 
 use flummux_term::char_width;
 
