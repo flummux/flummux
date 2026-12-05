@@ -345,8 +345,10 @@ impl Terminal {
     /// or padded at the right. Rows go from the top into history, or come
     /// back from it, to keep the cursor's row on screen. When the rows
     /// change, a saved cursor moves with its row too; a width change keeps
-    /// its row and clamps only its column. The view stays within history.
-    /// A new size ends a freeze of the view; a resize to the size it
+    /// its row and clamps only its column. Through a width change, a view
+    /// scrolled back keeps the line at its top on its top row, or shows the
+    /// oldest line kept if that line is dropped (X26), and stays within
+    /// history. A new size ends a freeze of the view; a resize to the size it
     /// already has changes nothing, so it leaves one open.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));

@@ -1,4 +1,5 @@
 use super::*;
+use crate::testing::scrolled_back_under_two_full_lines;
 use crate::{Config, Size, Terminal};
 
 /// A seeded xorshift64 generator, so every run sees the same cases.
@@ -100,6 +101,17 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
     prepare(&mut screen, to)
 }
 
+/// The states narrowing `lines` leaves, skipping the lines the limit drops
+/// and splitting every line, after asserting both give the same rows.
+fn narrowed_both_ways(state: Width, lines: Vec<Vec<Slot>>) -> (Width, Width) {
+    let (mut bounded, mut reference) = (state, state);
+    assert_eq!(
+        shrink(&mut bounded, lines.clone()),
+        shrink_from(&mut reference, lines, 0)
+    );
+    (bounded, reference)
+}
+
 #[test]
 fn skipping_lines_the_limit_drops_changes_nothing() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
@@ -151,11 +163,17 @@ fn first_kept_never_passes_the_cursor_line() {
     let (state, lines) = prepared(&t, 2);
     assert_eq!(lines.len(), 4);
     assert_eq!(first_kept(&state, &lines), 1);
-    let (mut bounded, mut reference) = (state, state);
-    assert_eq!(
-        shrink(&mut bounded, lines.clone()),
-        shrink_from(&mut reference, lines, 0)
-    );
+    let (bounded, reference) = narrowed_both_ways(state, lines);
     assert_eq!(bounded.cursor, reference.cursor);
     assert_eq!(bounded.offset, reference.offset);
+}
+
+#[test]
+fn skipping_lines_above_the_view_top_anchors_as_the_full_narrowing_does() {
+    let t = scrolled_back_under_two_full_lines();
+    let (state, lines) = prepared(&t, 3);
+    assert_eq!(first_kept(&state, &lines), 1);
+    let (bounded, reference) = narrowed_both_ways(state, lines);
+    assert_eq!(bounded.offset, 2);
+    assert_eq!(reference.offset, 2);
 }

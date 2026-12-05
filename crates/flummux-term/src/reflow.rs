@@ -2,9 +2,10 @@
 //!
 //! The primary screen and its history change width as one text: rows
 //! joined by a wrap are rejoined and split again at the new width, and the
-//! cursor stays on the character it was on. The alternate screen is cut or
-//! padded instead. Both keep the cursor's row on screen as rows go, pushing
-//! lines into history or pulling them back.
+//! cursor stays on the character it was on. A view scrolled back keeps the
+//! line at its top (X26). The alternate screen is cut or padded instead.
+//! Both keep the cursor's row on screen as rows go, pushing lines into
+//! history or pulling them back.
 
 use flummux_protocol::{Cell, CellWidth};
 

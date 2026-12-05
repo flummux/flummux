@@ -1,6 +1,6 @@
 use flummux_protocol::Color;
 
-use crate::testing::{at, cell, rows, term};
+use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
 /// Asserts no view row of `t` keeps a background colour.
@@ -365,4 +365,130 @@ fn narrowing_with_an_unbounded_history_limit_keeps_every_row() {
     assert_eq!(t.scroll_position(), (0, 12));
     t.scroll(100);
     assert_eq!(rows(&t), ["ab", "cd", "ef"]);
+}
+
+/// X26: alacritty keeps a scrolled-back view's bottom line when the width
+/// changes, so the line being read moves; flummux-term keeps the top one.
+#[test]
+fn x26_widening_keeps_the_top_line_of_a_scrolled_view() {
+    let mut t = term(4, 2, b"Z\r\nABCDEF\r\nG\r\nH");
+    t.scroll(2);
+    assert_eq!(rows(&t), ["ABCD", "EF"]);
+    t.resize(Size::new(8, 2));
+    assert_eq!(rows(&t), ["ABCDEF", "G"]);
+    assert_eq!(t.scroll_position(), (1, 2));
+    t.resize(Size::new(4, 2));
+    assert_eq!(rows(&t), ["ABCD", "EF"]);
+    assert_eq!(t.scroll_position(), (2, 3));
+}
+
+/// X26: a top row in the middle of a wrapped line: the row that holds its
+/// first cell after the change is the new top, widening and narrowing.
+#[test]
+fn x26_a_top_row_inside_a_wrapped_line_is_followed_to_its_first_cell() {
+    let mut t = term(4, 3, b"Z\r\nABCDEFGHIJKLMN\r\nP\r\nQ\r\nR");
+    t.scroll(3);
+    assert_eq!(rows(&t), ["EFGH", "IJKL", "MN"]);
+    t.resize(Size::new(8, 3));
+    assert_eq!(rows(&t), ["ABCDEFGH", "IJKLMN", "P"]);
+    assert_eq!(t.scroll_position(), (2, 3));
+
+    let mut t = term(6, 2, b"Z\r\nABCDEFGHIJKLMN\r\nP\r\nQ");
+    t.scroll(2);
+    assert_eq!(rows(&t), ["GHIJKL", "MN"]);
+    t.resize(Size::new(4, 2));
+    assert_eq!(rows(&t), ["EFGH", "IJKL"]);
+    assert_eq!(t.scroll_position(), (3, 5));
+}
+
+/// X26: lines that split or join above the view's top line leave it at
+/// the top; those under it move the view with it.
+#[test]
+fn x26_joins_and_splits_above_the_view_leave_its_top_line_in_place() {
+    let mut t = term(6, 2, b"abcdefgh\r\ntop\r\nmnopqrst\r\ny\r\nz");
+    t.scroll(3);
+    assert_eq!(rows(&t), ["top", "mnopqr"]);
+    t.resize(Size::new(3, 2));
+    assert_eq!(rows(&t), ["top", "mno"]);
+    assert_eq!(t.scroll_position(), (4, 7));
+    t.resize(Size::new(6, 2));
+    assert_eq!(rows(&t), ["top", "mnopqr"]);
+    assert_eq!(t.scroll_position(), (3, 5));
+}
+
+/// X26: lines the history limit drops above the top line, unsplit, leave
+/// it at the top.
+#[test]
+fn x26_the_history_limit_dropping_older_lines_keeps_the_top_line() {
+    let mut t = scrolled_back_under_two_full_lines();
+    assert_eq!(rows(&t), ["top", "uvwxyz"]);
+    t.resize(Size::new(3, 2));
+    assert_eq!(rows(&t), ["top", "uvw"]);
+    assert_eq!(t.scroll_position(), (2, 3));
+}
+
+/// X26: the primary screen behind the alternate one reflows with its view
+/// back, and keeps its top line for when the program leaves.
+#[test]
+fn x26_the_primary_screen_keeps_its_top_line_behind_the_alternate_one() {
+    let mut t = term(4, 2, b"Z\r\nABCDEF\r\nG\r\nH");
+    t.scroll(2);
+    t.feed(b"\x1b[?1049h");
+    t.resize(Size::new(8, 2));
+    t.feed(b"\x1b[?1049l");
+    assert_eq!(rows(&t), ["ABCDEF", "G"]);
+    assert_eq!(t.scroll_position(), (1, 2));
+}
+
+/// X26: a top row whose first cell is a wide character that does not fit
+/// the row it would join keeps its own row: nothing of it moved.
+#[test]
+fn x26_a_wide_first_cell_that_cannot_join_keeps_its_row() {
+    // At 2 columns: `ab`, `cd` (both wrapping), `中`. Widened to 5, `abcd`
+    // has one column left, so `中` stays on its row and `abcd` gets padding.
+    let mut t = term(2, 2, "abcd中\r\nx\r\ny".as_bytes());
+    t.scroll(1);
+    assert_eq!(rows(&t), ["中", "x"]);
+    t.resize(Size::new(5, 2));
+    assert_eq!(rows(&t), ["中", "x"]);
+    assert_eq!(t.scroll_position(), (1, 2));
+}
+
+/// X26: a view at the live bottom stays there through a width change.
+#[test]
+fn x26_a_view_at_the_live_bottom_stays_there() {
+    let mut t = term(4, 2, b"Z\r\nABCDEF\r\nG\r\nH");
+    t.resize(Size::new(8, 2));
+    assert_eq!(t.scroll_position(), (0, 2));
+    t.resize(Size::new(3, 2));
+    assert_eq!(rows(&t), ["G", "H"]);
+    assert_eq!(t.scroll_position(), (0, 3));
+}
+
+/// X26: when the history limit drops the top line itself, the view shows
+/// the oldest row kept.
+#[test]
+fn x26_a_top_line_the_history_limit_drops_leaves_the_view_on_the_oldest_row() {
+    let mut t = Terminal::new(Size::new(6, 2), Config { history: 3 });
+    t.feed(b"top\r\nabcdef\r\nghijkl\r\nm\r\nn");
+    t.scroll(3);
+    assert_eq!(rows(&t), ["top", "abcdef"]);
+    t.resize(Size::new(3, 2));
+    assert_eq!(rows(&t), ["def", "ghi"]);
+    assert_eq!(t.scroll_position(), (3, 3));
+}
+
+/// X26: rows alone keep the top line already: fewer rows push lines into
+/// history under it, more rows pull them back.
+#[test]
+fn x26_fewer_and_more_rows_keep_the_top_line() {
+    let mut t = term(4, 3, b"a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng");
+    t.scroll(2);
+    assert_eq!(rows(&t), ["c", "d", "e"]);
+    t.resize(Size::new(4, 2));
+    assert_eq!(rows(&t), ["c", "d"]);
+    assert_eq!(t.scroll_position(), (3, 5));
+    t.resize(Size::new(4, 5));
+    assert_eq!(rows(&t), ["c", "d", "e", "f", "g"]);
+    assert_eq!(t.scroll_position(), (0, 2));
 }

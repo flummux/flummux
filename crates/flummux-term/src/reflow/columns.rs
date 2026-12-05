@@ -3,8 +3,8 @@
 //!
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
-//! the cursor's line is `rows - 1 - cursor row`, and the view's offset is
-//! compared against it the same way.
+//! the cursor's line is `rows - 1 - cursor row`. A view scrolled back keeps
+//! the row holding the first cell of its top row on top (X26).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -24,6 +24,21 @@ struct Point {
     pending_wrap: bool,
 }
 
+/// Where the first cell of the view's top row is while lines move (X26).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Top {
+    /// The view is on the live screen: nothing to keep.
+    Live,
+    /// On input line `index`, not reached yet.
+    Ahead(usize),
+    /// `col` cells into the line being split.
+    On(usize),
+    /// `col` cells into the fragment carried onto the next line.
+    Carried(usize),
+    /// On output row `row`.
+    At(usize),
+}
+
 /// What a width change works on.
 #[derive(Clone, Copy)]
 struct Width {
@@ -31,7 +46,11 @@ struct Width {
     rows: usize,
     reflow: bool,
     cursor: Point,
+    /// The view's offset: the one it had before the change, and the new
+    /// one once the lines have moved.
     offset: usize,
+    /// Where the first cell of the view's top row has got to.
+    top: Top,
     /// The most lines of history kept.
     limit: usize,
     /// The cursor was on a fragment carried onto the next line, and has
@@ -40,6 +59,56 @@ struct Width {
 }
 
 impl Width {
+    /// Input line `index` lands on output row `row`: the view's top cell
+    /// goes with it when it is on that line.
+    fn top_reached(&mut self, index: usize, row: usize) {
+        if self.top == Top::Ahead(index) {
+            self.top = Top::At(row);
+        }
+    }
+
+    /// Input line `index` is about to be split, with a carried fragment of
+    /// `front_len` cells before it: the view's top cell is on it now.
+    fn top_entered(&mut self, index: usize, front_len: usize) {
+        self.top = match self.top {
+            Top::Carried(col) => Top::On(col),
+            Top::Ahead(at) if at == index => Top::On(front_len),
+            top => top,
+        };
+    }
+
+    /// Output row `row` took the first `kept` cells of the line being
+    /// split: the view's top cell is on it, or that many cells nearer.
+    fn top_split(&mut self, row: usize, kept: usize) {
+        if let Top::On(col) = self.top {
+            self.top = if col < kept {
+                Top::At(row)
+            } else {
+                Top::On(col - kept)
+            };
+        }
+    }
+
+    /// The rest of the line being split was carried onto the next line.
+    fn top_carried(&mut self) {
+        if let Top::On(col) = self.top {
+            self.top = Top::Carried(col);
+        }
+    }
+
+    /// Sets the new offset once the lines are `out_len` rows, after the
+    /// oldest `drained` went: the row holding the view's top cell is on
+    /// top, or the oldest row kept when that row went. A view at the live
+    /// bottom stays there.
+    fn settle_offset(&mut self, out_len: usize, drained: usize) {
+        let history_len = out_len - self.rows;
+        self.offset = match self.top {
+            Top::Live => 0,
+            Top::At(row) => history_len.saturating_sub(row.saturating_sub(drained)),
+            Top::Ahead(_) | Top::On(_) | Top::Carried(_) => history_len,
+        };
+    }
+
     /// How far the cursor's line is from the bottom row.
     fn cursor_below(&self) -> i64 {
         to_i64(self.rows) - self.cursor.row - 1
@@ -147,6 +216,12 @@ fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
             }
         }
     }
+    let offset = screen.history.offset();
+    let top = if offset == 0 {
+        Top::Live
+    } else {
+        Top::Ahead((lines.len() - rows).saturating_sub(offset))
+    };
     let state = Width {
         cols: usize::from(cols),
         rows,
@@ -156,7 +231,8 @@ fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
             col: cursor_col,
             pending_wrap: screen.cursor.pending_wrap,
         },
-        offset: screen.history.offset(),
+        offset,
+        top,
         limit: screen.history.limit(),
         cursor_carried: false,
     };
@@ -229,9 +305,11 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     for (index, mut line) in lines.into_iter().enumerate() {
         let below = count - 1 - index;
         let Some(prev) = out.last_mut().filter(|prev| takes_more(state, prev)) else {
+            state.top_reached(index, out.len());
             out.push(line);
             continue;
         };
+        let unjoined = line.len();
         let moved = join(state, prev, &mut line);
         let keep = if state.reflow && state.is_cursor_line(below) {
             match cursor_joined(state, moved, &line) {
@@ -247,6 +325,8 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
         } else {
             true
         };
+        let stays = keep && line.len() == unjoined;
+        state.top_reached(index, if stays { out.len() } else { out.len() - 1 });
         if keep {
             if let Some(last) = out.last_mut().and_then(|prev| prev.last_mut()) {
                 last.wrap = true;
@@ -263,7 +343,7 @@ fn grow(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
             line.resize_with(state.cols, Slot::default);
         }
     }
-    state.offset = state.offset.min(out.len() - state.rows);
+    state.settle_offset(out.len(), 0);
     out
 }
 
@@ -312,12 +392,9 @@ fn cursor_joined(state: &mut Width, moved: usize, line: &[Slot]) -> Option<usize
     Some(usize::try_from(up).unwrap_or(0))
 }
 
-/// A line emptied by a join goes: the view and a cursor under it move
-/// with the lines above.
+/// A line emptied by a join goes: a cursor under it moves with the lines
+/// above.
 fn line_gone(state: &mut Width, below: usize) {
-    if below < state.offset {
-        state.offset = state.offset.saturating_sub(1);
-    }
     if state.is_under_cursor(below) {
         state.cursor.row += 1;
     }
@@ -363,18 +440,22 @@ fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Ve
     let mut carried: Option<Vec<Slot>> = None;
     for (index, mut line) in lines.into_iter().enumerate().skip(first) {
         let below = count - 1 - index;
+        let mut front_len = 0;
         if let Some(mut front) = carried.take() {
             if state.is_cursor_line(below) && !mem::take(&mut state.cursor_carried) {
                 state.cursor.col += front.len();
             }
+            front_len = front.len();
             front.append(&mut line);
             line = front;
         }
+        state.top_entered(index, front_len);
         carried = split(state, &mut out, line, below);
     }
     let keep = state.rows + (out.len() - state.rows).min(state.limit);
-    out.drain(..out.len() - keep);
-    state.offset = state.offset.min(out.len() - state.rows);
+    let drained = out.len() - keep;
+    out.drain(..drained);
+    state.settle_offset(out.len(), drained);
     settle_cursor(state, &out);
     out
 }
@@ -428,7 +509,7 @@ fn split(
         let mut line = cut(&mut rest, state.cols);
         let cursor_past = state.is_cursor_line(below) && state.cursor.col > state.cols;
         if !state.reflow || (rest.is_empty() && !cursor_past) {
-            out.push(line);
+            push_last(state, out, line);
             return None;
         }
         let last = state.cols - 1;
@@ -444,7 +525,7 @@ fn split(
         if rest.back().is_some_and(|s| s.padding) {
             if rest.len() == 1 {
                 line[last].wrap = true;
-                out.push(line);
+                push_last(state, out, line);
                 return None;
             }
             rest.pop_back();
@@ -455,12 +536,14 @@ fn split(
         if let Some(end) = line.last_mut() {
             end.wrap = true;
         }
+        state.top_split(out.len(), kept);
         out.push(line);
         if below >= 1 && rest.len() < state.cols && rest.back().is_some_and(|s| s.wrap) {
             if let Some(end) = rest.back_mut() {
                 end.wrap = false;
             }
             carry_cursor(state, below, kept);
+            state.top_carried();
             return Some(rest.into());
         }
         new_line_under(state, below, kept);
@@ -468,10 +551,16 @@ fn split(
     }
 }
 
+/// Pushes the last row of the line being split to `out`: the view's top
+/// cell, if it is on that line, ends on it.
+fn push_last(state: &mut Width, out: &mut Vec<Vec<Slot>>, line: Vec<Slot>) {
+    state.top_split(out.len(), usize::MAX);
+    out.push(line);
+}
+
 /// A line was added at `below`, after the `kept` cells left on it: a
 /// cursor on or under it rises with the lines above it, or moves onto the
-/// new line when it is past them, and a view that shows it moves back with
-/// it.
+/// new line when it is past them.
 fn new_line_under(state: &mut Width, below: usize, kept: usize) {
     let on_line = state.is_cursor_line(below);
     if (on_line && state.cursor.col < kept) || state.is_under_cursor(below) {
@@ -479,9 +568,6 @@ fn new_line_under(state: &mut Width, below: usize, kept: usize) {
     }
     if on_line && state.cursor.col >= kept {
         state.cursor.col -= kept;
-    }
-    if below < state.offset {
-        state.offset += 1;
     }
 }
 
