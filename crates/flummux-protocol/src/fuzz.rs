@@ -17,8 +17,9 @@
 //! allocations sized by the input, run the target under libFuzzer with
 //! `-malloc_limit_mb=32`.
 //!
-//! [`FuzzInput`], [`seeds`] and [`check_seeds`] are shared by all three fuzz
-//! targets.
+//! [`FuzzInput`] is the op-stream reader of the `term` and `keys` targets.
+//! [`seeds`] and [`check_seeds`] serve the `codec`, `term` and `keys` seed
+//! tests.
 
 use crate::{
     ClientMessage, CodecError, MAX_MESSAGE_LEN, ServerMessage, read_message, write_message,
@@ -31,9 +32,8 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-/// Test support: a cursor over fuzz input bytes, shared by the `codec`,
-/// `term` and `keys` fuzz targets and their seed tests; the crate itself does
-/// not call it.
+/// Test support: a cursor over fuzz input bytes, the op-stream reader of the
+/// `term` and `keys` fuzz targets; the crate itself does not call it.
 ///
 /// Reading past the end is not an error: [`byte`](Self::byte) yields `0` and
 /// [`take`](Self::take) yields fewer bytes, so any input is a valid op stream.

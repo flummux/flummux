@@ -267,4 +267,14 @@ mod tests {
         assert!(decoder.pending_len() <= MAX_PENDING);
         assert_eq!(MAX_PENDING, 72, "decode_keys' docs name this bound");
     }
+
+    #[test]
+    fn pending_len_counts_typed_bytes_and_csi_params() {
+        let keys = table(4);
+        let mut decoder = PrefixDecoder::default();
+        let mut bytes = b"\x1b\x1b[<".to_vec();
+        bytes.extend([b'1'; 30]);
+        decoder.feed(&bytes, Instant::now(), &keys);
+        assert_eq!(decoder.pending_len(), 34 + 31, "typed bytes plus params");
+    }
 }
