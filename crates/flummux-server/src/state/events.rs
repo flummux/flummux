@@ -552,15 +552,17 @@ impl State {
     }
 
     /// One round of frames for every client that needs one, after the host
-    /// modes of every client that is owed them or whose panes on show
-    /// changed whether they want all pointer motion.
+    /// modes of every client that is owed them or that is attached and whose
+    /// panes on show changed whether they want all pointer motion.
     fn render_pass(&mut self) {
         let owed: Vec<ClientId> = self
             .clients
             .iter()
             .filter(|&(&id, client)| match client.host_modes {
                 HostModesSent::Owed => true,
-                HostModesSent::Current { motion } => self.wants_host_motion(id) != motion,
+                HostModesSent::Current { motion } => {
+                    client.attached.is_some() && self.wants_host_motion(id) != motion
+                }
             })
             .map(|(&id, _)| id)
             .collect();

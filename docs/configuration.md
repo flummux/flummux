@@ -359,9 +359,9 @@ show asks for it (mode 1003)) and the server acts on it:
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll
-  (mode 1007) off, in which case the wheel does nothing there. A pane scrolled back shows `[offset/history]`
-  in its top-right corner. Scrolling forward to the bottom, or typing into the
-  pane, returns it to live output.
+  (mode 1007) off, in which case the wheel does nothing there. A pane scrolled
+  back shows `[offset/history]` in its top-right corner. Scrolling forward to
+  the bottom, or typing into the pane, returns it to live output.
 - In a zoomed window only the zoomed pane can be hit.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is
