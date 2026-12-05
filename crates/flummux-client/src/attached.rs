@@ -1,7 +1,7 @@
 //! The attached loop: raw input goes to the server, frames come back.
 
 use crate::paint::Painter;
-use crate::signals::{HostEvents, HostSignals, host_size};
+use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
     ClientMessage, CodecError, DetachReason, ServerMessage, Size, read_message, write_message,
@@ -50,6 +50,10 @@ pub enum AttachOutcome {
     ServerExiting,
     /// The connection to the server went away.
     LostServer,
+    /// The client was told to terminate (SIGTERM).
+    Terminated,
+    /// The client's terminal hung up (SIGHUP).
+    LostTty,
 }
 
 impl fmt::Display for AttachOutcome {
@@ -59,6 +63,8 @@ impl fmt::Display for AttachOutcome {
             AttachOutcome::SessionExited { .. } => f.write_str("[exited]"),
             AttachOutcome::ServerExiting => f.write_str("[server exited]"),
             AttachOutcome::LostServer => f.write_str("[lost server]"),
+            AttachOutcome::Terminated => f.write_str("[terminated]"),
+            AttachOutcome::LostTty => f.write_str("[lost tty]"),
         }
     }
 }
@@ -114,8 +120,11 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 /// Attaches the host terminal to a session over `stream`, whose handshake
 /// must already be done, and runs until the attachment ends.
 ///
-/// The terminal is restored on every exit path, including panics. Nothing is
-/// printed here; the caller reports the outcome once the terminal is back.
+/// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
+/// and [`AttachOutcome::LostTty`] rather than killing the process. The
+/// terminal is restored on every exit path, including those signals and
+/// panics. Nothing is printed here; the caller reports the outcome once the
+/// terminal is back.
 ///
 /// # Errors
 ///
@@ -126,7 +135,9 @@ pub async fn attach(
     mut stream: UnixStream,
     target: AttachTarget,
 ) -> Result<AttachOutcome, ClientError> {
-    // Registered before the first size read so a resize in between is not lost.
+    // Registered before the first size read so a resize in between is not
+    // lost, and before raw mode so SIGTERM and SIGHUP end the loop instead of
+    // the process.
     let signals = HostSignals::register()?;
     let mut term = HostTerminal {
         painter: Painter::new(),
@@ -259,7 +270,8 @@ async fn await_attached(reader: &mut ServerReader) -> Result<Option<String>, Cli
 }
 
 /// The testable core: the request is already sent on `conn`. Runs until the
-/// attachment ends, then resets the terminal modes the frames turned on.
+/// attachment ends, by the server or by a stop in `events`, then resets the
+/// terminal modes the frames turned on. `events` also carries host resizes.
 pub(crate) async fn run_attached<S, I, O>(
     conn: S,
     input: I,
@@ -272,29 +284,37 @@ where
     I: AsyncRead + Unpin,
     O: Write,
 {
-    let result = event_loop(conn, input, out, events, painter).await;
+    let (read, write) = tokio::io::split(conn);
+    let reader = ServerReader::spawn(read);
+    let result = event_loop(reader, write, input, out, events, painter).await;
     if let Err(e) = painter.reset_modes(out) {
         tracing::warn!(error = %e, "failed to reset terminal modes");
     }
     result
 }
 
-async fn event_loop<S, I, O>(
-    conn: S,
+/// Runs the attachment over the connection's two directions until it ends.
+async fn event_loop<W, I, O>(
+    mut reader: ServerReader,
+    mut write: W,
     mut input: I,
     out: &mut O,
-    mut events: HostEvents,
+    events: HostEvents,
     painter: &mut Painter,
 ) -> Result<AttachOutcome, ClientError>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin,
     I: AsyncRead + Unpin,
     O: Write,
 {
-    let (read, mut write) = tokio::io::split(conn);
-    let mut reader = ServerReader::spawn(read);
-    let Some(session) = await_attached(&mut reader).await? else {
-        return Ok(AttachOutcome::LostServer);
+    let HostEvents { mut size, stop } = events;
+    let mut stop = std::pin::pin!(stopped(stop));
+    let session = tokio::select! {
+        reply = await_attached(&mut reader) => match reply? {
+            Some(session) => session,
+            None => return Ok(AttachOutcome::LostServer),
+        },
+        outcome = &mut stop => return Ok(outcome),
     };
     let mut buf = [0u8; 4096];
     let mut input_open = true;
@@ -318,12 +338,13 @@ where
                 }
                 n => ClientMessage::Input(buf[..n].to_vec()),
             },
-            changed = events.size.changed(), if resizes_open => if changed.is_ok() {
-                ClientMessage::Resize(*events.size.borrow_and_update())
+            changed = size.changed(), if resizes_open => if changed.is_ok() {
+                ClientMessage::Resize(*size.borrow_and_update())
             } else {
                 resizes_open = false;
                 continue;
             },
+            outcome = &mut stop => return Ok(outcome),
         };
         if !send(&mut write, &outgoing).await? {
             return Ok(AttachOutcome::LostServer);
@@ -340,7 +361,7 @@ mod tests {
     use std::future::Future;
     use std::time::Duration;
     use tokio::io::DuplexStream;
-    use tokio::sync::watch;
+    use tokio::sync::{oneshot, watch};
 
     struct Run {
         result: Result<AttachOutcome, ClientError>,
@@ -401,7 +422,14 @@ mod tests {
 
     /// Runs the client against a scripted server. The script returns what it
     /// saw from the client; dropping the stream afterwards is the EOF case.
-    async fn drive<F, Fut>(input: &'static [u8], resizes: &[Size], script: F) -> Run
+    ///
+    /// `stop` is sent before the run; `None` drops the sender unsent.
+    async fn drive<F, Fut>(
+        input: &'static [u8],
+        resizes: &[Size],
+        stop: Option<AttachOutcome>,
+        script: F,
+    ) -> Run
     where
         F: FnOnce(DuplexStream) -> Fut,
         Fut: Future<Output = Vec<ClientMessage>>,
@@ -412,11 +440,19 @@ mod tests {
             tx.send(*resize).unwrap();
         }
         drop(tx);
+        let (stop_tx, stop_rx) = oneshot::channel();
+        if let Some(outcome) = stop {
+            stop_tx.send(outcome).unwrap();
+        }
+        let events = HostEvents {
+            size,
+            stop: stop_rx,
+        };
         let mut out = Vec::new();
         let mut painter = Painter::new();
         let both = async {
             tokio::join!(
-                run_attached(client, input, &mut out, HostEvents { size }, &mut painter),
+                run_attached(client, input, &mut out, events, &mut painter),
                 script(server)
             )
         };
@@ -432,17 +468,48 @@ mod tests {
 
     /// Runs the client against a server that sends `msgs` and then hangs up.
     async fn drive_script(msgs: Vec<ServerMessage>) -> Run {
-        drive(b"", &[], |mut s| async move {
+        drive(b"", &[], None, |mut s| async move {
             send(&mut s, &msgs).await;
             Vec::new()
         })
         .await
     }
 
+    /// Sends `msgs`, then reads until the client closes the connection.
+    async fn hold_open(mut s: DuplexStream, msgs: Vec<ServerMessage>) -> Vec<ClientMessage> {
+        send(&mut s, &msgs).await;
+        let mut seen = Vec::new();
+        while let Ok(Some(m)) = read_message(&mut s).await {
+            seen.push(m);
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn a_stop_signal_ends_the_attachment_and_resets_modes() {
+        for outcome in [AttachOutcome::Terminated, AttachOutcome::LostTty] {
+            let run = drive(b"", &[], Some(outcome.clone()), |s| {
+                hold_open(s, vec![attached(), hi_frame()])
+            })
+            .await;
+            assert_eq!(run.result.unwrap(), outcome);
+            assert!(run.out.contains("\x1b[?2004l"), "{:?}", run.out);
+        }
+    }
+
+    #[tokio::test]
+    async fn termination_before_the_server_replies_ends_the_attachment() {
+        let run = drive(b"", &[], Some(AttachOutcome::Terminated), |s| {
+            hold_open(s, Vec::new())
+        })
+        .await;
+        assert_eq!(run.result.unwrap(), AttachOutcome::Terminated);
+    }
+
     #[tokio::test]
     async fn a_resize_burst_sends_only_the_latest_size() {
         let burst = [Size::new(100, 40), Size::new(110, 45), Size::new(120, 50)];
-        let run = drive(b"", &burst, |mut s| async move {
+        let run = drive(b"", &burst, None, |mut s| async move {
             serve_until(&mut s, |m| !m.is_empty()).await
         })
         .await;
@@ -467,7 +534,7 @@ mod tests {
 
     #[tokio::test]
     async fn input_bytes_are_forwarded_verbatim() {
-        let run = drive(b"\x02d\x1b[A", &[], |mut s| async move {
+        let run = drive(b"\x02d\x1b[A", &[], None, |mut s| async move {
             serve_until(&mut s, |m| input_len(m) >= 5).await
         })
         .await;
@@ -494,7 +561,7 @@ mod tests {
 
     #[tokio::test]
     async fn resize_is_sent() {
-        let run = drive(b"", &[Size::new(100, 40)], |mut s| async move {
+        let run = drive(b"", &[Size::new(100, 40)], None, |mut s| async move {
             serve_until(&mut s, |m| !m.is_empty()).await
         })
         .await;
@@ -606,5 +673,7 @@ mod tests {
         );
         assert_eq!(shown(AttachOutcome::ServerExiting), "[server exited]");
         assert_eq!(shown(AttachOutcome::LostServer), "[lost server]");
+        assert_eq!(shown(AttachOutcome::Terminated), "[terminated]");
+        assert_eq!(shown(AttachOutcome::LostTty), "[lost tty]");
     }
 }

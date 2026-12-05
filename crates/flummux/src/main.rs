@@ -249,7 +249,9 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
 
 fn exit_code(outcome: &AttachOutcome) -> ExitCode {
     match outcome {
-        AttachOutcome::LostServer => ExitCode::FAILURE,
+        AttachOutcome::LostServer | AttachOutcome::Terminated | AttachOutcome::LostTty => {
+            ExitCode::FAILURE
+        }
         AttachOutcome::Detached { .. }
         | AttachOutcome::SessionExited { .. }
         | AttachOutcome::ServerExiting => ExitCode::SUCCESS,
