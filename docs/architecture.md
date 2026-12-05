@@ -404,6 +404,37 @@ state and exits, and the thread ends with the process.
   before any gets a second. While output is being fed the server renders
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
+- A keystroke during a flood. Each pane's reader has one read in flight, so
+  at most one `Output` per pane with output sits in the inbox ahead of a
+  keystroke; the inbox's 1,024 slots and the forwarder's 64 are not what
+  bounds it. A keystroke, Ctrl-C included, waits one turn for each message
+  ahead of it, and each of those messages takes at most one turn. So the
+  wait is at most about two turns per flooding pane, plus one turn for each
+  other message ahead of it (a client's command or attach), plus a render for
+  each frame gap (16 ms) the wait spans. Measured from an `Input` decoded to its
+  bytes written to the PTY (400 keystrokes, release build, server under
+  `block_on`), median / p99 in ms:
+
+  | Flood | 80×24 | 200×60 | 500×200 | 4 panes, 500×200 |
+  |---|---|---|---|---|
+  | `yes` | 0.11 / 0.15 | 0.38 / 0.53 | 0.77 / 1.90 | 0.99 / 3.56 |
+  | `seq` | 0.04 / 0.09 | 0.15 / 0.29 | 0.51 / 1.62 | 0.47 / 1.93 |
+  | `rep` (the #36 file) | 0.65 / 2.21 | 0.76 / 2.93 | 0.53 / 2.66 | 0.57 / 3.16 |
+
+  Rare maxima of 14–19 ms coincided with renders of the same length and were
+  host stalls. Neither a separate client channel nor a smaller inbox is
+  needed: the gate already bounds what is ahead of a keystroke, and the
+  worst p99 (3.56 ms) is well inside one frame gap (16 ms).
+- `serve` must run under `Runtime::block_on`, off the worker threads, as the
+  `flummux` binary does. The state task wakes a pane's writer in the middle
+  of a batch. Woken from a worker, the writer waits in that worker's LIFO
+  slot, which other workers cannot steal, until the batch ends; woken from
+  the `block_on` thread, which is not a worker, it goes to the global queue
+  and an idle worker runs it at once. From handling to the PTY, under
+  `block_on` the median is 0.01–0.02 ms and p99 under 0.6 ms in every case;
+  with `serve` spawned on a worker, the `rep` flood gave 8.7 ms median and
+  p99 of 13.3 ms (200×60) and 17.6 ms (500×200). This is a documented
+  requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms) are checked before each step of a batch (a turn and a message),
   ahead of the 16 ms frame gap. A due one is acted on there, and the batch

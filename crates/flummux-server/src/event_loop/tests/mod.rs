@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use flummux_protocol::{CellRun, DetachReason, FrameUpdate};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -546,42 +547,100 @@ fn cpr(col: usize) -> Vec<u8> {
     format!("\x1b[1;{col}R").into_bytes()
 }
 
-#[tokio::test]
-async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
-    let (tx, _outbox) = outbox::recording(OUTBOX);
+/// What [`keystroke_after_reads`] saw.
+struct Keystroke {
+    /// What was written to the pane, in order.
+    writes: Vec<Vec<u8>>,
+    /// Where in `writes` the keystroke is.
+    k: usize,
+    /// One receiver per read, in order; each closes when its read is fed.
+    fed: Vec<oneshot::Receiver<()>>,
+    _rig: Rig,
+    _outbox: OutboxReceiver,
+}
+
+/// Queues a session, one `Input` per entry of `splits`, then each of `reads`
+/// and a keystroke `k`, feeds one cell per turn, and collects `count` writes
+/// to `into`.
+async fn keystroke_after_reads(
+    splits: &[&[u8]],
+    reads: Vec<(PaneId, Vec<u8>)>,
+    into: PaneId,
+    count: usize,
+) -> Keystroke {
+    let (tx, outbox) = outbox::recording(OUTBOX);
     let client = ClientId(1);
-    let (next, mut fed) = NextRead::new();
-    let queued = vec![
+    let input = |bytes: &[u8]| StateMsg::ClientRequest {
+        client,
+        msg: ClientMessage::Input(bytes.to_vec()),
+    };
+    let mut queued = vec![
         StateMsg::ClientConnected { client, tx },
         StateMsg::ClientRequest {
             client,
             msg: new_session(true),
         },
-        StateMsg::Pane(PaneEvent::Output {
-            pane: PANE,
-            bytes: b"x\x1b[6n".repeat(4),
-            next,
-        }),
-        StateMsg::ClientRequest {
-            client,
-            msg: ClientMessage::Input(b"k".to_vec()),
-        },
     ];
+    queued.extend(splits.iter().map(|bytes| input(bytes)));
+    let mut fed = Vec::new();
+    for (pane, bytes) in reads {
+        let (next, closed) = NextRead::new();
+        fed.push(closed);
+        queued.push(StateMsg::Pane(PaneEvent::Output { pane, bytes, next }));
+    }
+    queued.push(input(b"k"));
     let rig = Rig::start_budgeted(queued, 1);
-    let mut pane = rig.pane(PANE).await;
+    let mut pane = rig.pane(into).await;
     let mut writes = Vec::new();
-    while writes.len() < 5 {
+    while writes.len() < count {
         writes.push(next_write(&mut pane).await);
     }
     let k = writes
         .iter()
         .position(|w| w == b"k")
         .expect("the keystroke came");
-    let reports: Vec<Vec<u8>> = writes.iter().filter(|w| *w != b"k").cloned().collect();
-    assert_eq!(reports, (2..6).map(cpr).collect::<Vec<_>>(), "in order");
-    assert!(0 < k && k < 4, "the keystroke came at {k} of {writes:?}");
-    let closed = timeout(GUARD, &mut fed).await.expect("fed in time");
+    Keystroke {
+        writes,
+        k,
+        fed,
+        _rig: rig,
+        _outbox: outbox,
+    }
+}
+
+/// Asserts that `fed` closes: the read was fed in full and its reader may
+/// read again.
+async fn assert_fed(fed: &mut oneshot::Receiver<()>) {
+    let closed = timeout(GUARD, fed).await.expect("fed in time");
     assert!(closed.is_err(), "the reader may read again");
+}
+
+#[tokio::test]
+async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
+    let reads = vec![(PANE, b"x\x1b[6n".repeat(4))];
+    let mut seen = keystroke_after_reads(&[], reads, PANE, 5).await;
+    let reports: Vec<Vec<u8>> = seen.writes.iter().filter(|w| *w != b"k").cloned().collect();
+    assert_eq!(reports, (2..6).map(cpr).collect::<Vec<_>>(), "in order");
+    let (k, writes) = (seen.k, &seen.writes);
+    assert!(0 < k && k < 4, "the keystroke came at {k} of {writes:?}");
+    assert_fed(&mut seen.fed[0]).await;
+}
+
+#[tokio::test]
+async fn a_keystroke_behind_reads_from_two_panes_waits_one_turn_of_its_own() {
+    let read = b"\x1b[6nx".repeat(4);
+    let reads = vec![(PaneId(0), read.clone()), (PaneId(1), read)];
+    let mut seen = keystroke_after_reads(&[b"\x02%"], reads, PaneId(1), 5).await;
+    let reports: Vec<Vec<u8>> = seen.writes.iter().filter(|w| *w != b"k").cloned().collect();
+    assert_eq!(reports, (1..5).map(cpr).collect::<Vec<_>>(), "in order");
+    let (k, writes) = (seen.k, &seen.writes);
+    assert!(
+        k <= 1,
+        "the keystroke came at {k} of {writes:?}, after more than one turn of its pane's read"
+    );
+    for fed in &mut seen.fed {
+        assert_fed(fed).await;
+    }
 }
 
 #[test]
