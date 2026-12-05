@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use flummux_config::{Config, Table};
 
-use super::parse::{parse_args, parse_command};
+use super::lex::quote;
+use super::parse::{CommandLineError, parse_args, parse_command};
 use super::{Binding, KeyTable, PanePattern, SendKey};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
@@ -188,4 +189,64 @@ fn argument_lists_keep_their_meaning() {
     for (words, binding) in table {
         assert_eq!(parse_args(&strings(words)), Ok(binding), "{words:?}");
     }
+}
+
+/// The inputs this grammar reads differently from the one before issue #63,
+/// and what they mean now. Everything else in this module keeps its meaning.
+#[test]
+fn inputs_whose_meaning_changes() {
+    let lines = [
+        // Was the text `C-\\`.
+        (r"send-keys C-\\", Ok(keys(&[r"C-\"]))),
+        // Was the text `a\tb`, with a backslash.
+        (
+            r"display-message a\tb",
+            Ok(Binding::DisplayMessage("a\tb".into())),
+        ),
+        // Was the pattern `\d`.
+        (
+            r#"if-pane-command "\d" kill-pane"#,
+            Ok(Binding::IfPaneCommand {
+                pattern: PanePattern::new("d").expect("a valid pattern"),
+                then: Box::new(Binding::KillPane),
+                otherwise: None,
+            }),
+        ),
+        // Were the text `;` and the message `a;b`.
+        ("send-keys ;", Err(CommandLineError::Sequence)),
+        ("display-message a;b", Err(CommandLineError::Sequence)),
+    ];
+    for (line, meaning) in lines {
+        assert_eq!(parse_command(line), meaning, "{line:?}");
+    }
+    let argv: [(&[&str], _); 2] = [
+        // Was the text `a\;`.
+        (&["send-keys", r"a\;"], Ok(text(&["a;"]))),
+        // Was the text `;`.
+        (&["send-keys", ";"], Err(CommandLineError::Sequence)),
+    ];
+    for (words, meaning) in argv {
+        assert_eq!(parse_args(&strings(words)), meaning, "{words:?}");
+    }
+}
+
+/// `if-pane-command p{depth} '<the line one level less deep>' kill-pane`,
+/// down to `select-pane -L`.
+pub(super) fn nested_line(depth: usize) -> String {
+    (1..=depth).fold("select-pane -L".to_owned(), |line, level| {
+        format!("if-pane-command p{level} {} kill-pane", quote(&line))
+    })
+}
+
+#[test]
+fn if_pane_command_nests_to_any_depth() {
+    let expected = (1..=8).fold(towards(Direction::Left), |then, level| {
+        let pattern = PanePattern::new(&format!("p{level}")).expect("a valid pattern");
+        Binding::IfPaneCommand {
+            pattern,
+            then: Box::new(then),
+            otherwise: Some(Box::new(Binding::KillPane)),
+        }
+    });
+    assert_eq!(parse_command(&nested_line(8)), Ok(expected));
 }

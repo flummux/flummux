@@ -1,8 +1,9 @@
-//! Parses tmux command lines such as `split-window -h` into bindings.
+//! Parses command lines, in the grammar of `docs/configuration.md`, into
+//! bindings.
 
 use std::path::PathBuf;
 
-use super::{Binding, PanePattern, SendKey};
+use super::{Binding, PanePattern, SendKey, lex};
 use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
 use crate::keys::Key;
 
@@ -26,6 +27,12 @@ pub(crate) enum CommandLineError {
     /// A quote was opened and never closed.
     #[error("unterminated quote")]
     UnterminatedQuote,
+    /// A backslash escape names no character.
+    #[error("invalid escape {0}")]
+    BadEscape(String),
+    /// An unquoted `;`, which is reserved for command sequences.
+    #[error("command sequences (;) are not supported yet; write \\; for a semicolon")]
+    Sequence,
     /// The command word names no known command.
     #[error("unknown command: {0}")]
     UnknownCommand(String),
@@ -438,38 +445,21 @@ fn build_source(scanned: &Scanned) -> Binding {
     Binding::SourceFile(scanned.positional.first().map(PathBuf::from))
 }
 
-/// Splits `line` on whitespace; single or double quotes group words, and
-/// there are no escapes.
-fn tokenize(line: &str) -> Result<Vec<String>, CommandLineError> {
-    let mut tokens = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote: Option<char> = None;
-    for c in line.chars() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                word.get_or_insert_with(String::new);
-            }
-            (None, c) if c.is_whitespace() => tokens.extend(word.take()),
-            (_, c) => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    if quote.is_some() {
-        return Err(CommandLineError::UnterminatedQuote);
-    }
-    tokens.extend(word);
-    Ok(tokens)
-}
-
-/// The binding a tmux command line stands for.
+/// The binding a command line stands for.
 pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
-    parse_args(&tokenize(line)?)
+    parse_args_unchecked(&lex::words(line)?)
 }
 
 /// The binding a command word followed by its arguments stands for, as a
-/// shell would pass them.
-pub(crate) fn parse_args(tokens: &[String]) -> Result<Binding, CommandLineError> {
+/// shell passed them: each argument is one word as is; a trailing `;` is
+/// reserved.
+pub(crate) fn parse_args(args: &[String]) -> Result<Binding, CommandLineError> {
+    parse_args_unchecked(&lex::argv_words(args)?)
+}
+
+/// The binding a command word followed by its arguments stands for, the
+/// words already lexed.
+fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = SPECS
         .iter()
@@ -605,10 +595,10 @@ mod tests {
     #[test]
     fn tokenizer_groups_quoted_words() {
         assert_eq!(
-            tokenize("a  'b c' \"d e\" f'g h'i"),
+            lex::words("a  'b c' \"d e\" f'g h'i"),
             Ok(vec!["a".into(), "b c".into(), "d e".into(), "fg hi".into()])
         );
-        assert_eq!(tokenize("'' x"), Ok(vec![String::new(), "x".into()]));
+        assert_eq!(lex::words("'' x"), Ok(vec![String::new(), "x".into()]));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 mod compat_tests;
+mod lex;
 mod parse;
 mod pattern;
 
