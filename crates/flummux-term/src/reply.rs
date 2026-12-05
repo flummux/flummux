@@ -11,9 +11,11 @@ const STATUS_OK: &str = "\x1b[0n";
 /// Primary device attributes: a VT102 with the advanced video option.
 const PRIMARY_ATTRIBUTES: &str = "\x1b[?6c";
 /// Secondary device attributes: the terminal type, its firmware version and
-/// the ROM cartridge number. The version is the one `alacritty_terminal`
-/// 0.26.0 reports, kept so replies stay byte for byte what they were.
-const SECONDARY_ATTRIBUTES: &str = "\x1b[>0;2600;1c";
+/// the ROM cartridge number, answered as tmux answers them (84 is `T`,
+/// version 0) because flummux sits where tmux sits. The reply is fixed, so
+/// programs that compare the version with xterm patch levels see the same
+/// value in every release; alacritty answers with its crate version (X34).
+const SECONDARY_ATTRIBUTES: &str = "\x1b[>84;0;0c";
 
 /// The device status request that asks whether the terminal is working.
 const DEVICE_STATUS: u16 = 5;
@@ -200,10 +202,26 @@ mod tests {
         }
     }
 
+    /// X34: alacritty answers with its own crate version packed into Pv
+    /// (`0;2600;1`); flummux-term answers tmux's fixed `84;0;0` (84 is `T`),
+    /// not derived from any version, because flummux sits where tmux sits
+    /// so programs that tell terminals apart by this reply treat flummux as tmux.
     #[test]
-    fn secondary_device_attributes_name_the_version_alacritty_reports() {
-        assert_eq!(replies(10, 4, b"\x1b[>c"), "\x1b[>0;2600;1c");
-        assert_eq!(replies(10, 4, b"\x1b[>0c"), "\x1b[>0;2600;1c");
+    fn x34_secondary_device_attributes_answer_as_tmux_does() {
+        for request in ["\x1b[>c", "\x1b[>0c", "\x1b[>00c"] {
+            assert_eq!(
+                replies(10, 4, request.as_bytes()),
+                "\x1b[>84;0;0c",
+                "{request:?}"
+            );
+        }
+        assert_eq!(
+            replies(10, 4, b"\x1b[5n\x1b[>c\x1b[c"),
+            "\x1b[0n\x1b[>84;0;0c\x1b[?6c"
+        );
+        let mut t = crate::Terminal::new(crate::Size::new(10, 4), crate::testing::CONFIG);
+        assert_eq!(t.feed(b"\x1b[>"), b"");
+        assert_eq!(t.feed(b"c"), b"\x1b[>84;0;0c");
     }
 
     #[test]

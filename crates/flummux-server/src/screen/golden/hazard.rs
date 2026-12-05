@@ -3,9 +3,9 @@
 //! before it left, so the rule holds for corpus cases added later.
 //! The divergences a composed stream reaches through state alone, with no
 //! single feed to blame (X21, X23 at one row, X24), are not read here: the
-//! seeds that reach them are listed in `golden.rs` instead. X25 changes only
-//! a reply, and X28 (DECCOLM at one row) and X33 (SGR 21) no stream's final
-//! answer, so none of them is read here.
+//! seeds that reach them are listed in `golden.rs` instead. X25 and X34 change
+//! only a reply, and X28 (DECCOLM at one row) and X33 (SGR 21) no stream's
+//! final answer, so none of them is read here.
 
 use flummux_term::char_width;
 
