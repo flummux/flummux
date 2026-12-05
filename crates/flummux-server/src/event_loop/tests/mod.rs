@@ -142,14 +142,15 @@ impl Rig {
     }
 
     async fn output(&self, bytes: &[u8]) {
+        self.output_to(PANE, bytes).await;
+    }
+
+    /// Sends `bytes` as one read of `pane`'s output.
+    async fn output_to(&self, pane: PaneId, bytes: &[u8]) {
         let bytes = bytes.to_vec();
         let next = NextRead::new().0;
-        self.send(StateMsg::Pane(PaneEvent::Output {
-            pane: PANE,
-            bytes,
-            next,
-        }))
-        .await;
+        self.send(StateMsg::Pane(PaneEvent::Output { pane, bytes, next }))
+            .await;
     }
 
     /// Connects client `n`, sends `join` and checks it is attached with a
@@ -577,3 +578,4 @@ mod pulse;
 mod reload;
 mod session;
 mod spawn;
+mod sync;
