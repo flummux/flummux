@@ -1,0 +1,95 @@
+# flummux
+
+flummux is a terminal multiplexer in the style of tmux, written in Rust.
+Sessions survive detach, and each holds windows split into panes, driven
+through a prefix key. It is configured with a TOML file. It is designed so
+that AI agents can drive it over MCP, under a policy that is safe by default.
+
+## Status
+
+flummux is pre-release. There are no releases yet.
+
+Works today: the server, sessions, detach and reattach, windows and splits,
+tmux-style default keys, the TOML config with reload, mouse, scrollback, and
+`flummux <command line>` from a shell (the Neovim plugin in `contrib/nvim`
+uses it).
+
+Not built yet: the MCP bridge (`flummux mcp`) and the scripting commands
+(milestone 4); copy mode, the status bar, `choose-tree` and `join-pane`
+(milestone 5). See the [milestones](docs/architecture.md#milestones).
+
+## Platforms
+
+macOS and Linux. Windows is not a target.
+
+## Build and install
+
+Clone the repository. You need Rust 1.88 or later; `rust-toolchain.toml`
+selects the stable toolchain through rustup.
+
+```sh
+cargo build --release --locked      # binary at target/release/flummux
+cargo install --path crates/flummux --locked   # installs to ~/.cargo/bin
+```
+
+The crates are not published, so there is no install from crates.io.
+
+## Quick start
+
+Run `flummux`. It starts a server and a session and attaches to it. The prefix
+is `C-b`. After it:
+
+| Key | Action |
+|---|---|
+| `%` | split side by side |
+| `"` | split stacked |
+| arrows | move between panes |
+| `o` | next pane |
+| `z` | zoom the pane |
+| `c` | new window |
+| `n`, `p` | next, previous window |
+| `0`-`9` | select a window |
+| `d` | detach |
+
+Close a pane by exiting its shell. `kill-pane` exists but is unbound.
+
+```sh
+flummux attach               # reattach to the most recent session
+flummux new -s work          # a named session
+flummux attach -t work
+flummux new -d               # start a session without attaching
+flummux -L other new         # a separate server, with its own socket
+```
+
+No command stops a server yet. It exits when its last session ends and no
+client is attached.
+
+## Configuration
+
+flummux reads one TOML file, `~/.config/flummux/config.toml` (or under
+`$XDG_CONFIG_HOME`, or the file given with `-f`). It does not read
+`.tmux.conf`. Start with the [configuration guide](docs/config-guide.md), which
+is organised by task and translates common `.tmux.conf` lines. The
+[reference](docs/configuration.md) lists every option. If you want an AI agent
+to edit your config, point it at [docs/config-for-agents.md](docs/config-for-agents.md).
+
+## Documentation
+
+- [docs/config-guide.md](docs/config-guide.md): configure flummux by task.
+- [docs/configuration.md](docs/configuration.md): every option, key and default.
+- [docs/config-for-agents.md](docs/config-for-agents.md): for an AI agent editing a config.
+- [docs/architecture.md](docs/architecture.md): design and milestones.
+- [contrib/nvim/README.md](contrib/nvim/README.md): the Neovim plugin.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Security
+
+See [SECURITY.md](SECURITY.md).
+
+## Licence
+
+flummux is licensed under either of [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option.
