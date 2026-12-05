@@ -1,14 +1,21 @@
-//! A pane's input backlog: the writes queued for its writer task, bounded by
-//! their total size in bytes.
+//! A pane's input backlog: the writes queued for its writer task, bounded,
+//! for each kind of write, by their total size in bytes.
 //!
-//! The state side never waits. [`Backlog::write`] queues a write or refuses it
-//! at once, so a program that is not reading its input can never stall the
-//! state task. Both ends hold the lock only for a push (amortised constant
-//! time: now and then the queue's slots grow), a pop or a flag, and queued
-//! writes are freed after it is released, so neither end holds up the other
-//! for long. The backlog carries writes only: a
-//! pane's size travels on its own channel, so queued input never delays a
-//! resize.
+//! Typed input and the terminal's replies to the program's queries (such as
+//! cursor position reports) share one queue, so the writer delivers every
+//! write whole and in the order it was queued, and a reply never lands inside
+//! another write. Each kind is counted against a byte budget of its own: typed
+//! input the program has not read can never crowd out a reply it is waiting
+//! for, and a program that keeps asking without reading can never take typed
+//! input's room.
+//!
+//! The state side never waits. [`Backlog::write`] and [`Backlog::reply`] queue
+//! a write or refuse it at once, so a program that is not reading its input
+//! can never stall the state task. Both ends hold the lock only for a push
+//! (amortised constant time: now and then the queue's slots grow), a pop or a
+//! flag, and queued writes are freed after it is released, so neither end
+//! holds up the other for long. The backlog carries writes only: a pane's size
+//! travels on its own channel, so queued input never delays a resize.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -16,14 +23,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::Notify;
 
-/// A backlog that holds at most `limit` bytes of queued writes, as its
-/// writing and draining ends.
+use super::REPLY_BACKLOG;
+
+/// A backlog that holds at most `limit` bytes of queued typed input and
+/// [`REPLY_BACKLOG`] bytes of queued replies, as its writing and draining
+/// ends.
 pub(crate) fn channel(limit: usize) -> (Backlog, Drain) {
     let shared = Arc::new(Shared {
         queue: Mutex::new(Queue {
             writes: VecDeque::new(),
-            bytes: 0,
-            limit,
+            input: Budget::new(limit),
+            replies: Budget::new(REPLY_BACKLOG),
             open: true,
         }),
         ready: Notify::new(),
@@ -34,11 +44,11 @@ pub(crate) fn channel(limit: usize) -> (Backlog, Drain) {
     (Backlog { shared }, drain)
 }
 
-/// Why [`Backlog::write`] refused a write. Nothing of a refused write is
-/// queued.
+/// Why [`Backlog::write`] or [`Backlog::reply`] refused a write. Nothing of
+/// a refused write is queued.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Refused {
-    /// The write would take the backlog past its bound.
+    /// The write would take its kind's budget past its bound.
     Full,
     /// The draining end is gone.
     Gone,
@@ -52,15 +62,36 @@ pub(crate) struct Backlog {
 }
 
 impl Backlog {
-    /// Queues `bytes` behind the writes already queued, without waiting. An
-    /// empty write queues nothing.
+    /// Queues typed input `bytes` behind every write already queued, without
+    /// waiting, counted against the `limit` given to [`channel`]. An empty
+    /// write queues nothing.
     ///
     /// # Errors
     ///
-    /// [`Refused::Full`] when the queued bytes would exceed the bound, and
-    /// [`Refused::Gone`] once the [`Drain`] is dropped. Either way, nothing
-    /// of `bytes` is queued and what was queued stays as it was.
+    /// [`Refused::Full`] when the typed input queued would exceed `limit`,
+    /// and [`Refused::Gone`] once the [`Drain`] is dropped. Either way,
+    /// nothing of `bytes` is queued and what was queued stays as it was.
     pub(crate) fn write(&self, bytes: Vec<u8>) -> Result<(), Refused> {
+        self.push(Kind::Input, bytes)
+    }
+
+    /// Queues the terminal's replies `bytes` behind every write already
+    /// queued, typed or reply, without waiting, counted against
+    /// [`REPLY_BACKLOG`] rather than typed input's bound. An empty reply
+    /// queues nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Refused::Full`] when the replies queued would exceed
+    /// [`REPLY_BACKLOG`], and [`Refused::Gone`] once the [`Drain`] is
+    /// dropped. Either way, nothing of `bytes` is queued (a reply is never
+    /// cut short) and what was queued stays as it was.
+    pub(crate) fn reply(&self, bytes: Vec<u8>) -> Result<(), Refused> {
+        self.push(Kind::Reply, bytes)
+    }
+
+    /// Queues `bytes` as a write of `kind`, if its kind's budget has room.
+    fn push(&self, kind: Kind, bytes: Vec<u8>) -> Result<(), Refused> {
         let mut queue = self.shared.lock();
         if !queue.open {
             return Err(Refused::Gone);
@@ -68,11 +99,8 @@ impl Backlog {
         if bytes.is_empty() {
             return Ok(());
         }
-        if bytes.len() > queue.limit - queue.bytes {
-            return Err(Refused::Full);
-        }
-        queue.bytes += bytes.len();
-        queue.writes.push_back(bytes);
+        queue.budget(kind).take(bytes.len())?;
+        queue.writes.push_back((kind, bytes));
         drop(queue);
         self.shared.ready.notify_one();
         Ok(())
@@ -94,11 +122,12 @@ pub(crate) struct Drain {
 }
 
 impl Drain {
-    /// The oldest queued write, if there is one, without waiting.
+    /// The oldest queued write, typed or reply, if there is one, without
+    /// waiting.
     pub(crate) fn try_recv(&mut self) -> Option<Vec<u8>> {
         let mut queue = self.shared.lock();
-        let bytes = queue.writes.pop_front()?;
-        queue.bytes -= bytes.len();
+        let (kind, bytes) = queue.writes.pop_front()?;
+        queue.budget(kind).give_back(bytes.len());
         Some(bytes)
     }
 
@@ -150,7 +179,8 @@ impl Shared {
     fn close(&self) {
         let mut queue = self.lock();
         let writes = std::mem::take(&mut queue.writes);
-        queue.bytes = 0;
+        queue.input.used = 0;
+        queue.replies.used = 0;
         queue.open = false;
         // The writes are freed only after the lock is released, so the other
         // end never waits on the freeing.
@@ -159,24 +189,73 @@ impl Shared {
     }
 }
 
-/// The queued writes and their bound.
-struct Queue {
-    /// Oldest first.
-    writes: VecDeque<Vec<u8>>,
-    /// The total length of `writes`.
-    bytes: usize,
-    /// The most `bytes` may reach.
+/// What a queued write is, which says whose budget it counts against.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    /// Input typed into the pane.
+    Input,
+    /// The terminal's replies to the program's queries.
+    Reply,
+}
+
+/// The bytes of one kind of write that are queued, and their bound.
+#[derive(Debug)]
+struct Budget {
+    /// The total length of the queued writes of this kind.
+    used: usize,
+    /// The most `used` may reach.
     limit: usize,
+}
+
+impl Budget {
+    /// An unused budget of `limit` bytes.
+    fn new(limit: usize) -> Budget {
+        Budget { used: 0, limit }
+    }
+
+    /// Counts `len` more bytes as queued, if they fit.
+    fn take(&mut self, len: usize) -> Result<(), Refused> {
+        if len > self.limit - self.used {
+            return Err(Refused::Full);
+        }
+        self.used += len;
+        Ok(())
+    }
+
+    /// Counts `len` bytes, taken earlier, as no longer queued.
+    fn give_back(&mut self, len: usize) {
+        self.used -= len;
+    }
+}
+
+/// The queued writes and the budgets they count against.
+struct Queue {
+    /// Oldest first, each with its kind.
+    writes: VecDeque<(Kind, Vec<u8>)>,
+    /// Typed input's budget.
+    input: Budget,
+    /// The replies' budget.
+    replies: Budget,
     /// Whether both ends are still there.
     open: bool,
+}
+
+impl Queue {
+    /// The budget writes of `kind` count against.
+    fn budget(&mut self, kind: Kind) -> &mut Budget {
+        match kind {
+            Kind::Input => &mut self.input,
+            Kind::Reply => &mut self.replies,
+        }
+    }
 }
 
 impl fmt::Debug for Queue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Queue")
             .field("writes", &self.writes.len())
-            .field("bytes", &self.bytes)
-            .field("limit", &self.limit)
+            .field("input", &self.input)
+            .field("replies", &self.replies)
             .field("open", &self.open)
             .finish()
     }
@@ -189,7 +268,7 @@ mod tests {
     use tokio::time::timeout;
 
     use super::*;
-    use crate::pty::INPUT_BACKLOG;
+    use crate::pty::{INPUT_BACKLOG, REPLY_BACKLOG};
 
     /// Only a guard against hangs: every wait below ends on a condition.
     const GUARD: Duration = Duration::from_secs(10);
@@ -265,6 +344,55 @@ mod tests {
     async fn recv_ends_when_the_backlog_drops_while_it_waits() {
         let (backlog, drain) = channel(8);
         assert_eq!(waiting_recv(drain, || drop(backlog)).await, None);
+    }
+
+    #[test]
+    fn a_reply_is_queued_while_input_is_at_its_bound() {
+        let (backlog, mut drain) = channel(2);
+        backlog.write(b"ab".to_vec()).unwrap();
+        backlog.reply(b"R".to_vec()).unwrap();
+        assert_eq!(backlog.write(b"c".to_vec()), Err(Refused::Full));
+        backlog.write(Vec::new()).unwrap();
+        assert_eq!(drain_all(&mut drain), [b"ab".to_vec(), b"R".to_vec()]);
+        backlog.write(b"cd".to_vec()).unwrap();
+    }
+
+    #[test]
+    fn replies_past_their_bound_are_refused_whole_and_leave_input_its_room() {
+        let (backlog, mut drain) = channel(8);
+        backlog.reply(vec![1; REPLY_BACKLOG - 1]).unwrap();
+        assert_eq!(backlog.reply(vec![2; 2]), Err(Refused::Full));
+        backlog.reply(vec![3; 1]).unwrap();
+        backlog.write(vec![4; 8]).unwrap();
+        assert_eq!(
+            drain_all(&mut drain),
+            [vec![1; REPLY_BACKLOG - 1], vec![3; 1], vec![4; 8]]
+        );
+        backlog.reply(vec![5; REPLY_BACKLOG]).unwrap();
+        backlog.write(vec![6; 8]).unwrap();
+    }
+
+    #[test]
+    fn replies_and_input_come_out_in_the_order_queued() {
+        let (backlog, mut drain) = channel(64);
+        backlog.write(b"\x1b[200~ab".to_vec()).unwrap();
+        backlog.reply(b"\x1b[1;1R".to_vec()).unwrap();
+        backlog.write(b"cd\x1b[201~".to_vec()).unwrap();
+        assert_eq!(
+            drain_all(&mut drain),
+            [
+                b"\x1b[200~ab".to_vec(),
+                b"\x1b[1;1R".to_vec(),
+                b"cd\x1b[201~".to_vec()
+            ]
+        );
+    }
+
+    #[test]
+    fn dropping_the_drain_refuses_replies() {
+        let (backlog, drain) = channel(8);
+        drop(drain);
+        assert_eq!(backlog.reply(b"R".to_vec()), Err(Refused::Gone));
     }
 
     #[test]

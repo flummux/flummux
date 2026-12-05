@@ -9,7 +9,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{ClientId, Pane, PaneId, SessionId};
+use crate::model::{ClientId, DroppedReplies, Pane, PaneId, SessionId};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -78,6 +78,7 @@ impl State {
             size,
             highlight: None,
             sync_since: None,
+            dropped_replies: DroppedReplies::new(id),
         })
     }
 
