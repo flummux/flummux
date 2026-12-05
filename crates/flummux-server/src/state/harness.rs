@@ -90,6 +90,14 @@ impl Harness {
         Harness::viewing_sized(backlog_bytes, Size::new(80, 24))
     }
 
+    /// Like [`Harness::viewing`], with agent 7's pane `%1` split off the
+    /// person's `%0` without focus.
+    pub(super) fn viewing_agent_split() -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.agent_split(7, 0), PaneId(1));
+        (h, rx)
+    }
+
     /// Like [`Harness::viewing`], with each `(pane, axis, focus)` split
     /// then run as a human, in order.
     pub(super) fn viewing_split(

@@ -630,13 +630,6 @@ mod tests {
         Harness::viewing_split(&[(0, Axis::LeftRight, false)])
     }
 
-    /// A person's `%0`, active, beside agent 7's `%1`.
-    fn split_by_agent_7() -> (Harness, mpsc::Receiver<ServerMessage>) {
-        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
-        assert_eq!(h.agent_split(7, 0), P1);
-        (h, rx)
-    }
-
     #[test]
     fn agent_break_pane_of_the_pane_a_person_types_into_is_denied() {
         let (mut h, _rx) = split_by_a_person();
@@ -652,7 +645,7 @@ mod tests {
 
     #[test]
     fn agent_break_pane_of_its_own_active_pane_refocuses_a_neighbour() {
-        let (mut h, _rx) = split_by_agent_7();
+        let (mut h, _rx) = Harness::viewing_agent_split();
         h.human_selects(1);
         let outcome = h.run(agent(7), break_pane(1, false));
         assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window: W1 }));
@@ -662,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_broken_out_pane_stays_its_creators() {
-        let (mut h, _rx) = split_by_agent_7();
+        let (mut h, _rx) = Harness::viewing_agent_split();
         assert!(h.run(agent(7), break_pane(1, false)).is_ok());
         assert_eq!(h.window_of(1).id, W1);
         let stolen = h.run(agent(8), kill(1));
@@ -674,7 +667,7 @@ mod tests {
 
     #[test]
     fn agent_break_pane_focusing_needs_select_window() {
-        let (mut h, _rx) = split_by_agent_7();
+        let (mut h, _rx) = Harness::viewing_agent_split();
         let denied = h.run(agent(7), break_pane(1, true));
         assert!(matches!(
             denied,

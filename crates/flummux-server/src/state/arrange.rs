@@ -386,8 +386,7 @@ mod tests {
 
     #[test]
     fn agent_zoom_pane_needs_every_pane_it_hides() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        assert_eq!(h.agent_split(7, 0), P1);
+        let (mut h, _rx) = Harness::viewing_agent_split();
         assert_eq!(agent_zoom(&mut h, W0).ok(), Some(zoomed(true)));
         assert_eq!(h.window_of(0).active, P0);
 
@@ -422,8 +421,7 @@ mod tests {
 
     #[test]
     fn agent_changes_that_would_unzoom_a_persons_pane_need_zoom_pane() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        assert_eq!(h.agent_split(7, 0), P1);
+        let (mut h, _rx) = Harness::viewing_agent_split();
         assert_eq!(zoom(&mut h, W0).ok(), Some(zoomed(true)));
         let spawned = h.spawned.lock().unwrap().len();
         let changes = [
