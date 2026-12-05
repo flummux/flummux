@@ -11,7 +11,7 @@ use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::input::Drain;
-use crate::pty::{PaneIo, PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
+use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{ReloadEnv, State};
 
@@ -81,14 +81,12 @@ struct FakeSpawner {
 
 impl PaneSpawner for FakeSpawner {
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
-        let PaneStart { pane, spec, io } = start;
-        spec.check()?;
-        let PaneIo {
-            input, mut sizes, ..
-        } = io;
-        let size = *sizes.borrow_and_update();
+        let (pane, spec, size, io) = start.open()?;
         self.spawned.lock().unwrap().push((pane, spec, size));
-        let fake = FakePane { input, size: sizes };
+        let fake = FakePane {
+            input: io.input,
+            size: io.sizes,
+        };
         self.receivers.lock().unwrap().insert(pane, fake);
         Ok(Box::new(FixedProbe(Arc::clone(&self.foreground))))
     }

@@ -155,6 +155,21 @@ pub(crate) struct PaneStart {
     pub(crate) io: PaneIo,
 }
 
+impl PaneStart {
+    /// Checks the spec and takes the start apart, with the newest size the
+    /// pane has, which counts as seen.
+    ///
+    /// # Errors
+    ///
+    /// [`SpawnError::EmptyCommand`] when the spec's `argv` is empty.
+    pub(crate) fn open(self) -> Result<(PaneId, SpawnSpec, Size, PaneIo), SpawnError> {
+        let Self { pane, spec, mut io } = self;
+        spec.check()?;
+        let size = *io.sizes.borrow_and_update();
+        Ok((pane, spec, size, io))
+    }
+}
+
 /// Held with a read until all of it is fed. Dropping it lets the pane's
 /// reader read again. The receiver resolves, with an error, when it is
 /// dropped.
@@ -240,14 +255,12 @@ fn pty_size(size: Size) -> PtySize {
 
 impl PaneSpawner for PtySpawner {
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
-        let PaneStart { pane, spec, io } = start;
-        spec.check()?;
+        let (pane, spec, size, io) = start.open()?;
         let PaneIo {
             input,
-            mut sizes,
+            sizes,
             alive,
         } = io;
-        let size = *sizes.borrow_and_update();
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             cwd: spec.cwd,
@@ -537,8 +550,18 @@ mod tests {
     }
 
     fn start(spec: SpawnSpec) -> (PaneHandle, mpsc::Receiver<PaneEvent>) {
-        let (events, rx) = mpsc::channel(64);
         let (mut handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let (probe, rx) = spawn_with(spec, io);
+        handle.probe = Some(probe);
+        (handle, rx)
+    }
+
+    /// Starts `spec` with the pane ends `io`, returning its probe and events.
+    fn spawn_with(
+        spec: SpawnSpec,
+        io: PaneIo,
+    ) -> (Box<dyn ProcessProbe>, mpsc::Receiver<PaneEvent>) {
+        let (events, rx) = mpsc::channel(64);
         let start = PaneStart {
             pane: PANE,
             spec,
@@ -547,8 +570,7 @@ mod tests {
         let probe = PtySpawner::new(events)
             .spawn(start)
             .expect("spawn succeeds");
-        handle.probe = Some(probe);
-        (handle, rx)
+        (probe, rx)
     }
 
     async fn next(rx: &mut mpsc::Receiver<PaneEvent>) -> Option<PaneEvent> {
@@ -601,38 +623,35 @@ mod tests {
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
+    /// Starts `spec` with the ends of a fresh pane after `before` has had its
+    /// handle, which it returns to keep the pane open or drops to close it.
+    fn started_after(
+        spec: SpawnSpec,
+        before: impl FnOnce(PaneHandle) -> Option<PaneHandle>,
+    ) -> (
+        Option<PaneHandle>,
+        Box<dyn ProcessProbe>,
+        mpsc::Receiver<PaneEvent>,
+    ) {
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let handle = before(handle);
+        let (probe, rx) = spawn_with(spec, io);
+        (handle, probe, rx)
+    }
+
     #[tokio::test]
     async fn a_size_sent_before_the_process_starts_is_the_size_it_starts_at() {
-        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
-        handle
-            .size
-            .send(Size::new(100, 30))
-            .expect("the ends are alive");
-        let (events, mut rx) = mpsc::channel(64);
-        let start = PaneStart {
-            pane: PANE,
-            spec: sh("stty size"),
-            io,
-        };
-        let _probe = PtySpawner::new(events)
-            .spawn(start)
-            .expect("spawn succeeds");
+        let (_handle, _probe, mut rx) = started_after(sh("stty size"), |handle| {
+            let sent = handle.size.send(Size::new(100, 30));
+            sent.expect("the ends are alive");
+            Some(handle)
+        });
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
     #[tokio::test]
     async fn a_pane_closed_before_its_process_started_ends_it() {
-        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
-        drop(handle);
-        let (events, mut rx) = mpsc::channel(64);
-        let start = PaneStart {
-            pane: PANE,
-            spec: spec(&["/bin/cat"]),
-            io,
-        };
-        let probe = PtySpawner::new(events)
-            .spawn(start)
-            .expect("spawn succeeds");
+        let (_, probe, mut rx) = started_after(spec(&["/bin/cat"]), |_| None);
         drop(probe);
         collect_until_exit(&mut rx).await;
     }

@@ -129,11 +129,9 @@ impl State {
     /// This state with panes whose input backlogs hold `bytes` bytes, so a
     /// test can fill one.
     #[cfg(test)]
-    pub(crate) fn with_input_backlog(self, bytes: usize) -> State {
-        State {
-            input_backlog: bytes,
-            ..self
-        }
+    pub(crate) fn with_input_backlog(mut self, bytes: usize) -> State {
+        self.input_backlog = bytes;
+        self
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
