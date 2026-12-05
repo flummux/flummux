@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use flummux_protocol::{CellRun, DetachReason, FrameUpdate};
+use flummux_protocol::{CellRun, DetachReason, FrameUpdate, ServerMessage};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
