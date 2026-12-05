@@ -37,6 +37,11 @@ impl Stash {
         }
     }
 
+    /// The hidden screen's grid.
+    pub(crate) fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
     /// Changes the hidden screen to `size`, with `history` above it. It
     /// reflows when it is the primary screen.
     pub(crate) fn resize(&mut self, size: Size, history: &mut History, reflow: bool) {

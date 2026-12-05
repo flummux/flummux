@@ -386,8 +386,7 @@ impl Terminal {
         self.emu.freezes
     }
 
-    /// The emulator, for tests that look inside it.
-    #[cfg(test)]
+    /// The emulator, for tests and the fuzz body that look inside it.
     pub(crate) fn emulator(&self) -> &Emulator {
         &self.emu
     }

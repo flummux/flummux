@@ -138,13 +138,7 @@ impl Row {
     pub(crate) fn blank_orphans(&mut self) -> usize {
         let mut blanked = 0;
         for col in 0..self.cells.len() {
-            let width = |c: usize| self.cells.get(c).map(|cell| cell.width);
-            let orphan = match width(col) {
-                Some(CellWidth::Wide) => width(col + 1) != Some(CellWidth::WideSpacer),
-                Some(CellWidth::WideSpacer) => col == 0 || width(col - 1) != Some(CellWidth::Wide),
-                _ => false,
-            };
-            if orphan {
+            if orphan_at(&self.cells, col) {
                 self.cells[col] = Cell::default();
                 blanked += 1;
             }
@@ -158,6 +152,18 @@ impl Row {
     /// not.
     fn is_blank(&self) -> bool {
         self.ends.is_empty() && self.cells.iter().all(shows_nothing)
+    }
+}
+
+/// Whether cell `col` of `cells` is half of a wide character whose other
+/// half is gone: a wide cell not followed by its spacer, or a spacer not
+/// preceded by a wide cell.
+pub(crate) fn orphan_at(cells: &[Cell], col: usize) -> bool {
+    let width = |c: usize| cells.get(c).map(|cell| cell.width);
+    match width(col) {
+        Some(CellWidth::Wide) => width(col + 1) != Some(CellWidth::WideSpacer),
+        Some(CellWidth::WideSpacer) => col == 0 || width(col - 1) != Some(CellWidth::Wide),
+        _ => false,
     }
 }
 
@@ -380,7 +386,6 @@ impl History {
     }
 
     /// The lines, oldest first.
-    #[cfg(test)]
     pub(crate) fn rows(&self) -> &VecDeque<Arc<Row>> {
         &self.rows
     }
@@ -498,8 +503,8 @@ impl History {
 mod tests {
     use std::sync::Arc;
 
-    use super::Grid;
-    use flummux_protocol::{Cell, Color};
+    use super::{Grid, orphan_at};
+    use flummux_protocol::{Cell, CellWidth, Color};
 
     use crate::cell::blank_with_bg;
     use crate::testing::{cell, rows, text};
@@ -518,6 +523,29 @@ mod tests {
         (0..grid.rows())
             .map(|row| grid.cell(row, 0).unwrap().ch)
             .collect()
+    }
+
+    #[test]
+    fn orphan_at_finds_lone_halves() {
+        let of = |width| Cell {
+            width,
+            ..Cell::default()
+        };
+        let (w, s, n) = (
+            of(CellWidth::Wide),
+            of(CellWidth::WideSpacer),
+            of(CellWidth::Normal),
+        );
+        let orphans = |cells: &[Cell]| -> Vec<usize> {
+            (0..cells.len())
+                .filter(|&col| orphan_at(cells, col))
+                .collect()
+        };
+        assert_eq!(orphans(&[w.clone(), s.clone()]), []);
+        assert_eq!(orphans(&[w.clone(), n.clone()]), [0]);
+        assert_eq!(orphans(&[n.clone(), s.clone()]), [1]);
+        assert_eq!(orphans(&[s]), [0]);
+        assert_eq!(orphans(&[n, w]), [1]);
     }
 
     #[test]
