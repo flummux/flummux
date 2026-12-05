@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn agent_source_file_is_denied_in_every_configuration() {
         let requested = Policy::from_config(&Agents {
-            request: vec!["source-file".to_owned()],
+            request: vec!["config.reload".to_owned()],
             ..Agents::default()
         })
         .unwrap();
@@ -319,7 +319,7 @@ mod tests {
         };
         assert!(h.run(agent(7), select.clone()).is_err());
         h.state
-            .apply_config(config_from("[agents]\nallow = [\"select-pane\"]\n"));
+            .apply_config(config_from("[agents]\nallow = [\"pane.focus\"]\n"));
         assert!(h.run(agent(7), select).is_ok());
     }
 

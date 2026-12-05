@@ -110,8 +110,8 @@ impl Policy {
     /// Builds the policy from the `[agents]` table.
     ///
     /// # Errors
-    /// An unknown kind, a kind in two lists, `send-input` in a list, or a kind
-    /// that can only be requested (`source-file`) in `allow`.
+    /// An unknown kind, a kind in two lists, `pane.input` in a list, or a kind
+    /// that can only be requested (`config.reload`) in `allow`.
     pub(crate) fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
         let lists = [
             ("allow", Rule::Allow, &agents.allow),
@@ -128,7 +128,7 @@ impl Policy {
                 {
                     return Err(SettingsError {
                         at: "[agents]".to_owned(),
-                        message: format!("command kind \"{name}\" is in both {first} and {list}"),
+                        message: format!("kind \"{name}\" is in both {first} and {list}"),
                     });
                 }
                 if rule == Rule::Allow
@@ -182,8 +182,12 @@ fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, Setting
         at: at.clone(),
         message,
     };
-    let kind = CommandKind::from_name(name)
-        .ok_or_else(|| error(format!("unknown command kind \"{name}\"")))?;
+    let kind = CommandKind::from_name(name).ok_or_else(|| {
+        error(format!(
+            "unknown kind \"{name}\"; valid kinds: {}",
+            listable_kinds()
+        ))
+    })?;
     match access(kind) {
         Access::Input => Err(error(format!(
             "\"{name}\" is governed by `input` in [agents], not by this list"
@@ -193,6 +197,18 @@ fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, Setting
         ))),
         _ => Ok(kind),
     }
+}
+
+/// The names a list in `[agents]` accepts, sorted and comma-separated: every
+/// kind except the one `[agents] input` governs.
+fn listable_kinds() -> String {
+    let mut names: Vec<String> = CommandKind::ALL
+        .into_iter()
+        .filter(|kind| access(*kind) != Access::Input)
+        .map(|kind| kind.to_string())
+        .collect();
+    names.sort();
+    names.join(", ")
 }
 
 /// Why a command was refused.
@@ -213,7 +229,7 @@ pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 
 /// Why an agent may not unzoom a window whose zoomed pane it did not create.
 const UNZOOM: &str =
-    "this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow";
+    "this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
 
 /// Decides whether `actor` may run a command of `kind`.
 ///
@@ -249,7 +265,7 @@ pub(crate) fn check(
 }
 
 /// Decides whether `actor` may run a command that unzooms a window: checked
-/// as `zoom-pane` on `zoomed`, the zoomed pane. A refusal that no list in
+/// as `pane.zoom` on `zoomed`, the zoomed pane. A refusal that no list in
 /// `[agents]` caused names the unzoom, since the command's own kind was
 /// allowed.
 pub(crate) fn check_unzoom(
@@ -327,6 +343,7 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::CommandError;
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
@@ -416,7 +433,7 @@ mod tests {
         assert_eq!(unknown.map_err(|d| d.kind), Err(kind));
     }
 
-    /// Every kind but `send-input` and `source-file`, each with the owners
+    /// Every kind but `pane.input` and `config.reload`, each with the owners
     /// its check is made with: none, or for an own-pane kind both an
     /// agent's and a person's.
     fn kinds_with_owners() -> impl Iterator<Item = (CommandKind, Option<PaneOwner>)> {
@@ -518,13 +535,13 @@ mod tests {
 
     #[test]
     fn deny_and_request_apply_to_own_panes_too() {
-        let denied = from_lists(&[], &[], &["kill-pane"]).unwrap();
+        let denied = from_lists(&[], &[], &["pane.kill"]).unwrap();
         let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
         assert_eq!(
             result.map_err(|d| d.reason),
             Err("agents may not run this command: denied in [agents] deny")
         );
-        let requested = from_lists(&[], &["kill-pane"], &[]).unwrap();
+        let requested = from_lists(&[], &["pane.kill"], &[]).unwrap();
         let result = check(&requested, &agent(1), CommandKind::KillPane, OWN);
         assert_eq!(result.map_err(|d| d.reason), Err(NEEDS_CONFIRMATION));
     }
@@ -574,20 +591,60 @@ mod tests {
     }
 
     #[test]
-    fn command_kind_names_are_kebab_case() {
-        assert_eq!(CommandKind::AttachClient.to_string(), "attach-client");
-        assert_eq!(CommandKind::NewSession.to_string(), "new-session");
-        assert_eq!(CommandKind::SendInput.to_string(), "send-input");
-        assert_eq!(CommandKind::DetachClient.to_string(), "detach-client");
-        assert_eq!(CommandKind::ResizeClient.to_string(), "resize-client");
-        assert_eq!(CommandKind::SplitPane.to_string(), "split-window");
-        assert_eq!(CommandKind::NewWindow.to_string(), "new-window");
-        assert_eq!(CommandKind::SelectPane.to_string(), "select-pane");
-        assert_eq!(CommandKind::SelectWindow.to_string(), "select-window");
-        assert_eq!(CommandKind::ResizePane.to_string(), "resize-pane");
-        assert_eq!(CommandKind::ZoomPane.to_string(), "zoom-pane");
-        assert_eq!(CommandKind::ScrollPane.to_string(), "scroll-pane");
-        assert_eq!(CommandKind::SourceFile.to_string(), "source-file");
+    fn kind_names_are_object_dot_verb() {
+        let names: Vec<String> = CommandKind::ALL.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            names,
+            [
+                "session.new",
+                "client.attach",
+                "client.detach",
+                "client.resize",
+                "pane.input",
+                "pane.split",
+                "window.new",
+                "pane.focus",
+                "window.focus",
+                "pane.resize",
+                "pane.zoom",
+                "pane.kill",
+                "pane.break",
+                "pane.scroll",
+                "client.message",
+                "config.reload",
+            ]
+        );
+    }
+
+    fn unknown_kind_message(name: &str) -> String {
+        format!(
+            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.resize, pane.scroll, pane.split, pane.zoom, session.new, window.focus, window.new"
+        )
+    }
+
+    #[test]
+    fn old_kind_names_are_unknown() {
+        let allowed = from_lists(&["zoom-pane"], &[], &[]).unwrap_err();
+        assert_eq!(allowed.at, "[agents] allow");
+        assert_eq!(allowed.message, unknown_kind_message("zoom-pane"));
+        let denied = from_lists(&[], &[], &["select-pane"]).unwrap_err();
+        assert_eq!(denied.at, "[agents] deny");
+        assert_eq!(denied.message, unknown_kind_message("select-pane"));
+    }
+
+    #[test]
+    fn denials_name_the_kind_as_the_config_spells_it() {
+        for kind in CommandKind::ALL {
+            let text = CommandError::Denied(Denied { kind, reason: "r" }).to_string();
+            assert_eq!(text, format!("{kind} denied: r"));
+            let name = text.split(" denied: ").next().unwrap();
+            assert_eq!(CommandKind::from_name(name), Some(kind));
+        }
+        let denied = check(&Policy::safe(), &agent(1), CommandKind::SelectPane, None).unwrap_err();
+        assert_eq!(
+            CommandError::Denied(denied).to_string(),
+            "pane.focus denied: agents may not move a human's focus unless allowed in [agents] allow"
+        );
     }
 
     #[test]
@@ -618,7 +675,7 @@ mod tests {
         let denied = check_pane_limit(&none, &agent(1), session, 0);
         assert_eq!(denied.map_err(|d| d.kind), Err(session));
 
-        let allowed = Policy::from_config(&agents(&["split-window"], &[], &[])).unwrap();
+        let allowed = Policy::from_config(&agents(&["pane.split"], &[], &[])).unwrap();
         let denied = check_pane_limit(&allowed, &agent(1), split, 32);
         assert_eq!(denied.map_err(|d| d.reason), Err(REASON));
     }
@@ -655,13 +712,13 @@ mod tests {
             zoomed(&Policy::safe(), None),
             Err(Denied {
                 kind: CommandKind::ZoomPane,
-                reason: "this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow",
+                reason: "this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow",
             })
         );
         assert_eq!(zoomed(&Policy::safe(), Some(AgentId(1))), Ok(()));
         let allowed = dangerous(CommandKind::ZoomPane);
         assert_eq!(zoomed(&allowed, None), Ok(()));
-        let denying = from_lists(&[], &[], &["zoom-pane"]).unwrap();
+        let denying = from_lists(&[], &[], &["pane.zoom"]).unwrap();
         for owner in [None, Some(AgentId(1))] {
             let denied = zoomed(&denying, owner).unwrap_err();
             assert_eq!(
@@ -703,7 +760,7 @@ mod tests {
 
     #[test]
     fn allow_grants_dangerous_with_warning() {
-        let policy = from_lists(&["select-pane", "detach-client"], &[], &[]).unwrap();
+        let policy = from_lists(&["pane.focus", "client.detach"], &[], &[]).unwrap();
         assert_eq!(
             check(&policy, &agent(1), CommandKind::SelectPane, None),
             Ok(())
@@ -711,10 +768,10 @@ mod tests {
         assert_eq!(
             policy.warnings(),
             [
-                "agents may run dangerous actions: select-pane, detach-client (set warning = false in [agents] to hide this)"
+                "agents may run dangerous actions: pane.focus, client.detach (set warning = false in [agents] to hide this)"
             ]
         );
-        let mut quiet = agents(&["select-pane", "detach-client"], &[], &[]);
+        let mut quiet = agents(&["pane.focus", "client.detach"], &[], &[]);
         quiet.warning = false;
         let quiet = Policy::from_config(&quiet).unwrap();
         assert_eq!(quiet.warnings(), [] as [String; 0]);
@@ -723,24 +780,24 @@ mod tests {
 
     #[test]
     fn allowing_an_own_pane_kind_warns() {
-        let policy = from_lists(&["kill-pane", "zoom-pane"], &[], &[]).unwrap();
+        let policy = from_lists(&["pane.kill", "pane.zoom"], &[], &[]).unwrap();
         assert_eq!(
             policy.warnings(),
             [
-                "agents may run dangerous actions: kill-pane, zoom-pane (set warning = false in [agents] to hide this)"
+                "agents may run dangerous actions: pane.kill, pane.zoom (set warning = false in [agents] to hide this)"
             ]
         );
     }
 
     #[test]
     fn allowing_a_safe_kind_does_not_warn() {
-        let policy = from_lists(&["split-window"], &[], &[]).unwrap();
+        let policy = from_lists(&["pane.split"], &[], &[]).unwrap();
         assert_eq!(policy.warnings(), [] as [String; 0]);
     }
 
     #[test]
     fn deny_tightens_safe_kind() {
-        let policy = from_lists(&[], &[], &["split-window"]).unwrap();
+        let policy = from_lists(&[], &[], &["pane.split"]).unwrap();
         let denied = check(&policy, &agent(1), CommandKind::SplitPane, None);
         assert_eq!(denied.map_err(|d| d.kind), Err(CommandKind::SplitPane));
         assert!(
@@ -756,7 +813,7 @@ mod tests {
 
     #[test]
     fn request_is_denied_until_prompt_exists() {
-        for name in ["select-pane", "split-window"] {
+        for name in ["pane.focus", "pane.split"] {
             let policy = from_lists(&[], &[name], &[]).unwrap();
             let kind = CommandKind::from_name(name).unwrap();
             assert_eq!(
@@ -769,25 +826,24 @@ mod tests {
 
     #[test]
     fn kind_in_two_lists_is_an_error() {
-        let err = from_lists(&["select-pane"], &[], &["select-pane"]).unwrap_err();
+        let err = from_lists(&["pane.focus"], &[], &["pane.focus"]).unwrap_err();
         assert_eq!(err.at, "[agents]");
-        assert!(err.message.contains("select-pane"));
-        assert!(err.message.contains("allow") && err.message.contains("deny"));
+        assert_eq!(err.message, "kind \"pane.focus\" is in both allow and deny");
     }
 
     #[test]
     fn send_input_is_governed_by_input() {
         let lists = [
-            ("allow", (&["send-input"][..], &[][..], &[][..])),
-            ("request", (&[][..], &["send-input"][..], &[][..])),
-            ("deny", (&[][..], &[][..], &["send-input"][..])),
+            ("allow", (&["pane.input"][..], &[][..], &[][..])),
+            ("request", (&[][..], &["pane.input"][..], &[][..])),
+            ("deny", (&[][..], &[][..], &["pane.input"][..])),
         ];
         for (list, (allow, request, deny)) in lists {
             let err = from_lists(allow, request, deny).unwrap_err();
             assert_eq!(err.at, format!("[agents] {list}"));
             assert_eq!(
                 err.message,
-                "\"send-input\" is governed by `input` in [agents], not by this list"
+                "\"pane.input\" is governed by `input` in [agents], not by this list"
             );
         }
     }
@@ -796,7 +852,7 @@ mod tests {
     fn unknown_kind_is_an_error() {
         let err = from_lists(&[], &["kill-server"], &[]).unwrap_err();
         assert_eq!(err.at, "[agents] request");
-        assert_eq!(err.message, "unknown command kind \"kill-server\"");
+        assert_eq!(err.message, unknown_kind_message("kill-server"));
     }
 
     #[test]
@@ -837,18 +893,18 @@ mod tests {
     #[test]
     fn source_file_may_be_requested_or_denied_but_not_allowed() {
         for (allow, request, deny, accepted) in [
-            (&["source-file"][..], &[][..], &[][..], false),
-            (&[][..], &["source-file"][..], &[][..], true),
-            (&[][..], &[][..], &["source-file"][..], true),
+            (&["config.reload"][..], &[][..], &[][..], false),
+            (&[][..], &["config.reload"][..], &[][..], true),
+            (&[][..], &[][..], &["config.reload"][..], true),
         ] {
             let result = from_lists(allow, request, deny);
             assert_eq!(result.is_ok(), accepted, "{allow:?} {request:?} {deny:?}");
         }
-        let error = from_lists(&["source-file"], &[], &[]).unwrap_err();
+        let error = from_lists(&["config.reload"], &[], &[]).unwrap_err();
         assert_eq!(error.at, "[agents] allow");
         assert_eq!(
             error.message,
-            "\"source-file\" can only be requested, not allowed"
+            "\"config.reload\" can only be requested, not allowed"
         );
     }
 
@@ -863,14 +919,14 @@ mod tests {
         );
         assert_eq!(default.warnings(), [] as [String; 0]);
 
-        let requested = from_lists(&[], &["source-file"], &[]).unwrap();
+        let requested = from_lists(&[], &["config.reload"], &[]).unwrap();
         assert_eq!(
             reason(&requested, CommandKind::SourceFile),
             Ok("needs the user's confirmation, which flummux cannot ask for yet")
         );
         assert_eq!(requested.warnings(), [] as [String; 0]);
 
-        let denied = from_lists(&[], &[], &["source-file"]).unwrap();
+        let denied = from_lists(&[], &[], &["config.reload"]).unwrap();
         assert_eq!(
             reason(&denied, CommandKind::SourceFile),
             Ok("agents may not run this command: denied in [agents] deny")
