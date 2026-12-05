@@ -9,13 +9,12 @@
     reason = "shares the support module with other test binaries"
 )]
 
+mod fifo;
 mod support;
 
-use std::io::{self, Read};
-use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
 use std::thread;
 
+use fifo::{closed, fifo};
 use flummux_protocol::{DetachReason, ServerMessage};
 use flummux_server::{ServeOutcome, serve};
 use rustix::process::{Signal, getpid, kill_process};
@@ -23,32 +22,6 @@ use support::{TestClient, options, sh, temp_paths};
 use tokio::net::unix::pipe;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
-
-fn fifo(dir: &Path) -> PathBuf {
-    let path = dir.join("held");
-    let made = std::process::Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .expect("run mkfifo");
-    assert!(made.success(), "mkfifo failed");
-    path
-}
-
-/// Reads `held` to end of file on a detached thread, reporting how many bytes
-/// it read once every writer has closed it.
-///
-/// kqueue never reports end of file on a FIFO, so tokio's pipe cannot wait
-/// for it on macOS. A failing test abandons the thread instead of waiting for
-/// it. Call it only once a writer holds the FIFO: a read with no writer open
-/// ends at once.
-fn closed(held: OwnedFd) -> oneshot::Receiver<io::Result<usize>> {
-    let (tx, rx) = oneshot::channel();
-    thread::spawn(move || {
-        let mut rest = Vec::new();
-        let _ = tx.send(std::fs::File::from(held).read_to_end(&mut rest));
-    });
-    rx
-}
 
 #[tokio::test]
 async fn stopping_the_server_says_goodbye_and_kills_every_pane() {

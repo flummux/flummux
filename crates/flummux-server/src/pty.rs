@@ -550,10 +550,12 @@ fn kill_group(child: &mut Child) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../tests/fifo/mod.rs"]
+mod fifo;
+
+#[cfg(test)]
 mod tests {
-    use std::io::Read;
     use std::os::unix::process::ExitStatusExt;
-    use std::path::Path;
     use std::pin::{Pin, pin};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -564,6 +566,7 @@ mod tests {
     use tokio::sync::mpsc::error::TryRecvError;
     use tokio::task::JoinHandle;
 
+    use super::fifo::{closed, fifo};
     use super::*;
 
     /// Only a guard against hangs: every wait below ends on a condition.
@@ -1023,11 +1026,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn time_waiting_for_a_read_to_be_fed_does_not_count_against_the_exit_drain() {
-        let mut child = tokio::process::Command::new("/bin/sh")
-            .args(["-c", "exit 0"])
-            .spawn()
-            .expect("spawn succeeds");
-        child.wait().await.expect("the child exits");
+        let child = an_exited_child().await;
         let (chunks, reader) = mpsc::unbounded_channel();
         let (events, mut rx) = mpsc::channel(64);
         let (_hangup_tx, hangup_rx) = oneshot::channel();
@@ -1051,16 +1050,6 @@ mod tests {
         }
     }
 
-    fn fifo(dir: &Path) -> PathBuf {
-        let path = dir.join("held");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&path)
-            .status()
-            .expect("run mkfifo");
-        assert!(made.success(), "mkfifo failed");
-        path
-    }
-
     #[tokio::test]
     async fn closing_a_pane_kills_the_process_group_of_a_leader_that_ignores_hangup() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1079,16 +1068,7 @@ mod tests {
         );
         let (handle, mut rx) = start(sh(&script));
         collect(&mut rx, Some("R")).await;
-        // kqueue never reports end of file on a FIFO, so a blocking read in a
-        // detached thread watches it; a failing test abandons the thread
-        // instead of waiting for it. It starts only now: a read with no
-        // writer open ends at once, and the reader going away would block
-        // the writer's open.
-        let (closed, all_closed) = oneshot::channel();
-        std::thread::spawn(move || {
-            let mut rest = Vec::new();
-            let _ = closed.send(std::fs::File::from(held).read_to_end(&mut rest));
-        });
+        let all_closed = closed(held);
         drop(handle);
         collect_until_exit(&mut rx).await;
         let read = timeout(GUARD, all_closed).await;
@@ -1098,6 +1078,16 @@ mod tests {
                 .expect("read the FIFO"),
             0
         );
+    }
+
+    /// A child that has exited and whose exit has already been waited for.
+    async fn an_exited_child() -> Child {
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn succeeds");
+        child.wait().await.expect("the child exits");
+        child
     }
 
     fn sleeper(own_group: bool) -> Child {
@@ -1130,11 +1120,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_leader_that_has_exited_is_reaped_without_the_grace() {
-        let mut child = tokio::process::Command::new("/bin/sh")
-            .args(["-c", "exit 0"])
-            .spawn()
-            .expect("spawn succeeds");
-        child.wait().await.expect("first wait");
+        let mut child = an_exited_child().await;
         let start = Instant::now();
         let status = reap(&mut child, true).await.expect("reaped");
         assert_eq!(start.elapsed(), Duration::ZERO);
