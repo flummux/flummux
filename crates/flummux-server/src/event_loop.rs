@@ -739,6 +739,9 @@ impl State {
             }
         }
         let busy = refused.map(CommandError::PaneBusy);
+        if let (Some(_), Some(busy)) = (&failed_key, &busy) {
+            tracing::debug!(%client, "key press failed: {busy}");
+        }
         let Some(err) = failed_key.or(busy) else {
             return Ok(());
         };
