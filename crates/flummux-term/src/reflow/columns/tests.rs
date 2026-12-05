@@ -1,0 +1,161 @@
+use super::*;
+use crate::{Config, Size, Terminal};
+
+/// A seeded xorshift64 generator, so every run sees the same cases.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    /// A number in `0..n`.
+    fn below(&mut self, n: usize) -> usize {
+        let n = u64::try_from(n).unwrap();
+        usize::try_from(self.next() % n).unwrap()
+    }
+
+    /// A number in `lo..=hi`.
+    fn range(&mut self, lo: usize, hi: usize) -> usize {
+        lo + self.below(hi - lo + 1)
+    }
+}
+
+const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+
+/// The history limits the generated terminals keep.
+const LIMITS: [usize; 5] = [0, 1, 3, 10, 40];
+
+/// Output a program might write to a `cols` x `rows` screen: lines, wide
+/// characters that land on row ends and leave padding, coloured blanks,
+/// cursor moves, inserted and scrolled lines and erased line ends.
+fn output(rng: &mut Rng, cols: usize, rows: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for _ in 0..rng.range(0, 120) {
+        match rng.below(14) {
+            0..=2 => bytes.extend_from_slice(b"\r\n"),
+            3 => bytes.extend_from_slice("中".as_bytes()),
+            4 => bytes.extend_from_slice("a中中中中中中中中中".as_bytes()),
+            5..=7 => {
+                for _ in 0..rng.range(1, 2 * cols) {
+                    bytes.push(LETTERS[rng.below(LETTERS.len())]);
+                }
+            }
+            8 => bytes.resize(bytes.len() + rng.range(1, cols), b' '),
+            9 => bytes.extend_from_slice(b"\x1b[44m \x1b[0m"),
+            10 => {
+                let (row, col) = (rng.range(1, rows), rng.range(1, cols));
+                bytes.extend_from_slice(format!("\x1b[{row};{col}H").as_bytes());
+            }
+            11 => bytes.extend_from_slice(b"\x1b[L"),
+            12 => bytes.extend_from_slice(b"\x1b[T"),
+            _ => bytes.extend_from_slice(b"\x1b[K"),
+        }
+    }
+    bytes
+}
+
+fn to_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap()
+}
+
+/// A generated terminal, and a narrower width to change it to. Half have
+/// lost rows and got them back, which pushes rows into history and clears
+/// wraps (X17); a third have their view scrolled back.
+fn generated(rng: &mut Rng) -> (Terminal, u16) {
+    let cols = rng.range(2, 41);
+    let rows = rng.range(1, 12);
+    let history = LIMITS[rng.below(LIMITS.len())];
+    let size = Size::new(to_u16(cols), to_u16(rows));
+    let mut t = Terminal::new(size, Config { history });
+    t.feed(&output(rng, cols, rows));
+    if rng.below(2) == 0 {
+        t.resize(Size::new(size.cols, to_u16(rng.range(1, 12))));
+        t.resize(size);
+    }
+    if rng.below(3) == 0 {
+        t.scroll(i32::try_from(rng.below(20)).unwrap());
+    }
+    (t, to_u16(rng.range(1, cols - 1)))
+}
+
+/// What narrowing a copy of `t`'s primary screen to `to` columns works
+/// on.
+fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
+    let emu = t.emulator();
+    let mut grid = emu.grid.clone();
+    let mut cursor = emu.cursor;
+    let mut saved = emu.saved.cursor;
+    let mut history = emu.history.clone();
+    let mut screen = Screen {
+        grid: &mut grid,
+        cursor: &mut cursor,
+        saved: &mut saved,
+        history: &mut history,
+        reflow: true,
+    };
+    prepare(&mut screen, to)
+}
+
+#[test]
+fn skipping_lines_the_limit_drops_changes_nothing() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let cases = 5000;
+    let mut skipped = 0;
+    for case in 0..cases {
+        let (t, to) = generated(&mut rng);
+        let (state, lines) = prepared(&t, to);
+        if first_kept(&state, &lines) > 0 {
+            skipped += 1;
+        }
+        let (mut bounded, mut reference) = (state, state);
+        let a = shrink(&mut bounded, lines.clone());
+        let b = shrink_from(&mut reference, lines, 0);
+        assert_eq!(a, b, "rows, case {case}");
+        assert_eq!(bounded.cursor, reference.cursor, "cursor, case {case}");
+        assert_eq!(bounded.offset, reference.offset, "offset, case {case}");
+    }
+    assert!(
+        skipped * 5 >= cases,
+        "only {skipped} of {cases} cases skipped any line"
+    );
+}
+
+#[test]
+fn first_kept_never_passes_the_cursor_line() {
+    let mut t = Terminal::new(Size::new(6, 3), Config { history: 2 });
+    t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123\x1b[1;1H");
+    let (state, lines) = prepared(&t, 2);
+    assert_eq!(lines.len(), 5);
+    // The lines under the cursor alone fill the 5 kept rows at 2 columns,
+    // yet the cut stops at the cursor's line, index 2.
+    assert_eq!(first_kept(&state, &lines), 2);
+    assert_eq!(
+        first_kept(
+            &Width {
+                reflow: false,
+                ..state
+            },
+            &lines
+        ),
+        0
+    );
+
+    // Ruling Q1: here today's narrowing pushes the cursor's line, index 1,
+    // off the top. The cut stops at it, and the result equals today's.
+    let mut t = Terminal::new(Size::new(10, 3), Config { history: 1 });
+    t.feed(b"old\r\nCURSORLINE\r\naaaaaaaaaa\r\nbbbbbbbbbb\x1b[1;3H");
+    let (state, lines) = prepared(&t, 2);
+    assert_eq!(lines.len(), 4);
+    assert_eq!(first_kept(&state, &lines), 1);
+    let (mut bounded, mut reference) = (state, state);
+    assert_eq!(
+        shrink(&mut bounded, lines.clone()),
+        shrink_from(&mut reference, lines, 0)
+    );
+    assert_eq!(bounded.cursor, reference.cursor);
+    assert_eq!(bounded.offset, reference.offset);
+}

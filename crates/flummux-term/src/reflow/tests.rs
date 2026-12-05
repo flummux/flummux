@@ -1,7 +1,7 @@
 use flummux_protocol::Color;
 
 use crate::testing::{at, cell, rows, term};
-use crate::{Size, Terminal};
+use crate::{Config, Size, Terminal};
 
 /// Asserts no view row of `t` keeps a background colour.
 fn no_background(t: &Terminal) {
@@ -330,4 +330,39 @@ fn a_saved_cursor_moves_down_with_rows_pulled_back_from_history() {
     t.resize(Size::new(10, 4));
     t.feed(b"\x1b8x");
     assert_eq!(rows(&t), ["r0", "r1", "r2x", "r3"]);
+}
+
+#[test]
+fn narrowing_with_little_history_keeps_the_newest_rows() {
+    for history in [0, 2] {
+        let mut t = Terminal::new(Size::new(6, 3), Config { history });
+        t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123");
+        t.resize(Size::new(2, 3));
+        assert_eq!(rows(&t), ["yz", "01", "23"]);
+        assert_eq!(at(&t), (2, 1));
+        assert_eq!(t.scroll_position(), (0, history));
+        t.scroll(5);
+        let expected: &[&str] = if history == 0 {
+            &["yz", "01", "23"]
+        } else {
+            &["uv", "wx", "yz"]
+        };
+        assert_eq!(rows(&t), expected);
+    }
+}
+
+#[test]
+fn narrowing_with_an_unbounded_history_limit_keeps_every_row() {
+    let mut t = Terminal::new(
+        Size::new(6, 3),
+        Config {
+            history: usize::MAX,
+        },
+    );
+    t.feed(b"abcdef\r\nghijkl\r\nmnopqr\r\nstuvwx\r\nyz0123");
+    t.resize(Size::new(2, 3));
+    assert_eq!(rows(&t), ["yz", "01", "23"]);
+    assert_eq!(t.scroll_position(), (0, 12));
+    t.scroll(100);
+    assert_eq!(rows(&t), ["ab", "cd", "ef"]);
 }
