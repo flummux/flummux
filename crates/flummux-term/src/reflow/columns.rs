@@ -112,7 +112,6 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     let mut lines: Vec<Vec<Slot>> = screen
         .history
         .take_newest(screen.history.len(), screen.grid.cols())
-        .into_iter()
         .map(slots)
         .collect();
     lines.extend(screen.grid.take_rows().into_iter().map(slots));

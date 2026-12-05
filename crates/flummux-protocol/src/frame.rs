@@ -165,9 +165,14 @@ impl Marks {
 
     /// Appends a mark. The caller enforces any cap.
     pub fn push(&mut self, mark: char) {
-        let mut marks = self.as_slice().to_vec();
+        let mut marks = Vec::with_capacity(self.len() + 1);
+        marks.extend_from_slice(self.as_slice());
         marks.push(mark);
-        self.0 = Some(Box::new(marks.into_boxed_slice()));
+        let marks = marks.into_boxed_slice();
+        match &mut self.0 {
+            Some(held) => **held = marks,
+            None => self.0 = Some(Box::new(marks)),
+        }
     }
 }
 
@@ -333,6 +338,16 @@ mod tests {
                 rows: 3
             }
         );
+    }
+
+    #[test]
+    fn pushed_marks_keep_their_order() {
+        let mut marks = Marks::new();
+        for mark in ['\u{301}', '\u{302}', '\u{303}'] {
+            marks.push(mark);
+        }
+        assert_eq!(marks.as_slice(), ['\u{301}', '\u{302}', '\u{303}']);
+        assert_eq!(marks, Marks::from(vec!['\u{301}', '\u{302}', '\u{303}']));
     }
 
     #[test]

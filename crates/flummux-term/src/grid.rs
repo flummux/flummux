@@ -451,14 +451,14 @@ impl History {
         }
     }
 
-    /// Removes the newest `n` lines and returns them oldest first, each
-    /// `cols` cells long. The view stays where it is.
-    pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> Vec<Row> {
+    /// Removes the newest `n` lines and yields them oldest first, each
+    /// `cols` cells long, padding each only as it is taken. The view stays
+    /// where it is.
+    pub(crate) fn take_newest(&mut self, n: usize, cols: u16) -> impl Iterator<Item = Row> {
         let from = self.rows.len().saturating_sub(n);
         self.rows
             .drain(from..)
-            .map(|row| Arc::unwrap_or_clone(row).padded(cols))
-            .collect()
+            .map(move |row| Arc::unwrap_or_clone(row).padded(cols))
     }
 
     /// Adds `rows` as the newest lines, oldest first, with no limit and no
