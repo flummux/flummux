@@ -130,6 +130,8 @@ pub(crate) struct Renderer {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     ended: Option<oneshot::Receiver<()>>,
+    entered: Option<oneshot::Receiver<()>>,
+    entry_written: bool,
     grace: Duration,
 }
 
@@ -143,6 +145,7 @@ impl Renderer {
     ) -> io::Result<Renderer> {
         let shared = Arc::new(Shared::default());
         let (ended_tx, ended_rx) = oneshot::channel();
+        let (entered_tx, entered_rx) = oneshot::channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("flummux-paint".to_owned())
@@ -151,12 +154,14 @@ impl Renderer {
                     shared: thread_shared,
                     ended: Some(ended_tx),
                 };
-                run(&end.shared, out);
+                run(&end.shared, out, entered_tx);
             })?;
         Ok(Renderer {
             shared,
             thread: Some(thread),
             ended: Some(ended_rx),
+            entered: Some(entered_rx),
+            entry_written: false,
             grace,
         })
     }
@@ -199,6 +204,16 @@ impl Renderer {
                 slots.frame = None;
             }
         });
+    }
+
+    /// Resolves to `true` once the thread has written the alternate-screen
+    /// entry, or to `false` if it ended without writing it. Cancel-safe.
+    pub(crate) async fn entered(&mut self) -> bool {
+        if let Some(entered) = &mut self.entered {
+            self.entry_written = entered.await.is_ok();
+            self.entered = None;
+        }
+        self.entry_written
     }
 
     /// Resolves once the thread has ended: the teardown written, a write
@@ -267,11 +282,11 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 
 /// The thread body: serves the slots until closed, and on a write error or a
 /// panic records the failure and tries once to restore the terminal.
-fn run<W: Write>(shared: &Shared, mut out: W) {
+fn run<W: Write>(shared: &Shared, mut out: W, entered: oneshot::Sender<()>) {
     let mut painter = Painter::new();
     let mut buf = Vec::new();
     let served = panic::catch_unwind(AssertUnwindSafe(|| {
-        serve(shared, &mut painter, &mut buf, &mut out)
+        serve(shared, &mut painter, &mut buf, &mut out, entered)
     }));
     let failure = match served {
         Ok(Ok(())) => return,
@@ -294,16 +309,20 @@ fn run<W: Write>(shared: &Shared, mut out: W) {
     }
 }
 
-/// Enters the alternate screen, then renders each wake's work into `buf` and
-/// writes it to `out` in one go, until the teardown has been written.
+/// Enters the alternate screen and reports it through `entered`, then
+/// renders each wake's work into `buf` and writes it to `out` in one go, until
+/// the teardown has been written.
 fn serve<W: Write>(
     shared: &Shared,
     painter: &mut Painter,
     buf: &mut Vec<u8>,
     out: &mut W,
+    entered: oneshot::Sender<()>,
 ) -> io::Result<()> {
     queue!(buf, EnterAlternateScreen)?;
     write_out(out, buf)?;
+    // The renderer may already be gone, and then nobody is waiting.
+    let _ = entered.send(());
     loop {
         match shared.next_work() {
             Work::Paint { host_modes, frame } => {
@@ -697,6 +716,27 @@ mod tests {
         assert!(out.contains("\x1b[1;1Hhi"), "{out:?}");
         assert!(out.ends_with(TEARDOWN_END), "{out:?}");
         assert_eq!(out.matches("\x1b[?1049l").count(), 1, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn entered_reports_whether_the_alternate_screen_entry_was_written() {
+        let (mut r, mut probe) = spawn(TestTerminal::gated());
+        probe.blocked().await;
+        {
+            let mut entered = std::pin::pin!(r.entered());
+            tokio::select! {
+                biased;
+                _ = &mut entered => panic!("entered before the entry was written"),
+                () = std::future::ready(()) => {}
+            }
+            probe.release();
+            assert!(entered.await);
+        }
+        assert!(r.entered().await);
+
+        let (mut r, _probe) = spawn(TestTerminal::failing());
+        assert!(!r.entered().await);
+        assert!(!r.entered().await);
     }
 
     #[tokio::test]
