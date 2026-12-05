@@ -3,6 +3,9 @@ use tempfile::TempDir;
 use super::keys::assert_no_write;
 use super::reload::frames;
 use super::*;
+use crate::command::{Actor, Axis, Command, CommandError, CommandKind};
+use crate::model::AgentId;
+use crate::policy::Denied;
 
 /// What the CLI refuses to run, and why.
 const NOT_AVAILABLE: &str = "is not available from the command line";
@@ -310,4 +313,59 @@ async fn cli_disconnecting_during_a_reload_is_harmless() {
     })
     .await
     .expect("the reload was applied");
+}
+
+/// The command line acts as the person who owns the socket: `[agents]` does
+/// not apply, whichever pane a command names, an agent's own included.
+#[test]
+fn cli_runs_as_the_human_whatever_pane_it_names() {
+    let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
+    let (tx, _viewer) = mpsc::channel(OUTBOX);
+    state.handle(StateMsg::ClientConnected {
+        client: ClientId(1),
+        tx,
+    });
+    state.handle(StateMsg::ClientRequest {
+        client: ClientId(1),
+        msg: new_session(true),
+    });
+    let agent = Actor::Agent {
+        id: AgentId(7),
+        origin_pane: Some(PaneId(0)),
+    };
+    let split = Command::SplitPane {
+        pane: PaneId(0),
+        axis: Axis::LeftRight,
+        command: None,
+        cwd: None,
+        focus: false,
+    };
+    state.dispatch(&agent, split).expect("agents may split");
+    let kill = state.dispatch(&agent, Command::KillPane { pane: PaneId(0) });
+    assert!(matches!(
+        kill,
+        Err(CommandError::Denied(Denied {
+            kind: CommandKind::KillPane,
+            ..
+        }))
+    ));
+    let typed = state.dispatch(
+        &agent,
+        Command::SendInput {
+            pane: PaneId(0),
+            bytes: b"x".to_vec(),
+            typed: true,
+        },
+    );
+    assert!(matches!(typed, Err(CommandError::Denied(_))));
+    let ok = Some(ServerMessage::CommandResult { error: None });
+    let mut cli =
+        |line: &[&str], pane| state.command_line_request(ClientId(2), &args(line), Some(pane));
+    assert_eq!(cli(&["select-pane", "-L"], 1), ok);
+    assert_eq!(cli(&["send-keys", "x"], 0), ok);
+    assert_eq!(cli(&["kill-pane"], 0), ok);
+    let gone = Some(ServerMessage::CommandResult {
+        error: Some("can't find pane: %0".into()),
+    });
+    assert_eq!(cli(&["kill-pane"], 0), gone);
 }

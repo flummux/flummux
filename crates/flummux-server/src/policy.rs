@@ -1,5 +1,8 @@
 //! The safe-by-default policy for agents. This is the only place that decides
 //! whether an actor may run a command; `State::dispatch` is its only caller.
+//!
+//! The policy decides what an `Actor::Agent` may do. Key bindings and the
+//! command line dispatch as `Actor::Human`, which it never restricts.
 
 use std::collections::BTreeMap;
 

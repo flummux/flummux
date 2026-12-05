@@ -8,7 +8,8 @@ use serde::Deserialize;
 pub struct Config {
     /// The `[options]` table.
     pub options: Options,
-    /// The `[agents]` table.
+    /// The `[agents]` table: what agents may do through the agent interface. The
+/// command line is not checked against it.
     pub agents: Agents,
     pub(crate) actions: toml::Table,
     pub(crate) bindings: toml::Table,
