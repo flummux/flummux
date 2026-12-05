@@ -185,17 +185,12 @@ fn check_pairs(cells: &[Cell], what: &str) {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::fuzz::seeds;
+    use flummux_protocol::fuzz::check_seeds;
 
     use super::feed;
 
     #[test]
     fn the_seed_corpus_holds_the_invariants() {
-        let seeds = seeds("term").unwrap();
-        assert!(seeds.len() >= 9, "only {} term seeds", seeds.len());
-        for (name, bytes) in seeds {
-            let outcome = std::panic::catch_unwind(|| feed(&bytes));
-            assert!(outcome.is_ok(), "seed {name} broke an invariant");
-        }
+        check_seeds("term", 9, feed);
     }
 }

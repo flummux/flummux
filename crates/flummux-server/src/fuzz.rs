@@ -230,19 +230,14 @@ fn is_subsequence(sub: &[u8], of: &[u8]) -> bool {
 mod tests {
     use std::time::Instant;
 
-    use flummux_protocol::fuzz::seeds;
+    use flummux_protocol::fuzz::check_seeds;
 
     use super::{decode_keys, is_subsequence, table};
     use crate::keys::{MAX_PENDING, PrefixDecoder};
 
     #[test]
     fn the_seed_corpus_holds_the_properties() {
-        let seeds = seeds("keys").unwrap();
-        assert!(seeds.len() >= 10, "only {} keys seeds", seeds.len());
-        for (name, bytes) in seeds {
-            let outcome = std::panic::catch_unwind(|| decode_keys(&bytes));
-            assert!(outcome.is_ok(), "seed {name} broke a property");
-        }
+        check_seeds("keys", 10, decode_keys);
     }
 
     #[test]

@@ -17,7 +17,8 @@
 //! allocations sized by the input, run the target under libFuzzer with
 //! `-malloc_limit_mb=32`.
 //!
-//! [`FuzzInput`] and [`seeds`] are shared by all three fuzz targets.
+//! [`FuzzInput`], [`seeds`] and [`check_seeds`] are shared by all three fuzz
+//! targets.
 
 use crate::{
     ClientMessage, CodecError, MAX_MESSAGE_LEN, ServerMessage, read_message, write_message,
@@ -68,8 +69,9 @@ impl<'a> FuzzInput<'a> {
 }
 
 /// Test support: the committed seed files of one fuzz target, as (file name,
-/// bytes) sorted by name, from `fuzz/seeds/<target>/`. Shared by the `codec`,
-/// `term` and `keys` seed tests; the crate itself does not call it.
+/// bytes) sorted by name, from `fuzz/seeds/<target>/`. Read by [`check_seeds`]
+/// for the `codec`, `term` and `keys` seed tests; the crate itself does not
+/// call it.
 ///
 /// # Errors
 ///
@@ -90,6 +92,29 @@ pub fn seeds(target: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// Test support: runs a fuzz target's body over every committed seed of
+/// `target`. Shared by the `codec`, `term` and `keys` seed tests; the crate
+/// itself does not call it.
+///
+/// # Panics
+///
+/// Panics when the seeds cannot be read, when there are fewer than `min` of
+/// them, or when `body` panics on a seed, naming the first such seed.
+pub fn check_seeds(target: &str, min: usize, body: fn(&[u8])) {
+    let read = seeds(target);
+    assert!(read.is_ok(), "cannot read the {target} seeds: {read:?}");
+    let seeds = read.unwrap_or_default();
+    assert!(
+        seeds.len() >= min,
+        "only {} {target} seeds, expected at least {min}",
+        seeds.len()
+    );
+    for (name, bytes) in seeds {
+        let outcome = std::panic::catch_unwind(|| body(&bytes));
+        assert!(outcome.is_ok(), "the {target} seed {name} broke a property");
+    }
 }
 
 /// Test support: the body of the `codec` fuzz target, also run over the seed
@@ -167,17 +192,41 @@ mod tests {
 
     #[test]
     fn the_seed_corpus_holds_the_properties() {
-        let seeds = seeds("codec").unwrap();
-        assert!(seeds.len() >= 10, "only {} codec seeds", seeds.len());
-        for (name, bytes) in seeds {
-            let outcome = std::panic::catch_unwind(|| read_messages(&bytes));
-            assert!(outcome.is_ok(), "seed {name} broke a property");
-        }
+        check_seeds("codec", 10, read_messages);
     }
 
     #[test]
     fn seeds_of_a_missing_target_is_an_error() {
         assert!(seeds("no-such-target").is_err());
+    }
+
+    fn panic_message(outcome: std::thread::Result<()>) -> String {
+        let payload = outcome.unwrap_err();
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(ToString::to_string))
+            .unwrap()
+    }
+
+    #[test]
+    fn check_seeds_names_the_first_seed_the_body_breaks_on() {
+        let first = seeds("codec").unwrap().remove(0).0;
+        let outcome = std::panic::catch_unwind(|| check_seeds("codec", 1, |_| panic!("broken")));
+        let message = panic_message(outcome);
+        assert!(message.contains(&first), "{message}");
+    }
+
+    #[test]
+    fn check_seeds_refuses_fewer_seeds_than_the_minimum() {
+        let outcome = std::panic::catch_unwind(|| check_seeds("codec", usize::MAX, |_| {}));
+        assert!(panic_message(outcome).contains("codec"));
+    }
+
+    #[test]
+    fn check_seeds_refuses_a_missing_target() {
+        let outcome = std::panic::catch_unwind(|| check_seeds("no-such-target", 0, |_| {}));
+        assert!(panic_message(outcome).contains("no-such-target"));
     }
 
     #[test]
