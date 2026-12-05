@@ -143,7 +143,8 @@ allows this), the server feeds each pane's backlog in turns with its other
 work, and a pane's reader stops reading while it has a backlog.
 
 **Scrollback memory.** A cell is 24 bytes: its combining marks sit behind a
-thin pointer that is null when there are none. History lines keep their cells
+thin pointer that is null when there are none; a cell that has marks also
+allocates 16 bytes plus 4 per mark. History lines keep their cells
 only up to the last non-blank one (a cell equal to `Cell::default()` with no
 wrap end), and empty lines share one row. Reflow pads lines back to the width
 while it runs, so a resize briefly holds every line at full width. Measured
