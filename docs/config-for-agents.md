@@ -192,7 +192,7 @@ flags   = several, any order, each once; -hd = -h -d; -t V or -tV; end at the fi
 A command line that is an argument (an `if-pane-command` branch) is one quoted
 word, parsed by these rules, to any depth. From `flummux <command line>` in a
 shell, each argument is one word as is; only a trailing `;` is reserved
-(`a\;` gives `a;`). `docs/configuration.md` has the full reference.
+(`'a\;'` gives `a;`). `docs/configuration.md` has the full reference.
 
 | Command line | Notes |
 |---|---|

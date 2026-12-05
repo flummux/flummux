@@ -169,8 +169,9 @@ spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
 
 A command line is a command name, its flags and its arguments, split into
 words by the rules below. They follow tmux's, with the differences listed at the
-end. The same rules apply to a binding in the config, to a branch of
-`if-pane-command` and to `flummux <command line>` from a shell.
+end. They apply to a binding in the config and to a branch of
+`if-pane-command`. From a shell, the shell splits the words, and only the flag
+rules and the reserved trailing `;` apply: see "From the shell".
 
 **Words.** Words are separated by blanks. Single quotes group a word and
 nothing inside them is special. Inside double quotes, and outside quotes, a

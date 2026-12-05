@@ -194,7 +194,7 @@ fn argument_lists_keep_their_meaning() {
 /// The rows of [`inputs_whose_meaning_changes`] that change because flags now
 /// combine, each at most once, and end at the first argument or `--`, as
 /// tmux's do.
-fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 8] {
+fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
     [
         // Was a resize up by 5: flags end at the first argument.
         (
@@ -252,6 +252,11 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 8] {
                 with: "-t",
             }),
         ),
+        // Was the unknown flag `-t:.+`.
+        (
+            "select-pane -t:.+",
+            Ok(Binding::SelectPane(PaneTarget::Next)),
+        ),
         // Was the unknown flag `-hx`.
         (
             "split-window -hx",
@@ -263,8 +268,9 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 8] {
     ]
 }
 
-/// The inputs this grammar reads differently from the one before issue #63,
-/// and what they mean now. Everything else in this module keeps its meaning.
+/// The kinds of input this grammar reads differently from the one before
+/// issue #63, one row for each kind, and what they mean now. Everything else
+/// in this module keeps its meaning.
 #[test]
 fn inputs_whose_meaning_changes() {
     let lines = [
@@ -283,6 +289,11 @@ fn inputs_whose_meaning_changes() {
                 then: Box::new(Binding::KillPane),
                 otherwise: None,
             }),
+        ),
+        // Was the text `\4`.
+        (
+            r"send-keys \4",
+            Err(CommandLineError::BadEscape(r"\4".into())),
         ),
         // Were the text `;` and the message `a;b`.
         ("send-keys ;", Err(CommandLineError::Sequence)),
