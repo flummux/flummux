@@ -66,6 +66,10 @@ impl SpawnSpec {
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// The name of the foreground process group's leader, or `None` when it
     /// cannot be read.
+    ///
+    /// Runs on the state task, so it must not wait. [`ForegroundProbe`] makes
+    /// a `TIOCGPGRP` ioctl and reads the name from procfs (Linux) or
+    /// `proc_name(3)` (macOS), none of which waits on I/O.
     fn command(&self) -> Option<String>;
 }
 
@@ -95,8 +99,9 @@ pub(crate) struct PaneHandle {
     /// previous replaces it. `send` never waits, and it fails only once the
     /// writer is gone.
     pub(crate) size: watch::Sender<Size>,
-    /// Names the process the pane is running.
-    pub(crate) probe: Box<dyn ProcessProbe>,
+    /// Names the process the pane is running. `None` until the pane's process
+    /// has started.
+    pub(crate) probe: Option<Box<dyn ProcessProbe>>,
     /// Dropped with the handle. The writer watches it separately from the
     /// queue, because it may be stuck writing to a child that is not reading
     /// and so never get to see the queue close.
@@ -104,25 +109,50 @@ pub(crate) struct PaneHandle {
 }
 
 impl PaneHandle {
-    /// A handle that sends input on `input`, sizes on `size`, and asks
-    /// `probe` what the pane runs. Also returns the receiver that resolves
-    /// (with an error) when the handle drops, for the writer task.
-    pub(crate) fn new(
-        input: Backlog,
-        size: watch::Sender<Size>,
-        probe: Box<dyn ProcessProbe>,
-    ) -> (PaneHandle, oneshot::Receiver<()>) {
+    /// A handle for a pane whose process has not started, at `size`, with an
+    /// input backlog of `backlog` bytes. Also returns the far ends of its
+    /// channels, which the spawner takes to start the process.
+    pub(crate) fn starting(size: Size, backlog: usize) -> (PaneHandle, PaneIo) {
+        let (input_tx, input_rx) = input::channel(backlog);
+        let (size_tx, size_rx) = watch::channel(size);
         let (alive_tx, alive_rx) = oneshot::channel();
         (
             PaneHandle {
-                input,
-                size,
-                probe,
+                input: input_tx,
+                size: size_tx,
+                probe: None,
                 _alive: alive_tx,
             },
-            alive_rx,
+            PaneIo {
+                input: input_rx,
+                sizes: size_rx,
+                alive: alive_rx,
+            },
         )
     }
+}
+
+/// The ends of a pane's channels that its process is started with: the
+/// handle's far ends.
+#[derive(Debug)]
+pub(crate) struct PaneIo {
+    /// The writes to type into the pane, in order.
+    pub(crate) input: Drain,
+    /// The pane's terminal size; only the newest counts.
+    pub(crate) sizes: watch::Receiver<Size>,
+    /// Resolves, with an error, when the pane's handle drops.
+    pub(crate) alive: oneshot::Receiver<()>,
+}
+
+/// What a spawner needs to start one pane's process.
+#[derive(Debug)]
+pub(crate) struct PaneStart {
+    /// The pane the process is for.
+    pub(crate) pane: PaneId,
+    /// What to run.
+    pub(crate) spec: SpawnSpec,
+    /// The pane's channels.
+    pub(crate) io: PaneIo,
 }
 
 /// Held with a read until all of it is fed. Dropping it lets the pane's
@@ -176,18 +206,16 @@ pub enum SpawnError {
 }
 
 /// Starts pane processes. A trait so state tests can run without real PTYs.
-pub(crate) trait PaneSpawner: Send {
-    /// Starts `spec` as pane `pane` at `size`.
+pub(crate) trait PaneSpawner: Send + Sync {
+    /// Starts `start.spec` at the newest size in `start.io.sizes`, marking it
+    /// seen. On success the spawner owns `start.io`: it types the input,
+    /// applies later sizes, and ends the process once the pane's handle is
+    /// dropped, even if it already was.
     ///
     /// # Errors
     ///
     /// [`SpawnError`] if the command is empty or cannot be started.
-    fn spawn(
-        &mut self,
-        pane: PaneId,
-        spec: SpawnSpec,
-        size: Size,
-    ) -> Result<PaneHandle, SpawnError>;
+    fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError>;
 }
 
 /// Spawns panes on real PTYs and reports their output on one channel.
@@ -211,13 +239,15 @@ fn pty_size(size: Size) -> PtySize {
 }
 
 impl PaneSpawner for PtySpawner {
-    fn spawn(
-        &mut self,
-        pane: PaneId,
-        spec: SpawnSpec,
-        size: Size,
-    ) -> Result<PaneHandle, SpawnError> {
+    fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
+        let PaneStart { pane, spec, io } = start;
         spec.check()?;
+        let PaneIo {
+            input,
+            mut sizes,
+            alive,
+        } = io;
+        let size = *sizes.borrow_and_update();
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             cwd: spec.cwd,
@@ -231,11 +261,8 @@ impl PaneSpawner for PtySpawner {
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
         let probe = Box::new(pty.foreground());
         let (reader, writer) = pty.split();
-        let (input_tx, input_rx) = input::channel(INPUT_BACKLOG);
-        let (size_tx, size_rx) = watch::channel(size);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
-        tokio::spawn(write_task(writer, input_rx, size_rx, alive_rx, hangup_tx));
+        tokio::spawn(write_task(writer, input, sizes, alive, hangup_tx));
         tokio::spawn(read_task(
             pane,
             reader,
@@ -243,7 +270,7 @@ impl PaneSpawner for PtySpawner {
             self.events.clone(),
             hangup_rx,
         ));
-        Ok(handle)
+        Ok(probe)
     }
 }
 
@@ -481,7 +508,6 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
-    use crate::testing::FixedProbe;
 
     /// Only a guard against hangs: every wait below ends on a condition.
     const GUARD: Duration = Duration::from_secs(10);
@@ -500,11 +526,28 @@ mod tests {
         spec(&["/bin/sh", "-c", script])
     }
 
+    /// A start for `spec` whose pane handle is already gone.
+    fn a_start(spec: SpawnSpec) -> PaneStart {
+        let (_handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        PaneStart {
+            pane: PANE,
+            spec,
+            io,
+        }
+    }
+
     fn start(spec: SpawnSpec) -> (PaneHandle, mpsc::Receiver<PaneEvent>) {
         let (events, rx) = mpsc::channel(64);
-        let handle = PtySpawner::new(events)
-            .spawn(PANE, spec, SIZE)
+        let (mut handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let start = PaneStart {
+            pane: PANE,
+            spec,
+            io,
+        };
+        let probe = PtySpawner::new(events)
+            .spawn(start)
             .expect("spawn succeeds");
+        handle.probe = Some(probe);
         (handle, rx)
     }
 
@@ -559,6 +602,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_size_sent_before_the_process_starts_is_the_size_it_starts_at() {
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        handle
+            .size
+            .send(Size::new(100, 30))
+            .expect("the ends are alive");
+        let (events, mut rx) = mpsc::channel(64);
+        let start = PaneStart {
+            pane: PANE,
+            spec: sh("stty size"),
+            io,
+        };
+        let _probe = PtySpawner::new(events)
+            .spawn(start)
+            .expect("spawn succeeds");
+        assert!(collect_until_exit(&mut rx).await.contains("30 100"));
+    }
+
+    #[tokio::test]
+    async fn a_pane_closed_before_its_process_started_ends_it() {
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        drop(handle);
+        let (events, mut rx) = mpsc::channel(64);
+        let start = PaneStart {
+            pane: PANE,
+            spec: spec(&["/bin/cat"]),
+            io,
+        };
+        let probe = PtySpawner::new(events)
+            .spawn(start)
+            .expect("spawn succeeds");
+        drop(probe);
+        collect_until_exit(&mut rx).await;
+    }
+
+    #[tokio::test]
     async fn dropping_handle_ends_the_pane() {
         let (handle, mut rx) = start(spec(&["/bin/cat"]));
         drop(handle);
@@ -573,12 +652,9 @@ mod tests {
     fn writer<W: PaneWriter + 'static>(
         w: W,
     ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<()>) {
-        let (input_tx, input) = input::channel(INPUT_BACKLOG);
-        let (size_tx, sizes) = watch::channel(SIZE);
-        let probe = Box::new(FixedProbe::default());
-        let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let task = tokio::spawn(write_task(w, input, sizes, alive_rx, hangup_tx));
+        let task = tokio::spawn(write_task(w, io.input, io.sizes, io.alive, hangup_tx));
         (handle, task, hangup_rx)
     }
 
@@ -933,14 +1009,14 @@ mod tests {
     #[test]
     fn empty_argv_is_rejected() {
         let (events, _rx) = mpsc::channel(1);
-        let result = PtySpawner::new(events).spawn(PANE, spec(&[]), SIZE);
+        let result = PtySpawner::new(events).spawn(a_start(spec(&[])));
         assert!(matches!(result, Err(SpawnError::EmptyCommand)));
     }
 
     #[tokio::test]
     async fn missing_binary_is_an_error_not_a_panic() {
         let (events, _rx) = mpsc::channel(8);
-        let result = PtySpawner::new(events).spawn(PANE, spec(&["/nonexistent"]), SIZE);
+        let result = PtySpawner::new(events).spawn(a_start(spec(&["/nonexistent"])));
         assert!(matches!(result, Err(SpawnError::Pty(_))), "{result:?}");
     }
 }

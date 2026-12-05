@@ -10,8 +10,8 @@ use tokio::sync::watch;
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
-use crate::pty::input::{self, Drain};
-use crate::pty::{PaneHandle, PaneSpawner, ProcessProbe, SpawnError, SpawnSpec};
+use crate::pty::input::Drain;
+use crate::pty::{PaneIo, PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{ReloadEnv, State};
 
@@ -74,31 +74,23 @@ impl ProcessProbe for FixedProbe {
 
 /// Records spawns and keeps each pane's writer end for the test.
 struct FakeSpawner {
-    backlog_bytes: usize,
     foreground: Foreground,
     spawned: Spawned,
     receivers: Receivers,
 }
 
 impl PaneSpawner for FakeSpawner {
-    fn spawn(
-        &mut self,
-        pane: PaneId,
-        spec: SpawnSpec,
-        size: Size,
-    ) -> Result<PaneHandle, SpawnError> {
+    fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
+        let PaneStart { pane, spec, io } = start;
         spec.check()?;
-        let (input_tx, input) = input::channel(self.backlog_bytes);
-        let (size_tx, size_rx) = watch::channel(size);
-        let probe = Box::new(FixedProbe(Arc::clone(&self.foreground)));
-        let (handle, _alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
+        let PaneIo {
+            input, mut sizes, ..
+        } = io;
+        let size = *sizes.borrow_and_update();
         self.spawned.lock().unwrap().push((pane, spec, size));
-        let fake = FakePane {
-            input,
-            size: size_rx,
-        };
+        let fake = FakePane { input, size: sizes };
         self.receivers.lock().unwrap().insert(pane, fake);
-        Ok(handle)
+        Ok(Box::new(FixedProbe(Arc::clone(&self.foreground))))
     }
 }
 
@@ -126,7 +118,6 @@ pub(crate) fn fake_state_running(
     let spawned = Spawned::default();
     let receivers = Receivers::default();
     let fake = FakeSpawner {
-        backlog_bytes,
         foreground,
         spawned: Arc::clone(&spawned),
         receivers: Arc::clone(&receivers),
@@ -135,11 +126,12 @@ pub(crate) fn fake_state_running(
     let clock = ManualClock::default();
     let state = State::new(
         config,
-        Box::new(fake),
+        Arc::new(fake),
         env,
         Box::new(clock.clone()),
         ReloadEnv::default(),
-    );
+    )
+    .with_input_backlog(backlog_bytes);
     (state, spawned, receivers, clock)
 }
 

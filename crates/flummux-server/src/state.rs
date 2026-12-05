@@ -1,6 +1,7 @@
 //! The server's state and the one place it changes: [`State::dispatch`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
@@ -11,7 +12,7 @@ use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
 };
-use crate::pty::PaneSpawner;
+use crate::pty::{INPUT_BACKLOG, PaneSpawner};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
@@ -48,7 +49,7 @@ pub(crate) struct State {
     sessions: BTreeMap<SessionId, Session>,
     clients: HashMap<ClientId, ClientEntry>,
     config: ServerConfig,
-    spawner: Box<dyn PaneSpawner>,
+    spawner: Arc<dyn PaneSpawner>,
     pane_env: Vec<(String, String)>,
     next_pane: u32,
     next_window: u32,
@@ -78,6 +79,8 @@ pub(crate) struct State {
     backlogs: VecDeque<Backlog>,
     /// How many cells one turn of a pane's output may write.
     feed_budget: usize,
+    /// How many bytes of writes may queue for one pane before it is busy.
+    input_backlog: usize,
 }
 
 impl State {
@@ -85,7 +88,7 @@ impl State {
     /// environment, and `reload` is what `source-file` reads from.
     pub(crate) fn new(
         config: ServerConfig,
-        spawner: Box<dyn PaneSpawner>,
+        spawner: Arc<dyn PaneSpawner>,
         pane_env: Vec<(String, String)>,
         clock: Box<dyn Clock>,
         reload: ReloadEnv,
@@ -109,6 +112,7 @@ impl State {
             pending_reload: None,
             backlogs: VecDeque::new(),
             feed_budget: FEED_BUDGET,
+            input_backlog: INPUT_BACKLOG,
         }
     }
 
@@ -118,6 +122,16 @@ impl State {
     pub(crate) fn with_feed_budget(self, cells: usize) -> State {
         State {
             feed_budget: cells,
+            ..self
+        }
+    }
+
+    /// This state with panes whose input backlogs hold `bytes` bytes, so a
+    /// test can fill one.
+    #[cfg(test)]
+    pub(crate) fn with_input_backlog(self, bytes: usize) -> State {
+        State {
+            input_backlog: bytes,
             ..self
         }
     }

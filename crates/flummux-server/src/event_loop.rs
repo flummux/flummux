@@ -427,7 +427,7 @@ pub(crate) fn pty_state(
     let spawner = PtySpawner::new(forward_pane_events(inbox.clone()));
     State::new(
         config,
-        Box::new(spawner),
+        Arc::new(spawner),
         pane_env,
         Box::new(SystemClock),
         reload,

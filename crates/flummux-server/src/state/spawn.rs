@@ -7,7 +7,7 @@ use flummux_protocol::Size;
 use super::State;
 use crate::command::{Actor, CommandError};
 use crate::model::{Pane, PaneId, SessionId};
-use crate::pty::SpawnSpec;
+use crate::pty::{PaneHandle, PaneStart, SpawnSpec};
 use crate::screen::new_screen;
 
 /// What a pane added to an existing session runs, and where.
@@ -56,7 +56,10 @@ impl State {
             cwd,
             env,
         };
-        let handle = self.spawner.spawn(id, spec, size)?;
+        spec.check()?;
+        let (mut handle, io) = PaneHandle::starting(size, self.input_backlog);
+        let start = PaneStart { pane: id, spec, io };
+        handle.probe = Some(self.spawner.spawn(start)?);
         self.next_pane += 1;
         let owner = match actor {
             Actor::Agent { id, .. } => Some(*id),
