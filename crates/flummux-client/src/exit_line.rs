@@ -20,20 +20,6 @@ pub(crate) fn write_exit_line<W: Write>(out: &mut W, outcome: &AttachOutcome) ->
     write!(out, "{outcome}\r\n")
 }
 
-/// Writes the outcome's line to the process's stdout and flushes it.
-///
-/// Call this after [`attach`](crate::attach) has returned, once the terminal
-/// is restored.
-///
-/// # Errors
-///
-/// Fails if stdout cannot be written to.
-pub fn report_exit(outcome: &AttachOutcome) -> io::Result<()> {
-    let mut out = io::stdout().lock();
-    write_exit_line(&mut out, outcome)?;
-    out.flush()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

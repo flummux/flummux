@@ -19,13 +19,6 @@ use flummux_protocol::{Cell, CellRun, FrameUpdate, Size};
 /// each cell inside the screen. The screen is the claimed size clamped as the
 /// server clamps it, so a frame the server should not have sent cannot make
 /// this panic or grow without bound.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the paint thread that calls it arrives in the next task"
-    )
-)]
 pub(crate) fn fold(pending: &mut FrameUpdate, newer: FrameUpdate) {
     if newer.full {
         *pending = newer;

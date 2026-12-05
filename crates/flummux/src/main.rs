@@ -13,7 +13,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::{Args, Parser, Subcommand};
-use flummux_client::{AttachOutcome, AttachTarget, report_exit};
+use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_config::ConfigSource;
 use flummux_protocol::{
     ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, client_handshake,
@@ -239,10 +239,7 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
     // key is pressed. Not waiting for it is what makes detaching immediate.
     runtime.shutdown_background();
     match result? {
-        Some(outcome) => {
-            report_exit(&outcome)?;
-            Ok(exit_code(&outcome))
-        }
+        Some(outcome) => Ok(exit_code(&outcome)),
         None => Ok(ExitCode::SUCCESS),
     }
 }
