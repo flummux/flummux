@@ -148,6 +148,11 @@ impl State {
             ClientMessage::Command { args, pane } => {
                 Ok(self.command_line_request(client, &args, pane))
             }
+            ClientMessage::AgentHello { .. } | ClientMessage::AgentRequest { .. } => {
+                Ok(Some(ServerMessage::Error {
+                    message: "agents are not supported by this server yet".to_owned(),
+                }))
+            }
         };
         match result {
             Ok(Some(msg @ ServerMessage::Attached { .. })) => {

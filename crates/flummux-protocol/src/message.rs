@@ -3,6 +3,7 @@
 //! Postcard encodes enum variants by index, so the order of variants is part
 //! of the wire format. The handshake variants are frozen at the front.
 
+use crate::agent::{AgentReply, AgentRequest};
 use crate::frame::{FrameUpdate, Size};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -49,6 +50,22 @@ pub enum ClientMessage {
         /// The pane the command is aimed at (`$FLUMMUX_PANE`); the most
         /// recently used session's active pane if absent.
         pane: Option<u32>,
+    },
+    /// Registers the connection as one agent. Sent once, after the handshake
+    /// and before any [`ClientMessage::AgentRequest`].
+    AgentHello {
+        /// The pane the agent runs in (`$FLUMMUX_PANE`), if any.
+        origin_pane: Option<u32>,
+        /// The agent host's own label for itself; untrusted.
+        name: Option<String>,
+    },
+    /// One typed request from an agent.
+    AgentRequest {
+        /// Chosen by the sender and echoed in the
+        /// [`ServerMessage::AgentReply`], so calls may overlap.
+        id: u64,
+        /// What the agent asks for.
+        request: AgentRequest,
     },
 }
 
@@ -103,6 +120,18 @@ pub enum ServerMessage {
         /// `mouse`.
         motion: bool,
     },
+    /// The connection is registered as an agent.
+    AgentWelcome {
+        /// The id the server gave the agent.
+        agent: u64,
+    },
+    /// How the [`ClientMessage::AgentRequest`] with this `id` went.
+    AgentReply {
+        /// The id of the request this answers.
+        id: u64,
+        /// The reply, or why the request failed.
+        result: Result<AgentReply, String>,
+    },
 }
 
 /// Why a client was detached.
@@ -119,6 +148,7 @@ pub enum DetachReason {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::SplitAxis;
 
     #[test]
     fn size_encoding_is_frozen() {
@@ -191,6 +221,84 @@ mod tests {
         assert_eq!(
             postcard::to_stdvec(&modes).unwrap(),
             [0x08, 0x01, 0x00, 0x01]
+        );
+    }
+
+    #[test]
+    fn agent_hello_encodings_are_frozen() {
+        let hello = ClientMessage::AgentHello {
+            origin_pane: Some(3),
+            name: Some("cc".into()),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&hello).unwrap(),
+            [0x06, 0x01, 0x03, 0x01, 0x02, b'c', b'c']
+        );
+        let bare = ClientMessage::AgentHello {
+            origin_pane: None,
+            name: None,
+        };
+        assert_eq!(postcard::to_stdvec(&bare).unwrap(), [0x06, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn agent_request_encodings_are_frozen() {
+        // id 300 is a two-byte varint (0xac 0x02); the request's own tag follows.
+        let full = ClientMessage::AgentRequest {
+            id: 300,
+            request: AgentRequest::SplitPane {
+                pane: Some(2),
+                axis: SplitAxis::TopBottom,
+                command: Some(vec!["sh".into()]),
+                cwd: Some("/tmp".into()),
+                focus: true,
+            },
+        };
+        let mut expected = vec![0x07, 0xac, 0x02, 0x00, 0x01, 0x02, 0x01, 0x01, 0x01, 0x02];
+        expected.extend_from_slice(b"sh");
+        expected.extend_from_slice(&[0x01, 0x04]);
+        expected.extend_from_slice(b"/tmp");
+        expected.push(0x01);
+        assert_eq!(postcard::to_stdvec(&full).unwrap(), expected);
+        let bare = ClientMessage::AgentRequest {
+            id: 1,
+            request: AgentRequest::SplitPane {
+                pane: None,
+                axis: SplitAxis::LeftRight,
+                command: None,
+                cwd: None,
+                focus: false,
+            },
+        };
+        assert_eq!(
+            postcard::to_stdvec(&bare).unwrap(),
+            [0x07, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+        );
+    }
+
+    #[test]
+    fn agent_welcome_encoding_is_frozen() {
+        let welcome = ServerMessage::AgentWelcome { agent: 7 };
+        assert_eq!(postcard::to_stdvec(&welcome).unwrap(), [0x09, 0x07]);
+    }
+
+    #[test]
+    fn agent_reply_encodings_are_frozen() {
+        let created = ServerMessage::AgentReply {
+            id: 1,
+            result: Ok(AgentReply::PaneCreated { pane: 4 }),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&created).unwrap(),
+            [0x0a, 0x01, 0x00, 0x00, 0x04]
+        );
+        let failed = ServerMessage::AgentReply {
+            id: 2,
+            result: Err("no".into()),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&failed).unwrap(),
+            [0x0a, 0x02, 0x01, 0x02, b'n', b'o']
         );
     }
 }
