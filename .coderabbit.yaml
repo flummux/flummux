@@ -1,4 +1,7 @@
 reviews:
+  auto_review:
+    base_branches:
+      - "^session/.*$"
   path_filters:
     - "!crates/flummux-server/src/screen/golden/*.txt"
     - "!**/tests.rs"
