@@ -61,7 +61,9 @@ pub(crate) struct Pane {
     /// This pane's id.
     pub(crate) id: PaneId,
     /// The agent that created it. By default that agent may type into,
-    /// resize, zoom, scroll, break out and close it, and no other agent may.
+    /// resize, scroll, break out and close it, and no other agent may. No
+    /// other agent may zoom in while the zoom would hide it or it is the
+    /// window's only pane, nor zoom out while it is the zoomed pane.
     pub(crate) owner: Option<AgentId>,
     /// The way to talk to the running process.
     pub(crate) handle: PaneHandle,
