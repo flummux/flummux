@@ -16,6 +16,8 @@ jobs:
         # macOS runners cost far more than Linux ones, so the macOS leg
         # runs only for pushes to main and pull requests into main. Other pull
         # requests get the Linux leg; run the checks on a Mac before opening one.
+        # Changing a pull request's base to main does not start a run: push to it
+        # or reopen it to get the macOS leg that main requires.
         os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
