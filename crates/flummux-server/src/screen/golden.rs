@@ -18,6 +18,9 @@
 //! but its last steps overwrite the character X30 moved, so it ends as the
 //! oracle did; `column mode on a single row` passes through X23 and X28
 //! together, which home the cursor where the oracle's one-row DECSTBM did.
+//! The two reply cases that ask for the cursor's position in origin mode
+//! (X32) lost their files when flummux-term began counting from the region;
+//! they too run with their invariants checked.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -312,10 +315,22 @@ const X23: &[&str] = &[
 /// the invariants checked, but have no golden file.
 const X27: &[&str] = &["a deleted character moves the wrap along the row"];
 
-/// Whether `case` has no golden file because X20, X23 or X27 changes its
-/// answer.
+/// Cases whose answer X32 changes: in origin mode the cursor report counts
+/// the row from the region's top margin, where the oracle counted it from
+/// the top of the screen. They still run, with the invariants checked,
+/// but have no golden file.
+const X32: &[&str] = &[
+    "the cursor report in origin mode",
+    "a query inside a scroll region and origin mode",
+];
+
+/// Whether `case` has no golden file because X20, X23, X27 or X32 changes
+/// its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    X20.contains(&case.name) || X23.contains(&case.name) || X27.contains(&case.name)
+    X20.contains(&case.name)
+        || X23.contains(&case.name)
+        || X27.contains(&case.name)
+        || X32.contains(&case.name)
 }
 
 /// Every hand-written and captured case of `feature`, of which there must
