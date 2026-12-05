@@ -230,8 +230,8 @@ fn inputs_whose_meaning_changes() {
     }
 }
 
-/// `if-pane-command p{depth} '<the line one level less deep>' kill-pane`,
-/// down to `select-pane -L`.
+/// `if-pane-command p{depth} "<the line one level less deep>" kill-pane`,
+/// down to `select-pane -L`, each inner line double-quoted with [`quote`].
 pub(super) fn nested_line(depth: usize) -> String {
     (1..=depth).fold("select-pane -L".to_owned(), |line, level| {
         format!("if-pane-command p{level} {} kill-pane", quote(&line))
