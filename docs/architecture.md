@@ -459,9 +459,11 @@ state and exits, and the thread ends with the process.
   before any gets a second. While a read's backlog is fed across turns, the
   server renders about every 16 ms, so a frame may show a read part way
   through: a terminal draws as it goes. A read fed in one turn, which is
-  every ordinary read, leaves no backlog, so its batch ends once the inbox is
-  empty and is rendered at once. So a flood of small reads from one pane is
-  drawn about once per read (see Rendering).
+  every ordinary read, leaves no backlog. If no other pane has a backlog, its
+  batch ends once the inbox is empty and is rendered at once; otherwise the
+  batch goes on, taking turns for that backlog, until the backlog clears or a
+  deadline or frame gap ends it. So a flood of small reads from one pane, with
+  no other pane's backlog, is drawn about once per read (see Rendering).
 - A keystroke during a flood. Each pane's reader has one read in flight, so
   at most one `Output` per pane with output sits in the inbox ahead of a
   keystroke; the inbox's 1,024 slots and the forwarder's 64 are not what
