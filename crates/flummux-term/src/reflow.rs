@@ -5,7 +5,8 @@
 //! cursor stays on the character it was on: a line it rejoins in history
 //! comes back onto the screen with it (X27). A view scrolled back keeps the
 //! line at its top as far as the history allows (X26). The alternate screen
-//! is cut or padded instead.
+//! is cut or padded instead; widening it moves a cursor waiting to wrap to
+//! the column after the old edge, as reflow does (X30).
 //! Both keep the cursor's row on screen as rows go, pushing lines into
 //! history or pulling them back.
 
