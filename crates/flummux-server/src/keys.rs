@@ -1,11 +1,13 @@
 //! Keys as typed after the prefix or, for root keys, without it: their
 //! model, their tmux names and the decoder that splits a client's raw input
-//! into pane bytes, keys, mouse events and focus reports.
+//! into pane bytes, keys, mouse events and focus reports, and pastes, which
+//! reach the pane whole.
 
 mod decode;
 mod encode;
 mod mouse;
 mod name;
+mod paste;
 
 pub(crate) use decode::PrefixDecoder;
 pub(crate) use encode::encode_key;
