@@ -786,7 +786,10 @@ mod tests {
         assert!(oldest.wraps());
         assert_eq!(oldest.cells[3].ch, 'd');
         assert!(!t.emu.history.rows[1].wraps());
-        assert_eq!(t.emu.history.rows[1].cells[0].zerowidth, ['\u{301}']);
+        assert_eq!(
+            t.emu.history.rows[1].cells[0].zerowidth.as_slice(),
+            ['\u{301}']
+        );
     }
 
     #[test]

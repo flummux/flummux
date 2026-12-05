@@ -321,7 +321,7 @@ mod tests {
     #[test]
     fn combining_mark_joins_the_previous_cell() {
         let t = term(10, 2, "e\u{301}".as_bytes());
-        assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
+        assert_eq!(cell(&t, 0, 0).zerowidth.as_slice(), ['\u{301}']);
         assert_eq!(at(&t), (0, 1));
     }
 
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn a_mark_after_a_wide_char_joins_the_wide_cell() {
         let t = term(10, 2, "中\u{301}".as_bytes());
-        assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
+        assert_eq!(cell(&t, 0, 0).zerowidth.as_slice(), ['\u{301}']);
         assert_eq!(cell(&t, 0, 1).zerowidth.len(), 0);
     }
 
@@ -344,14 +344,14 @@ mod tests {
     fn a_mark_at_column_zero_with_nothing_before_is_kept_on_column_zero() {
         let t = term(10, 2, "\u{301}".as_bytes());
         assert_eq!(cell(&t, 0, 0).ch, ' ');
-        assert_eq!(cell(&t, 0, 0).zerowidth, ['\u{301}']);
+        assert_eq!(cell(&t, 0, 0).zerowidth.as_slice(), ['\u{301}']);
         assert_eq!(at(&t), (0, 0));
     }
 
     #[test]
     fn a_mark_with_a_wrap_pending_joins_the_last_cell() {
         let t = term(5, 2, "abcde\u{301}".as_bytes());
-        assert_eq!(cell(&t, 0, 4).zerowidth, ['\u{301}']);
+        assert_eq!(cell(&t, 0, 4).zerowidth.as_slice(), ['\u{301}']);
         assert_eq!(text(&t, 1), "");
     }
 

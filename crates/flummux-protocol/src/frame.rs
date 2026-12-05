@@ -9,10 +9,8 @@ pub const MAX_COLS: u16 = 512;
 pub const MAX_ROWS: u16 = 256;
 /// Most combining marks kept on one cell.
 ///
-/// The terminal emulator keeps every mark it is fed, so a stream of them
-/// would grow a cell, and every frame containing it, without bound. (That
-/// growth inside the emulator is an upstream limit; capping what leaves it
-/// keeps frames sendable.)
+/// The emulator keeps at most this many marks on a cell, which keeps a frame
+/// of worst-case cells within one message.
 pub const MAX_ZEROWIDTH: usize = 16;
 
 /// A terminal size in cells. Both dimensions are always between one and
@@ -130,6 +128,86 @@ pub enum CellWidth {
     WideSpacer,
 }
 
+/// The combining marks of one cell.
+///
+/// Almost no cell has any, so they are held behind a thin pointer that is null
+/// when there are none, which keeps a [`Cell`] small. It is empty exactly when
+/// the pointer is null, so equality is exact. It encodes as a plain sequence
+/// of chars.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Marks(Option<Box<Box<[char]>>>);
+
+impl Marks {
+    /// No marks.
+    pub const fn new() -> Marks {
+        Marks(None)
+    }
+
+    /// The marks, in order.
+    pub fn as_slice(&self) -> &[char] {
+        self.0.as_deref().map_or(&[], |marks| &**marks)
+    }
+
+    /// An iterator over the marks.
+    pub fn iter(&self) -> std::slice::Iter<'_, char> {
+        self.as_slice().iter()
+    }
+
+    /// How many marks there are.
+    pub fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+
+    /// Whether there are no marks.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Appends a mark. The caller enforces any cap.
+    pub fn push(&mut self, mark: char) {
+        let mut marks = self.as_slice().to_vec();
+        marks.push(mark);
+        self.0 = Some(Box::new(marks.into_boxed_slice()));
+    }
+}
+
+impl From<Vec<char>> for Marks {
+    fn from(marks: Vec<char>) -> Marks {
+        if marks.is_empty() {
+            Marks::new()
+        } else {
+            Marks(Some(Box::new(marks.into_boxed_slice())))
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Marks {
+    type Item = &'a char;
+    type IntoIter = std::slice::Iter<'a, char>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl std::fmt::Debug for Marks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Serialize for Marks {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.as_slice())
+    }
+}
+
+impl<'de> Deserialize<'de> for Marks {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Marks, D::Error> {
+        Vec::<char>::deserialize(deserializer).map(Marks::from)
+    }
+}
+
 /// One grid cell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
@@ -138,7 +216,7 @@ pub struct Cell {
     /// space.
     pub ch: char,
     /// Combining characters attached to `ch`.
-    pub zerowidth: Vec<char>,
+    pub zerowidth: Marks,
     /// Column occupancy.
     pub width: CellWidth,
     /// Foreground colour.
@@ -151,10 +229,10 @@ pub struct Cell {
 
 impl Cell {
     /// A space with default colours and no attributes.
-    pub fn blank() -> Cell {
+    pub const fn blank() -> Cell {
         Cell {
             ch: ' ',
-            zerowidth: Vec::new(),
+            zerowidth: Marks::new(),
             width: CellWidth::Normal,
             fg: Color::Default,
             bg: Color::Default,
@@ -242,10 +320,37 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_is_24_bytes() {
+        assert_eq!(size_of::<Cell>(), 24);
+    }
+
+    #[test]
+    fn cell_encoding_is_unchanged() {
+        let marked = Cell {
+            ch: 'e',
+            zerowidth: vec!['\u{301}', '\u{302}'].into(),
+            width: CellWidth::Wide,
+            fg: Color::Rgb(1, 2, 3),
+            bg: Color::Indexed(4),
+            attrs: Attrs::BOLD | Attrs::REVERSE,
+        };
+        for (cell, bytes) in [
+            (Cell::blank(), &[1, 32, 0, 0, 0, 0, 0][..]),
+            (
+                marked,
+                &[1, 101, 2, 2, 204, 129, 2, 204, 130, 1, 2, 1, 2, 3, 1, 4, 33],
+            ),
+        ] {
+            assert_eq!(postcard::to_stdvec(&cell).unwrap(), bytes);
+            assert_eq!(postcard::from_bytes::<Cell>(bytes).unwrap(), cell);
+        }
+    }
+
+    #[test]
     fn full_frame_of_worst_case_cells_at_the_cap_fits_one_message() {
         let worst = Cell {
             ch: char::MAX,
-            zerowidth: vec![char::MAX; MAX_ZEROWIDTH],
+            zerowidth: vec![char::MAX; MAX_ZEROWIDTH].into(),
             width: CellWidth::WideSpacer,
             fg: Color::Rgb(255, 255, 255),
             bg: Color::Rgb(255, 255, 255),

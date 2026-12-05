@@ -115,7 +115,7 @@ mod tests {
     async fn round_trips_frame_update() {
         let wide = Cell {
             ch: '漢',
-            zerowidth: vec!['\u{301}', '\u{302}'],
+            zerowidth: vec!['\u{301}', '\u{302}'].into(),
             width: CellWidth::Wide,
             fg: Color::Rgb(1, 2, 3),
             bg: Color::Indexed(4),
