@@ -27,7 +27,10 @@ const MAX_CHUNK: usize = 64 * 1024;
 /// pane's program can hold in memory by not reading its input.
 pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// How long to keep collecting output after the pane's process has exited, for
-/// a descendant that still holds the slave open.
+/// a descendant that still holds the slave open. Time spent waiting for a read
+/// to be fed does not count, so this is not a wall-clock bound: a descendant
+/// that never stops writing keeps the pane open for this long plus however
+/// long each of its reads takes to feed.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
 /// dropped, before it is killed.
@@ -366,7 +369,10 @@ impl PaneReader for PtyReader {
 /// more than one read of a pane's output. Time spent in that wait does not
 /// count against [`EXIT_DRAIN`], so output a program leaves behind as it
 /// exits is still read however long its last read takes to feed, and
-/// `Exited` follows the full feeding of the last read. A hang-up ends the
+/// `Exited` follows the full feeding of the last read. The drain therefore
+/// bounds the time spent reading and sending after the exit, not the time
+/// until `Exited`: a descendant that never stops writing keeps the pane open
+/// for as long as its reads take to feed. A hang-up ends the
 /// wait at once: nobody wants the rest of a dropped pane's output.
 ///
 /// Sending to `events` waits when the state inbox is full. That backpressure
