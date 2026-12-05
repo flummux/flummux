@@ -77,32 +77,75 @@ async fn a_deadline_first_batch_renders_alone() {
     assert_flood_drawn(&rig, &mut rx).await;
 }
 
+/// A state whose client's pane holds an update, and what must stay alive
+/// for the hold to last.
+struct Held {
+    state: State,
+    clock: ManualClock,
+    _alive: (Spawned, Receivers, mpsc::Receiver<ServerMessage>),
+}
+
+impl Held {
+    /// Attaches a client and begins an update in its pane.
+    fn new() -> Self {
+        let (mut state, spawned, receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
+        let (_client, outbox) = attach_client(&mut state);
+        state.pane_read(PANE, BSU.to_vec(), NextRead::new().0);
+        Self {
+            state,
+            clock,
+            _alive: (spawned, receivers, outbox),
+        }
+    }
+
+    /// Drains a batch begun at `started` with fifty reads queued, asserts
+    /// that it released the hold, and returns how many reads are left.
+    fn drain_flood(&mut self, started: std::time::Instant) -> usize {
+        let (mut rx, inbox) = queued_inbox(numbered_lines());
+        assert_eq!(
+            drain_queued(&mut self.state, &mut rx, &inbox, started),
+            Flow::Continue
+        );
+        assert_eq!(
+            self.state.next_deadline(),
+            None,
+            "the hold was released inside the batch"
+        );
+        rx.len()
+    }
+}
+
 /// Time moves 1 ms with each clock reading, two readings a step (whether a
-/// frame is due, then whether a deadline is), and the hold falls due 2 ms
+/// deadline is due, then whether a frame is), and the hold falls due 2 ms
 /// after the batch starts, when the frame gap alone would allow about eight
 /// steps.
 #[test]
 fn a_deadline_falling_due_between_steps_ends_the_batch() {
-    let (mut state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let (_client, _outbox) = attach_client(&mut state);
-    state.pane_read(PANE, BSU.to_vec(), NextRead::new().0);
-    clock.advance(HOLD.saturating_sub(Duration::from_millis(2)));
-    let started = clock.now();
-    clock.step_each_read(Duration::from_millis(1));
-    let (mut rx, inbox) = queued_inbox(numbered_lines());
-    assert_eq!(
-        drain_queued(&mut state, &mut rx, &inbox, started),
-        Flow::Continue
-    );
-    assert_eq!(
-        state.next_deadline(),
-        None,
-        "the hold was released inside the batch"
-    );
+    let mut held = Held::new();
+    held.clock
+        .advance(HOLD.saturating_sub(Duration::from_millis(2)));
+    let started = held.clock.now();
+    held.clock.step_each_read(Duration::from_millis(1));
+    let left = held.drain_flood(started);
     assert!(
-        rx.len() >= 47,
-        "the batch ended within a step of the deadline: {} left",
-        rx.len()
+        left >= 47,
+        "the batch ended within a step of the deadline: {left} left"
+    );
+}
+
+/// The frame gap and the hold are both up when the batch's first step
+/// comes: the deadline still wins, so the render that ends this batch
+/// shows the release rather than the one after it.
+#[test]
+fn a_deadline_due_with_the_frame_gap_is_acted_on_first() {
+    let mut held = Held::new();
+    let started = held.clock.now();
+    held.clock.advance(HOLD);
+    let left = held.drain_flood(started);
+    assert_eq!(
+        left,
+        numbered_lines().count(),
+        "no step was taken after the deadline"
     );
 }
 

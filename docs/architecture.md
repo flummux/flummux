@@ -363,11 +363,11 @@ state and exits, and the thread ends with the process.
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
 - Timers (a held Escape, a message's display time, a synchronized update's
-  150 ms) are checked before each turn and each message of a batch. A due
-  one is acted on there, and the batch ends and renders. So a timer is acted
-  on at most one step late: the turn and the message under way when it came
-  due (a turn is at most about 1.5 ms at 500×200, as measured above), or a
-  render under way. A held synchronized update (mode 2026) is therefore
+  150 ms) are checked before each step of a batch (a turn and a message),
+  ahead of the 16 ms frame gap. A due one is acted on there, and the batch
+  ends and renders. So a timer is acted on at most one step late: the turn
+  and the message under way when it came due (a turn is at most about
+  1.5 ms at 500×200, as measured above), or a render under way. A held synchronized update (mode 2026) is therefore
   drawn within 150 ms plus that step and the render that shows it, however
   much output is queued. It is not a strict 150 ms.
 - Pane sizes are applied in the render that ends a batch (a hidden window's

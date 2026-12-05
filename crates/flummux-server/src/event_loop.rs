@@ -319,9 +319,10 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
 
 /// Takes turns of pane output and handles the messages already queued in
 /// `rx`, without rendering, until neither is left, a message stops the
-/// loop, a frame is due for changes that began at `started`, or a deadline
-/// is due, which is handled and ends the batch, so a timer is acted on at
-/// most one step late. Turns and messages alternate, a turn first; when one
+/// loop, a deadline is due, which is handled and ends the batch, or a frame
+/// is due for changes that began at `started`. The deadline is checked
+/// before each step, ahead of the frame gap, so a timer is acted on at most
+/// one step late and drawn by the render that ends the batch. Turns and messages alternate, a turn first; when one
 /// runs out the other goes on alone. Returns the batch's flow:
 /// [`Flow::Stop`] if any message stopped, else [`Flow::Removed`] if any
 /// removed, else [`Flow::Continue`]. Turns and messages left wait for the
@@ -333,9 +334,14 @@ fn drain_queued(
     started: std::time::Instant,
 ) -> Flow {
     let mut flow = Flow::Continue;
-    while flow != Flow::Stop && !state.frame_due(started) {
+    while flow != Flow::Stop {
+        // The deadline comes before the frame gap: when both are up, the
+        // render that ends this batch must show the timer's effect.
         if state.deadline_due() {
             flow = flow.max(handle_one(state, StateMsg::Deadline, inbox));
+            break;
+        }
+        if state.frame_due(started) {
             break;
         }
         let turned = state.has_backlog();

@@ -23,8 +23,9 @@ use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, ove
 use crate::screen::PaneModes;
 
 /// How long a synchronized update may hold its pane's frames. The release
-/// is drawn within one step of the state task after that (see the event
-/// loop's `drain_queued`).
+/// is acted on within one step of the state task after that, or once the
+/// render under way ends, and drawn by the render that follows (see the
+/// event loop's `drain_queued`).
 pub(crate) const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 /// The longest queued messages may hold back a frame: the state renders at
 /// least this often while messages keep arriving.
