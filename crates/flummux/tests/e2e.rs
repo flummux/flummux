@@ -237,6 +237,16 @@ impl Terminal {
         self.writer.write_all(bytes).await.expect("write the pty");
     }
 
+    /// Sends `signal` to the `flummux` process.
+    fn signal(&self, signal: Signal) {
+        let pid = self
+            .child
+            .id()
+            .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?))
+            .expect("the client is running");
+        kill_process(pid, signal).expect("signal the client");
+    }
+
     /// Reads to the end of the output, then reports how the process exited.
     async fn finish(&mut self) -> ExitStatus {
         let rest = async {
@@ -273,6 +283,52 @@ async fn new_detach_attach_round_trip() {
     second.read_until("READY").await;
     second.read_until("abc").await;
     second.end_session().await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
+    let h = Harness::new("s1");
+    let mut term = h.run(
+        &["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT],
+        &[],
+    );
+    term.read_until("READY").await;
+    term.signal(Signal::TERM);
+    term.read_until("[terminated]").await;
+    assert_eq!(term.finish().await.code(), Some(1));
+    let out = term.output();
+    let left = out.rfind("\x1b[?1049l").expect("left the alternate screen");
+    assert!(
+        left > out.rfind("\x1b[?1049h").expect("entered it"),
+        "{out:?}"
+    );
+    assert!(
+        left < out.rfind("[terminated]").expect("exit line"),
+        "{out:?}"
+    );
+
+    // Closing the PTY master is a real hang-up: the kernel sends SIGHUP.
+    let Terminal {
+        reader,
+        writer,
+        mut child,
+        ..
+    } = {
+        let mut t = h.run(&["attach", "-t", "work"], &[]);
+        t.read_until("READY").await;
+        t
+    };
+    drop((reader, writer));
+    let status = timeout(GUARD, child.wait())
+        .await
+        .expect("exits in time")
+        .expect("wait");
+    assert_eq!(status.code(), Some(1), "{status:?}");
+
+    let mut again = h.run(&["attach", "-t", "work"], &[]);
+    again.read_until("READY").await;
+    again.end_session().await;
     h.server_exits().await;
 }
 
