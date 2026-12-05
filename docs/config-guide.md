@@ -354,17 +354,21 @@ view. Set `warning = false` only if you have decided you no longer need it.
 
 ### Agents may only create panes
 
-Tighten the other direction. This allows splitting and nothing else that is
-safe, and keeps the default for the rest:
+Tighten the other direction. This denies every other kind that is safe, and
+keeps the default for the rest:
 
 ```toml
 [agents]
+allow = ["pane.focus"]
 deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill"]
 ```
 
-Agents can still split panes (`pane.split`), and still type into their own
-panes (`pane.input` is set by `input`, below). `deny` can tighten any kind
-that is allowed by default.
+`split-window` moves focus to the new pane, so a split needs `pane.focus` as
+well as `pane.split`. `pane.focus` is denied by default, which is why this
+example allows it; that also lets agents run `select-pane`, and it is a
+dangerous grant, so you see the warning described above. Agents still type
+into their own panes (`pane.input` is set by `input`, below). `deny` can
+tighten any kind that is allowed by default.
 
 ### Agents may type anywhere
 
