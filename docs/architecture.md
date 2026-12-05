@@ -375,7 +375,8 @@ state and exits, and the thread ends with the process.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for agents, by `pane-limit`. A start
-  whose directory is on a hung mount holds one blocking thread for good.
+  whose directory is on a hung mount holds one blocking thread for good,
+  though it does not keep the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
