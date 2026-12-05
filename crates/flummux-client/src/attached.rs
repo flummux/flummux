@@ -423,15 +423,11 @@ mod tests {
     /// Runs the client against a scripted server. The script returns what it
     /// saw from the client; dropping the stream afterwards is the EOF case.
     ///
-    /// `stop` is sent before the run; `None` drops the sender unsent.
-    async fn drive<F, Fut>(
-        input: &'static [u8],
-        resizes: &[Size],
-        stop: Option<AttachOutcome>,
-        script: F,
-    ) -> Run
+    /// The script also gets the stop sender, so it can end the attachment the
+    /// way a host signal does; dropping it unsent means no signal arrives.
+    async fn drive<F, Fut>(input: &'static [u8], resizes: &[Size], script: F) -> Run
     where
-        F: FnOnce(DuplexStream) -> Fut,
+        F: FnOnce(DuplexStream, oneshot::Sender<AttachOutcome>) -> Fut,
         Fut: Future<Output = Vec<ClientMessage>>,
     {
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -441,9 +437,6 @@ mod tests {
         }
         drop(tx);
         let (stop_tx, stop_rx) = oneshot::channel();
-        if let Some(outcome) = stop {
-            stop_tx.send(outcome).unwrap();
-        }
         let events = HostEvents {
             size,
             stop: stop_rx,
@@ -453,7 +446,7 @@ mod tests {
         let both = async {
             tokio::join!(
                 run_attached(client, input, &mut out, events, &mut painter),
-                script(server)
+                script(server, stop_tx)
             )
         };
         let (result, seen) = tokio::time::timeout(Duration::from_secs(10), both)
@@ -468,48 +461,60 @@ mod tests {
 
     /// Runs the client against a server that sends `msgs` and then hangs up.
     async fn drive_script(msgs: Vec<ServerMessage>) -> Run {
-        drive(b"", &[], None, |mut s| async move {
+        drive(b"", &[], |mut s, _stop| async move {
             send(&mut s, &msgs).await;
             Vec::new()
         })
         .await
     }
 
-    /// Sends `msgs`, then reads until the client closes the connection.
-    async fn hold_open(mut s: DuplexStream, msgs: Vec<ServerMessage>) -> Vec<ClientMessage> {
-        send(&mut s, &msgs).await;
+    /// Reads client messages until the client closes the connection, so the
+    /// server never ends the attachment itself.
+    async fn until_closed(s: &mut DuplexStream) -> Vec<ClientMessage> {
         let mut seen = Vec::new();
-        while let Ok(Some(m)) = read_message(&mut s).await {
+        while let Ok(Some(m)) = read_message(s).await {
             seen.push(m);
         }
         seen
     }
 
+    /// The forwarded input proves the client is past the reply wait. The
+    /// frame is queued with the reply, so it is painted before the client
+    /// waits again and the script can send the stop.
     #[tokio::test]
-    async fn a_stop_signal_ends_the_attachment_and_resets_modes() {
+    async fn a_stop_signal_ends_a_live_attachment_and_resets_modes() {
         for outcome in [AttachOutcome::Terminated, AttachOutcome::LostTty] {
-            let run = drive(b"", &[], Some(outcome.clone()), |s| {
-                hold_open(s, vec![attached(), hi_frame()])
+            let signal = outcome.clone();
+            let run = drive(b"x", &[], |mut s, stop| async move {
+                send(&mut s, &[attached(), hi_frame()]).await;
+                let mut seen = read_until(&mut s, |m| !m.is_empty()).await;
+                stop.send(signal).unwrap();
+                seen.extend(until_closed(&mut s).await);
+                seen
             })
             .await;
             assert_eq!(run.result.unwrap(), outcome);
-            assert!(run.out.contains("\x1b[?2004l"), "{:?}", run.out);
+            assert_eq!(run.seen, [ClientMessage::Input(b"x".to_vec())]);
+            let (painted, reset) = (run.out.find("hi"), run.out.find("\x1b[?2004l"));
+            assert!(painted.is_some() && painted < reset, "{:?}", run.out);
         }
     }
 
     #[tokio::test]
     async fn termination_before_the_server_replies_ends_the_attachment() {
-        let run = drive(b"", &[], Some(AttachOutcome::Terminated), |s| {
-            hold_open(s, Vec::new())
+        let run = drive(b"", &[], |mut s, stop| async move {
+            stop.send(AttachOutcome::Terminated).unwrap();
+            until_closed(&mut s).await
         })
         .await;
         assert_eq!(run.result.unwrap(), AttachOutcome::Terminated);
+        assert_eq!(run.seen, []);
     }
 
     #[tokio::test]
     async fn a_resize_burst_sends_only_the_latest_size() {
         let burst = [Size::new(100, 40), Size::new(110, 45), Size::new(120, 50)];
-        let run = drive(b"", &burst, None, |mut s| async move {
+        let run = drive(b"", &burst, |mut s, _stop| async move {
             serve_until(&mut s, |m| !m.is_empty()).await
         })
         .await;
@@ -534,7 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn input_bytes_are_forwarded_verbatim() {
-        let run = drive(b"\x02d\x1b[A", &[], None, |mut s| async move {
+        let run = drive(b"\x02d\x1b[A", &[], |mut s, _stop| async move {
             serve_until(&mut s, |m| input_len(m) >= 5).await
         })
         .await;
@@ -561,7 +566,7 @@ mod tests {
 
     #[tokio::test]
     async fn resize_is_sent() {
-        let run = drive(b"", &[Size::new(100, 40)], None, |mut s| async move {
+        let run = drive(b"", &[Size::new(100, 40)], |mut s, _stop| async move {
             serve_until(&mut s, |m| !m.is_empty()).await
         })
         .await;
