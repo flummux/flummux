@@ -2,8 +2,10 @@
 
 Move between Neovim splits and flummux panes with `<C-h/j/k/l>` and `<C-\>`,
 the way vim-tmux-navigator does for tmux. At the edge of Neovim the plugin runs
-`flummux select-pane -L|-D|-U|-R|-l`. Outside flummux it only runs `wincmd`.
-Needs Neovim 0.9 or later and `flummux` on `$PATH`.
+`flummux select-pane -L|-D|-U|-R|-l`. Outside flummux (`$FLUMMUX` or
+`$FLUMMUX_PANE` missing) it only runs `wincmd`. If `flummux select-pane` fails
+(no server, or no `flummux` to run), Neovim warns once and keeps moving between
+its own windows. Needs Neovim 0.10 or later and `flummux` on `$PATH`.
 
 ## lazy.nvim
 
@@ -46,3 +48,12 @@ same name, or a build other than the server's), pass its path as `bin`:
 
 flummux has to send the keys to Neovim when it is the foreground program. See
 "Moving between Vim splits and panes" in `docs/config-guide.md`.
+
+## Tests
+
+The test needs only Neovim 0.10 or later and is run by hand (CI does not run
+it), from the repository root:
+
+```sh
+nvim --clean -l contrib/nvim/tests/navigator_test.lua
+```
