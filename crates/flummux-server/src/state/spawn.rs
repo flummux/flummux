@@ -1,13 +1,16 @@
-//! Starting a pane's process: the one path every new pane takes.
+//! Starting a pane's process: the one path every new pane takes. The pane
+//! is made at once; its process starts off the state task, and the result
+//! comes back through [`State::pane_started`].
 
+use std::error::Error;
 use std::path::PathBuf;
 
-use flummux_protocol::Size;
+use flummux_protocol::{ServerMessage, Size};
 
-use super::State;
+use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{Pane, PaneId, SessionId};
-use crate::pty::SpawnSpec;
+use crate::model::{ClientId, Pane, PaneId, SessionId};
+use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
 /// What a pane added to an existing session runs, and where.
@@ -24,8 +27,8 @@ impl State {
         PaneId(self.next_pane)
     }
 
-    /// Starts a pane for `session` at `size`, in the session's working
-    /// directory unless `start` names one.
+    /// Makes a pane for `session` at `size`, whose process starts in the
+    /// session's working directory unless `start` names one.
     pub(super) fn spawn_in(
         &mut self,
         actor: &Actor,
@@ -37,9 +40,11 @@ impl State {
         self.spawn_pane(actor, start.command, start.cwd.or(session_cwd), size)
     }
 
-    /// Starts `command` (the default command when `None`) in `cwd` at `size`,
-    /// owned by `actor` if it is an agent. The pane id is used up only when
-    /// the process starts.
+    /// Makes a pane that runs `command` (the default command when `None`) in
+    /// `cwd` at `size`, owned by `actor` if it is an agent, and queues the
+    /// start of its process. The process starts later, off the state task,
+    /// and [`State::pane_started`] has the result; the pane id is used up
+    /// now, unless the command is empty.
     pub(super) fn spawn_pane(
         &mut self,
         actor: &Actor,
@@ -56,8 +61,11 @@ impl State {
             cwd,
             env,
         };
-        let handle = self.spawner.spawn(id, spec, size)?;
+        spec.check()?;
         self.next_pane += 1;
+        let (handle, io) = PaneHandle::starting(size, self.input_backlog);
+        let start = PaneStart { pane: id, spec, io };
+        self.effects.push(Effect::StartPane(start));
         let owner = match actor {
             Actor::Agent { id, .. } => Some(*id),
             Actor::Human { .. } => None,
@@ -72,18 +80,142 @@ impl State {
             sync_since: None,
         })
     }
+
+    /// Handles how `pane`'s start went. A started process gets its probe
+    /// installed, unless its pane closed meanwhile: dropping the probe then
+    /// lets the process end, since the pane's handle is already gone. A
+    /// failed start closes the pane as if its process had exited and tells
+    /// the clients attached to its session why. Returns whether a session
+    /// ended.
+    pub(crate) fn pane_started(
+        &mut self,
+        pane: PaneId,
+        result: Result<Box<dyn ProcessProbe>, SpawnError>,
+    ) -> bool {
+        match result {
+            Ok(probe) => {
+                let Some(found) = self.pane_mut(pane) else {
+                    tracing::debug!(%pane, "pane closed before its process started");
+                    return false;
+                };
+                found.handle.probe = Some(probe);
+                self.answer_start(pane, Ok(()));
+                false
+            }
+            Err(error) => {
+                let why = failure(pane, &error);
+                tracing::warn!("{why}");
+                self.answer_start(pane, Err(why.clone()));
+                self.close_unstarted(pane, &why)
+            }
+        }
+    }
+
+    /// Closes `pane`, whose process could not start, and tells the clients
+    /// attached to its session `why`: on their bottom row, or, when it was
+    /// the session's last pane, with an error just before they are detached.
+    /// Returns whether its session ended.
+    fn close_unstarted(&mut self, pane: PaneId, why: &str) -> bool {
+        let Some(loc) = self.locate(pane) else {
+            return false;
+        };
+        let clients = self.attached_to(loc.session);
+        let last = self.sessions.get(&loc.session).is_some_and(|session| {
+            session.windows.len() == 1
+                && session
+                    .windows
+                    .values()
+                    .all(|window| window.layout.panes().len() == 1)
+        });
+        if last {
+            for &client in &clients {
+                let message = why.to_owned();
+                self.send_to(client, ServerMessage::Error { message });
+            }
+            return self.pane_exited(pane);
+        }
+        let ended = self.pane_exited(pane);
+        for client in clients {
+            if let Err(err) = self.display_message(client, why.to_owned()) {
+                tracing::debug!(%client, "failed start not shown: {err}");
+            }
+        }
+        ended
+    }
+
+    /// The clients attached to `session`, in id order.
+    fn attached_to(&self, session: SessionId) -> Vec<ClientId> {
+        let mut ids: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.attached == Some(session))
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Closes `pane`, whose process exited. A client owed a reply for its
+    /// start is answered with success first: the exit can arrive before the
+    /// start's result, and only a process that started can exit. Returns
+    /// whether its session ended.
+    pub(crate) fn process_exited(&mut self, pane: PaneId) -> bool {
+        self.answer_start(pane, Ok(()));
+        self.pane_exited(pane)
+    }
+
+    /// Takes the queued starts of the panes `wanted` picks, in order,
+    /// leaving every other effect queued in order.
+    #[cfg(test)]
+    pub(super) fn take_starts(&mut self, mut wanted: impl FnMut(PaneId) -> bool) -> Vec<PaneStart> {
+        let mut taken = Vec::new();
+        for effect in std::mem::take(&mut self.effects) {
+            match effect {
+                Effect::StartPane(start) if wanted(start.pane) => taken.push(start),
+                other => self.effects.push(other),
+            }
+        }
+        taken
+    }
+
+    /// Starts every queued pane on this thread, as the event loop would off
+    /// the state task, and handles each result. Other effects stay queued.
+    /// Returns whether a session ended.
+    #[cfg(test)]
+    pub(crate) fn start_queued_panes(&mut self) -> bool {
+        let spawner = self.spawner();
+        let mut ended = false;
+        for start in self.take_starts(|_| true) {
+            let pane = start.pane;
+            ended |= self.pane_started(pane, spawner.spawn(start));
+        }
+        ended
+    }
+}
+
+/// What a client is told when `pane`'s process could not start: `error`
+/// and each of its causes.
+fn failure(pane: PaneId, error: &SpawnError) -> String {
+    let causes: Vec<String> = std::iter::successors(Some(error as &dyn Error), |e| (*e).source())
+        .map(ToString::to_string)
+        .collect();
+    format!("{pane} did not start: {}", causes.join(": "))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
+    use flummux_protocol::{DetachReason, ServerMessage};
+    use tokio::sync::mpsc;
+
     use super::super::harness::{
-        CWD, Command, Harness, INPUT_BACKLOG, P1, Policy, SpawnError, WindowId, agent, denied_kind,
-        new_session, new_window, split, type_into,
+        CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, SpawnError,
+        WindowId, agent, denied_kind, drain, human, new_session, new_window, split, type_into,
     };
     use super::*;
-    use crate::command::{Axis, CommandKind};
+    use crate::command::{Axis, CommandKind, Direction, Outcome};
+    use crate::model::ClientId;
 
     #[test]
     fn new_session_spawns_default_command_with_pane_env() {
@@ -149,31 +281,43 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn an_agent_at_its_pane_limit_creates_nothing_until_it_closes_one() {
-        const REASON: &str =
-            "agents may not own more panes at once than [agents] pane-limit allows";
+    /// Why an agent at its `[agents] pane-limit` is refused a new pane.
+    const AT_LIMIT: &str = "agents may not own more panes at once than [agents] pane-limit allows";
+
+    /// A safe harness whose agents may own two panes at once.
+    fn limited_to_two() -> Harness {
         let agents = flummux_config::Agents {
             pane_limit: 2,
             ..flummux_config::Agents::default()
         };
-        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
-        h.run(agent(7), new_session(None)).unwrap();
-        let second = h.agent_split(7, 0);
-        assert_eq!(second, P1);
+        Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG)
+    }
 
+    /// Asserts agent `n` may not split `%0`, open a window or create a
+    /// session, each refused for being at its pane limit.
+    fn assert_at_pane_limit(h: &mut Harness, n: u64) {
         for (cmd, kind) in [
             (split(0, Axis::LeftRight, false), CommandKind::SplitPane),
             (new_window(0, false), CommandKind::NewWindow),
             (new_session(Some("x")), CommandKind::NewSession),
         ] {
-            let result = h.run(agent(7), cmd);
+            let result = h.run(agent(n), cmd);
             assert_eq!(denied_kind(&result), Some(kind));
             assert!(
-                matches!(result, Err(CommandError::Denied(d)) if d.reason == REASON),
+                matches!(result, Err(CommandError::Denied(d)) if d.reason == AT_LIMIT),
                 "{kind}"
             );
         }
+    }
+
+    #[test]
+    fn an_agent_at_its_pane_limit_creates_nothing_until_it_closes_one() {
+        let mut h = limited_to_two();
+        h.run(agent(7), new_session(None)).unwrap();
+        let second = h.agent_split(7, 0);
+        assert_eq!(second, P1);
+
+        assert_at_pane_limit(&mut h, 7);
         assert_eq!(h.spawned.lock().unwrap().len(), 2);
 
         h.agent_split(8, 0);
@@ -182,5 +326,187 @@ mod tests {
         let kill = Command::KillPane { pane: P1 };
         h.run(agent(7), kill).unwrap();
         h.agent_split(7, 0);
+    }
+
+    #[test]
+    fn starting_panes_count_against_an_agents_pane_limit() {
+        let mut h = limited_to_two();
+        h.holding_starts();
+        h.run(agent(7), new_session(None)).unwrap();
+        assert_eq!(h.agent_split(7, 0), P1);
+        assert_at_pane_limit(&mut h, 7);
+        assert_eq!(h.state.effects.len(), 2, "nothing more queued");
+        assert!(!h.start(P0));
+        assert!(!h.start(P1));
+        h.agent_split(8, 0);
+    }
+
+    /// The message `client` shows, if any.
+    fn message(h: &Harness, client: u64) -> Option<&str> {
+        let entry = &h.state.clients[&ClientId(client)];
+        entry.message.as_ref().map(|m| m.text.as_str())
+    }
+
+    /// A [`Harness::viewing`] whose starts are held, with `%1` split off
+    /// `%0` left/right, taking focus when `focus`.
+    fn viewing_a_held_split(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        h.holding_starts();
+        assert_eq!(h.split(0, Axis::LeftRight, focus), P1);
+        (h, rx)
+    }
+
+    #[test]
+    fn a_new_pane_is_in_its_window_before_its_process_starts() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        h.holding_starts();
+        let split = h.run(human(1), split(0, Axis::LeftRight, true));
+        assert_eq!(split.ok(), Some(Outcome::PaneCreated { pane: P1 }));
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_eq!(h.focus_of(0), (P1, Some(P0)));
+        assert_eq!(h.state.pane_command(P1), None, "no probe until it starts");
+        assert_eq!(h.spawned.lock().unwrap().len(), 1, "nothing started yet");
+        assert!(!h.start(P1));
+        assert_eq!(h.state.pane_command(P1).as_deref(), Some("vim"));
+    }
+
+    #[test]
+    fn input_typed_before_the_process_starts_reaches_it_in_order() {
+        let (mut h, _rx) = viewing_a_held_split(false);
+        for bytes in [b"a", b"b"] {
+            let typed = Command::SendInput {
+                pane: P1,
+                bytes: bytes.to_vec(),
+                typed: true,
+            };
+            assert_eq!(h.run(human(1), typed).ok(), Some(Outcome::InputSent));
+        }
+        assert!(!h.start(P1));
+        assert_eq!(h.typed(1), [b"a".to_vec(), b"b".to_vec()]);
+    }
+
+    #[test]
+    fn a_resize_while_starting_is_the_size_the_process_starts_at() {
+        let (mut h, _rx) = viewing_a_held_split(false);
+        h.resize(1, Size::new(60, 24)).unwrap();
+        assert!(!h.start(P1));
+        assert_eq!(h.last_spawn().2, Size::new(29, 24));
+        assert_eq!(
+            h.requests(1),
+            [] as [PaneRequest; 0],
+            "started at it, not resized to it"
+        );
+    }
+
+    #[test]
+    fn commands_aimed_at_a_starting_pane_act_on_it() {
+        let (mut h, _rx) = viewing_a_held_split(true);
+        let resize = Command::ResizePane {
+            pane: P1,
+            direction: Direction::Left,
+            cells: 2,
+        };
+        assert_eq!(h.run(human(1), resize).ok(), Some(Outcome::PaneResized));
+        h.human_selects(0);
+        h.human_selects(1);
+        assert_eq!(h.split(1, Axis::TopBottom, false), P2);
+        let broken = h.run(
+            human(1),
+            Command::BreakPane {
+                pane: P1,
+                focus: false,
+            },
+        );
+        assert!(
+            matches!(broken, Ok(Outcome::PaneBroken { .. })),
+            "{broken:?}"
+        );
+        assert!(!h.start(P1));
+        assert!(!h.start(P2));
+        assert_eq!(h.window_of(1).layout.panes(), [P1]);
+        assert_ne!(h.window_of(1).id, WindowId(0));
+        assert_eq!(h.window_of(2).id, WindowId(0));
+        assert_eq!(h.window_of(2).layout.panes(), [P0, P2]);
+        let started: Vec<PaneId> = h.spawned.lock().unwrap().iter().map(|s| s.0).collect();
+        assert_eq!(started, [P0, P1, P2]);
+    }
+
+    #[test]
+    fn a_starting_pane_that_is_killed_stays_gone() {
+        let (mut h, _rx) = viewing_a_held_split(false);
+        let killed = h.run(human(1), Command::KillPane { pane: P1 });
+        assert_eq!(killed.ok(), Some(Outcome::PaneKilled));
+        assert_eq!(h.window_of(0).layout.panes(), [P0]);
+        assert!(!h.start(P1));
+        assert!(h.state.locate(P1).is_none());
+        assert_eq!(h.window_of(0).layout.panes(), [P0]);
+    }
+
+    #[test]
+    fn a_start_for_a_pane_that_exited_first_is_dropped() {
+        let (mut h, _rx) = viewing_a_held_split(false);
+        assert!(!h.state.process_exited(P1));
+        assert!(!h.start(P1));
+        assert!(h.state.locate(P1).is_none());
+    }
+
+    #[test]
+    fn output_that_arrives_before_the_start_result_is_fed() {
+        let (mut h, _rx) = viewing_a_held_split(false);
+        h.state.pane_output(P1, b"hi");
+        assert_eq!(h.row0(1), "hi");
+    }
+
+    #[test]
+    fn a_failed_start_closes_the_pane_and_tells_the_sessions_clients() {
+        let (mut h, _rx) = viewing_a_held_split(true);
+        let _unattached = h.client(2, 80, 24);
+        assert!(!h.fail(P1));
+        assert_eq!(h.window_of(0).layout.panes(), [P0]);
+        assert_eq!(h.focus_of(0), (P0, None));
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
+        let shown = message(&h, 1).unwrap_or_default();
+        assert!(
+            shown.starts_with("%1 did not start: cannot start the pane's process"),
+            "{shown}"
+        );
+        assert_eq!(message(&h, 2), None);
+        assert_eq!(
+            h.split(0, Axis::LeftRight, false),
+            P2,
+            "the failed start used its id"
+        );
+    }
+
+    #[test]
+    fn a_failed_first_pane_closes_its_window() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.holding_starts();
+        assert_eq!(h.new_window(0, true), (WindowId(1), P1));
+        assert_eq!(h.session(0).active, WindowId(1));
+        assert!(!h.fail(P1));
+        assert_eq!(h.session(0).windows.len(), 1);
+        assert_eq!(h.session(0).active, WindowId(0));
+    }
+
+    #[test]
+    fn a_failed_first_pane_ends_its_session_and_says_why_first() {
+        let mut h = Harness::safe();
+        let mut rx = h.client(1, 80, 24);
+        h.holding_starts();
+        h.create(Some("b"));
+        h.attach(1, Some("b")).unwrap();
+        assert!(h.fail(P0));
+        let told = drain(&mut rx);
+        let [.., ServerMessage::Error { message: why }, last] = &told[..] else {
+            panic!("an error, then the detach: {told:?}");
+        };
+        assert!(why.starts_with("%0 did not start: "), "{why}");
+        let exited = DetachReason::SessionExited;
+        assert_eq!(*last, ServerMessage::Detached { reason: exited });
+        assert_eq!(message(&h, 1), None);
+        assert!(h.state.sessions.is_empty());
+        h.create(Some("b"));
     }
 }

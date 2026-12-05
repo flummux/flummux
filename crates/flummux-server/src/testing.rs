@@ -1,19 +1,21 @@
 //! Test doubles shared by the state and event loop tests.
 
 use std::collections::HashMap;
+use std::io;
 use std::sync::{Arc, Mutex};
 
 use flummux_config::{BindingSpec, Config, Origin, Table};
 use flummux_protocol::Size;
+use flummux_pty::PtyError;
 use tokio::sync::watch;
 
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
-use crate::pty::input::{self, Drain};
-use crate::pty::{PaneHandle, PaneSpawner, ProcessProbe, SpawnError, SpawnSpec};
+use crate::pty::input::Drain;
+use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
-use crate::state::{ReloadEnv, State};
+use crate::state::{Limits, ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
@@ -72,33 +74,80 @@ impl ProcessProbe for FixedProbe {
     }
 }
 
+/// The error a start the test failed reports.
+pub(crate) fn cannot_start() -> SpawnError {
+    SpawnError::Pty(PtyError::Spawn(io::ErrorKind::NotFound.into()))
+}
+
+/// What the fake does with the next spawn it is asked for.
+#[derive(Debug)]
+enum NextSpawn {
+    /// Waits until the test sends on, or drops, the paired sender.
+    Hold(std::sync::mpsc::Receiver<()>),
+    /// Fails with [`cannot_start`] and records nothing.
+    Fail,
+}
+
+/// How a test steers the fake spawner, and learns what it has done.
+#[derive(Clone, Default)]
+pub(crate) struct SpawnControl {
+    /// What the next spawn does, if not the usual.
+    next: Arc<Mutex<Option<NextSpawn>>>,
+    /// How many spawns the fake has recorded.
+    recorded: watch::Sender<usize>,
+}
+
+impl SpawnControl {
+    /// Holds the next spawn until the returned sender sends or drops.
+    pub(crate) fn hold_next(&self) -> std::sync::mpsc::Sender<()> {
+        let (release, held) = std::sync::mpsc::channel();
+        *self.next.lock().unwrap() = Some(NextSpawn::Hold(held));
+        release
+    }
+
+    /// Fails the next spawn with [`cannot_start`].
+    pub(crate) fn fail_next(&self) {
+        *self.next.lock().unwrap() = Some(NextSpawn::Fail);
+    }
+
+    /// Waits until the fake has recorded at least `n` spawns.
+    pub(crate) async fn recorded(&self, n: usize) {
+        let mut count = self.recorded.subscribe();
+        count
+            .wait_for(|&count| count >= n)
+            .await
+            .expect("the control holds the sender");
+    }
+}
+
 /// Records spawns and keeps each pane's writer end for the test.
 struct FakeSpawner {
-    backlog_bytes: usize,
     foreground: Foreground,
     spawned: Spawned,
     receivers: Receivers,
+    control: SpawnControl,
 }
 
 impl PaneSpawner for FakeSpawner {
-    fn spawn(
-        &mut self,
-        pane: PaneId,
-        spec: SpawnSpec,
-        size: Size,
-    ) -> Result<PaneHandle, SpawnError> {
-        spec.check()?;
-        let (input_tx, input) = input::channel(self.backlog_bytes);
-        let (size_tx, size_rx) = watch::channel(size);
-        let probe = Box::new(FixedProbe(Arc::clone(&self.foreground)));
-        let (handle, _alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
+    fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError> {
+        let next = self.control.next.lock().unwrap().take();
+        match next {
+            Some(NextSpawn::Fail) => return Err(cannot_start()),
+            Some(NextSpawn::Hold(held)) => {
+                // An error means the test dropped the sender: released too.
+                held.recv().ok();
+            }
+            None => {}
+        }
+        let (pane, spec, size, io) = start.open()?;
         self.spawned.lock().unwrap().push((pane, spec, size));
         let fake = FakePane {
-            input,
-            size: size_rx,
+            input: io.input,
+            size: io.sizes,
         };
         self.receivers.lock().unwrap().insert(pane, fake);
-        Ok(handle)
+        self.control.recorded.send_modify(|count| *count += 1);
+        Ok(Box::new(FixedProbe(Arc::clone(&self.foreground))))
     }
 }
 
@@ -123,23 +172,38 @@ pub(crate) fn fake_state_running(
     backlog_bytes: usize,
     foreground: Foreground,
 ) -> (State, Spawned, Receivers, ManualClock) {
+    let control = SpawnControl::default();
+    fake_state_controlled(config, backlog_bytes, foreground, control)
+}
+
+/// Like [`fake_state_running`], with the fake's spawns steered by `control`.
+pub(crate) fn fake_state_controlled(
+    config: ServerConfig,
+    backlog_bytes: usize,
+    foreground: Foreground,
+    control: SpawnControl,
+) -> (State, Spawned, Receivers, ManualClock) {
     let spawned = Spawned::default();
     let receivers = Receivers::default();
     let fake = FakeSpawner {
-        backlog_bytes,
         foreground,
         spawned: Arc::clone(&spawned),
         receivers: Arc::clone(&receivers),
+        control,
     };
     let env = vec![("FLUMMUX".to_owned(), "sock,1".to_owned())];
     let clock = ManualClock::default();
     let state = State::new(
         config,
-        Box::new(fake),
+        Arc::new(fake),
         env,
         Box::new(clock.clone()),
         ReloadEnv::default(),
-    );
+    )
+    .with_limits(Limits {
+        input_backlog: backlog_bytes,
+        ..Limits::default()
+    });
     (state, spawned, receivers, clock)
 }
 

@@ -20,6 +20,8 @@ const SIZE: PtySize = PtySize { cols: 80, rows: 24 };
 /// Types `C-b d`.
 const DETACH: &[u8] = b"\x02d";
 const READY_THEN_CAT: &str = "printf READY; exec cat";
+/// What [`Harness::run_held`]'s shell prints once `flummux` has exited.
+const HELD: &str = "[held]";
 
 /// A private runtime directory and home, shared by every process of a test.
 /// Dropping it stops the test's server if the test did not already.
@@ -88,8 +90,27 @@ impl Harness {
     /// Runs `flummux -L <socket> <args>` on an 80x24 PTY with a controlled
     /// environment and `extra` variables.
     fn run(&self, args: &[&str], extra: &[(&str, &str)]) -> Terminal {
+        self.run_on_terminal(self.command_line(args), extra)
+    }
+
+    /// Like [`Harness::run`], but a shell keeps the terminal open after
+    /// `flummux` exits: it prints [`HELD`] and waits for a line, then exits
+    /// with `flummux`'s status.
+    ///
+    /// For tests that check what a process wrote to its terminal just before
+    /// exiting. A PTY drops what was written once its last writer closes
+    /// before the master side is read, which happens under load.
+    fn run_held(&self, args: &[&str]) -> Terminal {
+        let script = format!("\"$@\"; status=$?; printf '{HELD}'; read _; exit $status");
+        let mut shell: Vec<OsString> =
+            vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into()];
+        shell.extend(self.command_line(args));
+        self.run_on_terminal(shell, &[])
+    }
+
+    fn run_on_terminal(&self, argv: Vec<OsString>, extra: &[(&str, &str)]) -> Terminal {
         let cmd = PtyCommand {
-            argv: self.command_line(args),
+            argv,
             cwd: Some(self.dir.path().to_owned()),
             env: self.env(extra),
             clear_env: true,
@@ -332,13 +353,22 @@ async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
     h.server_exits().await;
 }
 
+/// Runs `flummux <args>` on a terminal and checks it prints `why`, exits
+/// with status 1 and leaves no server behind.
+async fn fails_on_a_terminal(h: &Harness, args: &[&str], why: &str) {
+    let mut term = h.run_held(args);
+    term.read_until(HELD).await;
+    let out = term.output();
+    assert!(out.contains(why), "{out:?}");
+    term.write(b"\n").await;
+    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
+    h.server_exits().await;
+}
+
 #[tokio::test]
 async fn attach_with_no_server_reports_no_sessions() {
     let h = Harness::new("t2");
-    let mut term = h.run(&["attach"], &[]);
-    term.read_until("no sessions").await;
-    assert_eq!(term.finish().await.code(), Some(1));
-    h.server_exits().await;
+    fails_on_a_terminal(&h, &["attach"], "no sessions").await;
 }
 
 #[tokio::test]
@@ -364,6 +394,28 @@ async fn detached_new_session_then_attach() {
     attached.read_until("BG").await;
     attached.end_session().await;
     h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_detached_whose_command_cannot_start_fails_with_why() {
+    let h = Harness::new("e1");
+    let (status, out) = h
+        .run_to_end(&["new", "-d", "--", "/nonexistent/flummux-e2e"])
+        .await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("%0 did not start: cannot start the pane's process"),
+        "{out}"
+    );
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_whose_command_cannot_start_exits_with_why() {
+    let h = Harness::new("e2");
+    let args = ["new", "--", "/nonexistent/flummux-e2e"];
+    let why = "[exited: %0 did not start: cannot start the pane's process";
+    fails_on_a_terminal(&h, &args, why).await;
 }
 
 #[tokio::test]

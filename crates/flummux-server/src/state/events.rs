@@ -259,7 +259,7 @@ impl State {
     pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
         let loc = self.locate(pane)?;
         let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
-        window.panes.get(&pane)?.handle.probe.command()
+        window.panes.get(&pane)?.handle.probe.as_ref()?.command()
     }
 
     /// The binding that runs for `binding` when a client is looking at

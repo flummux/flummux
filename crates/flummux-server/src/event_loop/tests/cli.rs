@@ -10,26 +10,6 @@ use crate::policy::Denied;
 /// What the CLI refuses to run, and why.
 const NOT_AVAILABLE: &str = "is not available from the command line";
 
-fn args(line: &[&str]) -> Vec<String> {
-    line.iter().map(|word| (*word).to_owned()).collect()
-}
-
-/// A command line from the command-line client `n`, aimed at `pane`.
-fn command(line: &[&str], pane: Option<u32>) -> ClientMessage {
-    ClientMessage::Command {
-        args: args(line),
-        pane,
-    }
-}
-
-/// The error of the next message, which must be a `CommandResult`.
-async fn result(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<String> {
-    match recv(rx).await {
-        ServerMessage::CommandResult { error } => error,
-        other => panic!("expected a command result, got {other:?}"),
-    }
-}
-
 /// Runs `line` as command-line client `n` and returns its result.
 async fn run(
     rig: &Rig,
@@ -75,7 +55,7 @@ impl Fixture {
         );
         let split = run(&rig, 2, &mut cli, &["split-window", "-h"], Some(1)).await;
         assert_eq!(split, None);
-        let (second, third) = (rig.pane(PaneId(1)), rig.pane(PaneId(2)));
+        let (second, third) = (rig.pane(PaneId(1)).await, rig.pane(PaneId(2)).await);
         Fixture {
             rig,
             _viewer: viewer,
@@ -109,7 +89,7 @@ async fn row(
         rig.input(1, b"\x02%").await;
         rig.settle().await;
         let n = u32::try_from(n).expect("a few panes");
-        queues.push(rig.pane(PaneId(n)));
+        queues.push(rig.pane(PaneId(n)).await);
     }
     (viewer, rig.connect(2, OUTBOX).await, queues)
 }
@@ -119,8 +99,7 @@ async fn cli_select_pane_targets_flummux_pane() {
     let rig = Rig::start();
     let (_viewer, mut cli, mut panes) = row(&rig, 2).await;
     rig.input(1, b"\x02c").await;
-    rig.settle().await;
-    let _third = rig.pane(PaneId(2));
+    let _third = rig.pane(PaneId(2)).await;
     let select = run(&rig, 2, &mut cli, &["select-pane", "-L"], Some(1)).await;
     assert_eq!(select, None);
     rig.input(1, b"\x02px").await;
@@ -217,8 +196,7 @@ async fn cli_source_file_replies_after_load() {
     let (result, _dir) = source(&mut f, "config.toml", Some("[options]\nprefix = \"C-a\"\n")).await;
     assert_eq!(result, None);
     f.rig.input(1, b"\x01c").await;
-    f.rig.settle().await;
-    let spawned = f.rig.spawned.lock().unwrap().len();
+    let spawned = f.rig.spawns(4).await.len();
     assert_eq!(spawned, 4, "the new prefix opened a window");
 }
 
@@ -329,6 +307,7 @@ fn cli_runs_as_the_human_whatever_pane_it_names() {
         client: ClientId(1),
         msg: new_session(true),
     });
+    state.start_queued_panes();
     let agent = Actor::Agent {
         id: AgentId(7),
         origin_pane: Some(PaneId(0)),
@@ -341,6 +320,7 @@ fn cli_runs_as_the_human_whatever_pane_it_names() {
         focus: false,
     };
     state.dispatch(&agent, split).expect("agents may split");
+    state.start_queued_panes();
     let kill = state.dispatch(&agent, Command::KillPane { pane: PaneId(0) });
     assert!(matches!(
         kill,

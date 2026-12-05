@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use flummux_protocol::{CellRun, DetachReason, FrameUpdate};
@@ -10,13 +11,14 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
-use crate::pty::{INPUT_BACKLOG, NextRead};
+use crate::pty::{INPUT_BACKLOG, NextRead, SpawnSpec};
 use crate::render::PULSE_TICKS;
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
+use crate::state::Limits;
 use crate::testing::{
-    FakePane, Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running,
-    key_table, test_config,
+    FakePane, Foreground, ManualClock, Receivers, SpawnControl, Spawned, fake_state,
+    fake_state_controlled, key_table, test_config,
 };
 
 /// Only a guard against hangs: every wait below ends on a condition.
@@ -39,6 +41,13 @@ struct Rig {
     ticks: Arc<AtomicUsize>,
     /// The clock the state reads input arrival times from.
     clock: ManualClock,
+    /// Steers the fake spawner's starts.
+    control: SpawnControl,
+    /// Where the state posts the results of work done off its task. Kept
+    /// here so the state can always post them.
+    _results: mpsc::Sender<StateMsg>,
+    /// The panes whose start results have reached the state's inbox.
+    reported: watch::Receiver<BTreeSet<PaneId>>,
 }
 
 impl Rig {
@@ -74,8 +83,13 @@ impl Rig {
             ..test_config()
         };
         let foreground = Foreground::default();
-        let (state, spawned, receivers, clock) =
-            fake_state_running(config, backlog_bytes, Arc::clone(&foreground));
+        let control = SpawnControl::default();
+        let (state, spawned, receivers, clock) = fake_state_controlled(
+            config,
+            backlog_bytes,
+            Arc::clone(&foreground),
+            control.clone(),
+        );
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");
@@ -83,8 +97,18 @@ impl Rig {
         let pending = Pending::default();
         let (flag, animating) = watch::channel(false);
         let ticks = spawn_counted_ticker(tx.clone(), animating.clone());
-        let state = state.with_feed_budget(feed_budget);
-        let task = tokio::spawn(run_state(state, rx, pending.clone(), flag, tx.downgrade()));
+        let state = state.with_limits(Limits {
+            feed_budget,
+            input_backlog: backlog_bytes,
+        });
+        let (results, reported) = spawn_reporting_tap(tx.clone());
+        let task = tokio::spawn(run_state(
+            state,
+            rx,
+            pending.clone(),
+            flag,
+            results.downgrade(),
+        ));
         Rig {
             tx,
             task,
@@ -95,6 +119,9 @@ impl Rig {
             animating,
             ticks,
             clock,
+            control,
+            _results: results,
+            reported,
         }
     }
 
@@ -147,7 +174,7 @@ impl Rig {
     /// writer end.
     async fn create_with_pane(&self) -> (mpsc::Receiver<ServerMessage>, FakePane) {
         let rx = self.create(1).await;
-        (rx, self.pane(PANE))
+        (rx, self.pane(PANE).await)
     }
 
     /// Like [`Rig::create_with_pane`], then splits the pane left/right and
@@ -155,8 +182,7 @@ impl Rig {
     async fn create_split(&self) -> (mpsc::Receiver<ServerMessage>, FakePane, FakePane) {
         let (rx, first) = self.create_with_pane().await;
         self.input(1, b"\x02%").await;
-        self.settle().await;
-        (rx, first, self.pane(PaneId(1)))
+        (rx, first, self.pane(PaneId(1)).await)
     }
 
     /// Types `bytes` as client `n`.
@@ -164,10 +190,36 @@ impl Rig {
         self.request(n, ClientMessage::Input(bytes.to_vec())).await;
     }
 
-    /// Takes `pane`'s writer end from the fake spawner.
-    fn pane(&self, pane: PaneId) -> FakePane {
+    /// Takes `pane`'s writer end from the fake spawner, once the state has
+    /// handled the result of its start.
+    async fn pane(&self, pane: PaneId) -> FakePane {
+        let mut reported = self.reported.clone();
+        let started = timeout(GUARD, reported.wait_for(|panes| panes.contains(&pane))).await;
+        drop(
+            started
+                .expect("the start was reported in time")
+                .expect("the tap runs"),
+        );
+        self.settle().await;
         let mut receivers = self.receivers.lock().unwrap();
         receivers.remove(&pane).expect("pane was spawned")
+    }
+
+    /// Every spawn the fake was asked for, once there are `n`.
+    async fn spawns(&self, n: usize) -> Vec<(PaneId, SpawnSpec, Size)> {
+        let waited = timeout(GUARD, self.control.recorded(n)).await;
+        waited.expect("the panes' processes started in time");
+        self.spawned.lock().unwrap().clone()
+    }
+
+    /// Holds the next pane start until the returned sender sends or drops.
+    fn hold_next_spawn(&self) -> std::sync::mpsc::Sender<()> {
+        self.control.hold_next()
+    }
+
+    /// Fails the next pane start.
+    fn fail_next_spawn(&self) {
+        self.control.fail_next();
     }
 
     /// Waits until the state task has handled everything sent so far (or
@@ -177,6 +229,14 @@ impl Rig {
         while !self.tx.is_closed() && self.tx.capacity() < self.tx.max_capacity() {
             tokio::task::yield_now().await;
         }
+    }
+
+    /// Sends that client `n` left, then waits for the state task to return
+    /// on its own.
+    async fn ends_once_gone(self, n: u64) {
+        let client = ClientId(n);
+        self.send(StateMsg::ClientGone { client }).await;
+        self.ends().await;
     }
 
     /// Waits for the state task to return on its own: the inbox stays
@@ -209,6 +269,32 @@ fn spawn_counted_ticker(
     count
 }
 
+/// A channel for the results of work done off the state task, passed on to
+/// `inbox` in order, and the panes whose start results it has passed on.
+fn spawn_reporting_tap(
+    inbox: mpsc::Sender<StateMsg>,
+) -> (mpsc::Sender<StateMsg>, watch::Receiver<BTreeSet<PaneId>>) {
+    let (tap, mut results) = mpsc::channel(INBOX);
+    let (passed, reported) = watch::channel(BTreeSet::new());
+    tokio::spawn(async move {
+        while let Some(result) = results.recv().await {
+            let started = match &result {
+                StateMsg::PaneStarted { pane, .. } => Some(*pane),
+                _ => None,
+            };
+            if inbox.send(result).await.is_err() {
+                break;
+            }
+            if let Some(pane) = started {
+                passed.send_modify(|panes| {
+                    panes.insert(pane);
+                });
+            }
+        }
+    });
+    (tap, reported)
+}
+
 /// Checks `rx` is told it is attached to session `w` and returns the full
 /// first frame that follows.
 async fn first_frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
@@ -228,6 +314,43 @@ fn new_session(attach: bool) -> ClientMessage {
         size: SIZE,
         attach,
     }
+}
+
+/// `new -d`: a session named `name` that the client does not attach to.
+fn new_detached(name: &str) -> ClientMessage {
+    ClientMessage::NewSession {
+        name: Some(name.into()),
+        command: None,
+        cwd: None,
+        size: SIZE,
+        attach: false,
+    }
+}
+
+/// The words of a command line.
+pub(super) fn args(line: &[&str]) -> Vec<String> {
+    line.iter().map(|word| (*word).to_owned()).collect()
+}
+
+/// A command line from a command-line client, aimed at `pane`.
+pub(super) fn command(line: &[&str], pane: Option<u32>) -> ClientMessage {
+    ClientMessage::Command {
+        args: args(line),
+        pane,
+    }
+}
+
+/// The error of the next message, which must be a `CommandResult`.
+pub(super) async fn result(rx: &mut mpsc::Receiver<ServerMessage>) -> Option<String> {
+    match recv(rx).await {
+        ServerMessage::CommandResult { error } => error,
+        other => panic!("expected a command result, got {other:?}"),
+    }
+}
+
+/// Whether `update` draws `ch` at `row`, `col`.
+pub(super) fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
+    keys::cell_at(update, row, col).is_some_and(|cell| cell.ch == ch)
 }
 
 fn attach_session(target: &str, size: Size) -> ClientMessage {
@@ -404,8 +527,7 @@ async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
         },
     ];
     let rig = Rig::start_budgeted(queued, 1);
-    rig.settle().await;
-    let mut pane = rig.pane(PANE);
+    let mut pane = rig.pane(PANE).await;
     let mut writes = Vec::new();
     while writes.len() < 5 {
         writes.push(next_write(&mut pane).await);
@@ -424,7 +546,10 @@ async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
 #[test]
 fn a_batch_of_turns_stops_when_a_frame_is_due() {
     let (state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let mut state = state.with_feed_budget(1);
+    let mut state = state.with_limits(Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    });
     let (tx, _outbox) = mpsc::channel(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
@@ -451,3 +576,4 @@ mod message;
 mod pulse;
 mod reload;
 mod session;
+mod spawn;

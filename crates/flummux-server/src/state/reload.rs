@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
-use super::State;
+use super::{Effect, State};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::model::ClientId;
 use crate::settings::{LoadError, ServerConfig};
@@ -23,20 +23,6 @@ pub(super) struct PendingReload {
 /// What `source-file` tells a requester whose reload was replaced before
 /// it finished.
 const SUPERSEDED: &str = "superseded by a later source-file";
-
-/// Work the state needs the event loop to do, because the state itself never
-/// waits on the disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Effect {
-    /// Read and resolve this file on a blocking task, then report back with
-    /// `StateMsg::ConfigLoaded` carrying the same `seq`.
-    LoadConfig {
-        /// Which request this is: only the latest one's result is used.
-        seq: u64,
-        /// The file to read.
-        source: ConfigSource,
-    },
-}
 
 /// What the server knows about its own configuration file and environment.
 #[derive(Debug, Clone, Default)]
@@ -93,10 +79,10 @@ impl State {
         Ok(Outcome::ReloadQueued)
     }
 
-    /// Tells `requester`, if there is one, how its reload went: `Ok` with
-    /// what to show on success, `Err` with why it failed. Every requester is
-    /// told exactly once.
-    fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
+    /// Tells `requester`, if there is one, how its request went: `Ok` with
+    /// what to show on success, `Err` with why it failed. A reload's and a
+    /// pane start's requesters are told this way, each exactly once.
+    pub(super) fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
         match requester {
             Some(Requester::Attached(client)) => {
                 let (Ok(text) | Err(text)) = result;
@@ -110,11 +96,6 @@ impl State {
             }
             None => {}
         }
-    }
-
-    /// The work queued since the last call, for the event loop to carry out.
-    pub(crate) fn take_effects(&mut self) -> Vec<Effect> {
-        std::mem::take(&mut self.effects)
     }
 
     /// `$SHELL`, which loading a configuration needs.
@@ -207,11 +188,21 @@ mod tests {
         }
     }
 
-    fn load(seq: u64, path: &str) -> Effect {
-        Effect::LoadConfig {
-            seq,
-            source: source(path),
-        }
+    /// The load of `path` that request `seq` queues.
+    fn load(seq: u64, path: &str) -> (u64, ConfigSource) {
+        (seq, source(path))
+    }
+
+    /// The loads queued since the last look, in order.
+    fn loads(h: &mut Harness) -> Vec<(u64, ConfigSource)> {
+        h.state
+            .take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::LoadConfig { seq, source } => Some((seq, source)),
+                Effect::StartPane(_) => None,
+            })
+            .collect()
     }
 
     fn source_file(path: Option<&str>) -> Command {
@@ -269,7 +260,7 @@ mod tests {
             );
             let explicit = h.run(agent(1), source_file(Some("/x.toml")));
             assert!(matches!(explicit, Err(CommandError::Denied(_))));
-            assert_eq!(h.state.take_effects(), []);
+            assert_eq!(loads(&mut h), []);
             assert!(h.run(human(1), source_file(None)).is_ok());
         }
     }
@@ -280,8 +271,8 @@ mod tests {
         let before = h.state.config.clone();
         let outcome = h.run(human(1), source_file(None)).unwrap();
         assert_eq!(outcome, Outcome::ReloadQueued);
-        assert_eq!(h.state.take_effects(), [load(1, "/etc/flummux.toml")]);
-        assert_eq!(h.state.take_effects(), []);
+        assert_eq!(loads(&mut h), [load(1, "/etc/flummux.toml")]);
+        assert_eq!(loads(&mut h), []);
         assert_eq!(h.state.config, before);
     }
 
@@ -290,7 +281,7 @@ mod tests {
         let mut h = reloading(Some("/own.toml"), Some("/h"));
         let queued = |h: &mut Harness, path: Option<&str>| {
             h.run(human(1), source_file(path)).unwrap();
-            h.state.take_effects()
+            loads(h)
         };
         assert_eq!(queued(&mut h, Some("~/x.toml")), [load(1, "/h/x.toml")]);
         assert_eq!(
@@ -303,7 +294,7 @@ mod tests {
             relative.to_string(),
             "source-file needs an absolute path: x.toml"
         );
-        assert_eq!(h.state.take_effects(), []);
+        assert_eq!(loads(&mut h), []);
 
         let mut bare = reloading(None, None);
         let missing = bare.run(human(1), source_file(None)).unwrap_err();
@@ -315,7 +306,7 @@ mod tests {
             homeless.to_string(),
             "source-file needs an absolute path: ~/x.toml"
         );
-        assert_eq!(bare.state.take_effects(), []);
+        assert_eq!(loads(&mut bare), []);
     }
 
     #[test]
@@ -369,12 +360,7 @@ mod tests {
         let mut h = reloading(Some("/own.toml"), None);
         h.run(human(1), source_file(None)).unwrap();
         h.run(human(1), source_file(None)).unwrap();
-        let seqs: Vec<u64> = h
-            .state
-            .take_effects()
-            .into_iter()
-            .map(|Effect::LoadConfig { seq, .. }| seq)
-            .collect();
+        let seqs: Vec<u64> = loads(&mut h).into_iter().map(|(seq, _)| seq).collect();
         assert_eq!(seqs, [1, 2]);
         let older = config_from("[options]\nbase-index = 5\n");
         let newer = config_from("[options]\nbase-index = 7\n");
@@ -404,7 +390,7 @@ mod tests {
     fn reload_from_key_shows_result() {
         let (mut h, _outbox) = viewing_reloader();
         h.run(human(1), source_file_from(1)).unwrap();
-        assert_eq!(h.state.take_effects().len(), 1, "one load was queued");
+        assert_eq!(loads(&mut h).len(), 1, "one load was queued");
         let pending = h
             .state
             .pending_reload
