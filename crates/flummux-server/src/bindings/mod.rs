@@ -107,8 +107,10 @@ pub(crate) struct Bound {
 /// The prefix keys and what each key typed after them does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyTable {
-    /// The prefix keys as bytes. The first is the one `send-prefix` sends.
-    prefixes: Vec<u8>,
+    /// The prefix key as a byte: the one `send-prefix` sends.
+    prefix: u8,
+    /// The second prefix key as a byte, if `prefix2` is set.
+    prefix2: Option<u8>,
     /// What each key typed after the prefix is bound to.
     bound: HashMap<Key, Bound>,
     /// What each key typed without the prefix is bound to.
@@ -125,24 +127,20 @@ pub(crate) struct KeyTable {
     warnings: Vec<String>,
 }
 
-/// The prefix key named by `text`, or `None` for `none` where `optional`.
-fn parse_prefix(text: &str, option: &str, optional: bool) -> Result<Option<u8>, SettingsError> {
+/// The prefix key named by `text`, which must be one byte.
+fn parse_prefix(text: &str, option: &str) -> Result<u8, SettingsError> {
     let at = format!("[options] {option}");
     if text == "none" {
-        return if optional {
-            Ok(None)
-        } else {
-            Err(SettingsError {
-                at,
-                message: "a prefix key is required".into(),
-            })
-        };
+        return Err(SettingsError {
+            at,
+            message: "a prefix key is required".into(),
+        });
     }
     let key: Key = text.parse().map_err(|e: KeyNameError| SettingsError {
         at: at.clone(),
         message: e.to_string(),
     })?;
-    key.single_byte().map(Some).ok_or(SettingsError {
+    key.single_byte().ok_or(SettingsError {
         at,
         message: format!("{text:?} is not a key that sends one byte"),
     })
@@ -233,9 +231,12 @@ impl KeyTable {
         escape_time_ms: u32,
         specs: &[BindingSpec],
     ) -> Result<KeyTable, SettingsError> {
-        let mut prefixes = Vec::from_iter(parse_prefix(prefix, "prefix", false)?);
-        let prefix2 = parse_prefix(prefix2, "prefix2", true)?;
-        prefixes.extend(prefix2);
+        let prefix = parse_prefix(prefix, "prefix")?;
+        let prefix2 = if prefix2 == "none" {
+            None
+        } else {
+            Some(parse_prefix(prefix2, "prefix2")?)
+        };
         let mut bound = HashMap::new();
         let mut root = HashMap::new();
         let mut set_by: HashMap<Key, &Origin> = HashMap::new();
@@ -281,7 +282,8 @@ impl KeyTable {
         }
         let warnings = clashes.into_iter().map(|(_, warning)| warning).collect();
         Ok(KeyTable {
-            prefixes,
+            prefix,
+            prefix2,
             bound,
             root,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
@@ -333,17 +335,17 @@ impl KeyTable {
 
     /// Whether `byte` is one of the prefix keys.
     pub(crate) fn is_prefix(&self, byte: u8) -> bool {
-        self.prefixes.contains(&byte)
+        byte == self.prefix || self.prefix2 == Some(byte)
     }
 
-    /// The byte `send-prefix` sends: the first prefix key.
+    /// The byte `send-prefix` sends.
     pub(crate) fn prefix(&self) -> u8 {
-        self.prefixes.first().copied().unwrap_or_default()
+        self.prefix
     }
 
     /// The byte `send-prefix -2` sends, if `prefix2` is set.
     pub(crate) fn prefix2(&self) -> Option<u8> {
-        self.prefixes.get(1).copied()
+        self.prefix2
     }
 
     /// What the user should be told about the table: default keys that the
