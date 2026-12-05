@@ -44,6 +44,11 @@ If the `flummux` on `$PATH` is not the one you run (another program of the
 same name, or a build other than the server's), pass its path as `bin`:
 `setup({ bin = "~/path/to/flummux/target/release/flummux" })`.
 
+A leading `~` or `~/` in `bin` becomes your home directory. Nothing else is
+expanded: `~name`, `$VAR`, `*`, `[...]`, `{a,b}` and `%` are part of the
+path as written. To use an environment variable, build the string in Lua,
+for example `bin = vim.env.CARGO_TARGET_DIR .. "/release/flummux"`.
+
 ## flummux side
 
 flummux has to send the keys to Neovim when it is the foreground program. See
