@@ -64,7 +64,9 @@ const ROOT_BINDINGS: &str = "[root-bindings]\n\"M-x\" = \"next-window\"\nF5 = \"
 ///   bytes of `data`.
 ///
 /// A byte past the end of `data` reads as 0. The clock is one base instant
-/// plus offsets, so the run depends only on `data`.
+/// plus offsets, so the run depends only on `data`. If the table for `flags`
+/// cannot be built, the body returns at once; this module's tests check that
+/// every combination of flags builds one.
 ///
 /// # Panics
 ///
@@ -80,7 +82,9 @@ const ROOT_BINDINGS: &str = "[root-bindings]\n\"M-x\" = \"next-window\"\nF5 = \"
 ///   was decoded.
 pub fn decode_keys(data: &[u8]) {
     let mut input = FuzzInput::new(data);
-    let keys = table(input.byte());
+    let Some(keys) = table(input.byte()) else {
+        return;
+    };
     let mut run = Run::new(&keys);
     while !input.is_empty() {
         match input.byte() {
@@ -186,12 +190,9 @@ impl<'a> Run<'a> {
 }
 
 /// The key table for `flags` (see [`decode_keys`]), built from a config the
-/// way the server builds it.
-#[expect(
-    clippy::expect_used,
-    reason = "the config is fixed but for the flags, and every_flag_combination_builds_its_table builds it for each of them"
-)]
-fn table(flags: u8) -> KeyTable {
+/// way the server builds it, or `None` if that config fails to parse or
+/// resolve.
+fn table(flags: u8) -> Option<KeyTable> {
     let mut text = format!(
         "[options]\nmouse = {}\nfocus-events = {}\n",
         flags & MOUSE != 0,
@@ -203,19 +204,21 @@ fn table(flags: u8) -> KeyTable {
     if flags & ROOT != 0 {
         text.push_str(ROOT_BINDINGS);
     }
-    let config = flummux_config::parse(&text).expect("the fuzz config parses");
-    let specs = config.bindings().expect("the fuzz bindings resolve");
+    let config = flummux_config::parse(&text).ok()?;
+    let specs = config.bindings().ok()?;
     let options = &config.options;
-    KeyTable::from_specs(
+    let keys = KeyTable::from_specs(
         &options.prefix,
         &options.prefix2,
         options.repeat_time,
         options.escape_time,
         &specs,
     )
-    .expect("the fuzz key table builds")
-    .with_mouse(options.mouse)
-    .with_focus_events(options.focus_events)
+    .ok()?;
+    Some(
+        keys.with_mouse(options.mouse)
+            .with_focus_events(options.focus_events),
+    )
 }
 
 /// Whether every byte of `sub` appears in `of`, in order, each matched to a
@@ -251,7 +254,7 @@ mod tests {
     #[test]
     fn every_flag_combination_builds_its_table() {
         for flags in 0..16 {
-            let keys = table(flags);
+            let keys = table(flags).unwrap_or_else(|| panic!("flags {flags}: no key table"));
             assert_eq!(keys.decodes_all(), flags & 0b111 != 0, "flags {flags}");
             assert_eq!(keys.is_prefix(0x01), flags & 8 != 0, "flags {flags}");
         }
@@ -259,7 +262,7 @@ mod tests {
 
     #[test]
     fn pending_stays_bounded_over_a_long_csi() {
-        let keys = table(4);
+        let keys = table(4).expect("flags 4 build a table");
         let mut decoder = PrefixDecoder::default();
         let mut bytes = b"\x1b[<".to_vec();
         bytes.extend([b'1'; 1000]);
@@ -270,7 +273,7 @@ mod tests {
 
     #[test]
     fn pending_len_counts_typed_bytes_and_csi_params() {
-        let keys = table(4);
+        let keys = table(4).expect("flags 4 build a table");
         let mut decoder = PrefixDecoder::default();
         let mut bytes = b"\x1b\x1b[<".to_vec();
         bytes.extend([b'1'; 30]);
