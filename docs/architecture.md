@@ -227,16 +227,16 @@ its program was last told, because the program wrote it for that size.
 
 `settle_sizes` fits only each session's active window. The panes of a hidden
 window keep their size, program and screen alike, until the window is shown,
-and are then fitted once, to the size they have by then. They cannot be fitted
-earlier with only one half changed: the emulator clamps drawing to its own
-size, and the alternate screen is cut or padded rather than reflowed, so a
-program told a size its screen lacks would be drawn wrong. This departs from
-tmux, which resizes hidden windows at once. The cost: a program in a hidden
-window keeps its old size until the window is shown, and is then told the final
-size once. A command that reads a pane's content or size (a future
-`capture-pane`, the MCP read tools of milestone 4) sees the applied size,
-which for a pane in a hidden window is the size it was last given: at spawn,
-or when its window was last on show.
+and are then fitted once, to the size their layout gives them by then. They
+cannot be fitted earlier with only one half changed: the emulator clamps
+drawing to its own size, and the alternate screen is cut or padded rather than
+reflowed, so a program told a size its screen lacks would be drawn wrong. This
+departs from tmux, which resizes hidden windows at once. The cost: a program
+in a hidden window keeps its old size until the window is shown, and is then
+told the final size once. A command that reads a pane's content or size (a
+future `capture-pane`, the MCP read tools of milestone 4) sees the applied
+size, which for a pane in a hidden window is the size it was last given: at
+spawn, or when its window was last on show.
 
 Measured on an Apple M2, release build, best of three, each batch ending with
 the render that the event loop runs. Panes are 200 columns wide, "short" lines
@@ -362,8 +362,8 @@ state and exits, and the thread ends with the process.
   before any gets a second. While output is being fed the server renders
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
-- Pane sizes are applied once per batch, in the render that ends it, so the
-  latest size wins.
+- Pane sizes are applied at most once per batch, in the render that ends it
+  (a hidden window's only once it is shown), so the latest size wins.
 
 This rules out a whole class of deadlock and race bugs.
 
