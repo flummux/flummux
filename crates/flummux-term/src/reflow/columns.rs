@@ -17,7 +17,7 @@ use crate::terminal::CursorState;
 
 /// The cursor while lines move: its row can go above the screen, and its
 /// column past the last one.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Point {
     row: i64,
     col: usize,
@@ -25,6 +25,7 @@ struct Point {
 }
 
 /// What a width change works on.
+#[derive(Clone, Copy)]
 struct Width {
     cols: usize,
     rows: usize,
@@ -109,6 +110,27 @@ fn to_i64(n: usize) -> i64 {
 pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
     let rows = usize::from(screen.grid.rows());
     let old_cols = usize::from(screen.grid.cols());
+    let (mut state, lines) = prepare(screen, cols);
+    let lines = if state.cols > old_cols {
+        grow(&mut state, lines)
+    } else {
+        shrink(&mut state, lines)
+    };
+    let history_len = lines.len() - rows;
+    let mut lines = lines.into_iter().map(row);
+    screen.history.refill(lines.by_ref().take(history_len));
+    screen.history.set_offset(state.offset);
+    screen.grid.set_rows(lines.collect(), cols);
+    *screen.cursor = cursor_state(state.cursor);
+    let last_col = cols - 1;
+    screen.saved.col = screen.saved.col.min(last_col);
+}
+
+/// Takes `screen`'s history and grid as lines of slots, with what changing
+/// them to `cols` columns works on. Below two columns, wide characters
+/// become `?` first (X2) and the cursor moves with them.
+fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
+    let rows = usize::from(screen.grid.rows());
     let mut lines: Vec<Vec<Slot>> = screen
         .history
         .take_newest(screen.history.len(), screen.grid.cols())
@@ -125,7 +147,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
             }
         }
     }
-    let mut state = Width {
+    let state = Width {
         cols: usize::from(cols),
         rows,
         reflow: screen.reflow,
@@ -138,19 +160,7 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
         limit: screen.history.limit(),
         cursor_carried: false,
     };
-    let lines = if state.cols > old_cols {
-        grow(&mut state, lines)
-    } else {
-        shrink(&mut state, lines)
-    };
-    let history_len = lines.len() - rows;
-    let mut lines = lines.into_iter().map(row);
-    screen.history.refill(lines.by_ref().take(history_len));
-    screen.history.set_offset(state.offset);
-    screen.grid.set_rows(lines.collect(), cols);
-    *screen.cursor = cursor_state(state.cursor);
-    let last_col = cols - 1;
-    screen.saved.col = screen.saved.col.min(last_col);
+    (state, lines)
 }
 
 fn cursor_state(point: Point) -> CursorState {
@@ -337,13 +347,21 @@ fn pull_down(state: &mut Width, out: &mut Vec<Vec<Slot>>, up: usize) {
 }
 
 /// Narrows `lines`, moving what no longer fits onto the next line when it
-/// continues there and onto a new line otherwise.
+/// continues there and onto a new line otherwise. The oldest lines, whose
+/// rows the history limit would all drop, are skipped rather than split.
 fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
+    let first = first_kept(state, &lines);
+    shrink_from(state, lines, first)
+}
+
+/// Narrows `lines` from line `first` on, as [`shrink`] does; the lines
+/// before it are dropped unsplit.
+fn shrink_from(state: &mut Width, lines: Vec<Vec<Slot>>, first: usize) -> Vec<Vec<Slot>> {
     state.take_pending_wrap();
     let count = lines.len();
-    let mut out: Vec<Vec<Slot>> = Vec::with_capacity(count);
+    let mut out: Vec<Vec<Slot>> = Vec::with_capacity(count - first);
     let mut carried: Option<Vec<Slot>> = None;
-    for (index, mut line) in lines.into_iter().enumerate() {
+    for (index, mut line) in lines.into_iter().enumerate().skip(first) {
         let below = count - 1 - index;
         if let Some(mut front) = carried.take() {
             if state.is_cursor_line(below) && !mem::take(&mut state.cursor_carried) {
@@ -359,6 +377,38 @@ fn shrink(state: &mut Width, lines: Vec<Vec<Slot>>) -> Vec<Vec<Slot>> {
     state.offset = state.offset.min(out.len() - state.rows);
     settle_cursor(state, &out);
     out
+}
+
+/// The first line narrowing has to split: the newest line that is not
+/// under the cursor's, that the line before it does not continue onto,
+/// and from which on the cells shown are sure to fill the `rows + limit`
+/// rows kept, so every row of the lines before it would be dropped. 0
+/// when no line qualifies, or when the screen does not reflow.
+fn first_kept(state: &Width, lines: &[Vec<Slot>]) -> usize {
+    if !state.reflow {
+        return 0;
+    }
+    let needed = (state.rows + state.limit).saturating_sub(1) * state.cols;
+    let mut shown = 0;
+    for (above, pair) in lines.windows(2).enumerate().rev() {
+        if shown <= needed {
+            shown += pair[1].iter().filter(|s| s.shows()).count();
+        }
+        let below = lines.len() - 2 - above;
+        if shown > needed && !state.is_under_cursor(below) && ends_line(&pair[0]) {
+            return above + 1;
+        }
+    }
+    0
+}
+
+/// Whether `line` ends where it does: its last cell with content neither
+/// wraps nor is padding, so nothing of it is carried onto the next line.
+fn ends_line(line: &[Slot]) -> bool {
+    line.iter()
+        .rev()
+        .find(|s| !s.is_empty())
+        .is_some_and(|s| !s.wrap && !s.padding)
 }
 
 /// Splits `line` into lines of the new width, pushing them to `out`.
@@ -472,3 +522,6 @@ fn settle_cursor(state: &mut Width, out: &[Vec<Slot>]) {
         state.cursor = state.clamp(state.cursor);
     }
 }
+
+#[cfg(test)]
+mod tests;
