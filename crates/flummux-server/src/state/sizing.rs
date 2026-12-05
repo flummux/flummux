@@ -4,6 +4,8 @@
 //! see the new geometry. Panes are fitted to their layouts once per render,
 //! by `State::settle_sizes`, so a burst of size changes reflows each pane
 //! once, to its final size, and a pane's PTY and screen change together.
+//! Only the window on show is fitted: a hidden window's panes keep their size
+//! until it is shown.
 
 use flummux_protocol::Size;
 
@@ -68,20 +70,29 @@ impl State {
         }
     }
 
-    /// Resizes every pane, in every session, whose size differs from what
-    /// its layout gives it, and marks the sessions whose panes changed. A
-    /// pane that is gone keeps its old size.
+    /// Resizes every pane of every session's active window whose size
+    /// differs from what its layout gives it, and marks the sessions whose
+    /// panes changed. A pane that is gone keeps its old size.
+    ///
+    /// A hidden window is left alone: its panes, program and screen alike,
+    /// keep the size they were last given (at spawn, or when the window was
+    /// last on show) until it is next shown, and are then fitted once, to the
+    /// size it has by then. The screen cannot be at another size from its
+    /// PTY, because it clamps what a program draws and cuts the alternate
+    /// screen rather than reflowing it. Whatever reads a pane's size or
+    /// screen sees this applied size.
     pub(super) fn settle_sizes(&mut self) {
         for session in self.sessions.values_mut() {
-            for window in session.windows.values_mut() {
-                for (id, size) in window.pane_sizes() {
-                    let Some(pane) = window.panes.get_mut(&id).filter(|p| p.size != size) else {
-                        continue;
-                    };
-                    match offer_resize(pane, size) {
-                        Resize::Done => session.dirty = true,
-                        Resize::Gone => {}
-                    }
+            let Some(window) = session.windows.get_mut(&session.active) else {
+                continue;
+            };
+            for (id, size) in window.pane_sizes() {
+                let Some(pane) = window.panes.get_mut(&id).filter(|p| p.size != size) else {
+                    continue;
+                };
+                match offer_resize(pane, size) {
+                    Resize::Done => session.dirty = true,
+                    Resize::Gone => {}
                 }
             }
         }
@@ -97,7 +108,7 @@ mod tests {
         type_into,
     };
     use super::*;
-    use crate::command::Outcome;
+    use crate::command::{Outcome, WindowTarget};
     use crate::model::{ClientId, PaneId};
     use crate::screen::new_screen;
 
@@ -282,6 +293,58 @@ mod tests {
             ]
         );
         assert!(!h.state.is_animating());
+    }
+
+    /// Shows window index `index` of `$0` as client 1's human.
+    fn show(h: &mut Harness, index: u32) {
+        let cmd = Command::SelectWindow {
+            session: SessionId(0),
+            target: WindowTarget::Index(index),
+        };
+        h.run(human(1), cmd).unwrap();
+    }
+
+    #[test]
+    fn showing_a_hidden_window_tells_its_program_the_final_size_exactly_once() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, false);
+        h.print_lines(1, 100);
+        h.requests(1);
+        for size in [Size::new(60, 20), Size::new(70, 22)] {
+            h.resize(1, size).unwrap();
+            h.state.render_dirty();
+            assert_eq!(h.requests(1), NOTHING, "told {size:?} while hidden");
+            assert_eq!(
+                (h.pane(1).size, h.pane(1).screen.size()),
+                (Size::new(80, 24), Size::new(80, 24)),
+                "a hidden pane reads at its applied size",
+            );
+        }
+        show(&mut h, 1);
+        assert_eq!(h.requests(1), NOTHING, "told before the render");
+        h.state.render_dirty();
+        assert_eq!(h.requests(1), [PaneRequest::Resize(Size::new(70, 22))]);
+        assert_eq!(
+            (h.pane(1).size, h.pane(1).screen.size()),
+            (Size::new(70, 22), Size::new(70, 22))
+        );
+        h.state.mark_dirty(SessionId(0));
+        h.state.render_dirty();
+        assert_eq!(h.requests(1), NOTHING, "told again at a later render");
+    }
+
+    #[test]
+    fn a_window_shown_and_hidden_in_one_batch_is_not_fitted() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, false);
+        h.requests(1);
+        h.resize(1, Size::new(60, 20)).unwrap();
+        h.state.render_dirty();
+        show(&mut h, 1);
+        show(&mut h, 0);
+        h.state.render_dirty();
+        assert_eq!(h.requests(1), NOTHING);
+        assert_eq!(h.pane(1).size, Size::new(80, 24));
     }
 
     #[test]

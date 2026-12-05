@@ -92,7 +92,8 @@ impl Highlight {
     }
 }
 
-/// A window: panes arranged by a layout, one of them active.
+/// A window: panes arranged by a layout, one of them active. Its panes
+/// follow the layout's sizes only while it is its session's active window.
 pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,

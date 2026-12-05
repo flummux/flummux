@@ -569,6 +569,7 @@ mod tests {
     /// Two split panes in window `@0`, with `%1` broken out as a human.
     fn broken_second_pane(focus: bool) -> (Harness, mpsc::Receiver<ServerMessage>) {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+        h.requests(0);
         let outcome = h.run(human(1), break_pane(1, focus));
         assert!(matches!(outcome, Ok(Outcome::PaneBroken { window: W1 })));
         (h, rx)
@@ -585,11 +586,19 @@ mod tests {
         assert_eq!(h.focus_of(0), (P0, None));
         h.settle();
         assert_eq!(h.pane(1).size, Size::new(80, 24));
-        assert_eq!(
-            h.requests(0).last(),
-            Some(&PaneRequest::Resize(Size::new(80, 24)))
-        );
         assert_eq!(h.requests(1), [PaneRequest::Resize(Size::new(80, 24))]);
+        assert_eq!(h.requests(0), []);
+        assert_eq!(h.pane(0).size, Size::new(40, 24));
+        h.run(
+            human(1),
+            Command::SelectWindow {
+                session: SessionId(0),
+                target: WindowTarget::Index(0),
+            },
+        )
+        .unwrap();
+        h.settle();
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
     }
 
     #[test]
