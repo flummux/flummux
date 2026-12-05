@@ -194,6 +194,16 @@ the cells that changed since the last frame. The client turns those cells into
 escape sequences for the host terminal with `crossterm`. Clients stay thin and
 hold no layout logic.
 
+The client paints on a dedicated thread that is the only writer to the host
+terminal. The loop that forwards input hands it two slots: the unpainted
+frame, into which newer frames are folded so it never holds more than one
+screen of cells, and the latest host modes. A terminal that stops reading
+never holds up input or a detach, and the client's pending output stays
+bounded however long the stall lasts. One path is left as it is: after a stop
+signal, if the terminal never reads again, the paint thread stays blocked in
+its write and cannot be joined; the client restores the terminal's termios
+state and exits, and the thread ends with the process.
+
 ### Concurrency: tokio, with an actor owning the state
 
 `rmcp` requires `tokio`, and we use it throughout.

@@ -1,6 +1,6 @@
 //! The attached loop: raw input goes to the server, frames come back.
 
-use crate::paint::Painter;
+use crate::renderer::Renderer;
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
@@ -9,9 +9,10 @@ use flummux_protocol::{
 use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::UnixStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 /// What to attach to.
@@ -86,23 +87,8 @@ pub enum ClientError {
 /// Capacity of the queue between the socket reader task and the loop.
 const SERVER_QUEUE: usize = 16;
 
-/// Raw mode plus the painter's mode mirror, undone together.
-///
-/// Fields drop in declaration order after `drop` runs, so the modes are reset
-/// first and raw mode is left last. Doing it in `Drop` covers early returns
-/// and panics, not just the normal exit.
-struct HostTerminal {
-    painter: Painter,
-    _guard: TerminalGuard,
-}
-
-impl Drop for HostTerminal {
-    fn drop(&mut self) {
-        if let Err(e) = self.painter.reset_modes(&mut io::stdout()) {
-            tracing::warn!(error = %e, "failed to reset terminal modes");
-        }
-    }
-}
+/// How long a stop waits for the teardown to reach the terminal.
+const STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn request(target: AttachTarget, size: Size) -> ClientMessage {
     match target {
@@ -121,37 +107,42 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 /// must already be done, and runs until the attachment ends.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
-/// and [`AttachOutcome::LostTty`] rather than killing the process. The
-/// terminal is restored on every exit path, including those signals and
-/// panics. Nothing is printed here; the caller reports the outcome once the
-/// terminal is back.
+/// and [`AttachOutcome::LostTty`] rather than killing the process. Raw mode
+/// is left on every exit path, including those signals and panics, and the
+/// paint thread writes the rest of the teardown on each of them unless the
+/// terminal has stopped reading. Every write to the terminal goes through
+/// the paint thread, which prints the outcome's exit line once the alternate
+/// screen is left, and nothing on an error. The request is sent only once
+/// the terminal has entered the alternate screen, so a terminal that cannot
+/// be written to fails before the server starts a session. A stop ends the
+/// attachment within a second even if the terminal never reads again; the
+/// paint thread, blocked in its write, then ends with the process.
 ///
 /// # Errors
 ///
-/// Fails if the terminal cannot enter raw mode, the connection breaks while
-/// the request is sent, the server refuses it, or sends an undecodable
-/// message.
+/// Fails if the terminal cannot enter raw mode or be written to, the
+/// connection breaks while the request is sent, or the server refuses it or
+/// sends an undecodable message.
 pub async fn attach(
-    mut stream: UnixStream,
+    stream: UnixStream,
     target: AttachTarget,
 ) -> Result<AttachOutcome, ClientError> {
     // Registered before the first size read so a resize in between is not
     // lost, and before raw mode so SIGTERM and SIGHUP end the loop instead of
     // the process.
     let signals = HostSignals::register()?;
-    let mut term = HostTerminal {
-        painter: Painter::new(),
-        _guard: TerminalGuard::enter()?,
-    };
+    // Dropped last, so raw mode is left only once the paint thread has been
+    // joined or left behind.
+    let _raw = TerminalGuard::enter()?;
     let size = host_size();
-    write_message(&mut stream, &request(target, size)).await?;
     let (events, watcher) = signals.spawn(size);
     let result = run_attached(
         stream,
+        request(target, size),
         tokio::io::stdin(),
-        &mut io::stdout(),
+        io::stdout(),
         events,
-        &mut term.painter,
+        STOP_GRACE,
     )
     .await;
     watcher.abort();
@@ -227,26 +218,21 @@ async fn send<W: AsyncWrite + Unpin>(
 }
 
 /// Handles one server message; `Some` ends the attachment.
-fn handle_server<O: Write>(
-    msg: ServerMessage,
-    session: &str,
-    out: &mut O,
-    painter: &mut Painter,
-) -> Result<Option<AttachOutcome>, ClientError> {
+fn handle_server(msg: ServerMessage, session: &str, renderer: &Renderer) -> Option<AttachOutcome> {
     match msg {
-        ServerMessage::Frame(frame) => painter.paint(out, &frame)?,
+        ServerMessage::Frame(frame) => renderer.frame(frame),
         ServerMessage::Detached { reason } => {
             let session = session.to_owned();
-            return Ok(Some(match reason {
+            return Some(match reason {
                 DetachReason::Requested => AttachOutcome::Detached { session },
                 DetachReason::SessionExited => AttachOutcome::SessionExited { session },
                 DetachReason::ServerExiting => AttachOutcome::ServerExiting,
-            }));
+            });
         }
         ServerMessage::HostModes {
             mouse,
             focus_events,
-        } => painter.set_host_modes(out, mouse, focus_events)?,
+        } => renderer.host_modes(mouse, focus_events),
         // After attaching, the server reports refused input or resizes with
         // Error and carries on; ending the session over one would be wrong.
         ServerMessage::Error { message } => {
@@ -254,7 +240,7 @@ fn handle_server<O: Write>(
         }
         other => tracing::warn!(?other, "ignoring unexpected server message"),
     }
-    Ok(None)
+    None
 }
 
 /// Waits for the server to confirm the attachment and returns the session name.
@@ -269,52 +255,98 @@ async fn await_attached(reader: &mut ServerReader) -> Result<Option<String>, Cli
     }
 }
 
-/// The testable core: the request is already sent on `conn`. Runs until the
-/// attachment ends, by the server or by a stop in `events`, then resets the
-/// terminal modes the frames turned on. `events` also carries host resizes.
-pub(crate) async fn run_attached<S, I, O>(
+/// The testable core. Paints to `out` on its own thread, sends `request` on
+/// `conn` once the thread has entered the alternate screen, and runs until
+/// the attachment ends, by the server, by a stop in `events` or by the
+/// terminal failing, then has the thread write the teardown. `events` also
+/// carries host resizes.
+///
+/// After a stop it waits at most `grace` for the teardown; otherwise it waits
+/// until the teardown is written, unless a stop arrives meanwhile. A failure
+/// to write the teardown is returned as the error, unless the attachment
+/// already ended with one.
+pub(crate) async fn run_attached<S, I, W>(
     conn: S,
+    request: ClientMessage,
     input: I,
-    out: &mut O,
+    out: W,
     events: HostEvents,
-    painter: &mut Painter,
+    grace: Duration,
 ) -> Result<AttachOutcome, ClientError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     I: AsyncRead + Unpin,
-    O: Write,
+    W: Write + Send + 'static,
 {
-    let (read, write) = tokio::io::split(conn);
-    let reader = ServerReader::spawn(read);
-    let result = event_loop(reader, write, input, out, events, painter).await;
-    if let Err(e) = painter.reset_modes(out) {
-        tracing::warn!(error = %e, "failed to reset terminal modes");
+    let mut renderer = Renderer::spawn(out, grace)?;
+    let HostEvents { size, stop } = events;
+    let mut stop = std::pin::pin!(stopped(stop));
+    let result = tokio::select! {
+        result = request_and_run(conn, &request, input, size, &mut renderer) => result,
+        outcome = &mut stop => {
+            renderer.close(Some(&outcome));
+            return Ok(outcome);
+        }
+    };
+    renderer.close(result.as_ref().ok());
+    tokio::select! {
+        () = renderer.ended() => {}
+        _ = &mut stop => return result,
     }
-    result
+    match renderer.failure() {
+        Some(failure) if result.is_ok() => Err(ClientError::Io(failure)),
+        _ => result,
+    }
+}
+
+/// The error for a paint thread that stopped painting on its own, which it
+/// only does when writing to the terminal failed.
+fn terminal_failed(renderer: &mut Renderer) -> ClientError {
+    ClientError::Io(renderer.take_failure())
+}
+
+/// Sends `request` once the paint thread has entered the alternate screen,
+/// then runs the attachment until it ends. A terminal that fails that first
+/// write fails the attachment before the request goes out, so the server
+/// never starts a session for a client that cannot show it.
+async fn request_and_run<S, I>(
+    conn: S,
+    request: &ClientMessage,
+    input: I,
+    size: watch::Receiver<Size>,
+    renderer: &mut Renderer,
+) -> Result<AttachOutcome, ClientError>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    I: AsyncRead + Unpin,
+{
+    if !renderer.entered().await {
+        renderer.stopped_painting().await;
+        return Err(terminal_failed(renderer));
+    }
+    let (read, mut write) = tokio::io::split(conn);
+    write_message(&mut write, request).await?;
+    event_loop(ServerReader::spawn(read), write, input, size, renderer).await
 }
 
 /// Runs the attachment over the connection's two directions until it ends.
-async fn event_loop<W, I, O>(
+async fn event_loop<W, I>(
     mut reader: ServerReader,
     mut write: W,
     mut input: I,
-    out: &mut O,
-    events: HostEvents,
-    painter: &mut Painter,
+    mut size: watch::Receiver<Size>,
+    renderer: &mut Renderer,
 ) -> Result<AttachOutcome, ClientError>
 where
     W: AsyncWrite + Unpin,
     I: AsyncRead + Unpin,
-    O: Write,
 {
-    let HostEvents { mut size, stop } = events;
-    let mut stop = std::pin::pin!(stopped(stop));
     let session = tokio::select! {
         reply = await_attached(&mut reader) => match reply? {
             Some(session) => session,
             None => return Ok(AttachOutcome::LostServer),
         },
-        outcome = &mut stop => return Ok(outcome),
+        () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
     };
     let mut buf = [0u8; 4096];
     let mut input_open = true;
@@ -324,7 +356,7 @@ where
             msg = reader.next() => match msg? {
                 None => return Ok(AttachOutcome::LostServer),
                 Some(msg) => {
-                    if let Some(outcome) = handle_server(msg, &session, out, painter)? {
+                    if let Some(outcome) = handle_server(msg, &session, renderer) {
                         return Ok(outcome);
                     }
                     continue;
@@ -344,11 +376,11 @@ where
                 resizes_open = false;
                 continue;
             },
-            outcome = &mut stop => return Ok(outcome),
+            () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
         let sent = tokio::select! {
             sent = send(&mut write, &outgoing) => sent?,
-            outcome = &mut stop => return Ok(outcome),
+            () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
         };
         if !sent {
             return Ok(AttachOutcome::LostServer);
@@ -359,20 +391,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::test_terminal::{Probe, TestTerminal};
     use flummux_protocol::{
         Cell, CellRun, Cursor, DetachReason, FrameUpdate, TermModes, read_message, write_message,
     };
     use std::future::Future;
     use std::pin::Pin;
     use std::task::{Context, Poll};
-    use std::time::Duration;
     use tokio::io::{DuplexStream, ReadBuf};
     use tokio::sync::{oneshot, watch};
+
+    /// Long enough that a test never sees it run out.
+    const GRACE: Duration = Duration::from_secs(10);
 
     struct Run {
         result: Result<AttachOutcome, ClientError>,
         out: String,
         seen: Vec<ClientMessage>,
+        writer_dropped: bool,
+    }
+
+    impl Run {
+        /// What a run left behind, read from its terminal's probe once the
+        /// client has returned.
+        fn new(
+            (result, seen): (Result<AttachOutcome, ClientError>, Vec<ClientMessage>),
+            probe: &Probe,
+        ) -> Run {
+            Run {
+                result,
+                out: probe.output(),
+                seen,
+                writer_dropped: probe.writer_dropped(),
+            }
+        }
     }
 
     fn hi_frame() -> ServerMessage {
@@ -426,20 +478,89 @@ mod tests {
         seen
     }
 
-    /// Runs the client against a scripted server. The script returns what it
+    /// The request every test client sends.
+    fn attach_request() -> ClientMessage {
+        request(AttachTarget::Existing { target: None }, Size::new(80, 24))
+    }
+
+    /// When a scripted server starts.
+    #[derive(Clone, Copy)]
+    enum Start {
+        /// Once it has read the client's request, which must come first.
+        AfterRequest,
+        /// At once, so it sees the request, if any, itself.
+        AtOnce,
+    }
+
+    /// The client side of a scripted run.
+    struct Client {
+        start: Start,
+        terminal: TestTerminal,
+        grace: Duration,
+        input: &'static [u8],
+        resizes: Vec<Size>,
+    }
+
+    impl Client {
+        /// A client painting to `terminal` with a grace that never runs out,
+        /// with no input or resizes, whose server starts after the request.
+        fn on(terminal: TestTerminal) -> Client {
+            Client {
+                start: Start::AfterRequest,
+                terminal,
+                grace: GRACE,
+                input: b"",
+                resizes: Vec::new(),
+            }
+        }
+
+        fn grace(self, grace: Duration) -> Client {
+            Client { grace, ..self }
+        }
+
+        fn input(self, input: &'static [u8]) -> Client {
+            Client { input, ..self }
+        }
+
+        fn resizes(self, resizes: &[Size]) -> Client {
+            Client {
+                resizes: resizes.to_vec(),
+                ..self
+            }
+        }
+
+        fn at_once(self) -> Client {
+            Client {
+                start: Start::AtOnce,
+                ..self
+            }
+        }
+    }
+
+    /// Runs `client` against a scripted server. The script returns what it
     /// saw from the client; dropping the stream afterwards is the EOF case.
     ///
     /// The script also gets the stop sender, so it can end the attachment the
     /// way a host signal does; dropping it unsent means no signal arrives.
-    async fn drive<F, Fut>(input: &'static [u8], resizes: &[Size], script: F) -> Run
+    async fn drive_on<F, Fut>(
+        client: Client,
+        script: F,
+    ) -> (Result<AttachOutcome, ClientError>, Vec<ClientMessage>)
     where
         F: FnOnce(DuplexStream, oneshot::Sender<AttachOutcome>) -> Fut,
         Fut: Future<Output = Vec<ClientMessage>>,
     {
-        let (client, server) = tokio::io::duplex(64 * 1024);
+        let Client {
+            start,
+            terminal,
+            grace,
+            input,
+            resizes,
+        } = client;
+        let (client, mut server) = tokio::io::duplex(64 * 1024);
         let (tx, size) = watch::channel(Size::new(80, 24));
         for resize in resizes {
-            tx.send(*resize).unwrap();
+            tx.send(resize).unwrap();
         }
         drop(tx);
         let (stop_tx, stop_rx) = oneshot::channel();
@@ -447,22 +568,36 @@ mod tests {
             size,
             stop: stop_rx,
         };
-        let mut out = Vec::new();
-        let mut painter = Painter::new();
+        let serve = async move {
+            if let Start::AfterRequest = start {
+                let sent = read_message(&mut server).await.unwrap();
+                assert_eq!(sent, Some(attach_request()));
+            }
+            script(server, stop_tx).await
+        };
         let both = async {
             tokio::join!(
-                run_attached(client, input, &mut out, events, &mut painter),
-                script(server, stop_tx)
+                run_attached(client, attach_request(), input, terminal, events, grace),
+                serve
             )
         };
-        let (result, seen) = tokio::time::timeout(Duration::from_secs(10), both)
+        tokio::time::timeout(Duration::from_secs(10), both)
             .await
-            .expect("attach loop hung");
-        Run {
-            result,
-            out: String::from_utf8_lossy(&out).into_owned(),
-            seen,
-        }
+            .expect("attach loop hung")
+    }
+
+    /// [`drive_on`] a terminal that takes every write, with a grace that
+    /// never runs out.
+    async fn drive<F, Fut>(input: &'static [u8], resizes: &[Size], script: F) -> Run
+    where
+        F: FnOnce(DuplexStream, oneshot::Sender<AttachOutcome>) -> Fut,
+        Fut: Future<Output = Vec<ClientMessage>>,
+    {
+        let (terminal, probe) = TestTerminal::open();
+        Run::new(
+            drive_on(Client::on(terminal).input(input).resizes(resizes), script).await,
+            &probe,
+        )
     }
 
     /// Runs the client against a server that sends `msgs` and then hangs up.
@@ -472,6 +607,27 @@ mod tests {
             Vec::new()
         })
         .await
+    }
+
+    /// Runs the client against a server that attaches, sends each of
+    /// `painted` once the terminal has taken the write for the one before,
+    /// then sends `last` and hangs up. Every message in `painted` must make
+    /// the paint thread write something: one that changes nothing makes no
+    /// write call, and the wait for it never ends.
+    async fn drive_painted(painted: Vec<ServerMessage>, last: Vec<ServerMessage>) -> Run {
+        let (terminal, mut probe) = TestTerminal::open();
+        let waits = &mut probe;
+        let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
+            send(&mut s, &[attached()]).await;
+            for (n, msg) in painted.into_iter().enumerate() {
+                send(&mut s, &[msg]).await;
+                waits.written(n + 2).await;
+            }
+            send(&mut s, &last).await;
+            Vec::new()
+        })
+        .await;
+        Run::new(ran, &probe)
     }
 
     /// Reads client messages until the client closes the connection, so the
@@ -484,21 +640,25 @@ mod tests {
         seen
     }
 
-    /// The forwarded input proves the client is past the reply wait. The
-    /// frame is queued with the reply, so it is painted before the client
-    /// waits again and the script can send the stop.
+    /// The forwarded input proves the client is past the reply wait, and the
+    /// terminal taking a second write proves the frame was painted before the
+    /// stop.
     #[tokio::test]
     async fn a_stop_signal_ends_a_live_attachment_and_resets_modes() {
         for outcome in [AttachOutcome::Terminated, AttachOutcome::LostTty] {
             let signal = outcome.clone();
-            let run = drive(b"x", &[], |mut s, stop| async move {
+            let (terminal, mut probe) = TestTerminal::open();
+            let waits = &mut probe;
+            let ran = drive_on(Client::on(terminal).input(b"x"), |mut s, stop| async move {
                 send(&mut s, &[attached(), hi_frame()]).await;
                 let mut seen = read_until(&mut s, |m| !m.is_empty()).await;
+                waits.written(2).await;
                 stop.send(signal).unwrap();
                 seen.extend(until_closed(&mut s).await);
                 seen
             })
             .await;
+            let run = Run::new(ran, &probe);
             assert_eq!(run.result.unwrap(), outcome);
             assert_eq!(run.seen, [ClientMessage::Input(b"x".to_vec())]);
             let (painted, reset) = (run.out.find("hi"), run.out.find("\x1b[?2004l"));
@@ -506,11 +666,186 @@ mod tests {
         }
     }
 
+    /// Regression for #75: the paint used to block the loop.
+    #[tokio::test]
+    async fn input_and_detach_still_flow_while_the_terminal_is_blocked() {
+        let (terminal, mut probe) = TestTerminal::gated_at(1);
+        let gate = &mut probe;
+        let ran = drive_on(
+            Client::on(terminal).input(b"x"),
+            |mut s, _stop| async move {
+                send(&mut s, &[attached(), hi_frame()]).await;
+                gate.blocked().await;
+                let mut seen = read_until(&mut s, |m| !m.is_empty()).await;
+                send(&mut s, &[detach()]).await;
+                seen.extend(until_closed(&mut s).await);
+                gate.release();
+                seen
+            },
+        )
+        .await;
+        let run = Run::new(ran, &probe);
+        assert_eq!(run.seen, [ClientMessage::Input(b"x".to_vec())]);
+        assert_eq!(
+            run.result.unwrap(),
+            AttachOutcome::Detached {
+                session: "0".into()
+            }
+        );
+        assert!(
+            run.out.ends_with("[detached (from session 0)]\r\n"),
+            "{:?}",
+            run.out
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stop_signal_leaves_at_once_while_the_terminal_is_blocked() {
+        let (terminal, mut probe) = TestTerminal::gated_at(1);
+        let gate = &mut probe;
+        let (result, seen) = drive_on(
+            Client::on(terminal).grace(Duration::ZERO).input(b"x"),
+            |mut s, stop| async move {
+                send(&mut s, &[attached(), hi_frame()]).await;
+                gate.blocked().await;
+                let mut seen = read_until(&mut s, |m| !m.is_empty()).await;
+                stop.send(AttachOutcome::Terminated).unwrap();
+                seen.extend(until_closed(&mut s).await);
+                seen
+            },
+        )
+        .await;
+        assert_eq!(seen, [ClientMessage::Input(b"x".to_vec())]);
+        assert_eq!(result.unwrap(), AttachOutcome::Terminated);
+        assert!(!probe.writer_dropped());
+        probe.release();
+        probe.released_writer().await;
+    }
+
+    /// Checks that the attachment ended with the terminal's `BrokenPipe` and
+    /// dropped the terminal.
+    fn assert_ended_on_broken_pipe(run: &Run) {
+        assert!(
+            matches!(run.result, Err(ClientError::Io(ref e)) if e.kind() == io::ErrorKind::BrokenPipe),
+            "{:?}",
+            run.result
+        );
+        assert!(run.writer_dropped);
+    }
+
+    /// The server never sees the request, so it starts no session for a
+    /// client that cannot show it.
+    #[tokio::test]
+    async fn a_closed_terminal_fails_before_the_request_is_sent() {
+        let (terminal, probe) = TestTerminal::failing();
+        let ran = drive_on(Client::on(terminal).at_once(), |mut s, _stop| async move {
+            until_closed(&mut s).await
+        })
+        .await;
+        let run = Run::new(ran, &probe);
+        assert_ended_on_broken_pipe(&run);
+        assert_eq!(run.seen, []);
+    }
+
+    #[tokio::test]
+    async fn a_failed_teardown_write_is_returned_as_the_error() {
+        let (terminal, probe) = TestTerminal::failing_from(1);
+        let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
+            send(&mut s, &[attached(), detach()]).await;
+            until_closed(&mut s).await
+        })
+        .await;
+        assert_ended_on_broken_pipe(&Run::new(ran, &probe));
+    }
+
+    /// The connection closes while the terminal is still blocked in the write
+    /// that would restore it, so no input reaches a session the client has
+    /// stopped showing.
+    #[tokio::test]
+    async fn a_failed_paint_ends_the_attachment_before_the_terminal_is_restored() {
+        let (terminal, mut probe) = TestTerminal::failing_at_then_gated(1);
+        let gate = &mut probe;
+        let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
+            send(&mut s, &[attached(), hi_frame()]).await;
+            gate.blocked().await;
+            let seen = until_closed(&mut s).await;
+            gate.release();
+            seen
+        })
+        .await;
+        assert_ended_on_broken_pipe(&Run::new(ran, &probe));
+    }
+
+    #[tokio::test]
+    async fn a_stop_while_entering_the_alternate_screen_sends_no_request() {
+        let (terminal, mut probe) = TestTerminal::gated();
+        let gate = &mut probe;
+        let (result, seen) = drive_on(
+            Client::on(terminal)
+                .grace(Duration::ZERO)
+                .input(b"x")
+                .at_once(),
+            |mut s, stop| async move {
+                gate.blocked().await;
+                stop.send(AttachOutcome::Terminated).unwrap();
+                until_closed(&mut s).await
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap(), AttachOutcome::Terminated);
+        assert_eq!(seen, []);
+        probe.release();
+        probe.released_writer().await;
+    }
+
+    #[tokio::test]
+    async fn the_paint_thread_is_joined_on_every_exit_path() {
+        let refusal = ServerMessage::Error {
+            message: "no sessions".into(),
+        };
+        let session_exit = ServerMessage::Detached {
+            reason: DetachReason::SessionExited,
+        };
+        for script in [
+            vec![attached(), detach()],
+            vec![attached(), session_exit],
+            vec![attached()],
+            vec![refusal],
+        ] {
+            let run = drive_script(script).await;
+            assert!(run.writer_dropped, "{:?}", run.result);
+        }
+        let stopped = drive(b"", &[], |mut s, stop| async move {
+            stop.send(AttachOutcome::Terminated).unwrap();
+            until_closed(&mut s).await
+        })
+        .await;
+        assert!(stopped.writer_dropped);
+    }
+
+    #[tokio::test]
+    async fn the_exit_line_follows_the_teardown() {
+        let run = drive_script(vec![attached(), detach()]).await;
+        assert!(run.out.starts_with("\x1b[?1049h"), "{:?}", run.out);
+        assert!(
+            run.out
+                .ends_with("\x1b[?1049l\x1b[?25h[detached (from session 0)]\r\n"),
+            "{:?}",
+            run.out
+        );
+        let err = drive_script(vec![ServerMessage::Error {
+            message: "no sessions".into(),
+        }])
+        .await;
+        assert!(err.out.ends_with("\x1b[?1049l\x1b[?25h"), "{:?}", err.out);
+    }
+
     /// A connection that reports through `pending` the first time a write
-    /// returns `Pending`.
+    /// returns `Pending` after a flush, so after the request has been sent.
     struct SignalsPendingWrite {
         inner: DuplexStream,
         pending: Option<oneshot::Sender<()>>,
+        flushed: bool,
     }
 
     impl AsyncRead for SignalsPendingWrite {
@@ -531,6 +866,7 @@ mod tests {
         ) -> Poll<io::Result<usize>> {
             let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
             if polled.is_pending()
+                && self.flushed
                 && let Some(pending) = self.pending.take()
             {
                 let _ = pending.send(());
@@ -539,7 +875,9 @@ mod tests {
         }
 
         fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-            Pin::new(&mut self.inner).poll_flush(cx)
+            let polled = Pin::new(&mut self.inner).poll_flush(cx);
+            self.flushed |= polled.is_ready();
+            polled
         }
 
         fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -558,6 +896,7 @@ mod tests {
         let client = SignalsPendingWrite {
             inner: client,
             pending: Some(pending_tx),
+            flushed: false,
         };
         let (stop_tx, stop_rx) = oneshot::channel();
         let (_size_tx, size) = watch::channel(Size::new(80, 24));
@@ -565,9 +904,10 @@ mod tests {
             size,
             stop: stop_rx,
         };
-        let mut out = Vec::new();
-        let mut painter = Painter::new();
+        let (terminal, _probe) = TestTerminal::open();
         let script = async {
+            let sent = read_message(&mut server).await.unwrap();
+            assert_eq!(sent, Some(attach_request()));
             send(&mut server, &[attached()]).await;
             pending_rx
                 .await
@@ -576,7 +916,14 @@ mod tests {
         };
         let both = async {
             tokio::join!(
-                run_attached(client, &b"xxxxxxxx"[..], &mut out, events, &mut painter),
+                run_attached(
+                    client,
+                    attach_request(),
+                    &b"xxxxxxxx"[..],
+                    terminal,
+                    events,
+                    GRACE
+                ),
                 script
             )
             .0
@@ -620,7 +967,7 @@ mod tests {
 
     #[tokio::test]
     async fn frames_are_painted() {
-        let run = drive_script(vec![attached(), hi_frame(), detach()]).await;
+        let run = drive_painted(vec![hi_frame()], vec![detach()]).await;
         assert!(run.out.contains("hi"), "{:?}", run.out);
     }
 
@@ -692,12 +1039,23 @@ mod tests {
         assert!(run.out.contains("\x1b[?2004l"), "{:?}", run.out);
     }
 
+    /// The frame is painted after the error, and the detach after it is
+    /// still seen, so the error did not end the attachment.
     #[tokio::test]
     async fn error_after_attach_is_not_fatal() {
         let error = ServerMessage::Error {
             message: "pane busy".into(),
         };
-        let run = drive_script(vec![attached(), error, hi_frame(), detach()]).await;
+        let (terminal, mut probe) = TestTerminal::open();
+        let waits = &mut probe;
+        let ran = drive_on(Client::on(terminal), |mut s, _stop| async move {
+            send(&mut s, &[attached(), error, hi_frame()]).await;
+            waits.written(2).await;
+            send(&mut s, &[detach()]).await;
+            Vec::new()
+        })
+        .await;
+        let run = Run::new(ran, &probe);
         assert!(run.out.contains("hi"), "{:?}", run.out);
         assert!(matches!(run.result, Ok(AttachOutcome::Detached { .. })));
     }
@@ -720,12 +1078,12 @@ mod tests {
             mouse,
             focus_events: false,
         };
-        let run = drive_script(vec![attached(), host(true), hi_frame()]).await;
+        let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
         let teardown = run.out.rfind("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
         assert!(enable.is_some(), "{:?}", run.out);
         assert!(teardown > enable, "{:?}", run.out);
-        let off = drive_script(vec![attached(), host(true), host(false), detach()]).await;
+        let off = drive_painted(vec![host(true), host(false)], vec![detach()]).await;
         assert_eq!(off.out.matches("\x1b[?1000l").count(), 2, "{:?}", off.out);
         let never = drive_script(vec![attached(), host(false), detach()]).await;
         assert!(!never.out.contains("\x1b[?1000h"), "{:?}", never.out);
@@ -737,12 +1095,12 @@ mod tests {
             mouse: false,
             focus_events,
         };
-        let run = drive_script(vec![attached(), host(true), hi_frame()]).await;
+        let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1004h");
         let teardown = run.out.rfind("\x1b[?1004l");
         assert!(enable.is_some(), "{:?}", run.out);
         assert!(teardown > enable, "{:?}", run.out);
-        let off = drive_script(vec![attached(), host(true), host(false), detach()]).await;
+        let off = drive_painted(vec![host(true), host(false)], vec![detach()]).await;
         assert_eq!(off.out.matches("\x1b[?1004l").count(), 2, "{:?}", off.out);
         let never = drive_script(vec![attached(), host(false), detach()]).await;
         assert!(!never.out.contains("\x1b[?1004h"), "{:?}", never.out);
