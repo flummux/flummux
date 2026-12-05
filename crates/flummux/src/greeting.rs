@@ -62,7 +62,8 @@ mod tests {
 
     use anyhow::anyhow;
     use flummux_protocol::{
-        ClientMessage, ServerMessage, read_message, server_handshake, write_message,
+        ClientMessage, PROTOCOL_VERSION, ServerMessage, read_message, server_handshake,
+        write_message,
     };
     use tempfile::TempDir;
     use tokio::net::UnixListener;
@@ -198,8 +199,14 @@ mod tests {
         type Check = fn(&HandshakeError) -> bool;
         let cases: Vec<(Vec<u8>, Check)> = vec![
             (
-                encoded(&ServerMessage::VersionMismatch { server_version: 7 }).await,
-                |e| matches!(e, HandshakeError::VersionMismatch { ours: 3, theirs: 7 }),
+                encoded(&ServerMessage::VersionMismatch {
+                    server_version: PROTOCOL_VERSION + 1,
+                })
+                .await,
+                |e| {
+                    matches!(e, HandshakeError::VersionMismatch { ours: PROTOCOL_VERSION, theirs }
+                        if *theirs == PROTOCOL_VERSION + 1)
+                },
             ),
             (
                 encoded(&ServerMessage::Error {

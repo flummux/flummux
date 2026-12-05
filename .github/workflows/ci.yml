@@ -16,30 +16,18 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814 # v2.90.14
         with:
           tool: cargo-deny,cargo-machete
       - name: unsafe confinement
         shell: bash
-        run: |
-          status=0
-          for root in crates/*/src/lib.rs crates/*/src/main.rs; do
-              if [ -f "$root" ] && [ "$root" != crates/flummux-pty/src/lib.rs ] &&
-                  ! grep -qxF '#![forbid(unsafe_code)]' "$root"; then
-                  echo "$root: missing #![forbid(unsafe_code)]" >&2
-                  status=1
-              fi
-          done
-          if grep -rnw --exclude=spawn.rs --exclude=foreground.rs unsafe crates/flummux-pty/src >&2; then
-              echo "flummux-pty: unsafe outside src/spawn.rs and src/foreground.rs" >&2
-              status=1
-          fi
-          exit "$status"
+        run: scripts/check-unsafe-confinement.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
@@ -50,12 +38,36 @@ jobs:
       - run: cargo deny check
       - run: cargo machete
 
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: read rust-version
+        id: msrv
+        shell: bash
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          if ! [[ $version =~ ^1\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "Cargo.toml: no usable rust-version: '$version'" >&2
+              exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: rustc --version
+      - run: cargo check --workspace --all-targets --all-features --locked
+
   fuzz-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
       - run: cargo check --locked --manifest-path fuzz/Cargo.toml

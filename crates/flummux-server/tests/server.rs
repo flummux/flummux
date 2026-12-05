@@ -73,7 +73,9 @@ async fn abrupt_disconnect_keeps_session() {
 async fn version_mismatch_is_rejected_cleanly() {
     let server = TestServer::start();
     let mut raw = connect_raw(&server.paths).await;
-    let hello = ClientMessage::Hello { version: 999 };
+    let hello = ClientMessage::Hello {
+        version: PROTOCOL_VERSION + 1,
+    };
     write_message(&mut raw, &hello).await.expect("send hello");
     let reply = next_message(&mut raw).await;
     let mismatch = ServerMessage::VersionMismatch {

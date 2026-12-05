@@ -12,6 +12,7 @@ and Linux. Run them before opening a pull request:
 
 ```sh
 cargo fmt --all --check
+scripts/check-unsafe-confinement.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
