@@ -66,7 +66,8 @@ fn to_u16(n: usize) -> u16 {
 
 /// A generated terminal, and a narrower width to change it to. Half have
 /// lost rows and got them back, which pushes rows into history and clears
-/// wraps (X17); a third have their view scrolled back.
+/// wraps and their padding (X17, X31); a third have their view scrolled
+/// back.
 fn generated(rng: &mut Rng) -> (Terminal, u16) {
     let cols = rng.range(2, 41);
     let rows = rng.range(1, 12);

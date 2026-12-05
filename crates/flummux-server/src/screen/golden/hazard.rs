@@ -28,7 +28,7 @@ pub(super) fn hazard(bytes: &[u8]) -> Option<&'static str> {
         .chars()
         .any(|c| char_width(c) == 2)
     {
-        return Some("a wide character (X9, X10, X29)");
+        return Some("a wide character (X9, X10, X29, X31)");
     }
     if bytes.contains(&0x0e) {
         return Some("SO, a shift DECSC does not save in the oracle (X12)");
@@ -210,12 +210,13 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 21] = [
+        let cases: [(&[u8], &str); 22] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
             ("中".as_bytes(), "X9"),
             ("😀".as_bytes(), "X9"),
             ("中".as_bytes(), "X29"),
+            ("中".as_bytes(), "X31"),
             (b"\x1b)0\x0eq\x0f", "X12"),
             (b"a\x1bcb", "RIS"),
             (b"\x1b#8", "X13"),

@@ -289,8 +289,7 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
 mod tests {
     use flummux_protocol::{Cell, CellWidth, Color, MAX_ZEROWIDTH};
 
-    use crate::grid::End;
-    use crate::testing::{at, cell, rows, term, text};
+    use crate::testing::{at, cell, pads, rows, term, text};
     use crate::{Config, Size, Terminal};
 
     #[test]
@@ -524,15 +523,6 @@ mod tests {
         let t = term(10, 2, b"\x1b[3b");
         assert_eq!(text(&t, 0), "");
         assert_eq!(at(&t), (0, 0));
-    }
-
-    /// Whether the last cell of screen row `row` of `t` is padding for a
-    /// wide character on the row below.
-    fn pads(t: &Terminal, row: u16) -> bool {
-        let last = t.size().cols - 1;
-        let grid = &t.emulator().grid;
-        grid.row(row)
-            .is_some_and(|line| line.has(last, End::Padding))
     }
 
     /// X29: alacritty takes the padding from the row above whenever a
