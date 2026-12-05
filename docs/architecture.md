@@ -367,7 +367,12 @@ state and exits, and the thread ends with the process.
   whose start finishes after the stop, and waits for their teardown together
   with its clients' farewells, for at most 2 s in all after its state stops.
   A process that cannot be killed (stuck in the kernel) does not hold the
-  exit beyond that.
+  exit beyond that. Nor does a start still in flight at the bound: it is
+  abandoned with the server, so a process it starts after that has no
+  owner, and if it ignores the hang-up it is left running. The wait ends
+  the same way whether each teardown reaped its process or failed to (a
+  failure is logged), so the server exiting does not prove every pane's
+  process is gone.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`) is answered once the pane's process
   has started or failed to, as `source-file` is answered once its file is

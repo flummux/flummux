@@ -454,8 +454,8 @@ async fn off_the_state_task<T: Send + 'static>(
 /// [`run_state`] to consume.
 ///
 /// The receiver of `teardowns` sees that channel close once the state is
-/// dropped, no pane start is in flight and every pane's process has been
-/// reaped.
+/// dropped, no pane start is in flight and every pane's teardown has ended:
+/// its process reaped, or a failure to reap it logged.
 pub(crate) fn pty_state(
     config: ServerConfig,
     pane_env: Vec<(String, String)>,

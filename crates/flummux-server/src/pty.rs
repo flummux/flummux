@@ -246,9 +246,10 @@ pub(crate) trait PaneSpawner: Send + Sync {
 #[derive(Debug)]
 pub(crate) struct PtySpawner {
     events: mpsc::Sender<PaneEvent>,
-    /// Never sent on. Each pane's read task holds a clone until it ends, after
-    /// its process is reaped, so the receiver sees the channel close once this
-    /// spawner and every pane it started are gone.
+    /// Never sent on. Each pane's read task holds a clone until it ends, once
+    /// its process is reaped or reaping it has failed and been logged, so the
+    /// receiver sees the channel close once this spawner and every pane it
+    /// started are gone.
     teardowns: mpsc::Sender<()>,
 }
 
