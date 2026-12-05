@@ -319,9 +319,10 @@ for at least 1 ms so that reports split across two reads stay whole.
 ## Letting agents do more
 
 AI agents are subject to a policy that is safe by default. They may create
-sessions, windows and panes, and type into, resize, zoom, scroll, break out and
-close panes they created. They may not move your focus, change or close your
-panes, or control your terminal. The policy
+sessions, windows and panes, and type into, resize, scroll, break out and close
+panes they created. They may zoom a window when they created every pane the
+zoom hides, or unzoom it when they created the zoomed pane. They may not move
+your focus, change or close your panes, or control your terminal. The policy
 covers what an agent does through its flummux tools, not what a shell in a pane
 can run with the `flummux` command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).

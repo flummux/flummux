@@ -404,7 +404,7 @@ not cover the command line: see
 | `split-window` | safe: allowed (focusing also needs `select-pane`; unzooming a pane the agent did not create also needs `zoom-pane`) | safe: allowed (same) |
 | `new-window` | safe: allowed | safe: allowed |
 | `resize-pane` | safe: allowed | dangerous: denied |
-| `zoom-pane` | safe: allowed. Zooming in needs the agent to have created every pane the zoom hides; zooming out needs it to have created the zoomed pane | dangerous: denied |
+| `zoom-pane` | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `scroll-pane` | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `break-pane` | safe: allowed (focusing the new window also needs `select-window`) | dangerous: denied |
 | `kill-pane` | safe: allowed | dangerous: denied |
