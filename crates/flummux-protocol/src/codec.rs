@@ -128,7 +128,9 @@ mod tests {
     }
 
     /// A string whose whole encoding (a 4-byte varint length, then the text)
-    /// is `body_len` bytes.
+    /// is `body_len` bytes. Valid for `body_len` from 2^21 + 4 to 2^28 + 3,
+    /// where postcard's length varint takes four bytes; the 16 MiB cases are
+    /// inside it.
     fn string_with_body_len(body_len: u32) -> String {
         "x".repeat(body_len as usize - 4)
     }
