@@ -3,19 +3,23 @@
 
 use super::Mods;
 use super::decode::ESC;
-use crate::screen::{MouseReport, PaneModes};
+use crate::screen::{MouseEncoding, MouseReport, PaneModes};
 
-/// Added to every X10 byte so it is a printable character.
+/// Added to every byte after `CSI M` in the X10 and UTF-8 forms so it is a
+/// printable character.
 const X10_OFFSET: u8 = 32;
-/// Button bit: the pointer moved with the button held.
+/// The last code point the UTF-8 form (mode 1005) carries: two bytes.
+const UTF8_MAX: u16 = 0x7FF;
+/// Button bit: the pointer moved.
 const MOTION: u16 = 32;
 /// Button bit: a wheel turned.
 const WHEEL: u16 = 64;
 /// Button bit: one of the extra buttons (thumb back and forward), which
 /// nothing here acts on.
 const EXTRA_BUTTON: u16 = 128;
-/// The button code X10 reports for a release.
-const X10_RELEASE: u16 = 3;
+/// The low bits of a button code that name no button: a release in the X10
+/// and UTF-8 forms, and motion with no button held.
+const NO_BUTTON: u16 = 3;
 
 /// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +62,8 @@ pub(crate) enum MouseKind {
     Release(Button),
     /// The pointer moved with a button held.
     Drag(Button),
+    /// The pointer moved with no button held.
+    Move,
     /// The wheel turned away from the user.
     WheelUp,
     /// The wheel turned towards the user.
@@ -79,8 +85,9 @@ pub(crate) struct MouseEvent {
 
 /// The event an SGR report (`ESC [ < button ; column ; row` and `M` or `m`)
 /// stands for, given its parameter bytes after `ESC [` and its final byte.
-/// `None` for anything else, and for reports of motion without a button or a
-/// horizontal wheel, which nothing here acts on.
+/// Motion with no button held comes in the press form. `None` for anything
+/// else, and for a horizontal wheel or a release of no button, which nothing
+/// here acts on.
 pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
     let release = match final_byte {
         b'M' => false,
@@ -107,13 +114,16 @@ pub(super) fn decode_sgr(params: &[u8], final_byte: u8) -> Option<MouseEvent> {
             (1, false) => MouseKind::WheelDown,
             _ => return None,
         }
-    } else {
-        let button = Button::from_code(code)?;
+    } else if let Some(button) = Button::from_code(code) {
         match (release, code & MOTION != 0) {
             (true, _) => MouseKind::Release(button),
             (false, true) => MouseKind::Drag(button),
             (false, false) => MouseKind::Press(button),
         }
+    } else if code & MOTION != 0 && !release {
+        MouseKind::Move
+    } else {
+        return None;
     };
     Some(MouseEvent {
         kind,
@@ -132,6 +142,7 @@ fn button_code(event: &MouseEvent) -> u16 {
     let base = match event.kind {
         MouseKind::Press(button) | MouseKind::Release(button) => button.code(),
         MouseKind::Drag(button) => MOTION + button.code(),
+        MouseKind::Move => MOTION + NO_BUTTON,
         MouseKind::WheelUp => WHEEL,
         MouseKind::WheelDown => WHEEL + 1,
     };
@@ -142,14 +153,17 @@ fn button_code(event: &MouseEvent) -> u16 {
 fn wanted(report: MouseReport, kind: MouseKind) -> bool {
     match report {
         MouseReport::Off => false,
-        MouseReport::Click => !matches!(kind, MouseKind::Drag(_)),
-        MouseReport::Drag | MouseReport::Motion => true,
+        MouseReport::Click => !matches!(kind, MouseKind::Drag(_) | MouseKind::Move),
+        MouseReport::Drag => kind != MouseKind::Move,
+        MouseReport::Motion => true,
     }
 }
 
 /// The bytes that tell a pane's program about `event`, which happened at `at`
 /// (zero-based column and row inside the pane), or `None` when the program
-/// did not ask for it or the encoding cannot carry it.
+/// did not ask for it or the encoding cannot carry it. The report is in the
+/// SGR form, the X10 form with UTF-8 coordinates (mode 1005), or the plain
+/// X10 form, by what the program asked for.
 pub(crate) fn encode_mouse(
     event: &MouseEvent,
     at: (u16, u16),
@@ -160,28 +174,47 @@ pub(crate) fn encode_mouse(
     }
     let (col, row) = at;
     let code = button_code(event);
-    if modes.sgr_mouse {
-        let last = if matches!(event.kind, MouseKind::Release(_)) {
-            'm'
-        } else {
-            'M'
-        };
-        return Some(format!("\x1b[<{code};{};{}{last}", col + 1, row + 1).into_bytes());
-    }
+    let utf8 = match modes.mouse_encoding {
+        MouseEncoding::Sgr => {
+            let last = if matches!(event.kind, MouseKind::Release(_)) {
+                'm'
+            } else {
+                'M'
+            };
+            return Some(format!("\x1b[<{code};{};{}{last}", col + 1, row + 1).into_bytes());
+        }
+        MouseEncoding::Utf8 => true,
+        MouseEncoding::X10 => false,
+    };
     let code = if matches!(event.kind, MouseKind::Release(_)) {
-        X10_RELEASE + (code & !3)
+        NO_BUTTON + (code & !3)
     } else {
         code
     };
-    // X10 carries each coordinate as one byte, the coordinate plus 33, so
-    // anything past column or row 222 does not fit.
-    let byte = |value: u16| u8::try_from(value).ok();
-    Some(vec![
+    let mut bytes = vec![
         ESC,
         b'[',
         b'M',
-        X10_OFFSET.checked_add(byte(code)?)?,
-        byte(col + 1)?.checked_add(X10_OFFSET)?,
-        byte(row + 1)?.checked_add(X10_OFFSET)?,
-    ])
+        X10_OFFSET.checked_add(u8::try_from(code).ok()?)?,
+    ];
+    push_coordinate(&mut bytes, col + 1, utf8)?;
+    push_coordinate(&mut bytes, row + 1, utf8)?;
+    Some(bytes)
+}
+
+/// Appends the 1-based coordinate `value` plus 32, as one byte (X10, so
+/// nothing past 222) or as the UTF-8 of that code point (mode 1005, so
+/// nothing past 2014). `None` when it does not fit.
+fn push_coordinate(bytes: &mut Vec<u8>, value: u16, utf8: bool) -> Option<()> {
+    let shifted = value.checked_add(u16::from(X10_OFFSET))?;
+    if utf8 {
+        if shifted > UTF8_MAX {
+            return None;
+        }
+        let ch = char::from_u32(u32::from(shifted))?;
+        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+    } else {
+        bytes.push(u8::try_from(shifted).ok()?);
+    }
+    Some(())
 }

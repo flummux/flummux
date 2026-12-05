@@ -105,8 +105,15 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
 
 /// Button-event tracking with SGR coordinates.
 const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
-/// Undoes [`MOUSE_ON`], in the reverse order.
-const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
+/// Undoes [`MOUSE_ON`], in the reverse order, and ends any-event tracking
+/// ([`MOTION_ON`]) if it is on.
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
+/// Any-event tracking: pointer motion with no button held is reported too.
+const MOTION_ON: &str = "\x1b[?1003h";
+/// Ends any-event tracking and goes back to button-event tracking. Resetting
+/// the tracking mode in force turns tracking off on xterm-like hosts, so 1002
+/// is set again.
+const MOTION_OFF: &str = "\x1b[?1003l\x1b[?1002h";
 /// Focus in and out reporting.
 const FOCUS_ON: &str = "\x1b[?1004h";
 /// Undoes [`FOCUS_ON`].
@@ -129,6 +136,9 @@ pub(crate) struct Painter {
     modes: TermModes,
     /// Whether the host terminal is reporting the mouse.
     mouse: bool,
+    /// Whether the host terminal is reporting all pointer motion; never
+    /// without `mouse`.
+    motion: bool,
     /// Whether the host terminal is reporting its focus.
     focus_events: bool,
 }
@@ -178,6 +188,7 @@ impl Painter {
         queue_mode(out, false, "\x1b=", "\x1b>")?;
         queue_mode(out, false, "\x1b[?2004h", "\x1b[?2004l")?;
         self.mouse = false;
+        self.motion = false;
         queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
         self.focus_events = false;
         queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
@@ -185,17 +196,25 @@ impl Painter {
     }
 
     /// Applies the modes the server wants the host terminal to report,
-    /// toggling only what changed.
+    /// toggling only what changed. `motion` counts only with `mouse`.
     pub(crate) fn set_host_modes<W: Write>(
         &mut self,
         out: &mut W,
         mouse: bool,
         focus_events: bool,
+        motion: bool,
     ) -> io::Result<()> {
+        let motion = mouse && motion;
         if mouse != self.mouse {
-            self.mouse = mouse;
             queue_mode(out, mouse, MOUSE_ON, MOUSE_OFF)?;
+            if motion {
+                queue!(out, Print(MOTION_ON))?;
+            }
+        } else if motion != self.motion {
+            queue_mode(out, motion, MOTION_ON, MOTION_OFF)?;
         }
+        self.mouse = mouse;
+        self.motion = motion;
         if focus_events != self.focus_events {
             self.focus_events = focus_events;
             queue_mode(out, focus_events, FOCUS_ON, FOCUS_OFF)?;
@@ -372,8 +391,30 @@ mod tests {
         let out = String::from_utf8(out).unwrap();
         assert_eq!(
             out,
-            "\x1b[?2026l\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1004l"
+            "\x1b[?2026l\x1b[?1l\x1b>\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?1004l"
         );
+    }
+
+    #[test]
+    fn motion_off_restores_button_event_tracking() {
+        let mut painter = Painter::new();
+        let mut written = |mouse, motion| {
+            let mut out = Vec::new();
+            painter
+                .set_host_modes(&mut out, mouse, false, motion)
+                .expect("vec write");
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(written(true, true), format!("{MOUSE_ON}\x1b[?1003h"));
+        assert_eq!(written(true, false), "\x1b[?1003l\x1b[?1002h");
+        assert_eq!(written(true, true), "\x1b[?1003h");
+        assert_eq!(written(false, false), MOUSE_OFF);
+
+        let mut out = Vec::new();
+        Painter::new()
+            .set_host_modes(&mut out, false, false, true)
+            .expect("vec write");
+        assert_eq!(out, b"", "motion means nothing without the mouse");
     }
 
     #[test]

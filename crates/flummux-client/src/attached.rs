@@ -232,7 +232,8 @@ fn handle_server(msg: ServerMessage, session: &str, renderer: &Renderer) -> Opti
         ServerMessage::HostModes {
             mouse,
             focus_events,
-        } => renderer.host_modes(mouse, focus_events),
+            motion,
+        } => renderer.host_modes(mouse, focus_events, motion),
         // After attaching, the server reports refused input or resizes with
         // Error and carries on; ending the session over one would be wrong.
         ServerMessage::Error { message } => {
@@ -1077,10 +1078,13 @@ mod tests {
         let host = |mouse| ServerMessage::HostModes {
             mouse,
             focus_events: false,
+            motion: false,
         };
         let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1000h\x1b[?1002h\x1b[?1006h");
-        let teardown = run.out.rfind("\x1b[?1006l\x1b[?1002l\x1b[?1000l");
+        let teardown = run
+            .out
+            .rfind("\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
         assert!(enable.is_some(), "{:?}", run.out);
         assert!(teardown > enable, "{:?}", run.out);
         let off = drive_painted(vec![host(true), host(false)], vec![detach()]).await;
@@ -1094,6 +1098,7 @@ mod tests {
         let host = |focus_events| ServerMessage::HostModes {
             mouse: false,
             focus_events,
+            motion: false,
         };
         let run = drive_painted(vec![host(true), hi_frame()], vec![]).await;
         let enable = run.out.find("\x1b[?1004h");

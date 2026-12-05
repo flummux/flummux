@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::keys::{Button, MouseEvent, MouseKind};
-use crate::screen::{MouseReport, PaneModes};
+use crate::screen::{MouseEncoding, MouseReport, PaneModes};
 use crate::testing::key_table;
 
 fn mouse_on() -> KeyTable {
@@ -45,6 +45,14 @@ fn sgr_mouse_decoded() {
     assert_eq!(
         decode(b"\x1b[<65;3;3M"),
         [mouse(MouseKind::WheelDown, 2, 2)]
+    );
+    assert_eq!(decode(b"\x1b[<35;5;6M"), [mouse(MouseKind::Move, 4, 5)]);
+    assert_eq!(
+        decode(b"\x1b[<39;1;1M"),
+        [InputAction::Mouse(MouseEvent {
+            mods: Mods::SHIFT,
+            ..event(MouseKind::Move, 0, 0)
+        })]
     );
     let InputAction::Mouse(modified) = decode(b"\x1b[<28;1;1M")[0].clone() else {
         panic!("not a mouse event");
@@ -90,7 +98,7 @@ fn unhandled_mouse_reports_are_swallowed() {
     for bytes in [
         &b"\x1b[<0;10M"[..],
         b"\x1b[<0;0;5M",
-        b"\x1b[<35;4;4M",
+        b"\x1b[<35;4;4m",
         b"\x1b[<66;4;4M",
         b"\x1b[<67;4;4M",
         b"\x1b[<128;4;4M",
@@ -113,11 +121,17 @@ fn a_click_during_repeat_mode_is_a_mouse_event() {
     assert_eq!(decoder.feed(b"x", ms(100), &keys), [forward(b"x")]);
 }
 
+/// A decoder that has been fed one Escape and holds it.
+fn decoder_holding_escape(keys: &KeyTable) -> PrefixDecoder {
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b", t0(), keys), []);
+    decoder
+}
+
 #[test]
 fn a_lone_escape_waits_while_the_mouse_is_on() {
     let keys = mouse_on();
-    let mut decoder = PrefixDecoder::default();
-    assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
+    let mut decoder = decoder_holding_escape(&keys);
     assert_eq!(decoder.deadline(), Some(ms(10)));
     assert_eq!(decoder.expire(ms(10), &keys), [forward(b"\x1b")]);
 }
@@ -127,10 +141,10 @@ fn escape_then_text_in_one_read_is_forwarded_with_the_mouse_on() {
     assert_eq!(decode(b"\x1b:w\r"), [forward(b"\x1b:w\r")]);
 }
 
-fn modes(mouse: MouseReport, sgr_mouse: bool) -> PaneModes {
+fn modes(mouse: MouseReport, mouse_encoding: MouseEncoding) -> PaneModes {
     PaneModes {
         mouse,
-        sgr_mouse,
+        mouse_encoding,
         ..PaneModes::default()
     }
 }
@@ -138,7 +152,7 @@ fn modes(mouse: MouseReport, sgr_mouse: bool) -> PaneModes {
 #[test]
 fn encode_mouse_sgr_and_x10() {
     let press = event(MouseKind::Press(Button::Left), 0, 0);
-    let sgr = modes(MouseReport::Click, true);
+    let sgr = modes(MouseReport::Click, MouseEncoding::Sgr);
     assert_eq!(
         encode_mouse(&press, (9, 4), sgr),
         Some(b"\x1b[<0;10;5M".to_vec())
@@ -148,7 +162,7 @@ fn encode_mouse_sgr_and_x10() {
         encode_mouse(&release, (0, 0), sgr),
         Some(b"\x1b[<2;1;1m".to_vec())
     );
-    let x10 = modes(MouseReport::Click, false);
+    let x10 = modes(MouseReport::Click, MouseEncoding::X10);
     assert_eq!(
         encode_mouse(&press, (9, 4), x10),
         Some(vec![0x1b, b'[', b'M', 32, 32 + 10, 32 + 5])
@@ -174,14 +188,14 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         (MouseReport::Drag, true),
         (MouseReport::Motion, true),
     ] {
-        let wants = modes(level, true);
+        let wants = modes(level, MouseEncoding::Sgr);
         assert_eq!(encode_mouse(&drag, (1, 1), wants).is_some(), drags);
         let any = level != MouseReport::Off;
         assert_eq!(encode_mouse(&wheel, (1, 1), wants).is_some(), any);
         assert_eq!(encode_mouse(&press, (1, 1), wants).is_some(), any);
     }
     assert_eq!(
-        encode_mouse(&drag, (1, 1), modes(MouseReport::Drag, true)),
+        encode_mouse(&drag, (1, 1), modes(MouseReport::Drag, MouseEncoding::Sgr)),
         Some(b"\x1b[<32;2;2M".to_vec())
     );
     let ctrl_wheel = MouseEvent {
@@ -189,9 +203,81 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         ..wheel
     };
     assert_eq!(
-        encode_mouse(&ctrl_wheel, (0, 0), modes(MouseReport::Click, true)),
+        encode_mouse(
+            &ctrl_wheel,
+            (0, 0),
+            modes(MouseReport::Click, MouseEncoding::Sgr)
+        ),
         Some(b"\x1b[<80;1;1M".to_vec())
     );
+}
+
+#[test]
+fn encode_mouse_motion_only_for_all_motion() {
+    let motion = event(MouseKind::Move, 0, 0);
+    for level in [MouseReport::Off, MouseReport::Click, MouseReport::Drag] {
+        assert_eq!(
+            encode_mouse(&motion, (1, 1), modes(level, MouseEncoding::Sgr)),
+            None
+        );
+    }
+    assert_eq!(
+        encode_mouse(
+            &motion,
+            (1, 1),
+            modes(MouseReport::Motion, MouseEncoding::Sgr)
+        ),
+        Some(b"\x1b[<35;2;2M".to_vec())
+    );
+    assert_eq!(
+        encode_mouse(
+            &motion,
+            (1, 1),
+            modes(MouseReport::Motion, MouseEncoding::X10)
+        ),
+        Some(vec![0x1b, b'[', b'M', 32 + 35, 34, 34])
+    );
+}
+
+#[test]
+fn motion_keeps_the_prefix_and_repeat_mode() {
+    let motion: &[u8] = b"\x1b[<35;2;2M";
+    assert_eq!(
+        decode(b"\x02\x1b[<35;2;2Mc"),
+        [mouse(MouseKind::Move, 1, 1), key("c")]
+    );
+    let (mut decoder, keys) = after_repeatable(500);
+    let keys = keys.with_mouse(true);
+    assert_eq!(
+        at(&mut decoder, &keys, 100, motion),
+        [mouse(MouseKind::Move, 1, 1)]
+    );
+    assert_eq!(at(&mut decoder, &keys, 200, C_UP), [key("C-Up")]);
+    let click = decode(b"\x02\x1b[<0;2;2Mc");
+    assert_eq!(click.last(), Some(&forward(b"c")), "{click:?}");
+}
+
+#[test]
+fn motion_after_a_key_that_ended_is_only_motion() {
+    assert_eq!(
+        decode(b"\x02\x1b[99Z\x1b[<35;2;2Mc"),
+        [mouse(MouseKind::Move, 1, 1), forward(b"c")]
+    );
+}
+
+#[test]
+fn an_escape_before_a_motion_report_is_kept() {
+    let keys = mouse_on();
+    let mut decoder = decoder_holding_escape(&keys);
+    assert_eq!(
+        decoder.feed(b"\x1b[<35;2;2M", ms(1), &keys),
+        [forward(b"\x1b"), mouse(MouseKind::Move, 1, 1)]
+    );
+}
+
+#[test]
+fn a_motion_report_alone_is_only_motion() {
+    assert_eq!(decode(b"\x1b[<35;2;2M"), [mouse(MouseKind::Move, 1, 1)]);
 }
 
 #[test]
@@ -216,7 +302,7 @@ fn modifiers_survive_x10() {
         mods,
         ..event(MouseKind::Press(Button::Middle), 0, 0)
     };
-    let x10 = modes(MouseReport::Click, false);
+    let x10 = modes(MouseReport::Click, MouseEncoding::X10);
     let shift = encode_mouse(&keys(Mods::SHIFT), (0, 0), x10);
     assert_eq!(shift, Some(vec![0x1b, b'[', b'M', 32 + 1 + 4, 33, 33]));
     let ctrl_meta = Mods {
@@ -268,4 +354,23 @@ fn an_escape_split_from_its_report_is_one_event_at_escape_time_zero() {
 #[test]
 fn thumb_buttons_are_not_read_as_left_or_middle() {
     assert_eq!(decode(b"\x1b[<128;4;4M"), []);
+}
+
+#[test]
+fn encode_mouse_utf8_carries_coordinates_past_94_in_two_bytes() {
+    let utf8 = |at| {
+        let press = event(MouseKind::Press(Button::Left), 0, 0);
+        encode_mouse(&press, at, modes(MouseReport::Click, MouseEncoding::Utf8))
+    };
+    assert_eq!(utf8((94, 0)), Some(vec![0x1b, b'[', b'M', 32, 127, 33]));
+    assert_eq!(
+        utf8((95, 0)),
+        Some(vec![0x1b, b'[', b'M', 32, 0xc2, 0x80, 33])
+    );
+    assert_eq!(
+        utf8((300, 2014)),
+        Some(vec![0x1b, b'[', b'M', 32, 0xc5, 0x8d, 0xdf, 0xbf])
+    );
+    assert_eq!(utf8((2015, 0)), None);
+    assert_eq!(utf8((0, 2015)), None);
 }

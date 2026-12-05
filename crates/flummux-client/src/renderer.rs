@@ -24,12 +24,23 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
+/// The reporting modes the server wants the host terminal to have on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HostModes {
+    /// Mouse reporting.
+    mouse: bool,
+    /// Focus in and out reporting.
+    focus_events: bool,
+    /// All pointer motion, with `mouse`.
+    motion: bool,
+}
+
 /// What the loop and the paint thread share: the work handed to the thread,
 /// and how the thread ended.
 #[derive(Default)]
 struct Slots {
-    /// Host modes (mouse, focus events) not yet written; only the latest.
-    host_modes: Option<(bool, bool)>,
+    /// Host modes not yet written; only the latest.
+    host_modes: Option<HostModes>,
     /// The frame not yet painted, with every later frame folded in.
     frame: Option<FrameUpdate>,
     /// Set by [`Renderer::close`].
@@ -101,7 +112,7 @@ impl Shared {
 enum Work {
     /// Write the host modes, if any, then paint the frame, if any.
     Paint {
-        host_modes: Option<(bool, bool)>,
+        host_modes: Option<HostModes>,
         frame: Option<FrameUpdate>,
     },
     /// Write the teardown and end.
@@ -185,10 +196,14 @@ impl Renderer {
 
     /// Puts the host modes in their slot, replacing a value not yet written.
     /// Does nothing once closed.
-    pub(crate) fn host_modes(&self, mouse: bool, focus_events: bool) {
+    pub(crate) fn host_modes(&self, mouse: bool, focus_events: bool, motion: bool) {
         self.shared.update(|slots| {
             if slots.open() {
-                slots.host_modes = Some((mouse, focus_events));
+                slots.host_modes = Some(HostModes {
+                    mouse,
+                    focus_events,
+                    motion,
+                });
             }
         });
     }
@@ -251,7 +266,7 @@ impl Renderer {
 
     /// The host modes not yet written.
     #[cfg(test)]
-    fn pending_host_modes(&self) -> Option<(bool, bool)> {
+    fn pending_host_modes(&self) -> Option<HostModes> {
         self.shared.lock().host_modes
     }
 }
@@ -354,8 +369,8 @@ fn serve<W: Write>(
     loop {
         match shared.next_work() {
             Work::Paint { host_modes, frame } => {
-                if let Some((mouse, focus_events)) = host_modes {
-                    painter.set_host_modes(buf, mouse, focus_events)?;
+                if let Some(modes) = host_modes {
+                    painter.set_host_modes(buf, modes.mouse, modes.focus_events, modes.motion)?;
                 }
                 if let Some(frame) = frame {
                     painter.paint(buf, &frame)?;
@@ -684,7 +699,7 @@ mod tests {
         let failure = r.take_failure();
         assert_eq!(failure.kind(), kind, "{failure}");
         r.frame(full_frame("a"));
-        r.host_modes(true, true);
+        r.host_modes(true, true, false);
         r.ended().await;
         drop(r);
         assert!(probe.writer_dropped());
@@ -708,7 +723,7 @@ mod tests {
     async fn a_mode_switch_between_two_frames_is_written_once_and_both_are_painted() {
         let (mut r, mut probe) = blocked().await;
         r.frame(full_frame("a"));
-        r.host_modes(true, false);
+        r.host_modes(true, false, false);
         r.frame(delta(0, 1, "b"));
         release_one_wake(&mut probe).await;
         let out = closed(&mut r, &mut probe, None).await;
@@ -725,23 +740,28 @@ mod tests {
     async fn many_host_mode_changes_while_blocked_leave_one_pending_value() {
         let (mut r, mut probe) = blocked().await;
         for i in 0..1001 {
-            r.host_modes(i % 2 == 0, i % 3 == 0);
+            r.host_modes(i % 2 == 0, i % 3 == 0, i % 5 == 0);
         }
-        assert_eq!(r.pending_host_modes(), Some((true, false)));
+        let last = HostModes {
+            mouse: true,
+            focus_events: false,
+            motion: true,
+        };
+        assert_eq!(r.pending_host_modes(), Some(last));
         release_one_wake(&mut probe).await;
-        assert_eq!(probe.output(), format!("\x1b[?1049h{MOUSE_ON}"));
+        assert_eq!(probe.output(), format!("\x1b[?1049h{MOUSE_ON}\x1b[?1003h"));
         closed(&mut r, &mut probe, None).await;
     }
 
     #[tokio::test]
     async fn mouse_reporting_is_off_after_close_whatever_was_pending() {
         let (mut r, mut probe) = blocked().await;
-        r.host_modes(true, true);
+        r.host_modes(true, true, false);
         let pending = closed(&mut r, &mut probe, Some(&detached())).await;
         assert!(!pending.contains("\x1b[?1000h"), "{pending:?}");
 
         let (mut r, mut probe) = spawn(TestTerminal::gated_at(1));
-        r.host_modes(true, true);
+        r.host_modes(true, true, false);
         probe.blocked().await;
         let being_written = closed(&mut r, &mut probe, Some(&detached())).await;
         let on = being_written.find("\x1b[?1000h").expect("mouse on written");
@@ -802,7 +822,7 @@ mod tests {
     #[tokio::test]
     async fn a_panic_while_painting_still_restores_the_terminal() {
         let (mut r, mut probe) = spawn(TestTerminal::panicking_at(2));
-        r.host_modes(true, true);
+        r.host_modes(true, true, false);
         probe.written(2).await;
         r.frame(full_frame("a"));
         r.ended().await;
