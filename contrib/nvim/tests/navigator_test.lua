@@ -5,11 +5,15 @@
 
 local plugin_root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 vim.opt.runtimepath:prepend(plugin_root)
+-- `expand()` sends some patterns to 'shell'; the host's shell config must not reach the test.
+vim.o.shell = "/bin/sh"
 
 local INSIDE = "/tmp/fake,1"
 local PANE = "%1"
 
 local root = vim.fn.tempname()
+vim.fn.mkdir(root, "p")
+root = vim.uv.fs_realpath(root)
 local log_path = root .. "/log"
 vim.env.FLUMMUX_TEST_LOG = log_path
 
@@ -35,6 +39,15 @@ write_executable(
   "#!/bin/sh\n" .. LOG_LINE .. "\n[ \"$2\" = -L ] && { sleep 0.3; exit 1; }\nexit 0"
 )
 vim.fn.mkdir(none_dir, "p")
+
+local WHO_LINE = [[printf '%s\n' "$0" >> "$FLUMMUX_TEST_LOG"]]
+
+--- Write a fake `flummux` into `dir` that logs the path it was run as, and
+--- return that path.
+local function write_named(dir)
+  write_executable(dir, "#!/bin/sh\n" .. WHO_LINE)
+  return dir .. "/flummux"
+end
 
 local calls = 0
 local exits = 0
@@ -75,10 +88,10 @@ end
 
 local navigator
 
-local function fresh(path_dir, flummux, pane)
+local function fresh(path_dir, flummux, pane, opts)
   package.loaded["flummux.navigator"] = nil
   navigator = require("flummux.navigator")
-  navigator.setup()
+  navigator.setup(opts)
   vim.env.PATH = path_dir
   vim.env.FLUMMUX = flummux
   vim.env.FLUMMUX_PANE = pane
@@ -206,6 +219,82 @@ cases.success_rearms_the_warning = function()
   eq(2, #notices, "notice count")
 end
 
+--- Cross the left edge with `opts` given to `setup` and `path_dir` (default
+--- `none_dir`) as `$PATH`, and return the paths the fakes logged.
+local function cross_with(opts, path_dir)
+  fresh(path_dir or none_dir, INSIDE, PANE, opts)
+  navigator.navigate("Left")
+  eq({}, notices, "notices")
+  wait_exits(1)
+  return log_lines()
+end
+
+--- `name` as `bin` must run itself, not one of the `decoys` its pattern matches.
+local function assert_literal(name, decoys)
+  local literal = write_named(root .. "/" .. name)
+  for _, decoy in ipairs(decoys) do
+    write_named(root .. "/" .. decoy)
+  end
+  eq({ literal }, cross_with({ bin = literal }), "ran")
+end
+
+cases.bin_brackets_are_literal = function()
+  assert_literal("build[1]", { "build1" })
+end
+
+cases.bin_wildcards_and_specials_are_literal = function()
+  assert_literal("a*?{b,c} %#", { "aXYb %#", "aXY{b,c} %#" })
+end
+
+cases.bin_backticks_run_nothing = function()
+  assert_literal("p`echo q`r", { "pqr" })
+end
+
+cases.bin_environment_variables_are_literal = function()
+  vim.env.FLUMMUX_TEST_DECOY = "decoy"
+  assert_literal("$FLUMMUX_TEST_DECOY", { "decoy" })
+end
+
+cases.bin_tilde_slash_is_the_home_directory = function()
+  local home = vim.env.HOME
+  vim.env.HOME = root .. "/home"
+  local expected = write_named(root .. "/home/bin")
+  local ran = cross_with({ bin = "~/bin/flummux" })
+  vim.env.HOME = home
+  eq({ expected }, ran, "ran")
+end
+
+cases.bin_bare_tilde_is_the_home_directory = function()
+  local home = vim.env.HOME
+  local expected = write_named(root .. "/tilde")
+  vim.env.HOME = expected
+  local ran = cross_with({ bin = "~" })
+  vim.env.HOME = home
+  eq({ expected }, ran, "ran")
+end
+
+cases.bin_name_is_found_on_path = function()
+  local expected = write_named(root .. "/named")
+  eq({ expected }, cross_with({ bin = "flummux" }, root .. "/named"), "ran")
+end
+
+cases.bin_relative_path_is_not_looked_up_on_path = function()
+  write_named(root .. "/named")
+  local cwd = vim.fn.getcwd()
+  vim.fn.chdir(root .. "/named")
+  local ran = cross_with({ bin = "./flummux" })
+  vim.fn.chdir(cwd)
+  eq({ "./flummux" }, ran, "ran")
+end
+
+cases.empty_or_missing_bin_is_the_default = function()
+  local expected = write_named(root .. "/named")
+  for _, opts in ipairs({ vim.NIL, {}, { bin = "" } }) do
+    local o = opts ~= vim.NIL and opts or nil
+    eq({ expected }, cross_with(o, root .. "/named"), "ran with " .. vim.inspect(o))
+  end
+end
+
 local order = {
   "only_both_variables_mean_inside_flummux",
   "edge_move_crosses_and_previous_follows",
@@ -216,6 +305,15 @@ local order = {
   "stale_failure_keeps_a_newer_crossing",
   "missing_executable_warns_once",
   "success_rearms_the_warning",
+  "bin_brackets_are_literal",
+  "bin_wildcards_and_specials_are_literal",
+  "bin_backticks_run_nothing",
+  "bin_environment_variables_are_literal",
+  "bin_tilde_slash_is_the_home_directory",
+  "bin_bare_tilde_is_the_home_directory",
+  "bin_name_is_found_on_path",
+  "bin_relative_path_is_not_looked_up_on_path",
+  "empty_or_missing_bin_is_the_default",
 }
 
 local failures = 0
