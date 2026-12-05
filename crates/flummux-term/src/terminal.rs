@@ -341,16 +341,19 @@ impl Terminal {
 
     /// Changes the screen size. On the primary screen, lines that wrapped
     /// are rejoined and wrapped again at the new width, history included,
-    /// and the cursor stays on its character. The alternate screen is cut
-    /// or padded at the right. Rows go from the top into history, or come
-    /// back from it, to keep the cursor's row on screen. When the rows
-    /// change, a saved cursor moves with its row too; a width change keeps
-    /// its row and clamps only its column. A view scrolled back keeps the
-    /// line at its top on its top row as far as the history allows (X26):
-    /// it shows the oldest line kept if that line is dropped, and the live
-    /// screen when too few rows are left under it. A new size ends a freeze
-    /// of the view; a resize to the size it already has changes nothing, so
-    /// it leaves one open.
+    /// and the cursor stays on its character. When widening joins the
+    /// cursor's line onto the newest line of history, that line comes back
+    /// onto the screen with the cursor (X27); if every row under the cursor
+    /// has content, the cursor goes to the top left instead. The alternate
+    /// screen is cut or padded at the right. Rows go from the top into
+    /// history, or come back from it, to keep the cursor's row on screen.
+    /// When the rows change, a saved cursor moves with its row too; a width
+    /// change keeps its row and clamps only its column. A view scrolled back
+    /// keeps the line at its top on its top row as far as the history allows
+    /// (X26): it shows the oldest line kept if that line is dropped, and the
+    /// live screen when too few rows are left under it. A new size ends a
+    /// freeze of the view; a resize to the size it already has changes
+    /// nothing, so it leaves one open.
     pub fn resize(&mut self, size: Size) {
         self.emu.resize(Size::new(size.cols, size.rows));
     }

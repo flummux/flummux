@@ -1,6 +1,6 @@
 use super::*;
 use crate::reflow::view_top;
-use crate::testing::scrolled_back_under_two_full_lines;
+use crate::testing::{at, cell, rows, scrolled_back_under_two_full_lines, term};
 use crate::{Config, Size, Terminal};
 
 /// A seeded xorshift64 generator, so every run sees the same cases.
@@ -178,4 +178,158 @@ fn skipping_lines_above_the_view_top_anchors_as_the_full_narrowing_does() {
     let (bounded, reference) = narrowed_both_ways(state, lines);
     assert_eq!(bounded.offset, 2);
     assert_eq!(reference.offset, 2);
+}
+
+/// X27: alacritty clamps the cursor onto the screen before it places the
+/// row the cursor's line joins, so widening a one-row screen leaves
+/// `ABCDE` in history, a blank row on screen and the cursor at the left.
+#[test]
+fn x27_widening_one_row_brings_the_joined_line_back() {
+    let mut t = term(4, 1, b"ABCDE");
+    assert_eq!(rows(&t), ["E"]);
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["ABCDE"]);
+    assert_eq!(at(&t), (0, 5));
+    assert_eq!(t.scroll_position(), (0, 0));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["ABCDEX"]);
+}
+
+/// X27: a cursor after the last cell of a joined row that its line fills
+/// waits there to wrap; alacritty leaves it on a blank row.
+#[test]
+fn x27_a_cursor_after_a_full_joined_row_waits_there_to_wrap() {
+    let mut t = term(4, 1, b"ABCDEF");
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["ABCDEF"]);
+    assert_eq!(at(&t), (0, 5));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["X"]);
+    t.scroll(1);
+    assert_eq!(rows(&t), ["ABCDEF"]);
+}
+
+/// X27: on any height, a cursor on the top row whose line continues the
+/// newest line of history follows its character into it, and that line
+/// comes back onto the top row whatever is under it; alacritty leaves it
+/// in history.
+#[test]
+fn x27_the_top_row_takes_back_the_line_its_cursor_joined() {
+    for (under, bottom) in [(&b""[..], ""), (&b"zz"[..], "zz")] {
+        let mut t = term(
+            4,
+            2,
+            &[&b"h\r\nABCDE\r\n"[..], under, b"\x1b[1;2H"].concat(),
+        );
+        assert_eq!(rows(&t), ["E", bottom]);
+        t.resize(Size::new(6, 2));
+        assert_eq!(rows(&t), ["ABCDE", bottom]);
+        assert_eq!(at(&t), (0, 5));
+        assert_eq!(t.scroll_position(), (0, 1));
+    }
+}
+
+/// X27: a cursor in the middle of its line follows its character into the
+/// line of history it joins, and a blank row under it goes to bring that
+/// line down; alacritty puts the cursor at the left of what is left.
+#[test]
+fn x27_a_cursor_mid_line_follows_its_character_back_onto_the_screen() {
+    let mut t = term(4, 2, b"h\r\nABCDEFG\r\n\x1b[1;1H");
+    assert_eq!(rows(&t), ["EFG", ""]);
+    t.resize(Size::new(6, 2));
+    assert_eq!(rows(&t), ["ABCDEF", "G"]);
+    assert_eq!(at(&t), (0, 4));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["ABCDXF", "G"]);
+}
+
+/// X27 ends where every row under the cursor has content: none can go, so
+/// its character stays in history and the cursor goes to the top left, as
+/// in alacritty.
+#[test]
+fn x27_a_cursor_whose_character_stays_in_history_goes_to_the_top_left() {
+    let mut t = term(4, 1, b"ABCDEFG\x1b[1;1H");
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["G"]);
+    assert_eq!(at(&t), (0, 0));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["ABCDEF"]);
+
+    let mut t = term(4, 2, b"h\r\nABCDEFG\r\nzz\x1b[1;1H");
+    t.resize(Size::new(6, 2));
+    assert_eq!(rows(&t), ["G", "zz"]);
+    assert_eq!(at(&t), (0, 0));
+}
+
+/// X27: a wide character the cursor follows into the line of history
+/// comes back with it; one that does not fit there stays on the cursor's
+/// row, with the cursor.
+#[test]
+fn x27_a_wide_character_at_the_join_comes_back_with_the_cursor() {
+    let mut t = term(4, 1, "ABC中".as_bytes());
+    assert_eq!(rows(&t), ["中"]);
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["ABC中"]);
+    assert_eq!(at(&t), (0, 5));
+    t.feed(b"X");
+    assert_eq!(cell(&t, 0, 3).ch, '中');
+    assert_eq!(cell(&t, 0, 5).ch, 'X');
+
+    let mut t = term(4, 1, "ABCD中".as_bytes());
+    t.resize(Size::new(5, 1));
+    assert_eq!(rows(&t), ["中"]);
+    assert_eq!(at(&t), (0, 2));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["ABCD"]);
+}
+
+/// X27: with the history full, the newest line comes back onto the
+/// screen and the history keeps the rest.
+#[test]
+fn x27_a_full_history_gives_back_its_newest_line() {
+    let mut t = Terminal::new(Size::new(4, 1), Config { history: 2 });
+    t.feed(b"old1\r\nold2\r\nABCDE");
+    assert_eq!(t.scroll_position(), (0, 2));
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["ABCDE"]);
+    assert_eq!(at(&t), (0, 5));
+    assert_eq!(t.scroll_position(), (0, 1));
+    t.scroll(1);
+    assert_eq!(rows(&t), ["old2"]);
+}
+
+/// X27 needs a line of history to join: with none kept, the start of the
+/// wrapped line is gone and the cursor's line stays as it is.
+#[test]
+fn x27_with_no_history_the_cursor_line_has_nothing_to_join() {
+    let mut t = Terminal::new(Size::new(4, 1), Config { history: 0 });
+    t.feed(b"ABCDE");
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["E"]);
+    assert_eq!(at(&t), (0, 1));
+    t.feed(b"X");
+    assert_eq!(rows(&t), ["EX"]);
+}
+
+/// X27 with X26: a view scrolled back keeps its top line while the live
+/// screen takes back the joined line; a view whose top line is the joined
+/// one is left with too few rows under it and goes live.
+#[test]
+fn x27_a_scrolled_back_view_keeps_its_top_line_as_the_joined_line_returns() {
+    let mut t = term(4, 1, b"old1\r\nold2\r\nABCDE");
+    t.scroll(2);
+    assert_eq!(rows(&t), ["old2"]);
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["old2"]);
+    assert_eq!(t.scroll_position(), (1, 2));
+    t.scroll(-1);
+    assert_eq!(rows(&t), ["ABCDE"]);
+    assert_eq!(at(&t), (0, 5));
+
+    let mut t = term(4, 1, b"old1\r\nold2\r\nABCDE");
+    t.scroll(1);
+    assert_eq!(rows(&t), ["ABCD"]);
+    t.resize(Size::new(6, 1));
+    assert_eq!(rows(&t), ["ABCDE"]);
+    assert_eq!(t.scroll_position(), (0, 2));
 }

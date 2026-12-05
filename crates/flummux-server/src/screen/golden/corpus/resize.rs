@@ -12,6 +12,11 @@
 //! view back, where alacritty kept the bottom line and flummux-term keeps
 //! the top one (X26). It returns to the live screen before its last step,
 //! so its file, written from alacritty, still holds.
+//!
+//! One case, "a deleted character moves the wrap along the row", narrows
+//! with the cursor on the top row and widens again. The cursor's line
+//! rejoins the newest line of history, which alacritty left there and
+//! flummux-term brings back with the cursor (X27), so it has no file.
 
 use super::{Case, Feature, Step};
 
