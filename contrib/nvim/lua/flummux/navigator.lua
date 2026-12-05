@@ -3,8 +3,8 @@
 --- A move first tries `wincmd`. If the window did not change, the cursor was
 --- already at the edge of Neovim, so flummux is asked to move to the next pane.
 --- Outside flummux (`$FLUMMUX` or `$FLUMMUX_PANE` unset or empty) only `wincmd`
---- runs. If `flummux` fails, Neovim warns once until a run succeeds and keeps moving
---- between its own windows.
+--- runs. If `flummux` fails, Neovim warns once until a run succeeds and keeps
+--- moving between its own windows.
 local M = {}
 
 local DIRECTIONS = {
