@@ -362,8 +362,10 @@ state and exits, and the thread ends with the process.
   before any gets a second. While output is being fed the server renders
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
-- Pane sizes are applied at most once per batch, in the render that ends it
-  (a hidden window's only once it is shown), so the latest size wins.
+- Pane sizes are applied in the render that ends a batch (a hidden window's
+  only once it is shown), so the latest size wins. That is once per batch
+  unless the render finds a client gone: it then renders again, and if
+  losing that client changed its session's size, the panes are fitted again.
 
 This rules out a whole class of deadlock and race bugs.
 
