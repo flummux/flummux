@@ -40,8 +40,9 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
 impl State {
     /// Fits a session's layouts to the smallest client attached to it, like
     /// tmux, so every attached terminal can show the whole window, and marks
-    /// it for a full redraw when that changes its size. Its panes are fitted
-    /// at the next render. Unchanged when nobody is attached, so the panes
+    /// it for a full redraw when that changes its size. The panes of its
+    /// active window are fitted at the next render, those of a hidden window
+    /// when it is next shown. Unchanged when nobody is attached, so the panes
     /// keep their last good size.
     pub(super) fn recompute_size(&mut self, id: SessionId) {
         let size = self

@@ -446,8 +446,8 @@ impl State {
         removed
     }
 
-    /// Fits the panes to the sizes commands gave their layouts since the last
-    /// render, sends a frame to every attached client whose session changed
+    /// Fits the panes on show to the sizes commands gave their layouts since the
+    /// last render, sends a frame to every attached client whose session changed
     /// or who needs a full redraw, then removes the clients found gone during
     /// this event (closed outboxes, undeliverable `Detached`). Returns whether
     /// any were removed.
@@ -552,7 +552,7 @@ impl State {
             .map(|session| session.id)
     }
 
-    /// Fits every pane to its layout, then sends one round of frames to every
+    /// Fits every pane on show to its layout, then sends one round of frames to every
     /// client that needs one, after the host modes of every client that is
     /// owed them or that is attached and whose panes on show changed whether
     /// they want all pointer motion.
