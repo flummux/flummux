@@ -504,22 +504,34 @@ async fn read_task<R: PaneReader>(
     // Release the master before waiting, so a child that is still running is
     // hung up on rather than waited for forever.
     drop(reader);
-    if let Err(err) = reap(&mut child, cancelled).await {
+    let pending_hangup = (!cancelled).then_some(&mut hangup);
+    if let Err(err) = reap(&mut child, pending_hangup).await {
         tracing::warn!(%pane, %err, "waiting for the pane's process failed");
     }
     // The receiver being gone means the server is shutting down.
     let _ = events.send(PaneEvent::Exited { pane }).await;
 }
 
-/// Waits for the pane's process. When the pane was cancelled nobody wants its
+/// Waits for the pane's process. Once the pane is cancelled nobody wants its
 /// output, so a process that outlasts the hang-up and [`TEARDOWN_GRACE`] (one
 /// that ignores `SIGHUP`) has its whole process group killed rather than being
 /// waited for forever. The group is signalled only in that case, while the
 /// leader is still unreaped; the leader is then reaped, so its status is
 /// collected.
-async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus> {
-    if !cancelled {
-        return child.wait().await;
+///
+/// `hangup` is the pane's hang-up while it has not fired, or `None` when the
+/// pane is already cancelled. Output can end (EOF or a read error) while the
+/// process runs on, so the pane may still be cancelled during this wait.
+async fn reap(
+    child: &mut Child,
+    hangup: Option<&mut oneshot::Receiver<()>>,
+) -> std::io::Result<ExitStatus> {
+    if let Some(hangup) = hangup {
+        // Only ever resolves with `Err`: the sender is dropped, never used.
+        tokio::select! {
+            status = child.wait() => return status,
+            _ = hangup => {}
+        }
     }
     if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
         return status;
@@ -1052,6 +1064,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn closing_a_pane_whose_output_has_ended_still_kills_its_process() {
+        let (_, no_chunks) = mpsc::unbounded_channel();
+        let (events, mut rx) = mpsc::channel(64);
+        let (hangup_tx, hangup_rx) = oneshot::channel();
+        let mut task = pin!(read_task(
+            PANE,
+            Chunks(no_chunks),
+            sleeper(true),
+            events,
+            hangup_rx
+        ));
+        assert!(
+            poll_once(task.as_mut()).is_pending(),
+            "output has ended but the process runs on"
+        );
+        drop(hangup_tx);
+        timeout(GUARD, task)
+            .await
+            .expect("the process is killed, not waited for");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(PaneEvent::Exited { pane: PANE })
+        ));
+    }
+
+    #[tokio::test]
     async fn closing_a_pane_kills_the_process_group_of_a_leader_that_ignores_hangup() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = fifo(dir.path());
@@ -1104,7 +1142,7 @@ mod tests {
     async fn a_leader_that_outlasts_the_grace_is_killed_and_reaped() {
         let mut child = sleeper(true);
         let start = Instant::now();
-        let status = reap(&mut child, true).await.expect("reaped");
+        let status = reap(&mut child, None).await.expect("reaped");
         assert_eq!(start.elapsed(), TEARDOWN_GRACE);
         assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
     }
@@ -1112,7 +1150,7 @@ mod tests {
     #[tokio::test]
     async fn a_leader_outside_its_own_group_is_still_killed() {
         let mut child = sleeper(false);
-        let status = timeout(GUARD, reap(&mut child, true))
+        let status = timeout(GUARD, reap(&mut child, None))
             .await
             .expect("the leader is killed, not waited for")
             .expect("reaped");
@@ -1123,7 +1161,7 @@ mod tests {
     async fn a_leader_that_has_exited_is_reaped_without_the_grace() {
         let mut child = an_exited_child().await;
         let start = Instant::now();
-        let status = reap(&mut child, true).await.expect("reaped");
+        let status = reap(&mut child, None).await.expect("reaped");
         assert_eq!(start.elapsed(), Duration::ZERO);
         assert!(status.success());
     }
