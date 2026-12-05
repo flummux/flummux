@@ -345,6 +345,18 @@ fn has_no_file(case: &Case<'_>) -> bool {
         || X33.contains(&case.name)
 }
 
+/// Runs `case`, which has no golden file, once per seed in `splits`, fed in
+/// turns of `budget` cells, and asserts each dump equals the dump of the
+/// same reads fed whole: the budget must not change the answer.
+fn check_against_whole(case: &Case<'_>, splits: Range<u64>, budget: usize) {
+    for seed in splits {
+        let whole = run(case, seed, 1, WHOLE);
+        let actual = run(case, seed, 1, budget);
+        let what = format!("`{}` fed whole, seed {seed}", case.name);
+        assert_golden(&whole, &actual, &what);
+    }
+}
+
 /// Every hand-written and captured case of `feature`, of which there must
 /// be at least one.
 fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
@@ -364,9 +376,7 @@ fn check_features(features: &[Feature], splits: Range<u64>, budget: usize) {
     for &feature in features {
         for case in cases_of(feature) {
             if has_no_file(case) {
-                for seed in splits.clone() {
-                    run(case, seed, 1, budget);
-                }
+                check_against_whole(case, splits.clone(), budget);
             } else {
                 check(case, &case.file_name(), splits.clone(), 1, budget);
             }
@@ -434,7 +444,7 @@ fn check_composed(budget: usize) {
             steps: &steps,
         };
         if composed_has_no_file(seed) {
-            run(&case, seed, 1, budget);
+            check_against_whole(&case, seed..seed + 1, budget);
         } else {
             check(&case, &composed_file(seed), seed..seed + 1, 1, budget);
         }

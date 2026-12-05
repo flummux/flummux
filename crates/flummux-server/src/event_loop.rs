@@ -325,8 +325,9 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
 /// `rx`, without rendering, until neither is left, a message stops the
 /// loop, a deadline is due, which is handled and ends the batch, or a frame
 /// is due for changes that began at `started`. The deadline is checked
-/// before each step, ahead of the frame gap, so a timer is acted on at most
-/// one step late and drawn by the render that ends the batch. Turns and
+/// before each turn and each message, ahead of the frame gap, so a timer is
+/// acted on at most one step late and drawn by the render that ends the
+/// batch. Turns and
 /// messages alternate, a turn first; when one runs out the other goes on
 /// alone. Returns the batch's flow: [`Flow::Stop`] if any message stopped,
 /// else [`Flow::Removed`] if any removed, else [`Flow::Continue`]. Turns and
@@ -351,6 +352,9 @@ fn drain_queued(
         let turned = state.has_backlog();
         if turned {
             state.take_turn();
+            if state.deadline_due() {
+                continue;
+            }
         }
         match rx.try_recv() {
             Ok(msg) => flow = flow.max(handle_one(state, msg, inbox)),

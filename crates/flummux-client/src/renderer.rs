@@ -354,7 +354,8 @@ fn run<W: Write>(
 
 /// Enters the alternate screen and reports it through `entered`, then
 /// renders each wake's work into `buf` and writes it to `out` in one go, until
-/// the teardown has been written.
+/// the teardown has been written. A close asked for before the entry is
+/// written leaves the screen alone: only its exit line, if any, is written.
 fn serve<W: Write>(
     shared: &Shared,
     painter: &mut Painter,
@@ -362,6 +363,13 @@ fn serve<W: Write>(
     out: &mut W,
     entered: oneshot::Sender<()>,
 ) -> io::Result<()> {
+    let closed_first = shared.lock().closing.clone();
+    if let Some(closing) = closed_first {
+        if let Some(outcome) = &closing.exit_line {
+            write_exit_line(buf, outcome)?;
+        }
+        return write_out(out, buf);
+    }
     queue!(buf, EnterAlternateScreen)?;
     write_out(out, buf)?;
     // The renderer may already be gone, and then nobody is waiting.
@@ -848,6 +856,39 @@ mod tests {
         r.ended().await;
         r.stopped_painting().await;
         assert!(probe.output().ends_with("\x1b[?1049l\x1b[?25h"));
+    }
+
+    /// What `serve` writes when the renderer was closed with `exit_line`
+    /// before the thread wrote anything, and whether it reported an entry.
+    fn served_after_an_early_close(exit_line: Option<AttachOutcome>) -> (String, bool) {
+        let shared = Shared::default();
+        shared.update(|slots| slots.closing = Some(Closing { exit_line }));
+        let (entered, mut was_entered) = oneshot::channel();
+        let mut out = Vec::new();
+        serve(
+            &shared,
+            &mut Painter::new(),
+            &mut Vec::new(),
+            &mut out,
+            entered,
+        )
+        .expect("writing to a vector succeeds");
+        let written = String::from_utf8(out).expect("the output is text");
+        (written, was_entered.try_recv().is_ok())
+    }
+
+    #[test]
+    fn a_close_before_the_entry_leaves_the_screen_alone() {
+        assert_eq!(served_after_an_early_close(None), (String::new(), false));
+        let session = "work".to_owned();
+        let detached = AttachOutcome::Detached { session };
+        let (written, entered) = served_after_an_early_close(Some(detached));
+        assert!(
+            written.contains("[detached (from session work)]"),
+            "{written:?}"
+        );
+        assert!(!written.contains("\x1b[?1049"), "{written:?}");
+        assert!(!entered);
     }
 
     #[tokio::test]

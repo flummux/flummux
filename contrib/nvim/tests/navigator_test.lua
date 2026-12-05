@@ -29,6 +29,8 @@ local ok_dir = root .. "/ok"
 local fail_dir = root .. "/fail"
 local none_dir = root .. "/none"
 local slow_fail_dir = root .. "/slow_fail"
+-- By its full path: the fakes run with a `$PATH` that holds only themselves.
+local SLEEP = "/bin/sleep"
 write_executable(ok_dir, "#!/bin/sh\n" .. LOG_LINE .. "\nexit 0")
 write_executable(
   fail_dir,
@@ -36,7 +38,7 @@ write_executable(
 )
 write_executable(
   slow_fail_dir,
-  "#!/bin/sh\n" .. LOG_LINE .. "\n[ \"$2\" = -L ] && { sleep 0.3; exit 1; }\nexit 0"
+  "#!/bin/sh\n" .. LOG_LINE .. "\n[ \"$2\" = -L ] && { " .. SLEEP .. " 0.3; exit 1; }\nexit 0"
 )
 vim.fn.mkdir(none_dir, "p")
 
@@ -51,6 +53,8 @@ end
 
 local calls = 0
 local exits = 0
+--- The exit codes of the commands run, in the order they ended.
+local codes = {}
 local notices = {}
 
 local real_system = vim.system
@@ -59,6 +63,7 @@ vim.system = function(cmd, opts, on_exit)
   local wrapped = on_exit
     and function(out)
       on_exit(out)
+      codes[#codes + 1] = out.code
       vim.schedule(function()
         exits = exits + 1
       end)
@@ -99,6 +104,7 @@ local function fresh(path_dir, flummux, pane, opts)
   notices = {}
   calls = 0
   exits = 0
+  codes = {}
   vim.cmd("silent only")
   vim.cmd("vsplit")
 end
@@ -186,6 +192,7 @@ cases.stale_failure_keeps_a_newer_crossing = function()
   navigator.navigate("Left")
   navigator.navigate("Up")
   wait_exits(2)
+  eq({ 0, 1 }, codes, "the older failure ends after the newer success")
   navigator.previous()
   wait_exits(3)
   local lines = log_lines()

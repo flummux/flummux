@@ -325,12 +325,14 @@ mod tests {
     /// What a [`Drain::recv`] that is already waiting returns once `then`
     /// has run.
     async fn waiting_recv(mut drain: Drain, then: impl FnOnce()) -> Option<Vec<u8>> {
-        let received = tokio::spawn(async move { drain.recv().await });
-        // Tests run on one thread: this lets the task start waiting first.
-        tokio::task::yield_now().await;
+        let mut received = std::pin::pin!(drain.recv());
+        tokio::select! {
+            biased;
+            early = &mut received => panic!("received before the wake: {early:?}"),
+            () = std::future::ready(()) => {}
+        }
         then();
-        let received = timeout(GUARD, received).await.expect("woken in time");
-        received.expect("the task does not panic")
+        timeout(GUARD, received).await.expect("woken in time")
     }
 
     #[tokio::test]
