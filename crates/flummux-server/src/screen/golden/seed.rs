@@ -112,6 +112,10 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// it. It costs no stream its golden file, though, since the files carry
 /// flummux-term's answer, so no feed is kept out for it.
 ///
+/// X34, secondary DA answered as tmux does, is reached: composed feeds ask
+/// for it. It costs no stream its golden file, since the files carry
+/// flummux-term's answer, so no feed is kept out for it.
+///
 /// X28, DECCOLM homing the cursor on a one-row screen, is reached: composed
 /// resizes reach one row and composed feeds send DECCOLM, so no feed is kept
 /// out for it. It costs no stream its golden file: the streams that reach it
