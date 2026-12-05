@@ -81,7 +81,7 @@ fn poll_master<T>(
     }
 }
 
-/// Makes `call` until a signal does not interrupt it. Linux's tty layer
+/// Repeats `call` while a signal interrupts it (`EINTR`). Linux's tty layer
 /// checks for a pending signal before `O_NONBLOCK`, so even a non-blocking
 /// PTY read or write can fail with `EINTR`.
 fn uninterrupted<T>(mut call: impl FnMut() -> rustix::io::Result<T>) -> io::Result<T> {

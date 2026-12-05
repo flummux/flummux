@@ -143,8 +143,9 @@ fn renumber(session: &mut Session, base: u32) {
     }
 }
 
-/// The first index from `base` up to `u32::MAX`, then from 0 up to `base`,
-/// that no window of `session` has, as tmux's `winlink_next_index` wraps.
+/// The first index from `base` up to `u32::MAX`, then from 0 to just below
+/// `base`, that no window of `session` has, as tmux's `winlink_next_index`
+/// wraps.
 /// `None` when every index is taken.
 fn lowest_free_index(session: &Session, base: u32) -> Option<u32> {
     let used: BTreeSet<u32> = session.windows.values().map(|w| w.index).collect();
