@@ -28,6 +28,9 @@ pub enum CodecError {
     Truncated,
 }
 
+/// Size of the big-endian length prefix before each body.
+const LEN_PREFIX: usize = 4;
+
 /// Writes one message: a 4-byte big-endian length, then the postcard body.
 ///
 /// # Errors
@@ -39,16 +42,15 @@ where
     W: AsyncWrite + Unpin,
     T: Serialize,
 {
-    let body = postcard::to_stdvec(msg).map_err(CodecError::Encode)?;
-    let len = u32::try_from(body.len())
+    let mut buf = postcard::to_extend(msg, vec![0u8; LEN_PREFIX]).map_err(CodecError::Encode)?;
+    let body_len = buf.len() - LEN_PREFIX;
+    let len = u32::try_from(body_len)
         .ok()
         .filter(|len| *len <= MAX_MESSAGE_LEN)
         .ok_or(CodecError::TooLarge {
-            len: u32::try_from(body.len()).unwrap_or(u32::MAX),
+            len: u32::try_from(body_len).unwrap_or(u32::MAX),
         })?;
-    let mut buf = Vec::with_capacity(body.len() + 4);
-    buf.extend_from_slice(&len.to_be_bytes());
-    buf.extend_from_slice(&body);
+    buf[..LEN_PREFIX].copy_from_slice(&len.to_be_bytes());
     w.write_all(&buf).await?;
     w.flush().await?;
     Ok(())
@@ -107,6 +109,100 @@ mod tests {
         a.write_all(bytes).await.unwrap();
         drop(a);
         read_message(&mut b).await
+    }
+
+    /// The encoding `write_message` has always produced: the body's length as
+    /// four big-endian bytes, then the postcard body.
+    fn reference_encoding<T: Serialize>(msg: &T) -> Vec<u8> {
+        let body = postcard::to_stdvec(msg).unwrap();
+        let mut wire = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+        wire.extend_from_slice(&body);
+        wire
+    }
+
+    /// What `write_message` puts on the wire for `msg`.
+    async fn written<T: Serialize>(msg: &T) -> (Result<(), CodecError>, Vec<u8>) {
+        let mut out = Vec::new();
+        let result = write_message(&mut out, msg).await;
+        (result, out)
+    }
+
+    /// A string whose whole encoding (a 4-byte varint length, then the text)
+    /// is `body_len` bytes.
+    fn string_with_body_len(body_len: u32) -> String {
+        "x".repeat(body_len as usize - 4)
+    }
+
+    /// A value whose encoding fails after it has already emitted bytes.
+    struct FailsMidway;
+
+    impl Serialize for FailsMidway {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::{Error, SerializeTuple};
+            let mut tuple = serializer.serialize_tuple(2)?;
+            tuple.serialize_element(&0xdead_beef_u32)?;
+            Err(S::Error::custom("fails midway"))
+        }
+    }
+
+    #[tokio::test]
+    async fn small_message_bytes_are_unchanged() {
+        let msg = ServerMessage::Welcome;
+        let (result, wire) = written(&msg).await;
+        result.unwrap();
+        assert_eq!(wire, reference_encoding(&msg));
+    }
+
+    #[tokio::test]
+    async fn full_frame_bytes_are_unchanged() {
+        let (cols, rows) = (200u16, 50u16);
+        let msg = ServerMessage::Frame(FrameUpdate {
+            size: Size::new(cols, rows),
+            full: true,
+            runs: (0..rows)
+                .map(|row| CellRun {
+                    row,
+                    col: 0,
+                    cells: vec![Cell::fully_marked('漢'); usize::from(cols)],
+                })
+                .collect(),
+            cursor: Cursor {
+                row: 3,
+                col: 4,
+                visible: true,
+            },
+            modes: TermModes::default(),
+        });
+        let (result, wire) = written(&msg).await;
+        result.unwrap();
+        assert_eq!(wire, reference_encoding(&msg));
+    }
+
+    #[tokio::test]
+    async fn largest_body_bytes_are_unchanged() {
+        let msg = string_with_body_len(MAX_MESSAGE_LEN);
+        let (result, wire) = written(&msg).await;
+        result.unwrap();
+        assert_eq!(wire[..4], MAX_MESSAGE_LEN.to_be_bytes());
+        assert_eq!(wire, reference_encoding(&msg));
+    }
+
+    #[tokio::test]
+    async fn oversized_body_is_refused_and_nothing_is_written() {
+        let msg = string_with_body_len(MAX_MESSAGE_LEN + 1);
+        let (result, wire) = written(&msg).await;
+        assert!(matches!(
+            result,
+            Err(CodecError::TooLarge { len }) if len == MAX_MESSAGE_LEN + 1
+        ));
+        assert_eq!(wire, Vec::<u8>::new());
+    }
+
+    #[tokio::test]
+    async fn failed_encoding_writes_nothing() {
+        let (result, wire) = written(&FailsMidway).await;
+        assert!(matches!(result, Err(CodecError::Encode(_))));
+        assert_eq!(wire, Vec::<u8>::new());
     }
 
     #[tokio::test]
