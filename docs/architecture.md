@@ -238,6 +238,8 @@ the cells that changed since the last frame. The client turns those cells into
 escape sequences for the host terminal with `crossterm`. Clients stay thin and
 hold no layout logic.
 
+Round-trip tests in the `flummux` crate check the two halves together: they feed output to a pane's emulator, paint every frame the server would send, feed the painted bytes to a second emulator and compare the screens cell by cell and the cursor. The server's `LonePane` and the client's `FramePainter` exist only for them, take and give only bytes and protocol types, and reach no server or client state.
+
 The client paints on a dedicated thread that is the only writer to the host
 terminal. The loop that forwards input hands it two slots: the unpainted
 frame, into which newer frames are folded so it never holds more than one

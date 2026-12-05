@@ -8,6 +8,7 @@ mod event_loop;
 mod keys;
 mod layout;
 mod listener;
+mod lone_pane;
 mod model;
 mod policy;
 mod pty;
@@ -24,6 +25,7 @@ pub use command::{
     WindowTarget,
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
+pub use lone_pane::LonePane;
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 pub use policy::Denied;
 pub use pty::SpawnError;

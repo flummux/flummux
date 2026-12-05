@@ -2,7 +2,7 @@
 
 What four programs wrote to their terminal, recorded on macOS with BSD
 `script` at 80 x 24. The `Apps` cases in `../corpus.rs` feed each one to
-the screen at that size.
+the screen at that size, and `crates/flummux/tests/paint_round_trip.rs` paints them through the client in round trips.
 
 | File | Program | What it does |
 |---|---|---|

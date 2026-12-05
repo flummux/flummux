@@ -5,9 +5,11 @@
 mod attached;
 mod exit_line;
 mod fold;
+mod frame_painter;
 mod paint;
 mod renderer;
 mod signals;
 mod terminal;
 
 pub use attached::{AttachOutcome, AttachTarget, ClientError, attach};
+pub use frame_painter::FramePainter;
