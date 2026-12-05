@@ -113,6 +113,15 @@ impl Held {
         );
         rx.len()
     }
+
+    /// [`Held::drain_flood`] in a batch that starts `due_in` before the hold
+    /// falls due, with time moving 1 ms at each clock reading.
+    fn drain_flood_with_the_hold_due_in(&mut self, due_in: Duration) -> usize {
+        self.clock.advance(HOLD.saturating_sub(due_in));
+        let started = self.clock.now();
+        self.clock.step_each_read(Duration::from_millis(1));
+        self.drain_flood(started)
+    }
 }
 
 /// Time moves 1 ms with each clock reading, two readings a step (whether a
@@ -122,11 +131,7 @@ impl Held {
 #[test]
 fn a_deadline_falling_due_between_steps_ends_the_batch() {
     let mut held = Held::new();
-    held.clock
-        .advance(HOLD.saturating_sub(Duration::from_millis(2)));
-    let started = held.clock.now();
-    held.clock.step_each_read(Duration::from_millis(1));
-    let left = held.drain_flood(started);
+    let left = held.drain_flood_with_the_hold_due_in(Duration::from_millis(2));
     assert!(
         left >= 47,
         "the batch ended within a step of the deadline: {left} left"
@@ -178,5 +183,23 @@ async fn a_hold_in_one_pane_does_not_hold_another() {
     assert!(
         !shown.iter().any(|run| run.contains('x')),
         "the held pane is not: {shown:?}"
+    );
+}
+
+/// The hold falls due while a turn of the pane's backlog is fed: the
+/// deadline is handled before any queued message is.
+#[test]
+fn a_deadline_falling_due_during_a_turn_comes_before_the_next_message() {
+    let mut held = Held::new();
+    for _ in 0..4 {
+        let read = vec![b'x'; 60_000];
+        held.state.pane_read(PANE, read, NextRead::new().0);
+    }
+    assert!(held.state.has_backlog());
+    let left = held.drain_flood_with_the_hold_due_in(Duration::from_millis(2));
+    assert_eq!(
+        left,
+        numbered_lines().count(),
+        "no message was handled after the deadline"
     );
 }

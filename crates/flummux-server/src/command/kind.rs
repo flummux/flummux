@@ -31,7 +31,7 @@ pub enum CommandKind {
     /// a focusing [`Command::SplitPane`].
     SelectPane,
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
-    /// or a focusing [`Command::NewWindow`].
+    /// or a focusing [`Command::NewWindow`] or [`Command::BreakPane`].
     SelectWindow,
     /// [`Command::ResizePane`].
     ResizePane,

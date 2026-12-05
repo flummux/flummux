@@ -215,7 +215,7 @@ fn variant_entries(
                 .filter_map(|e| e.variant.as_deref()),
         );
         if action == "select-window" {
-            format!("{all}, or a number")
+            format!("{all}, or a window number without a sign or leading zeros")
         } else {
             all
         }
@@ -412,6 +412,10 @@ mod tests {
                 format!("[actions.select-window] {}", variant.trim_matches('"'))
             );
             assert!(message.contains("unknown variant"), "{message}");
+            assert!(
+                message.contains("a window number without a sign or leading zeros"),
+                "{message}"
+            );
         }
     }
 

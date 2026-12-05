@@ -88,10 +88,16 @@ async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
     let rig = Rig::start();
     let (_rx, mut first, mut second) = rig.create_split().await;
     let (_rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
+    rig.settle().await;
+    second.take();
     rig.input(2, b"\x02").await;
     rig.input(2, C_LEFT).await;
     rig.settle().await;
-    assert!(!second.take().is_empty(), "the border moved");
+    let moved = second.take();
+    assert!(
+        matches!(moved[..], [PaneRequest::Resize(_)]),
+        "the border moved and nothing was typed: {moved:?}"
+    );
     first.take();
     rig.send(loaded(Ok(config_from(
         "[options]\npane-border-style = \"fg=red\"\n",
