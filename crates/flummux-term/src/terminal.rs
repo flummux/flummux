@@ -346,11 +346,11 @@ impl Terminal {
     /// onto the screen with the cursor (X27). If the rest of the cursor's
     /// line keeps cells and there is no blank row at the bottom of the
     /// screen to make room, its character stays in history and the cursor
-    /// goes to the top left instead. The alternate
-    /// screen is cut or padded at the right; widening it moves a cursor
-    /// waiting to wrap at the old last column to the column after it, so the
-    /// next character lands there as on the primary screen (X30). Rows go from the top into
-    /// history, or come back from it, to keep the cursor's row on screen.
+    /// goes to the top left instead. The alternate screen is cut or padded
+    /// at the right; widening it moves a cursor waiting to wrap at the old
+    /// last column to the column after it, so the next character lands there
+    /// as on the primary screen (X30). Rows go from the top into history, or
+    /// come back from it, to keep the cursor's row on screen.
     /// When the rows change, a saved cursor moves with its row too; a width
     /// change keeps its row and clamps only its column. A view scrolled back
     /// keeps the line at its top on its top row as far as the history allows
@@ -383,8 +383,9 @@ impl Terminal {
     /// the update began. A row past the bottom of the screen has none.
     ///
     /// A line of history holds only its cells up to the last that is not
-    /// a default blank, so its slice can be shorter than the width: the
-    /// cells it leaves out, up to the width, are default blanks.
+    /// a default blank or that carries an end, so its slice can be shorter
+    /// than the width: the cells it leaves out, up to the width, are default
+    /// blanks.
     pub fn view_row(&self, row: u16) -> &[Cell] {
         if row >= self.emu.grid.rows() {
             return &[];
@@ -674,10 +675,10 @@ mod tests {
         assert!(t.emu.grid.row(0).is_some_and(|r| !r.wraps()));
     }
 
-    /// Counts write cells, so only the sequences that write cells (`@ P X L M S
-    /// T` and REP) are tested by it. The motion and tab sequences (`A B C D I Z`)
-    /// write none and pass trivially; the golden corpus checks where their
-    /// counts leave the cursor.
+    /// Counts write cells, so only the sequences that write cells
+    /// (`@ P X L M S T` and REP) are tested by it. The motion and tab
+    /// sequences (`A B C D I Z`) write none and pass trivially; the golden
+    /// corpus checks where their counts leave the cursor.
     #[test]
     fn huge_counts_do_bounded_work() {
         let mut inputs: Vec<Vec<u8>> = b"@PXLMSTIZABCD"

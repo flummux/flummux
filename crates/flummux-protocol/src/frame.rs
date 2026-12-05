@@ -241,8 +241,8 @@ impl<'de> serde::de::Visitor<'de> for MarksVisitor {
 /// One grid cell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
-    /// The base character. It may be `'\t'`, marking a blank a tab moved the
-    /// cursor over; a renderer draws it, like any control character, as a
+    /// The base character. It may be `'\t'`, marking the blank a tab started
+    /// from; a renderer draws it, like any control character, as a
     /// space.
     pub ch: char,
     /// Combining characters attached to `ch`.
@@ -279,8 +279,8 @@ impl Default for Cell {
 
 #[cfg(test)]
 impl Cell {
-    /// A wide `ch` with two combining marks, bold reverse, and colours of
-    /// every kind: a cell that uses every field.
+    /// A wide `ch` with two combining marks, bold reverse, a true-colour
+    /// foreground and a palette background: a cell that uses every field.
     pub(crate) fn fully_marked(ch: char) -> Cell {
         Cell {
             ch,

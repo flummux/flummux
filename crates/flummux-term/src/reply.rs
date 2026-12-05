@@ -33,8 +33,8 @@ pub(crate) fn send(emu: &mut Emulator, text: &str) {
 /// counted from 1. In origin mode the row counts from the region's top
 /// margin, as the VT100 and xterm count it, where alacritty counts from the
 /// screen (X32); a cursor above the region, which only DECRC or leaving
-/// 1049 can leave there, reports row 1. With no left and right margins the column counts
-/// from the screen's edge. Other requests get no answer.
+/// 1049 can leave there, reports row 1. With no left and right margins the
+/// column counts from the screen's edge. Other requests get no answer.
 pub(crate) fn device_status(emu: &mut Emulator, request: u16) {
     match request {
         DEVICE_STATUS => send(emu, STATUS_OK),
@@ -129,9 +129,10 @@ mod tests {
 
     /// X32: alacritty reports the row counted from the top of the screen
     /// whatever origin mode says. DECRC can restore origin mode with the
-    /// cursor outside a region set since, as can leaving 1049. flummux-term reports the row as 1
-    /// above the region, and below it lets the count run on past the
-    /// region's bottom, as xterm's does. The report moves nothing.
+    /// cursor outside a region set since, as can leaving 1049. flummux-term
+    /// reports the row as 1 above the region, and below it lets the count run
+    /// on past the region's bottom, as xterm's does. The report moves
+    /// nothing.
     #[test]
     fn x32_a_cursor_outside_the_region_in_origin_mode() {
         let above = b"\x1b[?6h\x1b[2;2H\x1b7\x1b[4;6r\x1b8\x1b[6n";
@@ -205,7 +206,8 @@ mod tests {
     /// X34: alacritty answers with its own crate version packed into Pv
     /// (`0;2600;1`); flummux-term answers tmux's fixed `84;0;0` (84 is `T`),
     /// not derived from any version, because flummux sits where tmux sits
-    /// so programs that tell terminals apart by this reply treat flummux as tmux.
+    /// so programs that tell terminals apart by this reply treat flummux as
+    /// tmux.
     #[test]
     fn x34_secondary_device_attributes_answer_as_tmux_does() {
         for request in ["\x1b[>c", "\x1b[>0c", "\x1b[>00c"] {

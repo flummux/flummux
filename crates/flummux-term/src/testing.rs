@@ -31,8 +31,8 @@ pub(crate) fn text(t: &Terminal, row: u16) -> String {
     line.trim_end_matches(' ').to_owned()
 }
 
-/// View cell (`row`, `col`). A column past the end of a line of history
-/// is a default blank.
+/// View cell (`row`, `col`). Any cell past the end of the view row reads as
+/// a default blank, so an index past the screen does not fail here.
 pub(crate) fn cell(t: &Terminal, row: u16, col: u16) -> &Cell {
     static BLANK: Cell = Cell::blank();
     t.view_row(row).get(usize::from(col)).unwrap_or(&BLANK)
