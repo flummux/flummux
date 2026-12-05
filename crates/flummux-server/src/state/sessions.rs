@@ -149,7 +149,7 @@ impl State {
             .ok_or(CommandError::ClientNotFound(client))?;
         entry.size = Size::new(size.cols, size.rows);
         if let Some(message) = &mut entry.message {
-            message.relayout(size.cols);
+            message.relayout(entry.size.cols);
         }
         entry.needs_full = true;
         if let Some(session) = entry.attached {
@@ -286,6 +286,24 @@ mod tests {
             h.attach(9, Some("a")),
             Err(CommandError::ClientNotFound(ClientId(9)))
         ));
+    }
+
+    #[test]
+    fn a_message_is_laid_out_for_the_clamped_width() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let show = Command::DisplayMessage {
+            client: ClientId(1),
+            text: "hi".into(),
+        };
+        h.run(human(1), show).unwrap();
+        let resize = Command::ResizeClient {
+            client: ClientId(1),
+            size: Size { cols: 0, rows: 24 },
+        };
+        h.run(human(1), resize).unwrap();
+        let entry = &h.state.clients[&ClientId(1)];
+        assert_eq!(entry.size.cols, 1);
+        assert_eq!(entry.message.as_ref().unwrap().cells.len(), 1);
     }
 
     #[test]
