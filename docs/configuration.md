@@ -491,9 +491,9 @@ not cover the command line: see
 |---|---|---|---|
 | `session.new` | `flummux new` | safe: allowed | safe: allowed |
 | `client.attach` | `flummux attach` | dangerous: denied | dangerous: denied |
-| `client.detach` | `detach-client` (`detach`), the `detach-client` action | dangerous: denied | dangerous: denied |
+| `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client's terminal changing size | dangerous: denied | dangerous: denied |
-| `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, typing, the wheel in a full-screen program | governed by `input`, not by the lists | governed by `input` |
+| `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed | safe: allowed |
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane | dangerous: denied | dangerous: denied |

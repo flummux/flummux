@@ -326,8 +326,8 @@ your focus, change or close your panes, or control your terminal. The policy
 covers what an agent does through its flummux tools, not what a shell in a pane
 can run with the `flummux` command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
-`[agents]` changes the defaults. You have three lists, which name command
-kinds, such as `pane.focus` or `config.reload`:
+`[agents]` changes the defaults. You have three lists, which name kinds
+(capabilities such as `pane.focus` or `config.reload`):
 
 - `allow`: agents may run these.
 - `request`: agents need your confirmation.
