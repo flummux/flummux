@@ -133,7 +133,9 @@ pub enum CellWidth {
 /// One grid cell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Cell {
-    /// The base character.
+    /// The base character. It may be `'\t'`, marking a blank a tab moved the
+    /// cursor over; a renderer draws it, like any control character, as a
+    /// space.
     pub ch: char,
     /// Combining characters attached to `ch`.
     pub zerowidth: Vec<char>,

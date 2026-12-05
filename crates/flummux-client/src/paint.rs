@@ -69,6 +69,13 @@ fn queue_style<W: Write>(out: &mut W, style: Style) -> io::Result<()> {
     Ok(())
 }
 
+/// The character to print for a cell's base character. The emulator keeps a
+/// tab in the cell a tab started from (for copy mode), and the host terminal
+/// would act on any control character instead of drawing it.
+fn drawn(ch: char) -> char {
+    if ch.is_control() { ' ' } else { ch }
+}
+
 fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     queue!(
         out,
@@ -88,7 +95,7 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
             queue_style(out, style)?;
             current = style;
         }
-        queue!(out, Print(cell.ch))?;
+        queue!(out, Print(drawn(cell.ch)))?;
         for &mark in &cell.zerowidth {
             queue!(out, Print(mark))?;
         }
@@ -386,6 +393,15 @@ mod tests {
             vec![(0, 0, vec![red.clone()]), (1, 0, vec![red])],
         ));
         assert_eq!(out.matches("\x1b[38;5;1m").count(), 2, "{out:?}");
+    }
+
+    #[test]
+    fn a_tab_cell_mid_run_is_painted_as_a_space() {
+        let out = render(&frame(false, vec![(0, 0, text("a\t  b"))]));
+        assert!(out.contains("a   b"), "{out:?}");
+        assert!(!out.contains('\t'), "{out:?}");
+        let escape = render(&frame(false, vec![(0, 0, text("a\x1bb"))]));
+        assert!(escape.contains("a b"), "{escape:?}");
     }
 
     #[test]
