@@ -290,15 +290,31 @@ Agents can do two different kinds of thing, and they are governed separately.
 Examples are splitting a pane, opening a window, resizing, killing a pane or
 killing a session.
 
-- **Safe by default:** non-destructive actions are allowed to agents.
-- **Dangerous actions** (client control such as detaching, and moving a
-  human's focus by selecting a pane or window) are denied until the user lists
-  them in `[agents] allow`. Moving focus redirects a human's keystrokes, so it
-  is treated like controlling a client.
-- The kinds are `new-session`, `split-window`, `new-window`, `resize-pane`,
-  `zoom-pane`, `scroll-pane` and `break-pane` (safe), and `attach-client`,
-  `detach-client`, `resize-client`, `select-pane`, `select-window`,
-  `kill-pane` and `display-message` (dangerous). `break-pane` that moves focus
+- **Safe by default:** actions that only add (a session, a window, a split) are
+  allowed to agents.
+- **Safe on an agent's own panes:** `resize-pane`, `scroll-pane`, `break-pane`
+  and `kill-pane` are allowed on a pane the agent created and are dangerous on
+  any other. A pane's creator is its owner for good, through `break-pane` and
+  a reload.
+- **`zoom-pane` is judged by the panes it hides or reveals**, not by the pane
+  it zooms: zooming in is allowed when the agent created every pane the zoom
+  hides, zooming out when it created the zoomed pane, and in a one-pane window
+  when it created that pane. Otherwise it is dangerous.
+- **Dangerous actions** (client control such as detaching, moving a human's
+  focus by selecting a pane or window, and the own-pane kinds and `zoom-pane`
+  beyond the panes the agent created) are denied until the user lists them in
+  `[agents] allow`. Moving focus redirects a human's keystrokes, so it is
+  treated like controlling a client.
+- An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
+  would unzoom a window is checked as `zoom-pane` on the zoomed pane.
+- `[agents] pane-limit` caps the panes one agent owns at once, whatever the
+  lists say.
+- The kinds are `new-session`, `split-window` and `new-window` (safe),
+  `resize-pane`, `scroll-pane`, `break-pane` and `kill-pane` (safe on panes the
+  agent created, dangerous on others), `zoom-pane` (safe on the panes it hides
+  or reveals, as above), and `attach-client`,
+  `detach-client`, `resize-client`, `select-pane`, `select-window` and
+  `display-message` (dangerous). `break-pane` that moves focus
   also needs `select-window`. Text on a human's screen could pass for
   flummux's own, so `display-message` is dangerous. `if-pane-command` has no
   kind: the branch that runs is checked.
@@ -338,6 +354,7 @@ allow = ["select-pane"]            # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"
+pane-limit = 32                    # panes one agent may own at once
 warning = true                     # warn when agents are granted dangerous actions
 ```
 

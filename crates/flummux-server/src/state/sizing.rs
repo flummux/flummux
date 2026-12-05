@@ -108,10 +108,7 @@ mod tests {
 
     #[test]
     fn a_size_change_redraws_every_viewer() {
-        let mut h = Harness::safe();
-        let _a = h.client(1, 80, 24);
-        let _b = h.client(2, 80, 24);
-        h.create(Some("a"));
+        let (mut h, _rxs) = Harness::two_clients_and_a();
         h.attach(1, Some("a")).unwrap();
         h.attach(2, Some("a")).unwrap();
         h.state.render_dirty();

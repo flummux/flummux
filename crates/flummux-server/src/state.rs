@@ -9,12 +9,12 @@ use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
 use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
-use crate::policy::{self, PaneOwner};
 use crate::pty::PaneSpawner;
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
 mod arrange;
+mod authorize;
 mod events;
 mod focus;
 #[cfg(test)]
@@ -51,9 +51,9 @@ pub(crate) struct State {
     next_pane: u32,
     next_window: u32,
     next_session: u32,
-    /// Sessions in the order they were last created or attached, most recent
-    /// last, so an attach that names no session picks the most recent one
-    /// still alive.
+    /// Sessions in the order a person last created or attached them, most
+    /// recent last, so an attach that names no session picks the most recent
+    /// one still alive. A session an agent creates starts least recent.
     usage: Vec<SessionId>,
     /// Clients to drop at the end of the current event: their connection
     /// closed, or a message ending their attachment could not be queued.
@@ -120,8 +120,8 @@ impl State {
         }
     }
 
-    /// Runs `cmd` on behalf of `actor`. The only caller of `policy::check`, so
-    /// that no front end can change state without being checked.
+    /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
+    /// through, so that no front end can change state without being checked.
     ///
     /// # Errors
     ///
@@ -136,15 +136,7 @@ impl State {
     }
 
     fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
-        let pane_owner = match &cmd {
-            Command::SendInput { pane, .. } => Some(self.owner_of(*pane)),
-            _ => None,
-        };
-        policy::check(&self.config.policy, actor, cmd.kind(), pane_owner)
-            .map_err(CommandError::Denied)?;
-        if let Some(kind) = cmd.focus_kind() {
-            policy::check(&self.config.policy, actor, kind, None).map_err(CommandError::Denied)?;
-        }
+        self.authorize(actor, &cmd)?;
         match cmd {
             Command::NewSession {
                 name,
@@ -291,15 +283,6 @@ impl State {
             .get_mut(&pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
         Ok((loc.session, found))
-    }
-
-    /// Who owns `pane`; unowned when it does not exist, so an agent probing
-    /// unknown ids is refused by policy rather than told what exists.
-    fn owner_of(&self, pane: PaneId) -> PaneOwner {
-        let owner = self
-            .locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane)?.owner);
-        PaneOwner(owner)
     }
 
     /// Session `id`.

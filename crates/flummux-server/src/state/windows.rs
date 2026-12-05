@@ -205,7 +205,7 @@ mod tests {
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, drain, human, new_window,
+        agent, denied_kind, drain, human, new_window,
     };
     use super::*;
     use crate::command::{Axis, CommandKind};
@@ -625,20 +625,49 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn agent_break_pane_d_allowed() {
-        let (mut h, _rx) = split_for_agent();
-        let outcome = h.run(agent(7), break_pane(1, false));
-        assert!(matches!(outcome, Ok(Outcome::PaneBroken { .. })));
-    }
-
-    fn split_for_agent() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    /// `%0`, active, beside `%1`, both a person's.
+    fn split_by_a_person() -> (Harness, mpsc::Receiver<ServerMessage>) {
         Harness::viewing_split(&[(0, Axis::LeftRight, false)])
     }
 
     #[test]
+    fn agent_break_pane_of_the_pane_a_person_types_into_is_denied() {
+        let (mut h, _rx) = split_by_a_person();
+        let denied = h.run(agent(7), break_pane(0, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::BreakPane));
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_eq!(h.focus_of(0), (P0, None));
+        assert_eq!(h.session(0).windows.len(), 1);
+        h.state.config.policy =
+            Policy::with_dangerous([CommandKind::BreakPane], InputMode::OwnPanes);
+        assert!(h.run(agent(7), break_pane(0, false)).is_ok());
+    }
+
+    #[test]
+    fn agent_break_pane_of_its_own_active_pane_refocuses_a_neighbour() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        h.human_selects(1);
+        let outcome = h.run(agent(7), break_pane(1, false));
+        assert_eq!(outcome.ok(), Some(Outcome::PaneBroken { window: W1 }));
+        assert_eq!(h.focus_of(0), (P0, None));
+        assert_eq!(h.session(0).active, W0);
+    }
+
+    #[test]
+    fn a_broken_out_pane_stays_its_creators() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        assert!(h.run(agent(7), break_pane(1, false)).is_ok());
+        assert_eq!(h.window_of(1).id, W1);
+        let stolen = h.run(agent(8), kill(1));
+        assert_eq!(denied_kind(&stolen), Some(CommandKind::KillPane));
+        let scroll = Command::ScrollPane { pane: P1, lines: 0 };
+        assert_eq!(h.run(agent(7), scroll).ok(), Some(Outcome::PaneScrolled));
+        assert_eq!(h.run(agent(7), kill(1)).ok(), Some(Outcome::PaneKilled));
+    }
+
+    #[test]
     fn agent_break_pane_focusing_needs_select_window() {
-        let (mut h, _rx) = split_for_agent();
+        let (mut h, _rx) = Harness::viewing_agent_split();
         let denied = h.run(agent(7), break_pane(1, true));
         assert!(matches!(
             denied,

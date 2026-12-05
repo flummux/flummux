@@ -106,6 +106,7 @@ allow = []
 request = []
 deny = []
 input = "own-panes"
+pane-limit = 32
 warning = true
 ```
 
@@ -361,8 +362,13 @@ not cover the command line: see
 - Kinds are named as the commands are (`split-window`, `select-pane`,
   `zoom-pane`, ...). Each kind's rule is the list it appears in (`allow`,
   `request` or `deny`), else its default: safe kinds are allowed, dangerous
-  kinds (controlling a client, moving a human's focus) are denied. So `request`
-  and `deny` can also tighten safe kinds.
+  kinds (controlling a client, moving a human's focus, changing or closing a
+  pane the agent did not create) are denied. So `request` and `deny` can also
+  tighten safe kinds.
+- `flummux attach` without a name picks the session you created or attached to
+  most recently. A session an agent creates counts as the least recent, so a
+  bare attach does not land you in it while another session is alive. If it is
+  the only session, a bare attach picks it.
 - An unknown name is an error naming the name. A kind in more than one list is
   an error naming both lists.
 - The kinds are below. `zoom-pane` is a kind name, not a command line: its
@@ -379,6 +385,13 @@ not cover the command line: see
   unconfirmed. Listing it in `allow` is an error. It is denied until the
   confirmation prompt exists, and is then confirmed by the user each time.
   Listing it in `deny` is accepted. It never produces a warning.
+- `pane-limit` (default 32) is the most panes one agent may have created and
+  still open at once. At the limit `new-session`, `new-window` and
+  `split-window` are denied with `agents may not own more panes at once than
+  [agents] pane-limit allows` until it closes one. It bounds sessions and
+  windows too, since each holds a pane. `0` lets agents create none. The lists
+  do not lift it, and no value means unlimited: to lift it in practice, set a
+  large number such as `pane-limit = 1000`.
 - A dangerous kind in `allow`, or `input = "any"`, produces a warning each time
   the config is loaded, for example `agents may run dangerous actions:
   select-pane, detach-client (set warning = false in [agents] to hide this)`.
@@ -387,24 +400,33 @@ not cover the command line: see
 
 ### Kinds and their defaults
 
-| Kind | Default for agents |
-|---|---|
-| `new-session` | safe: allowed |
-| `split-window` | safe: allowed |
-| `new-window` | safe: allowed |
-| `resize-pane` | safe: allowed |
-| `zoom-pane` | safe: allowed |
-| `scroll-pane` | safe: allowed (the wheel scrolls history; it only moves the view) |
-| `break-pane` | safe: allowed (focusing the new window also needs `select-window`) |
-| `attach-client` | dangerous: denied |
-| `detach-client` | dangerous: denied |
-| `resize-client` | dangerous: denied |
-| `select-pane` | dangerous: denied |
-| `select-window` | dangerous: denied |
-| `kill-pane` | dangerous: denied |
-| `display-message` | dangerous: denied (text on a human's screen could pass for flummux's own) |
-| `send-input` | governed by `input`, not by the lists |
-| `source-file` | confirm-only: denied; may be put in `request`, never in `allow` |
+| Kind | On a pane the agent created | On any other pane |
+|---|---|---|
+| `new-session` | safe: allowed | safe: allowed |
+| `split-window` | safe: allowed (focusing also needs `select-pane`; unzooming a pane the agent did not create also needs `zoom-pane`) | safe: allowed (same) |
+| `new-window` | safe: allowed | safe: allowed |
+| `resize-pane` | safe: allowed | dangerous: denied |
+| `zoom-pane` | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
+| `scroll-pane` | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `break-pane` | safe: allowed (focusing the new window also needs `select-window`) | dangerous: denied |
+| `kill-pane` | safe: allowed | dangerous: denied |
+| `attach-client` | dangerous: denied | dangerous: denied |
+| `detach-client` | dangerous: denied | dangerous: denied |
+| `resize-client` | dangerous: denied | dangerous: denied |
+| `select-pane` | dangerous: denied | dangerous: denied |
+| `select-window` | dangerous: denied | dangerous: denied |
+| `display-message` | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
+| `send-input` | governed by `input`, not by the lists | governed by `input` |
+| `source-file` | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
+
+An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
+would unzoom a window is checked as `zoom-pane` on the zoomed pane. A program
+exiting in a hidden pane unzooms its window, as in tmux, and the policy does
+not govern a program exiting.
+
+A kind that is safe on an agent's own panes is dangerous on others: listing it
+in `allow` grants it on every pane and warns; `deny` and `request` refuse it on
+every pane. `allow = ["kill-pane"]` lets agents close any pane, yours included.
 
 ### What the policy does not cover
 
@@ -418,8 +440,8 @@ Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
 with a shell in a pane, such as its shell tool, can run the command line as
 you:
 
-- `flummux select-pane -L` or `flummux kill-pane`, which the policy denies it
-  through the agent interface.
+- `flummux select-pane -L`, or `flummux kill-pane` on a pane it did not
+  create, which the policy denies it through the agent interface.
 - `FLUMMUX_PANE=%0 flummux send-keys ...`, which names any pane as its own and
   types into it.
 
