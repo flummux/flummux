@@ -1,20 +1,23 @@
-//! The line printed once the terminal is back, saying how the attachment
+//! The line written once the terminal is back, saying how the attachment
 //! ended.
 //!
-//! It lives here because the client is the one crate that owns the terminal's
-//! output. `writeln!` rather than `println!`, so that the workspace's ban on
-//! stray prints still catches anything else.
+//! The paint thread writes it as the last part of its teardown, after leaving
+//! the alternate screen but while raw mode is still on, so the line supplies
+//! its own carriage return. `write!` rather than `print!`, so that the
+//! workspace's ban on stray prints still catches anything else.
 
 use crate::AttachOutcome;
 use std::io::{self, Write};
 
-/// Writes the outcome's line, such as `[detached (from session 0)]`, to `out`.
+/// Writes the outcome's line, such as `[detached (from session 0)]`, to `out`,
+/// ending it with `\r\n` because raw mode is still on when the paint thread
+/// writes it.
 ///
 /// # Errors
 ///
 /// Fails if `out` cannot be written to.
-pub fn write_exit_line<W: Write>(out: &mut W, outcome: &AttachOutcome) -> io::Result<()> {
-    writeln!(out, "{outcome}")
+pub(crate) fn write_exit_line<W: Write>(out: &mut W, outcome: &AttachOutcome) -> io::Result<()> {
+    write!(out, "{outcome}\r\n")
 }
 
 /// Writes the outcome's line to the process's stdout and flushes it.
@@ -36,12 +39,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_line_is_the_outcome_followed_by_a_newline() {
+    fn the_line_is_the_outcome_followed_by_a_carriage_return_and_newline() {
         let mut out = Vec::new();
         let outcome = AttachOutcome::Detached {
             session: "work".to_owned(),
         };
         write_exit_line(&mut out, &outcome).expect("write to a Vec");
-        assert_eq!(out, b"[detached (from session work)]\n");
+        assert_eq!(out, b"[detached (from session work)]\r\n");
     }
 }

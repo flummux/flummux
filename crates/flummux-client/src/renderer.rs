@@ -1,0 +1,685 @@
+//! The paint thread: the one writer of the host terminal.
+//!
+//! Writes to a terminal block while it is not reading, so they happen on their
+//! own OS thread and the async loop only ever takes a lock that the thread
+//! never holds while writing. The loop's pending work is two slots, never a
+//! queue: the unpainted frame, into which newer frames are folded, and the
+//! latest host modes. Both are states the terminal only needs the latest of,
+//! so however long the terminal stalls, the client holds at most one screen of
+//! cells and one mode value.
+
+use crate::AttachOutcome;
+use crate::exit_line::write_exit_line;
+use crate::fold::fold;
+use crate::paint::Painter;
+use crossterm::cursor::Show;
+use crossterm::queue;
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+use flummux_protocol::FrameUpdate;
+use std::any::Any;
+use std::io::{self, Write};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+/// What the loop and the paint thread share: the work handed to the thread,
+/// and how the thread ended.
+#[derive(Default)]
+struct Slots {
+    /// Host modes (mouse, focus events) not yet written; only the latest.
+    host_modes: Option<(bool, bool)>,
+    /// The frame not yet painted, with every later frame folded in.
+    frame: Option<FrameUpdate>,
+    /// Set by [`Renderer::close`].
+    closing: Option<Closing>,
+    /// The write error the thread ended with.
+    failure: Option<io::Error>,
+    /// Whether the thread has ended.
+    ended: bool,
+}
+
+impl Slots {
+    /// Whether the slots still take work.
+    fn open(&self) -> bool {
+        self.closing.is_none() && !self.ended
+    }
+
+    /// Whether the thread has something to do.
+    fn has_work(&self) -> bool {
+        self.closing.is_some() || self.host_modes.is_some() || self.frame.is_some()
+    }
+}
+
+/// A close the thread has been asked for.
+#[derive(Clone)]
+struct Closing {
+    /// The line that ends the teardown, if any.
+    exit_line: Option<AttachOutcome>,
+}
+
+/// The slots and the condition variable that signals changes to them, both
+/// work for the thread and the thread's end.
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Slots>,
+    wake: Condvar,
+}
+
+impl Shared {
+    /// Locks the slots. Nothing panics while holding the lock, but a poisoned
+    /// lock still holds consistent slots, so it is recovered.
+    fn lock(&self) -> MutexGuard<'_, Slots> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the slots and wakes everyone waiting on them.
+    fn update(&self, change: impl FnOnce(&mut Slots)) {
+        change(&mut self.lock());
+        self.wake.notify_all();
+    }
+
+    /// Waits for work and takes it.
+    fn next_work(&self) -> Work {
+        let slots = self.lock();
+        let mut slots = self
+            .wake
+            .wait_while(slots, |slots| !slots.has_work())
+            .unwrap_or_else(PoisonError::into_inner);
+        match &slots.closing {
+            Some(closing) => Work::Close(closing.clone()),
+            None => Work::Paint {
+                host_modes: slots.host_modes.take(),
+                frame: slots.frame.take(),
+            },
+        }
+    }
+}
+
+/// One wake's work for the paint thread.
+enum Work {
+    /// Write the host modes, if any, then paint the frame, if any.
+    Paint {
+        host_modes: Option<(bool, bool)>,
+        frame: Option<FrameUpdate>,
+    },
+    /// Write the teardown and end.
+    Close(Closing),
+}
+
+/// Marks the thread as ended when the thread body returns or unwinds.
+struct EndGuard {
+    shared: Arc<Shared>,
+    ended: Option<oneshot::Sender<()>>,
+}
+
+impl Drop for EndGuard {
+    fn drop(&mut self) {
+        self.shared.update(|slots| slots.ended = true);
+        if let Some(ended) = self.ended.take() {
+            // The renderer may already be gone, and then nobody is waiting.
+            let _ = ended.send(());
+        }
+    }
+}
+
+/// Handle to the paint thread, which owns the terminal writer and the
+/// [`Painter`].
+pub(crate) struct Renderer {
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+    ended: Option<oneshot::Receiver<()>>,
+    grace: Duration,
+}
+
+impl Renderer {
+    /// Starts the paint thread writing to `out`. Its first write enters the
+    /// alternate screen. Dropping the renderer waits at most `grace` for the
+    /// thread to end.
+    pub(crate) fn spawn<W: Write + Send + 'static>(
+        out: W,
+        grace: Duration,
+    ) -> io::Result<Renderer> {
+        let shared = Arc::new(Shared::default());
+        let (ended_tx, ended_rx) = oneshot::channel();
+        let thread_shared = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("flummux-paint".to_owned())
+            .spawn(move || {
+                let end = EndGuard {
+                    shared: thread_shared,
+                    ended: Some(ended_tx),
+                };
+                run(&end.shared, out);
+            })?;
+        Ok(Renderer {
+            shared,
+            thread: Some(thread),
+            ended: Some(ended_rx),
+            grace,
+        })
+    }
+
+    /// Puts `update` in the frame slot, folded into the frame not yet painted.
+    /// Does nothing once closed.
+    pub(crate) fn frame(&self, update: FrameUpdate) {
+        self.shared.update(|slots| {
+            if !slots.open() {
+                return;
+            }
+            match &mut slots.frame {
+                Some(pending) => fold(pending, update),
+                None => slots.frame = Some(update),
+            }
+        });
+    }
+
+    /// Puts the host modes in their slot, replacing a value not yet written.
+    /// Does nothing once closed.
+    pub(crate) fn host_modes(&self, mouse: bool, focus_events: bool) {
+        self.shared.update(|slots| {
+            if slots.open() {
+                slots.host_modes = Some((mouse, focus_events));
+            }
+        });
+    }
+
+    /// Drops the frame and host modes not yet written and has the thread
+    /// write the teardown, after any write it has already started: every mode
+    /// off, leave the alternate screen, show the cursor, then `exit_line` if
+    /// given. A second call does nothing.
+    pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
+        self.shared.update(|slots| {
+            if slots.open() {
+                slots.closing = Some(Closing {
+                    exit_line: exit_line.cloned(),
+                });
+                slots.host_modes = None;
+                slots.frame = None;
+            }
+        });
+    }
+
+    /// Resolves once the thread has ended: the teardown written, a write
+    /// failed, or it panicked. Resolves at once from then on. Cancel-safe.
+    pub(crate) async fn ended(&mut self) {
+        if let Some(ended) = &mut self.ended {
+            // An error means the sender was dropped, which also ends the thread.
+            let _ = ended.await;
+            self.ended = None;
+        }
+    }
+
+    /// The write error the thread ended with, or an error saying it stopped
+    /// unexpectedly if it panicked.
+    pub(crate) fn take_failure(&mut self) -> io::Error {
+        self.shared
+            .lock()
+            .failure
+            .take()
+            .unwrap_or_else(|| io::Error::other("the paint thread stopped unexpectedly"))
+    }
+
+    /// The host modes not yet written.
+    #[cfg(test)]
+    fn pending_host_modes(&self) -> Option<(bool, bool)> {
+        self.shared.lock().host_modes
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.close(None);
+        let slots = self.shared.lock();
+        let (slots, _) = self
+            .shared
+            .wake
+            .wait_timeout_while(slots, self.grace, |slots| !slots.ended)
+            .unwrap_or_else(PoisonError::into_inner);
+        let ended = slots.ended;
+        drop(slots);
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        if !ended {
+            tracing::warn!("leaving the paint thread blocked on the terminal");
+            return;
+        }
+        if let Err(panic) = thread.join() {
+            tracing::error!(panic = panic_message(&*panic), "the paint thread panicked");
+        }
+    }
+}
+
+/// The message a panic was raised with, if it was a string.
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("a non-string payload")
+}
+
+/// The thread body: serves the slots until closed, and on a write error
+/// records it and tries once to restore the terminal.
+fn run<W: Write>(shared: &Shared, mut out: W) {
+    let mut painter = Painter::new();
+    let mut buf = Vec::new();
+    let Err(failure) = serve(shared, &mut painter, &mut buf, &mut out) else {
+        return;
+    };
+    tracing::warn!(error = %failure, "writing to the terminal failed");
+    shared.update(|slots| slots.failure = Some(failure));
+    buf.clear();
+    let restored =
+        queue_teardown(&mut painter, &mut buf, None).and_then(|()| write_out(&mut out, &mut buf));
+    if let Err(e) = restored {
+        tracing::warn!(error = %e, "failed to restore the terminal");
+    }
+}
+
+/// Enters the alternate screen, then renders each wake's work into `buf` and
+/// writes it to `out` in one go, until the teardown has been written.
+fn serve<W: Write>(
+    shared: &Shared,
+    painter: &mut Painter,
+    buf: &mut Vec<u8>,
+    out: &mut W,
+) -> io::Result<()> {
+    queue!(buf, EnterAlternateScreen)?;
+    write_out(out, buf)?;
+    loop {
+        match shared.next_work() {
+            Work::Paint { host_modes, frame } => {
+                if let Some((mouse, focus_events)) = host_modes {
+                    painter.set_host_modes(buf, mouse, focus_events)?;
+                }
+                if let Some(frame) = frame {
+                    painter.paint(buf, &frame)?;
+                }
+                write_out(out, buf)?;
+            }
+            Work::Close(closing) => {
+                queue_teardown(painter, buf, closing.exit_line.as_ref())?;
+                return write_out(out, buf);
+            }
+        }
+    }
+}
+
+/// Renders the teardown into `buf`: every mirrored mode off, leave the
+/// alternate screen, show the cursor, then the exit line if given.
+fn queue_teardown(
+    painter: &mut Painter,
+    buf: &mut Vec<u8>,
+    exit_line: Option<&AttachOutcome>,
+) -> io::Result<()> {
+    painter.reset_modes(buf)?;
+    queue!(buf, LeaveAlternateScreen, Show)?;
+    if let Some(outcome) = exit_line {
+        write_exit_line(buf, outcome)?;
+    }
+    Ok(())
+}
+
+/// Writes `buf` to `out` with one `write_all`, flushes, and empties `buf`.
+fn write_out<W: Write>(out: &mut W, buf: &mut Vec<u8>) -> io::Result<()> {
+    let written = out.write_all(buf).and_then(|()| out.flush());
+    buf.clear();
+    written
+}
+
+/// A terminal writer that tests can block, fail or watch.
+#[cfg(test)]
+pub(crate) mod test_terminal {
+    use std::io::{self, Write};
+    use std::sync::{Arc, Mutex, mpsc};
+    use tokio::sync::{oneshot, watch};
+
+    /// What a [`TestTerminal`] does when it is written to.
+    enum Behaviour {
+        /// Takes every write.
+        Open,
+        /// Blocks write number `at` until the probe releases it.
+        Gated {
+            at: usize,
+            started: Option<oneshot::Sender<()>>,
+            gate: mpsc::Receiver<()>,
+        },
+        /// Fails every write with `BrokenPipe`.
+        Failing,
+        /// Panics in every write.
+        Panicking,
+    }
+
+    /// A terminal writer for tests, watched and steered through its [`Probe`].
+    pub(crate) struct TestTerminal {
+        behaviour: Behaviour,
+        calls: usize,
+        output: Arc<Mutex<Vec<u8>>>,
+        completed: watch::Sender<usize>,
+    }
+
+    /// The test's side of a [`TestTerminal`].
+    pub(crate) struct Probe {
+        output: Arc<Mutex<Vec<u8>>>,
+        started: Option<oneshot::Receiver<()>>,
+        release: Option<mpsc::Sender<()>>,
+        completed: watch::Receiver<usize>,
+    }
+
+    impl TestTerminal {
+        /// A terminal that takes every write.
+        pub(crate) fn open() -> (TestTerminal, Probe) {
+            TestTerminal::with(|_, _| Behaviour::Open)
+        }
+
+        /// A terminal whose first write blocks until [`Probe::release`].
+        pub(crate) fn gated() -> (TestTerminal, Probe) {
+            TestTerminal::gated_at(0)
+        }
+
+        /// A terminal whose `at`th write call (from 0) blocks until
+        /// [`Probe::release`].
+        pub(crate) fn gated_at(at: usize) -> (TestTerminal, Probe) {
+            TestTerminal::with(|started, gate| Behaviour::Gated {
+                at,
+                started: Some(started),
+                gate,
+            })
+        }
+
+        /// A terminal whose every write fails with `BrokenPipe`.
+        pub(crate) fn failing() -> (TestTerminal, Probe) {
+            TestTerminal::with(|_, _| Behaviour::Failing)
+        }
+
+        /// A terminal whose every write panics.
+        pub(crate) fn panicking() -> (TestTerminal, Probe) {
+            TestTerminal::with(|_, _| Behaviour::Panicking)
+        }
+
+        fn with(
+            behaviour: impl FnOnce(oneshot::Sender<()>, mpsc::Receiver<()>) -> Behaviour,
+        ) -> (TestTerminal, Probe) {
+            let output = Arc::new(Mutex::new(Vec::new()));
+            let (started_tx, started_rx) = oneshot::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let (completed_tx, completed_rx) = watch::channel(0);
+            let terminal = TestTerminal {
+                behaviour: behaviour(started_tx, release_rx),
+                calls: 0,
+                output: Arc::clone(&output),
+                completed: completed_tx,
+            };
+            let probe = Probe {
+                output,
+                started: Some(started_rx),
+                release: Some(release_tx),
+                completed: completed_rx,
+            };
+            (terminal, probe)
+        }
+    }
+
+    impl Write for TestTerminal {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let call = self.calls;
+            self.calls += 1;
+            match &mut self.behaviour {
+                Behaviour::Open => {}
+                Behaviour::Gated { at, started, gate } => {
+                    if call == *at {
+                        if let Some(started) = started.take() {
+                            let _ = started.send(());
+                        }
+                        // Released by a message or by the probe's sender
+                        // going away; either way the write goes on.
+                        let _ = gate.recv();
+                    }
+                }
+                Behaviour::Failing => return Err(io::ErrorKind::BrokenPipe.into()),
+                Behaviour::Panicking => panic!("the test terminal panics on write"),
+            }
+            self.output.lock().unwrap().extend_from_slice(buf);
+            self.completed.send_modify(|n| *n += 1);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Probe {
+        /// Resolves once the gated write has started.
+        pub(crate) async fn blocked(&mut self) {
+            let started = self.started.take().expect("blocked() is awaited once");
+            started.await.expect("the gated write started");
+        }
+
+        /// Lets the gated write finish.
+        pub(crate) fn release(&mut self) {
+            drop(self.release.take());
+        }
+
+        /// Resolves once `n` write calls have completed.
+        pub(crate) async fn written(&mut self, n: usize) {
+            self.completed
+                .wait_for(|&done| done >= n)
+                .await
+                .expect("the writer completed the writes");
+        }
+
+        /// Everything written so far.
+        pub(crate) fn output(&self) -> String {
+            String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+        }
+
+        /// Resolves once the writer has been dropped.
+        pub(crate) async fn released_writer(&mut self) {
+            while self.completed.changed().await.is_ok() {}
+        }
+
+        /// Whether the writer has been dropped.
+        pub(crate) fn writer_dropped(&self) -> bool {
+            self.completed.has_changed().is_err()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_terminal::{Probe, TestTerminal};
+    use super::*;
+    use crate::AttachOutcome;
+    use flummux_protocol::{Cell, CellRun, Cursor, FrameUpdate, Size, TermModes};
+    use std::io;
+    use std::time::Duration;
+
+    fn frame(full: bool, row: u16, col: u16, text: &str) -> FrameUpdate {
+        FrameUpdate {
+            size: Size::new(80, 24),
+            full,
+            runs: vec![CellRun {
+                row,
+                col,
+                cells: text
+                    .chars()
+                    .map(|ch| Cell {
+                        ch,
+                        ..Cell::blank()
+                    })
+                    .collect(),
+            }],
+            cursor: Cursor {
+                row: 0,
+                col: 0,
+                visible: true,
+            },
+            modes: TermModes::default(),
+        }
+    }
+
+    fn full_frame(text: &str) -> FrameUpdate {
+        frame(true, 0, 0, text)
+    }
+
+    fn delta(row: u16, col: u16, text: &str) -> FrameUpdate {
+        frame(false, row, col, text)
+    }
+
+    fn detached() -> AttachOutcome {
+        AttachOutcome::Detached {
+            session: "0".to_owned(),
+        }
+    }
+
+    const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+    const TEARDOWN_END: &str = "\x1b[?1049l\x1b[?25h[detached (from session 0)]\r\n";
+
+    /// Long enough that a test never sees it run out.
+    const GRACE: Duration = Duration::from_secs(10);
+
+    fn spawn((out, probe): (TestTerminal, Probe)) -> (Renderer, Probe) {
+        (Renderer::spawn(out, GRACE).unwrap(), probe)
+    }
+
+    /// A renderer whose thread is stuck writing the alternate-screen entry.
+    async fn blocked() -> (Renderer, Probe) {
+        let (r, mut probe) = spawn(TestTerminal::gated());
+        probe.blocked().await;
+        (r, probe)
+    }
+
+    /// Unblocks the writer and waits for the one wake that follows.
+    async fn release_one_wake(probe: &mut Probe) {
+        probe.release();
+        probe.written(2).await;
+    }
+
+    /// Closes, unblocks the writer, and returns all it was given.
+    async fn closed(
+        r: &mut Renderer,
+        probe: &mut Probe,
+        exit_line: Option<&AttachOutcome>,
+    ) -> String {
+        r.close(exit_line);
+        probe.release();
+        r.ended().await;
+        probe.output()
+    }
+
+    /// Checks that a thread writing to `terminal` ends with a failure of
+    /// `kind`, and that the renderer then takes no more work and joins it.
+    async fn assert_ends_with(terminal: (TestTerminal, Probe), kind: io::ErrorKind) {
+        let (mut r, probe) = spawn(terminal);
+        r.ended().await;
+        let failure = r.take_failure();
+        assert_eq!(failure.kind(), kind, "{failure}");
+        r.frame(full_frame("a"));
+        r.host_modes(true, true);
+        r.ended().await;
+        drop(r);
+        assert!(probe.writer_dropped());
+    }
+
+    #[tokio::test]
+    async fn frames_sent_while_the_writer_is_blocked_collapse_to_the_latest() {
+        let (mut r, mut probe) = blocked().await;
+        r.frame(full_frame("a"));
+        r.frame(delta(0, 1, "b"));
+        r.frame(delta(0, 2, "c"));
+        release_one_wake(&mut probe).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert_eq!(out.matches("\x1b[?2026h").count(), 1, "{out:?}");
+        for cell in ["\x1b[1;1Ha", "\x1b[1;2Hb", "\x1b[1;3Hc"] {
+            assert!(out.contains(cell), "{cell:?} missing in {out:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_mode_switch_between_two_frames_is_written_once_and_both_are_painted() {
+        let (mut r, mut probe) = blocked().await;
+        r.frame(full_frame("a"));
+        r.host_modes(true, false);
+        r.frame(delta(0, 1, "b"));
+        release_one_wake(&mut probe).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        let mouse_on = out.find(MOUSE_ON).expect("mode switch lost");
+        assert_eq!(out.matches("\x1b[?1000h").count(), 1, "{out:?}");
+        assert!(mouse_on < out.find("\x1b[?2026h").unwrap(), "{out:?}");
+        assert!(
+            out.contains("\x1b[1;1Ha") && out.contains("\x1b[1;2Hb"),
+            "{out:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn many_host_mode_changes_while_blocked_leave_one_pending_value() {
+        let (mut r, mut probe) = blocked().await;
+        for i in 0..1001 {
+            r.host_modes(i % 2 == 0, i % 3 == 0);
+        }
+        assert_eq!(r.pending_host_modes(), Some((true, false)));
+        release_one_wake(&mut probe).await;
+        assert_eq!(probe.output(), format!("\x1b[?1049h{MOUSE_ON}"));
+        closed(&mut r, &mut probe, None).await;
+    }
+
+    #[tokio::test]
+    async fn mouse_reporting_is_off_after_close_whatever_was_pending() {
+        let (mut r, mut probe) = blocked().await;
+        r.host_modes(true, true);
+        let pending = closed(&mut r, &mut probe, Some(&detached())).await;
+        assert!(!pending.contains("\x1b[?1000h"), "{pending:?}");
+
+        let (mut r, mut probe) = spawn(TestTerminal::gated_at(1));
+        r.host_modes(true, true);
+        probe.blocked().await;
+        let being_written = closed(&mut r, &mut probe, Some(&detached())).await;
+        let on = being_written.find("\x1b[?1000h").expect("mouse on written");
+        let off = being_written
+            .rfind("\x1b[?1000l")
+            .expect("mouse off written");
+        assert!(on < off, "{being_written:?}");
+
+        for out in [pending, being_written] {
+            assert!(out.starts_with("\x1b[?1049h"), "{out:?}");
+            assert!(out.ends_with(TEARDOWN_END), "{out:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_terminal_gets_the_frame_and_then_the_teardown_once() {
+        let (mut r, mut probe) = spawn(TestTerminal::open());
+        r.frame(full_frame("hi"));
+        probe.written(2).await;
+        r.close(Some(&detached()));
+        let out = closed(&mut r, &mut probe, None).await;
+        assert!(out.contains("\x1b[1;1Hhi"), "{out:?}");
+        assert!(out.ends_with(TEARDOWN_END), "{out:?}");
+        assert_eq!(out.matches("\x1b[?1049l").count(), 1, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failing_writer_ends_the_thread_and_reports_the_error() {
+        assert_ends_with(TestTerminal::failing(), io::ErrorKind::BrokenPipe).await;
+    }
+
+    #[tokio::test]
+    async fn a_panicking_writer_ends_the_thread_and_is_reported() {
+        assert_ends_with(TestTerminal::panicking(), io::ErrorKind::Other).await;
+    }
+
+    #[tokio::test]
+    async fn drop_leaves_a_thread_blocked_past_the_grace() {
+        let (out, mut probe) = TestTerminal::gated();
+        let r = Renderer::spawn(out, Duration::ZERO).unwrap();
+        probe.blocked().await;
+        drop(r);
+        assert!(!probe.writer_dropped());
+        probe.release();
+        probe.released_writer().await;
+    }
+}

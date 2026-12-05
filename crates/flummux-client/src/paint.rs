@@ -84,8 +84,8 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
     )?;
     let mut current = Style::PLAIN;
     for cell in &run.cells {
-        // The server never splits a wide character across runs, so skipping
-        // the spacer cannot leave the cursor misplaced.
+        // Neither the server nor `fold` splits a wide character across runs,
+        // so skipping the spacer cannot leave the cursor misplaced.
         if cell.width == CellWidth::WideSpacer {
             continue;
         }
