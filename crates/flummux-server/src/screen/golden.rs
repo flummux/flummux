@@ -12,9 +12,11 @@
 //! oracle was gone, still run with their invariants checked but have no
 //! file. And cases and composed streams that ask DECRQM about mode 3 (X25)
 //! keep their files: there the state digit of that one answer is
-//! flummux-term's, and the rest is the oracle's. Cases and composed streams
-//! that reach X28 or X30 keep their files too, since they end with the
-//! oracle's answer; `a wrap pending on the alternate screen` reaches X30,
+//! flummux-term's, and the rest is the oracle's. Those that ask for the
+//! secondary device attributes (X34) keep theirs too, with flummux-term's
+//! answer in place of the oracle's and the rest the oracle's. Cases and
+//! composed streams that reach X28 or X30 keep their files too, since they
+//! end with the oracle's answer; `a wrap pending on the alternate screen` reaches X30,
 //! but its last steps overwrite the character X30 moved, so it ends as the
 //! oracle did; `column mode on a single row` passes through X23 and X28
 //! together, which home the cursor where the oracle's one-row DECSTBM did.

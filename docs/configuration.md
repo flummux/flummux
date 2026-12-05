@@ -406,7 +406,7 @@ for at least 1 ms, as with `mouse`.
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |
 | `default-command` | Empty runs the shell; otherwise runs `default-shell -c <command>` |
-| `default-terminal` | `TERM` in panes; not empty |
+| `default-terminal` | `TERM` in panes; not empty. Whatever it names, flummux answers a program's secondary device attributes query (`CSI > c`) as tmux does, with `CSI > 84 ; 0 ; 0 c`, because it sits where tmux sits, so programs that adapt to tmux behave the same in flummux |
 | `pane-border-style`, `pane-active-border-style` | Styles, see below |
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Colour of the pulse |
