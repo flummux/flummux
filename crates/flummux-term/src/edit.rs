@@ -102,20 +102,21 @@ pub(crate) fn reverse_index(emu: &mut Emulator) {
 }
 
 /// DECSTBM: sets the scroll region to rows `top` to `bottom`, counted from
-/// 1 and inclusive, and homes the cursor. A missing bottom is the last row,
-/// and one past the screen is cut to it. A region that does not span at
-/// least two rows is ignored.
+/// 1 and inclusive, and homes the cursor. A missing bottom is the last row.
+/// Rows past the screen are cut to it, and a region that, once cut, spans
+/// fewer than two rows is ignored, leaving the margins and the cursor as
+/// they are (X23).
 pub(crate) fn set_region(emu: &mut Emulator, top: usize, bottom: Option<usize>) {
-    let rows = usize::from(emu.grid.rows());
-    let bottom = bottom.unwrap_or(rows);
-    if top >= bottom {
+    let rows = emu.grid.rows();
+    let cut = |row: usize| u16::try_from(row).map_or(rows, |r| r.min(rows));
+    let region = Region {
+        top: cut(top.saturating_sub(1)),
+        bottom: cut(bottom.unwrap_or(usize::from(rows))),
+    };
+    if region.bottom.saturating_sub(region.top) < 2 {
         return;
     }
-    let clamp = |row: usize| u16::try_from(row.min(rows)).unwrap_or(emu.grid.rows());
-    emu.region = Region {
-        top: clamp(top.saturating_sub(1)),
-        bottom: clamp(bottom),
-    };
+    emu.region = region;
     cursor::goto_origin(emu, 0, 0);
 }
 
@@ -383,17 +384,47 @@ mod tests {
         let t = term(10, 5, &[FIVE_ROWS, b"\x1b[2;4r\x1b[r\x1b[S"].concat());
         assert_eq!(text(&t, 0), "bbbbbbbbbb");
         assert_eq!(text(&t, 4), "");
+        let t = term(10, 5, &[FIVE_ROWS, b"\x1b[3;5H\x1b[4;9r\x1b[Sx"].concat());
+        assert_eq!(
+            rows(&t),
+            ["xaaaaaaaaa", "bbbbbbbbbb", "cccccccccc", "eeeeeeeeee", ""]
+        );
+        assert_eq!(at(&t), (0, 1));
     }
 
+    /// X23: alacritty checks the margins before cutting them to the screen,
+    /// so margins past the last row set an empty or one-row region and home
+    /// the cursor.
     #[test]
-    fn a_region_below_the_screen_is_empty_and_scrolls_nothing() {
+    fn x23_decstbm_that_cuts_to_fewer_than_two_rows_is_ignored() {
+        for request in [&b"\x1b[9;10r"[..], b"\x1b[5;9r", b"\x1b[65535;65535r"] {
+            let t = term(
+                10,
+                5,
+                &[FIVE_ROWS, b"\x1b[2;4r\x1b[3;5H", request, b"\x1b[Sx"].concat(),
+            );
+            assert_eq!(
+                rows(&t),
+                ["aaaaaaaaaa", "cccccccccc", "ddddxddddd", "", "eeeeeeeeee"],
+                "{request:?}"
+            );
+            assert_eq!(at(&t), (2, 5), "{request:?}");
+        }
+        let t = term(10, 5, b"\x1b[2;4r\x1b[?6h\x1b[9;10r\x1b[2;3Hx");
+        assert_eq!(text(&t, 2), "  x");
         let t = term(
             10,
             5,
-            &[FIVE_ROWS, b"\x1b[30;99r\x1b[S\x1b[T\x1b[5;1H\n"].concat(),
+            &[FIVE_ROWS, b"\x1b[2;4r\x1b[9;10r\x1b[r\x1b[S"].concat(),
         );
-        assert_eq!(text(&t, 0), "aaaaaaaaaa");
-        assert_eq!(text(&t, 4), "eeeeeeeeee");
+        assert_eq!(
+            rows(&t),
+            ["bbbbbbbbbb", "cccccccccc", "dddddddddd", "eeeeeeeeee", ""]
+        );
+        let t = term(10, 1, b"abc\x1b[1;2r");
+        assert_eq!(at(&t), (0, 3));
+        let t = term(10, 1, b"abc\x1b[1;2rx");
+        assert_eq!(rows(&t), ["abcx"]);
     }
 
     #[test]
