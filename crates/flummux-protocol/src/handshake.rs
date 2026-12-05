@@ -114,12 +114,12 @@ mod tests {
         let err = server_handshake(&mut s).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch { ours: 2, theirs } if theirs == version
+            HandshakeError::VersionMismatch { ours: 3, theirs } if theirs == version
         ));
         let reply: Option<ServerMessage> = read_message(&mut c).await.unwrap();
         assert_eq!(
             reply,
-            Some(ServerMessage::VersionMismatch { server_version: 2 })
+            Some(ServerMessage::VersionMismatch { server_version: 3 })
         );
     }
 
@@ -134,6 +134,11 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v2_peer_is_rejected() {
+        assert_hello_refused(2).await;
+    }
+
+    #[tokio::test]
     async fn client_reports_server_mismatch() {
         let (mut c, mut s) = duplex(1024);
         write_message(
@@ -145,7 +150,7 @@ mod tests {
         let err = client_handshake(&mut c).await.unwrap_err();
         assert!(matches!(
             err,
-            HandshakeError::VersionMismatch { ours: 2, theirs: 7 }
+            HandshakeError::VersionMismatch { ours: 3, theirs: 7 }
         ));
     }
 

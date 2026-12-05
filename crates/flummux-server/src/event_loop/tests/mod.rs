@@ -247,6 +247,7 @@ fn host_modes(mouse: bool) -> ServerMessage {
     ServerMessage::HostModes {
         mouse,
         focus_events: false,
+        motion: false,
     }
 }
 

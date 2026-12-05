@@ -215,7 +215,8 @@ mod tests {
             rx.try_recv().unwrap(),
             ServerMessage::HostModes {
                 mouse: false,
-                focus_events: true
+                focus_events: true,
+                motion: false,
             }
         );
     }

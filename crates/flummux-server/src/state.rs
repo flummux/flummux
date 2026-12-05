@@ -8,7 +8,9 @@ use tokio::sync::mpsc;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::PrefixDecoder;
-use crate::model::{ClientEntry, ClientId, Pane, PaneId, Session, SessionId, Window, WindowId};
+use crate::model::{
+    ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
+};
 use crate::pty::PaneSpawner;
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
@@ -197,7 +199,7 @@ impl State {
                 size: Size::new(size.cols, size.rows),
                 attached: None,
                 needs_full: true,
-                needs_host_modes: false,
+                host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
                 keys: PrefixDecoder::default(),
                 message: None,

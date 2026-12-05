@@ -343,7 +343,8 @@ happens over SSH, is still one.
 ### mouse
 
 With `mouse = true` the client asks the host terminal to report the mouse
-(button-event tracking, SGR encoding) and the server acts on it:
+(button-event tracking, SGR encoding, and all pointer motion while a pane on
+show asks for it (mode 1003)) and the server acts on it:
 
 - A left click in a pane makes it the active pane.
 - Pressing the left button on a border and dragging moves the border to follow
@@ -353,7 +354,8 @@ With `mouse = true` the client asks the host terminal to report the mouse
   asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
   older X10 form otherwise (X10 cannot report coordinates past 222, the UTF-8
   form past 2014). That includes the click that focused the pane and the
-  mouse wheel.
+  mouse wheel. A program that asked for all motion is also told where the
+  pointer moves over its pane with no button held.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll

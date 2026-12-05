@@ -16,7 +16,9 @@ use super::State;
 use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
-use crate::model::{ClientEntry, ClientId, Focus, Highlight, Message, PaneId, SessionId};
+use crate::model::{
+    ClientEntry, ClientId, Focus, Highlight, HostModesSent, Message, PaneId, SessionId,
+};
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
@@ -304,19 +306,24 @@ impl State {
     /// its outbox is full they are owed, and offered again on every render
     /// pass until they fit, as frames are.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
+        let motion = self.wants_host_motion(client);
         let msg = ServerMessage::HostModes {
             mouse: self.config.keys.mouse(),
             focus_events: self.config.keys.focus_events(),
+            motion,
         };
         let Some(entry) = self.clients.get_mut(&client) else {
             tracing::debug!(%client, "host modes for an unknown client dropped");
             return;
         };
-        let full = offer(client, &entry.tx, msg) == Delivery::Full;
-        if full && !entry.needs_host_modes {
-            tracing::warn!(%client, "client outbox full; host modes owed");
-        }
-        entry.needs_host_modes = full;
+        entry.host_modes = if offer(client, &entry.tx, msg) == Delivery::Full {
+            if entry.host_modes != HostModesSent::Owed {
+                tracing::warn!(%client, "client outbox full; host modes owed");
+            }
+            HostModesSent::Owed
+        } else {
+            HostModesSent::Current { motion }
+        };
     }
 
     /// The byte `send-prefix` types: the first prefix key.
@@ -544,13 +551,17 @@ impl State {
             .map(|session| session.id)
     }
 
-    /// One round of frames for every client that needs one, after any host
-    /// modes a client is owed.
+    /// One round of frames for every client that needs one, after the host
+    /// modes of every client that is owed them or whose panes on show
+    /// changed whether they want all pointer motion.
     fn render_pass(&mut self) {
         let owed: Vec<ClientId> = self
             .clients
             .iter()
-            .filter(|(_, client)| client.needs_host_modes)
+            .filter(|&(&id, client)| match client.host_modes {
+                HostModesSent::Owed => true,
+                HostModesSent::Current { motion } => self.wants_host_motion(id) != motion,
+            })
             .map(|(&id, _)| id)
             .collect();
         for id in owed {

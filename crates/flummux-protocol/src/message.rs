@@ -90,12 +90,18 @@ pub enum ServerMessage {
         error: Option<String>,
     },
     /// Which reporting modes the host terminal should have on. Sent after
-    /// attaching and whenever the configuration is reloaded.
+    /// attaching, whenever the configuration is reloaded, and whenever
+    /// `motion` changes.
     HostModes {
-        /// Whether to report mouse events (SGR, button-event tracking).
+        /// Whether to report mouse events (SGR, button-event tracking;
+        /// any-event tracking while `motion`).
         mouse: bool,
         /// Whether to report the terminal gaining and losing focus.
         focus_events: bool,
+        /// Whether to report pointer motion with no button held (any-event
+        /// tracking, 1003): a pane on show asked for it. Meaningful only with
+        /// `mouse`.
+        motion: bool,
     },
 }
 
@@ -167,7 +173,11 @@ mod tests {
         let modes = ServerMessage::HostModes {
             mouse: true,
             focus_events: false,
+            motion: true,
         };
-        assert_eq!(postcard::to_stdvec(&modes).unwrap(), [0x08, 0x01, 0x00]);
+        assert_eq!(
+            postcard::to_stdvec(&modes).unwrap(),
+            [0x08, 0x01, 0x00, 0x01]
+        );
     }
 }
