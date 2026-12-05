@@ -127,7 +127,9 @@ impl Csi {
             }
             b'P' => Some("DCH (X8)"),
             b'M' => Some("DL, which scrolls a region with a top margin (X5)"),
-            b'r' if self.first() > 1 => Some("a top margin below row 1 (X5)"),
+            b'r' if self.first() > 1 => {
+                Some("a top margin below row 1 (X5), or on or past the last row (X23)")
+            }
             _ => None,
         }
     }
@@ -203,7 +205,7 @@ mod tests {
 
     #[test]
     fn each_divergence_input_is_kept_out() {
-        let cases: [(&[u8], &str); 19] = [
+        let cases: [(&[u8], &str); 20] = [
             (b"\x1b[2J", "X17"),
             (b"\x1b[?1049h\x1b[?1049l\x1b[2J", "X17"),
             ("中".as_bytes(), "X9"),
@@ -221,6 +223,7 @@ mod tests {
             (b"\x1b[2P", "X8"),
             (b"\x1b[M", "X5"),
             (b"\x1b[2:5;4:1r", "X5"),
+            (b"\x1b[9;10r", "X23"),
             (b"a\x1b]0;title", "X6"),
             (b"\x1b]0;a\x07\x1b]2;b", "X6"),
         ];
