@@ -207,11 +207,13 @@ struct Shared {
 }
 
 impl Shared {
+    /// Locks the outbox, taking a poisoned lock as it is.
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
+/// What an outbox holds, behind its lock.
 #[derive(Debug)]
 struct Inner {
     /// Messages in the order they were sent; frames too when every frame
