@@ -54,7 +54,8 @@ enum Command {
     /// Attach to an existing session.
     #[command(aliases = ["attach", "a"])]
     AttachSession {
-        /// Session to attach to; the most recent one if absent.
+        /// Session to attach to; if absent, the one you created or attached to
+        /// last.
         #[arg(short = 't')]
         target: Option<String>,
     },

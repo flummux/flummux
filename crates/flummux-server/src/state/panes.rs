@@ -209,7 +209,8 @@ mod tests {
 
     #[test]
     fn input_queued_behind_a_stalled_pane_is_all_delivered_in_order() {
-        // The issue's regression test: one more write than the old 256-request queue held.
+        // The issue's regression test: one more write than the old 256-request
+        // queue held.
         let mut h = Harness::with_session();
         let chunks: Vec<Vec<u8>> = (0..257)
             .map(|i| format!("{i:04}").repeat(1024).into_bytes())

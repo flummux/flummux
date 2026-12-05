@@ -178,9 +178,9 @@ enum Flow {
 /// registrations already in the inbox, since those clients are about to
 /// appear in the state.
 ///
-/// `inbox` is where the results of [`Effect`](crate::state::Effect)s are posted. It is weak, so
-/// work still running off the state task (a load, a pane's start) cannot
-/// keep the loop's own channel open.
+/// `inbox` is where the results of [`Effect`](crate::state::Effect)s are
+/// posted. It is weak, so work still running off the state task (a load, a
+/// pane's start) cannot keep the loop's own channel open.
 ///
 /// Messages are handled in batches: the first one that arrives, then those
 /// already queued behind it, until a frame is due or a deadline is (see
@@ -192,9 +192,10 @@ enum Flow {
 /// take turns in the order their reads came. Within a batch, turns and
 /// messages alternate, so a keystroke, a command or another pane's output
 /// waits for one turn for each message ahead of it in the batch, besides the
-/// turn each newly arrived read ahead of it takes as it is handled. While a backlog is left, the loop yields to the runtime
-/// between batches and then goes on at once: with the next message if there
-/// is one, else with a [`StateMsg::Turn`].
+/// turn each newly arrived read ahead of it takes as it is handled. While a
+/// backlog is left, the loop yields to the runtime between batches and then
+/// goes on at once: with the next message if there is one, else with a
+/// [`StateMsg::Turn`].
 ///
 /// After each batch `animating` is set to whether the state needs ticks, for
 /// [`tick_while_animating`]; receivers are woken only when that changes.
@@ -325,11 +326,11 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
 /// loop, a deadline is due, which is handled and ends the batch, or a frame
 /// is due for changes that began at `started`. The deadline is checked
 /// before each step, ahead of the frame gap, so a timer is acted on at most
-/// one step late and drawn by the render that ends the batch. Turns and messages alternate, a turn first; when one
-/// runs out the other goes on alone. Returns the batch's flow:
-/// [`Flow::Stop`] if any message stopped, else [`Flow::Removed`] if any
-/// removed, else [`Flow::Continue`]. Turns and messages left wait for the
-/// next batch.
+/// one step late and drawn by the render that ends the batch. Turns and
+/// messages alternate, a turn first; when one runs out the other goes on
+/// alone. Returns the batch's flow: [`Flow::Stop`] if any message stopped,
+/// else [`Flow::Removed`] if any removed, else [`Flow::Continue`]. Turns and
+/// messages left wait for the next batch.
 fn drain_queued(
     state: &mut State,
     rx: &mut mpsc::Receiver<StateMsg>,

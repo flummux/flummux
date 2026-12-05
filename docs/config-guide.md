@@ -162,9 +162,9 @@ right = "L"
 
 With the Neovim plugin in `contrib/nvim`, `C-w h/j/k/l` and `C-\` move through
 Neovim splits and flummux panes as one grid. If the pane's foreground process is
-Neovim or fzf, flummux sends the key to it. Otherwise it moves the pane itself. At the
-edge of Neovim the plugin calls `flummux select-pane` to cross into the next
-pane.
+Neovim or fzf, flummux sends the key to it. Otherwise it moves the pane itself.
+At the edge of Neovim the plugin calls `flummux select-pane` to cross into the
+next pane.
 
 ```toml
 [options]
@@ -205,9 +205,10 @@ pane-highlight-pulse = []
 ```
 
 `pane-highlight-pulse` lists the effects of the pulse that marks a pane. An
-empty list makes the highlight steady instead of pulsing. The other values are `"colour"` and
-`"brightness"`. `pane-border-lines` can also be `single`, `heavy` or `simple`
-(plain ASCII, for terminals without line-drawing characters).
+empty list makes the highlight steady instead of pulsing. The other values are
+`"colour"` and `"brightness"`. `pane-border-lines` can also be `single`,
+`heavy` or `simple` (plain ASCII, for terminals without line-drawing
+characters).
 
 ### Number windows from 1 and renumber on close
 

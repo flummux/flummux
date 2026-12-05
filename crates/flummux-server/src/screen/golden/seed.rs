@@ -127,14 +127,15 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///
 /// X21, CBT with no stop left of the cursor, is one of three divergences
 /// that cost a composed stream its golden file (X23 and X24 are the
-/// others): one feed clears the stops and a later one sends CBT. Keeping TBC out would change every stream, so the seeds that reach it run
-/// without a golden file (`X21_COMPOSED`).
+/// others): one feed clears the stops and a later one sends CBT. Keeping TBC
+/// out would change every stream, so the seeds that reach it run without a
+/// golden file (`X21_COMPOSED`).
 ///
 /// X23, margins that cut to fewer than two rows being ignored, needs a top
 /// on or past the last row, which on two rows or more is a top below row 1
-/// and so kept out by the X5 rule: no feed sets such a margin. At one row, which composed resizes reach,
-/// `CSI 1;N r` cuts to one row, so the seeds that reach it run without a
-/// golden file (`X23_COMPOSED`), as X21's do.
+/// and so kept out by the X5 rule: no feed sets such a margin. At one row,
+/// which composed resizes reach, `CSI 1;N r` cuts to one row, so the seeds
+/// that reach it run without a golden file (`X23_COMPOSED`), as X21's do.
 ///
 /// X24, the saved cursor moving up with its row when rows shrink: feeds
 /// save and restore the cursor and composed resizes shrink the rows, so a

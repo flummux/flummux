@@ -23,7 +23,8 @@ pub(crate) enum End {
 /// One screen row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
-    /// The row's cells, one per column.
+    /// The row's cells. A screen row has one per column; a line of history
+    /// may stop early (see [`History`]).
     pub(crate) cells: Vec<Cell>,
     /// The columns whose cells carry an [`End`], in no order.
     ends: Vec<(u16, End)>,

@@ -16,10 +16,11 @@
 //! secondary device attributes (X34) keep theirs too, with flummux-term's
 //! answer in place of the oracle's and the rest the oracle's. Cases and
 //! composed streams that reach X28 or X30 keep their files too, since they
-//! end with the oracle's answer; `a wrap pending on the alternate screen` reaches X30,
-//! but its last steps overwrite the character X30 moved, so it ends as the
-//! oracle did; `column mode on a single row` passes through X23 and X28
-//! together, which home the cursor where the oracle's one-row DECSTBM did.
+//! end with the oracle's answer; `a wrap pending on the alternate screen`
+//! reaches X30, but its last steps overwrite the character X30 moved, so it
+//! ends as the oracle did; `column mode on a single row` passes through X23
+//! and X28 together, which home the cursor where the oracle's one-row
+//! DECSTBM did.
 //! The two reply cases that ask for the cursor's position in origin mode
 //! (X32) lost their files when flummux-term began counting from the region;
 //! they too run with their invariants checked.

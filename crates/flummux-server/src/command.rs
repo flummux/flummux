@@ -131,7 +131,8 @@ pub enum Command {
     AttachClient {
         /// The client to attach.
         client: ClientId,
-        /// The session name; the most recent session when `None`.
+        /// The session name; the session a person created or attached to
+        /// last when `None`.
         target: Option<String>,
     },
     /// Stop showing a session on a client.

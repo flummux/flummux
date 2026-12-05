@@ -1,4 +1,5 @@
-//! The capabilities the agent policy checks: [`CommandKind`] and the kind of each [`Command`].
+//! The capabilities the agent policy checks: [`CommandKind`] and the kind of
+//! each [`Command`].
 
 use std::fmt;
 
