@@ -278,7 +278,7 @@ fn wide_character_in_the_last_column_is_blank() {
 fn combining_marks_stay_on_their_cell() {
     let g = overlaid(Size::new(4, 1), "e\u{301}x");
     assert_eq!(at(&g, 0, 0).ch, 'e');
-    assert_eq!(at(&g, 0, 0).zerowidth, ['\u{301}']);
+    assert_eq!(at(&g, 0, 0).zerowidth.as_slice(), ['\u{301}']);
     assert_eq!(at(&g, 0, 1).ch, 'x');
 }
 
@@ -297,7 +297,7 @@ fn a_message_with_combining_marks_is_not_cut_short() {
     assert!(
         cells
             .iter()
-            .all(|c| c.ch == 'e' && c.zerowidth == ['\u{301}'])
+            .all(|c| c.ch == 'e' && c.zerowidth.as_slice() == ['\u{301}'])
     );
 }
 

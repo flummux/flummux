@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn zerowidth_chars_follow_the_base() {
         let c = Cell {
-            zerowidth: vec!['\u{301}'],
+            zerowidth: vec!['\u{301}'].into(),
             ..cell('e')
         };
         assert!(render(&frame(false, vec![(0, 0, vec![c])])).contains("e\u{301}"));

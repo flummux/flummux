@@ -1,6 +1,6 @@
 //! The `flummux-term` emulator behind the [`Screen`] trait.
 
-use flummux_protocol::{Cursor, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
 use super::{MouseReport, PaneModes, Screen, Snapshot};
@@ -64,7 +64,9 @@ impl Screen for TermScreen {
         let size = self.size();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..size.rows {
+            let start = cells.len();
             cells.extend_from_slice(self.term.view_row(row));
+            cells.resize(start + usize::from(size.cols), Cell::default());
         }
         let cursor = self.term.cursor();
         Snapshot {
@@ -118,5 +120,15 @@ mod tests {
         s.resize(Size::new(6, 3));
         assert_eq!(s.size(), Size::new(6, 3));
         assert_eq!(s.snapshot().cells.len(), 18);
+    }
+
+    #[test]
+    fn a_scrolled_snapshot_pads_short_history_lines() {
+        let mut s = TermScreen::new(Size::new(6, 2), 10);
+        s.feed(b"ab\r\n\r\n");
+        s.scroll(1);
+        let cells = s.snapshot().cells;
+        assert_eq!(cells.len(), 12);
+        assert!(cells[2..6].iter().all(|c| *c == Cell::blank()));
     }
 }
