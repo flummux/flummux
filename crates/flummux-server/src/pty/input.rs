@@ -147,9 +147,13 @@ impl Shared {
     /// Frees every queued write and marks the backlog closed.
     fn close(&self) {
         let mut queue = self.lock();
-        queue.writes = VecDeque::new();
+        let writes = std::mem::take(&mut queue.writes);
         queue.bytes = 0;
         queue.open = false;
+        // The writes are freed only after the lock is released, so the other
+        // end never waits on the freeing.
+        drop(queue);
+        drop(writes);
     }
 }
 
