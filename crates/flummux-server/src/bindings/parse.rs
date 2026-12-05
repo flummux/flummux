@@ -325,7 +325,9 @@ fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
             ":.-" => PaneTarget::Previous,
             other => return Err(spec.bad(other)),
         },
-        Some(flag) => direction_of(flag).map_or(PaneTarget::Last, PaneTarget::Towards),
+        Some(flag) => direction_of(flag)
+            .map(PaneTarget::Towards)
+            .ok_or_else(|| spec.bad(flag))?,
         None => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
     };
     Ok(Binding::SelectPane(target))

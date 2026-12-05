@@ -192,6 +192,18 @@ fn prefix_must_be_one_byte() {
 }
 
 #[test]
+fn prefix_none_is_refused_and_prefix2_none_is_no_second_prefix() {
+    let specs = Config::default().bindings().expect("the defaults flatten");
+    let err = KeyTable::from_specs("none", "none", 500, 10, &specs).expect_err("no prefix");
+    assert_eq!(err.at, "[options] prefix");
+    assert_eq!(err.message, "a prefix key is required");
+    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &specs).expect("one prefix");
+    assert_eq!(keys.prefix(), 0x01);
+    assert_eq!(keys.prefix2(), None);
+    assert!(keys.is_prefix(0x01) && !keys.is_prefix(0x00));
+}
+
+#[test]
 fn prefix_key_can_be_rebound() {
     let keys = build("C-a", vec![user("C-a", Some("last-window"))]).expect("valid");
     assert_eq!(

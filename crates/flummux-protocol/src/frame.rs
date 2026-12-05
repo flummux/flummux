@@ -14,9 +14,11 @@ pub const MAX_ROWS: u16 = 256;
 /// more.
 pub const MAX_ZEROWIDTH: usize = 16;
 
-/// A terminal size in cells. Both dimensions are always between one and
-/// [`MAX_COLS`] / [`MAX_ROWS`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A terminal size in cells. Both dimensions are between one and
+/// [`MAX_COLS`] / [`MAX_ROWS`] when built by [`Size::new`] or decoded from the
+/// wire, which clamps as `new` does. A size built from the public fields must
+/// go through `new` to hold the bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Size {
     /// Width in columns.
     pub cols: u16,
@@ -55,6 +57,19 @@ impl Size {
     /// Number of cells covered.
     pub fn area(self) -> usize {
         usize::from(self.cols) * usize::from(self.rows)
+    }
+}
+
+impl<'de> Deserialize<'de> for Size {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Size, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename = "Size")]
+        struct Wire {
+            cols: u16,
+            rows: u16,
+        }
+        let Wire { cols, rows } = Wire::deserialize(deserializer)?;
+        Ok(Size::new(cols, rows))
     }
 }
 
@@ -363,6 +378,27 @@ mod tests {
                 rows: 3
             }
         );
+    }
+
+    #[test]
+    fn a_wire_size_out_of_range_decodes_clamped_as_size_new_clamps() {
+        let sizes = [
+            (0, 0),
+            (u16::MAX, u16::MAX),
+            (MAX_COLS + 1, 0),
+            (0, MAX_ROWS + 1),
+            (80, 24),
+        ];
+        for (cols, rows) in sizes {
+            let wire = postcard::to_stdvec(&Size { cols, rows }).unwrap();
+            let decoded: Size = postcard::from_bytes(&wire).unwrap();
+            assert_eq!(decoded, Size::new(cols, rows));
+
+            let message =
+                postcard::to_stdvec(&crate::ClientMessage::Resize(Size { cols, rows })).unwrap();
+            let decoded: crate::ClientMessage = postcard::from_bytes(&message).unwrap();
+            assert_eq!(decoded, crate::ClientMessage::Resize(Size::new(cols, rows)));
+        }
     }
 
     #[test]
