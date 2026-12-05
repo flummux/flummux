@@ -185,7 +185,9 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     tracing::info!(pid = std::process::id(), cwd = %cwd.display(), "server starting");
-    let outcome = Runtime::new()?.block_on(serve(options))?;
+    // A pane start or config read stuck on a hung mount must not hold up the
+    // exit: `serve` has already waited, bounded, for every pane.
+    let outcome = run_then_abandon(Runtime::new()?, serve(options))?;
     // Another server already running is the expected result of a start-up
     // race between two clients, not a failure.
     match outcome {
@@ -225,7 +227,9 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
         let _ = logging::init_file_logging(&paths.log, "warn");
     }
     let runtime = Runtime::new()?;
-    let result = runtime.block_on(async {
+    // The client's stdin is read on a blocking thread that only ends when a
+    // key is pressed. Not waiting for it is what makes detaching immediate.
+    let result = run_then_abandon(runtime, async {
         let stream = greeting::connect_and_greet(|| {
             autostart::connect_or_start(paths, name, config.as_ref())
         })
@@ -238,13 +242,22 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
             Action::CreateDetached(new) => create_detached(stream, new).await.map(|()| None),
         }
     });
-    // The client's stdin is read on a blocking thread that only ends when a
-    // key is pressed. Not waiting for it is what makes detaching immediate.
-    runtime.shutdown_background();
     match result? {
         Some(outcome) => Ok(exit_code(&outcome)),
         None => Ok(ExitCode::SUCCESS),
     }
+}
+
+/// Runs `future` to completion, then shuts the runtime down without waiting
+/// for its blocking pool.
+///
+/// Tasks are dropped, and work still on the pool is left to end with the
+/// process. Callers use this once nothing on the pool has anywhere left to
+/// report.
+fn run_then_abandon<F: Future>(runtime: Runtime, future: F) -> F::Output {
+    let output = runtime.block_on(future);
+    runtime.shutdown_background();
+    output
 }
 
 fn exit_code(outcome: &AttachOutcome) -> ExitCode {
@@ -283,7 +296,34 @@ async fn create_detached(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    /// Only a guard against hangs.
+    const GUARD: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn work_stuck_on_the_blocking_pool_does_not_hold_up_the_exit() {
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = Runtime::new().expect("a runtime");
+            run_then_abandon(runtime, async move {
+                drop(tokio::task::spawn_blocking(move || {
+                    let _ = started_tx.send(());
+                    let _ = stuck.recv();
+                }));
+                // Shutting down before the work starts could skip it.
+                started.recv().expect("the blocking work starts");
+            });
+            let _ = done_tx.send(());
+        });
+        let finished = done.recv_timeout(GUARD);
+        drop(release);
+        assert!(finished.is_ok(), "the exit waited for stuck blocking work");
+    }
 
     #[test]
     fn a_session_that_failed_exits_non_zero() {
