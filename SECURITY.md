@@ -66,7 +66,10 @@ included, can run the flummux command line as you: `flummux kill-pane`,
 `flummux send-keys`, `flummux select-pane`. That includes
 `flummux source-file`, so a process that can write your config file can change
 the policy. The rule that agents never run `source-file` unconfirmed holds for
-the agent interface only.
+the agent interface only. If you rely on `[agents]`, deny the `flummux` command
+in the agent's own permission system, and keep the agent's shell from reaching
+the socket by other means, which only isolation such as a sandbox does; see
+[docs/configuration.md](docs/configuration.md#what-the-policy-does-not-cover).
 
 It is not a sandbox. It does not limit what a process running as your user can
 do.

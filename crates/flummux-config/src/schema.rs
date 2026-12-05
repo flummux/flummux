@@ -123,7 +123,8 @@ pub enum InputMode {
     Any,
 }
 
-/// The `[agents]` table.
+/// The `[agents]` table: what agents may do through the agent interface. The
+/// command line is not checked against it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Agents {

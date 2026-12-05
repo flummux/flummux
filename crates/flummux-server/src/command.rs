@@ -75,7 +75,8 @@ pub enum PaneTarget {
 /// Who is asking for a state change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
-    /// A person at a terminal. Never restricted by policy.
+    /// A person at a terminal, or the command line, which acts as the person
+    /// who owns the socket. Never restricted by policy.
     Human {
         /// The client they are using.
         client: ClientId,

@@ -43,7 +43,7 @@ socket protocol.
 |---|---|---|
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
-| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. |
+| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. |
 | **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
@@ -68,7 +68,9 @@ enum Actor {
 
 Consequences:
 
-- **Policy is enforced in exactly one place.** No front end can bypass it.
+- **Policy is enforced in exactly one place.** No front end can skip the check.
+  It restricts only the `Agent` actor: key bindings and the command line
+  dispatch as `Human`, MCP tools as `Agent`.
 - **MCP tools are thin.** A tool is a schema plus a mapping to a `Command`. The
   tool layer depends only on the command layer, never on the transport. This
   keeps a future non-stdio transport possible without designing for it now.
@@ -239,10 +241,13 @@ killing a session.
   also needs `select-window`. Text on a human's screen could pass for
   flummux's own, so `display-message` is dangerous. `if-pane-command` has no
   kind: the branch that runs is checked.
-- The CLI (`flummux <command line>`) acts as the human who owns the socket, so
-  it is not subject to `[agents]`: a shell inside a pane can run
-  `flummux kill-pane`. Command-level safety there is the agent's own
-  permission system's job. Agents use the MCP bridge.
+- The CLI (`flummux <command line>`) dispatches as the human who owns the
+  socket, whatever pane it names, so it is not subject to `[agents]`. Every
+  pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a shell in a
+  pane, an agent's shell tool included, can run `flummux kill-pane` or name
+  another pane through `FLUMMUX_PANE`. `[agents]` governs the MCP bridge; what
+  an agent's shell may run is the agent's own permission system's job. See
+  [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
@@ -292,8 +297,9 @@ warning = true                     # warn when agents are granted dangerous acti
      `alacritty_terminal`, with synchronized updates (mode 2026) held for at
      most 150 ms, coalesced rendering under heavy output, and each client
      frame painted as one synchronized update.
-4. **CLI commands and the MCP bridge**, with policy enforcement and agent
-   attribution. The CLI already runs any parseable command line as the human
+4. **CLI commands and the MCP bridge**, with policy enforcement and attribution
+   of MCP agents. The CLI already runs any parseable command line except
+   `detach-client` and `send-prefix` as the human who owns the socket
    (milestone 3.2); this milestone adds scripting-oriented commands and the
    agent path.
 5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,

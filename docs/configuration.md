@@ -352,7 +352,9 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 
 ## Agent policy
 
-`[agents]` decides what AI agents may do.
+`[agents]` decides what AI agents may do through the agent interface. It does
+not cover the command line: see
+[What the policy does not cover](#what-the-policy-does-not-cover).
 
 - Kinds are named as the commands are (`split-window`, `select-pane`,
   `zoom-pane`, ...). Each kind's rule is the list it appears in (`allow`,
@@ -402,6 +404,34 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `send-input` | governed by `input`, not by the lists |
 | `source-file` | confirm-only: denied; may be put in `request`, never in `allow` |
 
+### What the policy does not cover
+
+`[agents]` governs what an agent does through the agent interface, its
+flummux tools (the MCP bridge, `flummux mcp`, which is not built yet). It does
+not govern the command line. `flummux <command line>` runs as you, the person
+who owns the socket, whichever pane it names, and is never checked against
+`[agents]`.
+
+Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
+with a shell in a pane, such as its shell tool, can run the command line as
+you:
+
+- `flummux select-pane -L` or `flummux kill-pane`, which the policy denies it
+  through the agent interface.
+- `FLUMMUX_PANE=%0 flummux send-keys ...`, which names any pane as its own and
+  types into it.
+
+That includes `flummux source-file`, so the rule that agents never reload
+unconfirmed holds for the agent interface only.
+
+The policy protects you from what an agent does through its tools. What the
+agent's shell may run is decided by the agent's own permission system. If you
+rely on `[agents]`, deny the `flummux` command there. That alone is not enough:
+any process running as you that can reach the socket can send it commands
+without the `flummux` binary. Only isolation that keeps the agent's shell away
+from the socket, such as a sandbox, closes that. See also
+[SECURITY.md](../SECURITY.md#what-it-does-not-promise).
+
 ## Reloading
 
 `source-file` re-reads the file the server started with; `source-file PATH`
@@ -418,7 +448,9 @@ bad, nothing changes and the error is logged.
 ## The command line
 
 `flummux <command line>` (for example `flummux select-pane -L`) runs one
-command in the running server as you, without an `[agents]` check, and exits 0
+command in the running server as you, without an `[agents]` check, whichever
+pane it names (see
+[What the policy does not cover](#what-the-policy-does-not-cover)), and exits 0
 or 1 with any error on stderr. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
 `detach-client` and `send-prefix` are refused. `display-message` shows on the
