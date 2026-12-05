@@ -5,6 +5,7 @@
 mod autostart;
 mod command;
 mod config;
+mod greeting;
 mod logging;
 
 use std::io::{self, Write};
@@ -16,8 +17,8 @@ use clap::{Args, Parser, Subcommand};
 use flummux_client::{AttachOutcome, AttachTarget};
 use flummux_config::ConfigSource;
 use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, client_handshake,
-    ensure_private_dir, from_env, read_message, write_message,
+    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, Size, SocketPaths, ensure_private_dir,
+    from_env, read_message, write_message,
 };
 use flummux_server::{LoadError, ServeOptions, ServeOutcome, load_server_config, serve};
 use tokio::runtime::Runtime;
@@ -225,8 +226,10 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
     }
     let runtime = Runtime::new()?;
     let result = runtime.block_on(async {
-        let mut stream = autostart::connect_or_start(paths, name, config.as_ref()).await?;
-        client_handshake(&mut stream).await?;
+        let stream = greeting::connect_and_greet(|| {
+            autostart::connect_or_start(paths, name, config.as_ref())
+        })
+        .await?;
         match action {
             Action::Attach(target) => {
                 let outcome = flummux_client::attach(stream, target).await?;
