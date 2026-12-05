@@ -61,7 +61,7 @@ async fn off_the_state_task<T: Send + 'static>(
 }
 
 /// A state whose panes run on real PTYs and report to `inbox`, for
-/// [`run_state`] to consume.
+/// [`run_state`](super::run_state) to consume.
 ///
 /// The receiver of `teardowns` sees that channel close once the state is
 /// dropped, no pane start is in flight and every pane's teardown has ended:
