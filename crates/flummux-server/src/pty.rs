@@ -339,12 +339,12 @@ impl PaneWriter for PtyWriter {
 }
 
 /// Types `input` into the pane and applies the newest of `sizes`, until the
-/// handle is dropped or the PTY stops accepting either. A size is applied
-/// before the next write starts and while a write waits on the child, so
-/// input the child is not reading never holds it back. Dropping `hangup` on
-/// the way out tells the reader to let go of the master: it holds the other
-/// half, so without that the master would stay open and the child would
-/// never see a hang-up.
+/// handle is dropped or a write fails. A size is applied before the next
+/// write starts and while a write waits on the child, so input the child is
+/// not reading never holds it back. A size the PTY refuses is logged and the
+/// pane keeps its old size. Dropping `hangup` on the way out tells the reader
+/// to let go of the master: it holds the other half, so without that the
+/// master would stay open and the child would never see a hang-up.
 async fn write_task<W: PaneWriter>(
     mut writer: W,
     mut input: Drain,
@@ -356,22 +356,25 @@ async fn write_task<W: PaneWriter>(
     loop {
         // Dropping the handle abandons queued input and an in-flight write
         // alike: the pane is going away, so nobody wants them delivered.
-        let result = tokio::select! {
+        let delivery = tokio::select! {
             biased;
             _ = &mut handle_dropped => break,
-            Ok(()) = sizes.changed() => apply_size(&writer, &mut sizes),
+            Ok(()) = sizes.changed() => {
+                apply_size(&writer, &mut sizes);
+                continue;
+            }
             bytes = input.recv() => {
                 let Some(bytes) = bytes else { break };
-                match write_through(&mut writer, &bytes, &mut sizes, &mut handle_dropped).await {
-                    Ok(Delivery::Written) => Ok(()),
-                    Ok(Delivery::Abandoned) => break,
-                    Err(err) => Err(err),
-                }
+                write_through(&mut writer, &bytes, &mut sizes, &mut handle_dropped).await
             }
         };
-        if let Err(err) = result {
-            tracing::warn!(%err, "pane request failed; closing the pane's input");
-            break;
+        match delivery {
+            Ok(Delivery::Written) => {}
+            Ok(Delivery::Abandoned) => break,
+            Err(err) => {
+                tracing::warn!(%err, "writing to the pane failed; closing the pane's input");
+                break;
+            }
         }
     }
 }
@@ -384,10 +387,14 @@ enum Delivery {
     Abandoned,
 }
 
-/// Applies the newest size in `sizes` to the PTY, marking it seen.
-fn apply_size<W: PaneWriter>(writer: &W, sizes: &mut watch::Receiver<Size>) -> Result<(), String> {
+/// Applies the newest size in `sizes` to the PTY, marking it seen. A size
+/// the PTY refuses is logged and the pane keeps its old size: a pane whose
+/// PTY is really gone ends on its next write or at its reader's EOF.
+fn apply_size<W: PaneWriter>(writer: &W, sizes: &mut watch::Receiver<Size>) {
     let size = *sizes.borrow_and_update();
-    writer.resize(pty_size(size))
+    if let Err(err) = writer.resize(pty_size(size)) {
+        tracing::warn!(%err, ?size, "resizing the pane failed; it keeps its old size");
+    }
 }
 
 /// Writes all of `bytes`, applying any size that arrives while the child is
@@ -404,7 +411,7 @@ async fn write_through<W: PaneWriter>(
         tokio::select! {
             biased;
             _ = &mut *handle_dropped => return Ok(Delivery::Abandoned),
-            Ok(()) = sizes.changed() => apply_size(writer, sizes)?,
+            Ok(()) = sizes.changed() => apply_size(writer, sizes),
             written = writer.write(&bytes[offset..]) => match written? {
                 0 => return Err("the pane accepted no input".to_owned()),
                 n => offset += n,
@@ -772,9 +779,10 @@ mod tests {
     }
 
     /// A writer that takes at most `most` bytes per write and records what
-    /// it took and every resize.
+    /// it took and every resize, failing each resize when `refuse_resizes`.
     struct Recording {
         most: usize,
+        refuse_resizes: bool,
         did: mpsc::UnboundedSender<Did>,
     }
 
@@ -791,17 +799,36 @@ mod tests {
 
         fn resize(&self, size: PtySize) -> Result<(), String> {
             let _ = self.did.send(Did::Resize(size));
+            if self.refuse_resizes {
+                return Err("the size was refused".to_owned());
+            }
             Ok(())
         }
     }
 
     /// Sends `sizes`, then queues `writes`, to a fresh write task on a
-    /// [`Recording`] writer that takes at most `most` bytes per write, and
-    /// checks that the writer does exactly `expected`, and nothing more once
-    /// the handle drops.
+    /// [`Recording`] writer that takes at most `most` bytes per write and
+    /// accepts every resize, and checks that the writer does exactly
+    /// `expected`, and nothing more once the handle drops.
     async fn assert_records(most: usize, sizes: &[Size], writes: &[&[u8]], expected: &[Did]) {
-        let (did, mut records) = mpsc::unbounded_channel();
-        let (handle, task, _hangup) = writer(Recording { most, did });
+        let (did, records) = mpsc::unbounded_channel();
+        let recording = Recording {
+            most,
+            refuse_resizes: false,
+            did,
+        };
+        assert_records_of(recording, records, sizes, writes, expected).await;
+    }
+
+    /// [`assert_records`] on `recording`, whose records arrive on `records`.
+    async fn assert_records_of(
+        recording: Recording,
+        mut records: mpsc::UnboundedReceiver<Did>,
+        sizes: &[Size],
+        writes: &[&[u8]],
+        expected: &[Did],
+    ) {
+        let (handle, task, _hangup) = writer(recording);
         for &size in sizes {
             handle.size.send(size).expect("task is listening");
         }
@@ -843,6 +870,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_resize_leaves_the_pane_open() {
+        let (did, records) = mpsc::unbounded_channel();
+        let refusing = Recording {
+            most: usize::MAX,
+            refuse_resizes: true,
+            did,
+        };
+        let expected = [
+            Did::Resize(PtySize {
+                cols: 100,
+                rows: 30,
+            }),
+            Did::Write(b"x".to_vec()),
+        ];
+        assert_records_of(refusing, records, &[Size::new(100, 30)], &[b"x"], &expected).await;
+    }
+
+    #[tokio::test]
     async fn partial_writes_resume_where_they_stopped() {
         let pieces: [&[u8]; 4] = [b"hel", b"lo", b"wor", b"ld"];
         let expected = pieces.map(|piece| Did::Write(piece.to_vec()));
@@ -852,7 +897,11 @@ mod tests {
     #[tokio::test]
     async fn writer_delivers_a_backlog_in_order() {
         let (did, mut records) = mpsc::unbounded_channel();
-        let (handle, task, _hangup) = writer(Recording { most: 1000, did });
+        let (handle, task, _hangup) = writer(Recording {
+            most: 1000,
+            refuse_resizes: false,
+            did,
+        });
         let chunks: Vec<Vec<u8>> = (0..257)
             .map(|i| format!("{i:04}").repeat(1024).into_bytes())
             .collect();
