@@ -539,7 +539,7 @@ impl PrefixDecoder {
         }
         if (0x40..=0x7E).contains(&byte) {
             if out.keys.mouse() && params.first() == Some(&b'<') && matches!(byte, b'M' | b'm') {
-                self.mouse_report(&params, byte, out);
+                self.mouse_report(&params, byte, meta, out);
                 return;
             }
             if out.keys.focus_events() && params.is_empty() && matches!(byte, b'I' | b'O') {
@@ -568,9 +568,18 @@ impl PrefixDecoder {
 
     /// A finished SGR mouse report. Pointer motion leaves the prefix or
     /// repeat mode it cut into pending, so a nudge of the mouse cannot cancel
-    /// a key binding. Any other report ends it.
-    fn mouse_report(&mut self, params: &[u8], final_byte: u8, out: &mut Output<'_>) {
-        let pending = self.pending;
+    /// a key binding. Any other report ends it. A report that follows a held
+    /// Escape (`meta`) leaves that Escape as a key of its own, which then
+    /// uses up the prefix or repeat mode.
+    fn mouse_report(&mut self, params: &[u8], final_byte: u8, meta: bool, out: &mut Output<'_>) {
+        let mut pending = self.pending;
+        if meta {
+            pending = None;
+            if let Some(typed) = &mut self.typed {
+                typed.truncate(1);
+            }
+            self.emit(with_meta(KeyCode::Escape, Mods::default(), false), out);
+        }
         self.end_key();
         let Some(event) = decode_sgr(params, final_byte) else {
             return;

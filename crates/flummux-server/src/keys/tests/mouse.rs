@@ -121,11 +121,17 @@ fn a_click_during_repeat_mode_is_a_mouse_event() {
     assert_eq!(decoder.feed(b"x", ms(100), &keys), [forward(b"x")]);
 }
 
+/// A decoder that has been fed one Escape and holds it.
+fn decoder_holding_escape(keys: &KeyTable) -> PrefixDecoder {
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b", t0(), keys), []);
+    decoder
+}
+
 #[test]
 fn a_lone_escape_waits_while_the_mouse_is_on() {
     let keys = mouse_on();
-    let mut decoder = PrefixDecoder::default();
-    assert_eq!(decoder.feed(b"\x1b", t0(), &keys), []);
+    let mut decoder = decoder_holding_escape(&keys);
     assert_eq!(decoder.deadline(), Some(ms(10)));
     assert_eq!(decoder.expire(ms(10), &keys), [forward(b"\x1b")]);
 }
@@ -242,6 +248,21 @@ fn motion_after_a_key_that_ended_is_only_motion() {
         decode(b"\x02\x1b[99Z\x1b[<35;2;2Mc"),
         [mouse(MouseKind::Move, 1, 1), forward(b"c")]
     );
+}
+
+#[test]
+fn an_escape_before_a_motion_report_is_kept() {
+    let keys = mouse_on();
+    let mut decoder = decoder_holding_escape(&keys);
+    assert_eq!(
+        decoder.feed(b"\x1b[<35;2;2M", ms(1), &keys),
+        [forward(b"\x1b"), mouse(MouseKind::Move, 1, 1)]
+    );
+}
+
+#[test]
+fn a_motion_report_alone_is_only_motion() {
+    assert_eq!(decode(b"\x1b[<35;2;2M"), [mouse(MouseKind::Move, 1, 1)]);
 }
 
 #[test]
