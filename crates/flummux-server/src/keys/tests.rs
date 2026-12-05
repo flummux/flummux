@@ -552,3 +552,18 @@ fn app_cursor_arrows() {
     let shifted: Key = "S-Up".parse().expect("a valid key name");
     assert_eq!(encode_key(shifted, app), b"\x1b[1;2A");
 }
+
+#[test]
+fn backspace_sends_the_pane_erase_character() {
+    let keypad = flummux_protocol::TermModes {
+        app_cursor: true,
+        app_keypad: true,
+        bracketed_paste: true,
+    };
+    for modes in [flummux_protocol::TermModes::default(), keypad] {
+        assert_eq!(
+            encode_key("BSpace".parse().expect("a valid key name"), modes),
+            [flummux_pty::ERASE]
+        );
+    }
+}
