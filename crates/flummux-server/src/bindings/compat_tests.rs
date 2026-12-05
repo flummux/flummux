@@ -63,6 +63,10 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         ("send-keys C-w v", keys(&["C-w", "v"])),
         ("send-keys -l -- -n", text(&["-n"])),
         (
+            "source-file ~/other.toml",
+            Binding::SourceFile(Some(PathBuf::from("~/other.toml"))),
+        ),
+        (
             r"if-pane-command '^(nvim|fzf)$' 'send-keys C-\' 'select-pane -l'",
             if_pane(
                 "^(nvim|fzf)$",
