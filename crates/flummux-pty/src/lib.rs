@@ -5,11 +5,12 @@
 //! as its controlling terminal, and returns the master as an async reader and
 //! writer.
 //!
-//! This is the one workspace crate that does not forbid `unsafe_code`. Two
-//! blocks in the `spawn` module need it: the `pre_exec` hook that
-//! makes the child a session leader, and registering the master with tokio's
-//! reactor. A third, in the `foreground` module on macOS alone, asks the
-//! kernel for a process's name. Everything else here uses safe `rustix` calls.
+//! This is the one workspace crate that does not forbid `unsafe_code`. Three
+//! blocks in the `spawn` module need it: the `pre_exec` hook that makes the
+//! child a session leader, resetting the child's signals in that hook, and
+//! registering the master with tokio's reactor. A fourth, in the `foreground`
+//! module on macOS alone, asks the kernel for a process's name. Everything
+//! else here uses safe `rustix` calls.
 
 mod attrs;
 mod foreground;
@@ -112,6 +113,8 @@ impl Pty {
 /// the slave as its stdin, stdout and stderr and no other descriptors. The
 /// child starts in cooked mode with the attributes `attrs` sets: UTF-8-aware
 /// erase, [`ERASE`] as the erase character, 38400 baud and no tab expansion.
+/// It starts with every standard signal at its default disposition and none
+/// blocked, whatever this process ignores or blocks.
 ///
 /// # Errors
 ///

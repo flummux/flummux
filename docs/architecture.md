@@ -93,7 +93,7 @@ Consequences:
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
-| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in three blocks (see below). |
+| `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role. |
 
@@ -264,20 +264,28 @@ unchanged (#37); the spread in the single-reflow rows is run-to-run noise.
 ### PTYs: the `unsafe` exception
 
 `unsafe` is forbidden in every crate except `flummux-pty`, and there it is
-confined to three small blocks: two in `src/spawn.rs` and one in
+confined to four small blocks: three in `src/spawn.rs` and one in
 `src/foreground.rs`.
 
 1. A pane's child must be a session leader with its PTY as the controlling
    terminal, so that job control, `SIGHUP` on close and `SIGWINCH` on resize
    work. That has to happen in the child between `fork` and `exec`, which on
    stable Rust needs a `pre_exec` hook, and registering one is `unsafe`. The
-   hook makes two raw, async-signal-safe syscalls (`setsid` and `TIOCSCTTY`).
-2. Registering the PTY master with tokio's reactor. Tokio deprecated the
+   hook first makes two raw, async-signal-safe syscalls (`setsid` and
+   `TIOCSCTTY`).
+2. The same hook gives signals 1 to 31, all but `SIGKILL` and `SIGSTOP`,
+   their default disposition and empties the signal mask, through `libc`
+   because neither std nor rustix can do it safely. A server inherits ignored
+   and blocked signals from whoever started it (a script's background job
+   ignores `SIGINT` and `SIGQUIT`), and every pane would inherit them in turn.
+   Emptying the mask goes further than tmux, which gives each pane the
+   server's own mask.
+3. Registering the PTY master with tokio's reactor. Tokio deprecated the
    checked `AsyncFd::new` as unsound without I/O safety, and its replacement,
    `AsyncFd::register`, is `unsafe`: the descriptor must stay open and
    unchanged for the `AsyncFd`'s life. An `OwnedFd` owned by the `AsyncFd`
    meets that.
-3. Naming the foreground process of a PTY, on macOS alone: `proc_name(3)` is
+4. Naming the foreground process of a PTY, on macOS alone: `proc_name(3)` is
    the only call that names an arbitrary pid there, and it is a C function. The
    block hands it a live, writable stack buffer and its length. Linux reads
    `/proc/<pid>/comm` with `std::fs`.

@@ -1,7 +1,11 @@
 use std::collections::BTreeSet;
+#[cfg(not(target_os = "linux"))]
+use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 use std::time::Duration;
 
+use nix::sys::signal::{SigSet, SigmaskHow};
+use rustix::process::{Signal, getpid, kill_process};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::timeout;
 
@@ -146,6 +150,92 @@ async fn sigpipe_is_default_in_child() {
     let out = run_sh("yes | head -n1; printf END").await;
     assert!(out.contains('y') && out.contains("END"), "{out}");
     assert!(!out.contains("Broken pipe"), "{out}");
+}
+
+/// Starts a pane that shows whether `signal` takes its default action.
+#[cfg(target_os = "linux")]
+fn start_probe(_signal: &str) -> (PtyReader, PtyWriter, Child) {
+    start(&["/bin/cat", "/proc/self/status"])
+}
+
+/// macOS `ps` reports neither ignored nor blocked signals, so the pane
+/// signals its own process group, which holds only itself since it leads a
+/// new session.
+#[cfg(not(target_os = "linux"))]
+fn start_probe(signal: &str) -> (PtyReader, PtyWriter, Child) {
+    start(&["/bin/kill", "-s", signal, "0"])
+}
+
+/// Signals 1 to 31, as bits of a `/proc` mask.
+#[cfg(target_os = "linux")]
+const STANDARD_SIGNALS: u64 = 0x7fff_ffff;
+
+/// Linux checks every standard signal, `SIGQUIT` included, not only `signal`.
+#[cfg(target_os = "linux")]
+async fn assert_takes_default_action(probe: (PtyReader, PtyWriter, Child), _signal: Signal) {
+    let (mut reader, _writer, mut child) = probe;
+    let status = read_all(&mut reader).await;
+    assert!(wait(&mut child).await.success(), "{status}");
+    let mask = |field: &str| {
+        let hex = status
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .unwrap_or_else(|| panic!("{field} is in {status}"));
+        u64::from_str_radix(hex.trim(), 16).expect("a signal mask is hexadecimal")
+    };
+    let ignored = mask("SigIgn:");
+    let blocked = mask("SigBlk:");
+    assert_eq!(ignored & STANDARD_SIGNALS, 0, "{status}");
+    assert_eq!(blocked & STANDARD_SIGNALS, 0, "{status}");
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn assert_takes_default_action(probe: (PtyReader, PtyWriter, Child), signal: Signal) {
+    let (mut reader, _writer, mut child) = probe;
+    let out = read_all(&mut reader).await;
+    let status = wait(&mut child).await;
+    assert_eq!(status.signal(), Some(signal.as_raw()), "{status}: {out}");
+}
+
+/// Set in the re-run of [`inherited_ignored_signals_are_reset`] that starts
+/// with signals ignored.
+const SIGNALS_IGNORED: &str = "FLUMMUX_PTY_TEST_SIGNALS_IGNORED";
+
+/// The case runs in a child of its own because changing this process's
+/// dispositions would leak into other tests, and `trap ''` is the only way to
+/// ignore a signal without code this file may not contain.
+#[tokio::test]
+async fn inherited_ignored_signals_are_reset() {
+    if std::env::var_os(SIGNALS_IGNORED).is_some() {
+        kill_process(getpid(), Signal::USR1).expect("a process can signal itself");
+        assert_takes_default_action(start_probe("USR1"), Signal::USR1).await;
+        return;
+    }
+    let output = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' QUIT USR1 && exec \"$0\" --exact tests::inherited_ignored_signals_are_reset --nocapture",
+        ])
+        .arg(std::env::current_exe().expect("the test binary has a path"))
+        .env(SIGNALS_IGNORED, "1")
+        .output()
+        .expect("the test binary runs again");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
+}
+
+#[tokio::test]
+async fn inherited_blocked_signals_are_unblocked() {
+    let mut usr2 = SigSet::empty();
+    usr2.add(nix::sys::signal::Signal::SIGUSR2);
+    let old = usr2
+        .thread_swap_mask(SigmaskHow::SIG_BLOCK)
+        .expect("blocking a signal succeeds");
+    let probe = start_probe("USR2");
+    old.thread_set_mask().expect("restoring the mask succeeds");
+    assert_takes_default_action(probe, Signal::USR2).await;
 }
 
 #[cfg(target_os = "linux")]
