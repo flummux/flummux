@@ -16,7 +16,7 @@ done
 hits=$(find crates/flummux-pty/src -type f \
     ! -path crates/flummux-pty/src/spawn.rs \
     ! -path crates/flummux-pty/src/foreground.rs \
-    -exec grep -nw unsafe {} + || true)
+    -exec grep -naw unsafe {} + || true)
 if [ -n "$hits" ]; then
     echo "$hits" >&2
     echo "flummux-pty: unsafe outside src/spawn.rs and src/foreground.rs" >&2
