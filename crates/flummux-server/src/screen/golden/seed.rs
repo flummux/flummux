@@ -108,6 +108,11 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// it. It costs no stream its golden file, though, since the files carry
 /// flummux-term's answer, so no feed is kept out for it.
 ///
+/// X28, DECCOLM homing the cursor on a one-row screen, is reached: composed
+/// resizes reach one row and composed feeds send DECCOLM, so no feed is kept
+/// out for it. It costs no stream its golden file: the streams that reach it
+/// end with the same answer either way.
+///
 /// X21, CBT with no stop left of the cursor, is one of three divergences
 /// that cost a composed stream its golden file (X23 and X24 are the
 /// others): one feed clears the stops and a later one sends CBT. Keeping TBC out would change every stream, so the seeds that reach it run
