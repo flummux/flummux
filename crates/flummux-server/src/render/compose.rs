@@ -58,8 +58,9 @@ impl View {
 /// Draws `view` into a `client`-sized grid.
 ///
 /// Panes are clipped to their rectangle and to the client, and cells their
-/// snapshot does not cover are blank. Borders are drawn as `look` says. The cursor is the active pane's, hidden
-/// when it falls outside its pane or the client.
+/// snapshot does not cover are blank. Borders are drawn as `look` says. The
+/// cursor is the active pane's, hidden when it falls outside its pane or the
+/// client.
 pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
     let mut cells = vec![Cell::blank(); client.area()];
     for pane in &view.panes {

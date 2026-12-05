@@ -1,4 +1,5 @@
-//! What comes back from a command: [`Outcome`] on success, [`CommandError`] on failure.
+//! What comes back from a command: [`Outcome`] on success, [`CommandError`]
+//! on failure.
 
 use std::path::PathBuf;
 

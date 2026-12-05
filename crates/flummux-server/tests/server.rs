@@ -265,7 +265,8 @@ async fn open_window(client: &mut TestClient) {
     open_window_by(client, '\x02').await;
 }
 
-/// Opens a window with `prefix` and waits until the first window's text is gone.
+/// Opens a window with `prefix` and waits until the first window's text is
+/// gone.
 async fn open_window_by(client: &mut TestClient, prefix: char) {
     prefixed_by(client, prefix, 'c').await;
     client.wait_until(|s| !s.text().contains("hello")).await;

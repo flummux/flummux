@@ -21,7 +21,8 @@ pub(crate) enum Access {
     Safe,
     /// Denied unless the config allows it.
     Dangerous,
-    /// Allowed on panes the agent created, denied on others unless the config allows it.
+    /// Allowed on panes the agent created, denied on others unless the config
+    /// allows it.
     OwnPanes,
     /// Governed by `[agents] input`, not by the lists.
     Input,
@@ -29,7 +30,8 @@ pub(crate) enum Access {
     ConfirmOnly,
 }
 
-/// The default access class of `kind`. The only place a kind's class is written.
+/// The default access class of `kind`. The only place a kind's class is
+/// written.
 pub(crate) fn access(kind: CommandKind) -> Access {
     match kind {
         CommandKind::NewSession | CommandKind::SplitPane | CommandKind::NewWindow => Access::Safe,
@@ -223,7 +225,8 @@ pub struct Denied {
 /// The agent that created every pane a check is about. `None` when a person
 /// created one, two agents did, or the pane does not exist.
 ///
-/// A named type because `Option<Option<AgentId>>` trips `clippy::option_option`.
+/// A named type because `Option<Option<AgentId>>` trips
+/// `clippy::option_option`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 
@@ -398,7 +401,8 @@ mod tests {
         let denied = check(&Policy::safe(), &agent(1), kind, None);
         assert_eq!(denied.map_err(|d| d.kind), Err(kind));
         assert_eq!(check(&dangerous(kind), &agent(1), kind, None), Ok(()));
-        // Listing is per kind: other kinds, listed or not, must not leak through.
+        // Listing is per kind: other kinds, listed or not, must not leak
+        // through.
         for other in DANGEROUS_ONLY.into_iter().filter(|other| *other != kind) {
             let result = check(&dangerous(kind), &agent(1), other, None);
             assert_eq!(result.map_err(|d| d.kind), Err(other));

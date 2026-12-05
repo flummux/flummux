@@ -505,7 +505,8 @@ fn a_full_history_keeps_the_view_on_its_line_then_pins_to_the_oldest() {
 }
 
 /// Feeds `payload` after a cell with a mark, in one read with line feeds that
-/// push the row into history, and checks no cell anywhere holds more than the limit.
+/// push the row into history, and checks no cell anywhere holds more than the
+/// limit.
 fn assert_bounded_after(payload: &[u8]) {
     let mut s = new_screen(Size::new(10, 3), 2000);
     s.feed("e\u{301}".as_bytes());
