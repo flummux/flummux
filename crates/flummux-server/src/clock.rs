@@ -18,19 +18,31 @@ impl Clock for SystemClock {
     }
 }
 
-/// A clock that only moves when a test advances it. Clones share one time,
-/// so a test keeps a handle while the state owns another.
+/// A clock that only moves when a test advances it, or on each reading once
+/// a test has given it a step. Clones share one time and one step, so a test
+/// keeps a handle while the state owns another.
 #[cfg(test)]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ManualClock {
-    now: std::sync::Arc<std::sync::Mutex<Instant>>,
+    shared: std::sync::Arc<std::sync::Mutex<Reading>>,
+}
+
+/// What every handle on a [`ManualClock`] shares.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+struct Reading {
+    /// The time the next reading gives.
+    now: Instant,
+    /// How far each reading moves the clock on afterwards.
+    step: std::time::Duration,
 }
 
 #[cfg(test)]
-impl Default for ManualClock {
+impl Default for Reading {
     fn default() -> Self {
-        ManualClock {
-            now: std::sync::Arc::new(std::sync::Mutex::new(Instant::now())),
+        Reading {
+            now: Instant::now(),
+            step: std::time::Duration::ZERO,
         }
     }
 }
@@ -39,13 +51,23 @@ impl Default for ManualClock {
 impl ManualClock {
     /// Moves the clock forward by `by`.
     pub(crate) fn advance(&self, by: std::time::Duration) {
-        *self.now.lock().unwrap() += by;
+        self.shared.lock().unwrap().now += by;
+    }
+
+    /// From now on, each reading gives the current time and then moves the
+    /// clock forward by `by`, so a test can let time pass between the steps
+    /// of code it cannot pause.
+    pub(crate) fn step_each_read(&self, by: std::time::Duration) {
+        self.shared.lock().unwrap().step = by;
     }
 }
 
 #[cfg(test)]
 impl Clock for ManualClock {
     fn now(&self) -> Instant {
-        *self.now.lock().unwrap()
+        let mut reading = self.shared.lock().unwrap();
+        let Reading { now, step } = *reading;
+        reading.now = now + step;
+        now
     }
 }

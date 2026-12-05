@@ -362,6 +362,14 @@ state and exits, and the thread ends with the process.
   before any gets a second. While output is being fed the server renders
   about every 16 ms, so a frame may show a read part way through: a
   terminal draws as it goes.
+- Timers (a held Escape, a message's display time, a synchronized update's
+  150 ms) are checked before each turn and each message of a batch. A due
+  one is acted on there, and the batch ends and renders. So a timer is acted
+  on at most one step late: the turn and the message under way when it came
+  due (a turn is at most about 1.5 ms at 500×200, as measured above), or a
+  render under way. A held synchronized update (mode 2026) is therefore
+  drawn within 150 ms plus that step and the render that shows it, however
+  much output is queued. It is not a strict 150 ms.
 - Pane sizes are applied in the render that ends a batch (a hidden window's
   only once it is shown), so the latest size wins. That is once per batch
   unless the render finds a client gone: it then renders again, and if
@@ -475,8 +483,9 @@ warning = true                     # warn when agents are granted dangerous acti
      the first slice of the CLI (`flummux <command line>`, used by the Neovim
      plugin in `contrib/nvim`).
    - **3.3, flummux-term (done):** our own terminal emulator in place of
-     `alacritty_terminal`, with synchronized updates (mode 2026) held for at
-     most 150 ms, coalesced rendering under heavy output, and each client
+     `alacritty_terminal`, with synchronized updates (mode 2026) held for
+     150 ms (released within one step of the state task after that; see
+     Concurrency), coalesced rendering under heavy output, and each client
      frame painted as one synchronized update.
 4. **CLI commands and the MCP bridge**, with policy enforcement and attribution
    of MCP agents. The CLI already runs any parseable command line except

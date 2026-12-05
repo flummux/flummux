@@ -22,7 +22,9 @@ use crate::model::{
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
-/// The longest a pane's frames are held during a synchronized update.
+/// How long a synchronized update may hold its pane's frames. The release
+/// is drawn within one step of the state task after that (see the event
+/// loop's `drain_queued`).
 pub(crate) const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 /// The longest queued messages may hold back a frame: the state renders at
 /// least this often while messages keep arriving.
@@ -245,6 +247,11 @@ impl State {
         let now = self.clock.now();
         self.next_deadline()
             .map(|at| at.saturating_duration_since(now))
+    }
+
+    /// Whether [`State::next_deadline`] has come, by the state's clock.
+    pub(crate) fn deadline_due(&self) -> bool {
+        self.until_deadline().is_some_and(|wait| wait.is_zero())
     }
 
     /// What `key` is bound to in `table`.
