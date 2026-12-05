@@ -7,6 +7,11 @@
 //! there is no history. Nor does any case remove a row that a wrapped
 //! line continues onto, by cutting rows, IL, DL or scrolling a region,
 //! while that line could later rejoin (X17).
+//!
+//! One case, "resizing while scrolled back", changes the width with the
+//! view back, where alacritty kept the bottom line and flummux-term keeps
+//! the top one (X26). It returns to the live screen before its last step,
+//! so its file, written from alacritty, still holds.
 
 use super::{Case, Feature, Step};
 

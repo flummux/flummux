@@ -88,7 +88,8 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   both are the same whenever a cursor is saved and restored, unless a
 ///   row shrink lifted the saved row's line first (X24).
 /// - X16 rejoining wrapped lines, X18 coloured blanks left after widening,
-///   X20 the cursor moving with cells narrowing carries or pads: they show
+///   X20 the cursor moving with cells narrowing carries or pads, X26 a
+///   scrolled-back view keeping its top line: they show
 ///   only when the columns change, and resizes here change only the rows.
 ///   The hand-written `Resize` cases and flummux-term's own tests cover
 ///   column changes.
