@@ -2,9 +2,6 @@
 
 use crate::load::ConfigError;
 
-#[cfg(test)]
-mod tests;
-
 const DIRECTIONS: [(&str, &str); 4] = [("up", "U"), ("down", "D"), ("left", "L"), ("right", "R")];
 const FAST_STEP: u32 = 5;
 const DIGITS: u32 = 10;
@@ -280,4 +277,237 @@ pub(crate) fn user_entries(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{ConfigError, Origin, Table, parse};
+
+    type Row = (String, Option<String>, bool);
+
+    fn specs(text: &str) -> Vec<Row> {
+        parse(text)
+            .expect("parses")
+            .bindings()
+            .expect("resolves")
+            .into_iter()
+            .map(|s| (s.key, s.command, s.repeat))
+            .collect()
+    }
+
+    fn row(key: &str, command: &str, repeat: bool) -> Row {
+        (key.into(), Some(command.into()), repeat)
+    }
+
+    fn has(list: &[Row], key: &str, command: &str, repeat: bool) -> bool {
+        list.contains(&(key.into(), Some(command.into()), repeat))
+    }
+
+    fn has_command(list: &[Row], command: &str) -> bool {
+        list.iter().any(|(_, c, _)| c.as_deref() == Some(command))
+    }
+
+    fn invalid(text: &str) -> (String, String) {
+        let config = parse(text).expect("parses");
+        match config.bindings().expect_err("rejected") {
+            ConfigError::Invalid { at, message } => (at, message),
+            other => panic!("expected Invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn defaults_cover_m2_keys() {
+        let all = parse("").expect("parses").bindings().expect("resolves");
+        assert_eq!(all.len(), 33);
+        assert!(
+            all.iter()
+                .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
+        );
+        let mut expected: Vec<Row> = vec![
+            row("c", "new-window", false),
+            row("d", "detach-client", false),
+            row("%", "split-window -h", false),
+            row("\"", "split-window -v", false),
+            row("n", "next-window", false),
+            row("p", "previous-window", false),
+            row("l", "last-window", false),
+        ];
+        expected.extend(
+            (0..10).map(|n| row(&n.to_string(), &format!("select-window -t :={n}"), false)),
+        );
+        for (name, flag) in [("Up", "U"), ("Down", "D"), ("Left", "L"), ("Right", "R")] {
+            expected.push(row(name, &format!("select-pane -{flag}"), false));
+            expected.push(row(
+                &format!("C-{name}"),
+                &format!("resize-pane -{flag}"),
+                true,
+            ));
+            expected.push(row(
+                &format!("M-{name}"),
+                &format!("resize-pane -{flag} 5"),
+                true,
+            ));
+        }
+        expected.extend([
+            row("o", "select-pane -t :.+", false),
+            row(";", "last-pane", false),
+            row("z", "resize-pane -Z", false),
+            row("C-b", "send-prefix", false),
+        ]);
+        assert_eq!(specs(""), expected);
+    }
+
+    #[test]
+    fn send_prefix_follows_prefix() {
+        let list = specs("[options]\nprefix = \"C-a\"");
+        assert!(has(&list, "C-a", "send-prefix", false));
+        assert!(!list.iter().any(|(k, ..)| k == "C-b"));
+    }
+
+    #[test]
+    fn action_variant_replaces_its_defaults() {
+        let text = "[actions.split-window]\nhorizontal = \"|\"";
+        let all = parse(text).expect("parses").bindings().expect("resolves");
+        assert!(!all.iter().any(|s| s.key == "%"));
+        let spec = all.iter().find(|s| s.key == "|").expect("bound");
+        assert_eq!(spec.command.as_deref(), Some("split-window -h"));
+        assert_eq!(
+            spec.origin,
+            Origin::Action {
+                action: "split-window".into(),
+                variant: Some("horizontal".into())
+            }
+        );
+        assert!(spec.origin.is_user());
+        assert!(has(&specs(text), "\"", "split-window -v", false));
+    }
+
+    #[test]
+    fn key_list_and_empty_list() {
+        let list = specs("[actions.split-window]\nhorizontal = [\"%\", \"|\"]");
+        assert!(has(&list, "%", "split-window -h", false));
+        assert!(has(&list, "|", "split-window -h", false));
+        assert!(!has_command(
+            &specs("[actions]\nnew-window = []"),
+            "new-window"
+        ));
+    }
+
+    #[test]
+    fn numeric_select_window_variant() {
+        let list = specs("[actions.select-window]\n12 = \"F12\"");
+        assert!(has(&list, "F12", "select-window -t :=12", false));
+        assert!(has(&list, "0", "select-window -t :=0", false));
+    }
+
+    #[test]
+    fn raw_bindings() {
+        let text = "[actions]\nnew-window = \"w\"\n[bindings]\n\"|\" = \"split-window -h\"\n\"z\" = \"none\"\n\"C-Up\" = { command = \"resize-pane -U 2\", repeat = true }";
+        let all = parse(text).expect("parses").bindings().expect("resolves");
+        let tail: Vec<_> = all[all.len() - 3..]
+            .iter()
+            .map(|s| (s.key.as_str(), s.command.as_deref(), s.repeat))
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                ("C-Up", Some("resize-pane -U 2"), true),
+                ("z", None, false),
+                ("|", Some("split-window -h"), false),
+            ]
+        );
+        assert_eq!(all[all.len() - 1].origin.to_string(), "[bindings] \"|\"");
+        let user_action = all.iter().find(|s| s.key == "w").expect("bound");
+        assert_eq!(user_action.origin.to_string(), "[actions] new-window");
+    }
+
+    #[test]
+    fn root_bindings_are_their_own_table() {
+        let text = "[root-bindings]\n\"C-\\\\\" = \"select-pane -l\"\n\"M-h\" = { command = \"select-pane -L\", repeat = true }\n\"x\" = \"none\"";
+        let all = parse(text).expect("parses").bindings().expect("resolves");
+        let root: Vec<_> = all
+            .iter()
+            .filter(|s| s.table == Table::Root)
+            .map(|s| (s.key.as_str(), s.command.as_deref(), s.repeat))
+            .collect();
+        assert_eq!(
+            root,
+            [
+                ("C-\\", Some("select-pane -l"), false),
+                ("M-h", Some("select-pane -L"), true),
+                ("x", None, false),
+            ]
+        );
+        let origin = all.iter().find(|s| s.key == "C-\\").expect("bound");
+        let origin = origin.origin.to_string();
+        assert_eq!(origin, "[root-bindings] \"C-\\\\\"");
+        assert!(all.iter().any(|s| s.table == Table::Prefix));
+        assert!(
+            parse("[root-bindings]\n\"a\" = 3")
+                .unwrap()
+                .bindings()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn origin_display() {
+        let all = parse("[actions.split-window]\nvertical = \"-\"")
+            .expect("parses")
+            .bindings()
+            .expect("resolves");
+        let text = |key: &str| {
+            all.iter()
+                .find(|s| s.key == key)
+                .expect("bound")
+                .origin
+                .to_string()
+        };
+        assert_eq!(text("%"), "default binding for split-window horizontal");
+        assert_eq!(text("c"), "default binding for new-window");
+        assert_eq!(text("-"), "[actions.split-window] vertical");
+    }
+
+    #[test]
+    fn unknown_action_is_an_error() {
+        let (at, message) = invalid("[actions]\nsplit-pane = \"x\"");
+        assert_eq!(at, "[actions] split-pane");
+        assert!(
+            message.contains("split-window") && message.contains("new-window"),
+            "{message}"
+        );
+        let (at, message) = invalid("[actions.split-window]\ndiagonal = \"x\"");
+        assert_eq!(at, "[actions.split-window] diagonal");
+        assert!(
+            message.contains("horizontal") && message.contains("vertical"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn wrong_shape_is_an_error() {
+        for (text, at) in [
+            ("[actions]\nsplit-window = \"x\"", "[actions] split-window"),
+            ("[actions.new-window]\nx = \"c\"", "[actions] new-window"),
+            ("[actions]\nnew-window = 3", "[actions] new-window"),
+            (
+                "[actions.split-window]\nhorizontal = 3",
+                "[actions.split-window] horizontal",
+            ),
+            ("[bindings]\n\"x\" = 3", "[bindings] \"x\""),
+            ("[bindings]\n\"x\" = { repeat = true }", "[bindings] \"x\""),
+        ] {
+            assert_eq!(invalid(text).0, at, "{text}");
+        }
+    }
+
+    #[test]
+    fn kill_pane_and_break_pane_are_unbound_until_given_keys() {
+        let defaults = specs("");
+        assert!(!has_command(&defaults, "kill-pane"));
+        assert!(!has_command(&defaults, "break-pane"));
+        let bound = specs("[actions]\nkill-pane = \"x\"\nbreak-pane = [\"!\"]\n");
+        assert!(has(&bound, "x", "kill-pane", false));
+        assert!(has(&bound, "!", "break-pane", false));
+    }
 }
