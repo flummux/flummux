@@ -8,11 +8,11 @@
 //! its own seed. Where flummux-term deliberately differs from it, its own
 //! tests pin the behaviour, and no case here reaches it, with three kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
-//! The few cases that reach X20, X21, X23 or X24, found after the oracle was
-//! gone, still run with their invariants checked but have no file. And
-//! cases and composed streams that ask DECRQM about mode 3 (X25) keep their
-//! files: there the state digit of that one answer is flummux-term's, and
-//! the rest is the oracle's.
+//! The few cases that reach X20, X21, X23, X24 or X27, found after the
+//! oracle was gone, still run with their invariants checked but have no
+//! file. And cases and composed streams that ask DECRQM about mode 3 (X25)
+//! keep their files: there the state digit of that one answer is
+//! flummux-term's, and the rest is the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -301,9 +301,17 @@ const X23: &[&str] = &[
     "column mode on a single row",
 ];
 
-/// Whether `case` has no golden file because X20 or X23 changes its answer.
+/// Cases whose answer X27 changes: widening joins the cursor's line onto
+/// the newest line of history, and the cursor follows its character there
+/// with that line back on screen, where the oracle clamped the cursor onto
+/// the screen first and left the line in history. They still run, with
+/// the invariants checked, but have no golden file.
+const X27: &[&str] = &["a deleted character moves the wrap along the row"];
+
+/// Whether `case` has no golden file because X20, X23 or X27 changes its
+/// answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    X20.contains(&case.name) || X23.contains(&case.name)
+    X20.contains(&case.name) || X23.contains(&case.name) || X27.contains(&case.name)
 }
 
 /// Every hand-written and captured case of `feature`, of which there must

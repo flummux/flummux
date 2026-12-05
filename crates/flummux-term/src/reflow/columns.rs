@@ -3,9 +3,11 @@
 //!
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
-//! the cursor's line is `rows - 1 - cursor row`. A view scrolled back keeps
-//! the row holding the first cell of its top row on top, as far as the
-//! history allows (X26).
+//! the cursor's line is `rows - 1 - cursor row`. When widening joins the
+//! cursor's line onto the newest line of history, the cursor follows its
+//! character there and that line comes back onto the screen (X27). A view
+//! scrolled back keeps the row holding the first cell of its top row on
+//! top, as far as the history allows (X26).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -135,16 +137,16 @@ impl Width {
         }
     }
 
-    /// `point` moved back `cells` cells across row ends, kept on screen.
+    /// `point` moved back `cells` cells across row ends. Its row can go
+    /// above the screen, onto the newest line of history (X27).
     fn back(&self, point: Point, cells: usize) -> Point {
         let cols = self.cols;
         let rows_up = (cells + cols - 1).saturating_sub(point.col) / cols;
-        let moved = Point {
+        Point {
             row: point.row - to_i64(rows_up),
             col: (cols + point.col - cells % cols) % cols,
             ..point
-        };
-        self.clamp(moved)
+        }
     }
 
     /// `point` kept on screen: above it goes to the top left, below it to
@@ -375,8 +377,9 @@ fn join(state: &Width, prev: &mut Vec<Slot>, line: &mut Vec<Slot>) -> usize {
 }
 
 /// Moves the cursor back by the `moved` cells its line gave to the line
-/// above. Returns how many rows up that took it, or `None` when its line
-/// is now empty and goes.
+/// above, which can be the newest line of history: the cursor follows its
+/// character there (X27). Returns how many rows up that took it, or `None`
+/// when its line is now empty and goes.
 fn cursor_joined(state: &mut Width, moved: usize, line: &[Slot]) -> Option<usize> {
     let mut target = state.back(state.cursor, moved);
     if target.col == 0 && is_clear(line) {
@@ -409,17 +412,22 @@ fn fill_screen(state: &mut Width, out: &mut Vec<Vec<Slot>>) {
     }
 }
 
-/// The cursor's line rose `up` rows in the join. Blank lines under the
-/// cursor are dropped so that it stays on its screen row, with lines of
+/// The cursor's line rose `up` rows in the join. Blank lines at the bottom
+/// of the screen are dropped so that it stays on its screen row, with lines of
 /// history coming down above; where there are none to drop, the cursor
-/// moves up instead (X16: lines with content are never dropped).
+/// moves up instead (X16: lines with content are never dropped). A cursor
+/// that would go above the screen goes to the top left, its character
+/// staying in history.
 fn pull_down(state: &mut Width, out: &mut Vec<Vec<Slot>>, up: usize) {
     let under = usize::try_from(state.cursor_below()).unwrap_or(0);
     let blank_tail = out.iter().rev().take_while(|line| is_clear(line)).count();
     let droppable = under.min(out.len() - state.rows).min(blank_tail);
     let kept = up.saturating_sub(droppable);
     out.truncate(out.len() + kept - up);
-    state.cursor.row = (state.cursor.row - to_i64(kept)).max(0);
+    state.cursor = state.clamp(Point {
+        row: state.cursor.row - to_i64(kept),
+        ..state.cursor
+    });
 }
 
 /// Narrows `lines`, moving what no longer fits onto the next line when it
