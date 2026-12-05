@@ -9,6 +9,10 @@ use crate::render::{Look, PaneView, Pulse, View, compose, diff, overlay_message}
 use crate::state::State;
 
 impl State {
+    /// Removes the clients marked gone during this event. Removal can mark
+    /// a client gone again (detaching it while its outbox is closed), so
+    /// marks for clients already removed are discarded afterwards rather
+    /// than acted on twice. Returns whether any client was removed.
     fn reap_gone(&mut self) -> bool {
         let gone = std::mem::take(&mut self.gone);
         let mut removed = false;
