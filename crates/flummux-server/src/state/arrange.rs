@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
     }
 
-    const UNZOOM_DENIED: &str = "zoom-pane denied: this would unzoom a pane the agent did not create, which needs zoom-pane in [agents] allow";
+    const UNZOOM_DENIED: &str = "pane.zoom denied: this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
 
     #[test]
     fn agent_changes_that_would_unzoom_a_persons_pane_need_zoom_pane() {

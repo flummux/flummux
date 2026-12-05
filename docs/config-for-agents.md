@@ -384,7 +384,7 @@ User: "my agent can't switch panes, fix it". Do not add `select-pane` to
 
 ```toml
 [agents]
-allow = ["select-pane"]
+allow = ["pane.focus"]
 ```
 
 Only write this after the user says yes, then tell them it triggers the
@@ -394,7 +394,7 @@ warning `agents may run dangerous actions: select-pane`.
 
 ```toml-invalid
 [agents]
-allow = ["source-file"]
+allow = ["config.reload"]
 ```
 
 This is an error, whoever asks. `source-file` can only be requested, never
@@ -406,7 +406,7 @@ User: "agents should not zoom panes".
 
 ```toml
 [agents]
-deny = ["zoom-pane"]
+deny = ["pane.zoom"]
 ```
 
 ## Not supported

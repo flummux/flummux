@@ -534,7 +534,7 @@ the full reference:
 
 ```toml
 [agents]
-allow = ["select-pane"]            # dangerous kinds here trigger the warning
+allow = ["pane.focus"]            # dangerous kinds here trigger the warning
 request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"

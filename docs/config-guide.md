@@ -343,7 +343,7 @@ because that interrupts you. To allow it:
 
 ```toml
 [agents]
-allow = ["select-pane", "select-window"]
+allow = ["pane.focus", "window.focus"]
 ```
 
 This is a dangerous grant, so every time the config loads you see a warning:
@@ -358,7 +358,7 @@ safe, and keeps the default for the rest:
 
 ```toml
 [agents]
-deny = ["new-session", "new-window", "resize-pane", "zoom-pane", "scroll-pane", "break-pane", "kill-pane"]
+deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill"]
 ```
 
 Agents can still run `split-window`, and still type into their own panes
@@ -434,12 +434,12 @@ flummux: /home/me/.config/flummux/config.toml: [bindings] "Tab": key "Tab" is al
 
 ```toml-invalid
 [agents]
-allow = ["select-pane"]
-deny = ["select-pane"]
+allow = ["pane.focus"]
+deny = ["pane.focus"]
 ```
 
 ```
-flummux: /home/me/.config/flummux/config.toml: [agents]: command kind "select-pane" is in both allow and deny
+flummux: /home/me/.config/flummux/config.toml: [agents]: kind "pane.focus" is in both allow and deny
 ```
 
 Decide what you want and remove it from one list.
