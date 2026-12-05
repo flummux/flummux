@@ -6,13 +6,13 @@
 //! on before `flummux-term`, written out before it was removed: each
 //! hand-written and captured case at split seed 0, each composed stream at
 //! its own seed. Where flummux-term deliberately differs from it, its own
-//! tests pin the behaviour, and no case here reaches it, with two kinds of
+//! tests pin the behaviour, and no case here reaches it, with three kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
-//! And the few cases that reach X20, X21, X23 or X24, found after the oracle was
-//! gone, still run with their invariants checked but have no file.
-//! X25 is the one other exception. Cases and composed streams that ask DECRQM
-//! about mode 3 keep their files: there the state digit of that one answer
-//! is flummux-term's, and the rest is the oracle's.
+//! The few cases that reach X20, X21, X23 or X24, found after the oracle was
+//! gone, still run with their invariants checked but have no file. And
+//! cases and composed streams that ask DECRQM about mode 3 (X25) keep their
+//! files: there the state digit of that one answer is flummux-term's, and
+//! the rest is the oracle's.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
