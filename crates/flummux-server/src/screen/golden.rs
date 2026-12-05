@@ -6,13 +6,16 @@
 //! on before `flummux-term`, written out before it was removed: each
 //! hand-written and captured case at split seed 0, each composed stream at
 //! its own seed. Where flummux-term deliberately differs from it, its own
-//! tests pin the behaviour, and no case here reaches it, with three kinds of
+//! tests pin the behaviour, and no case here reaches it, with four kinds of
 //! exception. X19 depends on the split, and the blessing splits avoid it.
 //! The few cases that reach X20, X21, X23, X24 or X27, found after the
 //! oracle was gone, still run with their invariants checked but have no
 //! file. And cases and composed streams that ask DECRQM about mode 3 (X25)
 //! keep their files: there the state digit of that one answer is
-//! flummux-term's, and the rest is the oracle's.
+//! flummux-term's, and the rest is the oracle's. Cases and composed streams
+//! that reach X28 keep their files too, since they end with the oracle's
+//! answer; `column mode on a single row` passes through X23 and X28
+//! together, which home the cursor where the oracle's one-row DECSTBM did.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -298,7 +301,6 @@ const X20: &[&str] = &[
 const X23: &[&str] = &[
     "decstbm entirely past the screen",
     "origin mode on an empty region",
-    "column mode on a single row",
 ];
 
 /// Cases whose answer X27 changes: widening joins the cursor's line onto
