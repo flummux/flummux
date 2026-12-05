@@ -112,6 +112,13 @@ over the socket. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review.
 
+`fuzz/` is a `cargo fuzz` package outside the workspace, with its own
+lockfile, so `cargo deny` and `cargo archcheck` do not cover it. Each target
+calls the `fuzz` module of its subject crate, which is test support and not
+supported API, and which `cargo test` also runs over the committed seeds. The
+emulator target sits on `flummux-term` itself because its invariants live
+below the public API.
+
 ## Key technical decisions
 
 ### Terminal emulation: `flummux-term` behind our own trait

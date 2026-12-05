@@ -49,3 +49,13 @@ jobs:
       - run: npx --yes jscpd@5.4.3 --no-tips --exit-code 1
       - run: cargo deny check
       - run: cargo machete
+
+  fuzz-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - run: cargo check --locked --manifest-path fuzz/Cargo.toml

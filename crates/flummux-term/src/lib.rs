@@ -12,6 +12,7 @@ mod cell;
 mod charset;
 mod cursor;
 mod edit;
+pub mod fuzz;
 mod grid;
 mod modes;
 mod perform;

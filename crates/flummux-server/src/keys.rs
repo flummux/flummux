@@ -9,7 +9,7 @@ mod mouse;
 mod name;
 mod paste;
 
-pub(crate) use decode::PrefixDecoder;
+pub(crate) use decode::{MAX_PENDING, PrefixDecoder};
 pub(crate) use encode::encode_key;
 pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
