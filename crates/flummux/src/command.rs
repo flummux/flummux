@@ -8,8 +8,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use flummux_protocol::{
-    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, client_handshake, from_env, read_message,
-    write_message,
+    ClientMessage, DEFAULT_SOCKET_NAME, ServerMessage, from_env, read_message, write_message,
 };
 use tokio::net::UnixStream;
 use tokio::runtime::Runtime;
@@ -96,8 +95,7 @@ async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
 }
 
 async fn send(socket: &Path, args: Vec<String>, pane: Option<u32>) -> anyhow::Result<()> {
-    let mut stream = connect(socket).await?;
-    client_handshake(&mut stream).await?;
+    let mut stream = crate::greeting::connect_and_greet(|| connect(socket)).await?;
     write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
     match read_message::<_, ServerMessage>(&mut stream).await? {
         Some(ServerMessage::CommandResult { error: None }) => Ok(()),

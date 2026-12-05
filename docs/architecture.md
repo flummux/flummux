@@ -50,6 +50,11 @@ The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
 boundary, the same model tmux uses. A named-socket option (like `tmux -L`)
 allows several independent servers.
+The first client that finds no server starts one; a lock file next to the
+socket makes sure only one of several racing starts serves. The server exits
+once its last session has ended and no client is connected, and a client that
+connected just as it decided to exit, whose `Hello` is dropped unanswered,
+connects again once, starting a new server if it may.
 
 ## The command layer
 
