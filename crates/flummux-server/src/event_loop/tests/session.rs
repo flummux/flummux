@@ -7,7 +7,7 @@ async fn new_session_attach_replies_and_sends_full_frame() {
     assert_eq!(first.size, SIZE);
     assert_eq!(first.runs.len(), usize::from(SIZE.rows));
     // The pane starts at the client's size, not `UNATTACHED_SIZE`.
-    assert_eq!(rig.spawned.lock().unwrap()[0].2, SIZE);
+    assert_eq!(rig.spawns(1).await[0].2, SIZE);
 }
 
 #[tokio::test]
@@ -32,7 +32,7 @@ async fn terminal_replies_go_back_to_the_pane() {
 async fn input_is_forwarded_to_the_pane() {
     let rig = Rig::start();
     let _rx = rig.create(1).await;
-    let mut pane = rig.pane(PANE);
+    let mut pane = rig.pane(PANE).await;
     // A client that is not attached has nowhere to type, so its input is
     // dropped and the first write is client 1's.
     let _idle = rig.connect(2, OUTBOX).await;
@@ -58,7 +58,7 @@ async fn absurd_wire_sizes_are_bounded_and_the_loop_survives() {
     };
     let (mut rx, first) = rig.join(1, join).await;
     assert_eq!(first.size, cap);
-    assert_eq!(rig.spawned.lock().unwrap()[0].2, cap);
+    assert_eq!(rig.spawns(1).await[0].2, cap);
     rig.request(1, ClientMessage::Resize(huge)).await;
     let _b = rig.join(2, attach_session("w", huge)).await;
     rig.output(b"ok").await;
@@ -85,5 +85,6 @@ async fn command_errors_are_reported_not_fatal() {
     rig.request(1, attach_session("w", SIZE)).await;
     let name = "w".to_owned();
     assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
+    rig.settle().await;
     assert_eq!(rig.spawned.lock().unwrap().len(), 1);
 }

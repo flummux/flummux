@@ -1,7 +1,9 @@
 //! The server's state and the one place it changes: [`State::dispatch`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
+use flummux_config::ConfigSource;
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
@@ -11,9 +13,29 @@ use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
 };
-use crate::pty::PaneSpawner;
+use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
+
+/// The per-pane limits a test may shrink.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    /// Cells of output fed to a pane in one turn.
+    pub(crate) feed_budget: usize,
+    /// Bytes an input backlog holds.
+    pub(crate) input_backlog: usize,
+}
+
+#[cfg(test)]
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            feed_budget: FEED_BUDGET,
+            input_backlog: INPUT_BACKLOG,
+        }
+    }
+}
 
 mod arrange;
 mod authorize;
@@ -23,6 +45,7 @@ mod focus;
 mod harness;
 mod mouse;
 mod output;
+mod owed;
 mod panes;
 mod reload;
 mod sessions;
@@ -31,8 +54,27 @@ mod spawn;
 mod windows;
 
 use output::Backlog;
-pub(crate) use reload::{Effect, ReloadEnv};
+use owed::OwedReply;
+pub(crate) use owed::StartReply;
+pub(crate) use reload::ReloadEnv;
 use spawn::Start;
+
+/// Work the state needs the event loop to do, because the state itself never
+/// waits: not on the disk, and not on a process starting.
+#[derive(Debug)]
+pub(crate) enum Effect {
+    /// Read and resolve this file on a blocking task, then report back with
+    /// `StateMsg::ConfigLoaded` carrying the same `seq`.
+    LoadConfig {
+        /// Which request this is: only the latest one's result is used.
+        seq: u64,
+        /// The file to read.
+        source: ConfigSource,
+    },
+    /// Start this pane's process on a blocking task, then report back with
+    /// `StateMsg::PaneStarted`. The pane is already in its window.
+    StartPane(PaneStart),
+}
 
 /// Where a pane lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +90,7 @@ pub(crate) struct State {
     sessions: BTreeMap<SessionId, Session>,
     clients: HashMap<ClientId, ClientEntry>,
     config: ServerConfig,
-    spawner: Box<dyn PaneSpawner>,
+    spawner: Arc<dyn PaneSpawner>,
     pane_env: Vec<(String, String)>,
     next_pane: u32,
     next_window: u32,
@@ -78,6 +120,11 @@ pub(crate) struct State {
     backlogs: VecDeque<Backlog>,
     /// How many cells one turn of a pane's output may write.
     feed_budget: usize,
+    /// How many bytes of writes may queue for one pane before it is busy.
+    input_backlog: usize,
+    /// The command-line clients owed a reply once a pane's start settles, by
+    /// the pane.
+    owed_replies: BTreeMap<PaneId, OwedReply>,
 }
 
 impl State {
@@ -85,7 +132,7 @@ impl State {
     /// environment, and `reload` is what `source-file` reads from.
     pub(crate) fn new(
         config: ServerConfig,
-        spawner: Box<dyn PaneSpawner>,
+        spawner: Arc<dyn PaneSpawner>,
         pane_env: Vec<(String, String)>,
         clock: Box<dyn Clock>,
         reload: ReloadEnv,
@@ -109,21 +156,25 @@ impl State {
             pending_reload: None,
             backlogs: VecDeque::new(),
             feed_budget: FEED_BUDGET,
+            input_backlog: INPUT_BACKLOG,
+            owed_replies: BTreeMap::new(),
         }
     }
 
-    /// This state with turns of pane output that write `cells` cells, so a
-    /// test can watch a read fed over several turns.
+    /// This state with the per-pane limits `limits` in place of the real
+    /// ones, so a test can watch a read fed over several turns or fill an
+    /// input backlog.
     #[cfg(test)]
-    pub(crate) fn with_feed_budget(self, cells: usize) -> State {
-        State {
-            feed_budget: cells,
-            ..self
-        }
+    pub(crate) fn with_limits(mut self, limits: Limits) -> State {
+        self.feed_budget = limits.feed_budget;
+        self.input_backlog = limits.input_backlog;
+        self
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
     /// through, so that no front end can change state without being checked.
+    /// Whatever the result, a client still owed a reply for a pane that is
+    /// now gone is answered.
     ///
     /// # Errors
     ///
@@ -134,7 +185,9 @@ impl State {
         actor: &Actor,
         cmd: Command,
     ) -> Result<Outcome, CommandError> {
-        self.tracking_focus(|state| state.execute(actor, cmd))
+        let result = self.tracking_focus(|state| state.execute(actor, cmd));
+        self.answer_closed_starts();
+        result
     }
 
     fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
@@ -210,13 +263,25 @@ impl State {
     }
 
     /// Forgets a client, detaching it first so its session's size is
-    /// recomputed without it.
+    /// recomputed without it. Panes it is owed a reply for carry on.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(&actor, Command::DetachClient { client: id }) {
             tracing::debug!(%err, "removing a client that is not registered");
         }
+        self.forget_replies_to(id);
         self.clients.remove(&id);
+    }
+
+    /// The work queued since the last call, for the event loop to carry out.
+    pub(crate) fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// What starts panes' processes, for the event loop to run off the state
+    /// task.
+    pub(crate) fn spawner(&self) -> Arc<dyn PaneSpawner> {
+        Arc::clone(&self.spawner)
     }
 
     /// Drops a session, for example because its process exited. Clients that

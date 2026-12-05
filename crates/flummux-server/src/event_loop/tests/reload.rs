@@ -47,8 +47,7 @@ async fn apply_replaces_keys_and_look() {
     rig.input(1, b"\x02c").await;
     assert_eq!(next_write(&mut second).await, b"\x02c");
     rig.input(1, b"\x01c").await;
-    rig.settle().await;
-    assert_eq!(rig.spawned.lock().unwrap().len(), 3);
+    assert_eq!(rig.spawns(3).await.len(), 3);
     assert_no_write(&mut first);
 }
 
@@ -110,8 +109,7 @@ async fn failed_reload_keeps_the_running_keys() {
     let (_rx, mut pane) = rig.create_with_pane().await;
     rig.send(loaded(Err(load_error("/c.toml")))).await;
     rig.input(1, b"\x02cz").await;
-    rig.settle().await;
-    let mut second = rig.pane(PaneId(1));
+    let mut second = rig.pane(PaneId(1)).await;
     assert_eq!(next_write(&mut second).await, b"z");
     assert_no_write(&mut pane);
 }

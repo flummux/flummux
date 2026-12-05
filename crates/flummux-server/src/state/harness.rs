@@ -5,19 +5,19 @@ use std::sync::Arc;
 use flummux_protocol::{ServerMessage, Size};
 use tokio::sync::mpsc;
 
-use super::State;
+use super::{Limits, State};
 pub(super) use crate::command::Command;
 use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, PaneTarget};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
-use crate::pty::SpawnSpec;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
+use crate::pty::{PaneStart, SpawnSpec};
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
-    Foreground, ManualClock, Receivers, Spawned, fake_state_running, test_config,
+    Foreground, ManualClock, Receivers, Spawned, cannot_start, fake_state_running, test_config,
 };
 use flummux_config::{Config, InputMode, Options};
 
@@ -40,6 +40,9 @@ pub(super) struct Harness {
     pub(super) clock: ManualClock,
     /// What every pane reports as its foreground process.
     pub(super) foreground: Foreground,
+    /// Whether pane starts wait for [`Harness::start`] or [`Harness::fail`]
+    /// rather than running as soon as a command queues them.
+    holding: bool,
 }
 
 impl Harness {
@@ -62,7 +65,44 @@ impl Harness {
             receivers,
             clock,
             foreground,
+            holding: false,
         }
+    }
+
+    /// This harness with the per-pane limits `limits`.
+    pub(super) fn with_limits(self, limits: Limits) -> Harness {
+        Harness {
+            state: self.state.with_limits(limits),
+            ..self
+        }
+    }
+
+    /// Leaves every pane start from now on queued until the test settles it
+    /// with [`Harness::start`] or [`Harness::fail`].
+    pub(super) fn holding_starts(&mut self) {
+        self.holding = true;
+    }
+
+    /// Starts `pane`'s held process through the fake. Returns whether a
+    /// session ended.
+    pub(super) fn start(&mut self, pane: PaneId) -> bool {
+        let start = self.held_start(pane);
+        let result = self.state.spawner().spawn(start);
+        self.state.pane_started(pane, result)
+    }
+
+    /// Fails `pane`'s held start with [`cannot_start`]. Returns whether a
+    /// session ended.
+    pub(super) fn fail(&mut self, pane: PaneId) -> bool {
+        drop(self.held_start(pane));
+        self.state.pane_started(pane, Err(cannot_start()))
+    }
+
+    /// Takes `pane`'s start out of the queue.
+    fn held_start(&mut self, pane: PaneId) -> PaneStart {
+        let mut held = self.state.take_starts(|queued| queued == pane);
+        assert_eq!(held.len(), 1, "one start is queued for {pane}");
+        held.remove(0)
     }
 
     /// A harness whose `[options]` table `edit` has changed from the defaults.
@@ -138,8 +178,14 @@ impl Harness {
         (h, rx)
     }
 
+    /// Runs `cmd` as `actor`, then starts the panes it queued unless the
+    /// harness is holding starts.
     pub(super) fn run(&mut self, actor: Actor, cmd: Command) -> Result<Outcome, CommandError> {
-        self.state.dispatch(&actor, cmd)
+        let result = self.state.dispatch(&actor, cmd);
+        if !self.holding {
+            self.state.start_queued_panes();
+        }
+        result
     }
 
     pub(super) fn create(&mut self, name: Option<&str>) -> Outcome {
@@ -204,6 +250,14 @@ impl Harness {
     pub(super) fn print_lines(&mut self, n: u32, count: usize) {
         self.state
             .pane_output(PaneId(n), "line\r\n".repeat(count).as_bytes());
+    }
+
+    /// The text of `%pane`'s first row, without trailing blanks.
+    pub(super) fn row0(&self, pane: u32) -> String {
+        let snapshot = self.pane(pane).screen.snapshot();
+        let cols = usize::from(snapshot.size.cols);
+        let row: String = snapshot.cells[..cols].iter().map(|c| c.ch).collect();
+        row.trim_end().to_owned()
     }
 
     /// The live pane `%n`.

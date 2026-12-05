@@ -26,6 +26,7 @@ impl State {
         };
         let size = Size::new(size.cols, size.rows);
         let pane = self.spawn_pane(actor, command, cwd.clone(), size)?;
+        let pane_id = pane.id;
         let id = SessionId(self.next_session);
         self.next_session += 1;
         let window = self.take_window_id();
@@ -48,7 +49,11 @@ impl State {
             Actor::Agent { .. } => self.usage.insert(0, id),
             Actor::Human { .. } => self.touch(id),
         }
-        Ok(Outcome::SessionCreated { session: id, name })
+        Ok(Outcome::SessionCreated {
+            session: id,
+            name,
+            pane: pane_id,
+        })
     }
 
     fn validate_name(&self, name: String) -> Result<String, CommandError> {

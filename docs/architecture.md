@@ -290,7 +290,26 @@ state and exits, and the thread ends with the process.
   handles messages one at a time. This state needs no locks.
 - Each PTY reader and each client connection is a separate task that sends
   messages to the state task.
-- Blocking work (PTY syscalls if needed) runs off the async runtime.
+- The state task never waits. Work that can block (reading a configuration
+  file, starting a pane's process: fork, `chdir`, `exec`) is queued as an
+  effect, run on tokio's blocking pool, and its result comes back to the
+  state task as a message.
+- A new pane is in its window from the moment the command that creates it
+  runs. Until its process prints it shows nothing, and what is typed into it
+  waits in its input backlog. If its process cannot start, the pane closes as
+  if its process had exited, and the clients attached to its session are
+  told why: with a message on their bottom row or, when that ends the
+  session, with an error just before they are detached.
+- A one-shot command-line request that creates a pane (`flummux
+  split-window`, `new-window`, `new -d`) is answered once the pane's process
+  has started or failed to, as `source-file` is answered once its file is
+  read. If the pane is closed first, the answer is an error saying so.
+- Nothing caps the starts in flight. They are bounded by the blocking pool
+  (512 threads by default; past that, further blocking work queues,
+  configuration reloads included) and, for agents, by `pane-limit`. A start
+  whose directory is on a hung mount holds one blocking thread for good.
+- `if-pane-command`'s probe of a pane's foreground process stays on the
+  state task, because it makes only system calls that do not wait on I/O.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
   is handled; what is left joins the back of the queue. Within a batch,
   queued turns and messages (a keystroke, a command, another pane's output,
@@ -341,8 +360,9 @@ killing a session.
   treated like controlling a client.
 - An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
   would unzoom a window is checked as `zoom-pane` on the zoomed pane.
-- `[agents] pane-limit` caps the panes one agent owns at once, whatever the
-  lists say.
+- `[agents] pane-limit` caps the panes one agent owns at once, counting a
+  pane from the moment it is created, before its process has started,
+  whatever the lists say.
 - The kinds are `new-session`, `split-window` and `new-window` (safe),
   `resize-pane`, `scroll-pane`, `break-pane` and `kill-pane` (safe on panes the
   agent created, dangerous on others), `zoom-pane` (safe on the panes it hides

@@ -249,9 +249,10 @@ fn run_client(setup: &Setup, action: Action) -> anyhow::Result<ExitCode> {
 
 fn exit_code(outcome: &AttachOutcome) -> ExitCode {
     match outcome {
-        AttachOutcome::LostServer | AttachOutcome::Terminated | AttachOutcome::LostTty => {
-            ExitCode::FAILURE
-        }
+        AttachOutcome::SessionFailed { .. }
+        | AttachOutcome::LostServer
+        | AttachOutcome::Terminated
+        | AttachOutcome::LostTty => ExitCode::FAILURE,
         AttachOutcome::Detached { .. }
         | AttachOutcome::SessionExited { .. }
         | AttachOutcome::ServerExiting => ExitCode::SUCCESS,
@@ -283,6 +284,18 @@ async fn create_detached(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_that_failed_exits_non_zero() {
+        let failed = AttachOutcome::SessionFailed {
+            session: "0".into(),
+            message: "%0 did not start".into(),
+        };
+        assert_eq!(
+            format!("{:?}", exit_code(&failed)),
+            format!("{:?}", ExitCode::FAILURE)
+        );
+    }
 
     fn parse(args: &[&str]) -> Cli {
         Cli::try_parse_from(std::iter::once("flummux").chain(args.iter().copied()))

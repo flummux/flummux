@@ -26,11 +26,6 @@ pub(super) fn cell_at(update: &FrameUpdate, row: u16, col: u16) -> Option<&Cell>
     })
 }
 
-/// Whether `update` draws `ch` at `row`, `col`.
-fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
-    cell_at(update, row, col).is_some_and(|cell| cell.ch == ch)
-}
-
 /// Asserts that nothing has been written to `pane` so far.
 pub(super) fn assert_no_write(pane: &mut FakePane) {
     for request in pane.take() {
@@ -49,7 +44,7 @@ async fn prefix_percent_splits_the_active_pane() {
             break;
         }
     }
-    let spawned = rig.spawned.lock().unwrap().clone();
+    let spawned = rig.spawns(2).await;
     assert_eq!(spawned.len(), 2);
     assert_eq!(spawned[1].0, PaneId(1));
     assert_eq!(spawned[1].2, Size { cols: 9, rows: 5 });
@@ -63,12 +58,11 @@ async fn prefix_c_opens_a_window_that_receives_typing() {
     rig.output(b"old").await;
     rig.settle().await;
     rig.input(1, b"\x02cnew").await;
-    rig.settle().await;
-    let spawned = rig.spawned.lock().unwrap().clone();
+    let spawned = rig.spawns(2).await;
     assert_eq!(spawned.len(), 2);
     assert_eq!(spawned[1].0, PaneId(1));
     assert_eq!(spawned[1].2, SIZE);
-    let mut second = rig.pane(PaneId(1));
+    let mut second = rig.pane(PaneId(1)).await;
     assert_eq!(next_write(&mut second).await, b"new");
     assert_no_write(&mut first);
     let mut shown = String::new();
@@ -93,8 +87,7 @@ async fn typing_goes_to_the_newly_focused_pane() {
     let rig = Rig::start();
     let (_rx, mut first) = rig.create_with_pane().await;
     rig.input(1, b"\x02%ab").await;
-    rig.settle().await;
-    let mut second = rig.pane(PaneId(1));
+    let mut second = rig.pane(PaneId(1)).await;
     assert_eq!(next_write(&mut second).await, b"ab");
     assert_no_write(&mut first);
     rig.input(1, b"\x02;c").await;
@@ -134,8 +127,7 @@ async fn prefix2_also_works() {
     let rig = Rig::start_keyed(keyed("C-b", "C-a", &[]));
     let (_rx, mut first) = rig.create_with_pane().await;
     rig.input(1, b"\x01cz").await;
-    rig.settle().await;
-    let mut second = rig.pane(PaneId(1));
+    let mut second = rig.pane(PaneId(1)).await;
     assert_eq!(next_write(&mut second).await, b"z");
     assert_no_write(&mut first);
     rig.input(1, b"\x01\x02").await;
@@ -159,8 +151,7 @@ async fn prefix_key_can_be_rebound() {
     let rig = Rig::start_keyed(keys);
     let (_rx, mut first) = rig.create_with_pane().await;
     rig.input(1, b"\x01c\x01\x01x").await;
-    rig.settle().await;
-    let mut second = rig.pane(PaneId(1));
+    let mut second = rig.pane(PaneId(1)).await;
     assert_eq!(next_write(&mut first).await, b"x");
     assert_no_write(&mut first);
     assert_no_write(&mut second);
@@ -179,8 +170,7 @@ async fn root_binding_runs_without_the_prefix_and_other_input_passes() {
     rig.input(1, b"a\x1b[Ab").await;
     assert_eq!(next_write(&mut first).await, b"a\x1b[Ab");
     rig.input(1, b"\x1c").await;
-    rig.settle().await;
-    assert_eq!(rig.spawned.lock().unwrap().len(), 2);
+    assert_eq!(rig.spawns(2).await.len(), 2);
     assert_no_write(&mut first);
 }
 
@@ -196,8 +186,7 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
     let rig = Rig::start();
     let _rx = rig.create(1).await;
     rig.input(1, b"\x02\"").await;
-    rig.settle().await;
-    let mut split = rig.pane(PaneId(1));
+    let mut split = rig.pane(PaneId(1)).await;
     resized(&mut split);
     rig.input(1, b"\x02\x1b[1;5A").await;
     rig.settle().await;
@@ -218,6 +207,7 @@ fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>)
     state.handle(StateMsg::ClientConnected { client, tx });
     let msg = new_session(true);
     state.handle(StateMsg::ClientRequest { client, msg });
+    state.start_queued_panes();
     (client, rx)
 }
 
@@ -238,9 +228,11 @@ fn deadline_message_expires_escape() {
         Some(clock.now() + Duration::from_millis(10))
     );
     state.handle(StateMsg::Deadline);
+    state.start_queued_panes();
     assert_eq!(spawned.lock().unwrap().len(), 1, "not due yet");
     clock.advance(Duration::from_millis(10));
     state.handle(StateMsg::Deadline);
+    state.start_queued_panes();
     assert_eq!(spawned.lock().unwrap().len(), 2, "Escape ran new-window");
     assert_eq!(state.next_deadline(), None);
     while let Ok(msg) = rx.try_recv() {
@@ -278,16 +270,12 @@ async fn state_task_wakes_itself_when_escape_is_due() {
     let mut rx = rig.create(1).await;
     rig.input(1, b"\x02\x1b").await;
     rig.settle().await;
-    assert_eq!(rig.spawned.lock().unwrap().len(), 1);
+    assert_eq!(rig.spawns(1).await.len(), 1);
     let escape_time = Duration::from_millis(10);
     rig.clock.advance(escape_time);
     tokio::time::advance(escape_time).await;
     frame(&mut rx).await;
-    assert_eq!(
-        rig.spawned.lock().unwrap().len(),
-        2,
-        "Escape ran new-window"
-    );
+    assert_eq!(rig.spawns(2).await.len(), 2, "Escape ran new-window");
 }
 
 #[tokio::test]
