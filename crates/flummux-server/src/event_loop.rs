@@ -745,6 +745,9 @@ impl State {
             tracing::debug!(%client, "key press failed: {busy}");
         }
         if let Some(err) = failed_key.or(busy) {
+            if let Some(lost) = &lost {
+                tracing::debug!(%client, "key press failed: {lost}");
+            }
             self.show_failed_key(client, &err);
             return Err(err);
         }

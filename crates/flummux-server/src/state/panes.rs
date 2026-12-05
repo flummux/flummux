@@ -738,15 +738,25 @@ mod tests {
         }
     }
 
-    #[test]
-    fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
+    fn typed_into_a_gone_pane(keys: &[u8]) -> (Harness, Result<(), CommandError>) {
         let (mut h, _outbox) = Harness::viewing_under(Policy::safe(), 1, Size::new(80, 24));
         h.receivers.lock().unwrap().remove(&P0);
-        assert!(matches!(
-            type_keys(&mut h, b"y"),
-            Err(CommandError::PaneNotFound(P0))
-        ));
+        let result = type_keys(&mut h, keys);
+        (h, result)
+    }
+
+    #[test]
+    fn typing_into_a_pane_that_is_gone_still_reports_the_failure() {
+        let (h, result) = typed_into_a_gone_pane(b"y");
+        assert!(matches!(result, Err(CommandError::PaneNotFound(P0))));
         assert_eq!(shown(&h), None);
+    }
+
+    #[test]
+    fn a_failed_binding_outranks_typing_into_a_gone_pane() {
+        let (h, result) = typed_into_a_gone_pane(b"y\x02;");
+        assert!(matches!(result, Err(CommandError::NoLastPane)));
+        assert_eq!(shown(&h).as_deref(), Some("no last pane"));
     }
 
     #[test]
