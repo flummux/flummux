@@ -1,8 +1,10 @@
-//! Parses tmux command lines such as `split-window -h` into bindings.
+//! Parses command lines, in the grammar of `docs/configuration.md`, into
+//! bindings.
 
 use std::path::PathBuf;
 
-use super::{Binding, PanePattern, SendKey};
+use super::scan::Scanned;
+use super::{Binding, PanePattern, SendKey, lex};
 use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
 use crate::keys::Key;
 
@@ -26,6 +28,12 @@ pub(crate) enum CommandLineError {
     /// A quote was opened and never closed.
     #[error("unterminated quote")]
     UnterminatedQuote,
+    /// A backslash escape names no character.
+    #[error("invalid escape {0}")]
+    BadEscape(String),
+    /// An unquoted `;`, which is reserved for command sequences.
+    #[error("command sequences (;) are not supported yet; write \\; for a semicolon")]
+    Sequence,
     /// The command word names no known command.
     #[error("unknown command: {0}")]
     UnknownCommand(String),
@@ -37,8 +45,26 @@ pub(crate) enum CommandLineError {
         /// The flag as written, dash included.
         flag: String,
     },
-    /// An argument is malformed, out of range, repeated or conflicts with
-    /// another.
+    /// A flag is given more than once.
+    #[error("flag {flag} given twice for {command}")]
+    RepeatedFlag {
+        /// The command that was given the flag.
+        command: &'static str,
+        /// The flag repeated.
+        flag: &'static str,
+    },
+    /// Two flags the command takes only one of are both given.
+    #[error("{flag} cannot be combined with {with} for {command}")]
+    ConflictingFlags {
+        /// The command that was given the flags.
+        command: &'static str,
+        /// The later of the two flags.
+        flag: &'static str,
+        /// The earlier of the two flags.
+        with: &'static str,
+    },
+    /// An argument is malformed, out of range or one more than the command
+    /// takes.
     #[error("invalid argument {argument:?} for {command}")]
     BadArgument {
         /// The command that was given the argument.
@@ -73,50 +99,34 @@ pub(crate) enum CommandLineError {
 }
 
 /// What a command accepts and how its arguments become a binding.
-struct Spec {
+pub(super) struct Spec {
     /// The command word.
-    name: &'static str,
+    pub(super) name: &'static str,
     /// The short word tmux also accepts for it.
-    alias: Option<&'static str>,
+    pub(super) alias: Option<&'static str>,
     /// Flags that stand alone.
-    switches: &'static [&'static str],
+    pub(super) switches: &'static [&'static str],
     /// Flags followed by a value.
-    valued: &'static [&'static str],
+    pub(super) valued: &'static [&'static str],
     /// Whether the four direction flags are accepted.
-    directions: bool,
+    pub(super) directions: bool,
     /// How many non-flag arguments follow.
-    positionals: usize,
+    pub(super) positionals: usize,
     /// Builds the binding from the scanned arguments.
-    build: Build,
+    pub(super) build: Build,
 }
 
 /// How a command's arguments become a binding.
-enum Build {
+pub(super) enum Build {
     /// Every scanned argument list is valid.
     Infallible(fn(&Scanned) -> Binding),
-    /// The arguments may be malformed.
+    /// The arguments may be malformed or combine flags that conflict.
     Fallible(fn(&Spec, &Scanned) -> Result<Binding, CommandLineError>),
-}
-
-/// The arguments of one command line: at most one flag, plus positionals.
-struct Scanned {
-    /// The flag given and its value, if it takes one.
-    flag: Option<(&'static str, Option<String>)>,
-    /// The non-flag arguments, in order.
-    positional: Vec<String>,
-}
-
-impl Scanned {
-    /// The flag given, with its value borrowed.
-    fn flag(&self) -> Option<(&'static str, Option<&str>)> {
-        let (flag, value) = self.flag.as_ref()?;
-        Some((flag, value.as_deref()))
-    }
 }
 
 impl Spec {
     /// The canonical spelling of `arg` if this command takes it as a flag.
-    fn flag_name(&self, arg: &str) -> Option<&'static str> {
+    pub(super) fn flag_name(&self, arg: &str) -> Option<&'static str> {
         let direction = DIRECTIONS.iter().map(|(flag, _)| *flag);
         let directions = direction.filter(|_| self.directions);
         self.switches
@@ -128,57 +138,16 @@ impl Spec {
     }
 
     /// A bad-argument error for `argument` of this command.
-    fn bad(&self, argument: &str) -> CommandLineError {
+    pub(super) fn bad(&self, argument: &str) -> CommandLineError {
         CommandLineError::BadArgument {
             command: self.name,
             argument: argument.to_owned(),
         }
     }
 
-    /// Splits `args` into the one flag and the positionals this command takes.
-    fn scan(&self, args: &[String]) -> Result<Scanned, CommandLineError> {
-        let mut scanned = Scanned {
-            flag: None,
-            positional: Vec::new(),
-        };
-        let mut rest = args.iter();
-        let mut options = true;
-        while let Some(arg) = rest.next() {
-            if options && arg == "--" {
-                options = false;
-                continue;
-            }
-            if !(options && arg.starts_with('-') && arg.len() > 1) {
-                if scanned.positional.len() == self.positionals {
-                    return Err(self.bad(arg));
-                }
-                scanned.positional.push(arg.clone());
-                continue;
-            }
-            let Some(name) = self.flag_name(arg) else {
-                return Err(CommandLineError::UnknownFlag {
-                    command: self.name,
-                    flag: arg.clone(),
-                });
-            };
-            let value = if self.valued.contains(&name) {
-                let missing = CommandLineError::MissingArgument {
-                    command: self.name,
-                    flag: name,
-                };
-                Some(rest.next().ok_or(missing)?.clone())
-            } else {
-                None
-            };
-            if scanned.flag.replace((name, value)).is_some() {
-                return Err(self.bad(arg));
-            }
-        }
-        Ok(scanned)
-    }
-
-    /// The error for a command that was given no flag.
-    fn needs(&self, flag: &'static str) -> CommandLineError {
+    /// The error for a command that lacks `flag`, or for a flag that lacks
+    /// its value.
+    pub(super) fn needs(&self, flag: &'static str) -> CommandLineError {
         CommandLineError::MissingArgument {
             command: self.name,
             flag,
@@ -242,7 +211,7 @@ const SPECS: [Spec; 17] = [
         "splitw",
         Spec {
             switches: &["-h", "-v"],
-            ..fixed("split-window", build_split)
+            ..plain("split-window", Build::Fallible(build_split))
         },
     ),
     aliased(
@@ -316,29 +285,29 @@ fn direction_of(flag: &str) -> Option<Direction> {
 /// `send-prefix [-2]`.
 fn build_send_prefix(scanned: &Scanned) -> Binding {
     Binding::SendPrefix {
-        second: matches!(scanned.flag(), Some(("-2", _))),
+        second: scanned.has("-2"),
     }
 }
 
 /// `split-window [-h|-v]`.
-fn build_split(scanned: &Scanned) -> Binding {
-    let axis = match scanned.flag() {
-        Some(("-h", _)) => Axis::LeftRight,
+fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let axis = match scanned.one_of(spec.name, &["-h", "-v"])? {
+        Some("-h") => Axis::LeftRight,
         _ => Axis::TopBottom,
     };
-    Binding::SplitPane(axis)
+    Ok(Binding::SplitPane(axis))
 }
 
 /// `break-pane [-d]`.
 fn build_break(scanned: &Scanned) -> Binding {
     Binding::BreakPane {
-        focus: scanned.flag().is_none(),
+        focus: !scanned.has("-d"),
     }
 }
 
 /// `select-window -t [:][=]N`.
 fn build_select_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let Some((_, Some(target))) = scanned.flag() else {
+    let Some(target) = scanned.value("-t") else {
         return Err(spec.needs("-t"));
     };
     let digits = target.strip_prefix(':').unwrap_or(target);
@@ -349,12 +318,14 @@ fn build_select_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
 fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let target = match scanned.flag() {
-        Some(("-l", _)) => PaneTarget::Last,
-        Some(("-t", Some(":.+"))) => PaneTarget::Next,
-        Some(("-t", Some(":.-"))) => PaneTarget::Previous,
-        Some(("-t", Some(other))) => return Err(spec.bad(other)),
-        Some((flag, _)) => direction_of(flag).map_or(PaneTarget::Last, PaneTarget::Towards),
+    let target = match scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-l", "-t"])? {
+        Some("-l") => PaneTarget::Last,
+        Some("-t") => match scanned.value("-t").unwrap_or_default() {
+            ":.+" => PaneTarget::Next,
+            ":.-" => PaneTarget::Previous,
+            other => return Err(spec.bad(other)),
+        },
+        Some(flag) => direction_of(flag).map_or(PaneTarget::Last, PaneTarget::Towards),
         None => return Err(spec.needs("-U|-D|-L|-R|-l|-t")),
     };
     Ok(Binding::SelectPane(target))
@@ -363,7 +334,7 @@ fn build_select_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandL
 /// `resize-pane -U|-D|-L|-R [N]` or `resize-pane -Z`.
 fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let count = scanned.positional.first();
-    let Some((flag, _)) = scanned.flag() else {
+    let Some(flag) = scanned.one_of(spec.name, &["-U", "-D", "-L", "-R", "-Z"])? else {
         return Err(spec.needs("-U|-D|-L|-R|-Z"));
     };
     let Some(direction) = direction_of(flag) else {
@@ -385,7 +356,7 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
     if scanned.positional.is_empty() {
         return Err(spec.needs("KEY"));
     }
-    let literal = matches!(scanned.flag(), Some(("-l", _)));
+    let literal = scanned.has("-l");
     let keys = scanned
         .positional
         .iter()
@@ -438,38 +409,21 @@ fn build_source(scanned: &Scanned) -> Binding {
     Binding::SourceFile(scanned.positional.first().map(PathBuf::from))
 }
 
-/// Splits `line` on whitespace; single or double quotes group words, and
-/// there are no escapes.
-fn tokenize(line: &str) -> Result<Vec<String>, CommandLineError> {
-    let mut tokens = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quote: Option<char> = None;
-    for c in line.chars() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                word.get_or_insert_with(String::new);
-            }
-            (None, c) if c.is_whitespace() => tokens.extend(word.take()),
-            (_, c) => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    if quote.is_some() {
-        return Err(CommandLineError::UnterminatedQuote);
-    }
-    tokens.extend(word);
-    Ok(tokens)
-}
-
-/// The binding a tmux command line stands for.
+/// The binding a command line stands for.
 pub(crate) fn parse_command(line: &str) -> Result<Binding, CommandLineError> {
-    parse_args(&tokenize(line)?)
+    parse_args_unchecked(&lex::words(line)?)
 }
 
 /// The binding a command word followed by its arguments stands for, as a
-/// shell would pass them.
-pub(crate) fn parse_args(tokens: &[String]) -> Result<Binding, CommandLineError> {
+/// shell passed them: each argument is one word as is; a trailing `;` is
+/// reserved.
+pub(crate) fn parse_args(args: &[String]) -> Result<Binding, CommandLineError> {
+    parse_args_unchecked(&lex::argv_words(args)?)
+}
+
+/// The binding a command word followed by its arguments stands for, the
+/// words already lexed.
+fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> {
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = SPECS
         .iter()
@@ -587,14 +541,14 @@ mod tests {
         assert_eq!(parse_command("   "), Err(CommandLineError::Empty));
         assert!(matches!(
             parse_command("split-window -h -v"),
-            Err(CommandLineError::BadArgument {
+            Err(CommandLineError::ConflictingFlags {
                 command: "split-window",
                 ..
             })
         ));
         assert!(matches!(
             parse_command("resize-pane -U -D"),
-            Err(CommandLineError::BadArgument { .. })
+            Err(CommandLineError::ConflictingFlags { .. })
         ));
         assert!(matches!(
             parse_command("next-window extra"),
@@ -605,10 +559,10 @@ mod tests {
     #[test]
     fn tokenizer_groups_quoted_words() {
         assert_eq!(
-            tokenize("a  'b c' \"d e\" f'g h'i"),
+            lex::words("a  'b c' \"d e\" f'g h'i"),
             Ok(vec!["a".into(), "b c".into(), "d e".into(), "fg hi".into()])
         );
-        assert_eq!(tokenize("'' x"), Ok(vec![String::new(), "x".into()]));
+        assert_eq!(lex::words("'' x"), Ok(vec![String::new(), "x".into()]));
     }
 
     #[test]
