@@ -239,7 +239,9 @@ pub(crate) fn wrap_line(emu: &mut Emulator) {
 /// Replaces the cell at the cursor with `c` in the pen's colours. A wide
 /// character it overwrites half of loses its other half. The cell loses
 /// what it carried: written in the last column, it ends the row until a
-/// wrap sets it again.
+/// wrap sets it again. Overwriting half of a wide character in the first
+/// two columns takes the padding from the end of the line above, unless the
+/// row still starts with a wide character, which keeps it (X29).
 fn write(emu: &mut Emulator, c: char, width: CellWidth) {
     let (row, col) = (emu.cursor.row, emu.cursor.col);
     let last = emu.grid.cols() - 1;
@@ -269,9 +271,14 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
     if let Some(target) = line.cells.get_mut(col) {
         *target = cell;
     }
+    let starts_wide = line
+        .cells
+        .first()
+        .is_some_and(|first| first.width == CellWidth::Wide);
     emu.wrote(1);
     if old != CellWidth::Normal
         && col <= 1
+        && !starts_wide
         && let Some(above) = emu.line_before(row)
     {
         above.unset(last, End::Padding);
@@ -280,9 +287,10 @@ fn write(emu: &mut Emulator, c: char, width: CellWidth) {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cell, CellWidth, MAX_ZEROWIDTH};
+    use flummux_protocol::{Cell, CellWidth, Color, MAX_ZEROWIDTH};
 
-    use crate::testing::{at, cell, term, text};
+    use crate::grid::End;
+    use crate::testing::{at, cell, rows, term, text};
     use crate::{Config, Size, Terminal};
 
     #[test]
@@ -516,5 +524,80 @@ mod tests {
         let t = term(10, 2, b"\x1b[3b");
         assert_eq!(text(&t, 0), "");
         assert_eq!(at(&t), (0, 0));
+    }
+
+    /// Whether the last cell of screen row `row` of `t` is padding for a
+    /// wide character on the row below.
+    fn pads(t: &Terminal, row: u16) -> bool {
+        let last = t.size().cols - 1;
+        let grid = &t.emulator().grid;
+        grid.row(row)
+            .is_some_and(|line| line.has(last, End::Padding))
+    }
+
+    /// X29: alacritty takes the padding from the row above whenever a
+    /// character is written over either half of the wide character that
+    /// starts a wrapped row, a wide one included, so widening counts the
+    /// padding as a blank and the new character stays on its row.
+    /// flummux-term keeps it while the row still starts with a wide
+    /// character.
+    #[test]
+    fn x29_a_wide_char_over_the_one_that_wrapped_keeps_the_padding() {
+        let mut t = term(4, 3, "abc界\x1b[2;1H中".as_bytes());
+        assert_eq!(rows(&t), ["abc", "中", ""]);
+        assert!(pads(&t, 0));
+        t.resize(Size::new(5, 3));
+        assert_eq!(rows(&t), ["abc中", "", ""]);
+        let mut t = term(4, 3, "abc界\x1b[2;1H\x1b[31m中".as_bytes());
+        t.resize(Size::new(5, 3));
+        assert_eq!(rows(&t), ["abc中", "", ""]);
+        assert_eq!(cell(&t, 0, 3).fg, Color::Indexed(1));
+        assert_eq!(cell(&t, 0, 3).width, CellWidth::Wide);
+        let mut t = term(4, 1, "abc界\r中".as_bytes());
+        t.resize(Size::new(5, 1));
+        assert_eq!(rows(&t), ["abc中"]);
+        let t = term(4, 3, "\x1b[?1049habc界\x1b[2;1H中".as_bytes());
+        assert!(pads(&t, 0));
+    }
+
+    /// X29: once the row no longer starts with a wide character, the
+    /// padding goes, as it does in alacritty.
+    #[test]
+    fn x29_the_padding_goes_when_the_row_no_longer_starts_wide() {
+        for (overwrite, widened) in [
+            ("\x1b[2;1Hx", "abc x"),
+            ("\x1b[2;2Hx", "abc  x"),
+            ("\x1b[2;2H中", "abc  中"),
+        ] {
+            let mut t = term(4, 3, format!("abc界{overwrite}").as_bytes());
+            assert!(!pads(&t, 0), "{overwrite:?}");
+            t.resize(Size::new(8, 3));
+            assert_eq!(rows(&t), [widened, "", ""], "{overwrite:?}");
+        }
+        let mut t = term(4, 3, "abc\r\n界\x1b[2;1H中".as_bytes());
+        assert!(!pads(&t, 0));
+        t.resize(Size::new(8, 3));
+        assert_eq!(rows(&t), ["abc", "中", ""]);
+    }
+
+    /// X29: after the overwrite the screen reflows, narrowing and widening,
+    /// as one that printed the new character in the first place does.
+    #[test]
+    fn x29_the_overwritten_screen_reflows_like_one_printed_directly() {
+        let mut over = term(4, 4, "abc界de\x1b[2;1H中".as_bytes());
+        let mut direct = term(4, 4, "abc中de\x1b[2;3H".as_bytes());
+        for cols in [8, 4, 3, 2, 5, 4] {
+            over.resize(Size::new(cols, 4));
+            direct.resize(Size::new(cols, 4));
+            for row in 0..4 {
+                assert_eq!(over.view_row(row), direct.view_row(row), "{cols} columns");
+            }
+            assert_eq!(at(&over), at(&direct), "{cols} columns");
+            assert_eq!(
+                over.scroll_position(),
+                direct.scroll_position(),
+                "{cols} columns"
+            );
+        }
     }
 }

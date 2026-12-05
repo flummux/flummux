@@ -79,8 +79,9 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 ///   one that leaves an OSC open for the next feed to grow.
 /// - X7 ED 1, X8 DCH: no feed that sends them is composed.
 /// - X9 half a wide character erased or cut, X10 insert mode pushing a
-///   wide pair: no feed that prints a wide character is composed, so the
-///   screen never holds one.
+///   wide pair, X29 a wide character written over the one that starts a
+///   wrapped row keeping the padding above: no feed that prints a wide
+///   character is composed, so the screen never holds one.
 /// - X11, X14 origin mode: no feed sets or resets it, so it stays off.
 ///   Nor, with X12, can leaving 1049 restore an origin mode or shift that
 ///   differs (X22).
