@@ -1,0 +1,187 @@
+//! What the command lines in use today mean. They are the proof that a change
+//! to the command-line grammar keeps every one of them working.
+
+use std::path::PathBuf;
+
+use flummux_config::{Config, Table};
+
+use super::parse::{parse_args, parse_command};
+use super::{Binding, KeyTable, PanePattern, SendKey};
+use crate::command::{Direction, PaneTarget};
+use crate::keys::Key;
+
+fn key(name: &str) -> Key {
+    name.parse().expect("a valid key name")
+}
+
+fn keys(names: &[&str]) -> Binding {
+    Binding::SendKeys(names.iter().map(|n| SendKey::Key(key(n))).collect())
+}
+
+fn text(words: &[&str]) -> Binding {
+    Binding::SendKeys(words.iter().map(|w| SendKey::Text((*w).into())).collect())
+}
+
+fn towards(direction: Direction) -> Binding {
+    Binding::SelectPane(PaneTarget::Towards(direction))
+}
+
+fn if_pane(pattern: &str, then: Binding, otherwise: Binding) -> Binding {
+    Binding::IfPaneCommand {
+        pattern: PanePattern::new(pattern).expect("a valid pattern"),
+        then: Box::new(then),
+        otherwise: Some(Box::new(otherwise)),
+    }
+}
+
+fn strings(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| (*w).to_owned()).collect()
+}
+
+/// The directions the Neovim-style bindings cross panes in, with the key each
+/// one sends to a pane that handles it itself and the flag selecting the pane.
+const CROSSINGS: [(&str, &str, Direction); 4] = [
+    ("C-h", "-L", Direction::Left),
+    ("C-j", "-D", Direction::Down),
+    ("C-k", "-U", Direction::Up),
+    ("C-l", "-R", Direction::Right),
+];
+
+#[test]
+fn command_lines_from_the_docs_keep_their_meaning() {
+    let table = vec![
+        ("resize-pane -U 5", Binding::ResizePane(Direction::Up, 5)),
+        ("resize-pane -R 5", Binding::ResizePane(Direction::Right, 5)),
+        ("resize-pane -D 5", Binding::ResizePane(Direction::Down, 5)),
+        ("resize-pane -L 5", Binding::ResizePane(Direction::Left, 5)),
+        ("resize-pane -U", Binding::ResizePane(Direction::Up, 1)),
+        ("break-pane -d", Binding::BreakPane { focus: false }),
+        ("killp", Binding::KillPane),
+        ("select-pane -l", Binding::SelectPane(PaneTarget::Last)),
+        ("send-prefix -2", Binding::SendPrefix { second: true }),
+        ("send-keys C-w s", keys(&["C-w", "s"])),
+        ("send-keys C-w v", keys(&["C-w", "v"])),
+        ("send-keys -l -- -n", text(&["-n"])),
+        (
+            r"if-pane-command '^(nvim|fzf)$' 'send-keys C-\' 'select-pane -l'",
+            if_pane(
+                "^(nvim|fzf)$",
+                keys(&[r"C-\"]),
+                Binding::SelectPane(PaneTarget::Last),
+            ),
+        ),
+    ];
+    let lines: Vec<(String, Binding)> = [
+        "^(nvim|fzf)$",
+        "^g?(view|l?n?vim?x?|fzf)(diff)?$",
+        "^n?vim$",
+    ]
+    .iter()
+    .flat_map(|pattern| {
+        CROSSINGS.iter().map(move |(sent, flag, direction)| {
+            (
+                format!("if-pane-command '{pattern}' 'send-keys {sent}' 'select-pane {flag}'"),
+                if_pane(pattern, keys(&[sent]), towards(*direction)),
+            )
+        })
+    })
+    .collect();
+    for (line, binding) in table {
+        assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+    }
+    for (line, binding) in lines {
+        assert_eq!(parse_command(&line), Ok(binding), "{line:?}");
+    }
+    let vim_crossing =
+        r"if-pane-command '^g?(view|l?n?vim?x?|fzf)(diff)?$' 'send-keys C-\' 'select-pane -l'";
+    assert_eq!(
+        parse_command(vim_crossing),
+        Ok(if_pane(
+            "^g?(view|l?n?vim?x?|fzf)(diff)?$",
+            keys(&[r"C-\"]),
+            Binding::SelectPane(PaneTarget::Last)
+        ))
+    );
+}
+
+#[test]
+fn default_command_lines_keep_their_meaning() {
+    let config = Config::default();
+    let defaults = KeyTable::defaults();
+    for spec in config.bindings().expect("the defaults are valid") {
+        let Some(command) = &spec.command else {
+            continue;
+        };
+        let bound = match spec.table {
+            Table::Prefix => defaults.get(&key(&spec.key)),
+            Table::Root => defaults.root(&key(&spec.key)),
+        }
+        .expect("a default binding is in the table");
+        assert_eq!(
+            parse_command(command).as_ref(),
+            Ok(&bound.binding),
+            "{} {command:?}",
+            spec.key
+        );
+    }
+    let actions = [
+        ("source-file", Binding::SourceFile(None)),
+        ("kill-pane", Binding::KillPane),
+        ("break-pane", Binding::BreakPane { focus: true }),
+        (
+            "select-pane -t :.-",
+            Binding::SelectPane(PaneTarget::Previous),
+        ),
+    ];
+    for (line, binding) in actions {
+        assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+    }
+}
+
+#[test]
+fn argument_lists_keep_their_meaning() {
+    let table: [(&[&str], Binding); 15] = [
+        (&["select-pane", "-L"], towards(Direction::Left)),
+        (&["select-pane", "-D"], towards(Direction::Down)),
+        (&["select-pane", "-U"], towards(Direction::Up)),
+        (&["select-pane", "-R"], towards(Direction::Right)),
+        (
+            &["select-pane", "-l"],
+            Binding::SelectPane(PaneTarget::Last),
+        ),
+        (
+            &["split-window", "-h"],
+            Binding::SplitPane(crate::command::Axis::LeftRight),
+        ),
+        (&["kill-pane"], Binding::KillPane),
+        (&["send-keys", "x"], keys(&["x"])),
+        (&["send-keys", "zz", "Enter"], {
+            Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
+        }),
+        (
+            &["display-message", "hello"],
+            Binding::DisplayMessage("hello".into()),
+        ),
+        (
+            &["source-file", "/a b.toml"],
+            Binding::SourceFile(Some(PathBuf::from("/a b.toml"))),
+        ),
+        (
+            &["display-message", "it's \"x\""],
+            Binding::DisplayMessage("it's \"x\"".into()),
+        ),
+        (&["send-keys", "a b"], text(&["a b"])),
+        (&["send-keys", "C-\\"], keys(&[r"C-\"])),
+        (
+            &["if-pane-command", "vim", "send-keys 'a b'"],
+            Binding::IfPaneCommand {
+                pattern: PanePattern::new("vim").expect("a valid pattern"),
+                then: Box::new(text(&["a b"])),
+                otherwise: None,
+            },
+        ),
+    ];
+    for (words, binding) in table {
+        assert_eq!(parse_args(&strings(words)), Ok(binding), "{words:?}");
+    }
+}

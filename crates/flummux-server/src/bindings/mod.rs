@@ -1,5 +1,7 @@
 //! The key table: which command each key typed after the prefix runs.
 
+#[cfg(test)]
+mod compat_tests;
 mod parse;
 mod pattern;
 
