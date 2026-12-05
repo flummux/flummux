@@ -19,6 +19,12 @@ const MAX_CSI_LEN: usize = 16;
 /// the terminal.
 const MAX_MOUSE_LEN: usize = 32;
 
+/// Most bytes [`PrefixDecoder::pending_len`] counts, whatever the input. It
+/// counts a key's bytes twice, as typed and as parameters, and neither can
+/// outgrow the longest control sequence held, [`MAX_MOUSE_LEN`] parameter
+/// bytes, plus a few bytes of introducer.
+pub(crate) const MAX_PENDING: usize = 2 * MAX_MOUSE_LEN + 8;
+
 /// How long a key left part way is held at least, so that the rest of it,
 /// arriving in a read of its own, is not mistaken for new input.
 const MIN_PARTIAL_HOLD: Duration = Duration::from_millis(1);
@@ -217,6 +223,18 @@ impl PrefixDecoder {
     /// the client typed.
     pub(crate) fn take_prefix_press(&mut self) -> bool {
         std::mem::take(&mut self.prefix_pressed)
+    }
+
+    /// How many input bytes the decoder holds: those typed of a key in
+    /// progress, a control sequence's parameters and a character's bytes so
+    /// far. The `keys` fuzz target checks it stays within [`MAX_PENDING`].
+    pub(crate) fn pending_len(&self) -> usize {
+        let held = match &self.state {
+            State::Csi { params, .. } => params.len(),
+            State::Utf8 { buf, .. } => buf.len(),
+            _ => 0,
+        };
+        self.typed.as_ref().map_or(0, Vec::len) + held
     }
 
     /// When a held Escape becomes a key of its own, a key that stopped part

@@ -1,0 +1,275 @@
+//! Test support for the `keys` fuzz target in `fuzz/`; not part of this
+//! crate's supported API.
+//!
+//! The target decodes a client's input, which is untrusted, through the
+//! prefix decoder under a key table the input picks: mouse decoding,
+//! focus events, root bindings and a second prefix, each on or off. It feeds
+//! the input in chunks, moves the clock, lets deadlines pass and resets the
+//! decoder, as the input says, and checks that:
+//!
+//! - the bytes the decoder holds stay within a fixed bound after every step,
+//!   however long the input;
+//! - the bytes it gives the pane, in order across every feed, expiry and
+//!   reset, are a subsequence of the input: none is invented or doubled;
+//! - once a final expiry an hour after the last step has run, the pane has
+//!   been given exactly the input when no input byte is a prefix byte, and
+//!   either the table decodes nothing, or the mouse is off and no key, mouse
+//!   event or focus report was decoded.
+//!
+//! Outside those conditions the decoder consumes bytes on purpose, so the
+//! last check does not apply: anything after the prefix, bound or not (as in
+//! tmux), a bound root key, a focus report, and an SGR mouse report while the
+//! mouse is on, malformed ones included.
+
+use std::time::{Duration, Instant};
+
+use flummux_protocol::fuzz::FuzzInput;
+
+use crate::bindings::KeyTable;
+use crate::keys::{InputAction, MAX_PENDING, PrefixDecoder};
+
+/// The op that resets the decoder.
+const RESET: u8 = 0xFF;
+/// The op that moves the clock [`JUMP_BY`] and lets deadlines pass.
+const JUMP: u8 = 0xFE;
+/// How far the clock moves on [`JUMP`].
+const JUMP_BY: Duration = Duration::from_secs(10);
+/// How long after the last op the final expiry runs.
+const FINAL_EXPIRY: Duration = Duration::from_secs(60 * 60);
+
+/// The flag that turns mouse decoding on.
+const MOUSE: u8 = 1;
+/// The flag that turns focus events on.
+const FOCUS: u8 = 2;
+/// The flag that adds [`ROOT_BINDINGS`].
+const ROOT: u8 = 4;
+/// The flag that makes `C-a` the second prefix.
+const PREFIX2: u8 = 8;
+
+/// The root bindings the [`ROOT`] flag adds.
+const ROOT_BINDINGS: &str = "[root-bindings]\n\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
+
+/// Test support: the body of the `keys` fuzz target, also run over the seed
+/// corpus by this module's seed test; the crate itself does not call it.
+///
+/// Reads `data` as `flags op*`. The bits of `flags` turn on mouse decoding
+/// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4) and
+/// `prefix2 = "C-a"` (8); every other option is the default (prefix `C-b`).
+/// The ops are:
+///
+/// - `0xFF` resets the decoder;
+/// - `0xFE` moves the clock 10 s on and lets every deadline due pass;
+/// - `ms len data` moves the clock `ms` milliseconds on, lets a deadline
+///   pass if it is due, as the server's timer would, then feeds the `len`
+///   bytes of `data`.
+///
+/// A byte past the end of `data` reads as 0. The clock is one base instant
+/// plus offsets, so the run depends only on `data`.
+///
+/// # Panics
+///
+/// Panics when a check fails; that is the finding:
+///
+/// - K1, bounded: after an op, the decoder holds more than 72 bytes, a
+///   bound that does not grow with the input;
+/// - K2, nothing invented or doubled: the bytes given to the pane are not a
+///   subsequence of the input;
+/// - K3, nothing lost: the bytes given to the pane differ from the input
+///   although no input byte is a prefix byte, and either the table decodes
+///   nothing, or the mouse is off and no key, mouse event or focus report
+///   was decoded.
+pub fn decode_keys(data: &[u8]) {
+    let mut input = FuzzInput::new(data);
+    let keys = table(input.byte());
+    let mut run = Run::new(&keys);
+    while !input.is_empty() {
+        match input.byte() {
+            RESET => {
+                let actions = run.decoder.reset();
+                run.record(actions);
+            }
+            JUMP => {
+                run.now += JUMP_BY;
+                run.expire();
+            }
+            ms => {
+                run.now += Duration::from_millis(u64::from(ms));
+                if run.decoder.deadline().is_some_and(|due| due <= run.now) {
+                    run.expire();
+                }
+                let len = usize::from(input.byte());
+                run.feed(input.take(len));
+            }
+        }
+        run.check_pending();
+    }
+    run.now += FINAL_EXPIRY;
+    run.expire();
+    run.check_pending();
+    run.check_output();
+}
+
+/// One run of the decoder over a fuzz input, and what it has done so far.
+struct Run<'a> {
+    keys: &'a KeyTable,
+    decoder: PrefixDecoder,
+    now: Instant,
+    /// Every byte fed, in order.
+    fed: Vec<u8>,
+    /// Every byte forwarded to the pane, in order.
+    forwarded: Vec<u8>,
+    /// Whether a key, mouse event or focus report was decoded.
+    decoded: bool,
+}
+
+impl<'a> Run<'a> {
+    fn new(keys: &'a KeyTable) -> Self {
+        Run {
+            keys,
+            decoder: PrefixDecoder::default(),
+            now: Instant::now(),
+            fed: Vec::new(),
+            forwarded: Vec::new(),
+            decoded: false,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.fed.extend_from_slice(bytes);
+        let actions = self.decoder.feed(bytes, self.now, self.keys);
+        self.decoder.take_prefix_press();
+        self.record(actions);
+    }
+
+    fn expire(&mut self) {
+        let actions = self.decoder.expire(self.now, self.keys);
+        self.record(actions);
+    }
+
+    fn record(&mut self, actions: Vec<InputAction>) {
+        for action in actions {
+            match action {
+                InputAction::Forward(bytes) => self.forwarded.extend(bytes),
+                InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Focus(_) => {
+                    self.decoded = true;
+                }
+            }
+        }
+    }
+
+    /// K1.
+    fn check_pending(&self) {
+        let pending = self.decoder.pending_len();
+        assert!(
+            pending <= MAX_PENDING,
+            "K1: the decoder holds {pending} bytes, over {MAX_PENDING}"
+        );
+    }
+
+    /// K2 and K3.
+    fn check_output(&self) {
+        assert!(
+            is_subsequence(&self.forwarded, &self.fed),
+            "K2: forwarded {:02x?} is not a subsequence of the input {:02x?}",
+            self.forwarded,
+            self.fed
+        );
+        let no_prefix = !self.fed.iter().any(|&byte| self.keys.is_prefix(byte));
+        let nothing_consumed = !self.keys.decodes_all() || (!self.keys.mouse() && !self.decoded);
+        if no_prefix && nothing_consumed {
+            assert_eq!(
+                self.forwarded, self.fed,
+                "K3: the pane was not given the input as typed"
+            );
+        }
+    }
+}
+
+/// The key table for `flags` (see [`decode_keys`]), built from a config the
+/// way the server builds it.
+#[expect(
+    clippy::expect_used,
+    reason = "the config is fixed but for the flags, and every_flag_combination_builds_its_table builds it for each of them"
+)]
+fn table(flags: u8) -> KeyTable {
+    let mut text = format!(
+        "[options]\nmouse = {}\nfocus-events = {}\n",
+        flags & MOUSE != 0,
+        flags & FOCUS != 0
+    );
+    if flags & PREFIX2 != 0 {
+        text.push_str("prefix2 = \"C-a\"\n");
+    }
+    if flags & ROOT != 0 {
+        text.push_str(ROOT_BINDINGS);
+    }
+    let config = flummux_config::parse(&text).expect("the fuzz config parses");
+    let specs = config.bindings().expect("the fuzz bindings resolve");
+    let options = &config.options;
+    KeyTable::from_specs(
+        &options.prefix,
+        &options.prefix2,
+        options.repeat_time,
+        options.escape_time,
+        &specs,
+    )
+    .expect("the fuzz key table builds")
+    .with_mouse(options.mouse)
+    .with_focus_events(options.focus_events)
+}
+
+/// Whether every byte of `sub` appears in `of`, in order, each matched to a
+/// byte of its own.
+fn is_subsequence(sub: &[u8], of: &[u8]) -> bool {
+    let mut rest = of.iter();
+    sub.iter()
+        .all(|byte| rest.any(|candidate| candidate == byte))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use flummux_protocol::fuzz::seeds;
+
+    use super::{decode_keys, is_subsequence, table};
+    use crate::keys::{MAX_PENDING, PrefixDecoder};
+
+    #[test]
+    fn the_seed_corpus_holds_the_properties() {
+        let seeds = seeds("keys").unwrap();
+        assert!(seeds.len() >= 10, "only {} keys seeds", seeds.len());
+        for (name, bytes) in seeds {
+            let outcome = std::panic::catch_unwind(|| decode_keys(&bytes));
+            assert!(outcome.is_ok(), "seed {name} broke a property");
+        }
+    }
+
+    #[test]
+    fn is_subsequence_rejects_doubled_and_invented_bytes() {
+        assert!(is_subsequence(b"ab", b"xaxb"));
+        assert!(!is_subsequence(b"aab", b"ab"));
+        assert!(!is_subsequence(b"c", b"ab"));
+        assert!(is_subsequence(b"", b""));
+    }
+
+    #[test]
+    fn every_flag_combination_builds_its_table() {
+        for flags in 0..16 {
+            let keys = table(flags);
+            assert_eq!(keys.decodes_all(), flags & 0b111 != 0, "flags {flags}");
+            assert_eq!(keys.is_prefix(0x01), flags & 8 != 0, "flags {flags}");
+        }
+    }
+
+    #[test]
+    fn pending_stays_bounded_over_a_long_csi() {
+        let keys = table(4);
+        let mut decoder = PrefixDecoder::default();
+        let mut bytes = b"\x1b[<".to_vec();
+        bytes.extend([b'1'; 1000]);
+        decoder.feed(&bytes, Instant::now(), &keys);
+        assert!(decoder.pending_len() <= MAX_PENDING);
+        assert_eq!(MAX_PENDING, 72, "decode_keys' docs name this bound");
+    }
+}
