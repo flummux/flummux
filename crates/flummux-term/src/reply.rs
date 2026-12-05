@@ -30,8 +30,8 @@ pub(crate) fn send(emu: &mut Emulator, text: &str) {
 /// DSR: answers 5 with the all-clear and 6 with the cursor's row and column
 /// counted from 1. In origin mode the row counts from the region's top
 /// margin, as the VT100 and xterm count it, where alacritty counts from the
-/// screen (X32); a cursor above the region, which only DECRC can leave
-/// there, reports row 1. With no left and right margins the column counts
+/// screen (X32); a cursor above the region, which only DECRC or leaving
+/// 1049 can leave there, reports row 1. With no left and right margins the column counts
 /// from the screen's edge. Other requests get no answer.
 pub(crate) fn device_status(emu: &mut Emulator, request: u16) {
     match request {
@@ -127,7 +127,7 @@ mod tests {
 
     /// X32: alacritty reports the row counted from the top of the screen
     /// whatever origin mode says. DECRC can restore origin mode with the
-    /// cursor outside a region set since. flummux-term reports the row as 1
+    /// cursor outside a region set since, as can leaving 1049. flummux-term reports the row as 1
     /// above the region, and below it lets the count run on past the
     /// region's bottom, as xterm's does. The report moves nothing.
     #[test]
@@ -135,6 +135,9 @@ mod tests {
         let above = b"\x1b[?6h\x1b[2;2H\x1b7\x1b[4;6r\x1b8\x1b[6n";
         assert_eq!(replies(10, 6, above), "\x1b[1;2R");
         assert_eq!(at(&term(10, 6, above)), (1, 1));
+        let restored = b"\x1b[?6h\x1b[2;2H\x1b[?1049h\x1b[4;6r\x1b[?1049l\x1b[6n";
+        assert_eq!(replies(10, 6, restored), "\x1b[1;2R");
+        assert_eq!(at(&term(10, 6, restored)), (1, 1));
         let below = b"\x1b[?6h\x1b[6;3H\x1b7\x1b[2;3r\x1b8\x1b[6n";
         assert_eq!(replies(10, 6, below), "\x1b[5;3R");
         assert_eq!(at(&term(10, 6, below)), (5, 2));
