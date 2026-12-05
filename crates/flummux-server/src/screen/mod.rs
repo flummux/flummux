@@ -23,11 +23,38 @@ pub(crate) struct Snapshot {
     pub(crate) modes: TermModes,
 }
 
+/// How many cells one turn of a pane's output may write. A turn stops after
+/// the step that spends it.
+pub(crate) const FEED_BUDGET: usize = 65_536;
+
+/// What one [`Screen::feed_within`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fed {
+    /// How many bytes of the input were taken. The rest is for the next
+    /// call.
+    pub(crate) consumed: usize,
+    /// The bytes the terminal wants written back to the PTY (cursor-position
+    /// and device-attribute replies).
+    pub(crate) replies: Vec<u8>,
+}
+
 /// A terminal emulator holding one pane's screen.
 pub(crate) trait Screen: Send {
-    /// Parses PTY output. Returns bytes the terminal wants written back to the
-    /// PTY (cursor-position and device-attribute replies).
-    fn feed(&mut self, bytes: &[u8]) -> Vec<u8>;
+    /// Parses PTY output until the step that brings the cells written to
+    /// `budget`; a budget of 0 acts as 1. A step is one sequence or control,
+    /// or a short run of text, and a reset is charged a screen.
+    ///
+    /// The caller passes `bytes[consumed..]`, followed by later output, to
+    /// the next call. A stop inside a sequence or a character keeps the
+    /// parser's place. `consumed` is 0 only when finishing a character held
+    /// from the previous call spent the budget; the next call gets further.
+    fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed;
+    /// Parses all of `bytes` at any cost, for input whose cost the caller
+    /// bounds ([`line_cells`]) and for tests. Returns the replies, as
+    /// [`Screen::feed_within`] does.
+    fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        self.feed_within(bytes, usize::MAX).replies
+    }
     /// Resizes the grid.
     fn resize(&mut self, size: Size);
     /// Current grid size.

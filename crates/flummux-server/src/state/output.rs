@@ -1,0 +1,318 @@
+//! Feeding pane output to screens in turns of bounded work.
+//!
+//! A read is fed [`FEED_BUDGET`](crate::screen::FEED_BUDGET) cells at a
+//! time. What is left waits as the pane's backlog, and panes with backlogs
+//! take turns in the order their reads came, so the state task gets on with
+//! its other work between two turns. The pane's reader reads again only
+//! once all of its read is fed, so a backlog holds at most one read.
+
+use super::State;
+use crate::model::PaneId;
+use crate::pty::NextRead;
+use crate::pty::input::Refused;
+
+/// What is left of a pane's output, and the readers waiting for it to be
+/// fed.
+pub(super) struct Backlog {
+    /// The pane it came from.
+    pane: PaneId,
+    /// The output read and not yet all fed.
+    bytes: Vec<u8>,
+    /// How many bytes at the start of `bytes` are fed.
+    fed: usize,
+    /// One for each read appended to `bytes`, all dropped together when the
+    /// backlog empties or its pane is gone. More than one only when a
+    /// reader read again before its last read was fed.
+    next: Vec<NextRead>,
+}
+
+impl State {
+    /// Takes a read of `pane`'s output, `next` held until all of it is fed.
+    /// Output for a pane that has a backlog is appended to it. Otherwise one
+    /// turn is fed at once, and what is left becomes the pane's backlog,
+    /// whose turn comes after those already waiting.
+    pub(crate) fn pane_read(&mut self, pane: PaneId, bytes: Vec<u8>, next: NextRead) {
+        if let Some(backlog) = self.backlogs.iter_mut().find(|b| b.pane == pane) {
+            backlog.bytes.extend_from_slice(&bytes);
+            backlog.next.push(next);
+            return;
+        }
+        let backlog = Backlog {
+            pane,
+            bytes,
+            fed: 0,
+            next: vec![next],
+        };
+        self.feed_backlog(backlog);
+    }
+
+    /// Feeds one turn of the backlog whose turn it is, which then waits for
+    /// its next turn behind the others if it has output left. A backlog
+    /// whose pane is gone is dropped.
+    pub(crate) fn take_turn(&mut self) {
+        if let Some(backlog) = self.backlogs.pop_front() {
+            self.feed_backlog(backlog);
+        }
+    }
+
+    /// Whether any pane has output waiting for a turn.
+    pub(crate) fn has_backlog(&self) -> bool {
+        !self.backlogs.is_empty()
+    }
+
+    /// Feeds one turn of `backlog`, and queues it for another turn if it
+    /// has output left.
+    fn feed_backlog(&mut self, mut backlog: Backlog) {
+        let Some(consumed) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
+            // Output can race the pane's removal; there is nothing to draw.
+            tracing::debug!(pane = %backlog.pane, "output from an unknown pane dropped");
+            return;
+        };
+        backlog.fed += consumed;
+        if backlog.fed < backlog.bytes.len() {
+            self.backlogs.push_back(backlog);
+        }
+    }
+
+    /// Feeds `bytes` to `pane`'s screen within the feed budget, and writes
+    /// the terminal's replies (such as cursor position reports) back to the
+    /// pane. Returns how many bytes were fed, or `None` if the pane is gone.
+    ///
+    /// Only output in a session's active window changes what its clients
+    /// see. A held update is drawn as it stood when it began, and has
+    /// [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
+    /// beginning in the turn that ended another starts afresh. An update
+    /// that spans turns is held across them as across reads.
+    fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<usize> {
+        let loc = self.locate(pane)?;
+        let budget = self.feed_budget;
+        let session = self.sessions.get_mut(&loc.session)?;
+        let active = session.active == loc.window;
+        let window = session.windows.get_mut(&loc.window)?;
+        let shown = active && window.shows(pane);
+        let target = window.panes.get_mut(&pane)?;
+        let epoch = target.screen.sync_epoch();
+        let fed = target.screen.feed_within(bytes, budget);
+        let held = target.screen.sync_open();
+        let began = target.screen.sync_epoch() != epoch;
+        target.sync_since = match target.sync_since {
+            _ if !held => None,
+            Some(since) if !began => Some(since),
+            _ => Some(self.clock.now()),
+        };
+        if shown && (began || !held) {
+            session.dirty = true;
+        }
+        if !fed.replies.is_empty() {
+            match target.handle.input.write(fed.replies) {
+                Ok(()) => {}
+                Err(Refused::Full) => {
+                    tracing::warn!(%pane, "pane input backlog full; terminal reply dropped");
+                }
+                Err(Refused::Gone) => {
+                    tracing::debug!(%pane, "pane is gone; terminal reply dropped");
+                }
+            }
+        }
+        Some(fed.consumed)
+    }
+
+    /// Feeds all of `bytes` as one read of `pane`'s output, taking turns
+    /// until no backlog is left, so a test sees the whole read fed.
+    #[cfg(test)]
+    pub(crate) fn pane_output(&mut self, pane: PaneId, bytes: &[u8]) {
+        self.pane_read(pane, bytes.to_vec(), NextRead::new().0);
+        while self.has_backlog() {
+            self.take_turn();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use flummux_protocol::Size;
+    use tokio::sync::oneshot::{self, error::TryRecvError};
+
+    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, human};
+    use crate::command::Axis;
+    use crate::model::PaneId;
+    use crate::pty::NextRead;
+
+    /// A read that takes three steps that write: `a`, then REP 2 and REP 3,
+    /// ending on `aaaaaa`.
+    const R: &[u8] = b"a\x1b[2b\x1b[3b";
+    const BSU: &[u8] = b"\x1b[?2026h";
+    const ESU: &[u8] = b"\x1b[?2026l";
+
+    /// `h` with a feed budget of `cells`.
+    fn budgeted(h: Harness, cells: usize) -> Harness {
+        let Harness {
+            state,
+            spawned,
+            receivers,
+            clock,
+            foreground,
+        } = h;
+        Harness {
+            state: state.with_feed_budget(cells),
+            spawned,
+            receivers,
+            clock,
+            foreground,
+        }
+    }
+
+    /// Client 1 viewing session `a`, its pane fed one cell per turn.
+    fn one_cell() -> Harness {
+        budgeted(Harness::viewing(INPUT_BACKLOG).0, 1)
+    }
+
+    /// Like [`one_cell`], with `%0` split left/right into `%0` and `%1`.
+    fn one_cell_split() -> Harness {
+        budgeted(Harness::viewing_split(&[(0, Axis::LeftRight, false)]).0, 1)
+    }
+
+    /// Has `pane` read `bytes`, returning what its reader waits on.
+    fn read(h: &mut Harness, pane: PaneId, bytes: &[u8]) -> oneshot::Receiver<()> {
+        let (next, fed) = NextRead::new();
+        h.state.pane_read(pane, bytes.to_vec(), next);
+        fed
+    }
+
+    /// Takes turns until no pane has a backlog.
+    fn finish(h: &mut Harness) {
+        while h.state.has_backlog() {
+            h.state.take_turn();
+        }
+    }
+
+    /// The text of `%pane`'s first row, without trailing blanks.
+    fn row0(h: &Harness, pane: u32) -> String {
+        let snapshot = h.pane(pane).screen.snapshot();
+        let cols = usize::from(snapshot.size.cols);
+        let row: String = snapshot.cells[..cols].iter().map(|c| c.ch).collect();
+        row.trim_end().to_owned()
+    }
+
+    #[test]
+    fn a_read_is_fed_over_turns_and_the_reader_waits_until_it_is_all_fed() {
+        let mut h = one_cell();
+        let mut fed = read(&mut h, P0, R);
+        assert!(h.state.has_backlog());
+        assert_eq!(fed.try_recv(), Err(TryRecvError::Empty));
+        h.state.take_turn();
+        assert_eq!(fed.try_recv(), Err(TryRecvError::Empty));
+        h.state.take_turn();
+        assert!(!h.state.has_backlog());
+        assert_eq!(fed.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(row0(&h, 0), "aaaaaa");
+    }
+
+    #[test]
+    fn budgeted_turns_end_on_the_same_screen_and_replies_as_one_feed() {
+        let bytes = b"x\x1b[6nx\x1b[6n\x1b[2Jy\x1b[6n";
+        let mut small = one_cell();
+        read(&mut small, P0, bytes);
+        finish(&mut small);
+        let (mut whole, _rx) = Harness::viewing(INPUT_BACKLOG);
+        read(&mut whole, P0, bytes);
+        assert!(
+            !whole.state.has_backlog(),
+            "the default budget feeds it whole"
+        );
+        assert_eq!(
+            small.pane(0).screen.snapshot(),
+            whole.pane(0).screen.snapshot()
+        );
+        let replies = small.typed(0).concat();
+        assert_eq!(replies, whole.typed(0).concat());
+        assert_eq!(replies, b"\x1b[1;2R\x1b[1;3R\x1b[1;4R");
+    }
+
+    #[test]
+    fn panes_with_backlogs_take_turns_in_arrival_order() {
+        let mut h = one_cell_split();
+        read(&mut h, P0, R);
+        read(&mut h, P1, R);
+        let mut grew = Vec::new();
+        while h.state.has_backlog() {
+            let before = (row0(&h, 0), row0(&h, 1));
+            h.state.take_turn();
+            if row0(&h, 0) != before.0 {
+                grew.push(P0);
+            }
+            if row0(&h, 1) != before.1 {
+                grew.push(P1);
+            }
+        }
+        assert_eq!(grew, [P0, P1, P0, P1]);
+        assert_eq!(
+            (row0(&h, 0), row0(&h, 1)),
+            ("aaaaaa".into(), "aaaaaa".into())
+        );
+    }
+
+    #[test]
+    fn output_for_a_pane_with_a_backlog_is_appended() {
+        let mut h = one_cell();
+        let mut first = read(&mut h, P0, R);
+        let mut second = read(&mut h, P0, b"b\x1b[2b");
+        while h.state.has_backlog() {
+            assert_eq!(first.try_recv(), Err(TryRecvError::Empty));
+            assert_eq!(second.try_recv(), Err(TryRecvError::Empty));
+            h.state.take_turn();
+        }
+        assert_eq!(first.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(second.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(row0(&h, 0), "aaaaaabbb");
+    }
+
+    #[test]
+    fn a_killed_pane_drops_its_backlog_at_its_turn() {
+        let mut h = one_cell_split();
+        let mut killed = read(&mut h, P0, R);
+        let mut kept = read(&mut h, P1, R);
+        h.run(human(1), Command::KillPane { pane: P0 }).unwrap();
+        assert_eq!(killed.try_recv(), Err(TryRecvError::Empty));
+        h.state.take_turn();
+        assert_eq!(killed.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(kept.try_recv(), Err(TryRecvError::Empty));
+        finish(&mut h);
+        assert_eq!(kept.try_recv(), Err(TryRecvError::Closed));
+        assert_eq!(row0(&h, 1), "aaaaaa");
+    }
+
+    #[test]
+    fn a_resize_between_turns_is_safe() {
+        let mut h = one_cell();
+        read(&mut h, P0, R);
+        h.resize(1, Size::new(4, 4)).unwrap();
+        finish(&mut h);
+        let snapshot = h.pane(0).screen.snapshot();
+        assert!(
+            snapshot.cursor.row < snapshot.size.rows && snapshot.cursor.col < snapshot.size.cols,
+            "cursor {:?} off a {:?} grid",
+            snapshot.cursor,
+            snapshot.size
+        );
+        assert!(!h.state.has_backlog());
+    }
+
+    #[test]
+    fn an_update_spanning_turns_holds_until_it_ends() {
+        let mut h = one_cell();
+        read(&mut h, P0, &[BSU, R, ESU].concat());
+        let since = h.pane(0).sync_since;
+        assert!(since.is_some());
+        assert!(h.take_dirty(0), "the screen as the update began is drawn");
+        h.clock.advance(Duration::from_millis(10));
+        h.state.take_turn();
+        assert_eq!(h.pane(0).sync_since, since, "the update is still the same");
+        assert!(!h.take_dirty(0), "output inside the update is held");
+        finish(&mut h);
+        assert_eq!(h.pane(0).sync_since, None);
+        assert!(h.take_dirty(0), "the update's end is drawn");
+    }
+}

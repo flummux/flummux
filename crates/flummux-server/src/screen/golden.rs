@@ -188,10 +188,14 @@ fn blessing() -> bool {
     std::env::var_os("FLUMMUX_BLESS").is_some_and(|v| v == "1")
 }
 
-/// Runs `case` on a `TermScreen` with reads split by `seed`, checking the
-/// snapshot's invariants after every `stride`th read and after every step.
-/// Returns the dump after the last step.
-fn run(case: &Case<'_>, seed: u64, stride: usize) -> String {
+/// A budget that feeds every read whole.
+const WHOLE: usize = usize::MAX;
+
+/// Runs `case` on a `TermScreen` with reads split by `seed`, each fed in
+/// turns of `budget` cells, checking the snapshot's invariants after every
+/// `stride`th turn and after every step. Returns the dump after the last
+/// step.
+fn run(case: &Case<'_>, seed: u64, stride: usize, budget: usize) -> String {
     let mut screen = TermScreen::new(Size::new(case.size.0, case.size.1), case.history);
     let mut replies = Vec::new();
     let mut rng = Rng::new(seed);
@@ -205,11 +209,18 @@ fn run(case: &Case<'_>, seed: u64, stride: usize) -> String {
         };
         match step {
             Step::Feed(bytes) => {
-                let chunks = seed::split(bytes, &mut rng);
-                for (n, chunk) in chunks.iter().enumerate() {
-                    replies.extend(screen.feed(chunk));
-                    if (n + 1) % stride == 0 {
-                        assert_invariants(&screen.snapshot(), &at(&format!(", read {n}")));
+                let mut turns = 0;
+                for (n, chunk) in seed::split(bytes, &mut rng).iter().enumerate() {
+                    let mut fed = 0;
+                    while fed < chunk.len() {
+                        let turn = screen.feed_within(&chunk[fed..], budget);
+                        fed += turn.consumed;
+                        replies.extend(turn.replies);
+                        turns += 1;
+                        if turns % stride == 0 {
+                            let detail = format!(", read {n}, byte {fed}");
+                            assert_invariants(&screen.snapshot(), &at(&detail));
+                        }
                     }
                 }
             }
@@ -222,16 +233,16 @@ fn run(case: &Case<'_>, seed: u64, stride: usize) -> String {
     dump(&screen, &replies)
 }
 
-/// Runs `case` once per seed in `splits` and asserts each dump equals the
-/// golden file `file`. When blessing, the first seed's dump is written to
-/// the file first.
-fn check(case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize) {
+/// Runs `case` once per seed in `splits`, fed in turns of `budget` cells,
+/// and asserts each dump equals the golden file `file`. When blessing, and
+/// reads are fed whole, the first seed's dump is written to the file first.
+fn check(case: &Case<'_>, file: &str, splits: Range<u64>, stride: usize, budget: usize) {
     let path = golden_dir().join(file);
     let mut expected = None;
     for seed in splits {
-        let actual = run(case, seed, stride);
+        let actual = run(case, seed, stride, budget);
         let expected = expected.get_or_insert_with(|| {
-            if blessing() {
+            if blessing() && budget == WHOLE {
                 std::fs::write(&path, &actual)
                     .unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
             }
@@ -299,16 +310,17 @@ fn cases_of(feature: Feature) -> Vec<&'static Case<'static>> {
     cases
 }
 
-/// Checks every case of each of `features` under split seeds `0..8`.
-fn check_features(features: &[Feature]) {
+/// Checks every case of each of `features` under split seeds `splits`,
+/// fed in turns of `budget` cells.
+fn check_features(features: &[Feature], splits: Range<u64>, budget: usize) {
     for &feature in features {
         for case in cases_of(feature) {
             if has_no_file(case) {
-                for seed in 0..8 {
-                    run(case, seed, 1);
+                for seed in splits.clone() {
+                    run(case, seed, 1, budget);
                 }
             } else {
-                check(case, &case.file_name(), 0..8, 1);
+                check(case, &case.file_name(), splits.clone(), 1, budget);
             }
         }
     }
@@ -317,10 +329,11 @@ fn check_features(features: &[Feature]) {
 /// How many reads of a captured stream pass between checks.
 const APP_STRIDE: usize = 64;
 
-/// Checks every captured app stream under split seeds `0..2`.
-fn check_apps() {
+/// Checks every captured app stream under split seeds `splits`, fed in
+/// turns of `budget` cells.
+fn check_apps(splits: Range<u64>, budget: usize) {
     for case in cases_of(Feature::Apps) {
-        check(case, &case.file_name(), 0..2, APP_STRIDE);
+        check(case, &case.file_name(), splits.clone(), APP_STRIDE, budget);
     }
 }
 
@@ -360,8 +373,9 @@ fn composed_has_no_file(seed: u64) -> bool {
     X21_COMPOSED.contains(&seed) || X23_COMPOSED.contains(&seed) || X24_COMPOSED.contains(&seed)
 }
 
-/// Checks every composed stream, each split by its own seed.
-fn check_composed() {
+/// Checks every composed stream, each split by its own seed and fed in
+/// turns of `budget` cells.
+fn check_composed(budget: usize) {
     for seed in 0..COMPOSED_SEEDS {
         let steps = seed::compose(seed, COMPOSED_LEN);
         let case = Case {
@@ -372,9 +386,9 @@ fn check_composed() {
             steps: &steps,
         };
         if composed_has_no_file(seed) {
-            run(&case, seed, 1);
+            run(&case, seed, 1, budget);
         } else {
-            check(&case, &composed_file(seed), seed..seed + 1, 1);
+            check(&case, &composed_file(seed), seed..seed + 1, 1, budget);
         }
     }
 }
@@ -452,41 +466,56 @@ mod tests {
         }
     }
 
+    /// Text, cursor motion, editing, regions, character sets and SGR.
+    const BASICS: &[Feature] = &[
+        Feature::Text,
+        Feature::Cursor,
+        Feature::Edit,
+        Feature::Region,
+        Feature::Charset,
+        Feature::Sgr,
+    ];
+
+    /// Modes, replies and the alternate screen.
+    const MODES: &[Feature] = &[Feature::Modes, Feature::Replies, Feature::AltScreen];
+
     #[test]
     fn text_cursor_edit_regions_charsets_and_sgr_match_their_goldens() {
-        check_features(&[
-            Feature::Text,
-            Feature::Cursor,
-            Feature::Edit,
-            Feature::Region,
-            Feature::Charset,
-            Feature::Sgr,
-        ]);
+        check_features(BASICS, 0..8, WHOLE);
     }
 
     #[test]
     fn modes_and_replies_match_their_goldens() {
-        check_features(&[Feature::Modes, Feature::Replies, Feature::AltScreen]);
+        check_features(MODES, 0..8, WHOLE);
     }
 
     #[test]
     fn scrollback_matches_its_goldens() {
-        check_features(&[Feature::Scrollback]);
+        check_features(&[Feature::Scrollback], 0..8, WHOLE);
     }
 
     #[test]
     fn resize_matches_its_goldens() {
-        check_features(&[Feature::Resize]);
+        check_features(&[Feature::Resize], 0..8, WHOLE);
     }
 
     #[test]
     fn apps_match_their_goldens() {
-        check_apps();
+        check_apps(0..2, WHOLE);
     }
 
     #[test]
     fn composed_streams_match_their_goldens() {
-        check_composed();
+        check_composed(WHOLE);
+    }
+
+    #[test]
+    fn every_case_matches_its_golden_fed_one_cell_per_turn() {
+        for features in [BASICS, MODES, &[Feature::Scrollback], &[Feature::Resize]] {
+            check_features(features, 0..1, 1);
+        }
+        check_apps(0..1, 1);
+        check_composed(1);
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::clock::Clock;
 use crate::model::PaneId;
 use crate::pty::{INPUT_BACKLOG, NextRead};
 use crate::render::PULSE_TICKS;
+use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 use crate::testing::{
     FakePane, Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running,
@@ -48,20 +49,26 @@ impl Rig {
     /// Starts with `queued` already in the inbox, so the state task finds
     /// them in this order whatever the scheduling.
     fn start_with(queued: Vec<StateMsg>) -> Rig {
-        Rig::run(KeyTable::defaults(), queued, INPUT_BACKLOG)
+        Rig::run(KeyTable::defaults(), queued, INPUT_BACKLOG, FEED_BUDGET)
+    }
+
+    /// Like [`Rig::start_with`], with pane output fed `feed_budget` cells
+    /// per turn.
+    fn start_budgeted(queued: Vec<StateMsg>, feed_budget: usize) -> Rig {
+        Rig::run(KeyTable::defaults(), queued, INPUT_BACKLOG, feed_budget)
     }
 
     /// Starts with `keys` as the key table.
     fn start_keyed(keys: KeyTable) -> Rig {
-        Rig::run(keys, Vec::new(), INPUT_BACKLOG)
+        Rig::run(keys, Vec::new(), INPUT_BACKLOG, FEED_BUDGET)
     }
 
     /// Starts with panes whose input backlogs hold `backlog_bytes` bytes.
     fn start_with_backlog_bytes(backlog_bytes: usize) -> Rig {
-        Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes)
+        Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes, FEED_BUDGET)
     }
 
-    fn run(keys: KeyTable, queued: Vec<StateMsg>, backlog_bytes: usize) -> Rig {
+    fn run(keys: KeyTable, queued: Vec<StateMsg>, backlog_bytes: usize, feed_budget: usize) -> Rig {
         let config = ServerConfig {
             keys,
             ..test_config()
@@ -76,6 +83,7 @@ impl Rig {
         let pending = Pending::default();
         let (flag, animating) = watch::channel(false);
         let ticks = spawn_counted_ticker(tx.clone(), animating.clone());
+        let state = state.with_feed_budget(feed_budget);
         let task = tokio::spawn(run_state(state, rx, pending.clone(), flag, tx.downgrade()));
         Rig {
             tx,
@@ -350,9 +358,88 @@ async fn an_idle_keystroke_renders_at_once() {
 #[tokio::test]
 async fn a_passed_deadline_comes_before_queued_messages() {
     let (mut rx, _inbox) = queued_inbox(numbered_lines());
-    let msg = next_message(Some(Duration::ZERO), &mut rx).await;
+    let msg = next_message(Some(Duration::ZERO), true, &mut rx).await;
     assert!(matches!(msg, Some(StateMsg::Deadline)), "{msg:?}");
     assert_eq!(rx.len(), 50);
+}
+
+#[tokio::test]
+async fn a_waiting_turn_comes_after_queued_messages() {
+    let (tx, mut rx) = mpsc::channel(INBOX);
+    tx.try_send(StateMsg::ConnectionEnded)
+        .expect("inbox has room");
+    let msg = next_message(None, true, &mut rx).await;
+    assert!(matches!(msg, Some(StateMsg::ConnectionEnded)), "{msg:?}");
+    let msg = next_message(None, true, &mut rx).await;
+    assert!(matches!(msg, Some(StateMsg::Turn)), "{msg:?}");
+    drop(tx);
+    assert!(next_message(None, true, &mut rx).await.is_none());
+}
+
+/// A cursor position report for row 1, column `col`.
+fn cpr(col: usize) -> Vec<u8> {
+    format!("\x1b[1;{col}R").into_bytes()
+}
+
+#[tokio::test]
+async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
+    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    let (next, mut fed) = NextRead::new();
+    let queued = vec![
+        StateMsg::ClientConnected { client, tx },
+        StateMsg::ClientRequest {
+            client,
+            msg: new_session(true),
+        },
+        StateMsg::Pane(PaneEvent::Output {
+            pane: PANE,
+            bytes: b"x\x1b[6n".repeat(4),
+            next,
+        }),
+        StateMsg::ClientRequest {
+            client,
+            msg: ClientMessage::Input(b"k".to_vec()),
+        },
+    ];
+    let rig = Rig::start_budgeted(queued, 1);
+    rig.settle().await;
+    let mut pane = rig.pane(PANE);
+    let mut writes = Vec::new();
+    while writes.len() < 5 {
+        writes.push(next_write(&mut pane).await);
+    }
+    let k = writes
+        .iter()
+        .position(|w| w == b"k")
+        .expect("the keystroke came");
+    let reports: Vec<Vec<u8>> = writes.iter().filter(|w| *w != b"k").cloned().collect();
+    assert_eq!(reports, (2..6).map(cpr).collect::<Vec<_>>(), "in order");
+    assert!(0 < k && k < 4, "the keystroke came at {k} of {writes:?}");
+    let closed = timeout(GUARD, &mut fed).await.expect("fed in time");
+    assert!(closed.is_err(), "the reader may read again");
+}
+
+#[test]
+fn a_batch_of_turns_stops_when_a_frame_is_due() {
+    let (state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
+    let mut state = state.with_feed_budget(1);
+    let (tx, _outbox) = mpsc::channel(OUTBOX);
+    let client = ClientId(1);
+    state.handle(StateMsg::ClientConnected { client, tx });
+    state.handle(StateMsg::ClientRequest {
+        client,
+        msg: new_session(true),
+    });
+    let next = NextRead::new().0;
+    state.pane_read(PANE, b"x\x1b[2b\x1b[3b".to_vec(), next);
+    assert!(state.has_backlog());
+    let started = clock.now();
+    clock.advance(Duration::from_millis(16));
+    let (mut rx, inbox) = queued_inbox(std::iter::empty());
+    let flow = drain_queued(&mut state, &mut rx, &inbox, started);
+    assert_eq!(flow, Flow::Continue);
+    assert!(state.has_backlog(), "the rest waits for the next batch");
 }
 
 mod cli;
