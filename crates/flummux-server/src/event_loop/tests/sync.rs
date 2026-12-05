@@ -11,7 +11,7 @@ const HOLD: Duration = Duration::from_millis(150);
 
 /// Attaches client 1 to a new session whose pane then holds an update with
 /// `x` in it, and takes the frame the hold's start draws.
-async fn holding(rig: &Rig) -> mpsc::Receiver<ServerMessage> {
+async fn holding(rig: &Rig) -> OutboxReceiver {
     let mut rx = rig.create(1).await;
     rig.output(&[BSU, b"x"].concat()).await;
     let held = frame(&mut rx).await;
@@ -30,7 +30,7 @@ fn flood(rig: &Rig) {
 /// Asserts that the reads the flood queued are all fed and drawn in the
 /// end: some frame left in `rx`, once the state task has handled everything
 /// sent to it, draws the last of them.
-async fn assert_flood_drawn(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>) {
+async fn assert_flood_drawn(rig: &Rig, rx: &mut OutboxReceiver) {
     rig.settle().await;
     let later: String = frames(rx)
         .iter()
@@ -82,7 +82,7 @@ async fn a_deadline_first_batch_renders_alone() {
 struct Held {
     state: State,
     clock: ManualClock,
-    _alive: (Spawned, Receivers, mpsc::Receiver<ServerMessage>),
+    _alive: (Spawned, Receivers, OutboxReceiver),
 }
 
 impl Held {

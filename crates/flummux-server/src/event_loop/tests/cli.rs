@@ -14,7 +14,7 @@ const NOT_AVAILABLE: &str = "is not available from the command line";
 async fn run(
     rig: &Rig,
     n: u64,
-    rx: &mut mpsc::Receiver<ServerMessage>,
+    rx: &mut OutboxReceiver,
     line: &[&str],
     pane: Option<u32>,
 ) -> Option<String> {
@@ -28,9 +28,9 @@ async fn run(
 struct Fixture {
     rig: Rig,
     /// Client 1's outbox, kept open so the client stays registered.
-    _viewer: mpsc::Receiver<ServerMessage>,
+    _viewer: OutboxReceiver,
     /// Client 2's outbox: where its results arrive.
-    cli: mpsc::Receiver<ServerMessage>,
+    cli: OutboxReceiver,
     first: FakePane,
     second: FakePane,
     third: FakePane,
@@ -75,14 +75,7 @@ impl Fixture {
 /// Client 1 is attached to a one-window session whose pane 0 is split into
 /// `panes` panes in a row, with the last one active. Returns client 1's
 /// outbox, command-line client 2's outbox and every pane's queue.
-async fn row(
-    rig: &Rig,
-    panes: usize,
-) -> (
-    mpsc::Receiver<ServerMessage>,
-    mpsc::Receiver<ServerMessage>,
-    Vec<FakePane>,
-) {
+async fn row(rig: &Rig, panes: usize) -> (OutboxReceiver, OutboxReceiver, Vec<FakePane>) {
     let (viewer, first) = rig.create_with_pane().await;
     let mut queues = vec![first];
     for n in 1..panes {
@@ -208,12 +201,7 @@ async fn cli_source_file_reports_a_bad_file() {
 }
 
 /// Client 1 attached to a one-pane session, and command-line client 2.
-async fn solo() -> (
-    Rig,
-    mpsc::Receiver<ServerMessage>,
-    FakePane,
-    mpsc::Receiver<ServerMessage>,
-) {
+async fn solo() -> (Rig, OutboxReceiver, FakePane, OutboxReceiver) {
     let rig = Rig::start();
     let (viewer, pane) = rig.create_with_pane().await;
     let cli = rig.connect(2, OUTBOX).await;
@@ -298,7 +286,7 @@ async fn cli_disconnecting_during_a_reload_is_harmless() {
 #[test]
 fn cli_runs_as_the_human_whatever_pane_it_names() {
     let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let (tx, _viewer) = mpsc::channel(OUTBOX);
+    let (tx, _viewer) = outbox::recording(OUTBOX);
     state.handle(StateMsg::ClientConnected {
         client: ClientId(1),
         tx,

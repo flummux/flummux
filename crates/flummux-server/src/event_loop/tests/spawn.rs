@@ -37,7 +37,7 @@ async fn a_slow_pane_start_holds_up_nothing_else() {
 
 /// Waits for a frame of `viewer`'s that draws the border of a left/right
 /// split of the whole window.
-async fn border_drawn(viewer: &mut mpsc::Receiver<ServerMessage>) {
+async fn border_drawn(viewer: &mut OutboxReceiver) {
     while !draws(&frame(viewer).await, 0, 10, '│') {}
 }
 
@@ -45,9 +45,9 @@ async fn border_drawn(viewer: &mut mpsc::Receiver<ServerMessage>) {
 /// `split-window -h` has made pane 1, whose start is held.
 struct HeldSplit {
     rig: Rig,
-    viewer: mpsc::Receiver<ServerMessage>,
+    viewer: OutboxReceiver,
     /// Client 2's outbox.
-    cli: mpsc::Receiver<ServerMessage>,
+    cli: OutboxReceiver,
     /// Lets pane 1's start go ahead.
     release: std::sync::mpsc::Sender<()>,
 }
@@ -100,7 +100,7 @@ async fn a_command_line_start_that_fails_reports_why() {
 
 /// A fresh server whose first pane will not start, and client 1, which has
 /// sent `request`.
-async fn first_pane_fails(request: ClientMessage) -> (Rig, mpsc::Receiver<ServerMessage>) {
+async fn first_pane_fails(request: ClientMessage) -> (Rig, OutboxReceiver) {
     let rig = Rig::start();
     rig.fail_next_spawn();
     let rx = rig.connect(1, OUTBOX).await;

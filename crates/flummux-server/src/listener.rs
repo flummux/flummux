@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::{
-    ClientMessage, HandshakeError, ServerMessage, SocketError, SocketPaths, ensure_private_dir,
-    read_message, server_handshake, write_message,
+    ClientMessage, HandshakeError, SocketError, SocketPaths, ensure_private_dir, read_message,
+    server_handshake, write_message,
 };
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -24,6 +24,7 @@ use crate::event_loop::{
     INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state, tick_while_animating,
 };
 use crate::model::ClientId;
+use crate::outbox::{self, OutboxReceiver};
 use crate::pty::TEARDOWN_GRACE;
 use crate::settings::ServerConfig;
 use crate::state::ReloadEnv;
@@ -369,7 +370,7 @@ async fn connection(
             return;
         }
     }
-    let (tx, outbox) = mpsc::channel(OUTBOX);
+    let (tx, outbox) = outbox::channel(OUTBOX);
     if inbox
         .send(StateMsg::ClientConnected { client, tx })
         .await
@@ -420,31 +421,26 @@ async fn read_requests(client: ClientId, mut read: OwnedReadHalf, inbox: &mpsc::
 /// Writes the client's outbox to it. Ends when the state drops the outbox,
 /// after everything already queued has been written, or when a write fails.
 ///
-/// When it empties an outbox that was full, it tells the state: frames
-/// offered to a full outbox were dropped, and the state owes the client a
-/// redraw that nothing else would trigger if the pane has gone quiet.
+/// When it empties an outbox that had refused a message, it tells the
+/// state: `HostModes` refused then is owed to the client, and nothing else
+/// would offer it again if the client and its panes have gone quiet.
 async fn write_replies(
     client: ClientId,
     mut write: OwnedWriteHalf,
-    mut outbox: mpsc::Receiver<ServerMessage>,
+    mut outbox: OutboxReceiver,
     inbox: &mpsc::Sender<StateMsg>,
 ) {
-    let mut was_full = false;
     while let Some(msg) = outbox.recv().await {
-        // The state can only add to the queue, so a queue that was full when
-        // it offered a frame still holds all but the message just taken.
-        was_full |= outbox.len() + 1 >= OUTBOX;
         if let Err(err) = write_message(&mut write, &msg).await {
             tracing::debug!(%client, %err, "write failed; closing the connection");
             return;
         }
-        if was_full && outbox.is_empty() {
-            was_full = false;
-            // `try_send`: a full inbox means the state has messages to handle,
-            // and it renders after each of them.
-            if inbox.try_send(StateMsg::OutboxDrained { client }).is_err() {
-                tracing::trace!(%client, "no wake-up sent for a drained outbox");
-            }
+        // `try_send`: a full inbox means the state has messages to handle,
+        // and it renders after each of them.
+        if outbox.drained_after_refusal()
+            && inbox.try_send(StateMsg::OutboxDrained { client }).is_err()
+        {
+            tracing::trace!(%client, "no wake-up sent for a drained outbox");
         }
     }
     tracing::debug!(%client, "dropped by the server; closing the connection");
@@ -452,19 +448,24 @@ async fn write_replies(
 
 #[cfg(test)]
 mod tests {
+    use flummux_protocol::ServerMessage;
+
     use super::*;
+    use crate::outbox::Delivery;
 
     #[tokio::test]
     async fn draining_a_full_outbox_wakes_the_state() {
         let (server, mut peer) = UnixStream::pair().expect("socket pair");
         let (_read, write) = server.into_split();
-        let (tx, outbox) = mpsc::channel(OUTBOX);
+        let (tx, outbox) = outbox::channel(OUTBOX);
         let (inbox, mut state_rx) = mpsc::channel(INBOX);
+        let error = || ServerMessage::Error {
+            message: "x".to_owned(),
+        };
         for _ in 0..OUTBOX {
-            let message = "x".to_owned();
-            tx.try_send(ServerMessage::Error { message })
-                .expect("outbox has room");
+            assert_eq!(tx.send(error()), Delivery::Sent);
         }
+        assert_eq!(tx.send(error()), Delivery::Full);
         let client = ClientId(3);
         tokio::spawn(async move { write_replies(client, write, outbox, &inbox).await });
         for _ in 0..OUTBOX {

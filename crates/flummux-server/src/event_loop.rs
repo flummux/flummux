@@ -19,13 +19,15 @@ use crate::clock::SystemClock;
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus, PaneId};
+use crate::outbox::OutboxSender;
 use crate::pty::{PaneEvent, ProcessProbe, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
 use crate::state::{Effect, ReloadEnv, StartReply, State};
 
 /// How many messages may queue for the state task.
 pub(crate) const INBOX: usize = 1024;
-/// How many messages may queue for one client before frames are dropped.
+/// How many messages other than frames may queue for one client before more
+/// are refused; a client's frames take one slot (see `outbox`).
 pub(crate) const OUTBOX: usize = 64;
 /// How many pane events may queue before pane readers wait.
 const PANE_EVENTS: usize = 64;
@@ -41,8 +43,8 @@ pub(crate) enum StateMsg {
     ClientConnected {
         /// The client's id.
         client: ClientId,
-        /// Its outbox, of capacity [`OUTBOX`]. Only ever `try_send` to it.
-        tx: mpsc::Sender<ServerMessage>,
+        /// Its outbox, of capacity [`OUTBOX`].
+        tx: OutboxSender,
     },
     /// A client sent a request.
     ClientRequest {
@@ -51,9 +53,9 @@ pub(crate) enum StateMsg {
         /// What it says.
         msg: ClientMessage,
     },
-    /// A client's connection wrote out an outbox that had been full. Only a
-    /// wake-up: frames dropped while it was full left the client needing a
-    /// redraw, and without this nothing would send one until the next event.
+    /// A client's connection emptied an outbox that had refused a message.
+    /// Only a wake-up: `HostModes` refused then is owed to the client, and
+    /// without this nothing would offer it again until the next event.
     OutboxDrained {
         /// Whose outbox emptied.
         client: ClientId,
@@ -556,7 +558,7 @@ impl State {
                 removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))
             }
             StateMsg::OutboxDrained { client } => {
-                // Rendering after every batch is what acts on it.
+                // The render after every batch offers the owed host modes.
                 tracing::trace!(%client, "outbox drained");
                 Flow::Continue
             }

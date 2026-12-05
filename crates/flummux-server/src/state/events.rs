@@ -1,8 +1,8 @@
 //! What the event loop needs from the state besides `dispatch`: decoding
 //! client keys, holding synchronized updates and delivering frames.
 //!
-//! Nothing here waits. Client outboxes are only ever offered messages with
-//! `try_send`, and pane input and sizes go through channels whose senders
+//! Nothing here waits. Client outboxes never make the state wait (see
+//! `outbox`), and pane input and sizes go through channels whose senders
 //! never wait, so one stalled peer can never stall the server.
 
 use std::collections::HashMap;
@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use flummux_config::Table;
 use flummux_protocol::{DetachReason, ServerMessage, TermModes};
-use tokio::sync::mpsc::{self, error::TrySendError};
 
 use super::State;
 use crate::bindings::{Binding, Bound};
@@ -19,6 +18,7 @@ use crate::keys::{InputAction, Key};
 use crate::model::{
     ClientEntry, ClientId, Focus, Highlight, HostModesSent, Message, PaneId, SessionId,
 };
+use crate::outbox::{Delivery, OutboxSender};
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
@@ -31,44 +31,25 @@ pub(crate) const SYNC_TIMEOUT: Duration = Duration::from_millis(150);
 /// least this often while messages keep arriving.
 pub(crate) const MAX_FRAME_GAP: Duration = Duration::from_millis(16);
 
-/// What became of a message offered to a client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Delivery {
-    /// It is queued.
-    Sent,
-    /// The client is not keeping up; the message was dropped.
-    Full,
-    /// The client's connection is gone.
-    Closed,
-}
-
-/// Queues `msg` for `client` without waiting, logging anything that fails.
-pub(super) fn offer(
-    client: ClientId,
-    tx: &mpsc::Sender<ServerMessage>,
-    msg: ServerMessage,
-) -> Delivery {
-    // A stalled client misses a frame on every change, and owed host modes
-    // are offered again on every pass; their callers log only when the
-    // client starts falling behind, so they are not logged here.
-    let quiet = matches!(
-        msg,
-        ServerMessage::Frame(_) | ServerMessage::HostModes { .. }
-    );
-    match tx.try_send(msg) {
-        Ok(()) => Delivery::Sent,
-        Err(TrySendError::Full(_)) => {
+/// Queues `msg`, which is not a frame, for `client` without waiting,
+/// logging anything that fails.
+pub(super) fn offer(client: ClientId, tx: &OutboxSender, msg: ServerMessage) -> Delivery {
+    // Owed host modes are offered again on every pass; their caller logs
+    // only when the client starts falling behind, so they are not logged
+    // here.
+    let quiet = matches!(msg, ServerMessage::HostModes { .. });
+    let delivery = tx.send(msg);
+    match delivery {
+        Delivery::Sent => {}
+        Delivery::Full => {
             if !quiet {
                 tracing::warn!(%client, "client outbox full; message dropped");
             }
-            Delivery::Full
         }
         // Normal on disconnect: the connection task reports it separately.
-        Err(TrySendError::Closed(_)) => {
-            tracing::debug!(%client, "client already disconnected");
-            Delivery::Closed
-        }
+        Delivery::Closed => tracing::debug!(%client, "client already disconnected"),
     }
+    delivery
 }
 
 impl State {
@@ -312,7 +293,7 @@ impl State {
 
     /// Tells `client` which reporting modes its terminal should have on. If
     /// its outbox is full they are owed, and offered again on every render
-    /// pass until they fit, as frames are.
+    /// pass until they fit.
     pub(crate) fn send_host_modes(&mut self, client: ClientId) {
         let motion = self.wants_host_motion(client);
         let msg = ServerMessage::HostModes {
@@ -610,34 +591,30 @@ impl State {
 /// Composes `view` for `client` and offers it the difference from its
 /// last frame.
 ///
-/// A frame that does not fit is dropped rather than waited for, and the
-/// client's next frame is a full redraw, so a stalled client catches up in
-/// one step once it drains instead of replaying everything it missed.
-/// `last_frame` stays as it was because the client never saw the new one.
+/// A frame the client has not taken yet is replaced rather than queued
+/// behind, so a client that falls behind gets the current screen next
+/// instead of replaying everything it missed. The replacement is a full
+/// frame: the client never saw the frame it would be diffed against.
 fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) -> Delivery {
     let mut grid = compose(client.size, view, look);
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
-    let prev = if client.needs_full {
+    let waiting = client.tx.frame_waiting();
+    if waiting {
+        tracing::trace!(client = %id, "frame not taken yet; replacing it with a full one");
+    }
+    let prev = if client.needs_full || waiting {
         None
     } else {
         client.last_frame.as_ref()
     };
-    let update = diff(prev, &grid);
-    let delivery = offer(id, &client.tx, ServerMessage::Frame(update));
-    match delivery {
-        Delivery::Sent => {
-            client.last_frame = Some(grid);
-            client.needs_full = false;
-        }
-        Delivery::Full => {
-            if !client.needs_full {
-                tracing::warn!(client = %id, "client is not keeping up; frames dropped");
-            }
-            client.needs_full = true;
-        }
-        Delivery::Closed => {}
+    let delivery = client.tx.send_frame(diff(prev, &grid));
+    if delivery == Delivery::Sent {
+        client.last_frame = Some(grid);
+        client.needs_full = false;
+    } else {
+        tracing::debug!(client = %id, "client already disconnected");
     }
     delivery
 }
@@ -651,6 +628,7 @@ mod tests {
     use super::*;
     use crate::clock::Clock;
     use crate::command::{Axis, WindowTarget};
+    use crate::outbox::OutboxReceiver;
     use crate::render::{BorderStyle, PulseOptions};
     use crate::settings::ServerConfig;
 
@@ -692,7 +670,7 @@ mod tests {
 
     /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0`
     /// active and nothing waiting to be drawn.
-    fn split_pair() -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn split_pair() -> (Harness, OutboxReceiver) {
         let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
         h.take_dirty(0);
         (h, rx)
@@ -838,7 +816,7 @@ mod tests {
     }
 
     /// `h` with client 1 attached to a session, showing the message "hi".
-    fn showing_message(mut h: Harness) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn showing_message(mut h: Harness) -> (Harness, OutboxReceiver) {
         let rx = h.client(1, 80, 24);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
@@ -848,9 +826,7 @@ mod tests {
 
     /// A harness with `edit` applied to its options and the message "hi" on
     /// client 1, which stays until a key because `display-time` is 0.
-    fn harness_with_lasting_message(
-        edit: impl FnOnce(&mut Options),
-    ) -> (Harness, mpsc::Receiver<ServerMessage>) {
+    fn harness_with_lasting_message(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
         showing_message(Harness::with_options(|o| {
             o.display_time = 0;
             edit(o);

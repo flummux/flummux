@@ -11,6 +11,7 @@ mod layout;
 mod listener;
 mod lone_pane;
 mod model;
+mod outbox;
 mod policy;
 mod pty;
 mod render;

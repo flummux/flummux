@@ -4,7 +4,7 @@ use super::*;
 /// With time paused the clock jumps ahead whenever every task is idle,
 /// so this ends early only if a timer (the ticker's) makes the state
 /// send something.
-async fn assert_quiet(rx: &mut mpsc::Receiver<ServerMessage>, why: &str) {
+async fn assert_quiet(rx: &mut OutboxReceiver, why: &str) {
     let quiet = timeout(Duration::from_secs(60), rx.recv()).await;
     assert!(quiet.is_err(), "{why}: got {quiet:?}");
 }
