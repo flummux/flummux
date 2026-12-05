@@ -618,6 +618,7 @@ impl State {
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
         let mut first_error = None;
+        let mut refused = None;
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
@@ -633,11 +634,18 @@ impl State {
             let Some(cmd) = self.command_for_action(client, focus, action) else {
                 continue;
             };
-            // A failed forward (a full pane queue) must not stop a later
-            // detach, so the first error is reported once every action has run.
+            // A failed forward (a pane whose input backlog is full) must not
+            // stop a later detach, so the first error is reported once every
+            // action has run.
             if let Err(err) = self.dispatch(&human(client), cmd) {
+                if let CommandError::PaneBusy(pane) = err {
+                    refused.get_or_insert(pane);
+                }
                 first_error.get_or_insert(err);
             }
+        }
+        if let Some(pane) = refused {
+            self.show_refused_input(client, &CommandError::PaneBusy(pane));
         }
         first_error.map_or(Ok(()), Err)
     }

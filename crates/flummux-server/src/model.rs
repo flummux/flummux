@@ -177,8 +177,6 @@ pub(crate) struct Session {
     pub(crate) size: Size,
     /// Where new panes start.
     pub(crate) cwd: Option<PathBuf>,
-    /// Whether a pane resize could not be queued and must be retried.
-    pub(crate) resize_pending: bool,
     /// Whether the screen changed since frames were last sent.
     pub(crate) dirty: bool,
 }
