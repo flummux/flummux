@@ -85,6 +85,7 @@ impl State {
     /// Handles how `pane`'s start went. A started process gets its probe
     /// installed, unless its pane closed meanwhile: dropping the probe then
     /// lets the process end, since the pane's handle is already gone. A
+    /// start that ran nothing because its pane had closed needs nothing. A
     /// failed start closes the pane as if its process had exited and tells
     /// the clients attached to its session why. Returns whether a session
     /// ended.
@@ -101,6 +102,10 @@ impl State {
                 };
                 found.handle.probe = Some(probe);
                 self.answer_start(pane, Ok(()));
+                false
+            }
+            Err(SpawnError::Closed) => {
+                tracing::debug!(%pane, "pane closed before its process was started");
                 false
             }
             Err(error) => {

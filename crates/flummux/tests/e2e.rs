@@ -23,6 +23,10 @@ const READY_THEN_CAT: &str = "printf READY; exec cat";
 /// What [`Harness::run_held`]'s shell prints once `flummux` has exited.
 const HELD: &str = "[held]";
 
+/// What [`Harness::run_held_beside`]'s shell prints after `flummux`'s
+/// process id.
+const BESIDE: &str = "[beside]";
+
 /// A private runtime directory and home, shared by every process of a test.
 /// Dropping it stops the test's server if the test did not already.
 struct Harness {
@@ -101,7 +105,27 @@ impl Harness {
     /// exiting. A PTY drops what was written once its last writer closes
     /// before the master side is read, which happens under load.
     fn run_held(&self, args: &[&str]) -> Terminal {
-        let script = format!("\"$@\"; status=$?; printf '{HELD}'; read _; exit $status");
+        self.run_under_shell("\"$@\"; status=$?", args)
+    }
+
+    /// Like [`Harness::run_held`], but `flummux` runs beside the shell, not
+    /// in its place in the foreground, and the shell first prints its
+    /// process id, then [`BESIDE`]: [`Terminal::beside_pid`] reads it, so a
+    /// test can signal `flummux` alone while the shell keeps the terminal
+    /// open. The shell hands `flummux` the terminal as its input, which a
+    /// shell otherwise takes away from a command it does not wait for.
+    fn run_held_beside(&self, args: &[&str]) -> Terminal {
+        let start = format!(
+            "exec 3<&0; \"$@\" <&3 3<&- & printf '%s{BESIDE}' \"$!\"; wait \"$!\"; status=$?"
+        );
+        self.run_under_shell(&start, args)
+    }
+
+    /// Runs the shell script `start`, which runs `flummux` as its `"$@"`
+    /// and leaves how it exited in `status`, then prints [`HELD`], waits for
+    /// a line and exits with that status.
+    fn run_under_shell(&self, start: &str, args: &[&str]) -> Terminal {
+        let script = format!("{start}; printf '{HELD}'; read _; exit $status");
         let mut shell: Vec<OsString> =
             vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into()];
         shell.extend(self.command_line(args));
@@ -258,14 +282,14 @@ impl Terminal {
         self.writer.write_all(bytes).await.expect("write the pty");
     }
 
-    /// Sends `signal` to the `flummux` process.
-    fn signal(&self, signal: Signal) {
-        let pid = self
-            .child
-            .id()
-            .and_then(|id| Pid::from_raw(i32::try_from(id).ok()?))
-            .expect("the client is running");
-        kill_process(pid, signal).expect("signal the client");
+    /// The process id of the `flummux` that [`Harness::run_held_beside`]
+    /// started, which its shell prints first.
+    async fn beside_pid(&mut self) -> Pid {
+        self.read_until(BESIDE).await;
+        let out = self.output();
+        let digits = out.split(BESIDE).next().unwrap_or_default();
+        let pid = digits.parse().ok().and_then(Pid::from_raw);
+        pid.unwrap_or_else(|| panic!("no process id before {BESIDE:?}: {out:?}"))
     }
 
     /// Reads to the end of the output, then reports how the process exited.
@@ -310,15 +334,16 @@ async fn new_detach_attach_round_trip() {
 #[tokio::test]
 async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
     let h = Harness::new("s1");
-    let mut term = h.run(
-        &["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT],
-        &[],
-    );
+    // The shell keeps the terminal open, so what the client writes as it
+    // exits is still there to read.
+    let mut term = h.run_held_beside(&["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT]);
+    let client = term.beside_pid().await;
     term.read_until("READY").await;
-    term.signal(Signal::TERM);
-    term.read_until("[terminated]").await;
-    assert_eq!(term.finish().await.code(), Some(1));
+    kill_process(client, Signal::TERM).expect("signal the client");
+    term.read_until(HELD).await;
     let out = term.output();
+    term.write(b"\n").await;
+    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
     let left = out.rfind("\x1b[?1049l").expect("left the alternate screen");
     assert!(
         left > out.rfind("\x1b[?1049h").expect("entered it"),

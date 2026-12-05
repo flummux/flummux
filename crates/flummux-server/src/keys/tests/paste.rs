@@ -201,3 +201,43 @@ fn reset_after_the_prefix_keeps_a_start_bracket_held_part_way() {
         assert_eq!(bytes, b"~", "mode {mode}");
     });
 }
+
+/// A decoder that was fed the prefix and an Escape, which `escape-time`
+/// then ended as the key after the prefix, at `ms(1000)`.
+fn after_an_escape_that_was_a_prefix_key(keys: &KeyTable) -> PrefixDecoder {
+    let mut d = PrefixDecoder::default();
+    let mut actions = d.feed(b"\x02\x1b", ms(0), keys);
+    actions.extend(d.expire(ms(1000), keys));
+    assert_eq!(actions, [key("Escape")]);
+    d
+}
+
+#[test]
+fn a_start_bracket_whose_escape_ended_as_a_prefix_key_reaches_the_pane_whole() {
+    let keys = KeyTable::defaults();
+    let mut d = after_an_escape_that_was_a_prefix_key(&keys);
+    let paste = b"\x1b[200~text\x1b[201~";
+    let actions = d.feed(&paste[1..], ms(1000), &keys);
+    assert_eq!(forwarded(&actions), paste);
+}
+
+#[test]
+fn a_bracket_broken_off_after_its_escape_was_a_key_is_typed_text() {
+    let keys = KeyTable::defaults();
+    for typed in [&b"[x"[..], b"[2x", b"[200x", b"x"] {
+        let mut d = after_an_escape_that_was_a_prefix_key(&keys);
+        let actions = d.feed(typed, ms(1000), &keys);
+        assert_eq!(forwarded(&actions), typed, "{typed:?}");
+    }
+}
+
+#[test]
+fn the_held_rest_of_a_start_bracket_is_typed_text_after_escape_time() {
+    let keys = KeyTable::defaults();
+    let mut d = after_an_escape_that_was_a_prefix_key(&keys);
+    assert_eq!(d.feed(b"[", ms(1000), &keys), []);
+    let due = d.deadline().expect("the held byte has a deadline");
+    assert_eq!(forwarded(&d.expire(due, &keys)), b"[");
+    assert_eq!(d.deadline(), None);
+    assert_eq!(forwarded(&d.feed(b"a", due, &keys)), b"a");
+}

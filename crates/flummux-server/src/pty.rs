@@ -236,21 +236,27 @@ pub enum SpawnError {
     /// cancelled.
     #[error("the pane's start was cut short")]
     Interrupted(#[source] tokio::task::JoinError),
+    /// The pane was closed before its process was started, so nothing was
+    /// run.
+    #[error("the pane closed before its process started")]
+    Closed,
 }
 
 /// Starts pane processes. A trait so state tests can run without real PTYs.
 pub(crate) trait PaneSpawner: Send + Sync {
     /// Starts `start.spec` at the newest size in `start.io.sizes`, marking it
-    /// seen. On success the spawner owns `start.io`: it types the input,
-    /// applies later sizes, and ends the process once the pane's handle is
-    /// dropped, even if it already was.
+    /// seen. A start whose pane's handle is already dropped runs nothing. On
+    /// success the spawner owns `start.io`: it types the input, applies
+    /// later sizes, and ends the process once the pane's handle is dropped,
+    /// even if that happened while the process was starting.
     ///
     /// May block (fork, `chdir`, `exec`): it runs on a blocking thread, never
     /// on the state task.
     ///
     /// # Errors
     ///
-    /// [`SpawnError`] if the command is empty or cannot be started.
+    /// [`SpawnError`] if the command is empty or cannot be started, or the
+    /// pane's handle was dropped first.
     fn spawn(&self, start: PaneStart) -> Result<Box<dyn ProcessProbe>, SpawnError>;
 }
 
@@ -287,8 +293,11 @@ impl PaneSpawner for PtySpawner {
         let PaneIo {
             input,
             sizes,
-            alive,
+            mut alive,
         } = io;
+        if matches!(alive.try_recv(), Err(oneshot::error::TryRecvError::Closed)) {
+            return Err(SpawnError::Closed);
+        }
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
             cwd: spec.cwd,
@@ -623,14 +632,15 @@ mod tests {
         spec(&["/bin/sh", "-c", script])
     }
 
-    /// A start for `spec` whose pane handle is already gone.
-    fn a_start(spec: SpawnSpec) -> PaneStart {
-        let (_handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
-        PaneStart {
+    /// A start for `spec`, and its pane's handle.
+    fn a_start(spec: SpawnSpec) -> (PaneHandle, PaneStart) {
+        let (handle, io) = PaneHandle::starting(SIZE, INPUT_BACKLOG);
+        let start = PaneStart {
             pane: PANE,
             spec,
             io,
-        }
+        };
+        (handle, start)
     }
 
     fn start(spec: SpawnSpec) -> (PaneHandle, mpsc::Receiver<PaneEvent>) {
@@ -732,13 +742,6 @@ mod tests {
             Some(handle)
         });
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
-    }
-
-    #[tokio::test]
-    async fn a_pane_closed_before_its_process_started_ends_it() {
-        let (_, probe, mut rx) = started_after(spec(&["/bin/cat"]), |_| None);
-        drop(probe);
-        collect_until_exit(&mut rx).await;
     }
 
     #[tokio::test]
@@ -1378,11 +1381,11 @@ mod tests {
         let (events, _rx) = mpsc::channel(64);
         let (teardowns, mut reaped) = mpsc::channel(1);
         let spawner = PtySpawner::new(events, teardowns);
-        // A start whose handle is already gone, like one finishing after
-        // shutdown.
-        let _probe = spawner
-            .spawn(a_start(spec(&["/bin/cat"])))
-            .expect("spawn succeeds");
+        let (handle, start) = a_start(spec(&["/bin/cat"]));
+        let _probe = spawner.spawn(start).expect("spawn succeeds");
+        // The handle goes once the process runs, like a pane closed by a
+        // shutdown that its start outlasted.
+        drop(handle);
         drop(spawner);
         assert!(
             matches!(reaped.try_recv(), Err(TryRecvError::Empty)),
@@ -1400,15 +1403,32 @@ mod tests {
     fn empty_argv_is_rejected() {
         let (events, _rx) = mpsc::channel(1);
         let (teardowns, _) = mpsc::channel(1);
-        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&[])));
+        let (_handle, start) = a_start(spec(&[]));
+        let result = PtySpawner::new(events, teardowns).spawn(start);
         assert!(matches!(result, Err(SpawnError::EmptyCommand)));
+    }
+
+    #[test]
+    fn a_pane_closed_before_its_start_runs_nothing() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let marker = dir.path().join("ran");
+        let (events, _rx) = mpsc::channel(1);
+        let (teardowns, mut reaped) = mpsc::channel::<()>(1);
+        let (handle, start) = a_start(sh(&format!("touch '{}'", marker.display())));
+        drop(handle);
+        let result = PtySpawner::new(events, teardowns).spawn(start);
+        assert!(matches!(result, Err(SpawnError::Closed)), "{result:?}");
+        // No pane holds the teardown channel, so no process was started.
+        assert!(matches!(reaped.try_recv(), Err(TryRecvError::Disconnected)));
+        assert!(!marker.exists());
     }
 
     #[tokio::test]
     async fn missing_binary_is_an_error_not_a_panic() {
         let (events, _rx) = mpsc::channel(8);
         let (teardowns, _) = mpsc::channel(1);
-        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&["/nonexistent"])));
+        let (_handle, start) = a_start(spec(&["/nonexistent"]));
+        let result = PtySpawner::new(events, teardowns).spawn(start);
         assert!(matches!(result, Err(SpawnError::Pty(_))), "{result:?}");
     }
 }
