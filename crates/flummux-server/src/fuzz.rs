@@ -1,7 +1,7 @@
-//! Test support for the `keys` fuzz target in `fuzz/`; not part of this
-//! crate's supported API.
+//! Test support for the `keys` fuzz body and its seed tests; not part of
+//! this crate's supported API.
 //!
-//! The target decodes a client's input, which is untrusted, through the
+//! The body decodes a client's input, which is untrusted, through the
 //! prefix decoder under a key table the input picks: mouse decoding,
 //! focus events, root bindings and a second prefix, each on or off. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass and resets the
@@ -49,8 +49,8 @@ const PREFIX2: u8 = 8;
 /// The root bindings the [`ROOT`] flag adds.
 const ROOT_BINDINGS: &str = "[root-bindings]\n\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
 
-/// Test support: the body of the `keys` fuzz target, also run over the seed
-/// corpus by this module's seed test; the crate itself does not call it.
+/// Test support: the `keys` fuzz body, run over the committed seeds by this
+/// module's seed test; the crate itself does not call it.
 ///
 /// Reads `data` as `flags op*`. The bits of `flags` turn on mouse decoding
 /// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4) and

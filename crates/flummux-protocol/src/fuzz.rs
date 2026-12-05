@@ -1,7 +1,7 @@
-//! Test support for the `codec` fuzz target in `fuzz/`; not part of this
-//! crate's supported API.
+//! Test support for the `codec` fuzz body and its seed tests; not part of
+//! this crate's supported API.
 //!
-//! The target reads its whole input as a stream of framed messages, once as
+//! The body reads its whole input as a stream of framed messages, once as
 //! [`ClientMessage`]s and once as [`ServerMessage`]s, and checks that:
 //!
 //! - a read never blocks (a slice never returns `Pending`);
@@ -13,11 +13,11 @@
 //! - every decoded message encodes and decodes back to itself, consuming
 //!   exactly the bytes written.
 //!
-//! On stable only the `TooLarge` rule bounds allocation. To catch other
-//! allocations sized by the input, run the target under libFuzzer with
-//! `-malloc_limit_mb=32`.
+//! On stable only the `TooLarge` rule bounds allocation. Catching other
+//! allocations sized by the input takes a fuzzer's memory limit, such as
+//! libFuzzer's `-malloc_limit_mb=32`.
 //!
-//! [`FuzzInput`] is the op-stream reader of the `term` and `keys` targets.
+//! [`FuzzInput`] is the op-stream reader of the `term` and `keys` bodies.
 //! [`seeds`] and [`check_seeds`] serve the `codec`, `term` and `keys` seed
 //! tests.
 
@@ -33,7 +33,7 @@ use std::{
 };
 
 /// Test support: a cursor over fuzz input bytes, the op-stream reader of the
-/// `term` and `keys` fuzz targets; the crate itself does not call it.
+/// `term` and `keys` fuzz bodies; the crate itself does not call it.
 ///
 /// Reading past the end is not an error: [`byte`](Self::byte) yields `0` and
 /// [`take`](Self::take) yields fewer bytes, so any input is a valid op stream.
@@ -68,10 +68,10 @@ impl<'a> FuzzInput<'a> {
     }
 }
 
-/// Test support: the committed seed files of one fuzz target, as (file name,
-/// bytes) sorted by name, from `fuzz/seeds/<target>/`. Read by [`check_seeds`]
-/// for the `codec`, `term` and `keys` seed tests; the crate itself does not
-/// call it.
+/// Test support: the committed seed files of the fuzz body named `target`, as
+/// (file name, bytes) sorted by name, from `fuzz/seeds/<target>/`. Read by
+/// [`check_seeds`] for the `codec`, `term` and `keys` seed tests; the crate
+/// itself does not call it.
 ///
 /// # Errors
 ///
@@ -94,9 +94,9 @@ pub fn seeds(target: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-/// Test support: runs a fuzz target's body over every committed seed of
-/// `target`. Shared by the `codec`, `term` and `keys` seed tests; the crate
-/// itself does not call it.
+/// Test support: runs a fuzz body over every committed seed of `target`.
+/// Shared by the `codec`, `term` and `keys` seed tests; the crate itself does
+/// not call it.
 ///
 /// # Panics
 ///
@@ -117,8 +117,8 @@ pub fn check_seeds(target: &str, min: usize, body: fn(&[u8])) {
     }
 }
 
-/// Test support: the body of the `codec` fuzz target, also run over the seed
-/// corpus by this module's seed test; the crate itself does not call it.
+/// Test support: the `codec` fuzz body, run over the committed seeds by this
+/// module's seed test; the crate itself does not call it.
 ///
 /// Reads `data` as a stream of [`ClientMessage`]s and again as a stream of
 /// [`ServerMessage`]s, and checks the properties in the module docs.

@@ -112,12 +112,12 @@ over the socket. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review.
 
-`fuzz/` is a `cargo fuzz` package outside the workspace, with its own
-lockfile, so `cargo deny` and `cargo archcheck` do not cover it. Each target
-calls the `fuzz` module of its subject crate, which is test support and not
-supported API, and which `cargo test` also runs over the committed seeds. The
-emulator target sits on `flummux-term` itself because its invariants live
-below the public API.
+Each fuzz body lives in the `fuzz` module of its subject crate, which is
+test support and not supported API, and `cargo test` runs it over the seeds
+committed in `fuzz/seeds/`. A body takes a byte slice and panics when a
+property fails, so a `cargo fuzz` target can wrap it in two lines; the
+package of such targets is proposed separately. The emulator body sits on
+`flummux-term` itself because its invariants live below the public API.
 
 ## Key technical decisions
 
