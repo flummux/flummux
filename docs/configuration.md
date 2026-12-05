@@ -235,6 +235,9 @@ a command line: `flummux if-pane-command vim 'send-keys "a b"' 'select-pane -L'`
 - Octal escapes are only `\001` to `\177`; use `\u` or `\U` for the rest.
 - A repeated flag, or two flags a command cannot combine, is an error naming
   them.
+- `\;` is a literal semicolon, not a command separator, so tmux's
+  `send-keys foo \; send-keys Enter` does not chain: it is one `send-keys`
+  that types `foo`, `;`, `send-keys` and `Enter`.
 - `$VAR`, `~`, `#` comments, `{ }` blocks, line continuation, `%if` and `;`
   sequences are not supported, and `$ ~ # { } %` are ordinary characters.
 
