@@ -73,8 +73,9 @@ pub(crate) enum StateMsg {
     /// Time passed: advances highlight pulses. Sent only while the state
     /// reports that something pulses.
     Tick,
-    /// The state's next deadline came. Sent by [`run_state`] itself, and by
-    /// tests that move their clock.
+    /// The state's next deadline came. Made by [`run_state`] itself (in
+    /// [`next_message`], or in [`drain_queued`] when a timer falls due
+    /// within a batch), and sent by tests that move their clock.
     Deadline,
     /// A pane with a backlog is due a turn. Made by [`run_state`] itself
     /// when its inbox is empty; never sent.
@@ -179,8 +180,10 @@ enum Flow {
 /// keep the loop's own channel open.
 ///
 /// Messages are handled in batches: the first one that arrives, then those
-/// already queued behind it, until a frame is due (see [`drain_queued`]).
-/// Clients get one frame per batch.
+/// already queued behind it, until a frame is due or a deadline is (see
+/// [`drain_queued`]). Clients get one frame per batch. A batch that begins
+/// with [`StateMsg::Deadline`] is that message alone, so what it does (a
+/// released update, an expired Escape or message) is drawn at once.
 ///
 /// Pane output is fed in turns of bounded work, and panes with backlogs
 /// take turns in the order their reads came. Within a batch, turns and
@@ -204,12 +207,13 @@ pub(crate) async fn run_state(
     let mut candidate = false;
     while let Some(msg) = next_message(state.until_deadline(), state.has_backlog(), &mut rx).await {
         let started = state.now();
+        let deadline = matches!(msg, StateMsg::Deadline);
         let mut flow = match msg {
             // `drain_queued` takes this turn, so that a message comes next.
             StateMsg::Turn => Flow::Continue,
             msg => handle_one(&mut state, msg, &inbox),
         };
-        if flow != Flow::Stop {
+        if flow != Flow::Stop && !deadline {
             flow = flow.max(drain_queued(&mut state, &mut rx, &inbox, started));
         }
         if render(&mut state, flow, &mut candidate) == Flow::Stop {
@@ -229,7 +233,8 @@ pub(crate) async fn run_state(
 /// [`StateMsg::Turn`]. `None` when the inbox is closed and empty.
 ///
 /// A deadline that has already passed comes first, so a flood of messages
-/// or turns cannot hold it back; the messages wait at most one batch.
+/// or turns cannot hold it back; the messages wait for the render of that
+/// deadline alone.
 async fn next_message(
     until_deadline: Option<Duration>,
     turn_waiting: bool,
@@ -314,11 +319,14 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
 
 /// Takes turns of pane output and handles the messages already queued in
 /// `rx`, without rendering, until neither is left, a message stops the
-/// loop, or a frame is due for changes that began at `started`. Turns and
-/// messages alternate, a turn first; when one runs out the other goes on
-/// alone. Returns the batch's flow: [`Flow::Stop`] if any message stopped,
-/// else [`Flow::Removed`] if any removed, else [`Flow::Continue`]. Turns
-/// and messages left wait for the next batch.
+/// loop, a deadline is due, which is handled and ends the batch, or a frame
+/// is due for changes that began at `started`. The deadline is checked
+/// before each step, ahead of the frame gap, so a timer is acted on at most
+/// one step late and drawn by the render that ends the batch. Turns and messages alternate, a turn first; when one
+/// runs out the other goes on alone. Returns the batch's flow:
+/// [`Flow::Stop`] if any message stopped, else [`Flow::Removed`] if any
+/// removed, else [`Flow::Continue`]. Turns and messages left wait for the
+/// next batch.
 fn drain_queued(
     state: &mut State,
     rx: &mut mpsc::Receiver<StateMsg>,
@@ -326,7 +334,16 @@ fn drain_queued(
     started: std::time::Instant,
 ) -> Flow {
     let mut flow = Flow::Continue;
-    while flow != Flow::Stop && !state.frame_due(started) {
+    while flow != Flow::Stop {
+        // The deadline comes before the frame gap: when both are up, the
+        // render that ends this batch must show the timer's effect.
+        if state.deadline_due() {
+            flow = flow.max(handle_one(state, StateMsg::Deadline, inbox));
+            break;
+        }
+        if state.frame_due(started) {
+            break;
+        }
         let turned = state.has_backlog();
         if turned {
             state.take_turn();

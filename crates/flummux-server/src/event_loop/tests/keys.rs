@@ -201,7 +201,8 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
     assert!(!resized(&mut split));
 }
 
-fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>) {
+/// Connects client 1 to a new session, with its first pane started.
+pub(super) fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>) {
     let (tx, rx) = mpsc::channel(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
