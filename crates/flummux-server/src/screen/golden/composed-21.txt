@@ -1,7 +1,7 @@
 size 20x3
 cursor Cursor { row: 2, col: 13, visible: true }
 modes TermModes { app_cursor: true, app_keypad: false, bracketed_paste: true }
-pane modes PaneModes { term: TermModes { app_cursor: true, app_keypad: false, bracketed_paste: true }, mouse: Click, sgr_mouse: false, focus_events: false, alt_screen: false, alternate_scroll: true }
+pane modes PaneModes { term: TermModes { app_cursor: true, app_keypad: false, bracketed_paste: true }, mouse: Click, sgr_mouse: false, utf8_mouse: false, focus_events: false, alt_screen: false, alternate_scroll: true }
 scroll 0 of 2
 replies "\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?1049;1$y\x1b[?1049;2$y\x1b[?1049;1$y\x1b[?3;2$y\x1b[?3;1$y\x1b[?3;1$y\x1b[?3;2$y\x1b[?3;1$y\x1b[8;4;20t\x1b[8;4;20t\x1b[8;4;20t\x1b[?1004;2$y\x1b[?1004;1$y\x1b[?1004;1$y\x1b[?1004;2$y\x1b[?1004;1$y\x1b[3;5R\x1b[3;5R\x1b[2;2R\x1b[8;10;20t\x1b[3;5R\x1b[3;8R\x1b[?1;1$y\x1b[7;2R\x1b[7;3R\x1b[20;1$y\x1b[20;2$y\x1b[?2004;1$y\x1b[?7;1$y\x1b[?7;1$y\x1b[?7;1$y\x1b[?7;2$y\x1b[?7;1$y\x1b[0n\x1b[6;16R\x1b[0n\x1b[6;16R\x1b[?1049;2$y\x1b[?1049;2$y\x1b[?6c\x1b[?6c\x1b[?6c\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[?0;0$y\x1b[0;0$y\x1b[?3;2$y\x1b[?3;1$y\x1b[?3;1$y\x1b[?3;2$y\x1b[?3;1$y\x1b[1;7R\x1b[0n\x1b[?6c\x1b[8;6;20t\x1b[?25;1$y\x1b[?1003;1$y\x1b[?1003;2$y\x1b[?1002;1$y\x1b[?1002;2$y\x1b[?1004;2$y\x1b[?1004;1$y\x1b[?1004;1$y\x1b[?1004;2$y\x1b[?1004;1$y\x1b[?1000;2$y\x1b[?1002;1$y\x1b[?1000;1$y\x1b[?1003;2$y"
 |     °±             |

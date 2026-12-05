@@ -111,6 +111,8 @@ pub(crate) struct PaneModes {
     pub(crate) mouse: MouseReport,
     /// Whether it wants mouse reports in the SGR form.
     pub(crate) sgr_mouse: bool,
+    /// Whether it wants mouse reports with UTF-8 coordinates (1005).
+    pub(crate) utf8_mouse: bool,
     /// Whether it wants to be told when the terminal gains or loses focus.
     pub(crate) focus_events: bool,
     /// Whether it is on the alternate screen.
@@ -125,6 +127,7 @@ impl Default for PaneModes {
             term: TermModes::default(),
             mouse: MouseReport::Off,
             sgr_mouse: false,
+            utf8_mouse: false,
             focus_events: false,
             alt_screen: false,
             alternate_scroll: true,

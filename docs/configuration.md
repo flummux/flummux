@@ -350,8 +350,9 @@ With `mouse = true` the client asks the host terminal to report the mouse
   the pointer. Releasing ends the drag.
 - A pane whose program asked for mouse reporting also receives the events
   inside it, with coordinates relative to the pane, in SGR form if the program
-  asked for it and in the older X10 form otherwise (X10 cannot report
-  coordinates past 222). That includes the click that focused the pane and the
+  asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
+  older X10 form otherwise (X10 cannot report coordinates past 222, the UTF-8
+  form past 2014). That includes the click that focused the pane and the
   mouse wheel.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3

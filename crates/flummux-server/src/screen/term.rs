@@ -42,6 +42,7 @@ fn modes(m: term::Modes) -> PaneModes {
             term::MouseMode::Motion => MouseReport::Motion,
         },
         sgr_mouse: m.sgr_mouse,
+        utf8_mouse: m.utf8_mouse,
         focus_events: m.focus_events,
         alt_screen: m.alt_screen,
         alternate_scroll: m.alternate_scroll,

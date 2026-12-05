@@ -85,6 +85,9 @@ pub struct Modes {
     pub mouse: MouseMode,
     /// Mouse reports use the SGR form.
     pub sgr_mouse: bool,
+    /// Mouse reports carry coordinates as UTF-8 (1005). Setting it clears
+    /// `sgr_mouse`, and setting that clears it.
+    pub utf8_mouse: bool,
     /// Focus changes are reported.
     pub focus_events: bool,
     /// The alternate screen is shown.
@@ -101,6 +104,7 @@ impl Default for Modes {
             bracketed_paste: false,
             mouse: MouseMode::Off,
             sgr_mouse: false,
+            utf8_mouse: false,
             focus_events: false,
             alt_screen: false,
             alternate_scroll: true,

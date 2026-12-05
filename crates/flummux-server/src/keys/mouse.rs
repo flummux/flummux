@@ -7,6 +7,8 @@ use crate::screen::{MouseReport, PaneModes};
 
 /// Added to every X10 byte so it is a printable character.
 const X10_OFFSET: u8 = 32;
+/// The last code point the UTF-8 form (mode 1005) carries: two bytes.
+const UTF8_MAX: u16 = 0x7FF;
 /// Button bit: the pointer moved with the button held.
 const MOTION: u16 = 32;
 /// Button bit: a wheel turned.
@@ -149,7 +151,9 @@ fn wanted(report: MouseReport, kind: MouseKind) -> bool {
 
 /// The bytes that tell a pane's program about `event`, which happened at `at`
 /// (zero-based column and row inside the pane), or `None` when the program
-/// did not ask for it or the encoding cannot carry it.
+/// did not ask for it or the encoding cannot carry it. The report is in the
+/// SGR form, the X10 form with UTF-8 coordinates (mode 1005), or the plain
+/// X10 form, by what the program asked for.
 pub(crate) fn encode_mouse(
     event: &MouseEvent,
     at: (u16, u16),
@@ -173,15 +177,30 @@ pub(crate) fn encode_mouse(
     } else {
         code
     };
-    // X10 carries each coordinate as one byte, the coordinate plus 33, so
-    // anything past column or row 222 does not fit.
-    let byte = |value: u16| u8::try_from(value).ok();
-    Some(vec![
+    let mut bytes = vec![
         ESC,
         b'[',
         b'M',
-        X10_OFFSET.checked_add(byte(code)?)?,
-        byte(col + 1)?.checked_add(X10_OFFSET)?,
-        byte(row + 1)?.checked_add(X10_OFFSET)?,
-    ])
+        X10_OFFSET.checked_add(u8::try_from(code).ok()?)?,
+    ];
+    push_coordinate(&mut bytes, col + 1, modes.utf8_mouse)?;
+    push_coordinate(&mut bytes, row + 1, modes.utf8_mouse)?;
+    Some(bytes)
+}
+
+/// Appends the 1-based coordinate `value` plus 32, as one byte (X10, so
+/// nothing past 222) or as the UTF-8 of that code point (mode 1005, so
+/// nothing past 2014). `None` when it does not fit.
+fn push_coordinate(bytes: &mut Vec<u8>, value: u16, utf8: bool) -> Option<()> {
+    let shifted = value.checked_add(u16::from(X10_OFFSET))?;
+    if utf8 {
+        if shifted > UTF8_MAX {
+            return None;
+        }
+        let ch = char::from_u32(u32::from(shifted))?;
+        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+    } else {
+        bytes.push(u8::try_from(shifted).ok()?);
+    }
+    Some(())
 }

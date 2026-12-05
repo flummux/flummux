@@ -91,9 +91,6 @@ pub(crate) struct DecModes {
     /// Printing past the last column wraps to the next row. When off, the
     /// last column is overwritten instead.
     pub(crate) wrap: bool,
-    /// Mouse reports use UTF-8 coordinates. Setting it clears the SGR form
-    /// and the other way round.
-    utf8_mouse: bool,
     /// Bells ask for attention.
     urgency_hints: bool,
     /// The cursor blinks.
@@ -110,7 +107,6 @@ impl Default for DecModes {
             column: false,
             origin: false,
             wrap: true,
-            utf8_mouse: false,
             urgency_hints: true,
             blinking: false,
             line_feed_new_line: false,
@@ -161,12 +157,12 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
         MOUSE_MOTION => mouse(emu, MouseMode::Motion, on),
         FOCUS_EVENTS => emu.modes.focus_events = on,
         UTF8_MOUSE => {
-            emu.dec.utf8_mouse = on;
+            emu.modes.utf8_mouse = on;
             emu.modes.sgr_mouse &= !on;
         }
         SGR_MOUSE => {
             emu.modes.sgr_mouse = on;
-            emu.dec.utf8_mouse &= !on;
+            emu.modes.utf8_mouse &= !on;
         }
         ALTERNATE_SCROLL => emu.modes.alternate_scroll = on,
         URGENCY_HINTS => emu.dec.urgency_hints = on,
@@ -233,7 +229,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
         MOUSE_DRAG => (modes.mouse == MouseMode::Drag).into(),
         MOUSE_MOTION => (modes.mouse == MouseMode::Motion).into(),
         FOCUS_EVENTS => modes.focus_events.into(),
-        UTF8_MOUSE => emu.dec.utf8_mouse.into(),
+        UTF8_MOUSE => emu.modes.utf8_mouse.into(),
         SGR_MOUSE => modes.sgr_mouse.into(),
         ALTERNATE_SCROLL => emu.modes.alternate_scroll.into(),
         URGENCY_HINTS => emu.dec.urgency_hints.into(),
@@ -379,6 +375,10 @@ mod tests {
         assert!(!sgr(b"\x1b[?1006h\x1b[?1005h"));
         assert!(sgr(b"\x1b[?1005h\x1b[?1006h"));
         assert!(!sgr(b"\x1b[?1006h\x1b[?1005h\x1b[?1005l"));
+        let utf8 = |bytes: &[u8]| term(10, 3, bytes).modes().utf8_mouse;
+        assert!(utf8(b"\x1b[?1005h"));
+        assert!(!utf8(b"\x1b[?1005h\x1b[?1006h"));
+        assert!(utf8(b"\x1b[?1006h\x1b[?1005h"));
     }
 
     #[test]

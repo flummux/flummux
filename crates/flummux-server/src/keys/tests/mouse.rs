@@ -269,3 +269,26 @@ fn an_escape_split_from_its_report_is_one_event_at_escape_time_zero() {
 fn thumb_buttons_are_not_read_as_left_or_middle() {
     assert_eq!(decode(b"\x1b[<128;4;4M"), []);
 }
+
+#[test]
+fn encode_mouse_utf8_carries_coordinates_past_94_in_two_bytes() {
+    let press = event(MouseKind::Press(Button::Left), 0, 0);
+    let utf8 = PaneModes {
+        utf8_mouse: true,
+        ..modes(MouseReport::Click, false)
+    };
+    assert_eq!(
+        encode_mouse(&press, (94, 0), utf8),
+        Some(vec![0x1b, b'[', b'M', 32, 127, 33])
+    );
+    assert_eq!(
+        encode_mouse(&press, (95, 0), utf8),
+        Some(vec![0x1b, b'[', b'M', 32, 0xc2, 0x80, 33])
+    );
+    assert_eq!(
+        encode_mouse(&press, (300, 2014), utf8),
+        Some(vec![0x1b, b'[', b'M', 32, 0xc5, 0x8d, 0xdf, 0xbf])
+    );
+    assert_eq!(encode_mouse(&press, (2015, 0), utf8), None);
+    assert_eq!(encode_mouse(&press, (0, 2015), utf8), None);
+}
