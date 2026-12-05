@@ -269,6 +269,7 @@ async fn state_task_wakes_itself_when_escape_is_due() {
     let rig = Rig::start_keyed(keys);
     let mut rx = rig.create(1).await;
     rig.input(1, b"\x02\x1b").await;
+    rig.settle().await;
     assert_eq!(rig.spawns(1).await.len(), 1);
     let escape_time = Duration::from_millis(10);
     rig.clock.advance(escape_time);
