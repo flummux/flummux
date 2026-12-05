@@ -1,4 +1,5 @@
 use super::*;
+use crate::reflow::view_top;
 use crate::testing::scrolled_back_under_two_full_lines;
 use crate::{Config, Size, Terminal};
 
@@ -91,6 +92,7 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
     let mut cursor = emu.cursor;
     let mut saved = emu.saved.cursor;
     let mut history = emu.history.clone();
+    let top = view_top(&history);
     let mut screen = Screen {
         grid: &mut grid,
         cursor: &mut cursor,
@@ -98,7 +100,7 @@ fn prepared(t: &Terminal, to: u16) -> (Width, Vec<Vec<Slot>>) {
         history: &mut history,
         reflow: true,
     };
-    prepare(&mut screen, to)
+    prepare(&mut screen, to, top)
 }
 
 /// The states narrowing `lines` leaves, skipping the lines the limit drops

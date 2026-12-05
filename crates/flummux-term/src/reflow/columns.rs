@@ -4,7 +4,8 @@
 //! The lines are walked from the oldest line of history down to the bottom
 //! of the screen. A line's `below` is its distance from the bottom row, so
 //! the cursor's line is `rows - 1 - cursor row`. A view scrolled back keeps
-//! the row holding the first cell of its top row on top (X26).
+//! the row holding the first cell of its top row on top, as far as the
+//! history allows (X26).
 
 use std::collections::VecDeque;
 use std::mem;
@@ -29,7 +30,8 @@ struct Point {
 enum Top {
     /// The view is on the live screen: nothing to keep.
     Live,
-    /// On input line `index`, not reached yet.
+    /// On input line `index`, not reached yet: a line of history, or a
+    /// screen line above the cursor's that more rows brought down.
     Ahead(usize),
     /// `col` cells into the line being split.
     On(usize),
@@ -46,8 +48,7 @@ struct Width {
     rows: usize,
     reflow: bool,
     cursor: Point,
-    /// The view's offset: the one it had before the change, and the new
-    /// one once the lines have moved.
+    /// The view's new offset, once the lines have moved.
     offset: usize,
     /// Where the first cell of the view's top row has got to.
     top: Top,
@@ -98,8 +99,9 @@ impl Width {
 
     /// Sets the new offset once the lines are `out_len` rows, after the
     /// oldest `drained` went: the row holding the view's top cell is on
-    /// top, or the oldest row kept when that row went. A view at the live
-    /// bottom stays there.
+    /// top, the oldest row kept when that row went, or the live screen when
+    /// too few rows are left under it. A view at the live bottom stays
+    /// there.
     fn settle_offset(&mut self, out_len: usize, drained: usize) {
         let history_len = out_len - self.rows;
         self.offset = match self.top {
@@ -175,11 +177,13 @@ fn to_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// Changes `screen` to `cols` columns.
-pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
+/// Changes `screen` to `cols` columns. `top` is the line at the top of the
+/// view, counted from the oldest line of history, or `None` when the view
+/// is on the live screen.
+pub(super) fn resize(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) {
     let rows = usize::from(screen.grid.rows());
     let old_cols = usize::from(screen.grid.cols());
-    let (mut state, lines) = prepare(screen, cols);
+    let (mut state, lines) = prepare(screen, cols, top);
     let lines = if state.cols > old_cols {
         grow(&mut state, lines)
     } else {
@@ -196,9 +200,10 @@ pub(super) fn resize(screen: &mut Screen<'_>, cols: u16) {
 }
 
 /// Takes `screen`'s history and grid as lines of slots, with what changing
-/// them to `cols` columns works on. Below two columns, wide characters
-/// become `?` first (X2) and the cursor moves with them.
-fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
+/// them to `cols` columns works on, the view's top on line `top`. Below two
+/// columns, wide characters become `?` first (X2) and the cursor moves with
+/// them.
+fn prepare(screen: &mut Screen<'_>, cols: u16, top: Option<usize>) -> (Width, Vec<Vec<Slot>>) {
     let rows = usize::from(screen.grid.rows());
     let mut lines: Vec<Vec<Slot>> = screen
         .history
@@ -216,12 +221,6 @@ fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
             }
         }
     }
-    let offset = screen.history.offset();
-    let top = if offset == 0 {
-        Top::Live
-    } else {
-        Top::Ahead((lines.len() - rows).saturating_sub(offset))
-    };
     let state = Width {
         cols: usize::from(cols),
         rows,
@@ -231,8 +230,8 @@ fn prepare(screen: &mut Screen<'_>, cols: u16) -> (Width, Vec<Vec<Slot>>) {
             col: cursor_col,
             pending_wrap: screen.cursor.pending_wrap,
         },
-        offset,
-        top,
+        offset: 0,
+        top: top.map_or(Top::Live, Top::Ahead),
         limit: screen.history.limit(),
         cursor_carried: false,
     };

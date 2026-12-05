@@ -492,3 +492,29 @@ fn x26_fewer_and_more_rows_keep_the_top_line() {
     assert_eq!(rows(&t), ["c", "d", "e", "f", "g"]);
     assert_eq!(t.scroll_position(), (0, 2));
 }
+
+/// X26: more rows and fewer columns in one change, the rows added at least
+/// the view's offset: the top line is kept, not the live bottom.
+#[test]
+fn x26_more_rows_and_fewer_columns_at_once_keep_the_top_line() {
+    for (cols, top) in [(4, ["ABCD", "EF", "G", "H"]), (3, ["ABC", "DEF", "G", "H"])] {
+        let mut t = term(8, 2, b"Z\r\nABCDEF\r\nG\r\nH\r\nI");
+        t.scroll(2);
+        assert_eq!(rows(&t), ["ABCDEF", "G"]);
+        t.resize(Size::new(cols, 4));
+        assert_eq!(rows(&t), top);
+        assert_eq!(t.scroll_position(), (1, 2));
+    }
+}
+
+/// X26: when too few rows are left under the top line after the change,
+/// the view is on the live screen, with the line lower down.
+#[test]
+fn x26_a_top_line_with_too_few_rows_under_it_leaves_the_view_live() {
+    let mut t = term(4, 3, b"Z\r\nAB\r\nCDEFGHIJKL");
+    t.scroll(1);
+    assert_eq!(rows(&t), ["AB", "CDEF", "GHIJ"]);
+    t.resize(Size::new(12, 3));
+    assert_eq!(rows(&t), ["Z", "AB", "CDEFGHIJKL"]);
+    assert_eq!(t.scroll_position(), (0, 0));
+}
