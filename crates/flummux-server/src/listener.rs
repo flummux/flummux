@@ -18,12 +18,13 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{mpsc, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::event_loop::{
     INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state, tick_while_animating,
 };
 use crate::model::ClientId;
+use crate::pty::TEARDOWN_GRACE;
 use crate::settings::ServerConfig;
 use crate::state::ReloadEnv;
 
@@ -32,9 +33,13 @@ use crate::state::ReloadEnv;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to pause after a failed `accept`.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
-/// How long a finished server waits for connections to write their last
-/// messages. Bounded so a stuck peer cannot keep a dead server alive.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a stopping server waits, all told, for its connections to write
+/// their last messages and its panes' processes to be reaped. Both waits run
+/// together against it. Bounded so a stuck peer or a process that cannot be
+/// killed cannot keep a dead server alive; longer than [`TEARDOWN_GRACE`], so
+/// a pane that ignores the hang-up is still killed in time.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const _: () = assert!(TEARDOWN_GRACE.as_millis() < SHUTDOWN_TIMEOUT.as_millis());
 
 /// How to run a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +98,9 @@ pub enum ServeError {
 }
 
 /// Runs a server on `opts.paths` until no sessions or clients remain, or
-/// until SIGTERM or SIGINT. SIGHUP is ignored.
+/// until SIGTERM or SIGINT. SIGHUP is ignored. Before returning it waits, for
+/// at most 2 s in all, for its clients to be told and its panes' processes to
+/// be reaped.
 ///
 /// Only one server runs per set of paths: the lock file decides which, and
 /// only its holder touches the socket.
@@ -128,7 +135,8 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
         home,
         shell,
     };
-    let state = pty_state(config, env, reload, &inbox);
+    let (teardowns, panes) = mpsc::channel(1);
+    let state = pty_state(config, env, reload, &inbox, teardowns);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let (animating, animating_rx) = watch::channel(false);
     tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
@@ -142,25 +150,44 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     // Stop accepting before the socket goes, then let the lock go last.
     drop(listener);
     drop(claim);
-    drain(live, drained).await;
+    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+    tokio::join!(
+        drain(live, drained, deadline),
+        panes_reaped(panes, deadline)
+    );
     tracing::info!("server finished");
     Ok(ServeOutcome::Finished)
 }
 
-/// Waits, for a bounded time, until every connection task has ended.
+/// Waits, until `deadline` at most, for every connection task to end.
 ///
 /// The state's last act on shutdown is queueing a farewell for each client;
 /// the connection tasks write it. Returning before they have would let the
 /// runtime drop them first, and clients would see a lost server instead of
 /// the server exiting.
-async fn drain(live: mpsc::Sender<()>, mut drained: mpsc::Receiver<()>) {
+async fn drain(live: mpsc::Sender<()>, drained: mpsc::Receiver<()>, deadline: Instant) {
     // Only the connections' clones may keep the channel open.
     drop(live);
-    // Nothing is ever sent: the receiver sees the end once every sender is
-    // gone, which is when the last connection task finishes.
-    if timeout(DRAIN_TIMEOUT, drained.recv()).await.is_err() {
+    if !ended_by(drained, deadline).await {
         tracing::warn!("connections still open after the shutdown grace period");
     }
+}
+
+/// Waits, until `deadline` at most, for every pane's process to be reaped.
+///
+/// Dropping the state starts each pane's teardown: a hang-up, then a kill
+/// after [`TEARDOWN_GRACE`]. Returning before it finishes would let the
+/// runtime cancel it, leaving a process that ignores the hang-up running.
+async fn panes_reaped(panes: mpsc::Receiver<()>, deadline: Instant) {
+    if !ended_by(panes, deadline).await {
+        tracing::warn!("pane processes still running after the shutdown grace period");
+    }
+}
+
+/// Whether every sender of `holders` was dropped by `deadline`. Nothing is
+/// ever sent on such a channel: it is held only to be dropped.
+async fn ended_by(mut holders: mpsc::Receiver<()>, deadline: Instant) -> bool {
+    timeout_at(deadline, holders.recv()).await.is_ok()
 }
 
 /// Holds the server lock while the socket exists. Dropping it removes the
@@ -449,5 +476,22 @@ mod tests {
         let woken = timeout(Duration::from_secs(10), state_rx.recv()).await;
         let msg = woken.expect("woken in time").expect("inbox open");
         assert!(matches!(msg, StateMsg::OutboxDrained { client: c } if c == client));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_does_not_wait_once_every_pane_is_reaped() {
+        let (pane, panes) = mpsc::channel::<()>(1);
+        drop(pane);
+        let start = Instant::now();
+        assert!(ended_by(panes, start + SHUTDOWN_TIMEOUT).await);
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_stops_waiting_at_the_bound() {
+        let (_stuck, panes) = mpsc::channel::<()>(1);
+        let start = Instant::now();
+        assert!(!ended_by(panes, start + SHUTDOWN_TIMEOUT).await);
+        assert_eq!(start.elapsed(), SHUTDOWN_TIMEOUT);
     }
 }

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use flummux_protocol::Size;
 use flummux_pty::{ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter};
+use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -33,8 +34,8 @@ pub(crate) const INPUT_BACKLOG: usize = 16 * 1024 * 1024;
 /// long each of its reads takes to feed.
 const EXIT_DRAIN: Duration = Duration::from_millis(250);
 /// How long a pane's process gets to react to the hang-up once its handle is
-/// dropped, before it is killed.
-const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
+/// dropped, before its process group is killed.
+pub(crate) const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 
 /// What to run in a pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,8 +81,8 @@ impl ProcessProbe for ForegroundProbe {
 }
 
 /// The way to talk to a running pane. Dropping it ends the pane: the master
-/// closes, which hangs up the child, and a child that ignores the hang-up is
-/// killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
+/// closes, which hangs up the child, and a child that ignores the hang-up has
+/// its process group killed after [`TEARDOWN_GRACE`]. A pane whose process has not started
 /// yet is ended as soon as it starts.
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
@@ -245,12 +246,19 @@ pub(crate) trait PaneSpawner: Send + Sync {
 #[derive(Debug)]
 pub(crate) struct PtySpawner {
     events: mpsc::Sender<PaneEvent>,
+    /// Never sent on. Each pane's read task holds a clone until it ends, once
+    /// its process is reaped or reaping it has failed and been logged, so the
+    /// receiver sees the channel close once this spawner and every pane it
+    /// started are gone.
+    teardowns: mpsc::Sender<()>,
 }
 
 impl PtySpawner {
-    /// A spawner whose panes send their events to `events`.
-    pub(crate) fn new(events: mpsc::Sender<PaneEvent>) -> Self {
-        Self { events }
+    /// A spawner whose panes send their events to `events`. The receiver of
+    /// `teardowns` sees that channel close once this spawner is dropped and
+    /// every pane it started has been torn down.
+    pub(crate) fn new(events: mpsc::Sender<PaneEvent>, teardowns: mpsc::Sender<()>) -> Self {
+        Self { events, teardowns }
     }
 }
 
@@ -284,13 +292,12 @@ impl PaneSpawner for PtySpawner {
         let (reader, writer) = pty.split();
         let (hangup_tx, hangup_rx) = oneshot::channel();
         tokio::spawn(write_task(writer, input, sizes, alive, hangup_tx));
-        tokio::spawn(read_task(
-            pane,
-            reader,
-            child,
-            self.events.clone(),
-            hangup_rx,
-        ));
+        let events = self.events.clone();
+        let teardown = self.teardowns.clone();
+        tokio::spawn(async move {
+            read_task(pane, reader, child, events, hangup_rx).await;
+            drop(teardown);
+        });
         Ok(probe)
     }
 }
@@ -497,37 +504,82 @@ async fn read_task<R: PaneReader>(
     // Release the master before waiting, so a child that is still running is
     // hung up on rather than waited for forever.
     drop(reader);
-    if let Err(err) = reap(&mut child, cancelled).await {
+    let pending_hangup = (!cancelled).then_some(&mut hangup);
+    if let Err(err) = reap(&mut child, pending_hangup).await {
         tracing::warn!(%pane, %err, "waiting for the pane's process failed");
     }
     // The receiver being gone means the server is shutting down.
     let _ = events.send(PaneEvent::Exited { pane }).await;
 }
 
-/// Waits for the pane's process. When the pane was cancelled nobody wants its
+/// Waits for the pane's process. Once the pane is cancelled nobody wants its
 /// output, so a process that outlasts the hang-up and [`TEARDOWN_GRACE`] (one
-/// that ignores `SIGHUP`) is killed rather than waited for forever.
-async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus> {
-    if !cancelled {
-        return child.wait().await;
+/// that ignores `SIGHUP`) has its whole process group killed rather than being
+/// waited for forever. The group is signalled only in that case, while the
+/// leader is still unreaped; the leader is then reaped, so its status is
+/// collected.
+///
+/// `hangup` is the pane's hang-up while it has not fired, or `None` when the
+/// pane is already cancelled. Output can end (EOF or a read error) while the
+/// process runs on, so the pane may still be cancelled during this wait.
+async fn reap(
+    child: &mut Child,
+    hangup: Option<&mut oneshot::Receiver<()>>,
+) -> std::io::Result<ExitStatus> {
+    if let Some(hangup) = hangup {
+        // Only ever resolves with `Err`: the sender is dropped, never used.
+        tokio::select! {
+            status = child.wait() => return status,
+            _ = hangup => {}
+        }
     }
     if let Ok(status) = timeout(TEARDOWN_GRACE, child.wait()).await {
         return status;
     }
-    child.start_kill()?;
+    kill_group(child)?;
     child.wait().await
 }
 
+/// Sends `SIGKILL` to the process group of the pane's process.
+///
+/// The process is a session leader ([`flummux_pty::spawn`]), so its pid names
+/// its group. This is only called while the leader is unreaped, which keeps
+/// that pid from naming anyone else's group. Processes that moved to another
+/// group are not the pane's and are left alone. If the group cannot be
+/// signalled, the leader alone is killed.
+fn kill_group(child: &mut Child) -> std::io::Result<()> {
+    let Some(leader) = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw)
+    else {
+        return Ok(());
+    };
+    if let Err(err) = kill_process_group(leader, Signal::KILL) {
+        tracing::warn!(%err, "cannot kill the pane's process group; killing its leader");
+        return child.start_kill();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "../tests/fifo/mod.rs"]
+mod fifo;
+
 #[cfg(test)]
 mod tests {
+    use std::os::unix::process::ExitStatusExt;
     use std::pin::{Pin, pin};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll, Waker};
     use std::time::Duration;
 
+    use tokio::net::unix::pipe;
+    use tokio::sync::mpsc::error::TryRecvError;
     use tokio::task::JoinHandle;
 
+    use super::fifo::{closed, fifo};
     use super::*;
 
     /// Only a guard against hangs: every wait below ends on a condition.
@@ -575,7 +627,8 @@ mod tests {
             spec,
             io,
         };
-        let probe = PtySpawner::new(events)
+        let (teardowns, _) = mpsc::channel(1);
+        let probe = PtySpawner::new(events, teardowns)
             .spawn(start)
             .expect("spawn succeeds");
         (probe, rx)
@@ -900,7 +953,8 @@ mod tests {
 
     #[tokio::test]
     async fn exits_when_a_descendant_never_stops_writing() {
-        let child = tokio::process::Command::new("/usr/bin/true")
+        let child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
             .spawn()
             .expect("spawn succeeds");
         let (events, mut rx) = mpsc::channel(64);
@@ -985,10 +1039,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn time_waiting_for_a_read_to_be_fed_does_not_count_against_the_exit_drain() {
-        let mut child = tokio::process::Command::new("/usr/bin/true")
-            .spawn()
-            .expect("spawn succeeds");
-        child.wait().await.expect("the child exits");
+        let child = an_exited_child().await;
         let (chunks, reader) = mpsc::unbounded_channel();
         let (events, mut rx) = mpsc::channel(64);
         let (_hangup_tx, hangup_rx) = oneshot::channel();
@@ -1013,11 +1064,106 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropping_handle_ends_a_pane_that_ignores_hangup() {
-        let (handle, mut rx) = start(sh("trap '' HUP; printf R; while :; do sleep 1; done"));
+    async fn closing_a_pane_whose_output_has_ended_still_kills_its_process() {
+        let (_, no_chunks) = mpsc::unbounded_channel();
+        let (events, mut rx) = mpsc::channel(64);
+        let (hangup_tx, hangup_rx) = oneshot::channel();
+        let mut task = pin!(read_task(
+            PANE,
+            Chunks(no_chunks),
+            sleeper(true),
+            events,
+            hangup_rx
+        ));
+        assert!(
+            poll_once(task.as_mut()).is_pending(),
+            "output has ended but the process runs on"
+        );
+        drop(hangup_tx);
+        timeout(GUARD, task)
+            .await
+            .expect("the process is killed, not waited for");
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(PaneEvent::Exited { pane: PANE })
+        ));
+    }
+
+    #[tokio::test]
+    async fn closing_a_pane_kills_the_process_group_of_a_leader_that_ignores_hangup() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = fifo(dir.path());
+        let held = pipe::OpenOptions::new()
+            .open_receiver(&path)
+            .expect("open the FIFO")
+            .into_blocking_fd()
+            .expect("make the FIFO blocking");
+        // The background job stays in the leader's group (no job control in
+        // `sh -c`) and inherits the ignored SIGHUP. It prints `R` only once its
+        // redirection holds the FIFO, and only its death closes it.
+        let script = format!(
+            "trap '' HUP; {{ printf R; sleep 30; }} 3>'{}' & wait",
+            path.display()
+        );
+        let (handle, mut rx) = start(sh(&script));
         collect(&mut rx, Some("R")).await;
+        let all_closed = closed(held);
         drop(handle);
         collect_until_exit(&mut rx).await;
+        let read = timeout(GUARD, all_closed).await;
+        assert_eq!(
+            read.expect("every writer closes the FIFO")
+                .expect("the watcher reports")
+                .expect("read the FIFO"),
+            0
+        );
+    }
+
+    /// A child that has exited and whose exit has already been waited for.
+    async fn an_exited_child() -> Child {
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn succeeds");
+        child.wait().await.expect("the child exits");
+        child
+    }
+
+    fn sleeper(own_group: bool) -> Child {
+        let mut command = tokio::process::Command::new("/bin/sleep");
+        command.arg("1000").kill_on_drop(true);
+        if own_group {
+            command.process_group(0);
+        }
+        command.spawn().expect("spawn sleep")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_outlasts_the_grace_is_killed_and_reaped() {
+        let mut child = sleeper(true);
+        let start = Instant::now();
+        let status = reap(&mut child, None).await.expect("reaped");
+        assert_eq!(start.elapsed(), TEARDOWN_GRACE);
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+    }
+
+    #[tokio::test]
+    async fn a_leader_outside_its_own_group_is_still_killed() {
+        let mut child = sleeper(false);
+        let status = timeout(GUARD, reap(&mut child, None))
+            .await
+            .expect("the leader is killed, not waited for")
+            .expect("reaped");
+        assert_eq!(status.signal(), Some(Signal::KILL.as_raw()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_leader_that_has_exited_is_reaped_without_the_grace() {
+        let mut child = an_exited_child().await;
+        let start = Instant::now();
+        let status = reap(&mut child, None).await.expect("reaped");
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert!(status.success());
     }
 
     #[tokio::test]
@@ -1033,17 +1179,41 @@ mod tests {
         assert!(out.contains(dir.to_str().expect("utf-8 path")), "{out}");
     }
 
+    #[tokio::test]
+    async fn the_spawner_and_each_pane_hold_the_teardown_channel_open() {
+        let (events, _rx) = mpsc::channel(64);
+        let (teardowns, mut reaped) = mpsc::channel(1);
+        let spawner = PtySpawner::new(events, teardowns);
+        // A start whose handle is already gone, like one finishing after shutdown.
+        let _probe = spawner
+            .spawn(a_start(spec(&["/bin/cat"])))
+            .expect("spawn succeeds");
+        drop(spawner);
+        assert!(
+            matches!(reaped.try_recv(), Err(TryRecvError::Empty)),
+            "the pane still holds it"
+        );
+        assert!(
+            timeout(GUARD, reaped.recv())
+                .await
+                .expect("the pane is reaped")
+                .is_none()
+        );
+    }
+
     #[test]
     fn empty_argv_is_rejected() {
         let (events, _rx) = mpsc::channel(1);
-        let result = PtySpawner::new(events).spawn(a_start(spec(&[])));
+        let (teardowns, _) = mpsc::channel(1);
+        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&[])));
         assert!(matches!(result, Err(SpawnError::EmptyCommand)));
     }
 
     #[tokio::test]
     async fn missing_binary_is_an_error_not_a_panic() {
         let (events, _rx) = mpsc::channel(8);
-        let result = PtySpawner::new(events).spawn(a_start(spec(&["/nonexistent"])));
+        let (teardowns, _) = mpsc::channel(1);
+        let result = PtySpawner::new(events, teardowns).spawn(a_start(spec(&["/nonexistent"])));
         assert!(matches!(result, Err(SpawnError::Pty(_))), "{result:?}");
     }
 }

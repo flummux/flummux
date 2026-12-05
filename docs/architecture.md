@@ -353,6 +353,26 @@ state and exits, and the thread ends with the process.
   if its process had exited, and the clients attached to its session are
   told why: with a message on their bottom row or, when that ends the
   session, with an error just before they are detached.
+- Closing a pane closes its PTY master, which hangs up its process. If the
+  process is still running `TEARDOWN_GRACE` (1 s) later, its whole process
+  group gets `SIGKILL` (the process is a session leader, so its pid names the
+  group), and the process is reaped so its exit status is collected.
+  The limit, plainly: the group is signalled only while its leader is
+  unreaped, because only then is its pid sure to still name the pane's group.
+  So when the leader exits within the grace, members of its group that ignore
+  the hang-up are left running. Processes that left the group, such as a
+  shell's jobs under job control or anything that called `setsid`, are not
+  the pane's and are not killed.
+  When the server stops it closes every pane this way, including a pane
+  whose start finishes after the stop, and waits for their teardown together
+  with its clients' farewells, for at most 2 s in all after its state stops.
+  A process that cannot be killed (stuck in the kernel) does not hold the
+  exit beyond that. Nor does a start still in flight at the bound: it is
+  abandoned with the server, so a process it starts after that has no
+  owner, and if it ignores the hang-up it is left running. The wait ends
+  the same way whether each teardown reaped its process or failed to (a
+  failure is logged), so the server exiting does not prove every pane's
+  process is gone.
 - A one-shot command-line request that creates a pane (`flummux
   split-window`, `new-window`, `new -d`) is answered once the pane's process
   has started or failed to, as `source-file` is answered once its file is
@@ -360,7 +380,8 @@ state and exits, and the thread ends with the process.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for agents, by `pane-limit`. A start
-  whose directory is on a hung mount holds one blocking thread for good.
+  whose directory is on a hung mount holds one blocking thread for good,
+  though it does not keep the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
