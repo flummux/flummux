@@ -13,7 +13,10 @@ for root in crates/*/src/lib.rs crates/*/src/main.rs; do
         status=1
     fi
 done
-if grep -rnw --exclude=spawn.rs --exclude=foreground.rs unsafe crates/flummux-pty/src >&2; then
+if find crates/flummux-pty/src -name '*.rs' \
+    ! -path crates/flummux-pty/src/spawn.rs \
+    ! -path crates/flummux-pty/src/foreground.rs \
+    -exec grep -nw unsafe {} + >&2; then
     echo "flummux-pty: unsafe outside src/spawn.rs and src/foreground.rs" >&2
     status=1
 fi
