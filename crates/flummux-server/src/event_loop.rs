@@ -24,12 +24,17 @@ use crate::pty::{PaneEvent, ProcessProbe, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
 use crate::state::{Effect, ReloadEnv, StartReply, State};
 
-/// How many messages may queue for the state task.
+/// How many messages may queue for the state task. Pane output takes at most
+/// one slot per pane, because a pane's reader has one read in flight (see
+/// `read_task`), so a flood does not fill the inbox: a keystroke waits behind
+/// at most one read per pane with output.
 pub(crate) const INBOX: usize = 1024;
 /// How many messages other than frames may queue for one client before more
 /// are refused; a client's frames take one slot (see `outbox`).
 pub(crate) const OUTBOX: usize = 64;
-/// How many pane events may queue before pane readers wait.
+/// How many pane events may queue before pane readers wait. The same gate
+/// holds here: the forwarder holds at most one `Output` per pane (and its
+/// `Exited`), so it waits only when the inbox is full.
 const PANE_EVENTS: usize = 64;
 /// The size a client is registered with until it attaches with its real one.
 const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
@@ -190,8 +195,8 @@ enum Flow {
 /// Pane output is fed in turns of bounded work, and panes with backlogs
 /// take turns in the order their reads came. Within a batch, turns and
 /// messages alternate, so a keystroke, a command or another pane's output
-/// waits for at most one turn, besides the turn a newly arrived read takes
-/// as it is handled. While a backlog is left, the loop yields to the runtime
+/// waits for one turn for each message ahead of it in the batch, besides the
+/// turn each newly arrived read ahead of it takes as it is handled. While a backlog is left, the loop yields to the runtime
 /// between batches and then goes on at once: with the next message if there
 /// is one, else with a [`StateMsg::Turn`].
 ///

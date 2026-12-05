@@ -106,6 +106,17 @@ pub enum ServeError {
 /// Only one server runs per set of paths: the lock file decides which, and
 /// only its holder touches the socket.
 ///
+/// # Latency
+///
+/// Drive this with `Runtime::block_on`, as the `flummux` binary does, not as
+/// a task spawned on a worker. The state task wakes pane writers in the
+/// middle of a batch, and a task woken from a worker waits in that worker's
+/// LIFO slot, which other workers cannot steal, until the batch ends (up to
+/// `MAX_FRAME_GAP` plus a render). From a keystroke being handled to its
+/// bytes on the PTY, p99 was under 0.6 ms under `block_on` and 17.6 ms with
+/// `serve` spawned on a worker (the #36 REP flood at 500x200). This is
+/// documented, not enforced.
+///
 /// # Errors
 ///
 /// [`ServeError`] if the directory is unsafe or the lock or socket cannot be
