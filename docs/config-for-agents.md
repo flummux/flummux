@@ -230,13 +230,20 @@ may run a kind is decided by the list it is in, else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `new-session`, `split-window`, `new-window`, `resize-pane`, `zoom-pane`, `scroll-pane`, `break-pane` | allowed (`break-pane` also needs `select-window` unless it keeps focus) |
-| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `kill-pane`, `display-message` | denied |
+| `new-session`, `split-window`, `new-window` | allowed anywhere |
+| `resize-pane`, `zoom-pane`, `scroll-pane`, `break-pane`, `kill-pane` | allowed on panes you created, denied on others (`break-pane` also needs `select-window` unless it keeps focus) |
+| `attach-client`, `detach-client`, `resize-client`, `select-pane`, `select-window`, `display-message` | denied |
 | `send-input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `source-file` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
 `zoom-pane` is a kind name, not a command line. Its command line is
-`resize-pane -Z`. The kind of `split-window` is `split-window`.
+`resize-pane -Z`. The kind of `split-window` is `split-window`. To zoom in you
+need to have created every pane the zoom hides; to zoom out, the zoomed pane.
+
+A split, resize, kill or break that would unzoom a pane you did not create is
+denied as `zoom-pane`. `pane-limit` caps the panes you own. A program exiting
+in a hidden pane unzooms its window, as in tmux, and the policy does not govern
+a program exiting.
 
 What the lists mean for you:
 

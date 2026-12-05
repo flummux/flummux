@@ -319,8 +319,9 @@ for at least 1 ms so that reports split across two reads stay whole.
 ## Letting agents do more
 
 AI agents are subject to a policy that is safe by default. They may create
-sessions, windows and panes, resize and zoom panes, and type into panes they
-created. They may not move your focus or control your terminal. The policy
+sessions, windows and panes, and type into, resize, zoom, scroll, break out and
+close panes they created. They may not move your focus, change or close your
+panes, or control your terminal. The policy
 covers what an agent does through its flummux tools, not what a shell in a pane
 can run with the `flummux` command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
@@ -356,7 +357,7 @@ safe, and keeps the default for the rest:
 
 ```toml
 [agents]
-deny = ["new-session", "new-window", "resize-pane", "zoom-pane"]
+deny = ["new-session", "new-window", "resize-pane", "zoom-pane", "scroll-pane", "break-pane", "kill-pane"]
 ```
 
 Agents can still run `split-window`, and still type into their own panes

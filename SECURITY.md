@@ -36,10 +36,11 @@ through, and it is tested there.
 
 Once agents connect, by default:
 
-- They may create sessions, windows and panes, and resize, zoom, scroll and
-  break panes.
+- They may create sessions, windows and panes, up to `pane-limit` panes each,
+  and resize, zoom, scroll, break out and close the panes they created.
 - They may not attach, detach or resize clients, move a person's focus between
-  panes or windows, kill panes or show messages on a person's screen.
+  panes or windows, change or close a pane they did not create, or show
+  messages on a person's screen.
 - They type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
