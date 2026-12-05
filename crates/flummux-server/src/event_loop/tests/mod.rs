@@ -10,12 +10,11 @@ use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
 use crate::model::PaneId;
-use crate::pty::PaneRequest;
 use crate::render::PULSE_TICKS;
 use crate::settings::ServerConfig;
 use crate::testing::{
-    Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running, key_table,
-    test_config,
+    FakePane, Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running,
+    key_table, test_config,
 };
 
 /// Only a guard against hangs: every wait below ends on a condition.
@@ -126,23 +125,15 @@ impl Rig {
     }
 
     /// Connects client 1 to a new session and takes the first pane's
-    /// request queue.
-    async fn create_with_pane(
-        &self,
-    ) -> (mpsc::Receiver<ServerMessage>, mpsc::Receiver<PaneRequest>) {
+    /// writer end.
+    async fn create_with_pane(&self) -> (mpsc::Receiver<ServerMessage>, FakePane) {
         let rx = self.create(1).await;
         (rx, self.pane(PANE))
     }
 
     /// Like [`Rig::create_with_pane`], then splits the pane left/right and
-    /// takes the new pane's request queue too.
-    async fn create_split(
-        &self,
-    ) -> (
-        mpsc::Receiver<ServerMessage>,
-        mpsc::Receiver<PaneRequest>,
-        mpsc::Receiver<PaneRequest>,
-    ) {
+    /// takes the new pane's writer end too.
+    async fn create_split(&self) -> (mpsc::Receiver<ServerMessage>, FakePane, FakePane) {
         let (rx, first) = self.create_with_pane().await;
         self.input(1, b"\x02%").await;
         self.settle().await;
@@ -154,8 +145,8 @@ impl Rig {
         self.request(n, ClientMessage::Input(bytes.to_vec())).await;
     }
 
-    /// Takes `pane`'s request queue from the fake spawner.
-    fn pane(&self, pane: PaneId) -> mpsc::Receiver<PaneRequest> {
+    /// Takes `pane`'s writer end from the fake spawner.
+    fn pane(&self, pane: PaneId) -> FakePane {
         let mut receivers = self.receivers.lock().unwrap();
         receivers.remove(&pane).expect("pane was spawned")
     }
@@ -247,15 +238,10 @@ async fn frame(rx: &mut mpsc::Receiver<ServerMessage>) -> FrameUpdate {
     }
 }
 
-/// The next bytes written to a pane, skipping resizes.
-async fn next_write(rx: &mut mpsc::Receiver<PaneRequest>) -> Vec<u8> {
-    loop {
-        let request = timeout(GUARD, rx.recv()).await.expect("request in time");
-        match request.expect("pane queue open") {
-            PaneRequest::Write(bytes) => return bytes,
-            PaneRequest::Resize(_) => {}
-        }
-    }
+/// The next bytes written to a pane.
+async fn next_write(pane: &mut FakePane) -> Vec<u8> {
+    let write = timeout(GUARD, pane.next_write()).await;
+    write.expect("write in time").expect("pane queue open")
 }
 
 fn text(run: &CellRun) -> String {

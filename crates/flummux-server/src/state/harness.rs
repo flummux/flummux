@@ -12,9 +12,10 @@ use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
+pub(super) use crate::pty::SpawnError;
 use crate::pty::SpawnSpec;
-pub(super) use crate::pty::{PaneRequest, SpawnError};
 use crate::settings::ServerConfig;
+pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, fake_state_running, test_config,
 };
@@ -84,7 +85,7 @@ impl Harness {
     }
 
     /// Client 1 (80x24) attached to session `a`, whose pane queue holds
-    /// `capacity` requests. The receiver is client 1's outbox.
+    /// `capacity` writes. The receiver is client 1's outbox.
     pub(super) fn viewing(capacity: usize) -> (Harness, mpsc::Receiver<ServerMessage>) {
         Harness::viewing_sized(capacity, Size::new(80, 24))
     }
@@ -149,11 +150,17 @@ impl Harness {
         self.run(human(n), cmd)
     }
 
-    /// Everything queued for `pane` so far.
+    /// What the state sent `pane` since the last look: its writes in order,
+    /// then its newest size if it was sent one. Sizes travel apart from
+    /// writes, so their order against the writes is not recorded, and several
+    /// sizes sent between looks show as the newest only.
     pub(super) fn requests(&self, pane: u32) -> Vec<PaneRequest> {
-        let mut receivers = self.receivers.lock().unwrap();
-        let rx = receivers.get_mut(&PaneId(pane)).unwrap();
-        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+        self.receivers
+            .lock()
+            .unwrap()
+            .get_mut(&PaneId(pane))
+            .unwrap()
+            .take()
     }
 
     /// What was typed into `%n` since the last look.
@@ -177,11 +184,6 @@ impl Harness {
     pub(super) fn pane(&self, n: u32) -> &Pane {
         let loc = self.state.locate(PaneId(n)).unwrap();
         &self.state.sessions[&loc.session].windows[&loc.window].panes[&PaneId(n)]
-    }
-
-    /// Whether session `$n` has a pane resize waiting to be retried.
-    pub(super) fn resize_pending(&self, n: u32) -> bool {
-        self.state.sessions[&SessionId(n)].resize_pending
     }
 
     /// Session `$n`.

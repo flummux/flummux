@@ -3,7 +3,7 @@ use flummux_protocol::Color;
 use super::keys::{assert_no_write, cell_at};
 
 use super::*;
-use crate::testing::{config_from, load_error};
+use crate::testing::{PaneRequest, config_from, load_error};
 
 /// A reload result. No reload was requested through a command, so the
 /// current request is number 0.
@@ -83,11 +83,6 @@ async fn reload_forwards_the_bytes_of_a_half_typed_root_key() {
     assert_eq!(next_write(&mut pane).await, b"\x1b[1;");
 }
 
-/// Everything queued for a pane so far.
-fn queued(pane: &mut mpsc::Receiver<PaneRequest>) -> Vec<PaneRequest> {
-    std::iter::from_fn(|| pane.try_recv().ok()).collect()
-}
-
 #[tokio::test]
 async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
     const C_LEFT: &[u8] = b"\x1b[1;5D";
@@ -97,16 +92,16 @@ async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
     rig.input(2, b"\x02").await;
     rig.input(2, C_LEFT).await;
     rig.settle().await;
-    assert!(!queued(&mut second).is_empty(), "the border moved");
-    queued(&mut first);
+    assert!(!second.take().is_empty(), "the border moved");
+    first.take();
     rig.send(loaded(Ok(config_from(
         "[options]\npane-border-style = \"fg=red\"\n",
     ))))
     .await;
     rig.input(2, C_LEFT).await;
     rig.settle().await;
-    assert_eq!(queued(&mut second), [PaneRequest::Write(C_LEFT.to_vec())]);
-    assert_eq!(queued(&mut first), []);
+    assert_eq!(second.take(), [PaneRequest::Write(C_LEFT.to_vec())]);
+    assert_eq!(first.take(), []);
 }
 
 #[tokio::test]

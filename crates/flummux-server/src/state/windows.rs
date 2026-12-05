@@ -204,12 +204,12 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::super::harness::{
-        CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
+        CWD, Command, Harness, P0, P1, P2, P3, PaneRequest, Policy, SpawnError, agent, drain,
+        human, new_window,
     };
     use super::*;
     use crate::command::{Axis, CommandKind};
     use crate::policy::Denied;
-    use crate::pty::PaneRequest;
 
     const W0: WindowId = WindowId(0);
     const W1: WindowId = WindowId(1);

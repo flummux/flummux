@@ -48,9 +48,9 @@ struct Fixture {
     _viewer: mpsc::Receiver<ServerMessage>,
     /// Client 2's outbox: where its results arrive.
     cli: mpsc::Receiver<ServerMessage>,
-    first: mpsc::Receiver<PaneRequest>,
-    second: mpsc::Receiver<PaneRequest>,
-    third: mpsc::Receiver<PaneRequest>,
+    first: FakePane,
+    second: FakePane,
+    third: FakePane,
 }
 
 impl Fixture {
@@ -98,7 +98,7 @@ async fn row(
 ) -> (
     mpsc::Receiver<ServerMessage>,
     mpsc::Receiver<ServerMessage>,
-    Vec<mpsc::Receiver<PaneRequest>>,
+    Vec<FakePane>,
 ) {
     let (viewer, first) = rig.create_with_pane().await;
     let mut queues = vec![first];
@@ -230,7 +230,7 @@ async fn cli_source_file_reports_a_bad_file() {
 async fn solo() -> (
     Rig,
     mpsc::Receiver<ServerMessage>,
-    mpsc::Receiver<PaneRequest>,
+    FakePane,
     mpsc::Receiver<ServerMessage>,
 ) {
     let rig = Rig::start();

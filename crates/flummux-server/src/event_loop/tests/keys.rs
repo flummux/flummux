@@ -2,7 +2,7 @@ use super::*;
 use flummux_protocol::Cell;
 
 use crate::clock::Clock;
-use crate::testing::fake_state;
+use crate::testing::{PaneRequest, fake_state};
 
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut mpsc::Receiver<ServerMessage>, input: &[u8]) {
@@ -32,8 +32,8 @@ fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
 }
 
 /// Asserts that nothing has been written to `pane` so far.
-pub(super) fn assert_no_write(pane: &mut mpsc::Receiver<PaneRequest>) {
-    while let Ok(request) = pane.try_recv() {
+pub(super) fn assert_no_write(pane: &mut FakePane) {
+    for request in pane.take() {
         assert!(matches!(request, PaneRequest::Resize(_)), "{request:?}");
     }
 }
@@ -186,11 +186,11 @@ async fn root_binding_runs_without_the_prefix_and_other_input_passes() {
     assert_no_write(&mut first);
 }
 
-/// Drains `pane` and counts the resizes it was asked for.
-fn resizes(pane: &mut mpsc::Receiver<PaneRequest>) -> usize {
-    std::iter::from_fn(|| pane.try_recv().ok())
-        .filter(|request| matches!(request, PaneRequest::Resize(_)))
-        .count()
+/// Drains `pane` and says whether it was sent a size since the last look.
+fn resized(pane: &mut FakePane) -> bool {
+    pane.take()
+        .iter()
+        .any(|request| matches!(request, PaneRequest::Resize(_)))
 }
 
 #[tokio::test]
@@ -200,17 +200,18 @@ async fn repeatable_key_needs_no_prefix_within_repeat_time() {
     rig.input(1, b"\x02\"").await;
     rig.settle().await;
     let mut split = rig.pane(PaneId(1));
-    resizes(&mut split);
+    resized(&mut split);
     rig.input(1, b"\x02\x1b[1;5A").await;
     rig.settle().await;
+    assert!(resized(&mut split));
     rig.clock.advance(Duration::from_millis(100));
     rig.input(1, b"\x1b[1;5B").await;
     rig.settle().await;
-    assert_eq!(resizes(&mut split), 2);
+    assert!(resized(&mut split));
     rig.clock.advance(Duration::from_millis(501));
     rig.input(1, b"\x1b[1;5B").await;
     rig.settle().await;
-    assert_eq!(resizes(&mut split), 0);
+    assert!(!resized(&mut split));
 }
 
 fn attach_client(state: &mut State) -> (ClientId, mpsc::Receiver<ServerMessage>) {
@@ -313,13 +314,7 @@ const VIM_AWARE_H: &str =
 
 /// A rig with a split session, `%1` active, whose panes report `process` and
 /// where `h` is [`VIM_AWARE_H`].
-async fn vim_aware_rig(
-    process: Option<&str>,
-) -> (
-    Rig,
-    mpsc::Receiver<PaneRequest>,
-    mpsc::Receiver<PaneRequest>,
-) {
+async fn vim_aware_rig(process: Option<&str>) -> (Rig, FakePane, FakePane) {
     let rig = Rig::start_keyed(keyed("C-b", "none", &[("h", VIM_AWARE_H)]));
     *rig.foreground.lock().unwrap() = process.map(str::to_owned);
     let (_rx, first, second) = rig.create_split().await;

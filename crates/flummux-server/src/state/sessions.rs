@@ -41,7 +41,6 @@ impl State {
             last_window: None,
             size,
             cwd,
-            resize_pending: false,
             dirty: false,
         };
         self.sessions.insert(id, session);

@@ -6,7 +6,6 @@ use super::{Start, State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
 use crate::model::{Pane, PaneId, Window};
-use crate::pty::PaneRequest;
 
 impl State {
     pub(super) fn send_input(
@@ -17,7 +16,7 @@ impl State {
         let target = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
-        match target.handle.tx.try_send(PaneRequest::Write(bytes)) {
+        match target.handle.input.try_send(bytes) {
             Ok(()) => Ok(Outcome::InputSent),
             Err(TrySendError::Full(_)) => Err(CommandError::PaneBusy(pane)),
             Err(TrySendError::Closed(_)) => Err(CommandError::PaneNotFound(pane)),
@@ -164,8 +163,8 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        CWD, Command, Harness, P0, P1, P2, P3, Policy, SpawnError, agent, drain, human, new_window,
-        split, type_into,
+        CWD, Command, Harness, P0, P1, P2, P3, PaneRequest, Policy, SpawnError, agent, drain,
+        human, new_window, split, type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};

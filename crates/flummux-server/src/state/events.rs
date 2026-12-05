@@ -16,7 +16,6 @@ use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Highlight, Message, PaneId, SessionId};
-use crate::pty::PaneRequest;
 use crate::render::{Look, PULSE_TICKS, PaneView, Pulse, View, compose, diff, overlay_message};
 use crate::screen::PaneModes;
 
@@ -415,7 +414,7 @@ impl State {
         if replies.is_empty() {
             return;
         }
-        match target.handle.tx.try_send(PaneRequest::Write(replies)) {
+        match target.handle.input.try_send(replies) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 tracing::warn!(%pane, "pane queue full; terminal reply dropped");
@@ -492,7 +491,6 @@ impl State {
     /// event (closed outboxes, undeliverable `Detached`). Returns whether any
     /// were removed.
     pub(crate) fn render_dirty(&mut self) -> bool {
-        self.retry_resizes();
         let mut removed = false;
         // Removing a client can resize its session, which marks every other
         // viewer as needing a redraw; render again so that redraw is not left
@@ -503,18 +501,6 @@ impl State {
                 return removed;
             }
             removed = true;
-        }
-    }
-
-    /// Offers again every pane resize that found its pane's queue full.
-    fn retry_resizes(&mut self) {
-        let pending: Vec<SessionId> = self
-            .sessions
-            .values_mut()
-            .filter_map(|s| std::mem::take(&mut s.resize_pending).then_some(s.id))
-            .collect();
-        for session in pending {
-            self.sync_panes(session);
         }
     }
 
@@ -584,11 +570,9 @@ impl State {
     }
 
     /// Whether the state needs ticks: a highlight pulses in some session's
-    /// visible window, or a pane resize is waiting for room in its pane's
-    /// queue, which each render retries.
+    /// visible window.
     pub(crate) fn is_animating(&self) -> bool {
         self.pulsing_sessions().next().is_some()
-            || self.sessions.values().any(|session| session.resize_pending)
     }
 
     /// The sessions whose visible window has a highlight still pulsing.

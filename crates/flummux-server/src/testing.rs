@@ -5,19 +5,57 @@ use std::sync::{Arc, Mutex};
 
 use flummux_config::{BindingSpec, Config, Origin, Table};
 use flummux_protocol::Size;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::bindings::KeyTable;
 pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
-use crate::pty::{PaneHandle, PaneRequest, PaneSpawner, ProcessProbe, SpawnError, SpawnSpec};
+use crate::pty::{PaneHandle, PaneSpawner, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
-/// The request queue of every pane the fake started.
-pub(crate) type Receivers = Arc<Mutex<HashMap<PaneId, mpsc::Receiver<PaneRequest>>>>;
+/// The writer's end of every pane the fake started.
+pub(crate) type Receivers = Arc<Mutex<HashMap<PaneId, FakePane>>>;
+
+/// What the state sent a fake pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PaneRequest {
+    /// Bytes typed into the pane.
+    Write(Vec<u8>),
+    /// The pane's new terminal size.
+    Resize(Size),
+}
+
+/// The writer's end of a fake pane: its queued input and its size, which the
+/// test reads in place of a writer task.
+#[derive(Debug)]
+pub(crate) struct FakePane {
+    input: mpsc::Receiver<Vec<u8>>,
+    size: watch::Receiver<Size>,
+}
+
+impl FakePane {
+    /// The writes queued since the last look, in order, then the newest size
+    /// if one was sent since the last look.
+    pub(crate) fn take(&mut self) -> Vec<PaneRequest> {
+        let mut requests: Vec<PaneRequest> = std::iter::from_fn(|| self.input.try_recv().ok())
+            .map(PaneRequest::Write)
+            .collect();
+        let size = self.size.borrow_and_update();
+        if size.has_changed() {
+            requests.push(PaneRequest::Resize(*size));
+        }
+        requests
+    }
+
+    /// The next write, waiting for one; `None` once the pane's handle is
+    /// gone and its queue is empty.
+    pub(crate) async fn next_write(&mut self) -> Option<Vec<u8>> {
+        self.input.recv().await
+    }
+}
 
 /// What every fake pane reports as its foreground process, which the test
 /// may change at any time.
@@ -33,7 +71,7 @@ impl ProcessProbe for FixedProbe {
     }
 }
 
-/// Records spawns and keeps each pane's request receiver for the test.
+/// Records spawns and keeps each pane's writer end for the test.
 struct FakeSpawner {
     capacity: usize,
     foreground: Foreground,
@@ -49,11 +87,16 @@ impl PaneSpawner for FakeSpawner {
         size: Size,
     ) -> Result<PaneHandle, SpawnError> {
         spec.check()?;
-        let (tx, rx) = mpsc::channel(self.capacity);
-        let (handle, _alive_rx) =
-            PaneHandle::new(tx, Box::new(FixedProbe(Arc::clone(&self.foreground))));
+        let (input_tx, input) = mpsc::channel(self.capacity);
+        let (size_tx, size_rx) = watch::channel(size);
+        let probe = Box::new(FixedProbe(Arc::clone(&self.foreground)));
+        let (handle, _alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
         self.spawned.lock().unwrap().push((pane, spec, size));
-        self.receivers.lock().unwrap().insert(pane, rx);
+        let fake = FakePane {
+            input,
+            size: size_rx,
+        };
+        self.receivers.lock().unwrap().insert(pane, fake);
         Ok(handle)
     }
 }
@@ -63,8 +106,8 @@ pub(crate) fn test_config() -> ServerConfig {
     ServerConfig::defaults(Some("/bin/sh"))
 }
 
-/// A state run by `config` whose panes are fakes with request queues of
-/// `capacity`, and the clock the state reads.
+/// A state run by `config` whose panes are fakes with input queues of
+/// `capacity` writes, and the clock the state reads.
 pub(crate) fn fake_state(
     config: ServerConfig,
     capacity: usize,

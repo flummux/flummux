@@ -10,14 +10,14 @@ use flummux_protocol::Size;
 use flummux_pty::{ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::model::PaneId;
 
 /// The largest chunk of output sent in one [`PaneEvent::Output`].
 const MAX_CHUNK: usize = 64 * 1024;
-/// How many requests may queue for a pane before senders wait.
+/// How many writes may queue for a pane before it is busy.
 const REQUEST_QUEUE: usize = 256;
 /// How long to keep collecting output after the pane's process has exited, for
 /// a descendant that still holds the slave open.
@@ -51,21 +51,6 @@ impl SpawnSpec {
     }
 }
 
-/// An instruction for a running pane.
-///
-/// Queue discipline: the state loop must only ever `try_send` on a pane's
-/// request queue, never `.await` a send. The reader task can be blocked on the
-/// state inbox while the loop is busy, and the writer on a child that is not
-/// reading; an awaited send from the loop could close that cycle and stall the
-/// whole server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PaneRequest {
-    /// Bytes to type into the pane.
-    Write(Vec<u8>),
-    /// Change the pane's terminal size.
-    Resize(Size),
-}
-
 /// Names the process in a pane's foreground. A trait so state tests can say
 /// what a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
@@ -85,9 +70,19 @@ impl ProcessProbe for ForegroundProbe {
 /// killed after [`TEARDOWN_GRACE`].
 #[derive(Debug)]
 pub(crate) struct PaneHandle {
-    /// Requests for the pane's writer task. Use `try_send` only (see
-    /// [`PaneRequest`]).
-    pub(crate) tx: mpsc::Sender<PaneRequest>,
+    /// Bytes for the pane's writer task to type into the pane, in order.
+    ///
+    /// Queue discipline: the state loop must only ever `try_send` here, never
+    /// `.await` a send. The reader task can be blocked on the state inbox
+    /// while the loop is busy, and the writer on a child that is not reading;
+    /// an awaited send from the loop could close that cycle and stall the
+    /// whole server.
+    pub(crate) input: mpsc::Sender<Vec<u8>>,
+    /// The pane's terminal size, for the writer task to apply to the PTY.
+    /// Only the newest size counts: one sent before the writer applies the
+    /// previous replaces it. `send` never waits, and it fails only once the
+    /// writer is gone.
+    pub(crate) size: watch::Sender<Size>,
     /// Names the process the pane is running.
     pub(crate) probe: Box<dyn ProcessProbe>,
     /// Dropped with the handle. The writer watches it separately from the
@@ -97,17 +92,19 @@ pub(crate) struct PaneHandle {
 }
 
 impl PaneHandle {
-    /// A handle that sends requests on `tx` and asks `probe` what the pane
-    /// runs. Also returns the receiver that resolves (with an error) when the
-    /// handle drops, for the writer task.
+    /// A handle that sends input on `input`, sizes on `size`, and asks
+    /// `probe` what the pane runs. Also returns the receiver that resolves
+    /// (with an error) when the handle drops, for the writer task.
     pub(crate) fn new(
-        tx: mpsc::Sender<PaneRequest>,
+        input: mpsc::Sender<Vec<u8>>,
+        size: watch::Sender<Size>,
         probe: Box<dyn ProcessProbe>,
     ) -> (PaneHandle, oneshot::Receiver<()>) {
         let (alive_tx, alive_rx) = oneshot::channel();
         (
             PaneHandle {
-                tx,
+                input,
+                size,
                 probe,
                 _alive: alive_tx,
             },
@@ -200,10 +197,11 @@ impl PaneSpawner for PtySpawner {
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
         let probe = Box::new(pty.foreground());
         let (reader, writer) = pty.split();
-        let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
+        let (input_tx, input_rx) = mpsc::channel(REQUEST_QUEUE);
+        let (size_tx, size_rx) = watch::channel(size);
         let (hangup_tx, hangup_rx) = oneshot::channel();
-        let (handle, alive_rx) = PaneHandle::new(tx, probe);
-        tokio::spawn(write_task(writer, rx, alive_rx, hangup_tx));
+        let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
+        tokio::spawn(write_task(writer, input_rx, size_rx, alive_rx, hangup_tx));
         tokio::spawn(read_task(
             pane,
             reader,
@@ -218,15 +216,18 @@ impl PaneSpawner for PtySpawner {
 /// What the write task needs from a pane's input side. A trait only so tests
 /// can stall a write at a known point; production has one implementation.
 trait PaneWriter: Send {
-    /// Writes all of `bytes`, waiting while the child is not reading.
-    fn write_all(&mut self, bytes: &[u8]) -> impl Future<Output = Result<(), String>> + Send;
+    /// Makes one write of a prefix of `bytes`, waiting while the child is not
+    /// reading, and returns how many bytes it took.
+    ///
+    /// Cancel safe: dropped before it completes, it has written nothing.
+    fn write(&mut self, bytes: &[u8]) -> impl Future<Output = Result<usize, String>> + Send;
     /// Changes the terminal size.
     fn resize(&self, size: PtySize) -> Result<(), String>;
 }
 
 impl PaneWriter for PtyWriter {
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), String> {
-        AsyncWriteExt::write_all(self, bytes)
+    async fn write(&mut self, bytes: &[u8]) -> Result<usize, String> {
+        AsyncWriteExt::write(self, bytes)
             .await
             .map_err(|e| e.to_string())
     }
@@ -236,42 +237,80 @@ impl PaneWriter for PtyWriter {
     }
 }
 
-/// Applies requests until the handle is dropped or the PTY stops accepting
-/// them. Dropping `hangup` on the way out tells the reader to let go of the
-/// master: it holds the other half, so without that the master would stay open
-/// and the child would never see a hang-up.
+/// Types `input` into the pane and applies the newest of `sizes`, until the
+/// handle is dropped or the PTY stops accepting either. A size is applied
+/// before the next write starts and while a write waits on the child, so
+/// input the child is not reading never holds it back. Dropping `hangup` on
+/// the way out tells the reader to let go of the master: it holds the other
+/// half, so without that the master would stay open and the child would
+/// never see a hang-up.
 async fn write_task<W: PaneWriter>(
     mut writer: W,
-    mut requests: mpsc::Receiver<PaneRequest>,
+    mut input: mpsc::Receiver<Vec<u8>>,
+    mut sizes: watch::Receiver<Size>,
     mut handle_dropped: oneshot::Receiver<()>,
     hangup: oneshot::Sender<()>,
 ) {
     let _hangup = hangup;
     loop {
-        // Dropping the handle abandons queued requests and an in-flight write
+        // Dropping the handle abandons queued input and an in-flight write
         // alike: the pane is going away, so nobody wants them delivered.
-        let request = tokio::select! {
-            biased;
-            _ = &mut handle_dropped => break,
-            request = requests.recv() => request,
-        };
-        let Some(request) = request else { break };
-        let apply = async {
-            match request {
-                PaneRequest::Write(bytes) => writer.write_all(&bytes).await,
-                PaneRequest::Resize(size) => writer.resize(pty_size(size)),
-            }
-        };
         let result = tokio::select! {
             biased;
             _ = &mut handle_dropped => break,
-            result = apply => result,
+            Ok(()) = sizes.changed() => apply_size(&writer, &mut sizes),
+            bytes = input.recv() => {
+                let Some(bytes) = bytes else { break };
+                match write_through(&mut writer, &bytes, &mut sizes, &mut handle_dropped).await {
+                    Ok(Delivery::Written) => Ok(()),
+                    Ok(Delivery::Abandoned) => break,
+                    Err(err) => Err(err),
+                }
+            }
         };
         if let Err(err) = result {
             tracing::warn!(%err, "pane request failed; closing the pane's input");
             break;
         }
     }
+}
+
+/// How a write handed to [`write_through`] ended.
+enum Delivery {
+    /// Every byte reached the PTY.
+    Written,
+    /// The handle dropped before the write finished.
+    Abandoned,
+}
+
+/// Applies the newest size in `sizes` to the PTY, marking it seen.
+fn apply_size<W: PaneWriter>(writer: &W, sizes: &mut watch::Receiver<Size>) -> Result<(), String> {
+    let size = *sizes.borrow_and_update();
+    writer.resize(pty_size(size))
+}
+
+/// Writes all of `bytes`, applying any size that arrives while the child is
+/// not reading. Only one cancel-safe [`PaneWriter::write`] is in flight at a
+/// time, so whatever a cancelled write took is never written twice.
+async fn write_through<W: PaneWriter>(
+    writer: &mut W,
+    bytes: &[u8],
+    sizes: &mut watch::Receiver<Size>,
+    handle_dropped: &mut oneshot::Receiver<()>,
+) -> Result<Delivery, String> {
+    let mut offset = 0;
+    while offset < bytes.len() {
+        tokio::select! {
+            biased;
+            _ = &mut *handle_dropped => return Ok(Delivery::Abandoned),
+            Ok(()) = sizes.changed() => apply_size(writer, sizes)?,
+            written = writer.write(&bytes[offset..]) => match written? {
+                0 => return Err("the pane accepted no input".to_owned()),
+                n => offset += n,
+            },
+        }
+    }
+    Ok(Delivery::Written)
 }
 
 /// What the read task needs from a pane's output side. A trait only so tests
@@ -374,6 +413,8 @@ async fn reap(child: &mut Child, cancelled: bool) -> std::io::Result<ExitStatus>
 mod tests {
     use std::time::Duration;
 
+    use tokio::task::JoinHandle;
+
     use super::*;
     use crate::testing::FixedProbe;
 
@@ -445,10 +486,10 @@ mod tests {
         let (handle, mut rx) = start(sh("stty size; read _; stty size"));
         // Resizing before the first `stty` has run would race it.
         collect(&mut rx, Some("24 80")).await;
-        let resize = PaneRequest::Resize(Size::new(100, 30));
-        handle.tx.send(resize).await.expect("pane is listening");
-        let newline = PaneRequest::Write(b"\n".to_vec());
-        handle.tx.send(newline).await.expect("pane is listening");
+        let resize = handle.size.send(Size::new(100, 30));
+        resize.expect("pane is listening");
+        let newline = handle.input.send(b"\n".to_vec()).await;
+        newline.expect("pane is listening");
         assert!(collect_until_exit(&mut rx).await.contains("30 100"));
     }
 
@@ -459,45 +500,190 @@ mod tests {
         collect_until_exit(&mut rx).await;
     }
 
-    /// A writer whose first write signals that it started and then never
-    /// completes, like a write to a child that is not reading.
-    struct Stalled(Option<oneshot::Sender<()>>);
-
-    impl PaneWriter for Stalled {
-        async fn write_all(&mut self, _: &[u8]) -> Result<(), String> {
-            if let Some(started) = self.0.take() {
-                let _ = started.send(());
-            }
-            std::future::pending().await
-        }
-
-        fn resize(&self, _: PtySize) -> Result<(), String> {
-            Ok(())
-        }
+    /// Starts a write task on `w` with a fresh handle, and returns the
+    /// handle, the task and what the task drops to hang up the reader.
+    ///
+    /// The task first runs at the test's first `.await`: tests run on one
+    /// thread, so whatever the test sends before then is already waiting.
+    fn writer<W: PaneWriter + 'static>(
+        w: W,
+    ) -> (PaneHandle, JoinHandle<()>, oneshot::Receiver<()>) {
+        let (input_tx, input) = mpsc::channel(REQUEST_QUEUE);
+        let (size_tx, sizes) = watch::channel(SIZE);
+        let probe = Box::new(FixedProbe::default());
+        let (handle, alive_rx) = PaneHandle::new(input_tx, size_tx, probe);
+        let (hangup_tx, hangup_rx) = oneshot::channel();
+        let task = tokio::spawn(write_task(w, input, sizes, alive_rx, hangup_tx));
+        (handle, task, hangup_rx)
     }
 
-    #[tokio::test]
-    async fn dropping_handle_ends_a_pane_blocked_in_a_write() {
-        let (tx, rx) = mpsc::channel(REQUEST_QUEUE);
-        let (handle, alive_rx) = PaneHandle::new(tx, Box::new(FixedProbe::default()));
-        let (hangup_tx, hangup_rx) = oneshot::channel();
-        let (started_tx, started_rx) = oneshot::channel();
-        let task = tokio::spawn(write_task(
-            Stalled(Some(started_tx)),
-            rx,
-            alive_rx,
-            hangup_tx,
-        ));
-        let write = PaneRequest::Write(vec![0]);
-        handle.tx.send(write).await.expect("task is listening");
-        // Dropping any earlier could let the task skip the write altogether.
-        started_rx.await.expect("the write started");
+    /// Drops `handle` and waits for its write task to end.
+    async fn ends(handle: PaneHandle, task: JoinHandle<()>) {
         drop(handle);
         timeout(GUARD, task)
             .await
             .expect("the task ends")
             .expect("the task does not panic");
-        assert!(hangup_rx.await.is_err(), "the reader is told to let go");
+    }
+
+    /// What a [`Recording`] writer was asked to do.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Did {
+        Write(Vec<u8>),
+        Resize(PtySize),
+    }
+
+    /// A writer that takes at most `most` bytes per write and records what
+    /// it took and every resize.
+    struct Recording {
+        most: usize,
+        did: mpsc::UnboundedSender<Did>,
+    }
+
+    impl PaneWriter for Recording {
+        fn write(&mut self, bytes: &[u8]) -> impl Future<Output = Result<usize, String>> + Send {
+            // Recorded only when polled: a write dropped unpolled must have
+            // written nothing, as the trait requires.
+            std::future::poll_fn(move |_| {
+                let n = bytes.len().min(self.most);
+                let _ = self.did.send(Did::Write(bytes[..n].to_vec()));
+                std::task::Poll::Ready(Ok(n))
+            })
+        }
+
+        fn resize(&self, size: PtySize) -> Result<(), String> {
+            let _ = self.did.send(Did::Resize(size));
+            Ok(())
+        }
+    }
+
+    /// Sends `sizes`, then queues `writes`, to a fresh write task on a
+    /// [`Recording`] writer that takes at most `most` bytes per write, and
+    /// checks that the writer does exactly `expected`, and nothing more once
+    /// the handle drops.
+    async fn assert_records(most: usize, sizes: &[Size], writes: &[&[u8]], expected: &[Did]) {
+        let (did, mut records) = mpsc::unbounded_channel();
+        let (handle, task, _hangup) = writer(Recording { most, did });
+        for &size in sizes {
+            handle.size.send(size).expect("task is listening");
+        }
+        for bytes in writes {
+            let queued = handle.input.try_send(bytes.to_vec());
+            queued.expect("task is listening");
+        }
+        let mut recorded = Vec::new();
+        for _ in expected {
+            let record = timeout(GUARD, records.recv()).await;
+            recorded.push(record.expect("record in time").expect("writer is alive"));
+        }
+        // A dropped handle ends the task before it applies anything more.
+        ends(handle, task).await;
+        assert_eq!(records.recv().await, None, "nothing more was done");
+        assert_eq!(recorded, expected);
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_resizes_applies_only_the_last() {
+        let sizes = [Size::new(100, 30), Size::new(90, 20)];
+        let last = Did::Resize(PtySize { cols: 90, rows: 20 });
+        assert_records(
+            usize::MAX,
+            &sizes,
+            &[b"x"],
+            &[last, Did::Write(b"x".to_vec())],
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_resize_reaches_a_writer_with_nothing_to_write() {
+        let resized = Did::Resize(PtySize {
+            cols: 100,
+            rows: 30,
+        });
+        assert_records(usize::MAX, &[Size::new(100, 30)], &[], &[resized]).await;
+    }
+
+    #[tokio::test]
+    async fn partial_writes_resume_where_they_stopped() {
+        let pieces: [&[u8]; 4] = [b"hel", b"lo", b"wor", b"ld"];
+        let expected = pieces.map(|piece| Did::Write(piece.to_vec()));
+        assert_records(3, &[], &[b"hello", b"world"], &expected).await;
+    }
+
+    /// A writer whose first write signals that it started and then never
+    /// completes, like a write to a child that is not reading. It reports
+    /// every resize.
+    struct Stalled {
+        started: Option<oneshot::Sender<()>>,
+        resized: mpsc::UnboundedSender<PtySize>,
+    }
+
+    impl PaneWriter for Stalled {
+        async fn write(&mut self, _: &[u8]) -> Result<usize, String> {
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
+            std::future::pending().await
+        }
+
+        fn resize(&self, size: PtySize) -> Result<(), String> {
+            let _ = self.resized.send(size);
+            Ok(())
+        }
+    }
+
+    /// Starts a write task on a [`Stalled`] writer and gives it a write to
+    /// stall in. Returns the handle, the task, what the task drops to hang
+    /// up the reader, and the sizes the writer applied, once the write has
+    /// started.
+    async fn stalled() -> (
+        PaneHandle,
+        JoinHandle<()>,
+        oneshot::Receiver<()>,
+        mpsc::UnboundedReceiver<PtySize>,
+    ) {
+        let (started_tx, started) = oneshot::channel();
+        let (resized_tx, resized) = mpsc::unbounded_channel();
+        let (handle, task, hangup) = writer(Stalled {
+            started: Some(started_tx),
+            resized: resized_tx,
+        });
+        handle.input.try_send(vec![0]).expect("task is listening");
+        timeout(GUARD, started)
+            .await
+            .expect("the write starts in time")
+            .expect("the write started");
+        (handle, task, hangup, resized)
+    }
+
+    #[tokio::test]
+    async fn dropping_handle_ends_a_pane_blocked_in_a_write() {
+        // Dropping before the write starts could let the task skip it.
+        let (handle, task, hangup, _resized) = stalled().await;
+        ends(handle, task).await;
+        assert!(hangup.await.is_err(), "the reader is told to let go");
+    }
+
+    #[tokio::test]
+    async fn a_resize_reaches_a_writer_stuck_in_a_write() {
+        let (handle, task, _hangup, mut resized) = stalled().await;
+        handle
+            .size
+            .send(Size::new(100, 30))
+            .expect("task is listening");
+        let size = timeout(GUARD, resized.recv())
+            .await
+            .expect("resize in time");
+        assert_eq!(
+            size,
+            Some(PtySize {
+                cols: 100,
+                rows: 30
+            })
+        );
+        assert!(!task.is_finished(), "the write is still waiting");
+        ends(handle, task).await;
     }
 
     #[tokio::test]
