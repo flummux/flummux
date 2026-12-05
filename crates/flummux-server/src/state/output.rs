@@ -139,6 +139,7 @@ mod tests {
     use crate::command::Axis;
     use crate::model::PaneId;
     use crate::pty::NextRead;
+    use crate::state::Limits;
 
     /// A read that takes three steps that write: `a`, then REP 2 and REP 3,
     /// ending on `aaaaaa`.
@@ -156,7 +157,10 @@ mod tests {
             foreground,
         } = h;
         Harness {
-            state: state.with_feed_budget(cells),
+            state: state.with_limits(Limits {
+                feed_budget: cells,
+                ..Limits::default()
+            }),
             spawned,
             receivers,
             clock,

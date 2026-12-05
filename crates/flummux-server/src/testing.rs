@@ -13,7 +13,7 @@ use crate::model::PaneId;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::settings::{LoadError, ServerConfig, SettingsError};
-use crate::state::{ReloadEnv, State};
+use crate::state::{Limits, ReloadEnv, State};
 
 /// Every spawn the fake was asked for, in order.
 pub(crate) type Spawned = Arc<Mutex<Vec<(PaneId, SpawnSpec, Size)>>>;
@@ -129,7 +129,10 @@ pub(crate) fn fake_state_running(
         Box::new(clock.clone()),
         ReloadEnv::default(),
     )
-    .with_input_backlog(backlog_bytes);
+    .with_limits(Limits {
+        input_backlog: backlog_bytes,
+        ..Limits::default()
+    });
     (state, spawned, receivers, clock)
 }
 

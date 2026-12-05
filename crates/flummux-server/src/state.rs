@@ -16,6 +16,26 @@ use crate::pty::{INPUT_BACKLOG, PaneSpawner};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
+/// The per-pane limits a test may shrink.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Limits {
+    /// Cells of output fed to a pane in one turn.
+    pub(crate) feed_budget: usize,
+    /// Bytes an input backlog holds.
+    pub(crate) input_backlog: usize,
+}
+
+#[cfg(test)]
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            feed_budget: FEED_BUDGET,
+            input_backlog: INPUT_BACKLOG,
+        }
+    }
+}
+
 mod arrange;
 mod authorize;
 mod events;
@@ -116,21 +136,13 @@ impl State {
         }
     }
 
-    /// This state with turns of pane output that write `cells` cells, so a
-    /// test can watch a read fed over several turns.
+    /// This state with the per-pane limits `limits` in place of the real
+    /// ones, so a test can watch a read fed over several turns or fill an
+    /// input backlog.
     #[cfg(test)]
-    pub(crate) fn with_feed_budget(self, cells: usize) -> State {
-        State {
-            feed_budget: cells,
-            ..self
-        }
-    }
-
-    /// This state with panes whose input backlogs hold `bytes` bytes, so a
-    /// test can fill one.
-    #[cfg(test)]
-    pub(crate) fn with_input_backlog(mut self, bytes: usize) -> State {
-        self.input_backlog = bytes;
+    pub(crate) fn with_limits(mut self, limits: Limits) -> State {
+        self.feed_budget = limits.feed_budget;
+        self.input_backlog = limits.input_backlog;
         self
     }
 

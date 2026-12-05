@@ -14,6 +14,7 @@ use crate::pty::{INPUT_BACKLOG, NextRead};
 use crate::render::PULSE_TICKS;
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
+use crate::state::Limits;
 use crate::testing::{
     FakePane, Foreground, ManualClock, Receivers, Spawned, fake_state, fake_state_running,
     key_table, test_config,
@@ -83,7 +84,10 @@ impl Rig {
         let pending = Pending::default();
         let (flag, animating) = watch::channel(false);
         let ticks = spawn_counted_ticker(tx.clone(), animating.clone());
-        let state = state.with_feed_budget(feed_budget);
+        let state = state.with_limits(Limits {
+            feed_budget,
+            input_backlog: backlog_bytes,
+        });
         let task = tokio::spawn(run_state(state, rx, pending.clone(), flag, tx.downgrade()));
         Rig {
             tx,
@@ -424,7 +428,10 @@ async fn a_keystroke_queued_after_a_read_is_handled_before_the_read_is_fed() {
 #[test]
 fn a_batch_of_turns_stops_when_a_frame_is_due() {
     let (state, _spawned, _receivers, clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let mut state = state.with_feed_budget(1);
+    let mut state = state.with_limits(Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    });
     let (tx, _outbox) = mpsc::channel(OUTBOX);
     let client = ClientId(1);
     state.handle(StateMsg::ClientConnected { client, tx });
