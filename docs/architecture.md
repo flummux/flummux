@@ -231,13 +231,17 @@ killing a session.
 
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
-- **Safe on an agent's own panes:** `resize-pane`, `zoom-pane`, `scroll-pane`,
-  `break-pane` and `kill-pane` are allowed on a pane the agent created and are
-  dangerous on any other. A pane's creator is its owner for good, through
-  `break-pane` and a reload.
+- **Safe on an agent's own panes:** `resize-pane`, `scroll-pane`, `break-pane`
+  and `kill-pane` are allowed on a pane the agent created and are dangerous on
+  any other. A pane's creator is its owner for good, through `break-pane` and
+  a reload.
+- **`zoom-pane` is judged by the panes it hides or reveals**, not by the pane
+  it zooms: zooming in is allowed when the agent created every pane the zoom
+  hides, zooming out when it created the zoomed pane, and in a one-pane window
+  when it created that pane. Otherwise it is dangerous.
 - **Dangerous actions** (client control such as detaching, moving a human's
-  focus by selecting a pane or window, and the own-pane kinds on a pane the
-  agent did not create) are denied until the user lists them in
+  focus by selecting a pane or window, and the own-pane kinds and `zoom-pane`
+  beyond the panes the agent created) are denied until the user lists them in
   `[agents] allow`. Moving focus redirects a human's keystrokes, so it is
   treated like controlling a client.
 - An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
@@ -245,8 +249,9 @@ killing a session.
 - `[agents] pane-limit` caps the panes one agent owns at once, whatever the
   lists say.
 - The kinds are `new-session`, `split-window` and `new-window` (safe),
-  `resize-pane`, `zoom-pane`, `scroll-pane`, `break-pane` and `kill-pane` (safe
-  on panes the agent created, dangerous on others), and `attach-client`,
+  `resize-pane`, `scroll-pane`, `break-pane` and `kill-pane` (safe on panes the
+  agent created, dangerous on others), `zoom-pane` (safe on the panes it hides
+  or reveals, as above), and `attach-client`,
   `detach-client`, `resize-client`, `select-pane`, `select-window` and
   `display-message` (dangerous). `break-pane` that moves focus
   also needs `select-window`. Text on a human's screen could pass for
