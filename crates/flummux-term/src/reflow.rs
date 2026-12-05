@@ -2,9 +2,11 @@
 //!
 //! The primary screen and its history change width as one text: rows
 //! joined by a wrap are rejoined and split again at the new width, and the
-//! cursor stays on the character it was on. The alternate screen is cut or
-//! padded instead. Both keep the cursor's row on screen as rows go, pushing
-//! lines into history or pulling them back.
+//! cursor stays on the character it was on. A view scrolled back keeps the
+//! line at its top as far as the history allows (X26). The alternate screen
+//! is cut or padded instead.
+//! Both keep the cursor's row on screen as rows go, pushing lines into
+//! history or pulling them back.
 
 use flummux_protocol::{Cell, CellWidth};
 
@@ -29,6 +31,7 @@ pub(crate) struct Screen<'a> {
 /// Changes `screen` to `size`.
 pub(crate) fn resize(screen: &mut Screen<'_>, size: Size) {
     let rows = screen.grid.rows();
+    let mut top = view_top(screen.history);
     if size.rows > rows {
         grow_rows(
             screen.grid,
@@ -45,10 +48,21 @@ pub(crate) fn resize(screen: &mut Screen<'_>, size: Size) {
             screen.history,
             size.rows,
         );
+        top = view_top(screen.history);
     }
     if size.cols != screen.grid.cols() {
-        columns::resize(screen, size.cols);
+        columns::resize(screen, size.cols, top);
     }
+}
+
+/// The line at the top of the view, counted from the oldest line of
+/// history, or `None` when the view is on the live screen. More rows can
+/// bring it onto the screen, which the offset cannot say, so it is taken
+/// before the rows change; fewer rows keep the view back, and it is taken
+/// again after.
+fn view_top(history: &History) -> Option<usize> {
+    let offset = history.offset();
+    (offset > 0).then(|| history.len().saturating_sub(offset))
 }
 
 /// Adds rows at the top from the newest lines of history while there are

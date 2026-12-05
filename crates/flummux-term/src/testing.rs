@@ -14,6 +14,16 @@ pub(crate) fn term(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
     t
 }
 
+/// A 6 x 2 terminal keeping 3 lines of history, its view back one line
+/// to show `top` and `uvwxyz`, under two lines that fill their rows.
+/// Narrowed to 3 columns, the history limit drops those two.
+pub(crate) fn scrolled_back_under_two_full_lines() -> Terminal {
+    let mut t = Terminal::new(Size::new(6, 2), Config { history: 3 });
+    t.feed(b"aaaaaa\r\nbbbbbb\r\ntop\r\nuvwxyz\r\nn");
+    t.scroll(1);
+    t
+}
+
 /// The base characters of view row `row`, trailing spaces trimmed.
 pub(crate) fn text(t: &Terminal, row: u16) -> String {
     let line: String = t.view_row(row).iter().map(|c| c.ch).collect();
