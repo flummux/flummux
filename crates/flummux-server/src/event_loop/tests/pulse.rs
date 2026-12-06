@@ -1,3 +1,4 @@
+use super::agent::{agent, split};
 use super::*;
 
 /// Asserts nothing reaches a client for a long stretch of virtual time.
@@ -17,12 +18,9 @@ async fn ticker_runs_only_while_animating() {
     assert_eq!(rig.ticks.load(Ordering::SeqCst), 0);
     assert!(!rig.animating.has_changed().unwrap());
 
-    rig.send(StateMsg::Highlight {
-        pane: PANE,
-        on: true,
-    })
-    .await;
-    frame(&mut rx).await;
+    let _agent = agent(&rig, 2, Some(0), 0).await;
+    rig.request(2, split(1, None, false)).await;
+    border_drawn(&mut rx).await;
     assert!(rig.animating.has_changed().unwrap());
     assert!(*rig.animating.borrow_and_update());
     rig.output(b"x").await;

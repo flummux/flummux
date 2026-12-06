@@ -37,6 +37,7 @@ impl Default for Limits {
     }
 }
 
+mod agents;
 mod arrange;
 mod authorize;
 mod events;
@@ -95,6 +96,7 @@ pub(crate) struct State {
     next_pane: u32,
     next_window: u32,
     next_session: u32,
+    next_agent: u64,
     /// Sessions in the order a person last created or attached them, most
     /// recent last, so an attach that names no session picks the most recent
     /// one still alive. A session an agent creates starts least recent.
@@ -122,8 +124,7 @@ pub(crate) struct State {
     feed_budget: usize,
     /// How many bytes of writes may queue for one pane before it is busy.
     input_backlog: usize,
-    /// The command-line clients owed a reply once a pane's start settles, by
-    /// the pane.
+    /// The clients owed a reply once a pane's start settles, by the pane.
     owed_replies: BTreeMap<PaneId, OwedReply>,
 }
 
@@ -146,6 +147,7 @@ impl State {
             next_pane: 0,
             next_window: 0,
             next_session: 0,
+            next_agent: 0,
             usage: Vec::new(),
             gone: Vec::new(),
             tick: 0,
@@ -174,7 +176,8 @@ impl State {
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
     /// through, so that no front end can change state without being checked.
     /// Whatever the result, a client still owed a reply for a pane that is
-    /// now gone is answered.
+    /// now gone is answered. Every command an agent runs is logged here, once,
+    /// with its verdict.
     ///
     /// # Errors
     ///
@@ -185,7 +188,11 @@ impl State {
         actor: &Actor,
         cmd: Command,
     ) -> Result<Outcome, CommandError> {
+        let audit = self.audit(actor, &cmd);
         let result = self.tracking_focus(|state| state.execute(actor, cmd));
+        if let Some(audit) = audit {
+            audit.log(&result);
+        }
         self.answer_closed_starts();
         result
     }
@@ -206,6 +213,9 @@ impl State {
                 let sent = self.send_input(pane, bytes)?;
                 if typed {
                     self.return_to_live(pane);
+                }
+                if matches!(actor, Actor::Agent { .. }) {
+                    self.restart_pulse(pane);
                 }
                 Ok(sent)
             }
@@ -258,19 +268,24 @@ impl State {
                 message: None,
                 grab: None,
                 host_focused: true,
+                agent: None,
             },
         );
     }
 
     /// Forgets a client, detaching it first so its session's size is
-    /// recomputed without it. Panes it is owed a reply for carry on.
+    /// recomputed without it. Panes it is owed a reply for carry on, and the
+    /// panes an agent created stay its own.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(&actor, Command::DetachClient { client: id }) {
             tracing::debug!(%err, "removing a client that is not registered");
         }
         self.forget_replies_to(id);
-        self.clients.remove(&id);
+        let removed = self.clients.remove(&id);
+        if let Some(seat) = removed.and_then(|entry| entry.agent) {
+            tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
+        }
     }
 
     /// The work queued since the last call, for the event loop to carry out.

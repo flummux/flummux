@@ -1,4 +1,4 @@
-use flummux_protocol::{AgentRequest, PROTOCOL_VERSION, SplitAxis};
+use flummux_protocol::PROTOCOL_VERSION;
 
 use super::*;
 
@@ -16,10 +16,7 @@ async fn new_session_attach_replies_and_sends_full_frame() {
 async fn pane_output_reaches_attached_client_as_diff() {
     let rig = Rig::start();
     let mut rx = rig.create(1).await;
-    rig.output(b"hi").await;
-    let update = frame(&mut rx).await;
-    assert!(!update.full);
-    assert!(update.runs.iter().any(|r| text(r).contains("hi")));
+    shows_output(&rig, &mut rx).await;
 }
 
 #[tokio::test]
@@ -90,57 +87,5 @@ async fn command_errors_are_reported_not_fatal() {
     .await;
     assert!(matches!(recv(&mut rx).await, ServerMessage::Error { .. }));
     // Still running: the session is there to attach to.
-    attaches_to_the_one_pane(&rig, &mut rx).await;
-}
-
-/// Asserts that client 1 still attaches to session `w` and that no pane
-/// was started besides `w`'s first: the requests before it changed nothing.
-async fn attaches_to_the_one_pane(rig: &Rig, rx: &mut OutboxReceiver) {
-    rig.request(1, attach_session("w", SIZE)).await;
-    let name = "w".to_owned();
-    assert_eq!(recv(rx).await, ServerMessage::Attached { name });
-    rig.settle().await;
-    assert_eq!(rig.spawned.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn agent_messages_are_refused_and_change_nothing() {
-    let rig = Rig::start();
-    let mut rx = rig.connect(1, OUTBOX).await;
-    rig.request(1, new_session(false)).await;
-    let name = "w".to_owned();
-    assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
-    let refused = || ServerMessage::Error {
-        message: "agents are not supported by this server yet".to_owned(),
-    };
-    let split = |pane| ClientMessage::AgentRequest {
-        id: 1,
-        request: AgentRequest::SplitPane {
-            pane,
-            axis: SplitAxis::LeftRight,
-            command: None,
-            cwd: None,
-            focus: true,
-        },
-    };
-    // Before a hello, after one, on the pane that exists, on one that does
-    // not, and on "the pane I'm in": each is the same refusal.
-    rig.request(1, split(Some(0))).await;
-    assert_eq!(recv(&mut rx).await, refused());
-    rig.request(
-        1,
-        ClientMessage::AgentHello {
-            origin_pane: Some(0),
-            name: Some("agent".into()),
-        },
-    )
-    .await;
-    assert_eq!(recv(&mut rx).await, refused());
-    for pane in [Some(0), Some(99), None] {
-        rig.request(1, split(pane)).await;
-        assert_eq!(recv(&mut rx).await, refused());
-    }
-    // Nothing else happened: no pane was split, and the connection still
-    // serves an ordinary request.
     attaches_to_the_one_pane(&rig, &mut rx).await;
 }

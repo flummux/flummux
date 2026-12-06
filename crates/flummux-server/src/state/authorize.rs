@@ -2,7 +2,7 @@
 //! touches, whose panes those are, and which side effects it has.
 
 use super::State;
-use crate::command::{Actor, Command, CommandError};
+use crate::command::{Actor, Command, CommandError, CommandTarget};
 use crate::model::{AgentId, PaneId, WindowId};
 use crate::policy::{self, PaneOwner};
 
@@ -51,13 +51,10 @@ impl State {
     /// Who created every pane `cmd` alters, for the kinds whose policy
     /// depends on it.
     fn target_owner(&self, cmd: &Command) -> Option<PaneOwner> {
-        match cmd {
-            Command::SendInput { pane, .. }
-            | Command::ResizePane { pane, .. }
-            | Command::ScrollPane { pane, .. }
-            | Command::KillPane { pane }
-            | Command::BreakPane { pane, .. } => Some(self.owner_of(*pane)),
-            Command::ZoomPane { window } => Some(self.zoom_owner(*window)),
+        match (cmd, cmd.target()) {
+            (Command::SplitPane { .. }, _) => None,
+            (Command::ZoomPane { window }, _) => Some(self.zoom_owner(*window)),
+            (_, Some(CommandTarget::Pane(pane))) => Some(self.owner_of(pane)),
             _ => None,
         }
     }

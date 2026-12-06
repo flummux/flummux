@@ -9,9 +9,11 @@ use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use kind::CommandKind;
 pub use outcome::{CommandError, Outcome};
+pub use target::CommandTarget;
 
 mod kind;
 mod outcome;
+mod target;
 
 /// How a split arranges its two panes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

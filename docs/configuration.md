@@ -60,7 +60,7 @@ default-terminal = "xterm-256color"  # TERM in panes
 pane-border-style = "default"
 pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
-pane-highlight-colour = "yellow"     # the colour of the pulse that marks a pane
+pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
 pane-highlight-pulse = ["colour", "brightness"]
 
 [actions]                            # action = key, or [keys]; [] unbinds
@@ -417,8 +417,8 @@ for at least 1 ms, as with `mouse`.
 | `default-terminal` | `TERM` in panes; not empty. Whatever it names, flummux answers a program's secondary device attributes query (`CSI > c`) as tmux does, with `CSI > 84 ; 0 ; 0 c`, because it sits where tmux sits, so a program that picks its behaviour from that reply picks what it picks under tmux (programs that look for `$TMUX` or a tmux `TERM` do not see tmux) |
 | `pane-border-style`, `pane-active-border-style` | Styles, see below |
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
-| `pane-highlight-colour` | Colour of the pulse |
-| `pane-highlight-pulse` | A list of `"colour"` and `"brightness"` |
+| `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |
+| `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -466,6 +466,11 @@ not cover the command line: see
   most recently. A session an agent creates counts as the least recent, so a
   bare attach does not land you in it while another session is alive. If it is
   the only session, a bare attach picks it.
+- An agent is one bridge connection, and the server numbers agents in the
+  order they connect. A restarted bridge is a new agent and does not own its
+  predecessor's panes. Every command an agent runs is logged at info level
+  with the agent, its label, the kind, the target and whether it was allowed,
+  denied (and why) or failed.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
 - `request` means the user must confirm. The confirmation prompt does not exist

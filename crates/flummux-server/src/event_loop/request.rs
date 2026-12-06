@@ -1,8 +1,10 @@
 //! How the state task answers each message: client requests and key presses
-//! become commands run as the human.
+//! become commands run as the human. Agents' requests are mapped in
+//! `agent.rs`.
 
 use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
+use super::agent::AGENT_ONLY;
 use super::{Flow, StateMsg, UNATTACHED_SIZE};
 use crate::bindings::{Binding, command_for, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
@@ -98,11 +100,6 @@ impl State {
                 self.config_loaded(seq, *result);
                 Flow::Continue
             }
-            #[cfg(test)]
-            StateMsg::Highlight { pane, on } => {
-                self.set_highlight(pane, on);
-                Flow::Continue
-            }
             StateMsg::Shutdown => {
                 self.notify_shutdown();
                 Flow::Stop
@@ -120,6 +117,20 @@ impl State {
             return;
         }
         let result = match msg {
+            ClientMessage::AgentHello { origin_pane, name } => {
+                Ok(Some(self.agent_hello(client, origin_pane, name)))
+            }
+            ClientMessage::AgentRequest { id, request } => {
+                self.agent_request(client, id, request);
+                Ok(None)
+            }
+            msg if self.agent_actor(client).is_some()
+                && !matches!(msg, ClientMessage::Hello { .. }) =>
+            {
+                Ok(Some(ServerMessage::Error {
+                    message: AGENT_ONLY.to_owned(),
+                }))
+            }
             ClientMessage::Hello { .. } => Ok(Some(ServerMessage::Error {
                 message: "unexpected hello: the handshake is already done".to_owned(),
             })),
@@ -147,11 +158,6 @@ impl State {
             }
             ClientMessage::Command { args, pane } => {
                 Ok(self.command_line_request(client, &args, pane))
-            }
-            ClientMessage::AgentHello { .. } | ClientMessage::AgentRequest { .. } => {
-                Ok(Some(ServerMessage::Error {
-                    message: "agents are not supported by this server yet".to_owned(),
-                }))
             }
         };
         match result {

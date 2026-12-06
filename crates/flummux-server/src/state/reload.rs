@@ -407,10 +407,11 @@ mod tests {
         let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
-        let mut h = Harness::configured(resolved, INPUT_BACKLOG);
-        let _rx = h.client(1, 80, 24);
-        h.create(Some("a"));
-        h.attach(1, Some("a")).unwrap();
+        let (mut h, _rx) = Harness::viewing_configured(
+            resolved,
+            INPUT_BACKLOG,
+            flummux_protocol::Size::new(80, 24),
+        );
         let show = Command::DisplayMessage {
             client: ClientId(1),
             text: "hi".into(),

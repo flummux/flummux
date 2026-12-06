@@ -179,7 +179,20 @@ impl Harness {
         backlog_bytes: usize,
         size: Size,
     ) -> (Harness, OutboxReceiver) {
-        let mut h = Harness::new(policy, backlog_bytes);
+        let config = ServerConfig {
+            policy,
+            ..test_config()
+        };
+        Harness::viewing_configured(config, backlog_bytes, size)
+    }
+
+    /// Like [`Harness::viewing_sized`], run by `config`.
+    pub(super) fn viewing_configured(
+        config: ServerConfig,
+        backlog_bytes: usize,
+        size: Size,
+    ) -> (Harness, OutboxReceiver) {
+        let mut h = Harness::configured(config, backlog_bytes);
         let rx = h.client(1, size.cols, size.rows);
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();

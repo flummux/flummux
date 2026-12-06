@@ -82,8 +82,10 @@ Consequences:
   keeps a future non-stdio transport possible without designing for it now.
 - **Parity.** Anything a human can do, an agent can do if policy allows, and
   the reverse.
-- **Attribution.** Agent-originated changes can be shown in the UI (for
-  example by marking panes an agent created or is typing into) and logged.
+- **Attribution.** Agent-originated changes are shown and logged. A pane an
+  agent created keeps a `pane-highlight-colour` border, a pane an agent types
+  into pulses for 3 s, and every agent command is logged with the agent,
+  kind, target and verdict.
 
 ## Workspace layout
 
@@ -455,9 +457,10 @@ state and exits, and the thread ends with the process.
   failure is logged), so the server exiting does not prove every pane's
   process is gone.
 - A one-shot command-line request that creates a pane (`flummux
-  split-window`, `new-window`, `new -d`) is answered once the pane's process
-  has started or failed to, as `source-file` is answered once its file is
-  read. If the pane is closed first, the answer is an error saying so.
+  split-window`, `new-window`, `new -d`), like an agent's request that
+  creates one, is answered once the pane's process has started or failed to,
+  as `source-file` is answered once its file is read. If the pane is closed
+  first, the answer is an error saying so.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for agents, by `pane-limit`. A start
@@ -531,9 +534,14 @@ Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
 
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.
-- One bridge per agent gives each agent its own identity.
-- An agent running inside a flummux pane inherits `FLUMMUX_PANE`, so tools such
-  as "split the pane I'm in" need no setup.
+- One bridge connection is one agent. The server allots its `AgentId` when the
+  bridge sends `AgentHello`, and the MCP client's name is only a label in logs.
+  A restarted bridge is a new agent and no longer owns the panes its
+  predecessor created.
+- `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when it
+  connects, so "split the pane I'm in" needs no setup. A bridge started outside
+  any pane that asks for it gets `no target pane: this agent was not started
+  inside a pane`.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).
