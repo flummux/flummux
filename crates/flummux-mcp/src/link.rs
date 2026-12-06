@@ -214,6 +214,7 @@ async fn write_all<W: AsyncWrite + Unpin>(
 mod tests {
     use super::*;
     use flummux_protocol::SplitAxis;
+    use tokio::io::DuplexStream;
 
     fn request() -> AgentRequest {
         AgentRequest::SplitPane {
@@ -225,10 +226,34 @@ mod tests {
         }
     }
 
+    /// A link, the queue [`run`] writes from, and the bridge's and the
+    /// server's ends of the stream between them.
+    struct Rig {
+        link: Link,
+        queued: mpsc::UnboundedReceiver<ClientMessage>,
+        ours: DuplexStream,
+        theirs: DuplexStream,
+    }
+
+    fn rig() -> Rig {
+        let (link, queued) = Link::new(None);
+        let (ours, theirs) = tokio::io::duplex(4096);
+        Rig {
+            link,
+            queued,
+            ours,
+            theirs,
+        }
+    }
+
     #[tokio::test]
     async fn after_a_refusal_every_call_gets_the_servers_text() {
-        let (link, queued) = Link::new(None);
-        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let Rig {
+            link,
+            queued,
+            ours,
+            mut theirs,
+        } = rig();
         let refusal = ServerMessage::Error {
             message: "no agents here".to_owned(),
         };
@@ -248,8 +273,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_in_flight_when_the_server_closes_may_have_taken_effect() {
-        let (link, queued) = Link::new(None);
-        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let Rig {
+            link,
+            queued,
+            ours,
+            mut theirs,
+        } = rig();
         let server = async move {
             for _ in 0..2 {
                 let message: Option<ClientMessage> = read_message(&mut theirs).await.unwrap();
@@ -270,8 +299,12 @@ mod tests {
 
     #[tokio::test]
     async fn after_the_server_closed_every_call_says_it_went_away() {
-        let (link, queued) = Link::new(None);
-        let (ours, theirs) = tokio::io::duplex(4096);
+        let Rig {
+            link,
+            queued,
+            ours,
+            theirs,
+        } = rig();
         drop(theirs);
         let error = run(&link, ours, queued).await;
         assert!(matches!(error, BridgeError::ServerClosed), "{error:?}");
