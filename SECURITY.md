@@ -92,6 +92,12 @@ the socket in its environment. See
 It is not a sandbox. It does not limit what a process running as your user can
 do.
 
+A config file given to the bridge does not pin the policy. The policy in force
+is the running server's: `flummux -f FILE mcp` reads `FILE` only when it has
+to start the server, and joins a server that is already running under
+whatever policy that server loaded. To be sure of the policy an agent gets,
+give the bridge a server of its own with `-L NAME`, or reload the config.
+
 Output in a pane cannot stall the server. It is fed to the terminal in turns
 of bounded work, the longest about 1.5 ms at 500×200 in a release build, and
 expensive output holds up other panes, keystrokes and clients for at most a

@@ -65,7 +65,9 @@ enum Command {
     #[command(hide = true)]
     Server,
     /// Serve flummux's agent tools over MCP on stdin and stdout, for an agent
-    /// host to launch. Starts the server if needed.
+    /// host to launch. Starts the server if needed. A server that is already
+    /// running keeps its own config, `[agents]` policy included: `-f` is read
+    /// only when this starts the server.
     Mcp,
     /// Any other word is a command to run in the server, such as
     /// `select-pane -L` or `source-file`; a running server is required. An
