@@ -680,7 +680,12 @@ async fn mcp_reports_a_version_mismatch_on_stderr_only() {
         stream
     });
     let (status, stdout, stderr) = h.run_mcp().await;
-    drop(server.await.expect("the fake server finishes"));
+    drop(
+        timeout(GUARD, server)
+            .await
+            .expect("the fake server finishes in time")
+            .expect("the fake server finishes"),
+    );
     assert!(!status.success(), "{status:?}");
     assert_eq!(stdout, "");
     let theirs = format!("ours {PROTOCOL_VERSION}, theirs {}", PROTOCOL_VERSION + 1);
@@ -698,8 +703,25 @@ async fn mcp_ends_with_one_line_when_the_server_goes_away() {
             .expect("greet the bridge");
     });
     let (status, stdout, stderr) = h.run_mcp().await;
-    server.await.expect("the fake server finishes");
+    timeout(GUARD, server)
+        .await
+        .expect("the fake server finishes in time")
+        .expect("the fake server finishes");
     assert!(!status.success(), "{status:?}");
     assert_eq!(stdout, "");
     assert_eq!(stderr.trim_end(), "flummux: the flummux server went away");
+}
+
+#[tokio::test]
+async fn mcp_in_a_pane_of_a_server_that_is_not_running_reports_it_and_starts_none() {
+    let h = Harness::new("mcp-own-gone");
+    let (status, stderr) = h.run_in_pane_env(&["mcp"], Some("%1")).await;
+    assert!(!status.success(), "{status:?}");
+    let socket = h.socket_path();
+    let expected = format!("no server running on {}", socket.display());
+    assert!(stderr.contains(&expected), "{stderr:?}");
+    assert!(
+        !socket.try_exists().expect("stat the socket"),
+        "a server was started"
+    );
 }

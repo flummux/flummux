@@ -56,7 +56,11 @@ impl Tool for SplitWindow {
     type Params = Params;
 
     fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
-        if params.command.as_ref().is_some_and(Vec::is_empty) {
+        let no_program = params
+            .command
+            .as_ref()
+            .is_some_and(|command| command.first().is_none_or(String::is_empty));
+        if no_program {
             return Err(InvalidParams(
                 "command is empty: name a program to run".to_owned(),
             ));
@@ -152,6 +156,8 @@ mod tests {
             json!({"target": 3}),
             json!({"cwd": "relative/dir"}),
             json!({"command": []}),
+            json!({"command": [""]}),
+            json!({"command": ["", "arg"]}),
             json!({"direction": "up"}),
             json!({"focus": "yes"}),
             json!({"tagret": "%1"}),

@@ -45,6 +45,17 @@ fn pane_from_env(var: Option<&OsStr>) -> anyhow::Result<Option<u32>> {
     }
 }
 
+/// Where a command goes.
+pub(crate) struct Target {
+    /// The server's socket.
+    pub(crate) socket: PathBuf,
+    /// The pane `$FLUMMUX_PANE` names, when that pane belongs to the server.
+    pub(crate) pane: Option<u32>,
+    /// Whether the socket is the one the pane's own `$FLUMMUX` names, which
+    /// is a server that is already running.
+    pub(crate) own_server: bool,
+}
+
 /// Where a command goes: the server named by `-L` if given, else the one the
 /// pane's `$FLUMMUX` names, else the default one; and the pane `$FLUMMUX_PANE`
 /// names, when that pane belongs to the chosen server.
@@ -52,19 +63,24 @@ pub(crate) fn target(
     socket_name: Option<&str>,
     server_var: Option<&OsStr>,
     pane_var: Option<&OsStr>,
-) -> anyhow::Result<(PathBuf, Option<u32>)> {
+) -> anyhow::Result<Target> {
     let from_pane = socket_from_env(server_var);
     let socket = match (socket_name, &from_pane) {
         (Some(name), _) => from_env(name)?.socket,
         (None, Some(socket)) => socket.clone(),
         (None, None) => from_env(DEFAULT_SOCKET_NAME)?.socket,
     };
-    let pane = if from_pane.as_ref() == Some(&socket) {
+    let own_server = from_pane.as_ref() == Some(&socket);
+    let pane = if own_server {
         pane_from_env(pane_var)?
     } else {
         None
     };
-    Ok((socket, pane))
+    Ok(Target {
+        socket,
+        pane,
+        own_server,
+    })
 }
 
 /// Runs `args` (a command word and its arguments) in the running server and
@@ -72,7 +88,8 @@ pub(crate) fn target(
 pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Result<ExitCode> {
     let server_var = std::env::var_os(SERVER_VAR);
     let pane_var = std::env::var_os(PANE_VAR);
-    let (socket, pane) = target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
+    let Target { socket, pane, .. } =
+        target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
     let runtime = Runtime::new()?;
     runtime.block_on(send(&socket, args, pane))?;
     Ok(ExitCode::SUCCESS)
@@ -141,12 +158,17 @@ mod tests {
     fn pane_comes_from_the_environment_of_the_servers_own_panes() {
         let server = var("/run/f/work,9");
         let pane = var("%3");
-        let (socket, id) = target(None, Some(&server), Some(&pane)).unwrap();
-        assert_eq!((socket, id), ("/run/f/work".into(), Some(3)));
-        let (_, id) = target(None, None, Some(&pane)).unwrap();
-        assert_eq!(id, None, "without $FLUMMUX the pane has no server");
-        let (_, id) = target(Some("other"), Some(&server), Some(&pane)).unwrap();
-        assert_eq!(id, None, "another server's pane ids mean nothing");
+        let own = target(None, Some(&server), Some(&pane)).unwrap();
+        assert_eq!(
+            (own.socket, own.pane, own.own_server),
+            ("/run/f/work".into(), Some(3), true)
+        );
+        let none = target(None, None, Some(&pane)).unwrap();
+        assert_eq!(none.pane, None, "without $FLUMMUX the pane has no server");
+        assert!(!none.own_server);
+        let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
+        assert_eq!(other.pane, None, "another server's pane ids mean nothing");
+        assert!(!other.own_server);
         assert!(target(None, Some(&server), Some(&var("three"))).is_err());
     }
 }

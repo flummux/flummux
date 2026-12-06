@@ -1,5 +1,6 @@
 //! The `flummux` binary: the command line, and the one place that knows
-//! every role (server, terminal client) well enough to start them.
+//! every role (server, terminal client, MCP bridge) well enough to start
+//! them.
 #![forbid(unsafe_code)]
 
 mod autostart;
