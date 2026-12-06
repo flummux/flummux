@@ -460,7 +460,7 @@ state and exits, and the thread ends with the process.
   first, the answer is an error saying so.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
-  configuration reloads included) and, for agents, by `pane-limit`. A start
+  configuration reloads included) and, for each agent, by `pane-limit`. A start
   whose directory is on a hung mount holds one blocking thread for good,
   though it does not keep the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
@@ -532,15 +532,23 @@ Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.
 - One bridge connection is one agent. The server allots its `AgentId` when the
-  bridge sends `AgentHello`, and the MCP client's name is only a label in logs, cut to 32 characters
-  and with every character that is not alphanumeric, ASCII punctuation or a
-  plain space replaced by U+FFFD.
-  A restarted bridge is a new agent and no longer owns the panes its
+  bridge sends `AgentHello`, and the MCP client's name is only a label in
+  logs, cut to 32 characters and with every character that is not
+  alphanumeric, ASCII punctuation or a plain space replaced by U+FFFD. A
+  restarted bridge is a new agent and no longer owns the panes its
   predecessor created.
 - `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when the
   bridge makes its first tool call (it registers as an agent then), so "split
   the pane I'm in" needs no setup. A bridge started outside any pane that asks
   for it gets `no target pane: this agent was not started inside a pane`.
+- If the server goes away (it exits, or drops an agent whose reply it cannot
+  queue), the bridge fails its calls and exits with one line on stderr. A
+  call in flight then has an unknown outcome, since the server may already
+  have run it (a split's pane may be running), and the bridge says so: `the
+  flummux server went away before answering: the call may or may not have
+  taken effect`. The agent should look before it repeats the call. A call
+  made after the connection ended was never sent and gets `the flummux
+  server went away`.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).
@@ -573,7 +581,10 @@ killing a session.
   would unzoom a window is checked as `pane.zoom` on the zoomed pane.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
-  whatever the lists say.
+  whatever the lists say. An agent is one bridge connection, so each
+  connection starts a new count and the panes of an agent that has gone keep
+  running: the cap guards against one runaway agent, not against a host that
+  reconnects or runs several bridges.
 - Kinds are capabilities spelled `object.verb` (`pane.zoom`, `pane.focus`,
   `config.reload`), separate from command names because several sources share
   one kind: `select-pane`, `last-pane`, a click and a focusing split all need
@@ -591,11 +602,12 @@ killing a session.
   `if-pane-command` has no kind: the branch that runs is checked.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every
-  pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a shell in a
-  pane, an agent's shell tool included, can run `flummux kill-pane` or name
-  another pane through `FLUMMUX_PANE`. `[agents]` governs the MCP bridge; what
-  an agent's shell may run is the agent's own permission system's job. See
-  [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
+  pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a process in a
+  pane, an agent's shell tool or a program an agent's split started included,
+  can run `flummux kill-pane` or name another pane through `FLUMMUX_PANE`.
+  `[agents]` governs the MCP bridge's requests, not the programs they start;
+  what an agent's shell may run is the agent's own permission system's job.
+  See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action produces a warning whenever the config is
   loaded, unless `warning = false`. `request` asks for the user's confirmation,
   which is denied until the prompt exists. `deny` refuses a kind outright.
