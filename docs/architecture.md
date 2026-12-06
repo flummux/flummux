@@ -537,10 +537,10 @@ Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
   plain space replaced by U+FFFD.
   A restarted bridge is a new agent and no longer owns the panes its
   predecessor created.
-- `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when it
-  connects, so "split the pane I'm in" needs no setup. A bridge started outside
-  any pane that asks for it gets `no target pane: this agent was not started
-  inside a pane`.
+- `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when the
+  bridge makes its first tool call (it registers as an agent then), so "split
+  the pane I'm in" needs no setup. A bridge started outside any pane that asks
+  for it gets `no target pane: this agent was not started inside a pane`.
 
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).

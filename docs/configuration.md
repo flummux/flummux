@@ -467,7 +467,7 @@ not cover the command line: see
   bare attach does not land you in it while another session is alive. If it is
   the only session, a bare attach picks it.
 - An agent is one bridge connection, and the server numbers agents in the
-  order they connect. A restarted bridge is a new agent and does not own its
+  order they first call a tool. A restarted bridge is a new agent and does not own its
   predecessor's panes. Every command an agent runs is logged at info level
   with the agent, its label, the kind, the target and whether it was allowed,
   denied (and why) or failed. The label is the MCP client's own name, cut to
