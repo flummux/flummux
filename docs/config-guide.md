@@ -469,5 +469,5 @@ These are deliberately not built yet.
 - The confirmation prompt, so `request` and `input = "confirm"` deny for now.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.
-- The MCP bridge and the scripting commands beyond `flummux <command line>`
-  arrive in milestone 4.
+- The scripting commands beyond `flummux <command line>` arrive in
+  milestone 4.

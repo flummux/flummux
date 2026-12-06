@@ -289,7 +289,7 @@ Narrowing access, for example adding to `deny`, is safe to do when asked.
 ### What the policy does not cover
 
 The policy governs what you do through your flummux tools (the MCP bridge,
-`flummux mcp`, which is not built yet). It does not govern the command line.
+`flummux mcp`). It does not govern the command line.
 `flummux <command line>` runs as the user who owns the socket, whichever pane
 it names, and is never checked against `[agents]`. Every pane has `$FLUMMUX`
 and `$FLUMMUX_PANE` in its environment, so with a shell in a pane you could
@@ -425,7 +425,6 @@ Do not write these. They are errors or do nothing.
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
-The MCP bridge (`flummux mcp`) and the rest of the scripting commands are
-planned for milestone 4 and do not exist yet. Do not write config that depends
-on them.
+The rest of the scripting commands are planned for milestone 4 and do not
+exist yet. Do not write config that depends on them.
 `choose-tree`, `join-pane`, the status bar and copy mode are milestone 5.

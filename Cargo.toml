@@ -4,6 +4,7 @@ members = [
     "crates/flummux",
     "crates/flummux-client",
     "crates/flummux-config",
+    "crates/flummux-mcp",
     "crates/flummux-protocol",
     "crates/flummux-pty",
     "crates/flummux-server",
@@ -34,6 +35,8 @@ regex-lite = "0.1"
 rustix = { version = "1", features = ["fs", "process", "pty", "stdio", "termios"] }
 vte = { version = "0.15", default-features = false }
 unicode-width = "0.2"
+rmcp = { version = "3.12", default-features = false }
+serde_json = "1"
 
 [workspace.lints.rust]
 # Denied rather than forbidden so that `flummux-pty/src/spawn.rs` and

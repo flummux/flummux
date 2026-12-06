@@ -175,16 +175,25 @@ impl Harness {
         self.output_of(invocation, &extra).await
     }
 
+    /// A command for `invocation` in the harness's directory, with the
+    /// controlled environment and `extra` variables, and nothing else.
+    fn process(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> tokio::process::Command {
+        let mut command = tokio::process::Command::new(&invocation[0]);
+        command
+            .args(&invocation[1..])
+            .current_dir(self.dir.path())
+            .env_clear()
+            .envs(self.env(extra));
+        command
+    }
+
     async fn output_of(
         &self,
         invocation: Vec<OsString>,
         extra: &[(&str, &str)],
     ) -> (ExitStatus, String) {
-        let output = tokio::process::Command::new(&invocation[0])
-            .args(&invocation[1..])
-            .current_dir(self.dir.path())
-            .env_clear()
-            .envs(self.env(extra))
+        let output = self
+            .process(&invocation, extra)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -195,6 +204,44 @@ impl Harness {
             .expect("start flummux");
         (
             output.status,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// A listener on the socket `flummux -L <socket>` connects to, standing
+    /// in for a server.
+    fn fake_server(&self) -> tokio::net::UnixListener {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = self.dir.path().join("flummux");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .expect("create the socket directory");
+        tokio::net::UnixListener::bind(self.socket_path()).expect("bind the fake server")
+    }
+
+    /// Runs `flummux -L <socket> mcp` with piped stdio and returns how it
+    /// exited, what it wrote to stdout and what it wrote to stderr.
+    ///
+    /// Holds the child's stdin until it has exited: stdin at end of file is
+    /// a clean exit.
+    async fn run_mcp(&self) -> (ExitStatus, String, String) {
+        let mut child = self
+            .process(&self.command_line(&["mcp"]), &[])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("start flummux mcp");
+        let stdin = child.stdin.take().expect("piped stdin");
+        let output = timeout(GUARD, child.wait_with_output())
+            .await
+            .expect("exits in time")
+            .expect("wait for flummux mcp");
+        drop(stdin);
+        (
+            output.status,
+            String::from_utf8_lossy(&output.stdout).into_owned(),
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     }
@@ -609,4 +656,50 @@ async fn warning_false_silences_the_warning() {
 #[tokio::test]
 async fn tmux_parity_fixture_loads_without_warnings() {
     starts_silently("c7", include_str!("fixtures/tmux-parity.toml")).await;
+}
+
+#[tokio::test]
+async fn mcp_reports_a_version_mismatch_on_stderr_only() {
+    use flummux_protocol::{
+        ClientMessage, PROTOCOL_VERSION, ServerMessage, read_message, write_message,
+    };
+
+    let h = Harness::new("mcp-mismatch");
+    let listener = h.fake_server();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept the bridge");
+        read_message::<_, ClientMessage>(&mut stream)
+            .await
+            .expect("read the hello");
+        let reply = ServerMessage::VersionMismatch {
+            server_version: PROTOCOL_VERSION + 1,
+        };
+        write_message(&mut stream, &reply)
+            .await
+            .expect("answer the hello");
+        stream
+    });
+    let (status, stdout, stderr) = h.run_mcp().await;
+    drop(server.await.expect("the fake server finishes"));
+    assert!(!status.success(), "{status:?}");
+    assert_eq!(stdout, "");
+    let theirs = format!("ours {PROTOCOL_VERSION}, theirs {}", PROTOCOL_VERSION + 1);
+    assert!(stderr.contains(&theirs), "{stderr:?}");
+}
+
+#[tokio::test]
+async fn mcp_ends_with_one_line_when_the_server_goes_away() {
+    let h = Harness::new("mcp-gone");
+    let listener = h.fake_server();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("accept the bridge");
+        flummux_protocol::server_handshake(&mut stream)
+            .await
+            .expect("greet the bridge");
+    });
+    let (status, stdout, stderr) = h.run_mcp().await;
+    server.await.expect("the fake server finishes");
+    assert!(!status.success(), "{status:?}");
+    assert_eq!(stdout, "");
+    assert_eq!(stderr.trim_end(), "flummux: the flummux server went away");
 }

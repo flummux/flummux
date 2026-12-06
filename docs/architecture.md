@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Planned for milestone 4; it does not exist yet. Speaks MCP over stdio to the agent and the flummux protocol to the server. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. One tool so far (`split-window`). |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -77,9 +77,10 @@ Consequences:
 - **Policy is enforced in exactly one place.** No front end can skip the check.
   It restricts only the `Agent` actor: key bindings and the command line
   dispatch as `Human`, MCP tools as `Agent`.
-- **MCP tools are thin.** A tool is a schema plus a mapping to a `Command`. The
-  tool layer depends only on the command layer, never on the transport. This
-  keeps a future non-stdio transport possible without designing for it now.
+- **MCP tools are thin.** A tool is a schema plus a mapping to a typed agent
+  request, which the server turns into a `Command`. The tool layer depends only
+  on those request types, never on the transport. This keeps a future
+  non-stdio transport possible without designing for it now.
 - **Parity.** Anything a human can do, an agent can do if policy allows, and
   the reverse.
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
@@ -94,7 +95,7 @@ Consequences:
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
-| `flummux-mcp` | Planned for milestone 4; it does not exist yet, and the workspace's members are the other seven crates. MCP tool definitions mapped onto `Command`s, using the official `rmcp` SDK. |
+| `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. One tool so far. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
@@ -112,9 +113,6 @@ Dependency direction:
    flummux-server ──► flummux-term ──► flummux-protocol   (the server's emulator)
 ```
 
-`flummux-mcp` is planned for milestone 4 and does not exist yet, so its place
-in the diagram is where it will go.
-
 The client and MCP bridge depend only on `flummux-protocol`. The server also
 depends on `flummux-config`, `flummux-pty` and `flummux-term`. `flummux-term`
 depends only on `flummux-protocol`, whose cell types it uses. The front ends
@@ -122,8 +120,7 @@ never call into the server's code or each other's: they talk to the server
 over the socket. These rules, plus the confinement of `vte` and
 `unicode-width` to `flummux-term` and of `rmcp` and `crossterm` to their
 crates, are checked in review: CI does not check them, and a reviewer reads
-each crate's `Cargo.toml` against them. The confinement of `rmcp` applies once
-`flummux-mcp` exists.
+each crate's `Cargo.toml` against them.
 
 `fuzz/` is a `cargo fuzz` package outside the workspace, with its own
 lockfile, so `cargo deny` does not cover it. Each target

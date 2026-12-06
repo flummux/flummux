@@ -1,0 +1,408 @@
+//! The bridge between an MCP client and a scripted flummux server.
+#![cfg(test)]
+
+use flummux_mcp::{BridgeError, Options, serve};
+use flummux_protocol::{
+    AgentReply, AgentRequest, ClientMessage, CodecError, ServerMessage, SplitAxis, read_message,
+    write_message,
+};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ErrorCode,
+    Implementation,
+};
+use rmcp::service::RunningService;
+use rmcp::{RoleClient, ServiceError, ServiceExt};
+use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, DuplexStream, duplex};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+/// Only guards against a hang; no test waits on it to make progress.
+const GUARD: Duration = Duration::from_secs(10);
+
+const WENT_AWAY: &str = "the flummux server went away";
+
+/// The flummux server's side of the bridge's socket.
+struct Peer(DuplexStream);
+
+impl Peer {
+    async fn recv(&mut self) -> ClientMessage {
+        timeout(GUARD, read_message(&mut self.0))
+            .await
+            .expect("the bridge sent nothing")
+            .unwrap()
+            .expect("the bridge closed the server stream")
+    }
+
+    async fn send(&mut self, message: ServerMessage) {
+        write_message(&mut self.0, &message).await.unwrap();
+    }
+
+    async fn expect_hello(&mut self) -> ClientMessage {
+        let hello = self.recv().await;
+        assert!(
+            matches!(hello, ClientMessage::AgentHello { .. }),
+            "{hello:?}"
+        );
+        hello
+    }
+
+    async fn expect_request(&mut self) -> (u64, AgentRequest) {
+        match self.recv().await {
+            ClientMessage::AgentRequest { id, request } => (id, request),
+            other => panic!("expected an agent request, got {other:?}"),
+        }
+    }
+
+    async fn reply(&mut self, id: u64, result: Result<AgentReply, String>) {
+        self.send(ServerMessage::AgentReply { id, result }).await;
+    }
+
+    /// Reads the hello and one request, and answers it with `pane`.
+    async fn answer_first(&mut self, pane: u32) {
+        self.expect_hello().await;
+        self.answer_next(pane).await;
+    }
+
+    /// Reads one request and answers it with `pane`.
+    async fn answer_next(&mut self, pane: u32) {
+        let (id, _) = self.expect_request().await;
+        self.reply(id, Ok(AgentReply::PaneCreated { pane })).await;
+    }
+}
+
+/// The agent host's side: an `rmcp` client.
+struct Agent(RunningService<RoleClient, ClientConfig>);
+
+impl Agent {
+    async fn call(&self, tool: &str, args: Value) -> Result<CallToolResult, ServiceError> {
+        let params = CallToolRequestParams::new(tool.to_owned())
+            .with_arguments(args.as_object().cloned().unwrap());
+        timeout(GUARD, self.0.call_tool(params))
+            .await
+            .expect("the call hung")
+    }
+
+    async fn split(&self, args: Value) -> CallToolResult {
+        self.call("split-window", args).await.unwrap()
+    }
+}
+
+struct Rig {
+    client: Agent,
+    peer: Peer,
+    bridge: JoinHandle<Result<(), BridgeError>>,
+}
+
+/// Starts the bridge; returns the peer's end of the server stream and the
+/// MCP client's end.
+fn spawn_bridge(
+    origin_pane: Option<u32>,
+) -> (Peer, DuplexStream, JoinHandle<Result<(), BridgeError>>) {
+    let (peer_end, server_end) = duplex(64 * 1024);
+    let (client_end, bridge_end) = duplex(64 * 1024);
+    let (read, write) = tokio::io::split(bridge_end);
+    let bridge = tokio::spawn(serve(server_end, read, write, Options { origin_pane }));
+    (Peer(peer_end), client_end, bridge)
+}
+
+async fn start(origin_pane: Option<u32>) -> Rig {
+    let (peer, client_end, bridge) = spawn_bridge(origin_pane);
+    let info = ClientConfig::new(
+        ClientCapabilities::default(),
+        Implementation::new("test-agent", "1"),
+    );
+    let client = timeout(GUARD, info.serve(client_end))
+        .await
+        .expect("initialisation hung")
+        .unwrap();
+    Rig {
+        client: Agent(client),
+        peer,
+        bridge,
+    }
+}
+
+async fn ended(bridge: JoinHandle<Result<(), BridgeError>>) -> Result<(), BridgeError> {
+    timeout(GUARD, bridge)
+        .await
+        .expect("the bridge did not end")
+        .unwrap()
+}
+
+/// The text of a result's one content block.
+fn text(result: &CallToolResult) -> &str {
+    let [block] = result.content.as_slice() else {
+        panic!("expected one content block: {result:?}");
+    };
+    &block.as_text().expect("a text block").text
+}
+
+fn assert_tool_error(result: &CallToolResult, message: &str) {
+    assert_eq!(result.is_error, Some(true), "{result:?}");
+    assert_eq!(text(result), message);
+}
+
+fn assert_pane(result: &CallToolResult, pane: &str) {
+    let expected = json!({ "pane": pane });
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    assert_eq!(result.structured_content, Some(expected.clone()));
+    assert_eq!(
+        serde_json::from_str::<Value>(text(result)).unwrap(),
+        expected
+    );
+}
+
+#[tokio::test]
+async fn tools_list_shows_split_window_with_its_schema() {
+    let rig = start(None).await;
+    let tools = rig.client.0.list_all_tools().await.unwrap();
+    let [tool] = tools.as_slice() else {
+        panic!("expected one tool: {tools:?}");
+    };
+    assert_eq!(tool.name, "split-window");
+    assert_ne!(tool.description.as_deref().unwrap_or_default(), "");
+    assert!(tool.input_schema["properties"].get("target").is_some());
+}
+
+#[tokio::test]
+async fn the_hello_comes_once_before_the_first_request() {
+    let mut rig = start(Some(3)).await;
+    let peer = async {
+        assert_eq!(
+            rig.peer.recv().await,
+            ClientMessage::AgentHello {
+                origin_pane: Some(3),
+                name: Some("test-agent".to_owned()),
+            }
+        );
+        let (id, request) = rig.peer.expect_request().await;
+        assert_eq!(
+            request,
+            AgentRequest::SplitPane {
+                pane: None,
+                axis: SplitAxis::TopBottom,
+                command: None,
+                cwd: None,
+                focus: false,
+            }
+        );
+        rig.peer
+            .reply(id, Ok(AgentReply::PaneCreated { pane: 7 }))
+            .await;
+        id
+    };
+    let (result, first) = tokio::join!(rig.client.split(json!({})), peer);
+    assert_pane(&result, "%7");
+
+    let peer = async {
+        let (id, _) = rig.peer.expect_request().await;
+        rig.peer
+            .reply(id, Ok(AgentReply::PaneCreated { pane: 8 }))
+            .await;
+        id
+    };
+    let (result, second) = tokio::join!(rig.client.split(json!({})), peer);
+    assert_pane(&result, "%8");
+    assert_ne!(second, first);
+}
+
+#[tokio::test]
+async fn an_err_reply_is_a_tool_error_with_the_servers_text() {
+    let denial = "pane.split denied: agents may only split panes they created";
+    let mut rig = start(None).await;
+    let peer = async {
+        rig.peer.expect_hello().await;
+        let (id, _) = rig.peer.expect_request().await;
+        rig.peer.reply(id, Err(denial.to_owned())).await;
+    };
+    let (result, ()) = tokio::join!(rig.client.split(json!({"target": "%1"})), peer);
+    assert_tool_error(&result, denial);
+
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_next(2));
+    assert_pane(&result, "%2");
+    assert!(!rig.bridge.is_finished());
+}
+
+#[tokio::test]
+async fn overlapping_calls_get_their_own_replies() {
+    let mut rig = start(None).await;
+    let peer = async {
+        let mut messages = Vec::new();
+        for _ in 0..3 {
+            messages.push(rig.peer.recv().await);
+        }
+        let hellos = messages
+            .iter()
+            .filter(|message| matches!(message, ClientMessage::AgentHello { .. }))
+            .count();
+        assert_eq!(hellos, 1, "{messages:?}");
+        assert!(
+            matches!(messages[0], ClientMessage::AgentHello { .. }),
+            "{messages:?}"
+        );
+        for message in messages.into_iter().skip(1).rev() {
+            let ClientMessage::AgentRequest {
+                id,
+                request:
+                    AgentRequest::SplitPane {
+                        pane: Some(target), ..
+                    },
+            } = message
+            else {
+                panic!("expected a split with a target, got {message:?}");
+            };
+            rig.peer
+                .reply(id, Ok(AgentReply::PaneCreated { pane: 10 + target }))
+                .await;
+        }
+    };
+    let (first, second, ()) = tokio::join!(
+        rig.client.split(json!({"target": "%1"})),
+        rig.client.split(json!({"target": "%2"})),
+        peer,
+    );
+    assert_pane(&first, "%11");
+    assert_pane(&second, "%12");
+}
+
+#[tokio::test]
+async fn invalid_parameters_are_a_protocol_error_and_send_nothing() {
+    let mut rig = start(None).await;
+    for (tool, args) in [
+        ("split-window", json!({"target": "@1"})),
+        ("no-such-tool", json!({})),
+    ] {
+        match rig.client.call(tool, args).await {
+            Err(ServiceError::McpError(error)) => {
+                assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{error:?}");
+            }
+            other => panic!("{tool}: expected invalid params, got {other:?}"),
+        }
+    }
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_first(1));
+    assert_pane(&result, "%1");
+}
+
+#[tokio::test]
+async fn unknown_ids_and_stray_messages_are_ignored() {
+    let mut rig = start(None).await;
+    let peer = async {
+        rig.peer.expect_hello().await;
+        let (id, _) = rig.peer.expect_request().await;
+        for message in [
+            ServerMessage::AgentWelcome { agent: 1 },
+            ServerMessage::AgentReply {
+                id: id + 1000,
+                result: Ok(AgentReply::PaneCreated { pane: 99 }),
+            },
+            ServerMessage::SessionCreated {
+                name: "s".to_owned(),
+            },
+            ServerMessage::Error {
+                message: "stray".to_owned(),
+            },
+        ] {
+            rig.peer.send(message).await;
+        }
+        rig.peer
+            .reply(id, Ok(AgentReply::PaneCreated { pane: 4 }))
+            .await;
+    };
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), peer);
+    assert_pane(&result, "%4");
+
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), rig.peer.answer_next(5));
+    assert_pane(&result, "%5");
+}
+
+#[tokio::test]
+async fn the_server_going_away_mid_call_fails_the_call_and_ends_the_bridge() {
+    let Rig {
+        client,
+        mut peer,
+        bridge,
+    } = start(None).await;
+    let peer = async move {
+        peer.expect_hello().await;
+        peer.expect_request().await;
+        drop(peer);
+    };
+    let (result, ()) = tokio::join!(client.split(json!({})), peer);
+    assert_tool_error(&result, WENT_AWAY);
+    assert!(matches!(
+        ended(bridge).await,
+        Err(BridgeError::ServerClosed)
+    ));
+}
+
+#[tokio::test]
+async fn garbage_from_the_server_ends_the_bridge_with_its_cause() {
+    let mut rig = start(None).await;
+    let peer = async {
+        rig.peer.expect_hello().await;
+        rig.peer.expect_request().await;
+        rig.peer
+            .0
+            .write_all(&[0, 0, 0, 3, 0xff, 0xff, 0xff])
+            .await
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), peer);
+    assert_tool_error(&result, WENT_AWAY);
+    let outcome = ended(rig.bridge).await;
+    assert!(
+        matches!(
+            outcome,
+            Err(BridgeError::ServerFailed(CodecError::Decode(_)))
+        ),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_server_gone_before_initialisation_ends_the_bridge() {
+    let (peer, _client_end, bridge) = spawn_bridge(None);
+    drop(peer);
+    assert!(matches!(
+        ended(bridge).await,
+        Err(BridgeError::ServerClosed)
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_hello_fails_the_call_with_the_servers_text() {
+    let refusal = "agents are not supported by this server yet";
+    let mut rig = start(None).await;
+    let peer = async {
+        rig.peer.expect_hello().await;
+        rig.peer.expect_request().await;
+        rig.peer
+            .send(ServerMessage::Error {
+                message: refusal.to_owned(),
+            })
+            .await;
+    };
+    let (result, ()) = tokio::join!(rig.client.split(json!({})), peer);
+    assert_tool_error(&result, refusal);
+    match ended(rig.bridge).await {
+        Err(BridgeError::Refused(text)) => assert_eq!(text, refusal),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn mcp_input_ending_returns_ok() {
+    let rig = start(None).await;
+    rig.client.0.list_all_tools().await.unwrap();
+    rig.client.0.cancel().await.unwrap();
+    assert!(ended(rig.bridge).await.is_ok());
+}
+
+#[tokio::test]
+async fn mcp_input_ending_before_initialisation_returns_ok() {
+    let (_peer, client_end, bridge) = spawn_bridge(None);
+    drop(client_end);
+    assert!(ended(bridge).await.is_ok());
+}
