@@ -1,0 +1,307 @@
+//! The terminal client and the command line, end to end: sessions, attaching
+//! and detaching, commands run from inside a pane, and the config check
+//! before a server starts.
+
+use rustix::process::{Signal, kill_process};
+use tokio::time::timeout;
+
+use crate::harness::{DETACH, GUARD, HELD, Harness, NEW_DETACHED, READY_THEN_CAT, Terminal};
+
+#[tokio::test]
+async fn new_detach_attach_round_trip() {
+    let h = Harness::new("t");
+    let mut first = h.run(
+        &["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT],
+        &[],
+    );
+    first.read_until("READY").await;
+    first.write(b"abc\r").await;
+    first.read_until("abc").await;
+    first.write(DETACH).await;
+    first.read_until("[detached (from session work)]").await;
+    assert!(first.finish().await.success());
+
+    let mut second = h.run(&["attach", "-t", "work"], &[]);
+    second.read_until("READY").await;
+    second.read_until("abc").await;
+    second.end_session().await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
+    let h = Harness::new("s1");
+    // The shell keeps the terminal open, so what the client writes as it
+    // exits is still there to read.
+    let mut term = h.run_held_beside(&["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT]);
+    let client = term.beside_pid().await;
+    term.read_until("READY").await;
+    kill_process(client, Signal::TERM).expect("signal the client");
+    term.read_until(HELD).await;
+    let out = term.output();
+    term.write(b"\n").await;
+    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
+    let left = out.rfind("\x1b[?1049l").expect("left the alternate screen");
+    assert!(
+        left > out.rfind("\x1b[?1049h").expect("entered it"),
+        "{out:?}"
+    );
+    assert!(
+        left < out.rfind("[terminated]").expect("exit line"),
+        "{out:?}"
+    );
+
+    // Closing the PTY master is a real hang-up: the kernel sends SIGHUP.
+    let Terminal {
+        reader,
+        writer,
+        mut child,
+        ..
+    } = {
+        let mut t = h.run(&["attach", "-t", "work"], &[]);
+        t.read_until("READY").await;
+        t
+    };
+    drop((reader, writer));
+    let status = timeout(GUARD, child.wait())
+        .await
+        .expect("exits in time")
+        .expect("wait");
+    assert_eq!(status.code(), Some(1), "{status:?}");
+
+    let mut again = h.run(&["attach", "-t", "work"], &[]);
+    again.read_until("READY").await;
+    again.end_session().await;
+    h.server_exits().await;
+}
+
+/// Runs `flummux <args>` on a terminal and checks it prints `why`, exits
+/// with status 1 and leaves no server behind.
+async fn fails_on_a_terminal(h: &Harness, args: &[&str], why: &str) {
+    let mut term = h.run_held(args);
+    term.read_until(HELD).await;
+    let out = term.output();
+    assert!(out.contains(why), "{out:?}");
+    term.write(b"\n").await;
+    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn attach_with_no_server_reports_no_sessions() {
+    let h = Harness::new("t2");
+    fails_on_a_terminal(&h, &["attach"], "no sessions").await;
+}
+
+#[tokio::test]
+async fn detached_new_session_then_attach() {
+    let h = Harness::new("t3");
+    let mut create = h.run(
+        &[
+            "new",
+            "-d",
+            "-s",
+            "bg",
+            "--",
+            "/bin/sh",
+            "-c",
+            "printf BG; exec cat",
+        ],
+        &[],
+    );
+    assert!(create.finish().await.success());
+    assert_eq!(create.output(), "", "a detached create prints nothing");
+
+    let mut attached = h.run(&["attach", "-t", "bg"], &[]);
+    attached.read_until("BG").await;
+    attached.end_session().await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_detached_whose_command_cannot_start_fails_with_why() {
+    let h = Harness::new("e1");
+    let (status, out) = h
+        .run_to_end(&["new", "-d", "--", "/nonexistent/flummux-e2e"])
+        .await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(
+        out.contains("%0 did not start: cannot start the pane's process"),
+        "{out}"
+    );
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_whose_command_cannot_start_exits_with_why() {
+    let h = Harness::new("e2");
+    let args = ["new", "--", "/nonexistent/flummux-e2e"];
+    let why = "[exited: %0 did not start: cannot start the pane's process";
+    fails_on_a_terminal(&h, &args, why).await;
+}
+
+#[tokio::test]
+async fn nested_attach_is_refused() {
+    let h = Harness::new("t4");
+    let mut term = h.run(&[], &[("FLUMMUX", "x")]);
+    term.read_until("sessions should be nested with care, unset $FLUMMUX to force")
+        .await;
+    assert_eq!(term.finish().await.code(), Some(1));
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+/// Runs `flummux <args>` as a program in pane `pane` would, and checks it
+/// succeeded.
+async fn run_in_pane(h: &Harness, pane: Option<&str>, args: &[&str]) {
+    let (status, stderr) = h.run_in_pane_env(args, pane).await;
+    assert!(status.success(), "{args:?} failed: {stderr}");
+}
+
+#[tokio::test]
+async fn flummux_select_pane_from_inside_a_pane() {
+    let h = Harness::new("t5");
+    let script = r#"printf READY; read x; printf "GOT:%s" "$x"; exec cat"#;
+    let mut create = h.run(
+        &["new", "-d", "-s", "cli", "--", "/bin/sh", "-c", script],
+        &[],
+    );
+    assert!(create.finish().await.success());
+    let mut term = h.run(&["attach", "-t", "cli"], &[]);
+    term.read_until("READY").await;
+
+    run_in_pane(&h, Some("%0"), &["split-window", "-h"]).await;
+    run_in_pane(&h, Some("%1"), &["select-pane", "-L"]).await;
+    run_in_pane(&h, None, &["send-keys", "zz", "Enter"]).await;
+    term.read_until("GOT:zz").await;
+    term.write(DETACH).await;
+    term.read_until("[detached").await;
+    assert!(term.finish().await.success());
+}
+
+#[tokio::test]
+async fn cli_without_server_errors() {
+    let h = Harness::new("t6");
+    let (status, stderr) = h.run_in_pane_env(&["select-pane", "-L"], Some("%0")).await;
+    assert_eq!(status.code(), Some(1));
+    let socket = h.socket_path();
+    assert!(
+        stderr.contains(&format!("no server running on {}", socket.display())),
+        "{stderr}"
+    );
+    assert!(!socket.exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn server_does_not_stay_in_the_starting_directory() {
+    let h = Harness::new("t5");
+    // The client starts in the harness directory, so a server that kept it
+    // would log that path.
+    let mut create = h.run(
+        &[
+            "new",
+            "-d",
+            "-s",
+            "bg",
+            "--",
+            "/bin/sh",
+            "-c",
+            READY_THEN_CAT,
+        ],
+        &[],
+    );
+    assert!(create.finish().await.success());
+    let log = h.server_log();
+    assert!(log.lines().any(|l| l.ends_with("cwd=/")), "{log}");
+
+    let mut attached = h.run(&["attach", "-t", "bg"], &[]);
+    // The pane's output means the client is attached and in raw mode. Input
+    // typed earlier would be consumed by the terminal's own line discipline,
+    // which Linux does not hide the way macOS's timing happens to.
+    attached.read_until("READY").await;
+    attached.end_session().await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn bad_config_is_reported_before_start() {
+    let h = Harness::new("c1");
+    h.write_default_config("[options]\nprefx = 1\n");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(out.contains("config.toml"), "{out}");
+    assert!(out.contains("prefx"), "{out}");
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn explicit_missing_file_is_an_error() {
+    let h = Harness::new("c2");
+    let (status, out) = h
+        .run_to_end(&["-f", "/nonexistent.toml", "new", "-d"])
+        .await;
+    assert_eq!(status.code(), Some(1), "{out}");
+    assert!(out.contains("/nonexistent.toml"), "{out}");
+    assert!(!h.socket_path().exists(), "no server was started");
+}
+
+#[tokio::test]
+async fn relative_f_is_resolved_against_client_cwd() {
+    let h = Harness::new("c3");
+    std::fs::write(
+        h.dir.path().join("cfg.toml"),
+        "[options]\ndefault-command = \"printf ok; sleep 30\"\n",
+    )
+    .expect("write the config");
+    let mut term = h.run(&["-f", "cfg.toml", "new"], &[]);
+    term.read_until("ok").await;
+    term.write(DETACH).await;
+    assert!(term.finish().await.success());
+}
+
+#[tokio::test]
+async fn missing_default_config_is_fine() {
+    assert_silent_start(&Harness::new("c4")).await;
+}
+
+#[tokio::test]
+async fn dangerous_allow_warns_but_starts() {
+    let h = Harness::new("c5");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
+    assert!(
+        out.contains("agents may run dangerous actions: pane.focus"),
+        "{out}"
+    );
+    assert!(out.contains("warning = false"), "{out}");
+    assert!(out.contains("flummux: warning: "), "{out}");
+}
+
+/// Starts a detached session and checks that the pre-start check prints
+/// nothing.
+async fn assert_silent_start(h: &Harness) {
+    let (status, out) = h.run_to_end(NEW_DETACHED).await;
+    assert!(status.success(), "{out}");
+    assert_eq!(out, "");
+}
+
+/// Starts a server with `config` as the default config, silently.
+async fn starts_silently(name: &str, config: &str) {
+    let h = Harness::new(name);
+    h.write_default_config(config);
+    assert_silent_start(&h).await;
+}
+
+#[tokio::test]
+async fn warning_false_silences_the_warning() {
+    starts_silently(
+        "c6",
+        "[agents]\nallow = [\"pane.focus\"]\nwarning = false\n",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn tmux_parity_fixture_loads_without_warnings() {
+    starts_silently("c7", include_str!("../fixtures/tmux-parity.toml")).await;
+}
