@@ -21,7 +21,9 @@ use tokio::time::timeout;
 /// Only guards against a hang; no test waits on it to make progress.
 const GUARD: Duration = Duration::from_secs(10);
 
-const WENT_AWAY: &str = "the flummux server went away";
+/// What a call in flight gets when the server's stream ends or fails.
+const UNANSWERED: &str =
+    "the flummux server went away before answering: the call may or may not have taken effect";
 
 /// The flummux server's side of the bridge's socket.
 struct Peer(DuplexStream);
@@ -318,7 +320,7 @@ async fn unknown_ids_and_stray_messages_are_ignored() {
 }
 
 #[tokio::test]
-async fn the_server_going_away_mid_call_fails_the_call_and_ends_the_bridge() {
+async fn the_server_going_away_mid_call_leaves_its_outcome_unknown_and_ends_the_bridge() {
     let Rig {
         client,
         mut peer,
@@ -330,7 +332,7 @@ async fn the_server_going_away_mid_call_fails_the_call_and_ends_the_bridge() {
         drop(peer);
     };
     let (result, ()) = tokio::join!(client.split(json!({})), peer);
-    assert_tool_error(&result, WENT_AWAY);
+    assert_tool_error(&result, UNANSWERED);
     assert!(matches!(
         ended(bridge).await,
         Err(BridgeError::ServerClosed)
@@ -350,7 +352,7 @@ async fn garbage_from_the_server_ends_the_bridge_with_its_cause() {
             .unwrap();
     };
     let (result, ()) = tokio::join!(rig.client.split(json!({})), peer);
-    assert_tool_error(&result, WENT_AWAY);
+    assert_tool_error(&result, UNANSWERED);
     let outcome = ended(rig.bridge).await;
     assert!(
         matches!(
