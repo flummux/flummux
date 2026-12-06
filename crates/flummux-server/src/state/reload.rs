@@ -171,7 +171,7 @@ mod tests {
 
     use crate::outbox::OutboxReceiver;
     use flummux_config::{Agents, ConfigSource, InputMode};
-    use flummux_protocol::ServerMessage;
+    use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
     use super::*;
@@ -407,11 +407,7 @@ mod tests {
         let text = "[options]\ndisplay-time = 0\n[root-bindings]\n\"M-h\" = \"select-pane -L\"";
         let resolved =
             ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh")).unwrap();
-        let (mut h, _rx) = Harness::viewing_configured(
-            resolved,
-            INPUT_BACKLOG,
-            flummux_protocol::Size::new(80, 24),
-        );
+        let (mut h, _rx) = Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24));
         let show = Command::DisplayMessage {
             client: ClientId(1),
             text: "hi".into(),

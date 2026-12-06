@@ -56,7 +56,9 @@ pub enum ClientMessage {
     AgentHello {
         /// The pane the agent runs in (`$FLUMMUX_PANE`), if any.
         origin_pane: Option<u32>,
-        /// The agent host's own label for itself; untrusted.
+        /// The agent host's own label for itself; untrusted. The server logs
+        /// it with every character that is not alphanumeric, ASCII punctuation
+        /// or a plain space replaced, cut to 32 characters.
         name: Option<String>,
     },
     /// One typed request from an agent.

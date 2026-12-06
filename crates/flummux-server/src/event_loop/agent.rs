@@ -1,7 +1,8 @@
 //! How the state task answers agents: the hello that makes a connection one,
 //! and the typed requests it sends after. Each request runs as a [`Command`]
 //! through [`State::dispatch`], as the agent, and gets exactly one reply
-//! carrying its id, now or once the pane it created has started.
+//! carrying its id, now or once the pane it created has started or failed to
+//! start.
 
 use flummux_protocol::{AgentReply, AgentRequest, ServerMessage, SplitAxis};
 

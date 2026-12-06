@@ -262,7 +262,7 @@ mod tests {
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, human, type_into,
     };
     use super::*;
-    use crate::command::{Axis, WindowTarget};
+    use crate::command::{Axis, CommandError, CommandKind, WindowTarget};
     use crate::outbox::OutboxReceiver;
     use crate::render::{BorderStyle, Pulse, PulseOptions};
     use crate::testing::config_from;
@@ -370,7 +370,24 @@ mod tests {
     #[test]
     fn refused_typing_marks_nothing() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        assert!(h.run(agent(1), type_into(0)).is_err());
+        let Err(CommandError::Denied(denied)) = h.run(agent(1), type_into(0)) else {
+            panic!("typing into a person's pane was not denied");
+        };
+        assert_eq!(denied.kind, CommandKind::SendInput);
+        assert_eq!(denied.kind.to_string(), "pane.input");
+        assert_eq!(border(&h, P0), None);
+        assert!(!h.state.is_animating());
+    }
+
+    #[test]
+    fn typing_refused_as_busy_marks_nothing() {
+        let policy = Policy::with_dangerous([], InputMode::Any);
+        let (mut h, _rx) = Harness::viewing_under(policy, 1, Size::new(80, 24));
+        h.run(human(1), type_into(0)).unwrap();
+        assert!(matches!(
+            h.run(agent(1), type_into(0)),
+            Err(CommandError::PaneBusy(P0))
+        ));
         assert_eq!(border(&h, P0), None);
         assert!(!h.state.is_animating());
     }
