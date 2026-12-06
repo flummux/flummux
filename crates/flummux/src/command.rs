@@ -16,7 +16,7 @@ use tokio::runtime::Runtime;
 /// Set inside every pane: `<socket>,<server pid>`.
 pub(crate) const SERVER_VAR: &str = "FLUMMUX";
 /// Set inside every pane: the pane's id, such as `%3`.
-const PANE_VAR: &str = "FLUMMUX_PANE";
+pub(crate) const PANE_VAR: &str = "FLUMMUX_PANE";
 
 /// The socket a pane's `$FLUMMUX` names, if `var` is a well-formed value
 /// (`<socket>,<pid>`).
@@ -48,7 +48,7 @@ fn pane_from_env(var: Option<&OsStr>) -> anyhow::Result<Option<u32>> {
 /// Where a command goes: the server named by `-L` if given, else the one the
 /// pane's `$FLUMMUX` names, else the default one; and the pane `$FLUMMUX_PANE`
 /// names, when that pane belongs to the chosen server.
-fn target(
+pub(crate) fn target(
     socket_name: Option<&str>,
     server_var: Option<&OsStr>,
     pane_var: Option<&OsStr>,
@@ -79,7 +79,7 @@ pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Resul
 }
 
 /// Connects to the server at `socket`, which must already be running.
-async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
+pub(crate) async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
     match UnixStream::connect(socket).await {
         Ok(stream) => Ok(stream),
         Err(e)

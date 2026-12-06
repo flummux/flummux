@@ -538,7 +538,7 @@ every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included.
 ### What the policy does not cover
 
 `[agents]` governs what an agent does through the agent interface, its
-flummux tools (the MCP bridge, `flummux mcp`, which is not built yet). It does
+flummux tools (the MCP bridge, `flummux mcp`). It does
 not govern the command line. `flummux <command line>` runs as you, the person
 who owns the socket, whichever pane it names, and is never checked against
 `[agents]`.

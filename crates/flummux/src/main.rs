@@ -7,6 +7,7 @@ mod command;
 mod config;
 mod greeting;
 mod logging;
+mod mcp;
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -62,6 +63,9 @@ enum Command {
     /// Run the server in the foreground. Started automatically when needed.
     #[command(hide = true)]
     Server,
+    /// Serve flummux's agent tools over MCP on stdin and stdout, for an agent
+    /// host to launch. Starts the server if needed.
+    Mcp,
     /// Any other word is a command to run in the server, such as
     /// `select-pane -L` or `source-file`; a running server is required. An
     /// unknown word is not an error here: the server gets it as a command
@@ -122,6 +126,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let setup = || Setup::new(cli.socket_name.clone(), cli.config.as_deref());
     match command {
         Command::Tmux(args) => command::run(cli.socket_name.as_deref(), args),
+        Command::Mcp => mcp::run(cli.socket_name.as_deref(), cli.config.as_deref()),
         Command::Server => {
             let Setup { paths, config, .. } = setup()?;
             run_server(paths, config)
@@ -361,6 +366,16 @@ mod tests {
     #[test]
     fn dash_l_before_command_names_the_socket() {
         assert_select_pane(&["-L", "work", "select-pane", "-L"], Some("work"));
+    }
+
+    #[test]
+    fn mcp_is_a_subcommand_that_takes_the_socket_name() {
+        let cli = parse(&["mcp"]);
+        assert_eq!(cli.socket_name, None);
+        assert!(matches!(cli.command, Some(Command::Mcp)));
+        let cli = parse(&["-L", "work", "mcp"]);
+        assert_eq!(cli.socket_name.as_deref(), Some("work"));
+        assert!(matches!(cli.command, Some(Command::Mcp)));
     }
 
     #[test]

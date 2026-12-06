@@ -29,12 +29,12 @@ running as you can connect to it and do anything you can do in flummux.
 ## What the agent policy promises
 
 The `[agents]` table governs commands that arrive through the agent interface,
-the MCP bridge (`flummux mcp`). That bridge is designed but not built yet. So
-today no connection is an agent, and the policy governs no live client. It is
-enforced in the server's single command dispatch, which every command passes
-through, and it is tested there.
+the MCP bridge (`flummux mcp`). An agent connects through that bridge, and the
+`[agents]` table governs every command it sends. The policy is enforced in the
+server's single command dispatch, which every command passes through, and it
+is tested there.
 
-Once agents connect, by default:
+By default, agents:
 
 - They may create sessions, windows and panes, up to `pane-limit` panes each,
   and resize, scroll, break out and close the panes they created. They may
