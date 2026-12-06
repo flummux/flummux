@@ -21,10 +21,12 @@ pub(crate) fn run(socket_name: Option<&str>, config: Option<&Path>) -> anyhow::R
     let _ = logging::init_stderr_logging("warn");
     let server_var = std::env::var_os(SERVER_VAR);
     let pane_var = std::env::var_os(PANE_VAR);
-    let (socket, origin_pane) =
-        command::target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
-    let in_own_server = command::socket_from_env(server_var.as_deref()).as_ref() == Some(&socket);
-    let setup = if in_own_server {
+    let command::Target {
+        socket,
+        pane: origin_pane,
+        own_server,
+    } = command::target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
+    let setup = if own_server {
         None
     } else {
         Some(Setup::new(socket_name.map(str::to_owned), config)?)

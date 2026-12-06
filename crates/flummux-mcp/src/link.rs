@@ -133,7 +133,7 @@ impl Link {
             ServerMessage::Error { message } if !state.welcomed => {
                 return Some(BridgeError::Refused(message));
             }
-            other => warn!(message = ?other, "ignored a message from the server"),
+            other => warn!(kind = kind(&other), "ignored a message from the server"),
         }
         None
     }
@@ -151,6 +151,23 @@ impl Link {
             let _ = waiter.send(Err(text.clone()));
         }
         state.ended = Some(text);
+    }
+}
+
+/// Which kind of message `message` is, for logs: its contents can be large.
+fn kind(message: &ServerMessage) -> &'static str {
+    match message {
+        ServerMessage::Welcome => "welcome",
+        ServerMessage::VersionMismatch { .. } => "version mismatch",
+        ServerMessage::SessionCreated { .. } => "session created",
+        ServerMessage::Attached { .. } => "attached",
+        ServerMessage::Frame(_) => "frame",
+        ServerMessage::Detached { .. } => "detached",
+        ServerMessage::Error { .. } => "error",
+        ServerMessage::CommandResult { .. } => "command result",
+        ServerMessage::HostModes { .. } => "host modes",
+        ServerMessage::AgentWelcome { .. } => "agent welcome",
+        ServerMessage::AgentReply { .. } => "agent reply",
     }
 }
 
@@ -185,4 +202,53 @@ async fn write_all<W: AsyncWrite + Unpin>(
         write_message(writer, &message).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flummux_protocol::SplitAxis;
+
+    fn request() -> AgentRequest {
+        AgentRequest::SplitPane {
+            pane: None,
+            axis: SplitAxis::TopBottom,
+            command: None,
+            cwd: None,
+            focus: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn after_a_refusal_every_call_gets_the_servers_text() {
+        let (link, queued) = Link::new(None);
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let refusal = ServerMessage::Error {
+            message: "no agents here".to_owned(),
+        };
+        write_message(&mut theirs, &refusal).await.unwrap();
+        let error = run(&link, ours, queued).await;
+        assert!(
+            matches!(&error, BridgeError::Refused(text) if text == "no agents here"),
+            "{error:?}"
+        );
+        for _ in 0..2 {
+            assert_eq!(
+                link.call(request(), None).await,
+                Err("no agents here".to_owned())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn after_the_server_closed_every_call_says_it_went_away() {
+        let (link, queued) = Link::new(None);
+        let (ours, theirs) = tokio::io::duplex(4096);
+        drop(theirs);
+        let error = run(&link, ours, queued).await;
+        assert!(matches!(error, BridgeError::ServerClosed), "{error:?}");
+        for _ in 0..2 {
+            assert_eq!(link.call(request(), None).await, Err(WENT_AWAY.to_owned()));
+        }
+    }
 }
