@@ -15,8 +15,8 @@ tmux-style default keys, the TOML config with reload, mouse, scrollback, and
 uses it), and the MCP bridge (`flummux mcp`), through which an agent host
 drives flummux under the `[agents]` policy, with one tool so far.
 
-Not built yet: the scripting commands (milestone 4); copy mode, the status bar, `choose-tree` and `join-pane`
-(milestone 5). See the [milestones](docs/architecture.md#milestones).
+Not built yet: the scripting commands (milestone 4); copy mode, the status
+bar, `choose-tree` and `join-pane` (milestone 5). See the [milestones](docs/architecture.md#milestones).
 
 ## Platforms
 
