@@ -177,39 +177,40 @@ impl State {
         }
     }
 
-    /// Tells `client` its attachment ended. Unlike other replies this must
-    /// not be lost: the server already considers the client detached, so a
-    /// client that missed it would wait for frames that never come, with no
-    /// pane to type into. If it cannot be queued the client is dropped
-    /// instead, which closes its connection and tells it the same thing.
-    /// Other replies (`Error`, `Attached`, ...) leave the client in a state it
-    /// can recover from, so they stay best effort.
+    /// Tells `client` its attachment ended. The server already considers the
+    /// client detached, so a client that missed this would wait for frames
+    /// that never come, with no pane to type into: it goes through
+    /// [`Self::send_or_drop`].
     pub(super) fn send_detached(&mut self, client: ClientId, reason: DetachReason) {
+        self.send_or_drop(client, ServerMessage::Detached { reason });
+    }
+
+    /// Queues `msg`, which `client` must not miss, or drops the client if it
+    /// cannot be queued, which closes its connection. For messages whose loss
+    /// would leave the client waiting for good: a `Detached` (see
+    /// [`Self::send_detached`]) or an agent's `AgentReply`, which the agent
+    /// waits for by id. Dropping the client tells it as much, since its
+    /// connection closes. Other replies (`Error`, `Attached`, ...) leave the
+    /// client in a state it can recover from, so they stay best effort.
+    pub(super) fn send_or_drop(&mut self, client: ClientId, msg: ServerMessage) {
         let Some(entry) = self.clients.get(&client) else {
             return;
         };
-        if offer(client, &entry.tx, ServerMessage::Detached { reason }) != Delivery::Sent {
+        if offer(client, &entry.tx, msg) != Delivery::Sent {
             self.gone.push(client);
         }
     }
 
-    /// Highlights `pane`'s borders, restarting the pulse if it already was,
-    /// or clears its highlight.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "set by pane triggers such as the bell, which come in a later milestone"
-        )
-    )]
-    pub(crate) fn set_highlight(&mut self, pane: PaneId, on: bool) {
+    /// Starts `pane`'s highlight pulse again, or for the first time. A pane
+    /// no agent owns returns to its plain border when the pulse ends.
+    pub(crate) fn restart_pulse(&mut self, pane: PaneId) {
         let Some(loc) = self.locate(pane) else {
-            tracing::debug!(%pane, "highlight for an unknown pane dropped");
+            tracing::debug!(%pane, "pulse for an unknown pane dropped");
             return;
         };
-        let highlight = on.then_some(Highlight { started: self.tick });
+        let started = self.tick;
         if let Some(target) = self.pane_mut(pane) {
-            target.highlight = highlight;
+            target.highlight = Some(Highlight { started });
         }
         if self.sessions.get(&loc.session).map(|s| s.active) == Some(loc.window) {
             self.mark_dirty(loc.session);
@@ -254,11 +255,17 @@ impl State {
 mod tests {
     use flummux_protocol::{Attrs, Color};
 
-    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, WindowId, human};
+    use flummux_config::InputMode;
+    use flummux_protocol::Size;
+
+    use super::super::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, human, type_into,
+    };
     use super::*;
     use crate::command::{Axis, WindowTarget};
     use crate::outbox::OutboxReceiver;
     use crate::render::{BorderStyle, Pulse, PulseOptions};
+    use crate::testing::config_from;
 
     #[test]
     fn focus_is_the_attached_sessions_active_pane() {
@@ -303,16 +310,8 @@ mod tests {
 
     #[test]
     fn ticks_pulse_a_highlight_then_settle() {
-        let (mut h, _rx) = split_pair();
-        for _ in 0..7 {
-            h.state.tick();
-        }
-        assert!(
-            !h.take_dirty(0),
-            "ticks with nothing highlighted draw nothing"
-        );
-        h.state.set_highlight(P1, true);
-        assert!(h.take_dirty(0), "a new highlight is drawn");
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        assert!(h.take_dirty(0), "a new agent pane is drawn");
         assert_eq!(border(&h, P1), Some(pulse_at(0)));
         for age in 1..=PULSE_TICKS {
             assert!(h.state.is_animating(), "still pulsing before tick {age}");
@@ -329,13 +328,80 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_typing_pulses_a_persons_pane_then_ends() {
+        let policy = Policy::with_dangerous([], InputMode::Any);
+        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        h.split(0, Axis::LeftRight, false);
+        h.take_dirty(0);
+        h.run(agent(1), type_into(1)).unwrap();
+        assert_eq!(border(&h, P1), Some(pulse_at(0)));
+        for _ in 0..PULSE_TICKS {
+            h.take_dirty(0);
+            h.state.tick();
+        }
+        assert_eq!(border(&h, P1), None);
+        assert!(h.take_dirty(0), "the tick that ends the pulse is drawn");
+        assert!(!h.state.is_animating());
+    }
+
+    #[test]
+    fn an_agents_typing_restarts_the_pulse_on_its_own_pane() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        for _ in 0..PULSE_TICKS + 3 {
+            h.state.tick();
+        }
+        h.run(agent(7), type_into(1)).unwrap();
+        assert_eq!(border(&h, P1), Some(pulse_at(0)));
+        for _ in 0..PULSE_TICKS {
+            h.state.tick();
+        }
+        let steady = border(&h, P1).expect("an agent's pane keeps its mark");
+        assert_eq!(steady, pulse_at(PULSE_TICKS));
+    }
+
+    #[test]
+    fn a_persons_typing_marks_nothing() {
+        let (mut h, _rx) = split_pair();
+        h.run(human(1), type_into(0)).unwrap();
+        assert_eq!(border(&h, P0), None);
+        assert!(!h.state.is_animating());
+    }
+
+    #[test]
+    fn refused_typing_marks_nothing() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert!(h.run(agent(1), type_into(0)).is_err());
+        assert_eq!(border(&h, P0), None);
+        assert!(!h.state.is_animating());
+    }
+
+    #[test]
+    fn no_pulse_effects_keep_the_mark_steady_for_the_same_time() {
+        let config =
+            config_from("[agents]\ninput = \"any\"\n[options]\npane-highlight-pulse = []\n");
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        h.split(0, Axis::LeftRight, false);
+        h.run(agent(1), type_into(1)).unwrap();
+        for age in 0..PULSE_TICKS {
+            let drawn = border(&h, P1).unwrap().style(BorderStyle::PLAIN);
+            assert_eq!(
+                (drawn.fg, drawn.attrs),
+                (Color::Indexed(3), Attrs::EMPTY),
+                "age {age}"
+            );
+            h.state.tick();
+        }
+        assert_eq!(border(&h, P1), None);
+    }
+
+    #[test]
     fn rehighlighting_restarts_the_pulse() {
         let (mut h, _rx) = split_pair();
-        h.state.set_highlight(P1, true);
+        h.state.restart_pulse(P1);
         for _ in 1..PULSE_TICKS {
             h.state.tick();
         }
-        h.state.set_highlight(P1, true);
+        h.state.restart_pulse(P1);
         assert_eq!(border(&h, P1), Some(pulse_at(0)));
         for _ in 1..PULSE_TICKS {
             h.state.tick();
@@ -353,7 +419,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, true);
         h.take_dirty(0);
-        h.state.set_highlight(P0, true);
+        h.state.restart_pulse(P0);
         assert!(!h.state.is_animating());
         assert!(!h.take_dirty(0), "a hidden highlight draws nothing");
         h.state.tick();
@@ -367,27 +433,9 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_highlight_restores_plain_borders() {
-        let (mut h, _rx) = split_pair();
-        h.state.set_highlight(PaneId(99), true);
-        h.state.set_highlight(P1, true);
-        for _ in 0..3 {
-            h.state.tick();
-        }
-        h.take_dirty(0);
-        h.state.set_highlight(P1, false);
-        assert!(h.take_dirty(0), "clearing a highlight is drawn");
-        assert!(!h.state.is_animating());
-        let view = h.state.view(SessionId(0)).unwrap();
-        assert!(view.panes.iter().all(|pane| pane.border.is_none()));
-        h.state.tick();
-        assert!(!h.take_dirty(0));
-    }
-
-    #[test]
     fn zoomed_view_carries_the_active_panes_highlight() {
         let (mut h, _rx) = split_pair();
-        h.state.set_highlight(P0, true);
+        h.state.restart_pulse(P0);
         h.state.tick();
         h.run(
             human(1),

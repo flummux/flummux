@@ -88,8 +88,8 @@ TOML. Names are exact.
 | `pane-border-style` | string | `"default"` | a style |
 | `pane-active-border-style` | string | `"fg=green"` | a style |
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
-| `pane-highlight-colour` | string | `"yellow"` | a colour |
-| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` makes the highlight steady instead of pulsing |
+| `pane-highlight-colour` | string | `"yellow"` | a colour; the border of a pane an agent created (steady) or is typing into (3 s) |
+| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` keeps the border steady instead of pulsing |
 
 ### `[actions]`
 

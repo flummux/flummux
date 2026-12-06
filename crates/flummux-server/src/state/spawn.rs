@@ -9,7 +9,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{ClientId, DroppedReplies, Pane, PaneId, SessionId};
+use crate::model::{ClientId, DroppedReplies, Highlight, Pane, PaneId, SessionId};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -76,7 +76,7 @@ impl State {
             handle,
             screen: new_screen(size, self.config.panes.history),
             size,
-            highlight: None,
+            highlight: owner.map(|_| Highlight { started: self.tick }),
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
         })

@@ -390,9 +390,34 @@ pub(super) async fn result(rx: &mut OutboxReceiver) -> Option<String> {
     }
 }
 
+/// Asserts that client 1 still attaches to session `w` and that no pane
+/// was started besides `w`'s first: the requests before it changed nothing.
+async fn attaches_to_the_one_pane(rig: &Rig, rx: &mut OutboxReceiver) {
+    rig.request(1, attach_session("w", SIZE)).await;
+    let name = "w".to_owned();
+    assert_eq!(recv(rx).await, ServerMessage::Attached { name });
+    rig.settle().await;
+    assert_eq!(rig.spawned.lock().unwrap().len(), 1);
+}
+
+/// Asserts that output from pane 0 reaches `rx`, a client attached to
+/// session `w`, as a diff of its last frame.
+async fn shows_output(rig: &Rig, rx: &mut OutboxReceiver) {
+    rig.output(b"hi").await;
+    let update = frame(rx).await;
+    assert!(!update.full);
+    assert!(update.runs.iter().any(|r| text(r).contains("hi")));
+}
+
 /// Whether `update` draws `ch` at `row`, `col`.
 pub(super) fn draws(update: &FrameUpdate, row: u16, col: u16, ch: char) -> bool {
     keys::cell_at(update, row, col).is_some_and(|cell| cell.ch == ch)
+}
+
+/// Waits for a frame of `viewer`'s that draws the border of a left/right
+/// split of the whole window.
+async fn border_drawn(viewer: &mut OutboxReceiver) {
+    while !draws(&frame(viewer).await, 0, 10, '│') {}
 }
 
 fn attach_session(target: &str, size: Size) -> ClientMessage {
@@ -668,6 +693,7 @@ fn a_batch_of_turns_stops_when_a_frame_is_due() {
     assert!(state.has_backlog(), "the rest waits for the next batch");
 }
 
+mod agent;
 mod cli;
 mod clients;
 mod keys;

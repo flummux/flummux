@@ -47,7 +47,8 @@ pub(crate) const PULSE_PERIOD: u64 = 10;
 /// Ticks from fully highlighted to fully base.
 const HALF_PERIOD: u64 = PULSE_PERIOD / 2;
 
-/// Ticks a new highlight pulses before it turns steady.
+/// Ticks a highlight pulses before it turns steady on an agent's pane, or
+/// ends on any other.
 pub(crate) const PULSE_TICKS: u64 = 30;
 
 /// The border style of a highlight `age` ticks after it began, over a `base`

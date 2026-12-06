@@ -39,7 +39,7 @@ pub enum SplitAxis {
 /// [`ServerMessage::AgentReply`](crate::ServerMessage::AgentReply).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentReply {
-    /// A [`AgentRequest::SplitPane`] created a pane.
+    /// An [`AgentRequest::SplitPane`] created a pane.
     PaneCreated {
         /// The new pane's id.
         pane: u32,

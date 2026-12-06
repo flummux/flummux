@@ -35,12 +35,6 @@ async fn a_slow_pane_start_holds_up_nothing_else() {
     );
 }
 
-/// Waits for a frame of `viewer`'s that draws the border of a left/right
-/// split of the whole window.
-async fn border_drawn(viewer: &mut OutboxReceiver) {
-    while !draws(&frame(viewer).await, 0, 10, '│') {}
-}
-
 /// Client 1 viewing pane 0, and a command-line client 2 whose
 /// `split-window -h` has made pane 1, whose start is held.
 struct HeldSplit {

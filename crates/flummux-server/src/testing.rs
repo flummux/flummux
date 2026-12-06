@@ -248,3 +248,74 @@ pub(crate) fn key_table(
     }
     KeyTable::from_specs(prefix, prefix2, 500, escape_time_ms, &specs).expect("valid configuration")
 }
+
+/// Runs `f` and returns its result with every INFO event it logged, one line
+/// each: the message, then `name=value` for each other field.
+pub(crate) fn capture_info<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let capture = Capture {
+        lines: Arc::clone(&lines),
+    };
+    let result = tracing::subscriber::with_default(capture, f);
+    let lines = std::mem::take(&mut *lines.lock().unwrap());
+    (result, lines)
+}
+
+/// A subscriber that keeps INFO events as text and ignores spans.
+struct Capture {
+    lines: Arc<Mutex<Vec<String>>>,
+}
+
+impl tracing::Subscriber for Capture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if *event.metadata().level() != tracing::Level::INFO {
+            return;
+        }
+        let mut line = LineVisitor::default();
+        event.record(&mut line);
+        let LineVisitor { message, fields } = line;
+        let line = std::iter::once(message).chain(fields).collect::<Vec<_>>();
+        self.lines.lock().unwrap().push(line.join(" "));
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Collects an event's message and its other fields as `name=value`.
+#[derive(Default)]
+struct LineVisitor {
+    message: String,
+    fields: Vec<String>,
+}
+
+impl tracing::field::Visit for LineVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        } else {
+            self.fields.push(format!("{}={value:?}", field.name()));
+        }
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            value.clone_into(&mut self.message);
+        } else {
+            self.fields.push(format!("{}={value}", field.name()));
+        }
+    }
+}

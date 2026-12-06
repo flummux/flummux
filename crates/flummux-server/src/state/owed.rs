@@ -1,8 +1,8 @@
-//! Replies owed to one-shot command-line clients until the start of the pane
-//! their request created settles, as `source-file` replies once its file is
-//! read.
+//! Replies owed to clients until the start of the pane their request created
+//! settles, as `source-file` replies once its file is read: command-line
+//! clients, `new -d` and agents.
 
-use flummux_protocol::ServerMessage;
+use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::State;
 use crate::command::Requester;
@@ -18,6 +18,14 @@ pub(crate) enum StartReply {
     SessionCreated {
         /// The session's name.
         name: String,
+    },
+    /// `AgentReply` to request `id`: `reply` once the pane has started, or
+    /// the error.
+    Agent {
+        /// The request's id.
+        id: u64,
+        /// What the agent is told once the pane has started.
+        reply: AgentReply,
     },
 }
 
@@ -53,6 +61,9 @@ impl State {
                     Err(message) => ServerMessage::Error { message },
                 };
                 self.send_to(client, msg);
+            }
+            StartReply::Agent { id, reply } => {
+                self.send_agent_reply(client, id, result.map(|()| reply));
             }
         }
     }

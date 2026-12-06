@@ -83,15 +83,6 @@ pub(crate) enum StateMsg {
     /// A pane with a backlog is due a turn. Made by [`run_state`] itself
     /// when its inbox is empty; never sent.
     Turn,
-    /// Highlights a pane or clears its highlight. Nothing in the server
-    /// sets highlights yet, so only tests send this.
-    #[cfg(test)]
-    Highlight {
-        /// The pane.
-        pane: PaneId,
-        /// Whether to highlight it or clear its highlight.
-        on: bool,
-    },
     /// A configuration file was read and resolved, or could not be.
     ConfigLoaded {
         /// The request it answers.
@@ -410,6 +401,7 @@ fn may_exit(
     }
 }
 
+mod agent;
 mod command_line;
 mod effects;
 mod request;

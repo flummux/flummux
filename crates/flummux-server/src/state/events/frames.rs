@@ -64,9 +64,9 @@ impl State {
                 rect,
                 snapshot: pane.screen.snapshot(),
                 scroll: (offset > 0).then_some((offset, history)),
-                border: pane.highlight.map(|highlight| Pulse {
+                border: pane.highlight_age(self.tick).map(|age| Pulse {
                     options: self.config.look.pulse,
-                    age: highlight.age(self.tick),
+                    age,
                 }),
             });
         }

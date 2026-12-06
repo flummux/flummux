@@ -12,7 +12,7 @@ use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
-use crate::render::Grid;
+use crate::render::{Grid, PULSE_TICKS};
 use crate::screen::{Screen, line_cells};
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
@@ -73,7 +73,9 @@ pub(crate) struct Pane {
     /// layout at the next render while its window is on show, and when the
     /// window is next shown otherwise.
     pub(crate) size: Size,
-    /// Whether its borders are highlighted, and since when.
+    /// When its mark last started: when an agent created the pane or last
+    /// typed into it. An agent's own pane keeps the mark; any other pane
+    /// loses it when the pulse ends.
     pub(crate) highlight: Option<Highlight>,
     /// When the update its screen holds frames for began, if one is open.
     pub(crate) sync_since: Option<Instant>,
@@ -132,6 +134,16 @@ impl Drop for DroppedReplies {
                 "pane closed with terminal replies dropped"
             );
         }
+    }
+}
+
+impl Pane {
+    /// The age of the highlight on show at state tick `tick`: `Some` while
+    /// the pane is highlighted and either an agent owns it or its pulse
+    /// still runs, `None` otherwise.
+    pub(crate) fn highlight_age(&self, tick: u64) -> Option<u64> {
+        let age = self.highlight?.age(tick);
+        (self.owner.is_some() || age < PULSE_TICKS).then_some(age)
     }
 }
 
@@ -312,6 +324,21 @@ pub(crate) struct ClientEntry {
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
+    /// The agent this connection is, once it has said hello as one. A seat
+    /// is never attached to a session.
+    pub(crate) agent: Option<AgentSeat>,
+}
+
+/// What the server knows of the agent behind a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentSeat {
+    /// The agent's id, never reused while the server lives.
+    pub(crate) id: AgentId,
+    /// The pane `None` targets: the pane the bridge was started in, if it
+    /// existed when the agent said hello.
+    pub(crate) origin_pane: Option<PaneId>,
+    /// The name its MCP client gave, made safe to log. Only ever logged.
+    pub(crate) label: String,
 }
 
 /// A message on a client's bottom row, laid out once for the width it is

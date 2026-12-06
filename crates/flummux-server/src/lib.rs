@@ -23,8 +23,8 @@ mod state;
 mod testing;
 
 pub use command::{
-    Actor, Axis, Command, CommandError, CommandKind, Direction, Outcome, PaneTarget, Requester,
-    WindowTarget,
+    Actor, Axis, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
+    Requester, WindowTarget,
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;
