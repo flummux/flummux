@@ -11,8 +11,13 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
 
-/// What every call gets once the server's stream has ended or failed.
+/// What a call gets once the server's stream has ended or failed: it was
+/// never sent.
 const WENT_AWAY: &str = "the flummux server went away";
+/// What a call in flight gets when the server's stream ends or fails. The
+/// server may have run it before going, so the outcome is unknown.
+const UNANSWERED: &str =
+    "the flummux server went away before answering: the call may or may not have taken effect";
 
 type Waiter = oneshot::Sender<Result<AgentReply, String>>;
 
@@ -60,7 +65,7 @@ impl Link {
         name: Option<String>,
     ) -> Result<AgentReply, String> {
         let reply = self.send(request, name)?;
-        reply.await.unwrap_or_else(|_| Err(WENT_AWAY.to_owned()))
+        reply.await.unwrap_or_else(|_| Err(UNANSWERED.to_owned()))
     }
 
     /// Queues the request, after the hello if none was sent yet. Queuing
@@ -139,18 +144,19 @@ impl Link {
     }
 
     /// Fails every call in flight, and every later call, with why the link
-    /// ended.
+    /// ended: after a refusal, the server's text; otherwise an unknown
+    /// outcome for a call in flight, and [`WENT_AWAY`] for a later one.
     fn end(&self, error: &BridgeError) {
-        let text = match error {
-            BridgeError::Refused(message) => message.clone(),
-            _ => WENT_AWAY.to_owned(),
+        let (in_flight, later) = match error {
+            BridgeError::Refused(message) => (message.as_str(), message.as_str()),
+            _ => (UNANSWERED, WENT_AWAY),
         };
         let mut state = self.lock();
         for (_, waiter) in state.waiting.drain() {
             // A call that was abandoned no longer needs to hear.
-            let _ = waiter.send(Err(text.clone()));
+            let _ = waiter.send(Err(in_flight.to_owned()));
         }
-        state.ended = Some(text);
+        state.ended = Some(later.to_owned());
     }
 }
 
@@ -238,6 +244,28 @@ mod tests {
                 Err("no agents here".to_owned())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_call_in_flight_when_the_server_closes_may_have_taken_effect() {
+        let (link, queued) = Link::new(None);
+        let (ours, mut theirs) = tokio::io::duplex(4096);
+        let server = async move {
+            for _ in 0..2 {
+                let message: Option<ClientMessage> = read_message(&mut theirs).await.unwrap();
+                assert!(message.is_some(), "the bridge closed its stream");
+            }
+        };
+        let (reply, error, ()) =
+            tokio::join!(link.call(request(), None), run(&link, ours, queued), server);
+        assert_eq!(
+            reply,
+            Err("the flummux server went away before answering: \
+                 the call may or may not have taken effect"
+                .to_owned())
+        );
+        assert!(matches!(error, BridgeError::ServerClosed), "{error:?}");
+        assert_eq!(link.call(request(), None).await, Err(WENT_AWAY.to_owned()));
     }
 
     #[tokio::test]
