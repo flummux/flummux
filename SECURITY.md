@@ -34,16 +34,16 @@ the MCP bridge (`flummux mcp`). An agent connects through that bridge, and the
 server's single command dispatch, which every command passes through, and it
 is tested there.
 
-By default, agents:
+By default:
 
-- They may create sessions, windows and panes, up to `pane-limit` panes each,
-  and resize, scroll, break out and close the panes they created. They may
-  zoom a window when they created every pane the zoom hides, or unzoom it when
-  they created the zoomed pane.
-- They may not attach, detach or resize clients, move a person's focus between
-  panes or windows, change or close a pane they did not create, or show
-  messages on a person's screen.
-- They type only into panes they created (`input = "own-panes"`).
+- Agents may create sessions, windows and panes, up to `pane-limit` panes
+  each, and resize, scroll, break out and close the panes they created. They
+  may zoom a window when they created every pane the zoom hides, or unzoom it
+  when they created the zoomed pane.
+- Agents may not attach, detach or resize clients, move a person's focus
+  between panes or windows, change or close a pane they did not create, or
+  show messages on a person's screen.
+- Agents type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
 - `config.reload` (the `source-file` command) can never be allowed

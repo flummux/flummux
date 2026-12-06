@@ -470,7 +470,9 @@ not cover the command line: see
   order they connect. A restarted bridge is a new agent and does not own its
   predecessor's panes. Every command an agent runs is logged at info level
   with the agent, its label, the kind, the target and whether it was allowed,
-  denied (and why) or failed.
+  denied (and why) or failed. The label is the MCP client's own name, cut to
+  32 characters, with every character that is not alphanumeric, ASCII
+  punctuation or a plain space replaced by U+FFFD.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
 - `request` means the user must confirm. The confirmation prompt does not exist
@@ -538,10 +540,9 @@ every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included.
 ### What the policy does not cover
 
 `[agents]` governs what an agent does through the agent interface, its
-flummux tools (the MCP bridge, `flummux mcp`). It does
-not govern the command line. `flummux <command line>` runs as you, the person
-who owns the socket, whichever pane it names, and is never checked against
-`[agents]`.
+flummux tools (the MCP bridge, `flummux mcp`). It does not govern the command
+line. `flummux <command line>` runs as you, the person who owns the socket,
+whichever pane it names, and is never checked against `[agents]`.
 
 Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
 with a shell in a pane, such as its shell tool, can run the command line as

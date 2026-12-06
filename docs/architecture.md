@@ -532,7 +532,9 @@ Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.
 - One bridge connection is one agent. The server allots its `AgentId` when the
-  bridge sends `AgentHello`, and the MCP client's name is only a label in logs.
+  bridge sends `AgentHello`, and the MCP client's name is only a label in logs, cut to 32 characters
+  and with every character that is not alphanumeric, ASCII punctuation or a
+  plain space replaced by U+FFFD.
   A restarted bridge is a new agent and no longer owns the panes its
   predecessor created.
 - `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when it

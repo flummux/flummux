@@ -56,9 +56,11 @@ pub struct Options {
     pub pane_active_border_style: String,
     /// Characters used to draw pane borders.
     pub pane_border_lines: BorderLines,
-    /// Colour of the pane highlight pulse.
+    /// Border colour of a pane an agent created (steady, after an opening
+    /// pulse) and of a pane an agent is typing into (a pulse).
     pub pane_highlight_colour: String,
-    /// Effects the pane highlight pulse applies.
+    /// Effects of the pulse that marks a pane an agent created or is typing
+    /// into; an empty list keeps the border steady instead.
     pub pane_highlight_pulse: Vec<PulseEffect>,
 }
 
