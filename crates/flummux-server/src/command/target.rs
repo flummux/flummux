@@ -33,7 +33,9 @@ impl fmt::Display for CommandTarget {
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
     /// new session or reloads the configuration. `State::authorize` checks
-    /// the owner of a [`CommandTarget::Pane`] target, except for a split.
+    /// the owner of a [`CommandTarget::Pane`] target, except for a split, and
+    /// judges `ZoomPane`, whose target is a window, by the owners of the
+    /// panes the zoom changes.
     #[must_use]
     pub fn target(&self) -> Option<CommandTarget> {
         match self {

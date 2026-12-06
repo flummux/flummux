@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn the_seed_corpus_holds_the_properties() {
-        check_seeds("codec", 10, read_messages);
+        check_seeds("codec", 12, read_messages);
     }
 
     #[test]

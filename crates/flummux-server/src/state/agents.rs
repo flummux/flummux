@@ -152,14 +152,22 @@ impl AgentAudit {
     }
 }
 
-/// What `name` is logged as: control characters replaced, so a name cannot
-/// forge log lines or drive a terminal that shows the log, and at most
-/// [`LABEL_CHARS`] characters kept.
+/// What `name` is logged as: only alphanumeric characters, ASCII punctuation
+/// and plain spaces are kept and every other character (control characters,
+/// bidirectional overrides and other invisible format characters among them)
+/// becomes U+FFFD, so a name cannot forge log lines, reorder them or drive a
+/// terminal that shows the log. At most [`LABEL_CHARS`] characters are kept.
 fn label(name: Option<String>) -> String {
     let name = name.unwrap_or_default();
     name.chars()
         .take(LABEL_CHARS)
-        .map(|ch| if ch.is_control() { '\u{FFFD}' } else { ch })
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch.is_ascii_punctuation() || ch == ' ' {
+                ch
+            } else {
+                '\u{FFFD}'
+            }
+        })
         .collect()
 }
 
@@ -172,8 +180,16 @@ mod tests {
     use crate::testing::capture_info;
 
     #[test]
-    fn label_replaces_control_characters_and_keeps_32() {
+    fn label_keeps_only_visible_characters_and_keeps_32() {
         assert_eq!(label(Some("a\nb\x1b[31m".into())), "a\u{FFFD}b\u{FFFD}[31m");
+        assert_eq!(
+            label(Some("a\u{202E}b\u{200B}c\td".into())),
+            "a\u{FFFD}b\u{FFFD}c\u{FFFD}d"
+        );
+        assert_eq!(
+            label(Some("Claude Code 1.0 (x)".into())),
+            "Claude Code 1.0 (x)"
+        );
         assert_eq!(label(Some("é".repeat(40))), "é".repeat(32));
         assert_eq!(label(None), "");
     }
@@ -266,8 +282,13 @@ mod tests {
             .register_agent(ClientId(2), None, Some("cc".into()))
             .unwrap();
         let split_p0 = || split(0, Axis::LeftRight, false);
-        let allowed = ["agent command allowed", "agent=agent 0", "label=cc"];
-        let allowed = [&allowed[..], &["kind=pane.split", "target=%0"]].concat();
+        let allowed = [
+            "agent command allowed",
+            "agent=agent 0",
+            "label=cc",
+            "kind=pane.split",
+            "target=%0",
+        ];
         assert_logged(&mut h, agent(0), split_p0(), &allowed);
         let reason = "reason=agents may not close a pane they did not create unless allowed in [agents] allow";
         let denied = [
@@ -277,8 +298,11 @@ mod tests {
             reason,
         ];
         assert_logged(&mut h, agent(0), Command::KillPane { pane: P0 }, &denied);
-        let failed = ["agent command failed", "target=%99"];
-        let failed = [&failed[..], &["error=can't find pane: %99"]].concat();
+        let failed = [
+            "agent command failed",
+            "target=%99",
+            "error=can't find pane: %99",
+        ];
         assert_logged(&mut h, agent(0), split(99, Axis::LeftRight, false), &failed);
         assert_eq!(
             agent_lines(&mut h, human(1), split_p0()),

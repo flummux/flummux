@@ -49,7 +49,11 @@ impl State {
     }
 
     /// Who created every pane `cmd` alters, for the kinds whose policy
-    /// depends on it.
+    /// depends on it. There are two paths: a command whose
+    /// [`Command::target`] is a pane is judged by that pane's owner, and
+    /// `ZoomPane`, whose target is a window, by [`Self::zoom_owner`] of the
+    /// panes the zoom changes. A split has no owner here, because the pane it
+    /// splits is not altered.
     fn target_owner(&self, cmd: &Command) -> Option<PaneOwner> {
         match (cmd, cmd.target()) {
             (Command::SplitPane { .. }, _) => None,
