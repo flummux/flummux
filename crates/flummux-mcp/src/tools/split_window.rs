@@ -23,9 +23,10 @@ pub(crate) struct Params {
     #[serde(default)]
     direction: Direction,
     /// The program to run in the new pane and its arguments, like
-    /// `["vim", "notes.txt"]`. It is run directly, not through a shell, and
-    /// must not be empty. Defaults to the default command (`default-command`,
-    /// or the default shell when that is empty).
+    /// `["vim", "notes.txt"]`. It is run directly, not through a shell, as the
+    /// user who owns the flummux server, and must not be empty. Defaults to
+    /// the default command (`default-command`, or the default shell when that
+    /// is empty).
     command: Option<Vec<String>>,
     /// The absolute path of the directory the new pane starts in. Defaults to
     /// the session's working directory.
