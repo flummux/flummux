@@ -28,8 +28,8 @@ checked against the code. The long-form reference is
 7. Do not invent keys, options, kind names or command lines. If something is
    not in this page, it is not supported (see
    [Not supported](#not-supported)).
-8. Do not use the `flummux` command line from a shell to do what `[agents]`
-   denies you. See
+8. Do not use the `flummux` command line, from a shell or as the `command` of a
+   pane you create, to do what `[agents]` denies you. See
    [What the policy does not cover](#what-the-policy-does-not-cover).
 
 ## Where the file is
@@ -153,7 +153,7 @@ with is held for `escape-time`.
 | `request` | array of kind names | `[]` | need the user's confirmation. Denied for now. |
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
-| `pane-limit` | integer | `32` | the most panes you may have created and still open at once. 0: you may create none |
+| `pane-limit` | integer | `32` | the most panes you may have created and still open at once, counted per bridge connection (see [the policy, from your side](#the-policy-from-your-side)). 0: you may create none |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 
 ## Grammars
@@ -255,11 +255,16 @@ it zooms: to zoom in you need to have created every pane the zoom hides (in a
 one-pane window, that pane); to zoom out, the zoomed pane.
 
 A split, resize, kill or break that would unzoom a pane you did not create is
-denied as `pane.zoom`. `pane-limit` caps the panes you own. A program exiting
-in a hidden pane unzooms its window, as in tmux, and the policy does not govern
-a program exiting. Selecting another pane of a zoomed window unzooms it too, as
-in tmux, but is checked only as `pane.focus`: if you may focus a pane, you may
-unzoom any window.
+denied as `pane.zoom`. A program exiting in a hidden pane unzooms its window,
+as in tmux, and the policy does not govern a program exiting. Selecting another
+pane of a zoomed window unzooms it too, as in tmux, but is checked only as
+`pane.focus`: if you may focus a pane, you may unzoom any window.
+
+`pane-limit` caps the panes you own. You are one agent for as long as your
+bridge connection (`flummux mcp`) lasts. A new connection is a new agent with
+a new count, and the panes the old one created keep running but are no longer
+yours. So the limit bounds one agent, not a host that reconnects or runs
+several bridges. Do not reconnect or start more bridges to get round it.
 
 What the lists mean for you:
 
@@ -289,18 +294,20 @@ Narrowing access, for example adding to `deny`, is safe to do when asked.
 ### What the policy does not cover
 
 The policy governs what you do through your flummux tools (the MCP bridge,
-`flummux mcp`). It does not govern the command line.
+`flummux mcp`). It does not govern the command line, or what a pane you create
+runs: that program runs as the user.
 `flummux <command line>` runs as the user who owns the socket, whichever pane
 it names, and is never checked against `[agents]`. Every pane has `$FLUMMUX`
-and `$FLUMMUX_PANE` in its environment, so with a shell in a pane you could
-run `flummux select-pane -L`, `flummux kill-pane`,
-`FLUMMUX_PANE=%0 flummux send-keys ...` or `flummux source-file`.
+and `$FLUMMUX_PANE` in its environment, so with a shell in a pane, or as the
+`command` of a pane you create, you could run `flummux select-pane -L`,
+`flummux kill-pane`, `FLUMMUX_PANE=%0 flummux send-keys ...` or
+`flummux source-file`.
 
-- Do not use the `flummux` command line from a shell to do what the policy
-  would deny you through your tools.
-- Do not tell the user the policy makes something impossible when a shell can
-  do it. Say it is denied to your tools, and that what your shell may run is
-  decided by your own permission system.
+- Do not use the `flummux` command line, from a shell or as the `command` of a
+  pane you create, to do what the policy would deny you through your tools.
+- Do not tell the user the policy makes something impossible when a shell, or
+  a program you start in a pane, can do it. Say it is denied to your tools,
+  and that what your shell may run is decided by your own permission system.
 
 The user-facing version is in
 [configuration.md](configuration.md#what-the-policy-does-not-cover).

@@ -491,9 +491,12 @@ not cover the command line: see
   still open at once. At the limit `session.new`, `window.new` and
   `pane.split` are denied with `agents may not own more panes at once than
   [agents] pane-limit allows` until it closes one. It bounds sessions and
-  windows too, since each holds a pane. `0` lets agents create none. The lists
-  do not lift it, and no value means unlimited: to lift it in practice, set a
-  large number such as `pane-limit = 1000`.
+  windows too, since each holds a pane. The count is per agent, and an agent
+  is one bridge connection: each connection starts a new count, and the panes
+  of an agent that has gone keep running. So it guards against one runaway
+  agent, not against a host that reconnects or runs several bridges. `0` lets
+  agents create none. The lists do not lift it, and no value means unlimited:
+  to lift it in practice, set a large number such as `pane-limit = 1000`.
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
@@ -544,9 +547,14 @@ flummux tools (the MCP bridge, `flummux mcp`). It does not govern the command
 line. `flummux <command line>` runs as you, the person who owns the socket,
 whichever pane it names, and is never checked against `[agents]`.
 
+Nor does it govern what a pane runs. Creating a pane starts a program as you:
+your default shell (or `default-command`), or the program an agent names in
+`split-window`'s `command`. So an agent that may create panes, which the
+defaults allow, can run any program as you without typing a key.
+
 Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
-with a shell in a pane, such as its shell tool, can run the command line as
-you:
+with a shell in a pane, such as its shell tool, or a program it started in a
+pane, can run the command line as you:
 
 - `flummux select-pane -L`, or `flummux kill-pane` on a pane it did not
   create, which the policy denies it through the agent interface.
@@ -556,12 +564,15 @@ you:
 That includes `flummux source-file`, so the rule that agents never reload
 unconfirmed holds for the agent interface only.
 
-The policy protects you from what an agent does through its tools. What the
-agent's shell may run is decided by the agent's own permission system. If you
-rely on `[agents]`, deny the `flummux` command there. That alone is not enough:
-any process running as you that can reach the socket can send it commands
-without the `flummux` binary. Only isolation that keeps the agent's shell away
-from the socket, such as a sandbox, closes that. See also
+The policy checks what an agent asks for through its tools, not what a program
+it starts in a pane then does; it is not a sandbox. What the agent's shell may
+run is decided by the agent's own permission system. If you rely on
+`[agents]`, deny the `flummux` command there. That alone is not enough: any
+process running as you that can reach the socket can send it commands without
+the `flummux` binary. Only isolation that keeps the agent's shell away from
+the socket, such as a sandbox, closes that. Isolating the agent's shell does
+not cover a program the agent starts in a pane: the server starts it, as you,
+with the socket in its environment. See also
 [SECURITY.md](../SECURITY.md#what-it-does-not-promise).
 
 ## Reloading

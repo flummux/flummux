@@ -323,9 +323,11 @@ AI agents are subject to a policy that is safe by default. They may create
 sessions, windows and panes, and type into, resize, scroll, break out and close
 panes they created. They may zoom a window when they created every pane the
 zoom hides, or unzoom it when they created the zoomed pane. They may not move
-your focus, change or close your panes, or control your terminal. The policy
-covers what an agent does through its flummux tools, not what a shell in a pane
-can run with the `flummux` command: see
+your focus, change or close your panes, or control your terminal. A pane an
+agent creates runs a program as you (your shell, or a program the agent
+names), so the policy is not a sandbox. It covers what an agent does through
+its flummux tools, not what a shell in a pane can run with the `flummux`
+command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 `[agents]` changes the defaults. You have three lists, which name kinds
 (capabilities such as `pane.focus` or `config.reload`):

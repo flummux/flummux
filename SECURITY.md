@@ -36,10 +36,14 @@ is tested there.
 
 By default:
 
-- Agents may create sessions, windows and panes, up to `pane-limit` panes
-  each, and resize, scroll, break out and close the panes they created. They
-  may zoom a window when they created every pane the zoom hides, or unzoom it
-  when they created the zoomed pane.
+- Agents may create sessions, windows and panes, and each new pane runs a
+  program as you (see below). They may resize, scroll, break out and close the
+  panes they created. They may zoom a window when they created every pane the
+  zoom hides, or unzoom it when they created the zoomed pane.
+- Each agent may own up to `pane-limit` panes at once. An agent is one bridge
+  connection: each connection starts a new count, and the panes of an agent
+  that has gone keep running. So the limit guards against one runaway agent,
+  not against a host that reconnects or runs several bridges.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, change or close a pane they did not create, or
   show messages on a person's screen.
@@ -59,6 +63,12 @@ The kinds and their defaults are listed in
 
 ## What it does not promise
 
+It does not limit what an agent runs. Creating a pane starts a program as you:
+your default shell (or `default-command`), or the program the agent names (the
+`command` of the `split-window` tool). So an agent that may create panes,
+which the defaults allow, can run any program as you without typing a key.
+That program has the server's socket in its environment, like every pane's.
+
 It does not filter what an agent types into a pane. A pane runs a shell as
 you, so typing into any pane, the agent's own included, runs commands as you.
 Command-level safety is the job of the agent's own permission system.
@@ -67,14 +77,16 @@ It does not govern the command line or key bindings. `flummux <command line>`
 acts as the person who owns the socket and is not checked against `[agents]`.
 
 Every pane has the server's socket in its environment (`FLUMMUX`, with
-`FLUMMUX_PANE`). So any process with a shell in a pane, an agent's shell tool
-included, can run the flummux command line as you: `flummux kill-pane`,
-`flummux send-keys`, `flummux select-pane`. That includes
+`FLUMMUX_PANE`). So any process in a pane, an agent's shell tool or a program
+an agent started included, can run the flummux command line as you:
+`flummux kill-pane`, `flummux send-keys`, `flummux select-pane`. That includes
 `flummux source-file`, so a process that can write your config file can change
 the policy. The rule that agents never run `config.reload` unconfirmed holds for
 the agent interface only. If you rely on `[agents]`, deny the `flummux` command
 in the agent's own permission system, and keep the agent's shell from reaching
-the socket by other means, which only isolation such as a sandbox does; see
+the socket by other means, which only isolation such as a sandbox does. Neither
+covers a program an agent starts in a pane: the server starts it, as you, with
+the socket in its environment. See
 [docs/configuration.md](docs/configuration.md#what-the-policy-does-not-cover).
 
 It is not a sandbox. It does not limit what a process running as your user can
