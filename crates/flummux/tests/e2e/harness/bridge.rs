@@ -130,11 +130,17 @@ impl Bridge {
         response
     }
 
+    /// Calls the tool `name` with `arguments`, a JSON object, and returns
+    /// the response.
+    pub(crate) async fn call(&mut self, name: &str, arguments: &str) -> String {
+        let params = format!(r#"{{"name":"{name}","arguments":{arguments}}}"#);
+        self.request("tools/call", &params).await
+    }
+
     /// Calls `split-window` with `arguments`, a JSON object, and returns the
     /// response.
     pub(crate) async fn split(&mut self, arguments: &str) -> String {
-        let params = format!(r#"{{"name":"split-window","arguments":{arguments}}}"#);
-        self.request("tools/call", &params).await
+        self.call("split-window", arguments).await
     }
 
     /// Closes the bridge's stdin, as an agent host does when it is done.
