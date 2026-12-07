@@ -48,7 +48,10 @@ By default:
   the process ids of the panes' programs, how much history each pane holds and
   which agent created it, but not the text a pane shows. A title is set by the
   program in the pane: shells and editors often put the working directory or the
-  open file in it.
+  open file in it. In a title or a command's name, each control character (C0,
+  DEL and C1), bidi formatting character and zero-width character reaches an
+  agent as U+FFFD, so a host that shows it in a terminal cannot be driven by it
+  and it cannot make one text look like another.
 - Each agent may own up to `pane-limit` panes at once. An agent is one bridge
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
