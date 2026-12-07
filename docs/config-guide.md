@@ -28,6 +28,17 @@ server with `-L name`, which has its own socket. To stop a server, run `flummux
 kill-server` (with `-L name` for a named one). It also exits by itself when its
 last session has ended and no client is attached.
 
+**Upgrading.** A running server keeps the version of flummux it was started
+with. When a new version changes the protocol, the new `flummux` cannot talk
+to the old server, `kill-server` included: every command fails with a message
+such as `flummux: protocol version mismatch: ours 5, theirs 4`, ours being the
+new `flummux` and theirs the server. So end the server's sessions before you
+replace the binary. Otherwise stop the old server with a SIGTERM, which closes
+its sessions and hangs up the programs in them. From one of its panes, `kill
+-TERM "${FLUMMUX##*,}"` does it, since `$FLUMMUX` ends with the server's
+process id. From elsewhere, find the `pid=` in the `server starting` line of
+its log, `default.log` (or `NAME.log` for `-L NAME`) beside the socket.
+
 **Bad files are refused.** Before starting a server, `flummux` checks the file
 and prints the problem. It does not start a server with a bad config. See
 [Reading a config error](#reading-a-config-error).
