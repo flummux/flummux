@@ -69,6 +69,26 @@ macro_rules! target_tool {
     };
 }
 
+/// What a description says of a missing `target`, so that every tool that
+/// would act on a pane, or what holds one, the agent did not create says it
+/// the same way: `pane`, or `"window"` or `"session"`.
+macro_rules! missing_target {
+    (pane) => {
+        "A missing target is the pane this agent runs in, which this agent did not create, so \
+         by default it is refused there: name a pane this agent created."
+    };
+    ($noun:literal) => {
+        concat!(
+            "A missing target is the ",
+            $noun,
+            " holding the pane this agent runs in, and this agent did not create that pane, \
+             so by default it is refused there: name a ",
+            $noun,
+            " whose panes this agent created."
+        )
+    };
+}
+
 /// The routes of tools, in the order given.
 macro_rules! routes_of {
     ($($tool:ty),* $(,)?) => {

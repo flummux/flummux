@@ -174,5 +174,5 @@ fn index_of(n: u64) -> usize {
 #[test]
 #[should_panic(expected = "clients are numbered from 1, not 0")]
 fn client_zero_is_not_a_client() {
-    Wire::connect(crate::testing::test_config(), 0, 1).queued(0);
+    Wire::connect(test_config(), 0, 1).queued(0);
 }

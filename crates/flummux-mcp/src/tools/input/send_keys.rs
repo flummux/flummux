@@ -44,15 +44,17 @@ target_tool!(
     SendKeys,
     "send-keys",
     Params,
-    "Types into a flummux pane, as a person at its keyboard would. Each item of keys is either \
-        {\"text\": \"...\"}, typed exactly as given (control characters and escape sequences \
-        included, never read as key names, and not wrapped as a bracketed paste), or {\"key\": \
-        \"Enter\"}, one key by its tmux name. Typing into a shell runs commands as the user. By \
-        default ([agents] input = \"own-panes\") an agent may type only into panes it created, \
-        and a refusal names the setting. A missing target is the pane this agent runs in, which \
-        this agent did not create, so by default it is refused there: name a pane this agent \
-        created. The list is typed whole or not at all: a pane whose input is backed up is busy \
-        and nothing is typed, and the call can be retried. Returns {}.",
+    concat!(
+        "Types into a flummux pane, as a person at its keyboard would. Each item of keys is \
+            either {\"text\": \"...\"}, typed exactly as given (control characters and escape \
+            sequences included, never read as key names, and not wrapped as a bracketed \
+            paste), or {\"key\": \"Enter\"}, one key by its tmux name. Typing into a shell \
+            runs commands as the user. By default ([agents] input = \"own-panes\") an agent \
+            may type only into panes it created, and a refusal names the setting. ",
+        missing_target!(pane),
+        "The list is typed whole or not at all: a pane whose input is backed up is busy and \
+            nothing is typed, and the call can be retried. Returns {}.",
+    ),
     hints: Hints::DESTROYS,
     |target, params| {
         Ok(AgentRequest::SendKeys {

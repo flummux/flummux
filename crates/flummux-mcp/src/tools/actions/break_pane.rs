@@ -27,11 +27,13 @@ target_tool!(
     BreakPane,
     "break-pane",
     Params,
-    "Moves a flummux pane into a new window of its own. Returns the new window and the pane, \
-        like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind pane.break: allowed on panes this \
-        agent created, denied on others by default; focusing the new window also needs \
-        window.focus. A missing target is the pane this agent runs in, which this agent did not \
-        create, so by default it is refused there: name a pane this agent created.",
+    concat!(
+        "Moves a flummux pane into a new window of its own. Returns the new window and the \
+            pane, like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind pane.break: allowed on \
+            panes this agent created, denied on others by default; focusing the new window \
+            also needs window.focus. ",
+        missing_target!(pane),
+    ),
     reply: ReplyKind::WindowCreated,
     |target, params| {
         Ok(AgentRequest::BreakPane {
