@@ -1,6 +1,5 @@
 //! The text of a range of lines, for reading a pane without a view.
 
-use std::fmt::Write;
 use std::ops::Range;
 
 use flummux_protocol::{Attrs, Cell, CellWidth, Color, Style};
@@ -38,14 +37,21 @@ fn plain(cells: &[Cell]) -> String {
     out
 }
 
+/// Writes `params` as SGR parameters, each after a `;`.
+fn push_params(out: &mut String, params: &[u8]) {
+    for param in params {
+        out.push(';');
+        out.push_str(&param.to_string());
+    }
+}
+
 /// Writes the colour of `layer` (38 or 48) as an SGR parameter.
 fn push_color(out: &mut String, layer: u8, color: Color) {
-    // Writing to a String cannot fail.
-    let _ = match color {
-        Color::Default => Ok(()),
-        Color::Indexed(i) => write!(out, ";{layer};5;{i}"),
-        Color::Rgb(r, g, b) => write!(out, ";{layer};2;{r};{g};{b}"),
-    };
+    match color {
+        Color::Default => {}
+        Color::Indexed(i) => push_params(out, &[layer, 5, i]),
+        Color::Rgb(r, g, b) => push_params(out, &[layer, 2, r, g, b]),
+    }
 }
 
 /// One SGR that starts from a reset and sets all of `style`.
@@ -53,7 +59,7 @@ fn push_style(out: &mut String, style: Style) {
     out.push_str("\x1b[0");
     for (flag, code) in Attrs::SGR {
         if style.attrs.contains(flag) {
-            let _ = write!(out, ";{code}");
+            push_params(out, &[code]);
         }
     }
     push_color(out, 38, style.fg);
@@ -217,6 +223,26 @@ mod tests {
             let t = term(10, 1, bytes);
             assert_eq!(lines(&t, true), [expected], "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn with_escapes_a_wide_character_is_written_once() {
+        let t = term(6, 1, "\x1b[31m中x".as_bytes());
+        assert_eq!(lines(&t, true), ["\x1b[0;38;5;1m中x\x1b[0m"]);
+    }
+
+    #[test]
+    fn with_escapes_combining_marks_follow_their_character() {
+        let t = term(6, 1, "\x1b[1me\u{301}\u{323}x".as_bytes());
+        assert_eq!(lines(&t, true), ["\x1b[0;1me\u{301}\u{323}x\x1b[0m"]);
+    }
+
+    #[test]
+    fn with_escapes_a_tab_cell_is_a_space() {
+        let t = term(10, 1, b"a\x1b[41m\tb");
+        assert_eq!(lines(&t, true), ["a       \x1b[0;48;5;1mb\x1b[0m"]);
+        let plain = term(10, 1, b"a\tb");
+        assert_eq!(lines(&plain, true), ["a       b"]);
     }
 
     #[test]

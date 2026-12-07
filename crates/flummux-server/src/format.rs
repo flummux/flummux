@@ -9,9 +9,10 @@
 //! # Escaping
 //!
 //! In an expanded value, each control character (`char::is_control`: C0, DEL
-//! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes.
-//! Nothing else is changed, and the format's own text is never escaped (the
-//! user wrote it). A listing goes to a terminal, where a control character
+//! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes, and a
+//! backslash is written as `\134`, so that a script can tell an escape from
+//! a value that holds backslash and digits. Nothing else is changed, and the
+//! format's own text is never escaped (the user wrote it). A listing goes to a terminal, where a control character
 //! would act as an escape sequence, or to a script, where a newline would
 //! split one row in two. Session names cannot hold control characters and
 //! window names are already cut to visible characters, but a pane's
@@ -21,16 +22,17 @@
 //! as they are.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
 
 mod fields;
 
 /// The longest format, in bytes.
 pub(crate) const MAX_FORMAT_BYTES: usize = 1024;
 
-/// What one row of a listing describes. A variable's scope is the narrowest
-/// row it can be answered from: a session variable is answered by every row,
-/// a window variable by window and pane rows, a pane variable by pane rows.
+/// What one row of a listing describes, from the widest object to the
+/// narrowest. A variable's scope is the object it describes, and a row
+/// answers the variables of its own scope and of every wider one: a session
+/// variable is answered by every row, a window variable by window and pane
+/// rows, a pane variable by pane rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Scope {
     /// A session.
@@ -60,7 +62,7 @@ macro_rules! variables {
                 match self { $(Self::$variant => $name,)* }
             }
 
-            /// The widest row a variable needs.
+            /// The object a variable describes.
             pub(crate) fn scope(self) -> Scope {
                 match self { $(Self::$variant => Scope::$scope,)* }
             }
@@ -113,7 +115,7 @@ pub(crate) enum Value<'a> {
 /// A row that can answer variables.
 pub(crate) trait Fields {
     /// The value of `var`, or `None` when the row cannot give one (a pane
-    /// whose command or process id is unknown, or a variable of a wider
+    /// whose command or process id is unknown, or a variable of a narrower
     /// row than this one). An absent value expands to nothing.
     fn value(&self, var: Variable) -> Option<Value<'_>>;
 }
@@ -136,7 +138,7 @@ pub(crate) enum FormatError {
     /// The format ends with a single `#`.
     #[error("format ends with a lone #; write ## for a #")]
     LoneHash,
-    /// A variable of a wider row than the command lists.
+    /// A variable of a narrower object than the command's rows.
     #[error("format variable {name} is not available in {command}")]
     OutOfScope {
         /// The variable's name.
@@ -212,9 +214,7 @@ impl Format {
                 Part::Literal(text) => out.push_str(text),
                 Part::Variable(variable) => match row.value(*variable) {
                     Some(Value::Text(text)) => push_escaped(out, &text),
-                    Some(Value::Number(number)) => {
-                        let _ = write!(out, "{number}");
-                    }
+                    Some(Value::Number(number)) => out.push_str(&number.to_string()),
                     None => {}
                 },
             }
@@ -245,13 +245,22 @@ fn variable_named(
     Ok(variable)
 }
 
-/// Writes `text` with each control character as the octal of its bytes.
+/// Writes `byte` as a backslash and three octal digits.
+fn push_octal(out: &mut String, byte: u8) {
+    out.push('\\');
+    for shift in [6, 3, 0] {
+        out.push(char::from(b'0' + (byte >> shift & 0o7)));
+    }
+}
+
+/// Writes `text` with each control character and backslash as the octal of
+/// its bytes.
 fn push_escaped(out: &mut String, text: &str) {
     let mut buffer = [0; 4];
     for ch in text.chars() {
-        if ch.is_control() {
+        if ch == '\\' || ch.is_control() {
             for byte in ch.encode_utf8(&mut buffer).bytes() {
-                let _ = write!(out, "\\{byte:03o}");
+                push_octal(out, byte);
             }
         } else {
             out.push(ch);
@@ -385,6 +394,16 @@ mod tests {
     }
 
     #[test]
+    fn a_window_variable_is_refused_in_list_sessions() {
+        let parsed = Format::parse("#{window_name}", Scope::Session, "list-sessions");
+        assert_eq!(
+            parsed.unwrap_err().to_string(),
+            "format variable window_name is not available in list-sessions"
+        );
+        assert!(Format::parse("#{window_name}", Scope::Window, "list-windows").is_ok());
+    }
+
+    #[test]
     fn a_format_is_bounded() {
         let longest = "x".repeat(MAX_FORMAT_BYTES);
         assert!(Format::parse(&longest, Scope::Session, "list-sessions").is_ok());
@@ -400,12 +419,12 @@ mod tests {
     #[test]
     fn control_characters_in_values_are_escaped() {
         let mut row = sample();
-        row.command = Some("a\x1b[31mb\nc\u{9b}d\\é".into());
+        row.command = Some("a\x1b[31mb\nc\u{9b}d\\012é".into());
         let mut out = String::new();
         Format::parse("#{pane_current_command}", Scope::Pane, "list-panes")
             .unwrap()
             .expand(&row, &mut out);
-        assert_eq!(out, "a\\033[31mb\\012c\\302\\233d\\é");
+        assert_eq!(out, "a\\033[31mb\\012c\\302\\233d\\134012é");
     }
 
     #[test]
@@ -442,16 +461,20 @@ mod tests {
     #[test]
     fn no_short_string_panics_the_parser() {
         const ALPHABET: [char; 11] = ['#', '{', '}', '?', '=', '(', ')', ':', ',', 'a', '_'];
+        const LONGEST: usize = 5;
         let mut count = 0;
-        let mut previous = vec![String::new()];
-        for _ in 0..=5 {
-            let mut next = Vec::new();
-            for prefix in &previous {
+        let mut level = vec![String::new()];
+        for length in 0..=LONGEST {
+            for text in &level {
                 count += 1;
-                let _ = Format::parse(prefix, Scope::Pane, "list-panes");
-                next.extend(ALPHABET.iter().map(|c| format!("{prefix}{c}")));
+                let _ = Format::parse(text, Scope::Pane, "list-panes");
             }
-            previous = next;
+            if length < LONGEST {
+                level = level
+                    .iter()
+                    .flat_map(|prefix| ALPHABET.iter().map(move |c| format!("{prefix}{c}")))
+                    .collect();
+            }
         }
         assert_eq!(count, 1 + 11 + 121 + 1331 + 14641 + 161_051);
     }
