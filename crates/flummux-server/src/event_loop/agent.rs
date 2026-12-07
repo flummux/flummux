@@ -29,6 +29,11 @@ const UNSUPPORTED: &str = "this flummux server does not support this request yet
 /// reply for: a bug in the server.
 const NO_REPLY: &str = "internal error: no reply for this request";
 
+/// How an agent narrows a listing: the listing tools' `target`.
+const LIST_LESS: &str = "list less with target";
+/// How an agent reads fewer lines: `capture-pane`'s `start` and `end`.
+const FEWER_LINES: &str = "choose fewer lines with start and end";
+
 /// When an agent hears how its request went.
 enum Reply {
     /// At once.
@@ -180,8 +185,8 @@ impl State {
 
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
-    /// its error. An outcome `reply` hands back is a server bug: it is
-    /// answered [`Reply::Internal`].
+    /// its error, in the tools' terms ([`in_tool_terms`]). An outcome `reply`
+    /// hands back is a server bug: it is answered [`Reply::Internal`].
     fn run(
         &mut self,
         actor: &Actor,
@@ -190,7 +195,34 @@ impl State {
     ) -> Reply {
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
             Ok(outcome) => reply(self, outcome).unwrap_or(Reply::Internal),
-            Err(err) => Reply::Now(Err(err.to_string())),
+            Err(err) => Reply::Now(Err(in_tool_terms(err).to_string())),
         }
+    }
+}
+
+/// `err` with its hint on how to read less, which names the command line's
+/// flags, naming the tools' parameters instead. Any other error is as it is.
+fn in_tool_terms(err: CommandError) -> CommandError {
+    match err {
+        CommandError::ListingTooLong {
+            limit,
+            narrow: Some(_),
+        } => CommandError::ListingTooLong {
+            limit,
+            narrow: Some(LIST_LESS),
+        },
+        CommandError::CaptureTooLarge {
+            lines, cols, limit, ..
+        } => CommandError::CaptureTooLarge {
+            lines,
+            cols,
+            limit,
+            narrow: FEWER_LINES,
+        },
+        CommandError::CaptureTextTooLarge { limit, .. } => CommandError::CaptureTextTooLarge {
+            limit,
+            narrow: FEWER_LINES,
+        },
+        other => other,
     }
 }

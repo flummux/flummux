@@ -220,7 +220,7 @@ pub enum CommandError {
 
     /// A capture would read more than `limit` cells, lines times columns.
     #[error(
-        "capture too large: {lines} lines of {cols} columns, more than {limit} cells; choose fewer lines with -S and -E"
+        "capture too large: {lines} lines of {cols} columns, more than {limit} cells; {narrow}"
     )]
     CaptureTooLarge {
         /// The lines asked for.
@@ -229,10 +229,17 @@ pub enum CommandError {
         cols: u16,
         /// The most cells a capture may read.
         limit: usize,
+        /// How to choose fewer lines.
+        narrow: &'static str,
     },
-    /// A capture's text would be longer than this many bytes.
-    #[error("capture too large: more than {0} bytes of text; choose fewer lines with -S and -E")]
-    CaptureTextTooLarge(usize),
+    /// A capture's text would be longer than `limit` bytes.
+    #[error("capture too large: more than {limit} bytes of text; {narrow}")]
+    CaptureTextTooLarge {
+        /// The most bytes the text may take.
+        limit: usize,
+        /// How to choose fewer lines.
+        narrow: &'static str,
+    },
 }
 
 #[cfg(test)]

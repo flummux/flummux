@@ -19,7 +19,7 @@ use crate::pty::ProcessProbe;
 /// (`kern.tty.ptmx_max`), so only a raised system limit reaches it.
 pub(crate) const MAX_LISTING_ROWS: usize = 4096;
 
-/// How to narrow a listing of windows or panes.
+/// How to narrow a listing of windows or panes, in the command line's flags.
 const NARROW: Option<&str> = Some("list less with -t");
 
 impl State {
