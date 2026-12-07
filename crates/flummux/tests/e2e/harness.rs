@@ -213,19 +213,78 @@ impl Harness {
         self.piped(&self.command_line(args), &[]).await
     }
 
+    /// Like [`Harness::script`], but checks the command succeeded and wrote
+    /// nothing to stderr, and returns what it printed.
+    pub(crate) async fn script_ok(&self, args: &[&str]) -> String {
+        let out = self.script(args).await;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stderr.is_empty(),
+            "{args:?}: {}: {stderr}",
+            out.status
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Runs `flummux -L <socket> <args>` with its stdout a pipe whose reader
+    /// has already closed, as when `| head -1` has read all it wants, and
+    /// returns how it exited and what it wrote to stderr.
+    pub(crate) async fn script_to_closed_reader(&self, args: &[&str]) -> (ExitStatus, String) {
+        let (reader, writer) = std::io::pipe().expect("create a pipe");
+        drop(reader);
+        let output = self
+            .finished(&self.command_line(args), &[], writer.into())
+            .await;
+        (
+            output.status,
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    /// Creates the detached session `name`, whose one pane runs the shell
+    /// script `script`, and checks that went quietly.
+    pub(crate) async fn new_detached_session(&self, name: &str, script: &str) {
+        let args = [
+            "new-session",
+            "-d",
+            "-s",
+            name,
+            "--",
+            "/bin/sh",
+            "-c",
+            script,
+        ];
+        let out = self.script_ok(&args).await;
+        assert_eq!(out, "", "a detached create prints nothing");
+    }
+
     /// Runs `invocation` to completion with no input and both output
     /// streams piped.
     async fn piped(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> Output {
-        let output = self
+        self.finished(invocation, extra, Stdio::piped()).await
+    }
+
+    /// Runs `invocation` to completion with no input, `stdout` as its
+    /// stdout and stderr piped. The returned stdout is empty unless `stdout`
+    /// is a pipe.
+    async fn finished(
+        &self,
+        invocation: &[OsString],
+        extra: &[(&str, &str)],
+        stdout: Stdio,
+    ) -> Output {
+        let child = self
             .process(invocation, extra)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(stdout)
             .stderr(Stdio::piped())
-            .output();
-        timeout(GUARD, output)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("start flummux");
+        timeout(GUARD, child.wait_with_output())
             .await
             .expect("exits in time")
-            .expect("start flummux")
+            .expect("wait for flummux")
     }
 
     /// A listener on the socket `flummux -L <socket>` connects to, standing

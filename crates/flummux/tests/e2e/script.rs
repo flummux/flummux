@@ -4,41 +4,39 @@
 use std::borrow::Cow;
 use std::process::Output;
 
-use crate::harness::Harness;
+use crate::harness::{Harness, READY_THEN_CAT, Terminal};
 
 /// What a command wrote to stderr, for a failed assertion's message.
 fn stderr(out: &Output) -> Cow<'_, str> {
     String::from_utf8_lossy(&out.stderr)
 }
 
+/// Creates the detached session `work`, whose pane runs `script`, and
+/// attaches a client to it that has shown `shown`: from then on the
+/// server's screen holds it, so a capture cannot race it.
+async fn work_showing(h: &Harness, script: &str, shown: &str) -> Terminal {
+    h.new_detached_session("work", script).await;
+    // attach-session -t, spelled in full.
+    let mut term = h.run(&["attach-session", "-t", "work"], &[]);
+    term.read_until(shown).await;
+    term
+}
+
+/// Stops the server from the command line and checks `term`, its one
+/// attached client, says so and exits cleanly.
+async fn kill_server(h: &Harness, mut term: Terminal) {
+    h.script_ok(&["kill-server"]).await;
+    term.read_until("[server exited]").await;
+    assert!(term.finish().await.success());
+    h.server_exits().await;
+}
+
 #[tokio::test]
 async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
     let h = Harness::new("sc");
-    let script = "printf 'hello\\n'; exec cat";
-    let (status, err) = h
-        .run_to_end(&[
-            "new-session",
-            "-d",
-            "-s",
-            "work",
-            "--",
-            "/bin/sh",
-            "-c",
-            script,
-        ])
-        .await;
-    assert!(status.success(), "{err}");
-    // attach-session -t, spelled in full; once the client shows "hello" the
-    // server's screen holds it, so the capture below cannot race it.
-    let mut term = h.run(&["attach-session", "-t", "work"], &[]);
-    term.read_until("hello").await;
+    let term = work_showing(&h, "printf 'hello\\n'; exec cat", "hello").await;
 
-    let has = h.script(&["has-session", "-t", "work"]).await;
-    assert!(
-        has.status.success() && has.stdout.is_empty(),
-        "{}",
-        stderr(&has)
-    );
+    assert_eq!(h.script_ok(&["has-session", "-t", "work"]).await, "");
     let missing = h.script(&["has-session", "-t", "nope"]).await;
     assert_eq!(missing.status.code(), Some(1), "{}", stderr(&missing));
     assert!(
@@ -48,34 +46,19 @@ async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
     );
 
     let sessions = h
-        .script(&["list-sessions", "-F", "#{session_name} #{session_windows}"])
+        .script_ok(&["list-sessions", "-F", "#{session_name} #{session_windows}"])
         .await;
-    assert_eq!(
-        String::from_utf8_lossy(&sessions.stdout),
-        "work 1\n",
-        "{}",
-        stderr(&sessions)
-    );
+    assert_eq!(sessions, "work 1\n");
     let panes = h
-        .script(&["list-panes", "-t", "work", "-F", "#{pane_id} #{pane_pid}"])
+        .script_ok(&["list-panes", "-t", "work", "-F", "#{pane_id} #{pane_pid}"])
         .await;
-    let listed = String::from_utf8_lossy(&panes.stdout);
-    let pid = listed
+    let pid = panes
         .strip_prefix("%0 ")
         .and_then(|rest| rest.trim_end().parse::<u32>().ok());
-    assert!(
-        pid.is_some_and(|pid| pid > 0),
-        "{listed:?}: {}",
-        stderr(&panes)
-    );
+    assert!(pid.is_some_and(|pid| pid > 0), "{panes:?}");
 
-    let capture = h.script(&["capture-pane", "-p", "-t", "work"]).await;
-    assert_eq!(
-        String::from_utf8_lossy(&capture.stdout).lines().next(),
-        Some("hello"),
-        "{}",
-        stderr(&capture)
-    );
+    let capture = h.script_ok(&["capture-pane", "-p", "-t", "work"]).await;
+    assert_eq!(capture.lines().next(), Some("hello"));
     let no_p = h.script(&["capture-pane", "-t", "work"]).await;
     assert_eq!(no_p.status.code(), Some(1), "{}", stderr(&no_p));
     assert!(
@@ -84,9 +67,52 @@ async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
         stderr(&no_p)
     );
 
-    let killed = h.script(&["kill-server"]).await;
-    assert!(killed.status.success(), "{}", stderr(&killed));
-    term.read_until("[server exited]").await;
-    assert!(term.finish().await.success());
+    kill_server(&h, term).await;
+}
+
+#[tokio::test]
+async fn a_failed_read_writes_its_error_to_stderr_only() {
+    let h = Harness::new("se");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let failed = h.script(&["list-windows", "-t", "nope"]).await;
+    assert_eq!(failed.status.code(), Some(1), "{}", stderr(&failed));
+    assert!(failed.stdout.is_empty(), "{:?}", failed.stdout);
+    assert_eq!(stderr(&failed), "flummux: can't find session: nope\n");
+
+    h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
+}
+
+#[tokio::test]
+async fn a_reader_that_closes_early_is_not_an_error() {
+    let h = Harness::new("sp");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let (status, err) = h.script_to_closed_reader(&["list-sessions"]).await;
+    assert!(status.success(), "{status}: {err}");
+    assert_eq!(err, "");
+
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn capture_with_escapes_keeps_the_colours_a_pane_printed() {
+    let h = Harness::new("cc");
+    let script = r"printf '\033[31mRED\033[0m plain\n'; exec cat";
+    let term = work_showing(&h, script, "plain").await;
+
+    let escaped = h
+        .script_ok(&["capture-pane", "-p", "-e", "-t", "work"])
+        .await;
+    // Red is colour 1 of the 256-colour palette; the style resets before
+    // `plain`, the default style.
+    assert_eq!(
+        escaped.lines().next(),
+        Some("\x1b[0;38;5;1mRED\x1b[0m plain"),
+        "{escaped:?}"
+    );
+    let plain = h.script_ok(&["capture-pane", "-p", "-t", "work"]).await;
+    assert_eq!(plain.lines().next(), Some("RED plain"), "{plain:?}");
+
+    kill_server(&h, term).await;
 }

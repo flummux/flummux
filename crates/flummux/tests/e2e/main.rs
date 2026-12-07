@@ -7,3 +7,4 @@ mod cli;
 mod harness;
 mod mcp;
 mod script;
+mod sessions;
