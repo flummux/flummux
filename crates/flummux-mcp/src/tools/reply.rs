@@ -1,0 +1,251 @@
+//! The JSON of every reply the server gives an agent, written once. Ids are
+//! in display form (`%5`, `@2`, `$0`).
+
+use crate::tools::IdKind;
+use flummux_protocol::{AgentReply, PaneInfo, SessionInfo, WindowInfo};
+use serde_json::{Value, json};
+
+macro_rules! reply_kinds {
+    ($($(#[$doc:meta])* $kind:ident),* $(,)?) => {
+        /// Which of the server's replies a tool expects.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum ReplyKind {
+            $($(#[$doc])* $kind),*
+        }
+
+        impl ReplyKind {
+            /// The kind of a reply.
+            pub(crate) fn of(reply: &AgentReply) -> ReplyKind {
+                match reply {
+                    $(AgentReply::$kind { .. } => ReplyKind::$kind),*
+                }
+            }
+        }
+    };
+}
+
+reply_kinds! {
+    /// [`AgentReply::Done`].
+    Done,
+    /// [`AgentReply::PaneCreated`].
+    PaneCreated,
+    /// [`AgentReply::SessionCreated`].
+    SessionCreated,
+    /// [`AgentReply::WindowCreated`].
+    WindowCreated,
+    /// [`AgentReply::Captured`].
+    Captured,
+    /// [`AgentReply::Sessions`].
+    Sessions,
+    /// [`AgentReply::Windows`].
+    Windows,
+    /// [`AgentReply::Panes`].
+    Panes,
+}
+
+/// What a tool returns when the request succeeded and has nothing to say.
+fn done() -> Value {
+    json!({})
+}
+
+/// The tool result for a reply.
+pub(crate) fn result(reply: AgentReply) -> Value {
+    let pane = |id| IdKind::Pane.display(id);
+    let window = |id| IdKind::Window.display(id);
+    let session = |id| IdKind::Session.display(id);
+    match reply {
+        AgentReply::Done => done(),
+        AgentReply::PaneCreated { pane: id } => json!({ "pane": pane(id) }),
+        AgentReply::SessionCreated {
+            session: s,
+            window: w,
+            pane: p,
+        } => json!({ "session": session(s), "window": window(w), "pane": pane(p) }),
+        AgentReply::WindowCreated { window: w, pane: p } => {
+            json!({ "window": window(w), "pane": pane(p) })
+        }
+        AgentReply::Captured { text } => json!({ "text": text }),
+        AgentReply::Sessions { sessions } => {
+            json!({ "sessions": sessions.iter().map(session_row).collect::<Vec<_>>() })
+        }
+        AgentReply::Windows { windows } => {
+            json!({ "windows": windows.iter().map(window_row).collect::<Vec<_>>() })
+        }
+        AgentReply::Panes { panes } => {
+            json!({ "panes": panes.iter().map(pane_row).collect::<Vec<_>>() })
+        }
+    }
+}
+
+fn session_row(info: &SessionInfo) -> Value {
+    json!({
+        "session": IdKind::Session.display(info.id),
+        "name": info.name,
+        "windows": info.windows,
+        "attached": info.attached,
+    })
+}
+
+fn window_row(info: &WindowInfo) -> Value {
+    json!({
+        "window": IdKind::Window.display(info.id),
+        "session": IdKind::Session.display(info.session),
+        "index": info.index,
+        "name": info.name,
+        "active": info.active,
+        "zoomed": info.zoomed,
+        "panes": info.panes,
+        "cols": info.size.cols,
+        "rows": info.size.rows,
+    })
+}
+
+fn pane_row(info: &PaneInfo) -> Value {
+    json!({
+        "pane": IdKind::Pane.display(info.id),
+        "window": IdKind::Window.display(info.window),
+        "session": IdKind::Session.display(info.session),
+        "active": info.active,
+        "cols": info.size.cols,
+        "rows": info.size.rows,
+        "title": info.title,
+        "command": info.command,
+        "pid": info.pid,
+        "history": info.history,
+        "agent": info.agent,
+        "agent_label": info.agent_label,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flummux_protocol::Size;
+
+    fn size() -> Size {
+        Size { cols: 80, rows: 24 }
+    }
+
+    fn pane_info(command: Option<&str>) -> PaneInfo {
+        PaneInfo {
+            id: 3,
+            window: 1,
+            session: 0,
+            active: true,
+            size: size(),
+            title: if command.is_some() { "t" } else { "" }.to_owned(),
+            command: command.map(str::to_owned),
+            pid: command.map(|_| 300),
+            history: 0,
+            agent: command.map(|_| 7),
+            agent_label: command.map(|_| "cc".to_owned()),
+        }
+    }
+
+    #[test]
+    fn every_reply_has_its_json() {
+        let sessions = AgentReply::Sessions {
+            sessions: vec![SessionInfo {
+                id: 0,
+                name: "w".to_owned(),
+                windows: 1,
+                attached: 2,
+            }],
+        };
+        let windows = AgentReply::Windows {
+            windows: vec![WindowInfo {
+                id: 1,
+                session: 0,
+                index: 0,
+                name: "sh".to_owned(),
+                active: true,
+                zoomed: false,
+                panes: 2,
+                size: size(),
+            }],
+        };
+        let panes = AgentReply::Panes {
+            panes: vec![pane_info(Some("vim")), pane_info(None)],
+        };
+        let cases = [
+            (AgentReply::Done, json!({})),
+            (AgentReply::PaneCreated { pane: 5 }, json!({"pane": "%5"})),
+            (
+                AgentReply::SessionCreated {
+                    session: 1,
+                    window: 2,
+                    pane: 3,
+                },
+                json!({"session": "$1", "window": "@2", "pane": "%3"}),
+            ),
+            (
+                AgentReply::WindowCreated { window: 4, pane: 5 },
+                json!({"window": "@4", "pane": "%5"}),
+            ),
+            (
+                AgentReply::Captured {
+                    text: "a\n".to_owned(),
+                },
+                json!({"text": "a\n"}),
+            ),
+            (
+                sessions,
+                json!({"sessions": [{"session": "$0", "name": "w", "windows": 1, "attached": 2}]}),
+            ),
+            (
+                windows,
+                json!({"windows": [{"window": "@1", "session": "$0", "index": 0, "name": "sh",
+                    "active": true, "zoomed": false, "panes": 2, "cols": 80, "rows": 24}]}),
+            ),
+            (
+                panes,
+                json!({"panes": [
+                    {"pane": "%3", "window": "@1", "session": "$0", "active": true, "cols": 80,
+                     "rows": 24, "title": "t", "command": "vim", "pid": 300, "history": 0,
+                     "agent": 7, "agent_label": "cc"},
+                    {"pane": "%3", "window": "@1", "session": "$0", "active": true, "cols": 80,
+                     "rows": 24, "title": "", "command": null, "pid": null, "history": 0,
+                     "agent": null, "agent_label": null},
+                ]}),
+            ),
+        ];
+        for (reply, expected) in cases {
+            assert_eq!(result(reply.clone()), expected);
+        }
+    }
+
+    #[test]
+    fn reply_kind_names_each_reply() {
+        let cases = [
+            (AgentReply::Done, ReplyKind::Done),
+            (AgentReply::PaneCreated { pane: 1 }, ReplyKind::PaneCreated),
+            (
+                AgentReply::SessionCreated {
+                    session: 1,
+                    window: 2,
+                    pane: 3,
+                },
+                ReplyKind::SessionCreated,
+            ),
+            (
+                AgentReply::WindowCreated { window: 1, pane: 2 },
+                ReplyKind::WindowCreated,
+            ),
+            (
+                AgentReply::Captured {
+                    text: String::new(),
+                },
+                ReplyKind::Captured,
+            ),
+            (
+                AgentReply::Sessions { sessions: vec![] },
+                ReplyKind::Sessions,
+            ),
+            (AgentReply::Windows { windows: vec![] }, ReplyKind::Windows),
+            (AgentReply::Panes { panes: vec![] }, ReplyKind::Panes),
+        ];
+        for (reply, kind) in cases {
+            assert_eq!(ReplyKind::of(&reply), kind);
+        }
+    }
+}

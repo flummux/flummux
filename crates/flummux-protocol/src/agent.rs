@@ -3,6 +3,7 @@
 //! Postcard encodes enum variants by index, so the order of variants is part
 //! of the wire format: variants are only ever appended.
 
+use crate::Size;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -24,6 +25,229 @@ pub enum AgentRequest {
         /// Whether the new pane becomes the window's active pane.
         focus: bool,
     },
+    /// Starts a new session, detached, at the unattached size of 80 by 24
+    /// (tmux `new-session -d`). The server refuses a `name` that breaks the
+    /// session-name rules.
+    NewSession {
+        /// The session's name: not empty, at most 64 bytes, and free of
+        /// control, bidirectional and zero-width characters. The server
+        /// picks one when `None`.
+        name: Option<String>,
+        /// Program and arguments, run without a shell; the default command
+        /// when `None`.
+        command: Option<Vec<String>>,
+        /// Working directory, an absolute path; the server's when `None`.
+        cwd: Option<PathBuf>,
+    },
+    /// Opens a window in a session.
+    NewWindow {
+        /// The session to open it in; `None` means the session that holds the
+        /// agent's origin pane.
+        session: Option<u32>,
+        /// Program and arguments, run without a shell; the default command
+        /// when `None`.
+        command: Option<Vec<String>>,
+        /// Working directory, an absolute path; the session's when `None`.
+        cwd: Option<PathBuf>,
+        /// Whether the new window becomes the session's active window.
+        focus: bool,
+    },
+    /// Selects a pane, or moves the selection from one.
+    SelectPane {
+        /// The pane to select, or to move from when `step` is given; `None`
+        /// means the agent's origin pane.
+        pane: Option<u32>,
+        /// With `None`, selects `pane` in its window. With a step, moves from
+        /// `pane` by it.
+        step: Option<PaneStep>,
+    },
+    /// Makes a window its session's active window. There is no relative
+    /// step: a listing carries each window's index and active flag.
+    SelectWindow {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+    },
+    /// Moves a pane's border.
+    ResizePane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// The way the border moves.
+        direction: PaneDirection,
+        /// How far, in cells. Any value is taken and kept within the layout.
+        cells: u16,
+    },
+    /// Toggles the zoom of a window's active pane, as `resize-pane -Z` does.
+    ZoomPane {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+    },
+    /// Scrolls a pane's view.
+    ScrollPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// Lines back into history, or towards live output when negative.
+        /// Any value is taken and kept within the history.
+        lines: i32,
+    },
+    /// Moves a pane into a window of its own.
+    BreakPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// Whether the new window becomes the session's active window.
+        focus: bool,
+    },
+    /// Closes a pane.
+    KillPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+    },
+    /// Shows a message on every client attached to a session. An agent
+    /// cannot name one client: client ids are not on the wire.
+    DisplayMessage {
+        /// The session; `None` means the session that holds the agent's
+        /// origin pane.
+        session: Option<u32>,
+        /// The message. The server bounds its length.
+        text: String,
+    },
+    /// Detaches every client attached to a session (tmux `detach-client -s`).
+    DetachClient {
+        /// The session; `None` means the session that holds the agent's
+        /// origin pane.
+        session: Option<u32>,
+    },
+    /// Closes a session.
+    KillSession {
+        /// The session; `None` means the session that holds the agent's
+        /// origin pane.
+        session: Option<u32>,
+    },
+    /// Closes a window.
+    KillWindow {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+    },
+    /// Renames a session.
+    RenameSession {
+        /// The session; `None` means the session that holds the agent's
+        /// origin pane.
+        session: Option<u32>,
+        /// The new name, under the same rules as [`AgentRequest::NewSession`]'s.
+        name: String,
+    },
+    /// Renames a window.
+    RenameWindow {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+        /// The new name, under the same rules as [`AgentRequest::NewSession`]'s.
+        name: String,
+    },
+    /// Stops the server.
+    KillServer,
+    /// Reloads the configuration from a file, as `source-file` does.
+    SourceFile {
+        /// An absolute path; the file the server started with when `None`.
+        path: Option<PathBuf>,
+    },
+    /// Types into a pane.
+    SendKeys {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// The items, in order. The server bounds their number and total
+        /// length.
+        keys: Vec<KeyInput>,
+    },
+    /// Reads the lines of a pane.
+    CapturePane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// The first line, as tmux's `-S`: 0 is the screen's first row and a
+        /// negative number reaches into history. `None` is `-`, the oldest
+        /// history line. Any value is taken and kept within the history and
+        /// screen. A capture past the server's bound fails and is never cut.
+        start: Option<i32>,
+        /// The last line, as tmux's `-E`, numbered like `start`. `None` is
+        /// `-`, the screen's last row.
+        end: Option<i32>,
+        /// Whether colours and attributes are written as SGR sequences
+        /// (tmux `-e`).
+        styles: bool,
+    },
+    /// Lists every session. The server answers at most 4096 rows.
+    ListSessions,
+    /// Lists windows. The server answers at most 4096 rows.
+    ListWindows {
+        /// Which windows.
+        scope: WindowsOf,
+    },
+    /// Lists panes. The server answers at most 4096 rows.
+    ListPanes {
+        /// Which panes.
+        scope: PanesOf,
+    },
+}
+
+/// A direction in a window's layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneDirection {
+    /// Towards the top.
+    Up,
+    /// Towards the bottom.
+    Down,
+    /// Towards the left.
+    Left,
+    /// Towards the right.
+    Right,
+}
+
+/// A move of the selection from a pane, for [`AgentRequest::SelectPane`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneStep {
+    /// To the neighbour in a direction.
+    Towards(PaneDirection),
+    /// To the next pane in layout order.
+    Next,
+    /// To the previous pane in layout order.
+    Previous,
+    /// To the pane that was active before.
+    Last,
+}
+
+/// One item typed by [`AgentRequest::SendKeys`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyInput {
+    /// Text, typed as it is.
+    Text(String),
+    /// A key name as `send-keys` spells it (`Enter`, `C-c`). The server
+    /// parses it and encodes it for the pane's modes.
+    Key(String),
+}
+
+/// Which windows [`AgentRequest::ListWindows`] lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WindowsOf {
+    /// The windows of a session; `None` means the session that holds the
+    /// agent's origin pane.
+    Session(Option<u32>),
+    /// Every session's windows (tmux `-a`).
+    All,
+}
+
+/// Which panes [`AgentRequest::ListPanes`] lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PanesOf {
+    /// The panes of a window; `None` means the window that holds the agent's
+    /// origin pane.
+    Window(Option<u32>),
+    /// The panes of a session; `None` means the session that holds the
+    /// agent's origin pane.
+    Session(Option<u32>),
+    /// Every session's panes (tmux `-a`).
+    All,
 }
 
 /// How the two panes of a split are arranged.
@@ -44,4 +268,438 @@ pub enum AgentReply {
         /// The new pane's id.
         pane: u32,
     },
+    /// The request succeeded and has nothing to return.
+    Done,
+    /// An [`AgentRequest::NewSession`] created a session.
+    SessionCreated {
+        /// The new session's id.
+        session: u32,
+        /// Its first window's id.
+        window: u32,
+        /// That window's pane's id.
+        pane: u32,
+    },
+    /// An [`AgentRequest::NewWindow`] or [`AgentRequest::BreakPane`] created
+    /// a window.
+    WindowCreated {
+        /// The new window's id.
+        window: u32,
+        /// Its pane's id.
+        pane: u32,
+    },
+    /// An [`AgentRequest::CapturePane`] read lines.
+    Captured {
+        /// The lines read, each followed by `\n`, as `capture-pane -p` prints
+        /// them. At most 4 MiB.
+        text: String,
+    },
+    /// An [`AgentRequest::ListSessions`] answer, at most 4096 rows.
+    Sessions {
+        /// The rows.
+        sessions: Vec<SessionInfo>,
+    },
+    /// An [`AgentRequest::ListWindows`] answer, at most 4096 rows.
+    Windows {
+        /// The rows.
+        windows: Vec<WindowInfo>,
+    },
+    /// An [`AgentRequest::ListPanes`] answer, at most 4096 rows.
+    Panes {
+        /// The rows.
+        panes: Vec<PaneInfo>,
+    },
+}
+
+/// One session in [`AgentReply::Sessions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    /// The session's id.
+    pub id: u32,
+    /// Its name.
+    pub name: String,
+    /// How many windows it has.
+    pub windows: u32,
+    /// How many clients are attached to it.
+    pub attached: u32,
+}
+
+/// One window in [`AgentReply::Windows`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    /// The window's id.
+    pub id: u32,
+    /// The id of the session that holds it.
+    pub session: u32,
+    /// Its index in that session.
+    pub index: u32,
+    /// Its name.
+    pub name: String,
+    /// Whether it is its session's active window.
+    pub active: bool,
+    /// Whether one of its panes is zoomed.
+    pub zoomed: bool,
+    /// How many panes it has.
+    pub panes: u32,
+    /// The size of its layout.
+    pub size: Size,
+}
+
+/// One pane in [`AgentReply::Panes`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaneInfo {
+    /// The pane's id.
+    pub id: u32,
+    /// The id of the window that holds it.
+    pub window: u32,
+    /// The id of the session that holds that window.
+    pub session: u32,
+    /// Whether it is its window's active pane.
+    pub active: bool,
+    /// The size its program last accepted.
+    pub size: Size,
+    /// Its title; empty until the server stores titles.
+    pub title: String,
+    /// The foreground process's name, when known.
+    pub command: Option<String>,
+    /// The id of the process the pane started, once it has started (tmux
+    /// `pane_pid`).
+    pub pid: Option<u32>,
+    /// The lines of history a capture's `start` can reach back.
+    pub history: u32,
+    /// The id of the agent that created it (`AgentWelcome.agent`); `None` for
+    /// a person's pane.
+    pub agent: Option<u64>,
+    /// That agent's label while it is connected; `None` once it has gone, or
+    /// for a person's pane.
+    pub agent_label: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bytes<T: Serialize>(value: &T) -> Vec<u8> {
+        postcard::to_stdvec(value).unwrap()
+    }
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    type Table<T> = Vec<(T, &'static [u8])>;
+
+    fn session_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::NewSession {
+                    name: Some("w".into()),
+                    command: Some(argv(&["sh"])),
+                    cwd: Some("/tmp".into()),
+                },
+                b"\x01\x01\x01w\x01\x01\x02sh\x01\x04/tmp",
+            ),
+            (
+                AgentRequest::NewSession {
+                    name: None,
+                    command: None,
+                    cwd: None,
+                },
+                b"\x01\x00\x00\x00",
+            ),
+            (
+                AgentRequest::NewWindow {
+                    session: Some(2),
+                    command: None,
+                    cwd: None,
+                    focus: true,
+                },
+                b"\x02\x01\x02\x00\x00\x01",
+            ),
+        ]
+    }
+
+    fn selection_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::SelectPane {
+                    pane: Some(3),
+                    step: Some(PaneStep::Towards(PaneDirection::Left)),
+                },
+                b"\x03\x01\x03\x01\x00\x02",
+            ),
+            (
+                AgentRequest::SelectPane {
+                    pane: None,
+                    step: Some(PaneStep::Next),
+                },
+                b"\x03\x00\x01\x01",
+            ),
+            (
+                AgentRequest::SelectPane {
+                    pane: None,
+                    step: Some(PaneStep::Previous),
+                },
+                b"\x03\x00\x01\x02",
+            ),
+            (
+                AgentRequest::SelectPane {
+                    pane: None,
+                    step: Some(PaneStep::Last),
+                },
+                b"\x03\x00\x01\x03",
+            ),
+            (
+                AgentRequest::SelectPane {
+                    pane: None,
+                    step: None,
+                },
+                b"\x03\x00\x00",
+            ),
+            (
+                AgentRequest::SelectWindow { window: Some(1) },
+                b"\x04\x01\x01",
+            ),
+        ]
+    }
+
+    fn pane_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::ResizePane {
+                    pane: None,
+                    direction: PaneDirection::Down,
+                    cells: 300,
+                },
+                b"\x05\x00\x01\xac\x02",
+            ),
+            (
+                AgentRequest::ResizePane {
+                    pane: None,
+                    direction: PaneDirection::Up,
+                    cells: 1,
+                },
+                b"\x05\x00\x00\x01",
+            ),
+            (
+                AgentRequest::ResizePane {
+                    pane: None,
+                    direction: PaneDirection::Right,
+                    cells: 1,
+                },
+                b"\x05\x00\x03\x01",
+            ),
+            (AgentRequest::ZoomPane { window: None }, b"\x06\x00"),
+            (
+                AgentRequest::ScrollPane {
+                    pane: Some(4),
+                    lines: -3,
+                },
+                b"\x07\x01\x04\x05",
+            ),
+            (
+                AgentRequest::BreakPane {
+                    pane: Some(1),
+                    focus: false,
+                },
+                b"\x08\x01\x01\x00",
+            ),
+            (AgentRequest::KillPane { pane: Some(5) }, b"\x09\x01\x05"),
+        ]
+    }
+
+    fn message_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::DisplayMessage {
+                    session: None,
+                    text: "hi".into(),
+                },
+                b"\x0a\x00\x02hi",
+            ),
+            (
+                AgentRequest::DetachClient { session: Some(0) },
+                b"\x0b\x01\x00",
+            ),
+            (
+                AgentRequest::KillSession { session: Some(1) },
+                b"\x0c\x01\x01",
+            ),
+            (AgentRequest::KillWindow { window: None }, b"\x0d\x00"),
+            (
+                AgentRequest::RenameSession {
+                    session: None,
+                    name: "a".into(),
+                },
+                b"\x0e\x00\x01a",
+            ),
+            (
+                AgentRequest::RenameWindow {
+                    window: Some(2),
+                    name: "b".into(),
+                },
+                b"\x0f\x01\x02\x01b",
+            ),
+            (AgentRequest::KillServer, b"\x10"),
+            (
+                AgentRequest::SourceFile {
+                    path: Some("/c".into()),
+                },
+                b"\x11\x01\x02/c",
+            ),
+            (AgentRequest::SourceFile { path: None }, b"\x11\x00"),
+        ]
+    }
+
+    fn read_and_input_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::SendKeys {
+                    pane: Some(1),
+                    keys: vec![KeyInput::Text("ls".into()), KeyInput::Key("Enter".into())],
+                },
+                b"\x12\x01\x01\x02\x00\x02ls\x01\x05Enter",
+            ),
+            (
+                AgentRequest::CapturePane {
+                    pane: None,
+                    start: Some(-100),
+                    end: None,
+                    styles: true,
+                },
+                b"\x13\x00\x01\xc7\x01\x00\x01",
+            ),
+            (
+                AgentRequest::CapturePane {
+                    pane: Some(2),
+                    start: Some(0),
+                    end: Some(5),
+                    styles: false,
+                },
+                b"\x13\x01\x02\x01\x00\x01\x0a\x00",
+            ),
+            (AgentRequest::ListSessions, b"\x14"),
+            (
+                AgentRequest::ListWindows {
+                    scope: WindowsOf::All,
+                },
+                b"\x15\x01",
+            ),
+            (
+                AgentRequest::ListWindows {
+                    scope: WindowsOf::Session(Some(3)),
+                },
+                b"\x15\x00\x01\x03",
+            ),
+            (
+                AgentRequest::ListPanes {
+                    scope: PanesOf::Window(None),
+                },
+                b"\x16\x00\x00",
+            ),
+            (
+                AgentRequest::ListPanes {
+                    scope: PanesOf::Session(Some(1)),
+                },
+                b"\x16\x01\x01\x01",
+            ),
+            (
+                AgentRequest::ListPanes {
+                    scope: PanesOf::All,
+                },
+                b"\x16\x02",
+            ),
+        ]
+    }
+
+    #[test]
+    fn new_request_encodings_are_frozen() {
+        let tables = [
+            session_requests(),
+            selection_requests(),
+            pane_requests(),
+            message_requests(),
+            read_and_input_requests(),
+        ];
+        for (request, expected) in tables.into_iter().flatten() {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn new_reply_encodings_are_frozen() {
+        let pane = PaneInfo {
+            id: 3,
+            window: 1,
+            session: 0,
+            active: true,
+            size: Size::new(80, 24),
+            title: "t".into(),
+            command: Some("vim".into()),
+            pid: Some(300),
+            history: 0,
+            agent: Some(7),
+            agent_label: Some("cc".into()),
+        };
+        let bare = PaneInfo {
+            title: String::new(),
+            command: None,
+            pid: None,
+            agent: None,
+            agent_label: None,
+            ..pane.clone()
+        };
+        let table: Vec<(AgentReply, &[u8])> = vec![
+            (AgentReply::Done, b"\x01"),
+            (
+                AgentReply::SessionCreated {
+                    session: 1,
+                    window: 2,
+                    pane: 3,
+                },
+                b"\x02\x01\x02\x03",
+            ),
+            (
+                AgentReply::WindowCreated { window: 4, pane: 5 },
+                b"\x03\x04\x05",
+            ),
+            (AgentReply::Captured { text: "a\n".into() }, b"\x04\x02a\n"),
+            (
+                AgentReply::Sessions {
+                    sessions: vec![SessionInfo {
+                        id: 0,
+                        name: "w".into(),
+                        windows: 1,
+                        attached: 2,
+                    }],
+                },
+                b"\x05\x01\x00\x01w\x01\x02",
+            ),
+            (
+                AgentReply::Windows {
+                    windows: vec![WindowInfo {
+                        id: 1,
+                        session: 0,
+                        index: 0,
+                        name: "sh".into(),
+                        active: true,
+                        zoomed: false,
+                        panes: 2,
+                        size: Size::new(80, 24),
+                    }],
+                },
+                b"\x06\x01\x01\x00\x00\x02sh\x01\x00\x02\x50\x18",
+            ),
+            (
+                AgentReply::Panes { panes: vec![pane] },
+                b"\x07\x01\x03\x01\x00\x01\x50\x18\x01t\x01\x03vim\x01\xac\x02\x00\x01\x07\x01\x02cc",
+            ),
+            (
+                AgentReply::Panes { panes: vec![bare] },
+                b"\x07\x01\x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00",
+            ),
+        ];
+        for (reply, expected) in table {
+            assert_eq!(bytes(&reply), expected, "{reply:?}");
+        }
+    }
 }

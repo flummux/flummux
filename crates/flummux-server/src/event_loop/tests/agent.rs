@@ -56,8 +56,8 @@ pub(super) async fn agent(rig: &Rig, n: u64, origin: Option<u32>, agent: u64) ->
 
 /// Client 1, a person attached to session `w`, whose `%0` has started, and
 /// client 2, agent 0.
-struct Scene {
-    rig: Rig,
+pub(super) struct Scene {
+    pub(super) rig: Rig,
     /// Client 1's outbox.
     person: OutboxReceiver,
     /// Client 2's outbox.
@@ -69,7 +69,7 @@ struct Scene {
 impl Scene {
     /// Sets the scene, with the agent started in `origin`. The next start
     /// the fake is asked for is the agent's own.
-    async fn new(origin: Option<u32>) -> Scene {
+    pub(super) async fn new(origin: Option<u32>) -> Scene {
         let rig = Rig::start();
         let (person, first) = rig.create_with_pane().await;
         let agent = agent(&rig, 2, origin, 0).await;
@@ -92,9 +92,23 @@ impl Scene {
     }
 
     /// Sends `msg` from the agent and returns the next message it is sent.
-    async fn ask(&mut self, msg: ClientMessage) -> ServerMessage {
+    pub(super) async fn ask(&mut self, msg: ClientMessage) -> ServerMessage {
         self.rig.request(2, msg).await;
         recv(&mut self.agent).await
+    }
+
+    /// Sends each of `requests` from the agent, as requests 1, 2 and so on,
+    /// and asserts that each is answered with `error`.
+    pub(super) async fn each_refused(
+        &mut self,
+        requests: impl IntoIterator<Item = AgentRequest>,
+        error: &str,
+    ) {
+        for (id, request) in (1..).zip(requests) {
+            let sent = format!("{request:?}");
+            let answer = self.ask(ClientMessage::AgentRequest { id, request }).await;
+            assert_eq!(answer, reply(id, Err(error.into())), "{sent}");
+        }
     }
 
     /// Asserts that the agent is sent nothing more once the state task has
@@ -150,6 +164,25 @@ async fn split_without_an_origin_pane_names_the_reason() {
         s.rig.settle().await;
         assert_eq!(s.rig.spawned.lock().unwrap().len(), 1, "{origin:?}");
     }
+}
+
+#[tokio::test]
+async fn a_target_after_the_origin_pane_closed_names_it() {
+    let rig = Rig::start();
+    let (_person, _first) = rig.create_with_pane().await;
+    let mut cli = rig.connect(3, OUTBOX).await;
+    rig.request(3, command(&["split-window"], Some(0))).await;
+    assert_eq!(result(&mut cli).await, None, "%1 started");
+    let _second = rig.pane(PaneId(1)).await;
+    let mut agent_rx = agent(&rig, 2, Some(1), 0).await;
+    rig.request(3, command(&["kill-pane", "-t", "%1"], None))
+        .await;
+    assert_eq!(result(&mut cli).await, None, "%1 was closed");
+    rig.request(2, split(5, None, false)).await;
+    let gone = "can't find pane: %1".to_owned();
+    assert_eq!(recv(&mut agent_rx).await, reply(5, Err(gone)));
+    rig.settle().await;
+    assert_eq!(rig.spawned.lock().unwrap().len(), 2, "no pane after %1");
 }
 
 #[tokio::test]

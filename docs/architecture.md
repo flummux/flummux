@@ -546,6 +546,10 @@ Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
   bridge makes its first tool call (it registers as an agent then), so "split
   the pane I'm in" needs no setup. A bridge started outside any pane that asks
   for it gets `no target pane: this agent was not started inside a pane`.
+- Requests name panes, windows and sessions by id, never by name or by a
+  tmux target string. A request that names none means the agent's origin
+  pane, or the window or session that holds it. An agent finds ids with the
+  listing tools.
 - If the server goes away (it exits, or drops an agent whose reply it cannot
   queue), the bridge fails its calls and exits with one line on stderr. A
   call in flight then has an unknown outcome, since the server may already

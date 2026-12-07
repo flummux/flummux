@@ -1,12 +1,12 @@
 //! `split-window`: splits a pane and starts a command in the new pane.
 
-use crate::tools::{InvalidParams, Tool, pane};
-use flummux_protocol::{AgentReply, AgentRequest, SplitAxis};
+use crate::tools::{IdKind, InvalidParams, ReplyKind, Tool};
+use flummux_protocol::{AgentRequest, SplitAxis};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
 use std::path::PathBuf;
 
+/// The `split-window` tool.
 pub(crate) struct SplitWindow;
 
 /// Where to split, and what to run in the new pane.
@@ -54,6 +54,7 @@ impl Tool for SplitWindow {
     const NAME: &'static str = "split-window";
     const DESCRIPTION: &'static str = "Splits a flummux pane in two and starts a command in the new \
         pane. Returns the new pane's id, like {\"pane\": \"%5\"}.";
+    const REPLY: ReplyKind = ReplyKind::PaneCreated;
     type Params = Params;
 
     fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
@@ -73,7 +74,11 @@ impl Tool for SplitWindow {
             )));
         }
         Ok(AgentRequest::SplitPane {
-            pane: params.target.as_deref().map(pane).transpose()?,
+            pane: params
+                .target
+                .as_deref()
+                .map(|id| IdKind::Pane.read(id))
+                .transpose()?,
             axis: match params.direction {
                 Direction::Vertical => SplitAxis::TopBottom,
                 Direction::Horizontal => SplitAxis::LeftRight,
@@ -82,11 +87,6 @@ impl Tool for SplitWindow {
             cwd: params.cwd,
             focus: params.focus,
         })
-    }
-
-    fn reply(reply: AgentReply) -> Result<Value, String> {
-        let AgentReply::PaneCreated { pane } = reply;
-        Ok(json!({ "pane": format!("%{pane}") }))
     }
 }
 
@@ -146,7 +146,10 @@ mod tests {
                 focus: true,
             }
         );
-        let AgentRequest::SplitPane { axis, .. } = request(&json!({"direction": "vertical"}));
+        let AgentRequest::SplitPane { axis, .. } = request(&json!({"direction": "vertical"}))
+        else {
+            panic!("split-window made another request");
+        };
         assert_eq!(axis, SplitAxis::TopBottom);
     }
 
