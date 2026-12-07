@@ -312,7 +312,7 @@ impl Emulator {
 /// `Parser::new_with_size` exists only while vte's `std` feature is off, so
 /// turning it on anywhere in the build (which would buffer OSC strings
 /// without bound) fails to compile here.
-const OSC_LIMIT: usize = 1024;
+pub(crate) const OSC_LIMIT: usize = 1024;
 
 /// A terminal: a screen, the cursor and modes, fed by a program's output.
 pub struct Terminal {
