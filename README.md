@@ -11,12 +11,12 @@ flummux is pre-release. There are no releases yet.
 
 Works today: the server, sessions, detach and reattach, windows and splits,
 tmux-style default keys, the TOML config with reload, mouse, scrollback, and
-`flummux <command line>` from a shell (the Neovim plugin in `contrib/nvim`
-uses it), with commands for scripts that list, rename and kill sessions and
-windows, list panes, capture a pane's text and stop the server, and the MCP
-bridge (`flummux mcp`), through which an agent host drives flummux under the
-`[agents]` policy, with tools for the multiplexer's actions, for typing into
-panes and for reading them.
+`flummux <command line>` from a shell (the Neovim plugin in `contrib/nvim` uses
+it), with commands for scripts that list, rename and kill sessions and windows,
+list panes, capture a pane's text and stop the server, and the MCP bridge
+(`flummux mcp`), through which an agent host drives flummux under the `[agents]`
+policy, with tools for the multiplexer's actions, for typing into panes and for
+reading them.
 
 Not built yet: copy mode, the status bar, `choose-tree` and `join-pane`
 (milestone 5). See the [milestones](docs/architecture.md#milestones).
@@ -37,17 +37,16 @@ cargo install --path crates/flummux --locked   # installs to ~/.cargo/bin
 
 The crates are not published, so there is no install from crates.io.
 
-MCP support is a cargo feature, `mcp`, on by default. To leave it and the
-`rmcp` SDK out, build with `--no-default-features`:
+MCP support is a cargo feature, `mcp`, on by default. To leave it and the `rmcp`
+SDK out, build with `--no-default-features`:
 
 ```sh
 cargo build --release --locked -p flummux --no-default-features
 cargo install --path crates/flummux --locked --no-default-features
 ```
 
-In such a build `flummux mcp` exits with an error saying it has no MCP
-support. Everything else works as before, the config's `[agents]` table
-included.
+In such a build `flummux mcp` exits with an error saying it has no MCP support.
+Everything else works as before, the config's `[agents]` table included.
 
 ## Quick start
 
