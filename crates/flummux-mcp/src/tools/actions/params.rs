@@ -1,8 +1,9 @@
 //! What the action tools share: targets, direction, and the checks on
 //! `command` and paths.
 
-use crate::tools::{InvalidParams, excerpt};
+use crate::tools::InvalidParams;
 use flummux_protocol::PaneDirection;
+use flummux_protocol::excerpt;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};

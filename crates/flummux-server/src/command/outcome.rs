@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use super::{PaneRow, PaneScope, SessionRow, WindowRow, WindowScope};
 use crate::bindings::TargetError;
-use crate::model::{ClientId, PaneId, SessionId, WindowId, excerpt};
+use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
+use flummux_protocol::excerpt;
 
 /// The most bytes of text one read may print: a quarter of
 /// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
