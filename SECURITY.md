@@ -124,6 +124,9 @@ only when its format shows `pane_current_command`. Past a bound the command
 fails with an error that names the limit and, where there is one, how to narrow
 the read, and prints nothing. The longest capture the bounds allow holds the
 server for about 20 ms, and so does the longest listing (Apple M2, release
-build). See [Formats](docs/configuration.md#formats) and [Capturing a
+build). A connection's next command is read only once the result of the one
+before has been written to it, so a connection that sends commands without
+reading the results holds at most one result, at most 4 MiB of text, in the
+server's memory. See [Formats](docs/configuration.md#formats) and [Capturing a
 pane](docs/configuration.md#capturing-a-pane). A report of a capture or a
 listing that holds up other panes, keystrokes or clients for long is welcome.
