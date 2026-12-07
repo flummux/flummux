@@ -1,7 +1,7 @@
 //! `new-window`: opens a window in a session.
 
 use super::params::check_spawn;
-use crate::tools::ReplyKind;
+use crate::tools::{Hints, ReplyKind};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -42,6 +42,7 @@ target_tool!(
         in it. Returns the new ids, like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind \
         window.new: allowed by default; focusing the window also needs window.focus.",
     reply: ReplyKind::WindowCreated,
+    hints: Hints::DESTROYS,
     |target, params| {
         let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::NewWindow {

@@ -1,7 +1,7 @@
 //! `split-window`: splits a pane and starts a command in the new pane.
 
 use super::params::check_spawn;
-use crate::tools::ReplyKind;
+use crate::tools::{Hints, ReplyKind};
 use flummux_protocol::{AgentRequest, SplitAxis};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -58,6 +58,7 @@ target_tool!(
      like {\"pane\": \"%5\"}. Kind pane.split: allowed by default; focusing the new pane also \
      needs pane.focus.",
     reply: ReplyKind::PaneCreated,
+    hints: Hints::DESTROYS,
     |target, params| {
         let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::SplitPane {
