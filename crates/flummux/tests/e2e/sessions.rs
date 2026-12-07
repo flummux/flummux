@@ -60,14 +60,14 @@ async fn a_renamed_session_answers_to_its_new_name_only() {
 async fn kill_session_ends_only_the_killed_sessions_client() {
     let h = Harness::new("kx");
     let new = |name| ["new", "-s", name, "--", "/bin/sh", "-c", READY_THEN_CAT];
-    let mut doomed = h.run(&new("doomed"), &[]);
+    // Held, so its last words survive it exiting while kill-session runs.
+    let mut doomed = h.run_held(&new("doomed"));
     doomed.read_until("READY").await;
     let mut kept = h.run(&new("kept"), &[]);
     kept.read_until("READY").await;
 
     h.script_ok(&["kill-session", "-t", "doomed"]).await;
-    doomed.read_until("[exited]").await;
-    assert!(doomed.finish().await.success());
+    doomed.release_after("[exited]").await;
 
     let sessions = h
         .script_ok(&["list-sessions", "-F", "#{session_name} #{session_attached}"])

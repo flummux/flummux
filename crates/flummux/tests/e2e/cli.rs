@@ -5,7 +5,7 @@
 use rustix::process::{Signal, kill_process};
 use tokio::time::timeout;
 
-use crate::harness::{DETACH, GUARD, HELD, Harness, NEW_DETACHED, READY_THEN_CAT, Terminal};
+use crate::harness::{DETACH, GUARD, Harness, NEW_DETACHED, READY_THEN_CAT, Terminal};
 
 #[tokio::test]
 async fn new_detach_attach_round_trip() {
@@ -37,10 +37,8 @@ async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
     let client = term.beside_pid().await;
     term.read_until("READY").await;
     kill_process(client, Signal::TERM).expect("signal the client");
-    term.read_until(HELD).await;
-    let out = term.output();
-    term.write(b"\n").await;
-    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
+    let (out, status) = term.release().await;
+    assert_eq!(status.code(), Some(1), "{out:?}");
     let left = out.rfind("\x1b[?1049l").expect("left the alternate screen");
     assert!(
         left > out.rfind("\x1b[?1049h").expect("entered it"),
@@ -78,12 +76,9 @@ async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
 /// Runs `flummux <args>` on a terminal and checks it prints `why`, exits
 /// with status 1 and leaves no server behind.
 async fn fails_on_a_terminal(h: &Harness, args: &[&str], why: &str) {
-    let mut term = h.run_held(args);
-    term.read_until(HELD).await;
-    let out = term.output();
+    let (out, status) = h.run_held(args).release().await;
     assert!(out.contains(why), "{out:?}");
-    term.write(b"\n").await;
-    assert_eq!(term.finish().await.code(), Some(1), "{out:?}");
+    assert_eq!(status.code(), Some(1), "{out:?}");
     h.server_exits().await;
 }
 
@@ -309,15 +304,13 @@ async fn tmux_parity_fixture_loads_without_warnings() {
 #[tokio::test]
 async fn kill_server_stops_the_server_from_the_command_line() {
     let h = Harness::new("ks");
-    let mut term = h.run(
-        &["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT],
-        &[],
-    );
+    // Held, so the client's last words survive it exiting while the test
+    // waits for kill-server.
+    let mut term = h.run_held(&["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT]);
     term.read_until("READY").await;
     let (status, stderr) = h.run_to_end(&["kill-server"]).await;
     assert!(status.success(), "{stderr}");
     assert_eq!(stderr, "");
-    term.read_until("[server exited]").await;
-    assert!(term.finish().await.success());
+    term.release_after("[server exited]").await;
     h.server_exits().await;
 }

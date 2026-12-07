@@ -421,6 +421,25 @@ impl Terminal {
         self.writer.write_all(bytes).await.expect("write the pty");
     }
 
+    /// For a terminal from [`Harness::run_held`] or
+    /// [`Harness::run_held_beside`]: reads until `flummux` has exited and
+    /// its shell has printed [`HELD`], then lets the shell exit, and
+    /// returns everything written and how `flummux` exited.
+    pub(crate) async fn release(&mut self) -> (String, ExitStatus) {
+        self.read_until(HELD).await;
+        let out = self.output();
+        self.write(b"\n").await;
+        (out, self.finish().await)
+    }
+
+    /// Like [`Terminal::release`], but checks `flummux` wrote `last` and
+    /// exited cleanly.
+    pub(crate) async fn release_after(&mut self, last: &str) {
+        let (out, status) = self.release().await;
+        assert!(out.contains(last), "no {last:?} in {out:?}");
+        assert!(status.success(), "{status}: {out:?}");
+    }
+
     /// The process id of the `flummux` that [`Harness::run_held_beside`]
     /// started, which its shell prints first.
     pub(crate) async fn beside_pid(&mut self) -> Pid {
