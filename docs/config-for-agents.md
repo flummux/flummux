@@ -201,13 +201,13 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `detach-client`, `new-window`, `send-prefix` | |
 | `next-window`, `previous-window`, `last-window`, `last-pane` | |
 | `split-window [-h\|-v]` | `-v` is the default. `-h` is side by side. |
-| `select-window -t [:][=]N` | `N` is a non-negative integer |
+| `select-window -t WINDOW` | `WINDOW` is a window target: see Targets in `docs/configuration.md`. `:=N` is window `N` of the current session |
 | `select-pane -U\|-D\|-L\|-R\|-l` | `-l` is the last pane |
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
-| `kill-pane` (`killp`) | Closes the active pane; unbound by default |
+| `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
 | `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |

@@ -15,6 +15,28 @@ use crate::pty::PaneHandle;
 use crate::render::{Grid, PULSE_TICKS};
 use crate::screen::{Screen, line_cells};
 
+/// The most characters [`visible_label`] keeps.
+const LABEL_CHARS: usize = 32;
+
+/// `text` made safe to log and to draw: only alphanumeric characters, ASCII
+/// punctuation and plain spaces are kept and every other character (control
+/// characters, bidirectional overrides and other invisible format characters
+/// among them) becomes U+FFFD, so it cannot forge log lines, reorder them or
+/// drive a terminal that shows them. At most [`LABEL_CHARS`] characters are
+/// kept.
+pub(crate) fn visible_label(text: &str) -> String {
+    text.chars()
+        .take(LABEL_CHARS)
+        .map(|ch| {
+            if ch.is_alphanumeric() || ch.is_ascii_punctuation() || ch == ' ' {
+                ch
+            } else {
+                '\u{FFFD}'
+            }
+        })
+        .collect()
+}
+
 /// Declares an id newtype that displays as `prefix` followed by the number.
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident($inner:ty), $prefix:literal) => {
@@ -82,6 +104,9 @@ pub(crate) struct Pane {
     /// The terminal replies refused because this pane's reply budget
     /// ([`REPLY_BACKLOG`](crate::pty::REPLY_BACKLOG)) was full, not yet logged.
     pub(crate) dropped_replies: DroppedReplies,
+    /// The name of the program the pane was started with, as [`Window::new`]
+    /// names a window.
+    pub(crate) program: String,
 }
 
 /// The shortest time between two log lines about one pane's dropped replies.
@@ -178,13 +203,17 @@ pub(crate) struct Window {
     pub(crate) last_active: Option<PaneId>,
     /// Whether the active pane fills the whole window.
     pub(crate) zoomed: bool,
+    /// The window's name: the program of its first pane until `rename-window`
+    /// changes it.
+    pub(crate) name: String,
 }
 
 impl Window {
     /// A window of one pane, laid out at the pane's size.
     pub(crate) fn new(id: WindowId, index: u32, pane: Pane) -> Window {
         let active = pane.id;
-        Window {
+        let name = pane.program.clone();
+        let window = Window {
             id,
             index,
             layout: Layout::new(active, pane.size),
@@ -192,7 +221,10 @@ impl Window {
             active,
             last_active: None,
             zoomed: false,
-        }
+            name,
+        };
+        tracing::debug!(window = %id, index, name = %window.name, "window opened");
+        window
     }
 
     /// The panes on show and where: each pane at its rectangle, or only the
@@ -372,6 +404,18 @@ impl Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visible_label_keeps_only_visible_characters_and_keeps_32() {
+        assert_eq!(visible_label("a\nb\x1b[31m"), "a\u{FFFD}b\u{FFFD}[31m");
+        assert_eq!(
+            visible_label("a\u{202E}b\u{200B}c\td"),
+            "a\u{FFFD}b\u{FFFD}c\u{FFFD}d"
+        );
+        assert_eq!(visible_label("Claude Code 1.0 (x)"), "Claude Code 1.0 (x)");
+        assert_eq!(visible_label(&"é".repeat(40)), "é".repeat(32));
+        assert_eq!(visible_label(""), "");
+    }
 
     #[test]
     fn dropped_replies_are_logged_at_once_then_at_most_every_interval() {

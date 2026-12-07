@@ -256,12 +256,12 @@ a command line:
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
 | `split-window [-h\|-v]` | Split; `-v` (the default) stacks panes, `-h` puts them side by side |
-| `select-window -t [:][=]N` | Select window number `N` |
+| `select-window -t WINDOW` | Select the window `WINDOW` names: see [Targets](#targets). `-t :=N` (or `-t N`) is window number `N` of the current session |
 | `select-pane -U\|-D\|-L\|-R\|-l` | Select the pane above, below, left, right, or the last one |
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
 | `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
 | `resize-pane -Z` | Toggle zoom |
-| `kill-pane` (`killp`) | Close the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
+| `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
@@ -273,6 +273,41 @@ tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
+
+### Targets
+
+`-t` names a session, a window or a pane, from where the command runs. For a
+key, that is the pane of the client that pressed it. For `flummux <command
+line>`, it is the pane `$FLUMMUX_PANE` names, else the most recently used
+session.
+
+| Target | Names |
+|---|---|
+| `$N` | The session with id `N` |
+| `NAME`, `=NAME` | The session called `NAME`. Write `=NAME` for a name that starts with `$` or `=` |
+| `@N` | The window with id `N` |
+| `SESSION:INDEX` | The window at index `INDEX` of the session `SESSION` names. `SESSION:=INDEX` is the same |
+| `:INDEX` | The window at index `INDEX` of the current session |
+| `SESSION:` | The active window of `SESSION` (`:` alone: of the current session) |
+| `%N` | The pane with id `N` |
+
+A pane target may also be any window target, for that window's active pane.
+A window target may also be any session target, for that session's active
+window. In a window target, also write `=NAME` for a name that starts with
+`@`, and in a pane target for a name that starts with `@` or `%`: there, `@w`
+and `%w` are ids, and an error. A bare number (`3`, `=3`) in a window or pane target is first a
+window index of the current session, then a session name. So `select-window
+-t 3` selects window 3, though sessions are named `0`, `1`, `2` by default.
+`flummux attach -t` takes a session target only.
+
+Differences from tmux:
+
+- Names match exactly. There is no prefix or pattern matching.
+- Windows are not found by name.
+- There are no pane indexes (`.1`) and no special tokens (`{last}`, `!`,
+  `+`, `-`).
+- `%N` is not a session or window target.
+- A target is at most 128 bytes.
 
 When a bound key's command fails (`select-window -t 9` with no window 9,
 `last-pane` with no last pane, a split of a pane too small to split,
@@ -593,9 +628,11 @@ bad, nothing changes and the error is logged.
 `flummux <command line>` (for example `flummux select-pane -L`) runs one
 command in the running server as you, without an `[agents]` check, whichever
 pane it names (see
-[What the policy does not cover](#what-the-policy-does-not-cover)), and exits 0
-or 1 with any error on stderr. Inside a pane it finds the server through
-`$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
+[What the policy does not cover](#what-the-policy-does-not-cover)). It writes
+the command's output, if any, to stdout, then exits 0 or 1 with any error on
+stderr. A reader that stops early (`| head`) is not an error. Inside a pane
+it finds the server through `$FLUMMUX` and the pane through `$FLUMMUX_PANE`;
+there is no auto-start.
 `detach-client` and `send-prefix` are refused. `display-message` shows on the
 attached client of the target session with the highest id, and is an error if
 none is attached.
@@ -608,3 +645,4 @@ none is attached.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
   options (the features are not built)
 - `pane-base-index` (nothing shows pane indices)
+- `automatic-rename`: a window keeps the name of the program it started with

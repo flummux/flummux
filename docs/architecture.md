@@ -44,7 +44,7 @@ socket protocol.
 |---|---|---|
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
-| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. |
+| **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
 | **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. One tool so far (`split-window`). |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or

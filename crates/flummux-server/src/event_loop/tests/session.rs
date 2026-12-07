@@ -89,3 +89,21 @@ async fn command_errors_are_reported_not_fatal() {
     // Still running: the session is there to attach to.
     attaches_to_the_one_pane(&rig, &mut rx).await;
 }
+
+#[tokio::test]
+async fn new_session_named_like_an_id_attaches_to_itself() {
+    let rig = Rig::start();
+    let _w = rig.create(1).await;
+    let mut rx = rig.connect(2, OUTBOX).await;
+    let join = ClientMessage::NewSession {
+        name: Some("$0".into()),
+        command: None,
+        cwd: None,
+        size: SIZE,
+        attach: true,
+    };
+    rig.request(2, join).await;
+    // Attaching by name would read `$0` as the id of `w`.
+    let name = "$0".to_owned();
+    assert_eq!(recv(&mut rx).await, ServerMessage::Attached { name });
+}

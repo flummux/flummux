@@ -8,10 +8,7 @@ use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::State;
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget, Outcome};
-use crate::model::{AgentId, AgentSeat, ClientId, PaneId};
-
-/// The most characters of an MCP client's name a label keeps.
-const LABEL_CHARS: usize = 32;
+use crate::model::{AgentId, AgentSeat, ClientId, PaneId, visible_label};
 
 /// Why a connection cannot become an agent.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -57,7 +54,7 @@ impl State {
         }
         let id = AgentId(self.next_agent);
         self.next_agent += 1;
-        let label = label(name);
+        let label = visible_label(&name.unwrap_or_default());
         tracing::info!(
             agent = %id,
             label = %label,
@@ -152,25 +149,6 @@ impl AgentAudit {
     }
 }
 
-/// What `name` is logged as: only alphanumeric characters, ASCII punctuation
-/// and plain spaces are kept and every other character (control characters,
-/// bidirectional overrides and other invisible format characters among them)
-/// becomes U+FFFD, so a name cannot forge log lines, reorder them or drive a
-/// terminal that shows the log. At most [`LABEL_CHARS`] characters are kept.
-fn label(name: Option<String>) -> String {
-    let name = name.unwrap_or_default();
-    name.chars()
-        .take(LABEL_CHARS)
-        .map(|ch| {
-            if ch.is_alphanumeric() || ch.is_ascii_punctuation() || ch == ' ' {
-                ch
-            } else {
-                '\u{FFFD}'
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::harness::{Harness, P0, agent, human, split};
@@ -178,21 +156,6 @@ mod tests {
     use crate::command::Axis;
     use crate::pty::INPUT_BACKLOG;
     use crate::testing::capture_info;
-
-    #[test]
-    fn label_keeps_only_visible_characters_and_keeps_32() {
-        assert_eq!(label(Some("a\nb\x1b[31m".into())), "a\u{FFFD}b\u{FFFD}[31m");
-        assert_eq!(
-            label(Some("a\u{202E}b\u{200B}c\td".into())),
-            "a\u{FFFD}b\u{FFFD}c\u{FFFD}d"
-        );
-        assert_eq!(
-            label(Some("Claude Code 1.0 (x)".into())),
-            "Claude Code 1.0 (x)"
-        );
-        assert_eq!(label(Some("é".repeat(40))), "é".repeat(32));
-        assert_eq!(label(None), "");
-    }
 
     #[test]
     fn origin_is_kept_only_if_the_pane_exists() {

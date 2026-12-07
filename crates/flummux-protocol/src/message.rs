@@ -31,7 +31,8 @@ pub enum ClientMessage {
     },
     /// Attaches to an existing session.
     AttachSession {
-        /// Session name; the most recent session if absent.
+        /// Session target (`$N`, `NAME` or `=NAME`); the most recent session
+        /// if absent.
         target: Option<String>,
         /// The client's terminal size.
         size: Size,
@@ -107,6 +108,9 @@ pub enum ServerMessage {
     CommandResult {
         /// Why it failed, or `None` when it succeeded.
         error: Option<String>,
+        /// What the command printed, sent to the command line's stdout as it
+        /// is; empty when it prints nothing.
+        output: String,
     },
     /// Which reporting modes the host terminal should have on. Sent after
     /// attaching, whenever the configuration is reloaded, and whenever
@@ -202,14 +206,26 @@ mod tests {
 
     #[test]
     fn command_result_encodings_are_frozen() {
-        let ok = ServerMessage::CommandResult { error: None };
-        assert_eq!(postcard::to_stdvec(&ok).unwrap(), [0x07, 0x00]);
+        let ok = ServerMessage::CommandResult {
+            error: None,
+            output: String::new(),
+        };
+        assert_eq!(postcard::to_stdvec(&ok).unwrap(), [0x07, 0x00, 0x00]);
         let failed = ServerMessage::CommandResult {
             error: Some("no".into()),
+            output: String::new(),
         };
         assert_eq!(
             postcard::to_stdvec(&failed).unwrap(),
-            [0x07, 0x01, 0x02, b'n', b'o']
+            [0x07, 0x01, 0x02, b'n', b'o', 0x00]
+        );
+        let printed = ServerMessage::CommandResult {
+            error: None,
+            output: "hi\n".into(),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&printed).unwrap(),
+            [0x07, 0x00, 0x03, b'h', b'i', b'\n']
         );
     }
 

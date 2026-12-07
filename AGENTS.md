@@ -58,9 +58,10 @@ reason is itself a lint error.
   server. Handle it and log it.
 
 **I/O**
-- Never write to stdout except in the client's renderer and the MCP stdio
-  transport. In `flummux mcp`, stdout is the protocol wire. Log with `tracing`
-  to stderr or a file.
+- Never write to stdout except in the client's renderer, the MCP stdio
+  transport and the command line's command output (`flummux <command>`,
+  written as it is by `crates/flummux/src/command.rs`). In `flummux mcp`,
+  stdout is the protocol wire. Log with `tracing` to stderr or a file.
 
 **Architecture**
 - Every state change goes through the `Command` dispatch with an `Actor`.

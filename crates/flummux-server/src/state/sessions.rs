@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use flummux_protocol::{DetachReason, Size};
 
 use super::State;
+use crate::bindings::SessionRef;
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{ClientId, Session, SessionId, Window};
 
@@ -135,12 +136,7 @@ impl State {
         }
         match target {
             None => self.usage.last().copied().ok_or(CommandError::NoSessions),
-            Some(name) => self
-                .sessions
-                .values()
-                .find(|s| s.name == name)
-                .map(|s| s.id)
-                .ok_or(CommandError::SessionNotFound(name)),
+            Some(text) => text.parse::<SessionRef>()?.resolve(&self.sessions),
         }
     }
 
@@ -323,6 +319,35 @@ mod tests {
             h.attach(9, Some("a")),
             Err(CommandError::ClientNotFound(ClientId(9)))
         ));
+    }
+
+    #[test]
+    fn attach_resolves_its_target() {
+        let mut h = Harness::safe();
+        let _rx = h.client(9, 80, 24);
+        assert_eq!(
+            h.attach(9, Some("anything")).unwrap_err().to_string(),
+            "no sessions"
+        );
+        for name in ["a", "$0", "3", "=x", "abc"] {
+            h.create(Some(name));
+        }
+        for (target, id) in [("$0", 0), ("=$0", 1), ("3", 2), ("=3", 2), ("==x", 3)] {
+            let Outcome::Attached { session, .. } = h.attach(9, Some(target)).unwrap() else {
+                panic!("expected an attached client");
+            };
+            assert_eq!(session, SessionId(id), "{target:?}");
+        }
+        for (target, error) in [
+            ("=x", "can't find session: x"),
+            ("ab", "can't find session: ab"),
+            ("$9", "can't find session: $9"),
+            ("$x", "invalid id in target \"$x\""),
+            ("", "empty target"),
+        ] {
+            let err = h.attach(9, Some(target)).unwrap_err();
+            assert_eq!(err.to_string(), error, "{target:?}");
+        }
     }
 
     #[test]

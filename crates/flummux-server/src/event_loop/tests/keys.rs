@@ -1,3 +1,4 @@
+use super::reload::frames;
 use super::*;
 use flummux_protocol::Cell;
 
@@ -394,4 +395,46 @@ fn a_held_escape_whose_binding_fails_shows_the_error() {
     }
     let (row, reversed) = message::bottom(&last.expect("a frame")).expect("bottom row");
     assert!(row.starts_with("no last pane") && reversed, "{row:?}");
+}
+
+/// A rig whose prefix key `K` runs `command`.
+fn k_bound(command: &str) -> Rig {
+    Rig::start_keyed(key_table(
+        "C-b",
+        "none",
+        0,
+        &[(Table::Prefix, "K", command, false)],
+    ))
+}
+
+#[tokio::test]
+async fn a_key_bound_with_a_target_acts_on_it() {
+    let rig = k_bound("kill-pane -t %0");
+    let (_rx, mut first, mut second) = rig.create_split().await;
+    rig.input(1, b"\x02K").await;
+    let closed = timeout(GUARD, first.next_write()).await;
+    assert_eq!(closed.expect("in time"), None, "%0 was closed");
+    rig.input(1, b"x").await;
+    assert_eq!(next_write(&mut second).await, b"x");
+}
+
+#[tokio::test]
+async fn a_key_whose_target_is_missing_shows_the_error() {
+    let rig = k_bound("select-window -t @9");
+    let (mut rx, mut pane) = rig.create_with_pane().await;
+    let wide = Size {
+        cols: 30,
+        rows: SIZE.rows,
+    };
+    rig.request(1, ClientMessage::Resize(wide)).await;
+    rig.input(1, b"\x02K").await;
+    rig.settle().await;
+    let shown = frames(&mut rx).pop().expect("a frame");
+    let row: String = (0..wide.cols)
+        .filter_map(|col| cell_at(&shown, SIZE.rows - 1, col))
+        .map(|cell| cell.ch)
+        .collect();
+    assert!(row.starts_with("can't find window: @9"), "{row:?}");
+    rig.input(1, b"x").await;
+    assert_eq!(next_write(&mut pane).await, b"x");
 }

@@ -6,6 +6,9 @@
 
 use flummux_protocol::ServerMessage;
 
+mod output;
+
+use self::output::output;
 use super::request::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
 use crate::command::{Command, CommandError, Outcome, Requester};
@@ -43,16 +46,17 @@ impl State {
         args: &[String],
         pane: Option<u32>,
     ) -> Option<ServerMessage> {
-        let error = match self.run_command_line(client, args, pane) {
+        let (error, output) = match self.run_command_line(client, args, pane) {
             Ok(Some(Outcome::ReloadQueued)) => return None,
             Ok(Some(Outcome::PaneCreated { pane } | Outcome::WindowCreated { pane, .. })) => {
                 self.owe_start_reply(pane, client, StartReply::CommandResult);
                 return None;
             }
-            Ok(_) => None,
-            Err(err) => Some(err.to_string()),
+            Ok(Some(outcome)) => (None, output(&outcome)),
+            Ok(None) => (None, String::new()),
+            Err(err) => (Some(err.to_string()), String::new()),
         };
-        Some(ServerMessage::CommandResult { error })
+        Some(ServerMessage::CommandResult { error, output })
     }
 
     fn run_command_line(
@@ -81,7 +85,7 @@ impl State {
             }
             _ => Requester::Cli(client),
         };
-        let Some(cmd) = self.command_for_binding(binding, requester, focus) else {
+        let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
             return Ok(None);
         };
         Ok(Some(self.dispatch(&human(client), cmd)?))

@@ -6,6 +6,7 @@ mod lex;
 mod parse;
 mod pattern;
 mod scan;
+mod target;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,6 +21,8 @@ use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
+pub use target::TargetError;
+pub(crate) use target::{PaneRef, SessionRef, WindowRef};
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,16 +33,18 @@ pub(crate) enum Binding {
     SplitPane(Axis),
     /// Open a window in the client's session.
     NewWindow,
-    /// Select a window of the client's session.
+    /// Select a window of the client's session: the next, previous or last.
     SelectWindow(WindowTarget),
+    /// Select the window a `-t` target names.
+    SelectWindowAt(WindowRef),
     /// Select a pane of the client's active window.
     SelectPane(PaneTarget),
     /// Move the active pane's border by this many cells.
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
-    /// Close the active pane.
-    KillPane,
+    /// Close the pane a `-t` target names, or the active pane.
+    KillPane(Option<PaneRef>),
     /// Move the active pane into a window of its own, selecting it unless
     /// `focus` is false.
     BreakPane {
@@ -399,7 +404,9 @@ pub(crate) fn send_keys_command(
 }
 
 /// The command `binding` stands for when `requester` is looking at `focus`,
-/// or `None` for bindings the key handler deals with itself.
+/// or `None` for bindings the key handler deals with itself. A binding with a
+/// `-t` target acts on `focus`, so it must already be aimed at the focus its
+/// target names (`State::aim`).
 pub(crate) fn command_for(
     binding: &Binding,
     requester: Requester,
@@ -425,6 +432,10 @@ pub(crate) fn command_for(
             session: focus.session,
             target,
         },
+        Binding::SelectWindowAt(_) => Command::SelectWindow {
+            session: focus.session,
+            target: WindowTarget::Id(focus.window),
+        },
         Binding::SelectPane(target) => Command::SelectPane {
             window: focus.window,
             origin: Some(focus.pane),
@@ -438,7 +449,7 @@ pub(crate) fn command_for(
         Binding::ZoomPane => Command::ZoomPane {
             window: focus.window,
         },
-        Binding::KillPane => Command::KillPane { pane: focus.pane },
+        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,
             focus: select,

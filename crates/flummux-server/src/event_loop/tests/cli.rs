@@ -326,7 +326,10 @@ fn cli_runs_as_the_human_whatever_pane_it_names() {
         },
     );
     assert!(matches!(typed, Err(CommandError::Denied(_))));
-    let ok = Some(ServerMessage::CommandResult { error: None });
+    let ok = Some(ServerMessage::CommandResult {
+        error: None,
+        output: String::new(),
+    });
     let mut cli =
         |line: &[&str], pane| state.command_line_request(ClientId(2), &args(line), Some(pane));
     assert_eq!(cli(&["select-pane", "-L"], 1), ok);
@@ -334,6 +337,25 @@ fn cli_runs_as_the_human_whatever_pane_it_names() {
     assert_eq!(cli(&["kill-pane"], 0), ok);
     let gone = Some(ServerMessage::CommandResult {
         error: Some("can't find pane: %0".into()),
+        output: String::new(),
     });
     assert_eq!(cli(&["kill-pane"], 0), gone);
+}
+
+#[tokio::test]
+async fn cli_kill_pane_takes_a_target() {
+    let mut f = Fixture::new().await;
+    let kill = command(&["kill-pane", "-t", "%1"], Some(2));
+    f.rig.request(2, kill).await;
+    let ok = ServerMessage::CommandResult {
+        error: None,
+        output: String::new(),
+    };
+    assert_eq!(recv(&mut f.cli).await, ok);
+    let closed = timeout(GUARD, f.second.next_write()).await;
+    assert_eq!(closed.expect("in time"), None, "%1 was closed");
+    assert_eq!(f.run(&["send-keys", "x"], Some(2)).await, None);
+    assert_eq!(next_write(&mut f.third).await, b"x");
+    let missing = f.run(&["select-window", "-t", "9"], None).await;
+    assert_eq!(missing.as_deref(), Some("can't find window: 9"));
 }

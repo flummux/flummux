@@ -92,7 +92,13 @@ impl State {
             }
             Some(Requester::Cli(client)) => {
                 let error = result.err();
-                self.send_to(client, ServerMessage::CommandResult { error });
+                self.send_to(
+                    client,
+                    ServerMessage::CommandResult {
+                        error,
+                        output: String::new(),
+                    },
+                );
             }
             None => {}
         }
@@ -472,7 +478,7 @@ mod tests {
     fn results(rx: &mut OutboxReceiver) -> Vec<Option<String>> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|msg| match msg {
-                ServerMessage::CommandResult { error } => Some(error),
+                ServerMessage::CommandResult { error, .. } => Some(error),
                 _ => None,
             })
             .collect()

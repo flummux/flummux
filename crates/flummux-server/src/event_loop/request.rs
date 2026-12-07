@@ -23,25 +23,13 @@ pub(super) fn human(client: ClientId) -> Actor {
     Actor::Human { client }
 }
 
-/// The reply a client gets for a successful command, if any.
+/// The reply a client gets for a successful command, if any: only creating
+/// a session and attaching to one are answered.
 fn reply(outcome: Outcome) -> Option<ServerMessage> {
     match outcome {
         Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated { name }),
         Outcome::Attached { name, .. } => Some(ServerMessage::Attached { name }),
-        Outcome::Detached
-        | Outcome::Resized
-        | Outcome::InputSent
-        | Outcome::PaneCreated { .. }
-        | Outcome::WindowCreated { .. }
-        | Outcome::WindowSelected { .. }
-        | Outcome::PaneSelected { .. }
-        | Outcome::PaneResized
-        | Outcome::ZoomToggled { .. }
-        | Outcome::PaneKilled
-        | Outcome::PaneBroken { .. }
-        | Outcome::PaneScrolled
-        | Outcome::MessageShown
-        | Outcome::ReloadQueued => None,
+        _ => None,
     }
 }
 
@@ -195,14 +183,19 @@ impl State {
             size,
         };
         let outcome = self.dispatch(&human(client), cmd)?;
-        let Outcome::SessionCreated { name, pane, .. } = outcome else {
+        let Outcome::SessionCreated {
+            session,
+            name,
+            pane,
+        } = outcome
+        else {
             return Ok(reply(outcome));
         };
         if !attach {
             self.owe_start_reply(pane, client, StartReply::SessionCreated { name });
             return Ok(None);
         }
-        self.attach_request(client, Some(name), size)
+        self.attach_request(client, Some(session.to_string()), size)
     }
 
     /// Records the client's real size, then attaches it, so the session is
@@ -259,12 +252,14 @@ impl State {
                 continue;
             }
             let is_key = matches!(action, InputAction::Key { .. });
-            let Some(cmd) = self.command_for_action(client, focus, action) else {
-                continue;
+            let result = match self.command_for_action(client, focus, action) {
+                Ok(None) => continue,
+                Ok(Some(cmd)) => self.dispatch(&human(client), cmd),
+                Err(err) => Err(err),
             };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
-            let Err(err) = self.dispatch(&human(client), cmd) else {
+            let Err(err) = result else {
                 continue;
             };
             if is_key {
@@ -293,41 +288,53 @@ impl State {
 
     /// The command `action` stands for when `client` is looking at `focus`,
     /// or `None` for a key that is unbound or has nothing to run.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of a bound key whose `-t` target names nothing.
     fn command_for_action(
         &self,
         client: ClientId,
         focus: Focus,
         action: InputAction,
-    ) -> Option<Command> {
+    ) -> Result<Option<Command>, CommandError> {
         match action {
-            InputAction::Mouse(_) | InputAction::Focus(_) => None,
-            InputAction::Forward(bytes) => Some(Command::SendInput {
+            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(None),
+            InputAction::Forward(bytes) => Ok(Some(Command::SendInput {
                 pane: focus.pane,
                 bytes,
                 typed: true,
-            }),
+            })),
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
                     tracing::trace!(?key, ?table, "key is not bound");
-                    return None;
+                    return Ok(None);
                 };
-                let binding = self.resolve_binding(&bound.binding, focus)?;
+                let Some(binding) = self.resolve_binding(&bound.binding, focus) else {
+                    return Ok(None);
+                };
                 self.command_for_binding(binding, Requester::Attached(client), focus)
             }
         }
     }
 
     /// The command a resolved `binding` stands for when `requester` is
-    /// looking at `focus`, or `None` when it has nothing to run. Key presses
-    /// and command lines both come through here.
+    /// looking at `focus`, aimed at the focus its `-t` target names, or
+    /// `None` when it has nothing to run. Key presses and command lines both
+    /// come through here.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of a `-t` target that names nothing.
     pub(crate) fn command_for_binding(
         &self,
         binding: &Binding,
         requester: Requester,
         focus: Focus,
-    ) -> Option<Command> {
+    ) -> Result<Option<Command>, CommandError> {
+        let focus = self.aim(binding, focus)?;
         let pane = focus.pane;
-        match binding {
+        Ok(match binding {
             Binding::SendPrefix { second } => {
                 let byte = if *second {
                     self.prefix2_byte()
@@ -340,8 +347,10 @@ impl State {
                     typed: true,
                 })
             }
-            Binding::SendKeys(keys) => send_keys_command(pane, keys, self.pane_modes(pane)?),
+            Binding::SendKeys(keys) => self
+                .pane_modes(pane)
+                .and_then(|modes| send_keys_command(pane, keys, modes)),
             binding => command_for(binding, requester, focus),
-        }
+        })
     }
 }

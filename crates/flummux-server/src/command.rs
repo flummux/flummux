@@ -51,6 +51,8 @@ impl Direction {
 /// Which window of a session to select.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowTarget {
+    /// This window, which must be in the session.
+    Id(WindowId),
     /// The window with this index.
     Index(u32),
     /// The window with the next higher index, wrapping to the lowest.
@@ -133,8 +135,8 @@ pub enum Command {
     AttachClient {
         /// The client to attach.
         client: ClientId,
-        /// The session name; the session a person created or attached to
-        /// last when `None`.
+        /// The session's target (`$N`, `NAME` or `=NAME`); the session a
+        /// person created or attached to last when `None`.
         target: Option<String>,
     },
     /// Stop showing a session on a client.

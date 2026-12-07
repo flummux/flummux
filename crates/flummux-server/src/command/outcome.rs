@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use crate::bindings::TargetError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
@@ -140,6 +141,9 @@ pub enum CommandError {
     /// The pane's process could not start.
     #[error(transparent)]
     Spawn(#[from] SpawnError),
+    /// A `-t` target's text names nothing.
+    #[error(transparent)]
+    Target(#[from] TargetError),
 }
 
 #[cfg(test)]
