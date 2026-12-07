@@ -658,7 +658,12 @@ not cover the command line: see
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes
   allowed, others need confirmation, and are denied until the prompt exists)
-  or `"any"`.
+  or `"any"`. An agent types with the `send-keys` tool. One call is judged
+  once and typed whole, or refused with nothing typed. A refusal names the
+  setting, for example `pane.input denied: agents may only type into panes they
+  created ([agents] input = "own-panes")`. A call holds at most 1024 items and
+  at most what a pane's input queue holds (16 MiB). A pane whose queue is full
+  is busy.
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
   unconfirmed. Listing it in `allow` is an error. It is denied until the

@@ -1,8 +1,10 @@
-//! The tools that type into panes.
+//! The tools that type into panes: `send-keys`.
 
-use crate::tools::Route;
+mod send_keys;
+
+use crate::tools::{Route, route};
 
 /// The input tools.
 pub(super) fn routes() -> Vec<Route> {
-    Vec::new()
+    vec![route::<send_keys::SendKeys>()]
 }

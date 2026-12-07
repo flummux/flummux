@@ -407,8 +407,8 @@ setting hides the message and not the risk.
 
 `request` and `"confirm"` mean "ask the user". flummux has no confirmation
 prompt yet, so it cannot ask. Rather than allow silently, it denies the action
-with the reason `needs the user's confirmation, which flummux cannot ask for
-yet`. The settings are valid today and take effect when the prompt exists.
+with a reason that ends `which flummux cannot ask for yet`. The settings are
+valid today and take effect when the prompt exists.
 
 ### Why `config.reload` can only be requested
 

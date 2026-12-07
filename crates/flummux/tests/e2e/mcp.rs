@@ -67,17 +67,16 @@ fn assert_tool_error(response: &str, text: &str) {
 }
 
 #[tokio::test]
-async fn an_agent_lists_split_window_and_splits_a_pane_a_client_sees() {
+async fn an_agent_lists_its_tools_and_splits_a_pane_a_client_sees() {
     let h = Harness::new("mcp-split");
     let mut term = attached_session(&h).await;
     let mut bridge = h.bridge();
     assert_flummux(&bridge.initialize().await);
 
     let tools = bridge.request("tools/list", "{}").await;
-    assert_eq!(tools.matches(r#""name":"#).count(), 1, "{tools}");
     assert!(tools.contains(r#""name":"split-window""#), "{tools}");
-    assert_eq!(tools.matches(r#""inputSchema":{"#).count(), 1, "{tools}");
-    assert!(tools.contains(r#""properties":{"#), "{tools}");
+    assert!(tools.contains(r#""inputSchema":{"#), "{tools}");
+    assert!(!tools.contains(r#""description":"""#), "{tools}");
 
     let arguments = format!(r#"{{"target":"%0","command":{MARKING}}}"#);
     assert_made(&bridge.split(&arguments).await, "%1");

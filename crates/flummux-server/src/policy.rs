@@ -14,6 +14,15 @@ use crate::settings::SettingsError;
 
 const NEEDS_CONFIRMATION: &str = "needs the user's confirmation, which flummux cannot ask for yet";
 
+/// The reason an agent is refused typing into another's pane under
+/// `[agents] input = "own-panes"`.
+pub(crate) const OWN_PANES_INPUT: &str =
+    "agents may only type into panes they created ([agents] input = \"own-panes\")";
+
+/// The reason an agent is refused typing into another's pane under
+/// `[agents] input = "confirm"`.
+pub(crate) const CONFIRM_INPUT: &str = "typing into a pane the agent did not create needs the user's confirmation ([agents] input = \"confirm\"), which flummux cannot ask for yet";
+
 /// What an agent may do with a kind when the config says nothing about it.
 /// [`CommandKind::access`] gives each kind's class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,8 +244,8 @@ pub(crate) fn check(
         (Access::Input, _) => match policy.input {
             InputMode::Any => Ok(()),
             _ if own => Ok(()),
-            InputMode::Confirm => denied(NEEDS_CONFIRMATION),
-            InputMode::OwnPanes => denied("agents may only type into panes they created"),
+            InputMode::Confirm => denied(CONFIRM_INPUT),
+            InputMode::OwnPanes => denied(OWN_PANES_INPUT),
         },
         (Access::ConfirmOnly, Some(Rule::Allow) | None) => denied(
             "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
@@ -624,14 +633,16 @@ mod tests {
                 CommandKind::SendInput,
                 Some(PaneOwner(owner)),
             );
-            assert!(matches!(
-                result,
-                Err(Denied {
-                    kind: CommandKind::SendInput,
-                    ..
-                })
-            ));
+            assert_eq!(
+                result.map_err(|d| d.reason),
+                Err(OWN_PANES_INPUT),
+                "{owner:?}"
+            );
         }
+        assert_eq!(
+            OWN_PANES_INPUT,
+            "agents may only type into panes they created ([agents] input = \"own-panes\")"
+        );
     }
 
     #[test]
@@ -950,7 +961,9 @@ mod tests {
         let denied = check(&confirm, &agent(1), CommandKind::SendInput, unowned);
         assert_eq!(
             denied.map_err(|d| d.reason),
-            Err("needs the user's confirmation, which flummux cannot ask for yet")
+            Err(
+                "typing into a pane the agent did not create needs the user's confirmation ([agents] input = \"confirm\"), which flummux cannot ask for yet"
+            )
         );
         assert_eq!(confirm.warnings(), [] as [String; 0]);
     }
