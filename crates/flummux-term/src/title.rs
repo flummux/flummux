@@ -9,12 +9,15 @@
 //! - A reset (RIS) keeps the title, and the primary and alternate screens
 //!   share it, as xterm and tmux do.
 //! - Text that is not valid UTF-8 leaves the title as it was, as tmux does,
-//!   except that a character the parser's OSC limit cut in two is dropped
-//!   and the whole characters before it kept.
+//!   except when the OSC string filled the parser's limit and ends in an
+//!   incomplete character: the limit may have cut that character in two, so
+//!   it is dropped and the whole characters before it kept. A shorter
+//!   string that ends in an incomplete character was sent that way, and
+//!   leaves the title as it was.
 //! - The title is at most [`MAX_TITLE_BYTES`] bytes, cut at a character
 //!   boundary.
 
-use crate::terminal::Emulator;
+use crate::terminal::{Emulator, OSC_LIMIT};
 
 /// The most bytes a title keeps.
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -24,10 +27,11 @@ pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
     if !matches!(params.first(), Some(&(b"0" | b"2"))) {
         return;
     }
+    let kept: usize = params.iter().map(|param| param.len()).sum();
     let text = params[1..].join(&b';');
     let mut title = match String::from_utf8(text) {
         Ok(title) => title,
-        Err(e) if e.utf8_error().error_len().is_none() => e
+        Err(e) if kept == OSC_LIMIT && e.utf8_error().error_len().is_none() => e
             .as_bytes()
             .utf8_chunks()
             .next()
@@ -88,6 +92,8 @@ mod tests {
         cut.extend("é".as_bytes());
         cut.push(7);
         assert_eq!(title_after(&mut t, &cut), "a".repeat(1022));
+        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x07"), "a".repeat(1022));
+        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x1b\\"), "a".repeat(1022));
 
         let mut semicolons = b"\x1b]2;".to_vec();
         for _ in 0..1000 {
