@@ -17,7 +17,7 @@ pub use agent::{AgentReply, AgentRequest, SplitAxis};
 pub use codec::{CodecError, read_message, write_message};
 pub use frame::{
     Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH,
-    Marks, Size, TermModes,
+    Marks, Size, Style, TermModes,
 };
 pub use handshake::{HandshakeError, client_handshake, server_handshake};
 pub use message::{ClientMessage, DetachReason, ServerMessage};

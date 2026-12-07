@@ -102,6 +102,7 @@ impl Rig {
         let state = state.with_limits(Limits {
             feed_budget,
             input_backlog: backlog_bytes,
+            ..Limits::default()
         });
         let (results, reported) = spawn_reporting_tap(tx.clone());
         let task = tokio::spawn(run_state(
@@ -160,6 +161,13 @@ impl Rig {
         rx
     }
 
+    /// Connects client `n` and sends it `msg`.
+    async fn connect_with(&self, n: u64, msg: ClientMessage) -> OutboxReceiver {
+        let rx = self.connect(n, OUTBOX).await;
+        self.request(n, msg).await;
+        rx
+    }
+
     async fn request(&self, n: u64, msg: ClientMessage) {
         let client = ClientId(n);
         self.send(StateMsg::ClientRequest { client, msg }).await;
@@ -180,8 +188,7 @@ impl Rig {
     /// Connects client `n`, sends `join` and checks it is attached with a
     /// full first frame, which is returned.
     async fn join(&self, n: u64, join: ClientMessage) -> (OutboxReceiver, FrameUpdate) {
-        let mut rx = self.connect(n, OUTBOX).await;
-        self.request(n, join).await;
+        let mut rx = self.connect_with(n, join).await;
         let first = first_frame(&mut rx).await;
         (rx, first)
     }
@@ -702,6 +709,7 @@ mod lifecycle;
 mod message;
 mod pulse;
 mod reload;
+mod scripting;
 mod session;
 mod spawn;
 mod sync;

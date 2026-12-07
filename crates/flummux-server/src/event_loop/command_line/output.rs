@@ -1,12 +1,25 @@
 //! What a command prints on the command line's stdout.
 
-use crate::command::Outcome;
+use super::listing::{Listed, print};
+use crate::command::{CommandError, Outcome};
+use crate::format::Format;
 
 /// The text `outcome` sends to the stdout of the command line that ran it.
+/// A listing writes each row with `format`, or with its default line when
+/// `format` is `None`. A capture writes each line followed by a newline.
 ///
 /// There is no wildcard arm: a new [`Outcome`] does not compile until it says
 /// what it prints.
-pub(super) fn output(outcome: &Outcome) -> String {
+///
+/// # Errors
+///
+/// [`CommandError::ListingTooLarge`] if a listing's text would pass `limit`
+/// bytes.
+pub(super) fn output(
+    outcome: &Outcome,
+    format: Option<&Format>,
+    limit: usize,
+) -> Result<String, CommandError> {
     match outcome {
         Outcome::SessionCreated { .. }
         | Outcome::Attached { .. }
@@ -28,17 +41,27 @@ pub(super) fn output(outcome: &Outcome) -> String {
         | Outcome::WindowKilled
         | Outcome::SessionRenamed
         | Outcome::WindowRenamed
-        | Outcome::ServerKilled => String::new(),
+        | Outcome::ServerKilled
+        | Outcome::SessionFound { .. } => Ok(String::new()),
+
+        Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, limit),
+        Outcome::WindowsListed { scope, rows } => {
+            print(rows, Listed::Windows(*scope), format, limit)
+        }
+        Outcome::PanesListed { scope, rows } => print(rows, Listed::Panes(*scope), format, limit),
+
+        Outcome::PaneCaptured { lines } => Ok(lines.iter().flat_map(|line| [line, "\n"]).collect()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::MAX_OUTPUT_BYTES;
     use crate::model::{PaneId, SessionId, WindowId};
 
     #[test]
-    fn every_outcome_today_prints_nothing() {
+    fn outcomes_that_are_not_listings_print_nothing() {
         let (session, window, pane) = (SessionId(0), WindowId(0), PaneId(0));
         let outcomes = [
             Outcome::SessionCreated {
@@ -71,7 +94,19 @@ mod tests {
             Outcome::ServerKilled,
         ];
         for outcome in outcomes {
-            assert_eq!(output(&outcome), "", "{outcome:?}");
+            let printed = output(&outcome, None, MAX_OUTPUT_BYTES);
+            assert_eq!(printed.ok().as_deref(), Some(""), "{outcome:?}");
         }
+    }
+
+    #[test]
+    fn a_capture_prints_each_line_and_its_newline() {
+        let captured = Outcome::PaneCaptured {
+            lines: vec!["a".into(), String::new(), "\x1b[0;1mb\x1b[0m".into()],
+        };
+        let printed = output(&captured, None, MAX_OUTPUT_BYTES).unwrap();
+        assert_eq!(printed, "a\n\n\x1b[0;1mb\x1b[0m\n");
+        let empty = Outcome::PaneCaptured { lines: vec![] };
+        assert_eq!(output(&empty, None, MAX_OUTPUT_BYTES).unwrap(), "");
     }
 }

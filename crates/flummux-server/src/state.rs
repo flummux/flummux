@@ -7,7 +7,7 @@ use flummux_config::ConfigSource;
 use flummux_protocol::Size;
 
 use crate::clock::Clock;
-use crate::command::{Actor, Command, CommandError, Outcome};
+use crate::command::{Actor, Command, CommandError, MAX_OUTPUT_BYTES, Outcome};
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
@@ -17,7 +17,7 @@ use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
-/// The per-pane limits a test may shrink.
+/// The limits a test may shrink.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
@@ -25,6 +25,10 @@ pub(crate) struct Limits {
     pub(crate) feed_budget: usize,
     /// Bytes of typed input an input backlog holds.
     pub(crate) input_backlog: usize,
+    /// Bytes of text one read may print.
+    pub(crate) output_bytes: usize,
+    /// Cells, lines times columns, one capture may read.
+    pub(crate) capture_cells: usize,
 }
 
 #[cfg(test)]
@@ -33,6 +37,8 @@ impl Default for Limits {
         Limits {
             feed_budget: FEED_BUDGET,
             input_backlog: INPUT_BACKLOG,
+            output_bytes: MAX_OUTPUT_BYTES,
+            capture_cells: CAPTURE_CELLS,
         }
     }
 }
@@ -41,6 +47,7 @@ mod agents;
 mod aim;
 mod arrange;
 mod authorize;
+mod capture;
 mod events;
 mod focus;
 #[cfg(test)]
@@ -50,6 +57,7 @@ mod mouse;
 mod output;
 mod owed;
 mod panes;
+mod reads;
 mod reload;
 mod rename;
 mod sessions;
@@ -57,6 +65,7 @@ mod sizing;
 mod spawn;
 mod windows;
 
+use capture::CAPTURE_CELLS;
 use output::Backlog;
 use owed::OwedReply;
 pub(crate) use owed::StartReply;
@@ -132,6 +141,10 @@ pub(crate) struct State {
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
+    /// How many bytes of text one read may print.
+    output_bytes: usize,
+    /// How many cells, lines times columns, one capture may read.
+    capture_cells: usize,
 }
 
 impl State {
@@ -167,17 +180,26 @@ impl State {
             input_backlog: INPUT_BACKLOG,
             owed_replies: BTreeMap::new(),
             stopping: false,
+            output_bytes: MAX_OUTPUT_BYTES,
+            capture_cells: CAPTURE_CELLS,
         }
     }
 
-    /// This state with the per-pane limits `limits` in place of the real
-    /// ones, so a test can watch a read fed over several turns or fill an
-    /// input backlog.
+    /// This state with the limits `limits` in place of the real ones, so a
+    /// test can watch a read fed over several turns, fill an input backlog
+    /// or pass the bounds on what a read prints and what a capture reads.
     #[cfg(test)]
     pub(crate) fn with_limits(mut self, limits: Limits) -> State {
         self.feed_budget = limits.feed_budget;
         self.input_backlog = limits.input_backlog;
+        self.output_bytes = limits.output_bytes;
+        self.capture_cells = limits.capture_cells;
         self
+    }
+
+    /// The most bytes of text one read may print.
+    pub(crate) fn output_bytes(&self) -> usize {
+        self.output_bytes
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
@@ -261,6 +283,17 @@ impl State {
             Command::RenameSession { session, name } => self.rename_session(session, name),
             Command::RenameWindow { window, name } => self.rename_window(window, name),
             Command::KillServer => Ok(self.kill_server()),
+
+            Command::ListSessions => Ok(self.list_sessions()),
+            Command::ListWindows { scope } => self.list_windows(scope),
+            Command::ListPanes { scope } => self.list_panes(scope),
+            Command::HasSession { session } => self.has_session(session),
+
+            Command::CapturePane {
+                pane,
+                range,
+                escapes,
+            } => self.capture_pane(pane, range, escapes),
         }
     }
 

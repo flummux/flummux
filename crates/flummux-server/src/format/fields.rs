@@ -1,0 +1,83 @@
+//! [`Fields`] for the listing rows.
+
+use std::borrow::Cow;
+
+use super::{Fields, Value, Variable};
+use crate::command::{PaneRow, SessionRow, WindowRow};
+
+fn text(text: &str) -> Value<'_> {
+    Value::Text(Cow::Borrowed(text))
+}
+
+fn owned(text: String) -> Value<'static> {
+    Value::Text(Cow::Owned(text))
+}
+
+fn number(number: impl TryInto<u64>) -> Value<'static> {
+    Value::Number(number.try_into().unwrap_or(u64::MAX))
+}
+
+fn flag(on: bool) -> Value<'static> {
+    number(u8::from(on))
+}
+
+impl Fields for SessionRow {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        match var {
+            Variable::SessionName => Some(text(&self.name)),
+            Variable::SessionId => Some(owned(self.id.to_string())),
+            Variable::SessionWindows => Some(number(self.windows)),
+            Variable::SessionAttached => Some(number(self.attached)),
+            _ => None,
+        }
+    }
+}
+
+impl Fields for WindowRow {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        match var {
+            Variable::WindowIndex => Some(number(self.index)),
+            Variable::WindowId => Some(owned(self.id.to_string())),
+            Variable::WindowName => Some(text(&self.name)),
+            Variable::WindowActive => Some(flag(self.active)),
+            Variable::WindowFlags => Some(owned(self.flags())),
+            Variable::WindowPanes => Some(number(self.panes)),
+            Variable::WindowWidth => Some(number(self.size.cols)),
+            Variable::WindowHeight => Some(number(self.size.rows)),
+            Variable::WindowZoomedFlag => Some(flag(self.zoomed)),
+            _ => self.session.value(var),
+        }
+    }
+}
+
+impl WindowRow {
+    /// The window's flags: `*` if active, else `-` if the session's last
+    /// window, then `Z` if zoomed.
+    fn flags(&self) -> String {
+        let mark = if self.active {
+            "*"
+        } else if self.last {
+            "-"
+        } else {
+            ""
+        };
+        let zoom = if self.zoomed { "Z" } else { "" };
+        format!("{mark}{zoom}")
+    }
+}
+
+impl Fields for PaneRow {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        match var {
+            Variable::PaneId => Some(owned(self.id.to_string())),
+            Variable::PaneIndex => Some(number(self.index)),
+            Variable::PaneActive => Some(flag(self.active)),
+            Variable::PaneWidth => Some(number(self.size.cols)),
+            Variable::PaneHeight => Some(number(self.size.rows)),
+            Variable::PaneCurrentCommand => self.command.as_deref().map(text),
+            Variable::PanePid => self.pid.map(number),
+            Variable::HistorySize => Some(number(self.history)),
+            _ => self.window.value(var),
+        }
+    }
+}

@@ -37,19 +37,25 @@ is tested there.
 By default:
 
 - Agents may create sessions, windows and panes, and each new pane runs a
-  program as you (see below). They may resize, scroll, break out and close the
-  panes they created. They may zoom a window when they created every pane the
-  zoom hides, or unzoom it when they created the zoomed pane. They may kill or
-  rename a session or window (`session.kill`, `window.kill`,
-  `session.rename`, `window.rename`) when they created every pane in it.
+  program as you (see below). They may read (capture), resize, scroll, break
+  out and close the panes they created. They may zoom a window when they
+  created every pane the zoom hides, or unzoom it when they created the zoomed
+  pane. They may kill or rename a session or window (`session.kill`,
+  `window.kill`, `session.rename`, `window.rename`) when they created every
+  pane in it.
+- Agents may list sessions, windows and panes (`server.list`): their ids,
+  names, sizes, the names of the commands in the panes' foreground, the
+  process ids of the panes' programs and how much history each pane holds,
+  but not what a pane shows.
 - Each agent may own up to `pane-limit` panes at once. An agent is one bridge
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
   not against a host that reconnects or runs several bridges.
 - Agents may not attach, detach or resize clients, move a person's focus
-  between panes or windows, change or close a pane, or kill or rename a
+  between panes or windows, read, change or close a pane, or kill or rename a
   session or window holding one, they did not create, show messages on a
-  person's screen, or stop the server.
+  person's screen, or stop the server. A pane can show secrets, so reading one
+  is refused like changing it.
 - Agents type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
@@ -58,9 +64,9 @@ By default:
   is a config error.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
-  `pane.scroll`, `pane.break`, `pane.kill`, `session.kill`, `window.kill`,
-  `session.rename` and `window.rename`, or `input = "any"`) produces a
-  warning each time the config is loaded, unless `warning = false`.
+  `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
+  `window.kill`, `session.rename` and `window.rename`, or `input = "any"`)
+  produces a warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in
 [docs/configuration.md](docs/configuration.md#agent-policy).
@@ -109,3 +115,13 @@ turn at a time. See
 [bounded work per read](docs/architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
 A report of output that holds other panes, keystrokes or clients for much
 longer than that is welcome.
+
+Reading a pane or listing what the server has cannot stall it either. A
+capture reads at most 2,097,152 cells (its lines times the pane's columns)
+and makes at most 4 MiB of text, and a listing makes at most 4 MiB. Past a
+bound the command fails with an error that names the limit and how to narrow
+the read, and prints nothing. The longest capture the bounds allow holds the
+server for about 20 ms (Apple M2, release build). See
+[Capturing a pane](docs/configuration.md#capturing-a-pane). A report of a capture or a
+listing that holds up other panes, keystrokes or clients for long is
+welcome.

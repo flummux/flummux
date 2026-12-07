@@ -216,10 +216,16 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
 | `rename-session [-t SESSION] NAME` (`rename`) | Renames a session by the rules of `new -s` |
 | `rename-window [-t WINDOW] NAME` (`renamew`) | Renames a window; it may hold `:` and `.`, and need not be unique |
+| `list-sessions [-F FORMAT]` (`ls`) | Prints to the command line; cannot be bound. Kind `server.list` |
+| `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Prints to the command line; cannot be bound. Kind `server.list` |
+| `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Prints to the command line; cannot be bound. Kind `server.list` |
+| `has-session [-t SESSION]` (`has`) | Prints to the command line; cannot be bound. Kind `server.list` |
+| `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Prints to the command line; cannot be bound. Kind `pane.read` |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
-`last`, `lastp`, `next`, `prev` and `detach`.
+`last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has` and
+`capturep`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -248,8 +254,8 @@ else its default.
 
 | Kind | Default for agents |
 |---|---|
-| `session.new`, `pane.split`, `window.new` | allowed anywhere |
-| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
+| `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
+| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
 | `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
@@ -290,9 +296,9 @@ What `input` means for you:
 
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
-`pane.scroll`, `pane.break`, `pane.kill`, `session.kill`, `window.kill`,
-`session.rename` and `window.rename`), and `input = "any"`. The warning
-is `warning = true` by default.
+`pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
+`window.kill`, `session.rename` and `window.rename`), and `input = "any"`. The
+warning is `warning = true` by default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
 Narrowing access, for example adding to `deny`, is safe to do when asked.
@@ -438,6 +444,7 @@ Do not write these. They are errors or do nothing.
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
-The rest of the scripting commands are planned for milestone 4 and do not
-exist yet. Do not write config that depends on them.
+The reads `list-sessions`, `list-windows`, `list-panes`, `has-session` and
+`capture-pane` exist, but only for `flummux <command line>`. Do not bind them
+to a key, in an `if-pane-command` branch either: the config fails to load.
 `choose-tree`, `join-pane`, the status bar and copy mode are milestone 5.

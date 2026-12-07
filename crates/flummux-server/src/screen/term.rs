@@ -1,9 +1,11 @@
 //! The `flummux-term` emulator behind the [`Screen`] trait.
 
+use std::ops::Range;
+
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{Fed, MouseEncoding, MouseReport, PaneModes, Screen, Snapshot};
+use super::{Fed, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
 
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
@@ -116,6 +118,24 @@ impl Screen for TermScreen {
     fn sync_epoch(&self) -> u64 {
         self.term.sync_epoch()
     }
+
+    fn capture(
+        &self,
+        lines: Range<usize>,
+        escapes: bool,
+        max_bytes: usize,
+    ) -> Result<Vec<String>, OverLimit> {
+        let mut bytes = 0usize;
+        let mut captured = Vec::new();
+        for line in self.term.lines_text(lines, escapes) {
+            bytes = bytes.saturating_add(line.len() + 1);
+            if bytes > max_bytes {
+                return Err(OverLimit);
+            }
+            captured.push(line);
+        }
+        Ok(captured)
+    }
 }
 
 #[cfg(test)]
@@ -138,6 +158,15 @@ mod tests {
         let cells = s.snapshot().cells;
         assert_eq!(cells.len(), 12);
         assert!(cells[2..6].iter().all(|c| *c == Cell::blank()));
+    }
+
+    #[test]
+    fn a_capture_stops_at_its_byte_limit() {
+        let mut s = TermScreen::new(Size::new(4, 2), 0);
+        s.feed(b"ab\r\ncd");
+        let both = vec!["ab".to_owned(), "cd".to_owned()];
+        assert_eq!(s.capture(0..2, false, 6), Ok(both));
+        assert_eq!(s.capture(0..2, false, 5), Err(OverLimit));
     }
 
     #[test]

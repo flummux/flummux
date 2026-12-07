@@ -320,15 +320,15 @@ for at least 1 ms so that reports split across two reads stay whole.
 ## Letting agents do more
 
 AI agents are subject to a policy that is safe by default. They may create
-sessions, windows and panes, and type into, resize, scroll, break out and close
-panes they created. They may zoom a window when they created every pane the
-zoom hides, or unzoom it when they created the zoomed pane, and kill or
+sessions, windows and panes, and type into, read, resize, scroll, break out and
+close panes they created. They may zoom a window when they created every pane
+the zoom hides, or unzoom it when they created the zoomed pane, and kill or
 rename a session or window when they created every pane in it. They may not
-move your focus, change or close your panes, or control your terminal. A pane an
-agent creates runs a program as you (your shell, or a program the agent
-names), so the policy is not a sandbox. It covers what an agent does through
-its flummux tools, not what a shell in a pane can run with the `flummux`
-command: see
+move your focus, read, change or close your panes, or control your terminal. A
+pane an agent creates runs a program as you (your shell, or a program the
+agent names), so the policy is not a sandbox. It covers what an agent does
+through its flummux tools, not what a shell in a pane can run with the
+`flummux` command: see
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 `[agents]` changes the defaults. You have three lists, which name kinds
 (capabilities such as `pane.focus` or `config.reload`):
@@ -364,7 +364,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill", "session.kill", "window.kill", "session.rename", "window.rename"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as
@@ -406,6 +406,32 @@ to `request`, which will ask you each time once the confirmation prompt exists
 (today it is denied). Listing it in `allow` is an error. Listing it in `deny`
 is accepted. This holds for the agent interface: a shell in a pane can still
 run `flummux source-file`.
+
+## Scripting
+
+`flummux <command line>` runs one command in the server, so a shell script
+can drive it. The reads, `list-sessions`, `list-windows`, `list-panes`,
+`has-session` and `capture-pane`, print to stdout, and each command exits 1
+with its error on stderr when it fails. This script starts a detached session
+`build` unless there is one, shows its panes and saves what its active pane
+shows:
+
+```sh
+#!/bin/sh
+flummux has-session -t build 2>/dev/null || flummux new-session -d -s build
+flummux list-panes -t build -F '#{pane_id} #{pane_width}x#{pane_height} #{pane_current_command}'
+flummux capture-pane -p -S -100 -t build > build.log
+```
+
+`has-session` prints nothing: its exit status is the answer. `-F` picks what
+each line of a listing says. `capture-pane -p -S -100` prints the screen and
+the 100 lines of history above it. When you are done, `flummux kill-session
+-t build` closes the session, and `flummux kill-server` closes every session
+and stops the server.
+
+The reads are for scripts only: binding one to a key is a config error. The
+variables, the default lines and the bounds on what a read prints are in the
+reference under "Formats" and "Capturing a pane".
 
 ## Reading a config error
 
@@ -467,9 +493,7 @@ These are deliberately not built yet.
   attaching client.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
   options: the features do not exist.
-- `pane-base-index`: nothing shows pane indices.
+- `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - The confirmation prompt, so `request` and `input = "confirm"` deny for now.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.
-- The scripting commands beyond `flummux <command line>` arrive in
-  milestone 4.

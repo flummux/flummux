@@ -15,7 +15,11 @@ use std::time::Duration;
 use flummux_config::{BindingSpec, Origin, Table};
 use flummux_protocol::TermModes;
 
-use crate::command::{Axis, Command, CommandError, Direction, PaneTarget, Requester, WindowTarget};
+use crate::command::{
+    Axis, CaptureRange, Command, CommandError, Direction, PaneScope, PaneTarget, Requester,
+    WindowScope, WindowTarget,
+};
+use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
@@ -92,9 +96,70 @@ pub(crate) enum Binding {
         /// What to do otherwise.
         otherwise: Option<Box<Binding>>,
     },
+
+    /// List every session, each with this `-F` format or the default line.
+    ListSessions(Option<Format>),
+    /// List the windows of the session a `-t` target names, or of every
+    /// session.
+    ListWindows {
+        /// Whether every session's windows are listed (`-a`).
+        all: bool,
+        /// The session; the current one when `None`.
+        target: Option<SessionRef>,
+        /// The `-F` format.
+        format: Option<Format>,
+    },
+    /// List the panes of the window a `-t` target names, of its session, or
+    /// of every session.
+    ListPanes {
+        /// Whether every pane is listed (`-a`).
+        all: bool,
+        /// Whether every pane of the window's session is listed (`-s`).
+        session: bool,
+        /// The window; the current one when `None`.
+        target: Option<WindowRef>,
+        /// The `-F` format.
+        format: Option<Format>,
+    },
+    /// Check that the session a `-t` target names exists.
+    HasSession(Option<SessionRef>),
+    /// Print the text of a range of the lines of the pane a `-t` target
+    /// names.
+    CapturePane {
+        /// The pane; the current one when `None`.
+        target: Option<PaneRef>,
+        /// Which lines.
+        range: CaptureRange,
+        /// Whether colours and attributes are written as escape sequences
+        /// (`-e`).
+        escapes: bool,
+    },
 }
 
 impl Binding {
+    /// The `-F` format of a listing, if one was given.
+    pub(crate) fn format(&self) -> Option<&Format> {
+        match self {
+            Binding::ListSessions(format)
+            | Binding::ListWindows { format, .. }
+            | Binding::ListPanes { format, .. } => format.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The command name of a binding that prints to the command line: a
+    /// read, whose result only a command line can show.
+    pub(crate) fn prints(&self) -> Option<&'static str> {
+        match self {
+            Binding::ListSessions(_) => Some("list-sessions"),
+            Binding::ListWindows { .. } => Some("list-windows"),
+            Binding::ListPanes { .. } => Some("list-panes"),
+            Binding::HasSession(_) => Some("has-session"),
+            Binding::CapturePane { .. } => Some("capture-pane"),
+            _ => None,
+        }
+    }
+
     /// Every binding that can run: this one, or the branches of an
     /// `if-pane-command`, however deeply nested.
     fn leaves(&self) -> Vec<&Binding> {
@@ -188,6 +253,14 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
             message: e.to_string(),
         })?;
     for leaf in binding.iter().flat_map(Binding::leaves) {
+        if let Some(name) = leaf.prints() {
+            return Err(SettingsError {
+                at: at(),
+                message: format!(
+                    "{name} prints to the command line, so it cannot be bound to a key"
+                ),
+            });
+        }
         if let Binding::SourceFile(Some(path)) = leaf
             && !path.is_absolute()
             && !path.starts_with("~")
@@ -500,6 +573,43 @@ pub(crate) fn command_for(
         Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
             return None;
         }
+        Binding::ListSessions(_)
+        | Binding::ListWindows { .. }
+        | Binding::ListPanes { .. }
+        | Binding::HasSession(_)
+        | Binding::CapturePane { .. } => return read_command(binding, focus),
+    };
+    Some(command)
+}
+
+/// The command a read binding (a list, `has-session` or `capture-pane`)
+/// stands for when it is aimed at `focus`, or `None` for any other binding.
+fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
+    let command = match *binding {
+        Binding::ListSessions(_) => Command::ListSessions,
+        Binding::ListWindows { all, .. } => Command::ListWindows {
+            scope: if all {
+                WindowScope::All
+            } else {
+                WindowScope::Session(focus.session)
+            },
+        },
+        Binding::ListPanes { all, session, .. } => Command::ListPanes {
+            scope: match (all, session) {
+                (true, _) => PaneScope::All,
+                (false, true) => PaneScope::Session(focus.session),
+                (false, false) => PaneScope::Window(focus.window),
+            },
+        },
+        Binding::HasSession(_) => Command::HasSession {
+            session: focus.session,
+        },
+        Binding::CapturePane { range, escapes, .. } => Command::CapturePane {
+            pane: focus.pane,
+            range,
+            escapes,
+        },
+        _ => return None,
     };
     Some(command)
 }

@@ -1,0 +1,413 @@
+//! The commands that read the state: listing sessions, windows and panes,
+//! and testing for a session. They change nothing, and return rows as data.
+
+use super::State;
+use crate::command::{
+    CommandError, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+};
+use crate::model::{Session, SessionId, Window};
+use crate::pty::ProcessProbe;
+
+impl State {
+    /// Every session, by name.
+    pub(super) fn list_sessions(&self) -> Outcome {
+        let rows = self
+            .sessions_by_name()
+            .into_iter()
+            .map(|session| self.session_row(session))
+            .collect();
+        Outcome::SessionsListed { rows }
+    }
+
+    /// The windows `scope` names, by session name, then by index.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnknownSession`] if the scope's session does not
+    /// exist.
+    pub(super) fn list_windows(&self, scope: WindowScope) -> Result<Outcome, CommandError> {
+        let sessions = match scope {
+            WindowScope::Session(id) => vec![self.session(id)?],
+            WindowScope::All => self.sessions_by_name(),
+        };
+        let rows = sessions
+            .into_iter()
+            .flat_map(|session| {
+                let row = self.session_row(session);
+                by_index(session).map(move |window| window_row(&row, session, window))
+            })
+            .collect();
+        Ok(Outcome::WindowsListed { scope, rows })
+    }
+
+    /// The panes `scope` names, by session name, then by window index, then
+    /// in each window's layout order.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnknownSession`] or [`CommandError::WindowNotFound`]
+    /// if the scope's session or window does not exist.
+    pub(super) fn list_panes(&self, scope: PaneScope) -> Result<Outcome, CommandError> {
+        let windows: Vec<(&Session, &Window)> = match scope {
+            PaneScope::Window(id) => {
+                let found = self
+                    .sessions
+                    .values()
+                    .find_map(|session| Some((session, session.windows.get(&id)?)));
+                vec![found.ok_or(CommandError::WindowNotFound(id))?]
+            }
+            PaneScope::Session(id) => {
+                let session = self.session(id)?;
+                by_index(session).map(|window| (session, window)).collect()
+            }
+            PaneScope::All => self
+                .sessions_by_name()
+                .into_iter()
+                .flat_map(|session| by_index(session).map(move |window| (session, window)))
+                .collect(),
+        };
+        let rows = windows
+            .into_iter()
+            .flat_map(|(session, window)| {
+                let row = window_row(&self.session_row(session), session, window);
+                pane_rows(&row, window)
+            })
+            .collect();
+        Ok(Outcome::PanesListed { scope, rows })
+    }
+
+    /// Whether `session` exists.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnknownSession`] if it does not.
+    pub(super) fn has_session(&self, session: SessionId) -> Result<Outcome, CommandError> {
+        self.session(session)?;
+        Ok(Outcome::SessionFound { session })
+    }
+
+    /// Every session, ordered by name.
+    fn sessions_by_name(&self) -> Vec<&Session> {
+        let mut sessions: Vec<&Session> = self.sessions.values().collect();
+        sessions.sort_by(|a, b| a.name.cmp(&b.name));
+        sessions
+    }
+
+    /// `session` as a listing describes it.
+    fn session_row(&self, session: &Session) -> SessionRow {
+        let attached = self
+            .clients
+            .values()
+            .filter(|client| client.attached == Some(session.id))
+            .count();
+        SessionRow {
+            id: session.id,
+            name: session.name.clone(),
+            windows: session.windows.len(),
+            attached,
+        }
+    }
+}
+
+/// The windows of `session`, ordered by index.
+fn by_index(session: &Session) -> impl Iterator<Item = &Window> {
+    let mut windows: Vec<&Window> = session.windows.values().collect();
+    windows.sort_by_key(|window| window.index);
+    windows.into_iter()
+}
+
+/// `window`, of `session` whose row is `session_row`, as a listing describes
+/// it.
+fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> WindowRow {
+    WindowRow {
+        session: session_row.clone(),
+        id: window.id,
+        index: window.index,
+        name: window.name.clone(),
+        active: session.active == window.id,
+        last: session.last_window == Some(window.id),
+        zoomed: window.zoomed,
+        panes: window.panes.len(),
+        size: window.layout.size(),
+    }
+}
+
+/// The panes of `window`, whose row is `window_row`, in layout order.
+fn pane_rows(window_row: &WindowRow, window: &Window) -> Vec<PaneRow> {
+    window
+        .layout
+        .panes()
+        .into_iter()
+        .filter_map(|id| window.panes.get(&id))
+        .enumerate()
+        .map(|(index, pane)| {
+            let probe = pane.handle.probe.as_deref();
+            PaneRow {
+                window: window_row.clone(),
+                id: pane.id,
+                index,
+                active: window.active == pane.id,
+                size: pane.size,
+                command: probe.and_then(ProcessProbe::command),
+                pid: probe.and_then(ProcessProbe::pid),
+                history: pane.screen.scroll_position().1,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_config::Agents;
+    use flummux_protocol::Size;
+
+    use super::super::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
+    };
+    use crate::command::{
+        Axis, CommandKind, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+    };
+    use crate::model::SessionId;
+    use crate::testing::FIXED_PID;
+
+    /// The rows a person's `$cmd` lists, out of its `Outcome::$variant`.
+    /// A macro because what varies is the variant.
+    macro_rules! listed {
+        ($h:expr, $cmd:expr, $variant:ident) => {{
+            let cmd = $cmd;
+            match $h.run(human(1), cmd.clone()) {
+                Ok(Outcome::$variant { rows, .. }) => rows,
+                other => panic!("{cmd:?}: {other:?}"),
+            }
+        }};
+    }
+
+    fn sessions(h: &mut Harness) -> Vec<SessionRow> {
+        listed!(h, Command::ListSessions, SessionsListed)
+    }
+
+    fn windows(h: &mut Harness, scope: WindowScope) -> Vec<WindowRow> {
+        listed!(h, Command::ListWindows { scope }, WindowsListed)
+    }
+
+    fn panes(h: &mut Harness, scope: PaneScope) -> Vec<PaneRow> {
+        listed!(h, Command::ListPanes { scope }, PanesListed)
+    }
+
+    /// The four reads, aimed at `$0` where they take a target.
+    fn the_reads() -> [Command; 4] {
+        [
+            Command::ListSessions,
+            Command::ListWindows {
+                scope: WindowScope::All,
+            },
+            Command::ListPanes {
+                scope: PaneScope::All,
+            },
+            Command::HasSession {
+                session: SessionId(0),
+            },
+        ]
+    }
+
+    #[test]
+    fn sessions_are_listed_by_name_with_their_windows_and_clients() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 80, 24);
+        h.create(Some("b"));
+        h.create(Some("a"));
+        h.new_window(0, false);
+        h.attach(1, Some("b")).unwrap();
+        let row = |id, name: &str, windows, attached| SessionRow {
+            id: SessionId(id),
+            name: name.into(),
+            windows,
+            attached,
+        };
+        assert_eq!(sessions(&mut h), [row(1, "a", 1, 0), row(0, "b", 2, 1)]);
+    }
+
+    #[test]
+    fn windows_are_listed_by_index_with_their_flags() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        let (second, _) = h.new_window(0, true);
+        h.split(1, Axis::LeftRight, false);
+        h.run(human(1), Command::ZoomPane { window: second })
+            .unwrap();
+        let rows = windows(&mut h, WindowScope::Session(SessionId(0)));
+        let shown: Vec<_> = rows
+            .iter()
+            .map(|r| (r.id, r.index, r.active, r.last, r.zoomed, r.panes))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (WindowId(0), 0, false, true, false, 1),
+                (second, 1, true, false, true, 2),
+            ]
+        );
+        assert!(rows.iter().all(|r| r.session.name == "a"));
+        assert_eq!(rows[0].size, Size::new(80, 24));
+        let scope = WindowScope::Session(SessionId(0));
+        let outcome = h.run(human(1), Command::ListWindows { scope });
+        assert_eq!(outcome.ok(), Some(Outcome::WindowsListed { scope, rows }));
+
+        h.create(Some("0"));
+        let everywhere = windows(&mut h, WindowScope::All);
+        let shown: Vec<_> = everywhere
+            .iter()
+            .map(|r| (r.session.name.as_str(), r.index))
+            .collect();
+        assert_eq!(shown, [("0", 0), ("a", 0), ("a", 1)]);
+    }
+
+    #[test]
+    fn panes_are_listed_in_layout_order_with_their_process() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        h.split(0, Axis::LeftRight, true);
+        h.split(0, Axis::LeftRight, false);
+        h.settle();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        h.print_lines(0, 40);
+        let rows = panes(&mut h, PaneScope::Window(WindowId(0)));
+        let shown: Vec<_> = rows.iter().map(|r| (r.id, r.index, r.active)).collect();
+        assert_eq!(shown, [(P0, 0, false), (P2, 1, false), (P1, 2, true)]);
+        for row in &rows {
+            assert_eq!(row.size, h.pane(row.id.0).size);
+            assert_eq!(row.command.as_deref(), Some("vim"));
+            assert_eq!(row.pid, Some(FIXED_PID));
+            assert_eq!(row.window.id, WindowId(0));
+        }
+        assert!(rows[0].history > 0, "{:?}", rows[0]);
+        assert_eq!(rows[1].history, 0);
+        assert_eq!(panes(&mut h, PaneScope::Session(SessionId(0))), rows);
+        let scope = PaneScope::All;
+        let outcome = h.run(human(1), Command::ListPanes { scope });
+        assert_eq!(outcome.ok(), Some(Outcome::PanesListed { scope, rows }));
+    }
+
+    #[test]
+    fn panes_of_a_session_go_window_by_window() {
+        let mut h = Harness::safe();
+        h.create(Some("b"));
+        h.create(Some("a"));
+        h.new_window(0, false);
+        let ids = |rows: Vec<PaneRow>| rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        let in_b = panes(&mut h, PaneScope::Session(SessionId(0)));
+        assert_eq!(ids(in_b), [P0, P2]);
+        assert_eq!(ids(panes(&mut h, PaneScope::All)), [P1, P0, P2]);
+    }
+
+    #[test]
+    fn a_pane_not_started_has_no_process() {
+        let mut h = Harness::safe();
+        h.holding_starts();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        h.create(None);
+        let rows = panes(&mut h, PaneScope::All);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].command.as_deref(), rows[0].pid), (None, None));
+    }
+
+    #[test]
+    fn has_session_finds_a_session_and_names_one_that_is_missing() {
+        let mut h = Harness::with_session();
+        let found = h.run(
+            human(1),
+            Command::HasSession {
+                session: SessionId(0),
+            },
+        );
+        assert_eq!(
+            found.ok(),
+            Some(Outcome::SessionFound {
+                session: SessionId(0)
+            })
+        );
+        let missing = h.run(
+            human(1),
+            Command::HasSession {
+                session: SessionId(9),
+            },
+        );
+        assert_eq!(missing.unwrap_err().to_string(), "can't find session: $9");
+    }
+
+    #[test]
+    fn a_listing_of_something_missing_names_it() {
+        let mut h = Harness::with_session();
+        let cases = [
+            (
+                Command::ListWindows {
+                    scope: WindowScope::Session(SessionId(9)),
+                },
+                "can't find session: $9",
+            ),
+            (
+                Command::ListPanes {
+                    scope: PaneScope::Session(SessionId(9)),
+                },
+                "can't find session: $9",
+            ),
+            (
+                Command::ListPanes {
+                    scope: PaneScope::Window(WindowId(9)),
+                },
+                "can't find window: @9",
+            ),
+        ];
+        for (cmd, expected) in cases {
+            let error = h.run(human(1), cmd.clone()).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_server_lists_nothing() {
+        let mut h = Harness::safe();
+        assert_eq!(sessions(&mut h), []);
+        assert_eq!(windows(&mut h, WindowScope::All), []);
+        assert_eq!(panes(&mut h, PaneScope::All), []);
+    }
+
+    #[test]
+    fn agents_may_list_and_test_for_sessions_by_default() {
+        let mut h = Harness::with_session();
+        for cmd in the_reads() {
+            let result = h.run(agent(1), cmd.clone());
+            assert!(result.is_ok(), "{cmd:?}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn deny_tightens_listing() {
+        let agents = Agents {
+            deny: vec!["server.list".into()],
+            ..Agents::default()
+        };
+        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
+        h.create(None);
+        for cmd in the_reads() {
+            let denied = h.run(agent(1), cmd.clone());
+            assert_eq!(
+                denied_kind(&denied),
+                Some(CommandKind::ServerList),
+                "{cmd:?}"
+            );
+            let result = h.run(human(1), cmd.clone());
+            assert!(result.is_ok(), "{cmd:?}: {result:?}");
+        }
+    }
+
+    #[test]
+    fn listing_changes_nothing() {
+        let mut h = Harness::with_session();
+        h.take_dirty(0);
+        for cmd in the_reads() {
+            h.run(human(1), cmd).unwrap();
+        }
+        assert!(!h.take_dirty(0));
+    }
+}

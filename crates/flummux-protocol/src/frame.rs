@@ -108,6 +108,19 @@ impl Attrs {
     /// Strikethrough.
     pub const STRIKE: Attrs = Attrs(1 << 7);
 
+    /// Every attribute with the SGR parameter that turns it on, in the order
+    /// a renderer writes them.
+    pub const SGR: [(Attrs, u8); 8] = [
+        (Attrs::BOLD, 1),
+        (Attrs::DIM, 2),
+        (Attrs::ITALIC, 3),
+        (Attrs::UNDERLINE, 4),
+        (Attrs::BLINK, 5),
+        (Attrs::REVERSE, 7),
+        (Attrs::HIDDEN, 8),
+        (Attrs::STRIKE, 9),
+    ];
+
     /// Whether every bit of `other` is set.
     pub fn contains(self, other: Attrs) -> bool {
         self.0 & other.0 == other.0
@@ -282,6 +295,35 @@ impl Cell {
             fg: Color::Default,
             bg: Color::Default,
             attrs: Attrs::EMPTY,
+        }
+    }
+}
+
+/// The visual style of a cell: its colours and attributes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Style {
+    /// Foreground colour.
+    pub fg: Color,
+    /// Background colour.
+    pub bg: Color,
+    /// Text attributes.
+    pub attrs: Attrs,
+}
+
+impl Style {
+    /// Default colours and no attributes.
+    pub const DEFAULT: Style = Style {
+        fg: Color::Default,
+        bg: Color::Default,
+        attrs: Attrs::EMPTY,
+    };
+
+    /// The style of `cell`.
+    pub fn of(cell: &Cell) -> Style {
+        Style {
+            fg: cell.fg,
+            bg: cell.bg,
+            attrs: cell.attrs,
         }
     }
 }

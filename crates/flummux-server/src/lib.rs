@@ -5,6 +5,7 @@ mod bindings;
 mod clock;
 mod command;
 mod event_loop;
+mod format;
 pub mod fuzz;
 mod keys;
 mod layout;
@@ -24,8 +25,9 @@ mod testing;
 
 pub use bindings::TargetError;
 pub use command::{
-    Actor, Axis, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
-    Requester, WindowTarget,
+    Actor, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
+    LineBound, Outcome, PaneRow, PaneScope, PaneTarget, Requester, SessionRow, WindowRow,
+    WindowScope, WindowTarget,
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;

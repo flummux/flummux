@@ -178,8 +178,7 @@ async fn a_focusing_split_is_denied_by_policy() {
 async fn request_before_hello_is_an_error_reply() {
     let rig = Rig::start();
     let (_person, _first) = rig.create_with_pane().await;
-    let mut stranger = rig.connect(2, OUTBOX).await;
-    rig.request(2, split(9, Some(0), false)).await;
+    let mut stranger = rig.connect_with(2, split(9, Some(0), false)).await;
     let refused = "not an agent: send AgentHello first".to_owned();
     assert_eq!(recv(&mut stranger).await, reply(9, Err(refused)));
     rig.settle().await;

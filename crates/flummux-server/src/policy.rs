@@ -56,13 +56,13 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    /// The default: agents may create sessions, windows and panes, and may
-    /// type into, resize, scroll, break out and close the panes they
-    /// created, but not anyone else's. They may zoom in only when they
-    /// created every pane the zoom hides, or the window's only pane, and
-    /// zoom out only when they created the zoomed pane, and may kill or
-    /// rename a session or window only when they created every pane in it.
-    /// Everything else is refused.
+    /// The default: agents may create sessions, windows and panes and list
+    /// what the server has, and may type into, read, resize, scroll, break
+    /// out and close the panes they created, but not anyone else's. They
+    /// may zoom in only when they created every pane the zoom hides, or the
+    /// window's only pane, and zoom out only when they created the zoomed
+    /// pane, and may kill or rename a session or window only when they
+    /// created every pane in it. Everything else is refused.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn safe() -> Policy {
@@ -324,6 +324,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::RenameSession | CommandKind::RenameWindow => {
             "agents may not rename a session or window with a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::CapturePane => {
+            "agents may not read a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
         }
@@ -351,13 +354,14 @@ mod tests {
         CommandKind::KillServer,
     ];
 
-    const SAFE: [CommandKind; 3] = [
+    const SAFE: [CommandKind; 4] = [
         CommandKind::NewSession,
         CommandKind::SplitPane,
         CommandKind::NewWindow,
+        CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 9] = [
+    const OWN_PANES: [CommandKind; 10] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -367,6 +371,7 @@ mod tests {
         CommandKind::KillWindow,
         CommandKind::RenameSession,
         CommandKind::RenameWindow,
+        CommandKind::CapturePane,
     ];
 
     /// Panes agent 1 created.
@@ -469,6 +474,11 @@ mod tests {
         assert_safe(&[CommandKind::SplitPane, CommandKind::NewWindow]);
     }
 
+    #[test]
+    fn agent_listing_allowed_in_safe_mode() {
+        assert_safe(&[CommandKind::ServerList]);
+    }
+
     /// One test per kind, each running `$assert` on its kind, so each kind's
     /// policy test is named after it.
     macro_rules! kind_tests {
@@ -498,6 +508,7 @@ mod tests {
         agent_scroll_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ScrollPane,
         agent_break_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: BreakPane,
         agent_kill_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: KillPane,
+        agent_capture_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: CapturePane,
     });
 
     kind_tests!(assert_own_panes_only {
@@ -563,6 +574,20 @@ mod tests {
         assert_eq!(
             denied.map_err(|d| d.reason),
             Err("agents may not stop the server unless allowed in [agents] allow")
+        );
+    }
+
+    #[test]
+    fn reading_others_panes_is_denied_with_its_own_reason() {
+        let denied = check(
+            &Policy::safe(),
+            &agent(1),
+            CommandKind::CapturePane,
+            A_PERSONS,
+        );
+        assert_eq!(
+            denied.map_err(|d| d.reason),
+            Err("agents may not read a pane they did not create unless allowed in [agents] allow")
         );
     }
 
@@ -650,13 +675,15 @@ mod tests {
                 "session.rename",
                 "window.rename",
                 "server.kill",
+                "server.list",
+                "pane.read",
             ]
         );
     }
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
         )
     }
 

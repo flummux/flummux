@@ -271,12 +271,21 @@ a command line:
 | `rename-session [-t SESSION] NAME` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches |
 | `rename-window [-t WINDOW] NAME` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows` |
 | `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered |
+| `list-sessions [-F FORMAT]` (`ls`) | Print a line for each session, in name order. See [Formats](#formats) |
+| `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
+| `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Print a line for each pane of `WINDOW`, or of the current window, in layout order. `-s` lists every pane of the window's session, `-a` every pane. `-a` cannot be combined with `-s` or `-t` |
+| `has-session [-t SESSION]` (`has`) | Succeed if `SESSION`, or the current session, exists; else fail with `can't find session: SESSION`. Prints nothing |
+| `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required, since flummux has no paste buffers to capture into |
 
-None of these five has a key by default; bind them with `[bindings]`.
+None of the five from `kill-session` to `kill-server` has a key by default;
+bind them with `[bindings]`. The last five are reads. They print to the
+command line, so they are for `flummux <command line>` only: a key bound to
+one, in either branch of an `if-pane-command` too, is an error and the config
+does not load (see "The command line").
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
-`lastp`, `next`, `prev` and `detach`.
+`lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has` and `capturep`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -323,6 +332,123 @@ row of the client that pressed the key, as `display-message` would, for
 `display-time`, as in tmux. Other clients attached to the session see nothing.
 A command line run as `flummux ...` prints its error instead (see "The command
 line").
+
+### Formats
+
+`-F FORMAT` sets the line `list-sessions`, `list-windows` and `list-panes`
+print for each row. A format is text with variables in it: `#{name}` is the
+row's value of the variable `name`, and `##` is a `#`. The rest is printed as
+it is, and each row's line ends with a newline. So
+`flummux list-panes -F '#{pane_id} #{pane_current_command}'` prints lines
+such as `%3 vim`.
+
+| Variable | Value |
+|---|---|
+| `session_name` | The session's name |
+| `session_id` | The session's id, `$N` |
+| `session_windows` | How many windows the session has |
+| `session_attached` | How many clients are attached to the session |
+| `window_index` | The window's index in its session |
+| `window_id` | The window's id, `@N` |
+| `window_name` | The window's name |
+| `window_active` | `1` for the session's active window, else `0` |
+| `window_flags` | `*` for the active window, else `-` for the session's last window, then `Z` if a pane is zoomed |
+| `window_panes` | How many panes the window has |
+| `window_width`, `window_height` | The window's size in cells |
+| `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
+| `pane_id` | The pane's id, `%N` |
+| `pane_index` | The pane's place in its window's layout order, from 0 |
+| `pane_active` | `1` for the window's active pane, else `0` |
+| `pane_width`, `pane_height` | The pane's size in cells |
+| `pane_current_command` | The name of the pane's foreground process, as the kernel keeps it (see `if-pane-command`); empty when it cannot be read |
+| `pane_pid` | The process id of the pane's program; empty before it starts |
+| `history_size` | How many lines of history the pane holds: how far back `capture-pane -S` reaches |
+
+Every listing has the session variables. `list-windows` and `list-panes` also
+have the window variables, and only `list-panes` has the pane variables. A
+variable a listing does not have is an error:
+`list-sessions -F '#{pane_id}'` fails with `format variable pane_id is not
+available in list-sessions`.
+
+Without `-F`, each listing prints its default line. As formats, they are:
+
+| Listing | Default format |
+|---|---|
+| `list-sessions` | `#{session_name}: #{session_windows} windows (#{session_attached} attached)` |
+| `list-windows` | `#{window_index}: #{window_name}#{window_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] #{window_id}` |
+| `list-windows -a` | `#{session_name}:#{window_index}: #{window_name}#{window_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] #{window_id}` |
+| `list-panes` | `#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}] #{pane_id}` |
+| `list-panes -s` | `#{window_index}.#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}] #{pane_id}` |
+| `list-panes -a` | `#{session_name}:#{window_index}.#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}] #{pane_id}` |
+
+**Escaping.** A value can hold text from outside flummux: a pane's foreground
+command is a name any program can give itself, and a window takes the name of
+the program it started with. A listing goes to a terminal, where a control
+character would act as part of an escape sequence, or to a script, where a
+newline would split a row in two. So each control character in a value (C0,
+DEL and C1) is printed as a backslash and the three octal digits of each of
+its UTF-8 bytes: a newline is `\012` and an escape `\033`. Nothing else in a
+value is changed, and the format's own text is never escaped.
+
+**Bounds.** A format is at most 1024 bytes. A listing's text is at most 4 MiB
+(4,194,304 bytes). Past that the command fails and prints nothing, rather than
+print a listing cut short that would look whole to a script. The error names
+the limit and how to list less:
+`listing too large: more than 4194304 bytes of text; list less with -t, or use
+a shorter -F` (for `list-sessions`, `use a shorter -F`).
+
+**Differences from tmux.**
+
+- There are no conditionals (`#{?...}`), modifiers (`#{=10:...}`,
+  `#{t:...}`), commands (`#(...)`) or one-letter aliases (`#S`, `#W`). Each
+  is an error that names it, such as `not supported in a format: #S`. A `#`
+  starts only `##` or `#{`.
+- An unknown variable is an error, `unknown format variable: NAME`, not empty
+  text.
+- A variable of a narrower object than the listing's rows (a pane variable in
+  `list-windows`) is an error, not empty text.
+- The default lines leave out tmux's conditional parts, such as
+  ` (attached)` and ` (active)`: the session line counts attached clients,
+  and `-F` with `#{pane_active}` marks the active pane.
+
+### Capturing a pane
+
+`capture-pane -p` prints lines of a pane, each followed by a newline. Lines
+are numbered as in tmux: 0 is the screen's first row, and negative numbers
+reach back into the history, -1 being the line just above the screen. `-S` is
+the first line printed and `-E` the last, both included. `-S -` is the oldest
+line of history and `-E -` the screen's last row. The defaults are `-S 0` and
+the screen's last row, so `capture-pane -p` prints the screen. A number past
+either end is kept to the history and the screen, and if the end is above the
+start the two swap. So `capture-pane -p -S -` prints the whole history and
+the screen, and `capture-pane -p -S -10 -E -1` the last ten lines of
+history.
+
+As in tmux, trailing spaces are dropped, and a long line the pane wrapped is
+printed as the rows it fills, not joined. A wide character is printed once,
+and combining marks follow their character.
+
+`-e` adds the escape sequences for colours and attributes. At each change of
+style it writes one SGR sequence that resets, then sets the whole style:
+`ESC [ 0`, then `;N` for each of bold (1), dim (2), italic (3), underline (4),
+blink (5), reverse (7), hidden (8) and strike (9), then the foreground and
+background colours, then `m`. A line that ends in a style other than the
+default ends with `ESC [ 0 m`, so each line stands alone. With `-e`, only
+blanks of the default style are dropped from the end of a line.
+
+A pane on the alternate screen (a full-screen program such as `vim` or
+`less`) has no history in flummux, so `-S -` gives only its screen. The
+capture reads the live screen and history whatever the pane's view shows: a
+view scrolled back into history, or held by a program's synchronized update,
+does not change it.
+
+**Bounds.** A capture reads at most 2,097,152 cells (its lines times the
+pane's columns), which admits the whole default history and screen of the
+widest pane, and makes at most 4 MiB (4,194,304 bytes) of text. The longest capture they allow
+holds the server for about 20 ms (Apple M2, release build). Past either bound
+the command fails and prints nothing, with an error that names the limit and
+`-S` and `-E`, such as `capture too large: more than 4194304 bytes of text;
+choose fewer lines with -S and -E`.
 
 ### Key names
 
@@ -495,16 +621,17 @@ not cover the command line: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client`, `config` and `server` (`pane.zoom`, `pane.focus`,
-  `config.reload`). A kind is not a command line. A command, key, mouse
-  action or agent tool exercises one kind, and sometimes a second as a side
-  effect; [the table below](#kinds-and-their-defaults) says which. A denial
+  `window`, `pane`, `client`, `config` and `server` (`pane.zoom`,
+  `pane.focus`, `config.reload`, `server.list`). A kind is not a command
+  line. A command, key, mouse action or agent tool exercises one kind, and
+  sometimes a second as a side effect;
+  [the table below](#kinds-and-their-defaults) says which. A denial
   starts with the kind exactly as the lists spell it. Each kind's rule is the
   list it appears in (`allow`, `request` or `deny`), else its default: safe
   kinds are allowed, dangerous kinds (controlling a client, moving a human's
-  focus, changing or closing a pane, a window or a session holding a pane the
-  agent did not create, stopping the server) are denied. So `request` and `deny` can also tighten
-  safe kinds.
+  focus, reading a pane the agent did not create, changing or closing such a
+  pane or a window or session holding one, stopping the server) are denied. So
+  `request` and `deny` can also tighten safe kinds.
 - `flummux attach` without a name picks the session you created or attached to
   most recently. A session an agent creates counts as the least recent, so a
   bare attach does not land you in it while another session is alive. If it is
@@ -543,8 +670,8 @@ not cover the command line: see
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
-  `pane.break`, `pane.kill`, `session.kill`, `window.kill`, `session.rename`,
-  `window.rename`). For example `agents may run dangerous actions:
+  `pane.break`, `pane.kill`, `pane.read`, `session.kill`, `window.kill`,
+  `session.rename`, `window.rename`). For example `agents may run dangerous actions:
   pane.focus, client.detach (set warning = false in [agents] to hide this)`.
   `warning = false` turns it off. The client that starts the server prints it to
   stderr and carries on; the server logs it at start and on every reload.
@@ -574,6 +701,8 @@ not cover the command line: see
 | `session.rename` | `rename-session` (`rename`) | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
+| `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`) | safe: allowed (ids, names, sizes, foreground command names, process ids and history sizes, not what a pane shows) | safe: allowed (same) |
+| `pane.read` | `capture-pane` (`capturep`) | safe: allowed | dangerous: denied (a pane can show secrets) |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. The session and
@@ -590,7 +719,9 @@ it too, as in tmux, but is checked only as `pane.focus`, so allowing
 
 A kind that is safe on an agent's own panes is dangerous on others: listing it
 in `allow` grants it on every pane and warns; `deny` and `request` refuse it on
-every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included.
+every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included,
+and `allow = ["pane.read"]` lets them read what any pane shows and keeps in its
+history.
 
 ### What the policy does not cover
 
@@ -655,6 +786,17 @@ attached client of the target session with the highest id, and is an error if
 none is attached. `flummux kill-server` stops the server even when it has no
 session, and exits 0 once the server has answered.
 
+The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session` and
+`capture-pane`, print to stdout, so a script can read them:
+`flummux has-session -t work` exits 1 with `can't find session: work` when
+there is no session `work`. They cannot be bound to a key: a binding to one,
+in either branch of an `if-pane-command` too, fails the config load with
+`list-panes prints to the command line, so it cannot be bound to a key`. A
+server with no sessions (one an MCP bridge keeps running) prints nothing for
+`list-sessions`, `list-windows -a` and `list-panes -a`, which exit 0. The
+other reads there, `list-windows` and `list-panes` without `-a`,
+`has-session` and `capture-pane`, fail with `no sessions`.
+
 ## Not supported yet
 
 - Key tables other than the prefix and root tables
@@ -662,6 +804,6 @@ session, and exits 0 once the server has answered.
   `window-size`, `aggressive-resize`
 - `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
   options (the features are not built)
-- `pane-base-index` (nothing shows pane indices)
+- `pane-base-index`: pane indices, as `list-panes` shows them, start at 0
 - `automatic-rename`: a window keeps the name of the program it started with unless
   `rename-window` changes it

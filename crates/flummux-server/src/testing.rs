@@ -64,13 +64,20 @@ impl FakePane {
 /// may change at any time.
 pub(crate) type Foreground = Arc<Mutex<Option<String>>>;
 
-/// A probe that reports the name its test last set.
+/// The process id every fake pane reports once it has started.
+pub(crate) const FIXED_PID: u32 = 4242;
+
+/// A probe that reports the name its test last set, and [`FIXED_PID`].
 #[derive(Debug, Default)]
 pub(crate) struct FixedProbe(pub(crate) Foreground);
 
 impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    fn pid(&self) -> Option<u32> {
+        Some(FIXED_PID)
     }
 }
 

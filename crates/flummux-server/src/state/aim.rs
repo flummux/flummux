@@ -16,15 +16,27 @@ impl State {
     /// names that does not exist.
     pub(crate) fn aim(&self, binding: &Binding, current: Focus) -> Result<Focus, CommandError> {
         match binding {
-            Binding::KillPane(Some(pane)) => pane.resolve(&self.sessions, current.session),
+            Binding::KillPane(Some(pane))
+            | Binding::CapturePane {
+                target: Some(pane), ..
+            } => pane.resolve(&self.sessions, current.session),
             Binding::KillSession(Some(session))
             | Binding::RenameSession {
                 target: Some(session),
                 ..
-            } => session.focus(&self.sessions),
+            }
+            | Binding::ListWindows {
+                target: Some(session),
+                ..
+            }
+            | Binding::HasSession(Some(session)) => session.focus(&self.sessions),
             Binding::SelectWindowAt(window)
             | Binding::KillWindow(Some(window))
             | Binding::RenameWindow {
+                target: Some(window),
+                ..
+            }
+            | Binding::ListPanes {
                 target: Some(window),
                 ..
             } => window.resolve(&self.sessions, current.session),
@@ -38,7 +50,7 @@ mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
     use crate::bindings::{PaneRef, SessionRef, WindowRef};
-    use crate::command::Axis;
+    use crate::command::{Axis, CaptureRange};
     use crate::model::{PaneId, SessionId, WindowId};
 
     /// Sessions `a` (`$0`: window index 0 holding `%0`, window index 1
@@ -185,6 +197,76 @@ mod tests {
         ] {
             let aimed = h.state.aim(&binding, current);
             assert_eq!(aimed.ok(), Some(current), "{binding:?}");
+        }
+    }
+
+    /// Where `binding` aims from `current`, or the error it gives.
+    fn aim_read(h: &Harness, current: Focus, binding: &Binding) -> Result<Focus, String> {
+        h.state.aim(binding, current).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn reads_aim_at_what_their_targets_name() {
+        let (h, current, second) = targets();
+        let session = |name: &str| Some(SessionRef::Name(name.to_owned()));
+        let windows = |target| Binding::ListWindows {
+            all: false,
+            target,
+            format: None,
+        };
+        let a_active = Ok(current);
+        assert_eq!(aim_read(&h, current, &windows(session("a"))), a_active);
+        let missing = Err("can't find session: zzz".to_owned());
+        assert_eq!(aim_read(&h, current, &windows(session("zzz"))), missing);
+        let has = Binding::HasSession;
+        assert_eq!(aim_read(&h, current, &has(session("a"))), a_active);
+        assert_eq!(aim_read(&h, current, &has(session("zzz"))), missing);
+        let one = aim_read(&h, current, &has(session("1"))).map(|focus| focus.pane);
+        assert_eq!(one, Ok(P3));
+        let capture = |target: &str| Binding::CapturePane {
+            target: Some(target.parse().unwrap()),
+            range: CaptureRange::default(),
+            escapes: false,
+        };
+        let gone = aim_read(&h, current, &capture("%9"));
+        assert_eq!(gone, Err("can't find pane: %9".to_owned()));
+        let found = aim_read(&h, current, &capture("%3")).map(|focus| focus.pane);
+        assert_eq!(found, Ok(P3));
+        let panes = Binding::ListPanes {
+            all: false,
+            session: false,
+            target: Some(":1".parse().unwrap()),
+            format: None,
+        };
+        let aimed = aim_read(&h, current, &panes).map(|focus| focus.window);
+        assert_eq!(aimed, Ok(second));
+    }
+
+    #[test]
+    fn reads_without_a_target_keep_their_focus() {
+        let (h, current, _) = targets();
+        let reads = [
+            Binding::ListSessions(None),
+            Binding::ListWindows {
+                all: true,
+                target: None,
+                format: None,
+            },
+            Binding::ListPanes {
+                all: false,
+                session: true,
+                target: None,
+                format: None,
+            },
+            Binding::HasSession(None),
+            Binding::CapturePane {
+                target: None,
+                range: CaptureRange::default(),
+                escapes: true,
+            },
+        ];
+        for binding in reads {
+            assert_eq!(aim_read(&h, current, &binding), Ok(current), "{binding:?}");
         }
     }
 
