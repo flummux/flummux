@@ -93,9 +93,12 @@ fn a_script_reads_what_it_names() {
     let first = printed(&mut state, &["capture-pane", "-p", "-t", "%0"], None);
     assert!(first.starts_with("hello\n"), "{first:?}");
     assert_eq!(first.lines().count(), rows, "{first:?}");
-    let own = printed(&mut state, &["capture-pane", "-p"], Some(1));
-    assert!(own.starts_with("world\n"), "{own:?}");
+    let own = printed(&mut state, &["capture-pane", "-p"], Some(0));
+    assert!(own.starts_with("hello\n"), "{own:?}");
     assert_eq!(own.lines().count(), rows, "{own:?}");
+    let active = printed(&mut state, &["capture-pane", "-p"], None);
+    assert!(active.starts_with("world\n"), "{active:?}");
+    assert_eq!(active.lines().count(), rows, "{active:?}");
 }
 
 #[test]
