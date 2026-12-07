@@ -93,7 +93,10 @@ mod tests {
         cut.push(7);
         assert_eq!(title_after(&mut t, &cut), "a".repeat(1022));
         assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x07"), "a".repeat(1022));
-        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x1b\\"), "a".repeat(1022));
+        assert_eq!(
+            title_after(&mut t, b"\x1b]2;new\xc3\x1b\\"),
+            "a".repeat(1022)
+        );
 
         let mut semicolons = b"\x1b]2;".to_vec();
         for _ in 0..1000 {
