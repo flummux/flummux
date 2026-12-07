@@ -1,6 +1,8 @@
 //! The commands that read the state: listing sessions, windows and panes,
 //! and testing for a session. They change nothing, and return rows as data.
 
+use std::collections::HashMap;
+
 use super::State;
 use crate::command::{
     CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
@@ -29,10 +31,11 @@ impl State {
     /// listing may have.
     pub(super) fn list_sessions(&self) -> Result<Outcome, CommandError> {
         self.check_rows(self.sessions.len(), None)?;
+        let attached = self.attached_counts();
         let rows = self
             .sessions_by_name()
             .into_iter()
-            .map(|session| self.session_row(session))
+            .map(|session| session_row(session, &attached))
             .collect();
         Ok(Outcome::SessionsListed { rows })
     }
@@ -45,16 +48,20 @@ impl State {
     /// exist, [`CommandError::ListingTooLong`] if it has more windows than a
     /// listing may have.
     pub(super) fn list_windows(&self, scope: WindowScope) -> Result<Outcome, CommandError> {
+        let count = match scope {
+            WindowScope::Session(id) => self.session(id)?.windows.len(),
+            WindowScope::All => self.sessions.values().map(|s| s.windows.len()).sum(),
+        };
+        self.check_rows(count, NARROW)?;
         let sessions = match scope {
             WindowScope::Session(id) => vec![self.session(id)?],
             WindowScope::All => self.sessions_by_name(),
         };
-        let count = sessions.iter().map(|session| session.windows.len()).sum();
-        self.check_rows(count, NARROW)?;
+        let attached = self.attached_counts();
         let rows = sessions
             .into_iter()
             .flat_map(|session| {
-                let row = self.session_row(session);
+                let row = session_row(session, &attached);
                 by_index(session).map(move |window| window_row(&row, session, window))
             })
             .collect();
@@ -75,31 +82,62 @@ impl State {
         scope: PaneScope,
         fields: PaneFields,
     ) -> Result<Outcome, CommandError> {
-        let windows: Vec<(&Session, &Window)> = match scope {
+        self.check_rows(self.panes_in(scope)?, NARROW)?;
+        let sessions = match scope {
             PaneScope::Window(id) => {
-                let found = self.window_in_session(id);
-                vec![found.ok_or(CommandError::WindowNotFound(id))?]
+                let (session, window) = self
+                    .window_in_session(id)
+                    .ok_or(CommandError::WindowNotFound(id))?;
+                vec![(session, vec![window])]
             }
             PaneScope::Session(id) => {
                 let session = self.session(id)?;
-                by_index(session).map(|window| (session, window)).collect()
+                vec![(session, by_index(session).collect())]
             }
             PaneScope::All => self
                 .sessions_by_name()
                 .into_iter()
-                .flat_map(|session| by_index(session).map(move |window| (session, window)))
+                .map(|session| (session, by_index(session).collect()))
                 .collect(),
         };
-        let count = windows.iter().map(|(_, window)| window.panes.len()).sum();
-        self.check_rows(count, NARROW)?;
-        let rows = windows
+        let attached = self.attached_counts();
+        let rows = sessions
             .into_iter()
-            .flat_map(|(session, window)| {
-                let row = window_row(&self.session_row(session), session, window);
-                pane_rows(&row, window, fields)
+            .flat_map(|(session, windows)| {
+                let row = session_row(session, &attached);
+                windows.into_iter().flat_map(move |window| {
+                    pane_rows(&window_row(&row, session, window), window, fields)
+                })
             })
             .collect();
         Ok(Outcome::PanesListed { scope, rows })
+    }
+
+    /// How many panes `scope` holds, counted without collecting or sorting
+    /// anything.
+    ///
+    /// # Errors
+    ///
+    /// As [`State::list_panes`], when the scope's session or window does not
+    /// exist.
+    fn panes_in(&self, scope: PaneScope) -> Result<usize, CommandError> {
+        let in_session = |session: &Session| -> usize {
+            session
+                .windows
+                .values()
+                .map(|window| window.panes.len())
+                .sum()
+        };
+        Ok(match scope {
+            PaneScope::Window(id) => {
+                let (_, window) = self
+                    .window_in_session(id)
+                    .ok_or(CommandError::WindowNotFound(id))?;
+                window.panes.len()
+            }
+            PaneScope::Session(id) => in_session(self.session(id)?),
+            PaneScope::All => self.sessions.values().map(in_session).sum(),
+        })
     }
 
     /// Refuses a listing of `count` rows when that is more than a listing may
@@ -129,19 +167,25 @@ impl State {
         sessions
     }
 
-    /// `session` as a listing describes it.
-    fn session_row(&self, session: &Session) -> SessionRow {
-        let attached = self
-            .clients
-            .values()
-            .filter(|client| client.attached == Some(session.id))
-            .count();
-        SessionRow {
-            id: session.id,
-            name: session.name.clone(),
-            windows: session.windows.len(),
-            attached,
+    /// How many clients are attached to each session that has any, in one
+    /// pass over the clients.
+    fn attached_counts(&self) -> HashMap<SessionId, usize> {
+        let mut counts = HashMap::new();
+        for session in self.clients.values().filter_map(|client| client.attached) {
+            *counts.entry(session).or_insert(0) += 1;
         }
+        counts
+    }
+}
+
+/// `session`, whose attached clients `attached` counts, as a listing
+/// describes it.
+fn session_row(session: &Session, attached: &HashMap<SessionId, usize>) -> SessionRow {
+    SessionRow {
+        id: session.id,
+        name: session.name.clone(),
+        windows: session.windows.len(),
+        attached: attached.get(&session.id).copied().unwrap_or(0),
     }
 }
 
@@ -273,6 +317,32 @@ mod tests {
             attached,
         };
         assert_eq!(sessions(&mut h), [row(1, "a", 1, 0), row(0, "b", 2, 1)]);
+    }
+
+    #[test]
+    fn every_row_of_a_session_counts_its_attached_clients() {
+        let mut h = Harness::safe();
+        let _one = h.client(1, 80, 24);
+        let _two = h.client(2, 80, 24);
+        h.create(Some("a"));
+        h.create(Some("b"));
+        h.new_window(1, false);
+        h.new_window(1, false);
+        h.attach(1, Some("b")).unwrap();
+        h.attach(2, Some("b")).unwrap();
+        let counts = |rows: Vec<SessionRow>| {
+            rows.into_iter()
+                .map(|row| (row.name, row.attached))
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (("a".to_owned(), 0), ("b".to_owned(), 2));
+        assert_eq!(counts(sessions(&mut h)), [a.clone(), b.clone()]);
+        let windows = windows(&mut h, WindowScope::All);
+        let by_window = counts(windows.into_iter().map(|row| row.session).collect());
+        assert_eq!(by_window, [a.clone(), b.clone(), b.clone(), b.clone()]);
+        let panes = panes(&mut h, PaneScope::All);
+        let by_pane = counts(panes.into_iter().map(|row| row.window.session).collect());
+        assert_eq!(by_pane, [a, b.clone(), b.clone(), b]);
     }
 
     #[test]
