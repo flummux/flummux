@@ -1,7 +1,7 @@
 //! `source-file`: reloads the configuration, which an agent cannot yet do.
 
 use super::params::check_absolute;
-use crate::tools::{InvalidParams, ReplyKind, Tool};
+use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -26,6 +26,7 @@ impl Tool for SourceFile {
         config.reload: always refused for now, since a reload can change the policy that governs \
         this agent, so it needs the person's confirmation, and flummux cannot ask for that yet.";
     const REPLY: ReplyKind = ReplyKind::Done;
+    const HINTS: Hints = Hints::SETS;
     type Params = Params;
 
     fn request(params: Params) -> Result<AgentRequest, InvalidParams> {

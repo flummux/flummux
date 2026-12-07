@@ -1,6 +1,6 @@
 //! `kill-server`: stops the server.
 
-use crate::tools::{InvalidParams, ReplyKind, Tool};
+use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -20,6 +20,7 @@ impl Tool for KillServer {
         pane's program is hung up. The call answers, then the connection ends. Kind server.kill: \
         denied by default; the person's [agents] policy must allow it.";
     const REPLY: ReplyKind = ReplyKind::Done;
+    const HINTS: Hints = Hints::DESTROYS;
     type Params = Params;
 
     fn request(_params: Params) -> Result<AgentRequest, InvalidParams> {

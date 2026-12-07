@@ -51,20 +51,22 @@ fn done() -> Value {
 
 /// The tool result for a reply. A capture is its text alone, not an object.
 pub(crate) fn result(reply: AgentReply) -> Value {
-    let pane = |id| IdKind::Pane.display(id);
-    let window = |id| IdKind::Window.display(id);
-    let session = |id| IdKind::Session.display(id);
     match reply {
         AgentReply::Done => done(),
-        AgentReply::PaneCreated { pane: id } => json!({ "pane": pane(id) }),
+        AgentReply::PaneCreated { pane } => json!({ "pane": IdKind::Pane.display(pane) }),
         AgentReply::SessionCreated {
-            session: s,
-            window: w,
-            pane: p,
-        } => json!({ "session": session(s), "window": window(w), "pane": pane(p) }),
-        AgentReply::WindowCreated { window: w, pane: p } => {
-            json!({ "window": window(w), "pane": pane(p) })
-        }
+            session,
+            window,
+            pane,
+        } => json!({
+            "session": IdKind::Session.display(session),
+            "window": IdKind::Window.display(window),
+            "pane": IdKind::Pane.display(pane),
+        }),
+        AgentReply::WindowCreated { window, pane } => json!({
+            "window": IdKind::Window.display(window),
+            "pane": IdKind::Pane.display(pane),
+        }),
         AgentReply::Captured { text } => Value::String(text),
         AgentReply::Sessions { sessions } => {
             json!({ "sessions": sessions.iter().map(session_row).collect::<Vec<_>>() })
@@ -221,7 +223,7 @@ mod tests {
             ),
         ];
         for (reply, expected) in cases {
-            assert_eq!(result(reply.clone()), expected);
+            assert_eq!(result(reply), expected);
         }
     }
 

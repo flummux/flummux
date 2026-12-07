@@ -1,5 +1,6 @@
 //! `select-pane`: makes a pane active, or moves the selection from one.
 
+use crate::tools::Hints;
 use flummux_protocol::{AgentRequest, PaneDirection, PaneStep};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -63,6 +64,7 @@ target_tool!(
     "Makes a flummux pane the active pane of its window, or moves \
         the selection from a pane to a neighbour. Kind pane.focus: denied by default, since it \
         moves what the person sees; the person's [agents] policy must allow it.",
+    hints: Hints::SETS,
     |target, params| {
         Ok(AgentRequest::SelectPane {
             pane: target,

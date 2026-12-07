@@ -41,7 +41,7 @@ target_tool!(
     "Opens a new window in a flummux session and starts a command \
         in it. Returns the new ids, like {\"window\": \"@4\", \"pane\": \"%6\"}. Kind \
         window.new: allowed by default; focusing the window also needs window.focus.",
-    ReplyKind::WindowCreated,
+    reply: ReplyKind::WindowCreated,
     |target, params| {
         let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::NewWindow {

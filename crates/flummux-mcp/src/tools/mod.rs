@@ -7,6 +7,8 @@
 //! which [`routes`] joins.
 
 #[macro_use]
+mod target;
+
 mod actions;
 mod input;
 mod read;
@@ -16,9 +18,62 @@ use flummux_protocol::{AgentReply, AgentRequest};
 use reply::ReplyKind;
 pub(crate) use reply::tool_result;
 use rmcp::handler::server::common::schema_for_type;
+use rmcp::model::ToolAnnotations;
 use serde_json::{Map, Value};
 use std::fmt;
 use tracing::warn;
+
+/// What a tool tells an agent about its effects, as MCP's tool annotations.
+/// A small local type: rmcp's builders are not `const`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hints {
+    /// The tool changes nothing.
+    read_only: bool,
+    /// The tool may destroy what exists: close it, or run what cannot be
+    /// taken back. Meaningful only when it is not read-only.
+    destructive: bool,
+    /// Calling it again with the same arguments changes nothing more.
+    /// Meaningful only when it is not read-only.
+    idempotent: bool,
+}
+
+impl Hints {
+    /// Reads and changes nothing.
+    pub(crate) const READS: Hints = Hints {
+        read_only: true,
+        destructive: false,
+        idempotent: true,
+    };
+    /// Changes something and destroys nothing; a second call changes more.
+    pub(crate) const CHANGES: Hints = Hints {
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+    };
+    /// Sets something to what the arguments say and destroys nothing; a
+    /// second call changes nothing more.
+    pub(crate) const SETS: Hints = Hints {
+        read_only: false,
+        destructive: false,
+        idempotent: true,
+    };
+    /// May destroy what exists, or do what cannot be taken back.
+    pub(crate) const DESTROYS: Hints = Hints {
+        read_only: false,
+        destructive: true,
+        idempotent: false,
+    };
+
+    fn annotations(self) -> ToolAnnotations {
+        let annotations = ToolAnnotations::new().read_only(self.read_only);
+        if self.read_only {
+            return annotations;
+        }
+        annotations
+            .destructive(self.destructive)
+            .idempotent(self.idempotent)
+    }
+}
 
 /// One tool an agent can call.
 pub(crate) trait Tool {
@@ -35,7 +90,11 @@ pub(crate) trait Tool {
 
     /// The reply the server gives when the request succeeds. The JSON of
     /// each reply is shared, in `reply.rs`; any other reply is a tool error.
-    const REPLY: ReplyKind;
+    const REPLY: ReplyKind = ReplyKind::Done;
+
+    /// What the tool does to the multiplexer, for the agent to weigh before
+    /// calling it. Each tool states its own where it is defined.
+    const HINTS: Hints = Hints::CHANGES;
 }
 
 /// Arguments a tool cannot accept, and why.
@@ -73,7 +132,8 @@ impl Route {
 
 fn route<T: Tool>() -> Route {
     Route {
-        tool: rmcp::model::Tool::new(T::NAME, T::DESCRIPTION, schema_for_type::<T::Params>()),
+        tool: rmcp::model::Tool::new(T::NAME, T::DESCRIPTION, schema_for_type::<T::Params>())
+            .with_annotations(T::HINTS.annotations()),
         prepare: prepare::<T>,
     }
 }
@@ -145,18 +205,21 @@ impl IdKind {
 
     /// Reads an id of this kind in display form.
     pub(crate) fn read(self, text: &str) -> Result<u32, InvalidParams> {
-        let example = self.display(3);
-        let noun = self.noun();
-        match parse(text) {
-            Some((kind, number)) if kind == self => Ok(number),
-            Some((kind, _)) => Err(InvalidParams(format!(
-                "{text:?} is a {} id, not a {noun} id: name a {noun} like {example:?}",
-                kind.noun()
-            ))),
-            None => Err(InvalidParams(format!(
-                "{text:?} is not a {noun} id: name a {noun} like {example:?}"
-            ))),
+        let parsed = parse(text);
+        if let Some((kind, number)) = parsed
+            && kind == self
+        {
+            return Ok(number);
         }
+        let noun = self.noun();
+        let example = self.display(3);
+        let found = parsed.map_or_else(
+            || "not a".to_owned(),
+            |(kind, _)| format!("a {} id, not a", kind.noun()),
+        );
+        Err(InvalidParams(format!(
+            "{text:?} is {found} {noun} id: name a {noun} like {example:?}"
+        )))
     }
 }
 
@@ -172,11 +235,49 @@ fn parse(text: &str) -> Option<(IdKind, u32)> {
     Some((kind, digits.parse().ok()?))
 }
 
+/// The helpers the tools' tests share.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{InvalidParams, Prepared, Tool, route};
+    use flummux_protocol::AgentRequest;
+    use serde_json::Value;
+
+    /// Prepares a call to the tool `T`.
+    pub(crate) fn prepare<T: Tool>(args: &Value) -> Result<Prepared, InvalidParams> {
+        (route::<T>().prepare)(args.as_object().cloned().unwrap())
+    }
+
+    /// The request a valid call to the tool `T` makes.
+    pub(crate) fn request<T: Tool>(args: &Value) -> AgentRequest {
+        match prepare::<T>(args) {
+            Ok(prepared) => prepared.request,
+            Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::actions::split_window::SplitWindow;
     use serde_json::json;
+
+    /// A tool that answers `PaneCreated`, to test what every tool shares.
+    struct Probe;
+
+    #[derive(serde::Deserialize, rmcp::schemars::JsonSchema)]
+    #[schemars(crate = "rmcp::schemars")]
+    struct NoParams {}
+
+    impl Tool for Probe {
+        const NAME: &'static str = "probe";
+        const DESCRIPTION: &'static str = "A tool for tests.";
+        const REPLY: ReplyKind = ReplyKind::PaneCreated;
+        type Params = NoParams;
+
+        fn request(_: NoParams) -> Result<AgentRequest, InvalidParams> {
+            Ok(AgentRequest::ListSessions)
+        }
+    }
 
     #[test]
     fn display_ids_read_back_as_their_kind() {
@@ -239,14 +340,14 @@ mod tests {
 
     #[test]
     fn an_unexpected_reply_is_a_tool_error() {
-        let Err(message) = finish::<SplitWindow>(AgentReply::Done) else {
-            panic!("a Done answered split-window");
+        let Err(message) = finish::<Probe>(AgentReply::Done) else {
+            panic!("a Done answered probe");
         };
-        for part in ["split-window", "PaneCreated", "Done"] {
+        for part in ["probe", "PaneCreated", "Done"] {
             assert!(message.contains(part), "{message}");
         }
         assert_eq!(
-            finish::<SplitWindow>(AgentReply::PaneCreated { pane: 5 }),
+            finish::<Probe>(AgentReply::PaneCreated { pane: 5 }),
             Ok(json!({"pane": "%5"}))
         );
     }
@@ -260,5 +361,96 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), total);
+    }
+
+    #[test]
+    fn hints_become_annotations() {
+        let annotations = |hints: Hints| serde_json::to_value(hints.annotations()).unwrap();
+        assert_eq!(annotations(Hints::READS), json!({"readOnlyHint": true}));
+        assert_eq!(
+            annotations(Hints::CHANGES),
+            json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false})
+        );
+        assert_eq!(
+            annotations(Hints::SETS),
+            json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true})
+        );
+        assert_eq!(
+            annotations(Hints::DESTROYS),
+            json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false})
+        );
+    }
+
+    #[test]
+    fn every_tool_declares_what_it_does() {
+        let table = [
+            ("capture-pane", Hints::READS),
+            ("list-sessions", Hints::READS),
+            ("list-windows", Hints::READS),
+            ("list-panes", Hints::READS),
+            ("new-session", Hints::CHANGES),
+            ("new-window", Hints::CHANGES),
+            ("split-window", Hints::CHANGES),
+            ("break-pane", Hints::CHANGES),
+            ("resize-pane", Hints::CHANGES),
+            ("zoom-pane", Hints::CHANGES),
+            ("scroll-pane", Hints::CHANGES),
+            ("display-message", Hints::CHANGES),
+            ("select-pane", Hints::SETS),
+            ("select-window", Hints::SETS),
+            ("rename-session", Hints::SETS),
+            ("rename-window", Hints::SETS),
+            ("source-file", Hints::SETS),
+            ("send-keys", Hints::DESTROYS),
+            ("kill-pane", Hints::DESTROYS),
+            ("kill-window", Hints::DESTROYS),
+            ("kill-session", Hints::DESTROYS),
+            ("kill-server", Hints::DESTROYS),
+            ("detach-client", Hints::DESTROYS),
+        ];
+        let routes = routes();
+        assert_eq!(routes.len(), table.len());
+        for (name, hints) in table {
+            let route = routes.iter().find(|route| route.tool.name == name);
+            let annotations = route.and_then(|route| route.tool.annotations.as_ref());
+            assert_eq!(annotations, Some(&hints.annotations()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_missing_target_is_said_the_same_way_everywhere() {
+        let sentence = |noun: &str| match noun {
+            "pane" => "A missing target is the pane this agent runs in, which this agent did not \
+                create, so by default it is refused there: name a pane this agent created."
+                .to_owned(),
+            _ => format!(
+                "A missing target is the {noun} holding the pane this agent runs in, and this \
+                 agent did not create that pane, so by default it is refused there: name a \
+                 {noun} whose panes this agent created."
+            ),
+        };
+        let table = [
+            ("capture-pane", "pane"),
+            ("send-keys", "pane"),
+            ("kill-pane", "pane"),
+            ("resize-pane", "pane"),
+            ("scroll-pane", "pane"),
+            ("break-pane", "pane"),
+            ("zoom-pane", "window"),
+            ("kill-window", "window"),
+            ("rename-window", "window"),
+            ("kill-session", "session"),
+            ("rename-session", "session"),
+        ];
+        let routes = routes();
+        for (name, noun) in table {
+            let route = routes.iter().find(|route| route.tool.name == name);
+            let description = route.and_then(|route| route.tool.description.as_deref());
+            let description = description.unwrap_or_default();
+            assert!(
+                description.contains(&sentence(noun)),
+                "{name}: {description}"
+            );
+        }
     }
 }

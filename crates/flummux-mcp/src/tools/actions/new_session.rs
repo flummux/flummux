@@ -1,7 +1,7 @@
 //! `new-session`: starts a detached session.
 
 use super::params::check_spawn;
-use crate::tools::{InvalidParams, ReplyKind, Tool};
+use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -35,6 +35,7 @@ impl Tool for NewSession {
         rows, like tmux `new-session -d`. Returns the new ids, like {\"session\": \"$1\", \
         \"window\": \"@4\", \"pane\": \"%6\"}. Kind session.new: allowed by default.";
     const REPLY: ReplyKind = ReplyKind::SessionCreated;
+    const HINTS: Hints = Hints::CHANGES;
     type Params = Params;
 
     fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
