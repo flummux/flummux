@@ -35,7 +35,7 @@ impl Tool for NewSession {
         rows, like tmux `new-session -d`. Returns the new ids, like {\"session\": \"$1\", \
         \"window\": \"@4\", \"pane\": \"%6\"}. Kind session.new: allowed by default.";
     const REPLY: ReplyKind = ReplyKind::SessionCreated;
-    const HINTS: Hints = Hints::CHANGES;
+    const HINTS: Hints = Hints::DESTROYS;
     type Params = Params;
 
     fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
