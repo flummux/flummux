@@ -13,6 +13,9 @@ use crate::screen::OverLimit;
 /// a capture holds the state task.
 pub(crate) const CAPTURE_CELLS: usize = 2_097_152;
 
+/// How to read less, in the command line's flags.
+const FEWER_LINES: &str = "choose fewer lines with -S and -E";
+
 impl State {
     /// The text of `range` of `pane`'s lines, with escapes if `escapes`.
     ///
@@ -41,12 +44,16 @@ impl State {
                 lines: count,
                 cols: size.cols,
                 limit: self.capture_cells,
+                narrow: FEWER_LINES,
             });
         }
         let lines = *lines.start()..*lines.end() + 1;
         let lines = screen
             .capture(lines, escapes, self.output_bytes)
-            .map_err(|OverLimit| CommandError::CaptureTextTooLarge(self.output_bytes))?;
+            .map_err(|OverLimit| CommandError::CaptureTextTooLarge {
+                limit: self.output_bytes,
+                narrow: FEWER_LINES,
+            })?;
         Ok(Outcome::PaneCaptured { lines })
     }
 }

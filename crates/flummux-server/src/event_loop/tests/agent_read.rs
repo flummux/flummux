@@ -349,7 +349,7 @@ fn reads_past_their_bounds_are_refused_whole() {
     let mut w = limited(rows);
     let panes = w.ask(AGENT, list_panes(PanesOf::All));
     let long = "listing too long: more than 1 rows";
-    assert_eq!(panes, Err(format!("{long}; list less with -t")));
+    assert_eq!(panes, Err(format!("{long}; list less with target")));
     w.wire.request(PERSON, new_detached("x"));
     assert_eq!(
         w.ask(AGENT, AgentRequest::ListSessions),
@@ -366,7 +366,7 @@ fn reads_past_their_bounds_are_refused_whole() {
     };
     assert!(refused.starts_with("capture too large: "), "{refused}");
     assert!(
-        refused.ends_with("choose fewer lines with -S and -E"),
+        refused.ends_with("choose fewer lines with start and end"),
         "{refused}"
     );
 
@@ -377,7 +377,8 @@ fn reads_past_their_bounds_are_refused_whole() {
     let mut w = limited(bytes);
     w.wire.state.pane_output(PaneId(1), b"hello world");
     let refused = w.ask(AGENT, capture(Some(1), Some(0), None, false));
-    let text = "capture too large: more than 10 bytes of text; choose fewer lines with -S and -E";
+    let text =
+        "capture too large: more than 10 bytes of text; choose fewer lines with start and end";
     assert_eq!(refused, Err(text.to_owned()));
 }
 
