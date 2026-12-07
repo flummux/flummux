@@ -57,7 +57,10 @@ fn defaults_match_m2() {
     for (digit, n) in ('0'..='9').zip(0u32..) {
         check(
             &digit.to_string(),
-            Binding::SelectWindow(WindowTarget::Index(n)),
+            Binding::SelectWindowAt(WindowRef::In {
+                session: None,
+                index: Some(n),
+            }),
         );
     }
     let directions = [
@@ -215,7 +218,7 @@ fn prefix_key_can_be_rebound() {
 
 /// The commands every binding stands for when the client is `ClientId(9)`
 /// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 10] {
+fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 12] {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let open = |axis| Command::SplitPane {
         pane,
@@ -249,6 +252,13 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 10] {
             },
         ),
         (
+            Binding::SelectWindowAt(WindowRef::Id(WindowId(99))),
+            Command::SelectWindow {
+                session,
+                target: WindowTarget::Id(window),
+            },
+        ),
+        (
             Binding::SelectPane(PaneTarget::Next),
             Command::SelectPane {
                 window,
@@ -265,7 +275,11 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 10] {
             },
         ),
         (Binding::ZoomPane, Command::ZoomPane { window }),
-        (Binding::KillPane, Command::KillPane { pane }),
+        (Binding::KillPane(None), Command::KillPane { pane }),
+        (
+            Binding::KillPane(Some(PaneRef::Id(PaneId(99)))),
+            Command::KillPane { pane },
+        ),
         (
             Binding::BreakPane { focus: false },
             Command::BreakPane { pane, focus: false },

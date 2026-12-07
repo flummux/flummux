@@ -180,6 +180,8 @@ fn resolve_window(session: &Session, target: WindowTarget) -> Result<WindowId, C
         cycle(&order, session.active, forward).unwrap_or(session.active)
     };
     match target {
+        WindowTarget::Id(id) if session.windows.contains_key(&id) => Ok(id),
+        WindowTarget::Id(id) => Err(CommandError::WindowNotFound(id)),
         WindowTarget::Index(index) => session
             .windows
             .values()
@@ -466,6 +468,20 @@ mod tests {
     }
 
     #[test]
+    fn select_window_by_id_needs_the_window_in_the_session() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (window, _) = h.new_window(0, false);
+        h.assert_selects(&[to(WindowTarget::Id(window), window)]);
+        h.create(Some("other"));
+        let elsewhere = h.session(1).active;
+        let error = h
+            .run(human(1), select_in_session(WindowTarget::Id(elsewhere)))
+            .unwrap_err();
+        assert_eq!(error.to_string(), format!("can't find window: {elsewhere}"));
+        assert_eq!(h.session(0).active, window);
+    }
+
+    #[test]
     fn selecting_the_active_window_changes_nothing() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.assert_selects(&[to(WindowTarget::Next, W0), to(WindowTarget::Previous, W0)]);
@@ -572,6 +588,53 @@ mod tests {
             pane: PaneId(pane),
             focus,
         }
+    }
+
+    /// Opens a window in `$0` running `argv` as client 1's human, expecting
+    /// success, and returns its pane.
+    fn open_running(h: &mut Harness, argv: &[&str]) -> PaneId {
+        let cmd = Command::NewWindow {
+            session: SessionId(0),
+            command: Some(argv.iter().map(|&word| word.to_owned()).collect()),
+            cwd: None,
+            focus: false,
+        };
+        match h.run(human(1), cmd) {
+            Ok(Outcome::WindowCreated { pane, .. }) => pane,
+            other => panic!("new-window failed: {other:?}"),
+        }
+    }
+
+    fn window_name(h: &Harness, pane: u32) -> &str {
+        &h.window_of(pane).name
+    }
+
+    #[test]
+    fn a_window_is_named_after_its_first_panes_program() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(window_name(&h, 0), "sh");
+        let pane = open_running(&mut h, &["/usr/local/bin/htop", "-d"]);
+        assert_eq!(window_name(&h, pane.0), "htop");
+        h.split(pane.0, Axis::LeftRight, false);
+        assert_eq!(window_name(&h, pane.0), "htop");
+    }
+
+    #[test]
+    fn a_broken_out_pane_names_its_window_after_its_program() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let pane = open_running(&mut h, &["top"]);
+        h.split(pane.0, Axis::LeftRight, false);
+        let Ok(Outcome::PaneBroken { window }) = h.run(human(1), break_pane(pane.0, false)) else {
+            panic!("break-pane failed");
+        };
+        assert_eq!(h.session(0).windows[&window].name, "top");
+    }
+
+    #[test]
+    fn a_window_name_keeps_only_visible_characters() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let pane = open_running(&mut h, &["/x/a\u{1b}[31m\u{202e}b"]);
+        assert_eq!(window_name(&h, pane.0), "a\u{FFFD}[31m\u{FFFD}b");
     }
 
     #[test]

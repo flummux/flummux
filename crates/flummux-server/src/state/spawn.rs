@@ -3,13 +3,13 @@
 //! comes back through [`State::pane_started`].
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flummux_protocol::{ServerMessage, Size};
 
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{ClientId, DroppedReplies, Highlight, Pane, PaneId, SessionId};
+use crate::model::{ClientId, DroppedReplies, Highlight, Pane, PaneId, SessionId, visible_label};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -19,6 +19,15 @@ pub(super) struct Start {
     pub(super) command: Option<Vec<String>>,
     /// The working directory; the session's when `None`.
     pub(super) cwd: Option<PathBuf>,
+}
+
+/// The name a pane's program goes by: the last path component of `argv0`,
+/// or all of it when it has none, with only visible characters kept.
+fn program_name(argv0: &str) -> String {
+    let name = Path::new(argv0)
+        .file_name()
+        .map_or_else(|| argv0.into(), |name| name.to_string_lossy());
+    visible_label(&name)
 }
 
 impl State {
@@ -62,6 +71,7 @@ impl State {
             env,
         };
         spec.check()?;
+        let program = program_name(&spec.argv[0]);
         self.next_pane += 1;
         let (handle, io) = PaneHandle::starting(size, self.input_backlog);
         let start = PaneStart { pane: id, spec, io };
@@ -79,6 +89,7 @@ impl State {
             highlight: owner.map(|_| Highlight { started: self.tick }),
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
+            program,
         })
     }
 

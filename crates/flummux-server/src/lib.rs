@@ -22,6 +22,7 @@ mod state;
 #[cfg(test)]
 mod testing;
 
+pub use bindings::TargetError;
 pub use command::{
     Actor, Axis, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
     Requester, WindowTarget,

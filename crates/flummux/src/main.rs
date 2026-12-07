@@ -56,8 +56,9 @@ enum Command {
     /// Attach to an existing session.
     #[command(aliases = ["attach", "a"])]
     AttachSession {
-        /// Session to attach to; if absent, the one you created or attached to
-        /// last.
+        /// Session to attach to: its name, `=NAME` for a name that starts with
+        /// `$` or `=`, or its id `$N`; if absent, the one you created or
+        /// attached to last.
         #[arg(short = 't')]
         target: Option<String>,
     },

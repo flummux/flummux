@@ -1,8 +1,8 @@
-//! `flummux <command>`: runs one command line in the server and reports how
-//! it went.
+//! `flummux <command>`: runs one command line in the server, prints the
+//! command's output and reports how it went.
 
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -84,15 +84,33 @@ pub(crate) fn target(
 }
 
 /// Runs `args` (a command word and its arguments) in the running server and
-/// waits for its answer. Nothing is written to stdout.
+/// waits for its answer. Writes the command's output, if any, to stdout as it
+/// is, and returns an error carrying the command's error.
 pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Result<ExitCode> {
     let server_var = std::env::var_os(SERVER_VAR);
     let pane_var = std::env::var_os(PANE_VAR);
     let Target { socket, pane, .. } =
         target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
     let runtime = Runtime::new()?;
-    runtime.block_on(send(&socket, args, pane))?;
-    Ok(ExitCode::SUCCESS)
+    let (output, error) = runtime.block_on(send(&socket, args, pane))?;
+    print_output(&mut io::stdout().lock(), &output).context("cannot write the command's output")?;
+    match error {
+        Some(message) => bail!(message),
+        None => Ok(ExitCode::SUCCESS),
+    }
+}
+
+/// Writes `output` to `out` as it is and flushes. Empty output touches
+/// nothing, and a reader that has gone (a broken pipe, as with `| head`) is
+/// not an error.
+fn print_output(out: &mut impl Write, output: &str) -> io::Result<()> {
+    if output.is_empty() {
+        return Ok(());
+    }
+    match out.write_all(output.as_bytes()).and_then(|()| out.flush()) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
 }
 
 /// Connects to the server at `socket`, which must already be running.
@@ -111,17 +129,17 @@ pub(crate) async fn connect(socket: &Path) -> anyhow::Result<UnixStream> {
     }
 }
 
-async fn send(socket: &Path, args: Vec<String>, pane: Option<u32>) -> anyhow::Result<()> {
+/// Sends the command and returns what it output and the error it ended with.
+async fn send(
+    socket: &Path,
+    args: Vec<String>,
+    pane: Option<u32>,
+) -> anyhow::Result<(String, Option<String>)> {
     let mut stream = crate::greeting::connect_and_greet(|| connect(socket)).await?;
     write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
     match read_message::<_, ServerMessage>(&mut stream).await? {
-        Some(ServerMessage::CommandResult { error: None }) => Ok(()),
-        Some(
-            ServerMessage::CommandResult {
-                error: Some(message),
-            }
-            | ServerMessage::Error { message },
-        ) => bail!(message),
+        Some(ServerMessage::CommandResult { error, output }) => Ok((output, error)),
+        Some(ServerMessage::Error { message }) => bail!(message),
         Some(other) => bail!("unexpected reply to the command: {other:?}"),
         None => bail!("the server closed the connection"),
     }
@@ -170,5 +188,41 @@ mod tests {
         assert_eq!(other.pane, None, "another server's pane ids mean nothing");
         assert!(!other.own_server);
         assert!(target(None, Some(&server), Some(&var("three"))).is_err());
+    }
+
+    /// A writer whose every call fails with one kind of error.
+    struct Failing(io::ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+
+    #[test]
+    fn output_is_written_as_it_is() {
+        let mut buf = Vec::new();
+        print_output(&mut buf, "a\nb").unwrap();
+        assert_eq!(buf, b"a\nb");
+    }
+
+    #[test]
+    fn empty_output_writes_nothing() {
+        print_output(&mut Failing(io::ErrorKind::Other), "").unwrap();
+    }
+
+    #[test]
+    fn a_reader_that_has_gone_is_not_an_error() {
+        print_output(&mut Failing(io::ErrorKind::BrokenPipe), "x").unwrap();
+    }
+
+    #[test]
+    fn other_write_errors_are_reported() {
+        let err = print_output(&mut Failing(io::ErrorKind::PermissionDenied), "x").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     }
 }

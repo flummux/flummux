@@ -385,7 +385,7 @@ pub(super) fn command(line: &[&str], pane: Option<u32>) -> ClientMessage {
 /// The error of the next message, which must be a `CommandResult`.
 pub(super) async fn result(rx: &mut OutboxReceiver) -> Option<String> {
     match recv(rx).await {
-        ServerMessage::CommandResult { error } => error,
+        ServerMessage::CommandResult { error, .. } => error,
         other => panic!("expected a command result, got {other:?}"),
     }
 }

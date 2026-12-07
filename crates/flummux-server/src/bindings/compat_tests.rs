@@ -57,7 +57,7 @@ fn command_lines_from_the_docs_keep_their_meaning() {
         ("resize-pane -L 5", Binding::ResizePane(Direction::Left, 5)),
         ("resize-pane -U", Binding::ResizePane(Direction::Up, 1)),
         ("break-pane -d", Binding::BreakPane { focus: false }),
-        ("killp", Binding::KillPane),
+        ("killp", Binding::KillPane(None)),
         ("select-pane -l", Binding::SelectPane(PaneTarget::Last)),
         ("send-prefix -2", Binding::SendPrefix { second: true }),
         ("send-keys C-w s", keys(&["C-w", "s"])),
@@ -131,7 +131,7 @@ fn default_command_lines_keep_their_meaning() {
     }
     let actions = [
         ("source-file", Binding::SourceFile(None)),
-        ("kill-pane", Binding::KillPane),
+        ("kill-pane", Binding::KillPane(None)),
         ("break-pane", Binding::BreakPane { focus: true }),
         (
             "select-pane -t :.-",
@@ -158,7 +158,7 @@ fn argument_lists_keep_their_meaning() {
             &["split-window", "-h"],
             Binding::SplitPane(crate::command::Axis::LeftRight),
         ),
-        (&["kill-pane"], Binding::KillPane),
+        (&["kill-pane"], Binding::KillPane(None)),
         (&["send-keys", "x"], keys(&["x"])),
         (&["send-keys", "zz", "Enter"], {
             Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
@@ -286,7 +286,7 @@ fn inputs_whose_meaning_changes() {
             r#"if-pane-command "\d" kill-pane"#,
             Ok(Binding::IfPaneCommand {
                 pattern: PanePattern::new("d").expect("a valid pattern"),
-                then: Box::new(Binding::KillPane),
+                then: Box::new(Binding::KillPane(None)),
                 otherwise: None,
             }),
         ),
@@ -328,7 +328,7 @@ fn if_pane_command_nests_to_any_depth() {
         Binding::IfPaneCommand {
             pattern,
             then: Box::new(then),
-            otherwise: Some(Box::new(Binding::KillPane)),
+            otherwise: Some(Box::new(Binding::KillPane(None))),
         }
     });
     assert_eq!(parse_command(&nested_line(8)), Ok(expected));

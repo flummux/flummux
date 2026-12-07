@@ -570,7 +570,7 @@ mod tests {
         let (mut h, _rx) = agent_7_pane_selected();
         let binding = Binding::IfPaneCommand {
             pattern: PanePattern::new("^nvim$").unwrap(),
-            then: Box::new(Binding::KillPane),
+            then: Box::new(Binding::KillPane(None)),
             otherwise: Some(Box::new(Binding::SelectPane(PaneTarget::Next))),
         };
         let focus = h.state.focus(ClientId(1)).unwrap();

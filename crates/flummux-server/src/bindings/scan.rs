@@ -148,7 +148,7 @@ mod tests {
         valued: &["-t", "-F"],
         directions: false,
         positionals: 2,
-        build: Build::Infallible(|_| Binding::KillPane),
+        build: Build::Infallible(|_| Binding::KillPane(None)),
     };
 
     fn scan(words: &[&str]) -> Result<Scanned, CommandLineError> {

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use super::scan::Scanned;
+use super::target::TargetError;
 use super::{Binding, PanePattern, SendKey, lex};
 use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
 use crate::keys::Key;
@@ -88,6 +89,9 @@ pub(crate) enum CommandLineError {
         /// Why it was refused.
         reason: Box<CommandLineError>,
     },
+    /// A `-t` value names no session, window or pane.
+    #[error(transparent)]
+    Target(#[from] TargetError),
     /// A flag that needs a value, or a command that needs a flag, has none.
     #[error("{command} needs {flag}")]
     MissingArgument {
@@ -239,7 +243,13 @@ const SPECS: [Spec; 17] = [
             ..plain("resize-pane", Build::Fallible(build_resize))
         },
     ),
-    aliased("killp", fixed("kill-pane", |_| Binding::KillPane)),
+    aliased(
+        "killp",
+        Spec {
+            valued: &["-t"],
+            ..plain("kill-pane", Build::Fallible(build_kill_pane))
+        },
+    ),
     aliased(
         "breakp",
         Spec {
@@ -305,15 +315,16 @@ fn build_break(scanned: &Scanned) -> Binding {
     }
 }
 
-/// `select-window -t [:][=]N`.
+/// `select-window -t WINDOW`.
 fn build_select_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let Some(target) = scanned.value("-t") else {
-        return Err(spec.needs("-t"));
-    };
-    let digits = target.strip_prefix(':').unwrap_or(target);
-    let digits = digits.strip_prefix('=').unwrap_or(digits);
-    let index = digits.parse().map_err(|_| spec.bad(target))?;
-    Ok(Binding::SelectWindow(WindowTarget::Index(index)))
+    let target = scanned.value("-t").ok_or_else(|| spec.needs("-t"))?;
+    Ok(Binding::SelectWindowAt(target.parse()?))
+}
+
+/// `kill-pane [-t PANE]`.
+fn build_kill_pane(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let target = scanned.value("-t").map(str::parse).transpose()?;
+    Ok(Binding::KillPane(target))
 }
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
@@ -440,22 +451,44 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
 
 #[cfg(test)]
 mod tests {
+    use super::super::target::{PaneRef, SessionRef, WindowRef};
     use super::*;
+    use crate::model::PaneId;
 
     fn path(p: &str) -> PathBuf {
         PathBuf::from(p)
     }
 
+    /// The window target `:N`: index `n` of the current session.
+    fn current_index(n: u32) -> WindowRef {
+        WindowRef::In {
+            session: None,
+            index: Some(n),
+        }
+    }
+
+    /// The window target `3` or `=3`: index 3 of the current session, else
+    /// the session named `3`.
+    fn bare_three() -> WindowRef {
+        WindowRef::Bare {
+            index: Some(3),
+            session: SessionRef::Name("3".to_owned()),
+        }
+    }
+
     #[test]
     fn parses_every_form() {
-        use Binding::{Detach, NewWindow, SelectPane, SelectWindow, SplitPane, ZoomPane};
+        use Binding::{
+            Detach, NewWindow, SelectPane, SelectWindow, SelectWindowAt, SplitPane, ZoomPane,
+        };
         let table = [
             ("split-window", SplitPane(Axis::TopBottom)),
             ("split-window -v", SplitPane(Axis::TopBottom)),
             ("split-window -h", SplitPane(Axis::LeftRight)),
-            ("select-window -t :=3", SelectWindow(WindowTarget::Index(3))),
-            ("select-window -t 3", SelectWindow(WindowTarget::Index(3))),
-            ("select-window -t :3", SelectWindow(WindowTarget::Index(3))),
+            ("select-window -t :=3", SelectWindowAt(current_index(3))),
+            ("select-window -t :3", SelectWindowAt(current_index(3))),
+            ("select-window -t 3", SelectWindowAt(bare_three())),
+            ("select-window -t =3", SelectWindowAt(bare_three())),
             ("next-window", SelectWindow(WindowTarget::Next)),
             ("previous-window", SelectWindow(WindowTarget::Previous)),
             ("last-window", SelectWindow(WindowTarget::Last)),
@@ -479,7 +512,11 @@ mod tests {
             ),
             ("resize-pane -Z", ZoomPane),
             ("new-window", NewWindow),
-            ("kill-pane", Binding::KillPane),
+            ("kill-pane", Binding::KillPane(None)),
+            (
+                "kill-pane -t %3",
+                Binding::KillPane(Some(PaneRef::Id(PaneId(3)))),
+            ),
             ("break-pane", Binding::BreakPane { focus: true }),
             ("break-pane -d", Binding::BreakPane { focus: false }),
             ("send-prefix", Binding::SendPrefix { second: false }),
@@ -532,6 +569,15 @@ mod tests {
             })
         );
         assert_eq!(
+            parse_command("select-window -t :x"),
+            Err(CommandLineError::Target(TargetError::BadIndex(":x".into())))
+        );
+        assert_eq!(
+            parse_command("kill-pane -t %x"),
+            Err(CommandLineError::Target(TargetError::BadId("%x".into())))
+        );
+        assert_eq!(message("kill-pane -t %x"), "invalid id in target \"%x\"");
+        assert_eq!(
             parse_command("select-pane -t :.x"),
             Err(bad("select-pane", ":.x"))
         );
@@ -579,6 +625,7 @@ mod tests {
             ("source /a.toml", "source-file /a.toml"),
             ("display hello", "display-message hello"),
             ("killp", "kill-pane"),
+            ("killp -t %1", "kill-pane -t %1"),
             ("breakp", "break-pane"),
             ("breakp -d", "break-pane -d"),
             ("last", "last-window"),
