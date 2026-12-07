@@ -136,10 +136,11 @@ below the public API.
 
 ### The `mcp` feature
 
-The binary's `mcp` feature is on by default. It gates the binary's dependency
-on `flummux-mcp` (and so on `rmcp`) and everything in the binary that exists
-only for the bridge. Without it `flummux mcp` still parses and fails with a
-message saying the build has no MCP support.
+The binary's `mcp` feature is on by default. It gates everything the bridge
+needs and nothing else: the dependency on `flummux-mcp` (and so on `rmcp`), the
+code in the binary that runs it, and what that code alone needs. Without it
+`flummux mcp` still parses and fails with a message saying the build has no
+MCP support.
 
 Outside the feature are the `Actor::Agent` path, `[agents]`, attribution and
 the agent wire messages. They live in the server and the protocol, so the
@@ -545,27 +546,26 @@ This rules out a whole class of deadlock and race bugs.
 
 ### MCP transport: stdio bridge
 
-Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
-"args": ["mcp"]}`). The bridge connects to the server over the Unix socket.
-A build without the `mcp` feature has no bridge (see
-[The `mcp` feature](#the-mcp-feature)).
+Agent hosts launch `flummux mcp` as a subprocess
+(`{"command": "flummux", "args": ["mcp"]}`). The bridge connects to the server
+over the Unix socket. A build without the `mcp` feature has no bridge (see [The
+`mcp` feature](#the-mcp-feature)).
 
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.
 - One bridge connection is one agent. The server allots its `AgentId` when the
-  bridge sends `AgentHello`, and the MCP client's name is only a label, in
-  logs and in pane listings, cut to 32 characters and with every character
-  that is not alphanumeric, ASCII punctuation or a plain space replaced by
-  U+FFFD. A restarted bridge is a new agent and no longer owns the panes its
-  predecessor created.
+  bridge sends `AgentHello`, and the MCP client's name is only a label, in logs
+  and in pane listings, cut to 32 characters and with every character that is
+  not alphanumeric, ASCII punctuation or a plain space replaced by U+FFFD. A
+  restarted bridge is a new agent and no longer owns the panes its predecessor
+  created.
 - `FLUMMUX_PANE` becomes the agent's origin pane if that pane exists when the
   bridge makes its first tool call (it registers as an agent then), so "split
   the pane I'm in" needs no setup. A bridge started outside any pane that asks
   for it gets `no target pane: this agent was not started inside a pane`.
-- Requests name panes, windows and sessions by id, never by name or by a
-  tmux target string. A request that names none means the agent's origin
-  pane, or the window or session that holds it. An agent finds ids with the
-  listing tools.
+- Requests name panes, windows and sessions by id, never by name or by a tmux
+  target string. A request that names none means the agent's origin pane, or the
+  window or session that holds it. An agent finds ids with the listing tools.
 - If the server goes away (it exits, or drops an agent whose reply it cannot
   queue), the bridge fails its calls and exits with one line on stderr. A
   call in flight then has an unknown outcome, since the server may already

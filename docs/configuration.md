@@ -386,14 +386,14 @@ Without `-F`, each listing prints its default line. As formats, they are:
 **Escaping.** A value can hold text from outside flummux: a pane's foreground
 command is a name any program can give itself, a pane's title is whatever its
 program sets, and a window takes the name of the program it started with. A
-listing goes to a terminal, where a control
-character would act as part of an escape sequence, or to a script, where a
-newline would split a row in two. So each control character in a value (C0, DEL
-and C1) is printed as a backslash and the three octal digits of each of its
-UTF-8 bytes: a newline is `\012` and an escape `\033`. A backslash in a value
-is printed the same way, as `\134`, so a script can tell `\012` the escape from
-a value that holds a backslash and the digits 012. Nothing else in a value is
-changed, and the format's own text is never escaped.
+listing goes to a terminal, where a control character would act as part of an
+escape sequence, or to a script, where a newline would split a row in two. So
+each control character in a value (C0, DEL and C1) is printed as a backslash and
+the three octal digits of each of its UTF-8 bytes: a newline is `\012` and an
+escape `\033`. A backslash in a value is printed the same way, as `\134`, so a
+script can tell `\012` the escape from a value that holds a backslash and the
+digits 012. Nothing else in a value is changed, and the format's own text is
+never escaped.
 
 **Bounds.** A format is at most 1024 bytes. A listing has at most 4096 rows,
 and its text is at most 4 MiB (4,194,304 bytes). Past either bound the command
@@ -420,8 +420,8 @@ for about 20 ms (Apple M2, release build).
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
   and `-F` with `#{pane_active}` marks the active pane.
-- `pane_title` is empty until the pane's program sets a title. tmux starts it
-  as the host name.
+- `pane_title` is empty until the pane's program sets a title. tmux starts it as
+  the host name.
 
 ### Capturing a pane
 
@@ -647,28 +647,29 @@ not cover the command line: see
   most recently. A session an agent creates counts as the least recent, so a
   bare attach does not land you in it while another session is alive. If it is
   the only session, a bare attach picks it.
-- An agent is one bridge connection, and the server numbers agents in the
-  order they first call a tool. A restarted bridge is a new agent and does not own its
-  predecessor's panes. Every command an agent runs is logged at info level
-  with the agent, its label, the kind, the target and whether it was allowed,
-  denied (and why) or failed. The label is the MCP client's own name, cut to
-  32 characters, with every character that is not alphanumeric, ASCII
-  punctuation or a plain space replaced by U+FFFD. An agent's `list-panes`
-  shows each pane's creator and, while that agent is connected, its label.
+- An agent is one bridge connection, and the server numbers agents in the order
+  they first call a tool. A restarted bridge is a new agent and does not own its
+  predecessor's panes. Every command an agent runs is logged at info level with
+  the agent, its label, the kind, the target and whether it was allowed, denied
+  (and why) or failed. The label is the MCP client's own name, cut to 32
+  characters, with every character that is not alphanumeric, ASCII punctuation
+  or a plain space replaced by U+FFFD. An agent's `list-panes` shows each pane's
+  creator and, while that agent is connected, its label.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
 - `request` means the user must confirm. The confirmation prompt does not exist
   yet, so requests are denied with the reason `needs the user's confirmation,
   which flummux cannot ask for yet`.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an
-  error. `input` is `"own-panes"` (the default), `"confirm"` (own panes
-  allowed, others need confirmation, and are denied until the prompt exists)
-  or `"any"`. An agent types with the `send-keys` tool. One call is judged
-  once and typed whole, or refused with nothing typed. A refusal names the
-  setting, for example `pane.input denied: agents may only type into panes they
-  created ([agents] input = "own-panes")`. A call holds at most 1024 items and
-  at most what a pane's input queue holds (16 MiB). A pane whose queue is full
-  is busy.
+  error. `input` is `"own-panes"` (the default), `"confirm"` (own panes allowed,
+  others need confirmation, and are denied until the prompt exists) or `"any"`.
+  An agent types with the `send-keys` tool. One call is judged once and typed
+  whole, or refused with nothing typed. A refusal ends by naming the setting,
+  like `([agents] input = "own-panes")`. A call may hold only so many items, and
+  the bytes it types may not exceed what a pane's input queue holds: the bound
+  is on the bytes typed, so a key counts as the bytes it sends, and the error
+  for a call over either bound names it. A pane whose queue is full is busy:
+  nothing was typed, and the call can be retried.
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
   unconfirmed. Listing it in `allow` is an error. It is denied until the
@@ -708,10 +709,10 @@ not cover the command line: see
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane | dangerous: denied | dangerous: denied |
 | `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
-| `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the agents' `zoom-pane` tool, and a `split-window`, `resize-pane`, `kill-pane` or `break-pane` that would unzoom | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
+| `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane` or `break-pane` that would unzoom | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
-| `pane.scroll` | the mouse wheel over history, the agents' `scroll-pane` tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
@@ -723,14 +724,14 @@ not cover the command line: see
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` agent tool | safe: allowed | dangerous: denied (a pane can show secrets) |
 
 Keys, the mouse and the command line run as you and are never checked: the
-"Reached by" column says what an agent's tool would be doing. An agent's tool
-has the name of the command, plus `zoom-pane` and `scroll-pane`;
-`client.attach` and `client.resize` have no tool. Its `display-message` and
-`detach-client` reach every client attached to a session, and the policy
-judges each one. Its `source-file` is refused until the confirmation prompt
-exists. The session and window kinds are judged by every pane inside, as
-`pane.zoom` is judged by the panes it hides or reveals: one pane the agent did
-not create makes them dangerous.
+"Reached by" column says what an agent's tool would be doing. An agent tool has
+the name of the command, plus `zoom-pane` and `scroll-pane`; `client.attach` and
+`client.resize` have no tool. The `display-message` and `detach-client` tools
+reach every client attached to a session, and the policy judges each one. The
+`source-file` tool is refused until the confirmation prompt exists. The session
+and window kinds are judged by every pane inside, as `pane.zoom` is judged by
+the panes it hides or reveals: one pane the agent did not create makes them
+dangerous.
 
 An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
 would unzoom a window is checked as `pane.zoom` on the zoomed pane. A program

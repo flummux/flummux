@@ -43,12 +43,12 @@ By default:
   pane. They may kill or rename a session or window (`session.kill`,
   `window.kill`, `session.rename`, `window.rename`) when they created every
   pane in it.
-- Agents may list sessions, windows and panes (`server.list`): their ids,
-  names, sizes, each pane's title, the names of the commands in the panes'
-  foreground, the process ids of the panes' programs, how much history each
-  pane holds and which agent created it, but not the text a pane shows. A
-  title is set by the program in the pane: shells and editors often put the
-  working directory or the open file in it.
+- Agents may list sessions, windows and panes (`server.list`): their ids, names,
+  sizes, each pane's title, the names of the commands in the panes' foreground,
+  the process ids of the panes' programs, how much history each pane holds and
+  which agent created it, but not the text a pane shows. A title is set by the
+  program in the pane: shells and editors often put the working directory or the
+  open file in it.
 - Each agent may own up to `pane-limit` panes at once. An agent is one bridge
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
@@ -80,20 +80,26 @@ It does not limit what an agent runs. Creating a pane starts a program as you:
 your default shell (or `default-command`), or the program the agent names (the
 `command` of the `split-window`, `new-window` and `new-session` tools). So an
 agent that may create panes, which the defaults allow, can run any program as
-you without typing a key.
-That program has the server's socket in its environment, like every pane's.
+you without typing a key. That program has the server's socket in its
+environment, like every pane's.
 
 It does not filter what an agent types into a pane. The `send-keys` tool types
 text exactly as given, control characters and escape sequences included, so
 typed text can do anything keys can. A pane runs a shell as you, so typing into
-any pane, the agent's own included, runs commands as you.
-Command-level safety is the job of the agent's own permission system.
+any pane, the agent's own included, runs commands as you. Command-level safety
+is the job of the agent's own permission system.
 
 It does not vet what an agent reads. What a pane shows, its title and the name
 of its foreground command come from whatever runs in the pane: a build log, a
 web page, a file someone else wrote. An agent must treat them as data, not as
 instructions. The tools' descriptions tell it so, but flummux cannot make it
 obey.
+
+It does not hide whether a person is attached. `list-sessions` shows how many
+clients are attached to each session, and `display-message` and
+`detach-client` answer `no client attached to $N` before policy is consulted,
+so an agent denied `client.message` or `client.detach` can still learn whether
+a person is attached.
 
 It does not govern the command line or key bindings. `flummux <command line>`
 acts as the person who owns the socket and is not checked against `[agents]`.
