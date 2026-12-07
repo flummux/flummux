@@ -13,6 +13,9 @@ fn owned(text: String) -> Value<'static> {
     Value::Text(Cow::Owned(text))
 }
 
+/// A count in decimal. Every count the rows hold fits a `u64` on the
+/// platforms flummux supports; if one ever did not, it would print as
+/// `u64::MAX`, and no value is ever left out.
 fn number(number: impl TryInto<u64>) -> Value<'static> {
     Value::Number(number.try_into().unwrap_or(u64::MAX))
 }
