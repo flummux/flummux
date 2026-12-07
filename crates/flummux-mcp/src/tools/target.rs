@@ -69,6 +69,34 @@ macro_rules! target_tool {
     };
 }
 
+/// Defines a tool that takes a `target` and starts the caller's `command` in
+/// a new pane, as [`target_tool!`] does. The parameters' `command` and `cwd`
+/// are checked before the request is made from the target, the parameters
+/// and the checked pair. The tool is declared destructive
+/// ([`Hints::DESTROYS`](crate::tools::Hints::DESTROYS)): the command runs as
+/// the user, and what it does cannot be taken back.
+macro_rules! spawn_tool {
+    (
+        $tool:ident, $name:literal, $params:ty, $description:expr,
+        reply: $reply:expr,
+        |$target:ident, $args:ident, $command:ident, $cwd:ident| $request:expr
+    ) => {
+        target_tool!(
+            $tool,
+            $name,
+            $params,
+            $description,
+            reply: $reply,
+            hints: crate::tools::Hints::DESTROYS,
+            |$target, $args| {
+                let ($command, $cwd) =
+                    crate::tools::actions::params::check_spawn($args.command, $args.cwd)?;
+                $request
+            }
+        );
+    };
+}
+
 /// What a description says of a missing `target`, so that every tool that
 /// would act on a pane, or what holds one, the agent did not create says it
 /// the same way: `pane`, or `"window"` or `"session"`.
