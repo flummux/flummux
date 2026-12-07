@@ -15,6 +15,7 @@ use crate::settings::SettingsError;
 const NEEDS_CONFIRMATION: &str = "needs the user's confirmation, which flummux cannot ask for yet";
 
 /// What an agent may do with a kind when the config says nothing about it.
+/// [`CommandKind::access`] gives each kind's class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
     /// Allowed.
@@ -28,27 +29,6 @@ pub(crate) enum Access {
     Input,
     /// Denied unless the config requests it, and never allowed outright.
     ConfirmOnly,
-}
-
-/// The default access class of `kind`. The only place a kind's class is
-/// written.
-pub(crate) fn access(kind: CommandKind) -> Access {
-    match kind {
-        CommandKind::NewSession | CommandKind::SplitPane | CommandKind::NewWindow => Access::Safe,
-        CommandKind::AttachClient
-        | CommandKind::DetachClient
-        | CommandKind::ResizeClient
-        | CommandKind::SelectPane
-        | CommandKind::SelectWindow
-        | CommandKind::DisplayMessage => Access::Dangerous,
-        CommandKind::ResizePane
-        | CommandKind::ZoomPane
-        | CommandKind::ScrollPane
-        | CommandKind::BreakPane
-        | CommandKind::KillPane => Access::OwnPanes,
-        CommandKind::SendInput => Access::Input,
-        CommandKind::SourceFile => Access::ConfirmOnly,
-    }
 }
 
 /// How the config overrides a kind's default.
@@ -65,7 +45,7 @@ pub(crate) enum Rule {
 /// What agents may do. Humans are never restricted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Policy {
-    /// Overrides of the defaults in [`access`].
+    /// Overrides of the defaults in [`CommandKind::access`].
     rules: BTreeMap<CommandKind, Rule>,
     /// Which panes agents may type into.
     input: InputMode,
@@ -80,8 +60,9 @@ impl Policy {
     /// type into, resize, scroll, break out and close the panes they
     /// created, but not anyone else's. They may zoom in only when they
     /// created every pane the zoom hides, or the window's only pane, and
-    /// zoom out only when they created the zoomed pane. Everything else is
-    /// refused.
+    /// zoom out only when they created the zoomed pane, and may kill or
+    /// rename a session or window only when they created every pane in it.
+    /// Everything else is refused.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn safe() -> Policy {
@@ -134,7 +115,7 @@ impl Policy {
                     });
                 }
                 if rule == Rule::Allow
-                    && matches!(access(kind), Access::Dangerous | Access::OwnPanes)
+                    && matches!(kind.access(), Access::Dangerous | Access::OwnPanes)
                     && !allowed.contains(&name.as_str())
                 {
                     allowed.push(name.as_str());
@@ -190,7 +171,7 @@ fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, Setting
             listable_kinds()
         ))
     })?;
-    match access(kind) {
+    match kind.access() {
         Access::Input => Err(error(format!(
             "\"{name}\" is governed by `input` in [agents], not by this list"
         ))),
@@ -206,7 +187,7 @@ fn list_entry(list: &str, rule: Rule, name: &str) -> Result<CommandKind, Setting
 fn listable_kinds() -> String {
     let mut names: Vec<String> = CommandKind::ALL
         .into_iter()
-        .filter(|kind| access(*kind) != Access::Input)
+        .filter(|kind| kind.access() != Access::Input)
         .map(|kind| kind.to_string())
         .collect();
     names.sort();
@@ -223,7 +204,8 @@ pub struct Denied {
 }
 
 /// The agent that created every pane a check is about. `None` when a person
-/// created one, two agents did, or the pane does not exist.
+/// created one, two agents did, or the pane, window or session does not
+/// exist.
 ///
 /// A named type because `Option<Option<AgentId>>` trips
 /// `clippy::option_option`.
@@ -249,7 +231,7 @@ pub(crate) fn check(
     };
     let denied = |reason| Err(Denied { kind, reason });
     let own = pane_owner == Some(PaneOwner(Some(*id)));
-    match (access(kind), policy.rules.get(&kind)) {
+    match (kind.access(), policy.rules.get(&kind)) {
         (Access::Input, _) => match policy.input {
             InputMode::Any => Ok(()),
             _ if own => Ok(()),
@@ -336,8 +318,17 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::KillPane => {
             "agents may not close a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::KillSession | CommandKind::KillWindow => {
+            "agents may not close a session or window with a pane they did not create unless allowed in [agents] allow"
+        }
+        CommandKind::RenameSession | CommandKind::RenameWindow => {
+            "agents may not rename a session or window with a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
+        }
+        CommandKind::KillServer => {
+            "agents may not stop the server unless allowed in [agents] allow"
         }
         _ => "agents may not control clients unless allowed in [agents] allow",
     }
@@ -350,13 +341,14 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 6] = [
+    const DANGEROUS_ONLY: [CommandKind; 7] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
         CommandKind::SelectPane,
         CommandKind::SelectWindow,
         CommandKind::DisplayMessage,
+        CommandKind::KillServer,
     ];
 
     const SAFE: [CommandKind; 3] = [
@@ -365,12 +357,16 @@ mod tests {
         CommandKind::NewWindow,
     ];
 
-    const OWN_PANES: [CommandKind; 5] = [
+    const OWN_PANES: [CommandKind; 9] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
         CommandKind::BreakPane,
         CommandKind::KillPane,
+        CommandKind::KillSession,
+        CommandKind::KillWindow,
+        CommandKind::RenameSession,
+        CommandKind::RenameWindow,
     ];
 
     /// Panes agent 1 created.
@@ -493,6 +489,7 @@ mod tests {
         agent_select_pane_denied_in_safe_mode_allowed_when_dangerous: SelectPane,
         agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
         agent_display_message_denied_by_default: DisplayMessage,
+        agent_kill_server_denied_by_default_allowed_when_listed: KillServer,
     });
 
     kind_tests!(assert_own_panes_only {
@@ -501,6 +498,14 @@ mod tests {
         agent_scroll_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ScrollPane,
         agent_break_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: BreakPane,
         agent_kill_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: KillPane,
+    });
+
+    kind_tests!(assert_own_panes_only {
+        agent_kill_session_allowed_on_own_panes_denied_on_others_allowed_when_listed: KillSession,
+        agent_kill_window_allowed_on_own_panes_denied_on_others_allowed_when_listed: KillWindow,
+        agent_rename_session_allowed_on_own_panes_denied_on_others_allowed_when_listed:
+            RenameSession,
+        agent_rename_window_allowed_on_own_panes_denied_on_others_allowed_when_listed: RenameWindow,
     });
 
     #[test]
@@ -514,26 +519,50 @@ mod tests {
         }
     }
 
+    /// Asserts that each of `kinds`, run by agent 1 on a person's pane, is
+    /// denied with `reason`.
+    fn assert_denied_on_a_persons(kinds: &[CommandKind], reason: &str) {
+        for &kind in kinds {
+            let denied = check(&Policy::safe(), &agent(1), kind, A_PERSONS);
+            assert_eq!(denied.map_err(|d| d.reason), Err(reason), "{kind}");
+        }
+    }
+
     #[test]
     fn changes_to_others_panes_are_denied_with_their_own_reason() {
-        let reason_on_a_persons =
-            |kind| check(&Policy::safe(), &agent(1), kind, A_PERSONS).map_err(|d: Denied| d.reason);
-        for kind in [
-            CommandKind::ResizePane,
-            CommandKind::ZoomPane,
-            CommandKind::ScrollPane,
-            CommandKind::BreakPane,
-        ] {
-            assert_eq!(
-                reason_on_a_persons(kind),
-                Err(
-                    "agents may not change a pane they did not create unless allowed in [agents] allow"
-                )
-            );
-        }
+        assert_denied_on_a_persons(
+            &[
+                CommandKind::ResizePane,
+                CommandKind::ZoomPane,
+                CommandKind::ScrollPane,
+                CommandKind::BreakPane,
+            ],
+            "agents may not change a pane they did not create unless allowed in [agents] allow",
+        );
+        assert_denied_on_a_persons(
+            &[CommandKind::KillPane],
+            "agents may not close a pane they did not create unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
+    fn kills_and_renames_of_what_others_made_are_denied_with_their_own_reason() {
+        assert_denied_on_a_persons(
+            &[CommandKind::KillSession, CommandKind::KillWindow],
+            "agents may not close a session or window with a pane they did not create unless allowed in [agents] allow",
+        );
+        assert_denied_on_a_persons(
+            &[CommandKind::RenameSession, CommandKind::RenameWindow],
+            "agents may not rename a session or window with a pane they did not create unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
+    fn stopping_the_server_is_denied_with_its_own_reason() {
+        let denied = check(&Policy::safe(), &agent(1), CommandKind::KillServer, None);
         assert_eq!(
-            reason_on_a_persons(CommandKind::KillPane),
-            Err("agents may not close a pane they did not create unless allowed in [agents] allow")
+            denied.map_err(|d| d.reason),
+            Err("agents may not stop the server unless allowed in [agents] allow")
         );
     }
 
@@ -616,13 +645,18 @@ mod tests {
                 "pane.scroll",
                 "client.message",
                 "config.reload",
+                "session.kill",
+                "window.kill",
+                "session.rename",
+                "window.rename",
+                "server.kill",
             ]
         );
     }
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.resize, pane.scroll, pane.split, pane.zoom, session.new, window.focus, window.new"
+            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
         )
     }
 

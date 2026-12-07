@@ -24,9 +24,9 @@ error. A missing `-f` file is.
 **When it is read.** The server reads the file when it starts. `-f` only
 matters for the command that starts the server. If a server is already
 running, `-f` is ignored, as in tmux. To try another file, start a second
-server with `-L name`, which has its own socket. There is no command to stop a
-server yet: it exits by itself when its last session has ended and no client is
-attached.
+server with `-L name`, which has its own socket. To stop a server, run `flummux
+kill-server` (with `-L name` for a named one). It also exits by itself when its
+last session has ended and no client is attached.
 
 **Bad files are refused.** Before starting a server, `flummux` checks the file
 and prints the problem. It does not start a server with a bad config. See
@@ -322,8 +322,9 @@ for at least 1 ms so that reports split across two reads stay whole.
 AI agents are subject to a policy that is safe by default. They may create
 sessions, windows and panes, and type into, resize, scroll, break out and close
 panes they created. They may zoom a window when they created every pane the
-zoom hides, or unzoom it when they created the zoomed pane. They may not move
-your focus, change or close your panes, or control your terminal. A pane an
+zoom hides, or unzoom it when they created the zoomed pane, and kill or
+rename a session or window when they created every pane in it. They may not
+move your focus, change or close your panes, or control your terminal. A pane an
 agent creates runs a program as you (your shell, or a program the agent
 names), so the policy is not a sandbox. It covers what an agent does through
 its flummux tools, not what a shell in a pane can run with the `flummux`
@@ -363,7 +364,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill"]
+deny = ["session.new", "window.new", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill", "session.kill", "window.kill", "session.rename", "window.rename"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as

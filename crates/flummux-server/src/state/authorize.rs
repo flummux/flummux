@@ -3,12 +3,13 @@
 
 use super::State;
 use crate::command::{Actor, Command, CommandError, CommandTarget};
-use crate::model::{AgentId, PaneId, WindowId};
+use crate::model::{AgentId, Pane, PaneId, SessionId, Window, WindowId};
 use crate::policy::{self, PaneOwner};
 
 impl State {
     /// Refuses `cmd` unless `actor` may run it: its own kind on the panes it
-    /// alters, then the focus move it makes, then the unzoom that splitting,
+    /// alters (every pane inside a session or window it kills or renames),
+    /// then the focus move it makes, then the unzoom that splitting,
     /// resizing, killing or breaking out a pane causes, then the panes it
     /// adds. The only place the server asks `policy`.
     ///
@@ -49,15 +50,23 @@ impl State {
     }
 
     /// Who created every pane `cmd` alters, for the kinds whose policy
-    /// depends on it. There are two paths: a command whose
-    /// [`Command::target`] is a pane is judged by that pane's owner, and
+    /// depends on it. There are three paths: a command whose
+    /// [`Command::target`] is a pane is judged by that pane's owner,
     /// `ZoomPane`, whose target is a window, by [`Self::zoom_owner`] of the
-    /// panes the zoom changes. A split has no owner here, because the pane it
-    /// splits is not altered.
+    /// panes the zoom changes, and the session and window kills and renames
+    /// by [`Self::session_owner`] or [`Self::window_owner`] of every pane
+    /// inside. A split has no owner here, because the pane it splits is not
+    /// altered.
     fn target_owner(&self, cmd: &Command) -> Option<PaneOwner> {
         match (cmd, cmd.target()) {
             (Command::SplitPane { .. }, _) => None,
             (Command::ZoomPane { window }, _) => Some(self.zoom_owner(*window)),
+            (Command::KillSession { session } | Command::RenameSession { session, .. }, _) => {
+                Some(self.session_owner(*session))
+            }
+            (Command::KillWindow { window } | Command::RenameWindow { window, .. }, _) => {
+                Some(self.window_owner(*window))
+            }
             (_, Some(CommandTarget::Pane(pane))) => Some(self.owner_of(pane)),
             _ => None,
         }
@@ -68,23 +77,41 @@ impl State {
     /// active one. A window with one pane, which zooming leaves as it is,
     /// is judged by that pane.
     fn zoom_owner(&self, window: WindowId) -> PaneOwner {
-        let found = self
-            .sessions
-            .values()
-            .find_map(|session| session.windows.get(&window));
-        let Some(found) = found else {
+        let Some(found) = self.find_window(window) else {
             return PaneOwner(None);
         };
         if found.zoomed || found.panes.len() < 2 {
             return self.owner_of(found.active);
         }
-        let mut hidden = found
-            .panes
+        sole_owner(found.panes.values().filter(|pane| pane.id != found.active))
+    }
+
+    /// Who created every pane of `window`; unowned when it does not exist.
+    fn window_owner(&self, window: WindowId) -> PaneOwner {
+        self.find_window(window)
+            .map_or(PaneOwner(None), |found| sole_owner(found.panes.values()))
+    }
+
+    /// Who created every pane of every window of `session`; unowned when it
+    /// does not exist.
+    fn session_owner(&self, session: SessionId) -> PaneOwner {
+        self.sessions
+            .get(&session)
+            .map_or(PaneOwner(None), |found| {
+                sole_owner(
+                    found
+                        .windows
+                        .values()
+                        .flat_map(|window| window.panes.values()),
+                )
+            })
+    }
+
+    /// Window `id`, in whichever session holds it.
+    fn find_window(&self, id: WindowId) -> Option<&Window> {
+        self.sessions
             .values()
-            .filter(|pane| pane.id != found.active)
-            .map(|pane| pane.owner);
-        let first = hidden.next().flatten();
-        PaneOwner(first.filter(|agent| hidden.all(|owner| owner == Some(*agent))))
+            .find_map(|session| session.windows.get(&id))
     }
 
     /// How many live panes, in every session, `agent` created.
@@ -105,4 +132,11 @@ impl State {
             .and_then(|loc| self.window(loc)?.panes.get(&pane)?.owner);
         PaneOwner(owner)
     }
+}
+
+/// The agent that created every one of `panes`; unowned when there are none,
+/// a person created one, or two agents did.
+fn sole_owner<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> PaneOwner {
+    let first = panes.next().and_then(|pane| pane.owner);
+    PaneOwner(first.filter(|agent| panes.all(|pane| pane.owner == Some(*agent))))
 }

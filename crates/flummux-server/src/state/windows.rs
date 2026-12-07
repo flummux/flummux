@@ -1,4 +1,5 @@
-//! Opening windows, and closing them when their last pane exits.
+//! Opening windows, and closing them when their last pane exits or they
+//! are killed.
 
 use std::collections::BTreeSet;
 
@@ -91,10 +92,10 @@ impl State {
         Ok(Outcome::WindowSelected { window })
     }
 
-    /// Removes the window at `loc`, whose last pane exited. If it was
-    /// active, the session falls back to its last window, otherwise the
-    /// nearest lower index, otherwise the nearest higher one; with no
-    /// windows left the session ends. With `renumber-windows` the rest are
+    /// Removes the window at `loc`, whose last pane exited or which was
+    /// killed, dropping its panes. If it was active, the session falls back
+    /// to its last window, otherwise the nearest lower index, otherwise the
+    /// nearest higher one; with no windows left the session ends. With `renumber-windows` the rest are
     /// then renumbered from `base-index`. Returns whether it ended.
     pub(super) fn remove_window(&mut self, loc: PaneLoc) -> bool {
         let options = self.config.windows;
@@ -204,11 +205,11 @@ pub(super) fn select(session: &mut Session, window: WindowId) {
 mod tests {
     use crate::outbox::OutboxReceiver;
     use flummux_config::InputMode;
-    use flummux_protocol::{DetachReason, ServerMessage, Size};
+    use flummux_protocol::Size;
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, denied_kind, drain, human, new_window,
+        agent, assert_session_ended, denied_kind, human, new_window,
     };
     use super::*;
     use crate::command::{Axis, CommandKind};
@@ -373,15 +374,6 @@ mod tests {
         assert!(h.state.pane_exited(P0));
         assert_session_ended(&h, &mut rx);
         assert!(!h.state.pane_exited(P0));
-    }
-
-    /// Asserts the session is gone and `rx`'s client was told why.
-    fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
-        let detached = ServerMessage::Detached {
-            reason: DetachReason::SessionExited,
-        };
-        assert!(drain(rx).contains(&detached));
-        assert!(h.state.sessions.is_empty());
     }
 
     #[test]

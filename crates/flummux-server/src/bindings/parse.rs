@@ -2,6 +2,7 @@
 //! bindings.
 
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use super::scan::Scanned;
 use super::target::TargetError;
@@ -186,7 +187,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 17] = [
+const SPECS: [Spec; 22] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -247,9 +248,62 @@ const SPECS: [Spec; 17] = [
         "killp",
         Spec {
             valued: &["-t"],
-            ..plain("kill-pane", Build::Fallible(build_kill_pane))
+            ..plain(
+                "kill-pane",
+                Build::Fallible(|_, s| Ok(Binding::KillPane(optional_target(s)?))),
+            )
         },
     ),
+    Spec {
+        valued: &["-t"],
+        ..plain(
+            "kill-session",
+            Build::Fallible(|_, s| Ok(Binding::KillSession(optional_target(s)?))),
+        )
+    },
+    aliased(
+        "killw",
+        Spec {
+            valued: &["-t"],
+            ..plain(
+                "kill-window",
+                Build::Fallible(|_, s| Ok(Binding::KillWindow(optional_target(s)?))),
+            )
+        },
+    ),
+    aliased(
+        "rename",
+        Spec {
+            valued: &["-t"],
+            positionals: 1,
+            ..plain(
+                "rename-session",
+                Build::Fallible(|spec, s| {
+                    Ok(Binding::RenameSession {
+                        target: optional_target(s)?,
+                        name: name_argument(spec, s)?,
+                    })
+                }),
+            )
+        },
+    ),
+    aliased(
+        "renamew",
+        Spec {
+            valued: &["-t"],
+            positionals: 1,
+            ..plain(
+                "rename-window",
+                Build::Fallible(|spec, s| {
+                    Ok(Binding::RenameWindow {
+                        target: optional_target(s)?,
+                        name: name_argument(spec, s)?,
+                    })
+                }),
+            )
+        },
+    ),
+    fixed("kill-server", |_| Binding::KillServer),
     aliased(
         "breakp",
         Spec {
@@ -321,10 +375,20 @@ fn build_select_window(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comman
     Ok(Binding::SelectWindowAt(target.parse()?))
 }
 
-/// `kill-pane [-t PANE]`.
-fn build_kill_pane(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let target = scanned.value("-t").map(str::parse).transpose()?;
-    Ok(Binding::KillPane(target))
+/// The target the `-t` flag names, if it is given.
+fn optional_target<T: FromStr<Err = TargetError>>(
+    scanned: &Scanned,
+) -> Result<Option<T>, CommandLineError> {
+    Ok(scanned.value("-t").map(str::parse).transpose()?)
+}
+
+/// The name a rename command's one positional argument gives.
+fn name_argument(spec: &Spec, scanned: &Scanned) -> Result<String, CommandLineError> {
+    scanned
+        .positional
+        .first()
+        .cloned()
+        .ok_or_else(|| spec.needs("NAME"))
 }
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
@@ -453,7 +517,7 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
 mod tests {
     use super::super::target::{PaneRef, SessionRef, WindowRef};
     use super::*;
-    use crate::model::PaneId;
+    use crate::model::{PaneId, SessionId, WindowId};
 
     fn path(p: &str) -> PathBuf {
         PathBuf::from(p)
@@ -535,6 +599,47 @@ mod tests {
                 Binding::SourceFile(Some(path("/c d.toml"))),
             ),
             ("  detach-client  ", Detach),
+            ("kill-server", Binding::KillServer),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn parses_session_and_window_commands() {
+        let table = [
+            ("kill-session", Binding::KillSession(None)),
+            (
+                "kill-session -t =a",
+                Binding::KillSession(Some(SessionRef::Name("a".into()))),
+            ),
+            ("kill-window", Binding::KillWindow(None)),
+            (
+                "kill-window -t :3",
+                Binding::KillWindow(Some(current_index(3))),
+            ),
+            (
+                "rename-session x",
+                Binding::RenameSession {
+                    target: None,
+                    name: "x".into(),
+                },
+            ),
+            (
+                "rename-session -t $1 'a b'",
+                Binding::RenameSession {
+                    target: Some(SessionRef::Id(SessionId(1))),
+                    name: "a b".into(),
+                },
+            ),
+            (
+                "rename-window -t @2 -- -n",
+                Binding::RenameWindow {
+                    target: Some(WindowRef::Id(WindowId(2))),
+                    name: "-n".into(),
+                },
+            ),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
@@ -581,6 +686,13 @@ mod tests {
             parse_command("select-pane -t :.x"),
             Err(bad("select-pane", ":.x"))
         );
+        assert_eq!(message("rename-session"), "rename-session needs NAME");
+        assert_eq!(
+            parse_command("rename-window a b"),
+            Err(bad("rename-window", "b"))
+        );
+        assert_eq!(message("kill-session -t $x"), "invalid id in target \"$x\"");
+        assert_eq!(message("kill-window -a"), "unknown flag -a for kill-window");
         assert_eq!(
             parse_command("source-file 'a"),
             Err(CommandLineError::UnterminatedQuote)
@@ -602,6 +714,10 @@ mod tests {
             parse_command("next-window extra"),
             Err(CommandLineError::BadArgument { .. })
         ));
+        assert_eq!(
+            parse_command("kill-server now"),
+            Err(bad("kill-server", "now"))
+        );
     }
 
     #[test]
@@ -626,6 +742,9 @@ mod tests {
             ("display hello", "display-message hello"),
             ("killp", "kill-pane"),
             ("killp -t %1", "kill-pane -t %1"),
+            ("killw -t :1", "kill-window -t :1"),
+            ("rename x", "rename-session x"),
+            ("renamew x", "rename-window x"),
             ("breakp", "break-pane"),
             ("breakp -d", "break-pane -d"),
             ("last", "last-window"),

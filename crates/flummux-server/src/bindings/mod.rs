@@ -45,6 +45,26 @@ pub(crate) enum Binding {
     ZoomPane,
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
+    /// Close the session a `-t` target names, or the client's.
+    KillSession(Option<SessionRef>),
+    /// Close the window a `-t` target names, or the client's active one.
+    KillWindow(Option<WindowRef>),
+    /// Rename the session a `-t` target names, or the client's.
+    RenameSession {
+        /// The session; the client's when `None`.
+        target: Option<SessionRef>,
+        /// Its new name.
+        name: String,
+    },
+    /// Rename the window a `-t` target names, or the client's active one.
+    RenameWindow {
+        /// The window; the client's active one when `None`.
+        target: Option<WindowRef>,
+        /// Its new name.
+        name: String,
+    },
+    /// Stop the server.
+    KillServer,
     /// Move the active pane into a window of its own, selecting it unless
     /// `focus` is false.
     BreakPane {
@@ -450,6 +470,21 @@ pub(crate) fn command_for(
             window: focus.window,
         },
         Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
+        Binding::KillSession(_) => Command::KillSession {
+            session: focus.session,
+        },
+        Binding::KillWindow(_) => Command::KillWindow {
+            window: focus.window,
+        },
+        Binding::RenameSession { ref name, .. } => Command::RenameSession {
+            session: focus.session,
+            name: name.clone(),
+        },
+        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
+            window: focus.window,
+            name: name.clone(),
+        },
+        Binding::KillServer => Command::KillServer,
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,
             focus: select,

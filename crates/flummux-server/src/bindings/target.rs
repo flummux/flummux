@@ -87,6 +87,16 @@ impl SessionRef {
                 .ok_or_else(|| CommandError::SessionNotFound(name.clone())),
         }
     }
+
+    /// Where this session's active window and pane are in `sessions`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`SessionRef::resolve`].
+    pub(crate) fn focus(&self, sessions: &Sessions) -> Result<Focus, CommandError> {
+        let id = self.resolve(sessions)?;
+        active(sessions.get(&id).ok_or(CommandError::UnknownSession(id))?)
+    }
 }
 
 /// A window, as a target names it.
@@ -178,10 +188,9 @@ impl WindowRef {
                 if let Some(found) = indexed {
                     return Ok(found);
                 }
-                let named = session.resolve(sessions).and_then(|id| {
-                    active(sessions.get(&id).ok_or(CommandError::UnknownSession(id))?)
-                });
-                named.map_err(|err| index.map_or(err, CommandError::WindowIndexNotFound))
+                session
+                    .focus(sessions)
+                    .map_err(|err| index.map_or(err, CommandError::WindowIndexNotFound))
             }
         }
     }

@@ -11,7 +11,7 @@ use crate::policy::Denied;
 const NOT_AVAILABLE: &str = "is not available from the command line";
 
 /// Runs `line` as command-line client `n` and returns its result.
-async fn run(
+pub(super) async fn run(
     rig: &Rig,
     n: u64,
     rx: &mut OutboxReceiver,
@@ -25,19 +25,19 @@ async fn run(
 /// Client 1 is attached to session `w` (pane 0). A command-line client 2
 /// makes session `b`, splits its pane 1 left/right and so owns panes 1 (left)
 /// and 2 (right, active).
-struct Fixture {
-    rig: Rig,
+pub(super) struct Fixture {
+    pub(super) rig: Rig,
     /// Client 1's outbox, kept open so the client stays registered.
-    _viewer: OutboxReceiver,
+    pub(super) viewer: OutboxReceiver,
     /// Client 2's outbox: where its results arrive.
-    cli: OutboxReceiver,
-    first: FakePane,
-    second: FakePane,
-    third: FakePane,
+    pub(super) cli: OutboxReceiver,
+    pub(super) first: FakePane,
+    pub(super) second: FakePane,
+    pub(super) third: FakePane,
 }
 
 impl Fixture {
-    async fn new() -> Fixture {
+    pub(super) async fn new() -> Fixture {
         let rig = Rig::start();
         let (viewer, first) = rig.create_with_pane().await;
         let mut cli = rig.connect(2, OUTBOX).await;
@@ -58,7 +58,7 @@ impl Fixture {
         let (second, third) = (rig.pane(PaneId(1)).await, rig.pane(PaneId(2)).await);
         Fixture {
             rig,
-            _viewer: viewer,
+            viewer,
             cli,
             first,
             second,
@@ -67,7 +67,7 @@ impl Fixture {
     }
 
     /// Runs `line` as client 2.
-    async fn run(&mut self, line: &[&str], pane: Option<u32>) -> Option<String> {
+    pub(super) async fn run(&mut self, line: &[&str], pane: Option<u32>) -> Option<String> {
         run(&self.rig, 2, &mut self.cli, line, pane).await
     }
 }
@@ -201,7 +201,7 @@ async fn cli_source_file_reports_a_bad_file() {
 }
 
 /// Client 1 attached to a one-pane session, and command-line client 2.
-async fn solo() -> (Rig, OutboxReceiver, FakePane, OutboxReceiver) {
+pub(super) async fn solo() -> (Rig, OutboxReceiver, FakePane, OutboxReceiver) {
     let rig = Rig::start();
     let (viewer, pane) = rig.create_with_pane().await;
     let cli = rig.connect(2, OUTBOX).await;

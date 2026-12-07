@@ -24,6 +24,10 @@ pub(super) struct PendingReload {
 /// it finished.
 const SUPERSEDED: &str = "superseded by a later source-file";
 
+/// What `source-file` tells a requester whose reload the server stopped
+/// before it finished.
+const SERVER_EXITED: &str = "server exited";
+
 /// What the server knows about its own configuration file and environment.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ReloadEnv {
@@ -77,6 +81,15 @@ impl State {
         }
         self.effects.push(Effect::LoadConfig { seq, source });
         Ok(Outcome::ReloadQueued)
+    }
+
+    /// Gives up the pending reload, if there is one, telling its requester
+    /// that the server exited. A result that arrives later finds nothing
+    /// pending and is not reported.
+    pub(super) fn abandon_reload(&mut self) {
+        if let Some(pending) = self.pending_reload.take() {
+            self.report(pending.requester, Err(SERVER_EXITED.to_owned()));
+        }
     }
 
     /// Tells `requester`, if there is one, how its request went: `Ok` with

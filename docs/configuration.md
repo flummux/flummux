@@ -266,10 +266,17 @@ a command line:
 | `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
+| `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
+| `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
+| `rename-session [-t SESSION] NAME` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches |
+| `rename-window [-t WINDOW] NAME` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows` |
+| `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered |
+
+None of these five has a key by default; bind them with `[bindings]`.
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
-`source`, `killp`, `breakp`, `display`, `last`, `lastp`, `next`, `prev` and
-`detach`.
+`source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
+`lastp`, `next`, `prev` and `detach`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -488,15 +495,16 @@ not cover the command line: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client` and `config` (`pane.zoom`, `pane.focus`,
+  `window`, `pane`, `client`, `config` and `server` (`pane.zoom`, `pane.focus`,
   `config.reload`). A kind is not a command line. A command, key, mouse
   action or agent tool exercises one kind, and sometimes a second as a side
   effect; [the table below](#kinds-and-their-defaults) says which. A denial
   starts with the kind exactly as the lists spell it. Each kind's rule is the
   list it appears in (`allow`, `request` or `deny`), else its default: safe
   kinds are allowed, dangerous kinds (controlling a client, moving a human's
-  focus, changing or closing a pane the agent did not create) are denied. So
-  `request` and `deny` can also tighten safe kinds.
+  focus, changing or closing a pane, a window or a session holding a pane the
+  agent did not create, stopping the server) are denied. So `request` and `deny` can also tighten
+  safe kinds.
 - `flummux attach` without a name picks the session you created or attached to
   most recently. A session an agent creates counts as the least recent, so a
   bare attach does not land you in it while another session is alive. If it is
@@ -535,7 +543,8 @@ not cover the command line: see
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
-  `pane.break`, `pane.kill`). For example `agents may run dangerous actions:
+  `pane.break`, `pane.kill`, `session.kill`, `window.kill`, `session.rename`,
+  `window.rename`). For example `agents may run dangerous actions:
   pane.focus, client.detach (set warning = false in [agents] to hide this)`.
   `warning = false` turns it off. The client that starts the server prints it to
   stderr and carries on; the server logs it at start and on every reload.
@@ -560,9 +569,17 @@ not cover the command line: see
 | `pane.scroll` | the mouse wheel over history | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
+| `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
+| `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
+| `session.rename` | `rename-session` (`rename`) | safe: allowed when the agent created every pane in the session | dangerous: denied |
+| `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
+| `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
-"Reached by" column says what an agent's tool would be doing.
+"Reached by" column says what an agent's tool would be doing. The session and
+window kinds are judged by every pane inside, as `pane.zoom` is judged by the
+panes it hides or reveals: one pane the agent did not create makes them
+dangerous.
 
 An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
 would unzoom a window is checked as `pane.zoom` on the zoomed pane. A program
@@ -635,7 +652,8 @@ it finds the server through `$FLUMMUX` and the pane through `$FLUMMUX_PANE`;
 there is no auto-start.
 `detach-client` and `send-prefix` are refused. `display-message` shows on the
 attached client of the target session with the highest id, and is an error if
-none is attached.
+none is attached. `flummux kill-server` stops the server even when it has no
+session, and exits 0 once the server has answered.
 
 ## Not supported yet
 
@@ -645,4 +663,5 @@ none is attached.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
   options (the features are not built)
 - `pane-base-index` (nothing shows pane indices)
-- `automatic-rename`: a window keeps the name of the program it started with
+- `automatic-rename`: a window keeps the name of the program it started with unless
+  `rename-window` changes it

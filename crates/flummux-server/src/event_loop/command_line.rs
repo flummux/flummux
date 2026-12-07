@@ -40,6 +40,8 @@ impl State {
     /// The result is the reply to send, except for a `source-file`, which
     /// replies once the file has been read, and a command that creates a
     /// pane, which replies once the pane's process has started or failed to.
+    /// A `kill-server`'s reply is queued before the server stops, so it
+    /// reaches the client before its connection closes.
     pub(super) fn command_line_request(
         &mut self,
         client: ClientId,
@@ -66,9 +68,7 @@ impl State {
         pane: Option<u32>,
     ) -> Result<Option<Outcome>, CommandLineFailure> {
         let binding = parse_args(args)?;
-        if let Binding::SourceFile(path) = binding {
-            let requester = Some(Requester::Cli(client));
-            let cmd = Command::SourceFile { path, requester };
+        if let Some(cmd) = unaimed(&binding, client) {
             return Ok(Some(self.dispatch(&human(client), cmd)?));
         }
         let focus = self.command_line_focus(pane)?;
@@ -99,6 +99,19 @@ impl State {
                 .ok_or(CommandError::PaneNotFound(pane)),
             None => self.default_focus().ok_or(CommandError::NoSessions),
         }
+    }
+}
+
+/// The command `binding` stands for when it needs no focus, so it runs
+/// even with no session or with `$FLUMMUX_PANE` naming a pane that has gone.
+fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
+    match binding {
+        Binding::SourceFile(path) => Some(Command::SourceFile {
+            path: path.clone(),
+            requester: Some(Requester::Cli(client)),
+        }),
+        Binding::KillServer => Some(Command::KillServer),
+        _ => None,
     }
 }
 

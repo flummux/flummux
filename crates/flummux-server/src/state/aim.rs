@@ -16,8 +16,18 @@ impl State {
     /// names that does not exist.
     pub(crate) fn aim(&self, binding: &Binding, current: Focus) -> Result<Focus, CommandError> {
         match binding {
-            Binding::SelectWindowAt(window) => window.resolve(&self.sessions, current.session),
             Binding::KillPane(Some(pane)) => pane.resolve(&self.sessions, current.session),
+            Binding::KillSession(Some(session))
+            | Binding::RenameSession {
+                target: Some(session),
+                ..
+            } => session.focus(&self.sessions),
+            Binding::SelectWindowAt(window)
+            | Binding::KillWindow(Some(window))
+            | Binding::RenameWindow {
+                target: Some(window),
+                ..
+            } => window.resolve(&self.sessions, current.session),
             _ => Ok(current),
         }
     }
@@ -27,7 +37,7 @@ impl State {
 mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
-    use crate::bindings::{PaneRef, WindowRef};
+    use crate::bindings::{PaneRef, SessionRef, WindowRef};
     use crate::command::Axis;
     use crate::model::{PaneId, SessionId, WindowId};
 
@@ -112,6 +122,60 @@ mod tests {
     }
 
     #[test]
+    fn kill_and_rename_aim_at_what_their_target_names() {
+        let (h, current, second) = targets();
+        let session = |text: &str| text.parse::<SessionRef>().unwrap();
+        let window = |text: &str| text.parse::<WindowRef>().unwrap();
+        let rename = |target| Binding::RenameSession {
+            target: Some(target),
+            name: "x".into(),
+        };
+        let aimed = |binding: Binding| {
+            h.state
+                .aim(&binding, current)
+                .map(|focus| (focus.session, focus.window, focus.pane))
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(
+            aimed(Binding::KillSession(Some(session("1")))),
+            Ok((SessionId(1), WindowId(2), P3))
+        );
+        assert_eq!(
+            aimed(rename(session("zzz"))),
+            Err("can't find session: zzz".to_owned())
+        );
+        assert_eq!(
+            aimed(rename(session("$9"))),
+            Err("can't find session: $9".to_owned())
+        );
+        assert_eq!(
+            aimed(Binding::KillWindow(Some(window(":1")))),
+            Ok((SessionId(0), second, P2))
+        );
+        let rename_window = |text: &str| Binding::RenameWindow {
+            target: Some(window(text)),
+            name: "x".into(),
+        };
+        assert_eq!(
+            aimed(rename_window("@9")),
+            Err("can't find window: @9".to_owned())
+        );
+        assert_eq!(
+            aimed(rename_window(":7")),
+            Err("can't find window: 7".to_owned())
+        );
+        for binding in [
+            Binding::KillSession(None),
+            Binding::RenameWindow {
+                target: None,
+                name: "x".into(),
+            },
+        ] {
+            assert_eq!(aimed(binding), Ok((SessionId(0), WindowId(0), P0)));
+        }
+    }
+
+    #[test]
     fn a_binding_without_a_target_keeps_its_focus() {
         let (h, current, _) = targets();
         for binding in [
@@ -142,6 +206,9 @@ mod tests {
         for text in tricky {
             if let Ok(pane) = text.parse::<PaneRef>() {
                 let _ = h.state.aim(&Binding::KillPane(Some(pane)), current);
+            }
+            if let Ok(session) = text.parse::<SessionRef>() {
+                let _ = h.state.aim(&Binding::KillSession(Some(session)), current);
             }
             if let Ok(window) = text.parse::<WindowRef>() {
                 let _ = h.state.aim(&Binding::SelectWindowAt(window), current);

@@ -45,11 +45,13 @@ mod events;
 mod focus;
 #[cfg(test)]
 mod harness;
+mod kill;
 mod mouse;
 mod output;
 mod owed;
 mod panes;
 mod reload;
+mod rename;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -127,6 +129,9 @@ pub(crate) struct State {
     input_backlog: usize,
     /// The clients owed a reply once a pane's start settles, by the pane.
     owed_replies: BTreeMap<PaneId, OwedReply>,
+    /// Set by [`State::stop_server`]: the event loop stops after the message
+    /// that set it.
+    stopping: bool,
 }
 
 impl State {
@@ -161,6 +166,7 @@ impl State {
             feed_budget: FEED_BUDGET,
             input_backlog: INPUT_BACKLOG,
             owed_replies: BTreeMap::new(),
+            stopping: false,
         }
     }
 
@@ -250,6 +256,11 @@ impl State {
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.display_message(client, text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
+            Command::KillSession { session } => self.kill_session(session),
+            Command::KillWindow { window } => self.kill_window(window),
+            Command::RenameSession { session, name } => self.rename_session(session, name),
+            Command::RenameWindow { window, name } => self.rename_window(window, name),
+            Command::KillServer => Ok(self.kill_server()),
         }
     }
 

@@ -216,9 +216,50 @@ fn prefix_key_can_be_rebound() {
     assert!(keys.is_prefix(0x01));
 }
 
+/// The commands the session and window bindings stand for, with and
+/// without a target, looking at `session` and `window`.
+fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Command)> {
+    let mut table = Vec::new();
+    for aimed in [false, true] {
+        let name = String::from("n");
+        let (target_session, target_window) = (
+            aimed.then_some(SessionRef::Id(SessionId(99))),
+            aimed.then_some(WindowRef::Id(WindowId(99))),
+        );
+        table.extend([
+            (
+                Binding::KillSession(target_session.clone()),
+                Command::KillSession { session },
+            ),
+            (
+                Binding::KillWindow(target_window.clone()),
+                Command::KillWindow { window },
+            ),
+            (
+                Binding::RenameSession {
+                    target: target_session,
+                    name: name.clone(),
+                },
+                Command::RenameSession {
+                    session,
+                    name: name.clone(),
+                },
+            ),
+            (
+                Binding::RenameWindow {
+                    target: target_window,
+                    name: name.clone(),
+                },
+                Command::RenameWindow { window, name },
+            ),
+        ]);
+    }
+    table
+}
+
 /// The commands every binding stands for when the client is `ClientId(9)`
 /// and looking at session `s`, window `w` and pane `p`.
-fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 12] {
+fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
     let (session, window, pane) = (SessionId(s), WindowId(w), PaneId(p));
     let open = |axis| Command::SplitPane {
         pane,
@@ -227,7 +268,7 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 12] {
         cwd: None,
         focus: true,
     };
-    [
+    let mut table = vec![
         (
             Binding::Detach,
             Command::DetachClient {
@@ -291,7 +332,10 @@ fn expected(s: u32, w: u32, p: u32) -> [(Binding, Command); 12] {
                 text: "hi".into(),
             },
         ),
-    ]
+        (Binding::KillServer, Command::KillServer),
+    ];
+    table.extend(kills_and_renames(session, window));
+    table
 }
 
 #[test]

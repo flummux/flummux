@@ -697,6 +697,7 @@ mod agent;
 mod cli;
 mod clients;
 mod keys;
+mod kill;
 mod lifecycle;
 mod message;
 mod pulse;

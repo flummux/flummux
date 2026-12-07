@@ -39,14 +39,17 @@ By default:
 - Agents may create sessions, windows and panes, and each new pane runs a
   program as you (see below). They may resize, scroll, break out and close the
   panes they created. They may zoom a window when they created every pane the
-  zoom hides, or unzoom it when they created the zoomed pane.
+  zoom hides, or unzoom it when they created the zoomed pane. They may kill or
+  rename a session or window (`session.kill`, `window.kill`,
+  `session.rename`, `window.rename`) when they created every pane in it.
 - Each agent may own up to `pane-limit` panes at once. An agent is one bridge
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
   not against a host that reconnects or runs several bridges.
 - Agents may not attach, detach or resize clients, move a person's focus
-  between panes or windows, change or close a pane they did not create, or
-  show messages on a person's screen.
+  between panes or windows, change or close a pane, or kill or rename a
+  session or window holding one, they did not create, show messages on a
+  person's screen, or stop the server.
 - Agents type only into panes they created (`input = "own-panes"`).
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
@@ -55,7 +58,8 @@ By default:
   is a config error.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
-  `pane.scroll`, `pane.break` and `pane.kill`, or `input = "any"`) produces a
+  `pane.scroll`, `pane.break`, `pane.kill`, `session.kill`, `window.kill`,
+  `session.rename` and `window.rename`, or `input = "any"`) produces a
   warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in

@@ -36,7 +36,18 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
 impl State {
     /// Handles one message. Nothing a client or pane sends can make this
     /// fail: problems are replied to or logged.
+    ///
+    /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
+    /// signal, or a `kill-server` from a command line, a key press or an
+    /// expired Escape. What the stop queued for the clients, a command
+    /// line's reply included, is sent before their connections close.
     pub(super) fn handle(&mut self, msg: StateMsg) -> Flow {
+        let flow = self.handle_message(msg);
+        if self.is_stopping() { Flow::Stop } else { flow }
+    }
+
+    /// Handles one message and returns how the loop goes on.
+    fn handle_message(&mut self, msg: StateMsg) -> Flow {
         match msg {
             StateMsg::ClientConnected { client, tx } => {
                 self.add_client(client, tx, UNATTACHED_SIZE);
@@ -89,7 +100,7 @@ impl State {
                 Flow::Continue
             }
             StateMsg::Shutdown => {
-                self.notify_shutdown();
+                self.stop_server();
                 Flow::Stop
             }
         }
