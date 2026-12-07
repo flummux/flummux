@@ -1,7 +1,7 @@
 //! `list-panes`: lists the panes of a window or session, or of every session.
 
 use crate::tools::read::listing_tool;
-use crate::tools::{IdKind, InvalidParams};
+use crate::tools::{IdKind, InvalidParams, excerpt};
 use flummux_protocol::{AgentRequest, PanesOf};
 
 listing_tool!(
@@ -36,8 +36,9 @@ fn panes_of(text: &str) -> Result<PanesOf, InvalidParams> {
         Ok(PanesOf::Session(Some(IdKind::Session.read(text)?)))
     } else {
         Err(InvalidParams(format!(
-            "{text:?} is not a window or session id: name a window like \"@3\" or a session \
-             like \"$3\""
+            "{:?} is not a window or session id: name a window like \"@3\" or a session \
+             like \"$3\"",
+            excerpt(text)
         )))
     }
 }

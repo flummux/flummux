@@ -1,7 +1,7 @@
 //! What the action tools share: targets, direction, and the checks on
 //! `command` and paths.
 
-use crate::tools::InvalidParams;
+use crate::tools::{InvalidParams, excerpt};
 use flummux_protocol::PaneDirection;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -69,7 +69,7 @@ pub(super) fn check_absolute(what: &str, path: Option<&Path>) -> Result<(), Inva
     match path.filter(|path| !path.is_absolute()) {
         Some(path) => Err(InvalidParams(format!(
             "{what} {} is relative: give an absolute path",
-            path.display()
+            excerpt(&path.to_string_lossy())
         ))),
         None => Ok(()),
     }

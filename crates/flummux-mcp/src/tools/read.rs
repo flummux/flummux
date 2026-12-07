@@ -164,6 +164,13 @@ mod tests {
     }
 
     #[test]
+    fn a_long_target_is_quoted_in_part() {
+        let text = crate::tools::test_support::long_text("x");
+        let args = json!({ "target": text });
+        crate::tools::test_support::assert_quoted_in_part(prepare::<ListPanes>(&args), &text);
+    }
+
+    #[test]
     fn scope_reads_target_and_all() {
         assert_eq!(scope(None, false).ok(), Some(Scope::Holding));
         assert_eq!(scope(Some("$1"), false).ok(), Some(Scope::Named("$1")));
