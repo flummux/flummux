@@ -664,8 +664,8 @@ not cover the command line: see
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes allowed,
   others need confirmation, and are denied until the prompt exists) or `"any"`.
   An agent types with the `send-keys` tool. One call is judged once and typed
-  whole, or refused with nothing typed. A refusal ends by naming the setting,
-  like `([agents] input = "own-panes")`. A call may hold only so many items, and
+  whole, or refused with nothing typed. A refusal names the setting, like
+  `([agents] input = "own-panes")`. A call may hold only so many items, and
   the bytes it types may not exceed what a pane's input queue holds: the bound
   is on the bytes typed, so a key counts as the bytes it sends, and the error
   for a call over either bound names it. A pane whose queue is full is busy:
