@@ -1,0 +1,62 @@
+//! The commands of the action requests that create a pane: a split, a new
+//! session and a new window.
+
+use std::path::PathBuf;
+
+use flummux_protocol::SplitAxis;
+
+use crate::command::{Axis, Command};
+use crate::event_loop::UNATTACHED_SIZE;
+use crate::model::{PaneId, SessionId};
+
+/// The command that splits `pane` along `axis`, starting `command` in `cwd`
+/// in the new pane, which becomes the window's active pane if `focus`.
+pub(super) fn split(
+    pane: PaneId,
+    axis: SplitAxis,
+    command: Option<Vec<String>>,
+    cwd: Option<PathBuf>,
+    focus: bool,
+) -> Command {
+    Command::SplitPane {
+        pane,
+        axis: match axis {
+            SplitAxis::LeftRight => Axis::LeftRight,
+            SplitAxis::TopBottom => Axis::TopBottom,
+        },
+        command,
+        cwd,
+        focus,
+    }
+}
+
+/// The command that starts session `name` detached, at the size a client
+/// has until it attaches, running `command` in `cwd`.
+pub(super) fn new_session(
+    name: Option<String>,
+    command: Option<Vec<String>>,
+    cwd: Option<PathBuf>,
+) -> Command {
+    Command::NewSession {
+        name,
+        command,
+        cwd,
+        size: UNATTACHED_SIZE,
+    }
+}
+
+/// The command that opens a window in `session` running `command` in `cwd`,
+/// which becomes the session's active window if `focus`.
+pub(super) fn new_window(
+    session: SessionId,
+    command: Option<Vec<String>>,
+    cwd: Option<PathBuf>,
+    focus: bool,
+) -> Command {
+    Command::NewWindow {
+        session,
+        command,
+        cwd,
+        focus,
+    }
+}

@@ -160,11 +160,40 @@ fn assert_pane(result: &CallToolResult, pane: &str) {
 async fn tools_list_shows_every_tool_with_its_schema() {
     let rig = start(None).await;
     let tools = rig.client.0.list_all_tools().await.unwrap();
-    assert!(tools.iter().any(|tool| tool.name == "split-window"));
+    for name in ["split-window", "new-session", "kill-server"] {
+        assert!(
+            tools.iter().any(|tool| tool.name == name),
+            "{name}: {tools:?}"
+        );
+    }
     for tool in &tools {
         assert_ne!(tool.description.as_deref().unwrap_or_default(), "");
         assert_eq!(tool.input_schema["type"], "object", "{tool:?}");
     }
+}
+
+#[tokio::test]
+async fn kill_server_is_done_then_the_bridge_ends() {
+    let Rig {
+        client,
+        mut peer,
+        bridge,
+    } = start(None).await;
+    let peer = async move {
+        peer.expect_hello().await;
+        let (id, request) = peer.expect_request().await;
+        assert_eq!(request, AgentRequest::KillServer);
+        peer.reply(id, Ok(AgentReply::Done)).await;
+        drop(peer);
+    };
+    let (result, ()) = tokio::join!(client.call("kill-server", json!({})), peer);
+    let result = result.unwrap();
+    assert_ne!(result.is_error, Some(true), "{result:?}");
+    assert_eq!(result.structured_content, Some(json!({})));
+    assert!(matches!(
+        ended(bridge).await,
+        Err(BridgeError::ServerClosed)
+    ));
 }
 
 #[tokio::test]

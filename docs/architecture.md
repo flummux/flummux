@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. One tool so far (`split-window`). |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool per command an agent may run: the multiplexer's actions, `send-keys`, `capture-pane` and the listings. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -100,7 +100,7 @@ Consequences:
 | `flummux-protocol` | IPC message types, version handshake, framing. Small and stable. |
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
-| `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. One tool so far. |
+| `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
 | `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |

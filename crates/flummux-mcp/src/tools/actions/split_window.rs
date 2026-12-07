@@ -1,13 +1,11 @@
 //! `split-window`: splits a pane and starts a command in the new pane.
 
-use crate::tools::{IdKind, InvalidParams, ReplyKind, Tool};
+use super::params::check_spawn;
+use crate::tools::ReplyKind;
 use flummux_protocol::{AgentRequest, SplitAxis};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
-
-/// The `split-window` tool.
-pub(crate) struct SplitWindow;
 
 /// Where to split, and what to run in the new pane.
 #[derive(Deserialize, JsonSchema)]
@@ -50,67 +48,46 @@ enum Direction {
     Horizontal,
 }
 
-impl Tool for SplitWindow {
-    const NAME: &'static str = "split-window";
-    const DESCRIPTION: &'static str = "Splits a flummux pane in two and starts a command in the new \
-        pane. Returns the new pane's id, like {\"pane\": \"%5\"}.";
-    const REPLY: ReplyKind = ReplyKind::PaneCreated;
-    type Params = Params;
+target_params!(Params => Pane);
 
-    fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
-        let no_program = params
-            .command
-            .as_ref()
-            .is_some_and(|command| command.first().is_none_or(String::is_empty));
-        if no_program {
-            return Err(InvalidParams(
-                "command is empty: name a program to run".to_owned(),
-            ));
-        }
-        if let Some(cwd) = params.cwd.as_ref().filter(|cwd| !cwd.is_absolute()) {
-            return Err(InvalidParams(format!(
-                "cwd {} is relative: give an absolute directory",
-                cwd.display()
-            )));
-        }
+target_tool!(
+    SplitWindow,
+    "split-window",
+    Params,
+    "Splits a flummux pane in two and starts a command in the new pane. Returns the new pane's id, \
+     like {\"pane\": \"%5\"}. Kind pane.split: allowed by default; focusing the new pane also \
+     needs pane.focus.",
+    ReplyKind::PaneCreated,
+    |target, params| {
+        let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::SplitPane {
-            pane: params
-                .target
-                .as_deref()
-                .map(|id| IdKind::Pane.read(id))
-                .transpose()?,
+            pane: target,
             axis: match params.direction {
                 Direction::Vertical => SplitAxis::TopBottom,
                 Direction::Horizontal => SplitAxis::LeftRight,
             },
-            command: params.command,
-            cwd: params.cwd,
+            command,
+            cwd,
             focus: params.focus,
         })
     }
-}
+);
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{InvalidParams, Prepared, Route, route};
+    use crate::tools::actions::tests;
+    use crate::tools::{InvalidParams, Prepared};
     use flummux_protocol::{AgentReply, AgentRequest, SplitAxis};
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    fn the_route() -> Route {
-        route::<SplitWindow>()
-    }
-
     fn prepare(args: &Value) -> Result<Prepared, InvalidParams> {
-        (the_route().prepare)(args.as_object().cloned().unwrap())
+        tests::prepare("split-window", args)
     }
 
     fn request(args: &Value) -> AgentRequest {
-        match prepare(args) {
-            Ok(prepared) => prepared.request,
-            Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
-        }
+        tests::request("split-window", args)
     }
 
     #[test]
@@ -183,7 +160,7 @@ mod tests {
 
     #[test]
     fn every_parameter_is_described() {
-        let tool = the_route().tool;
+        let tool = crate::tools::route::<SplitWindow>().tool;
         assert_eq!(tool.name, "split-window");
         let schema = &tool.input_schema;
         assert_eq!(schema.get("additionalProperties"), Some(&json!(false)));

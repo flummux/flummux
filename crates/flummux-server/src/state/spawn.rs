@@ -9,7 +9,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{ClientId, DroppedReplies, Highlight, Pane, PaneId, SessionId, visible_label};
+use crate::model::{DroppedReplies, Highlight, Pane, PaneId, SessionId, visible_label};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -145,7 +145,7 @@ impl State {
         let Some(loc) = self.locate(pane) else {
             return false;
         };
-        let clients = self.attached_to(loc.session);
+        let clients = self.clients_attached_to(loc.session);
         let last = self.sessions.get(&loc.session).is_some_and(|session| {
             session.windows.len() == 1
                 && session
@@ -167,18 +167,6 @@ impl State {
             }
         }
         ended
-    }
-
-    /// The clients attached to `session`, in id order.
-    fn attached_to(&self, session: SessionId) -> Vec<ClientId> {
-        let mut ids: Vec<ClientId> = self
-            .clients
-            .iter()
-            .filter(|(_, entry)| entry.attached == Some(session))
-            .map(|(&id, _)| id)
-            .collect();
-        ids.sort_unstable();
-        ids
     }
 
     /// Closes `pane`, whose process exited. A client owed a reply for its

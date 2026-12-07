@@ -1,0 +1,35 @@
+//! `source-file`: reloads the configuration, which an agent cannot yet do.
+
+use super::params::check_absolute;
+use crate::tools::{InvalidParams, ReplyKind, Tool};
+use flummux_protocol::AgentRequest;
+use rmcp::schemars::JsonSchema;
+use serde::Deserialize;
+use std::path::PathBuf;
+
+/// The `source-file` tool.
+pub(crate) struct SourceFile;
+
+/// Which file to load.
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Params {
+    /// The absolute path of the configuration file. Defaults to the file the
+    /// server started with.
+    path: Option<PathBuf>,
+}
+
+impl Tool for SourceFile {
+    const NAME: &'static str = "source-file";
+    const DESCRIPTION: &'static str = "Reloads flummux's configuration from a file. Kind \
+        config.reload: always refused for now, since a reload can change the policy that governs \
+        this agent, so it needs the person's confirmation, and flummux cannot ask for that yet.";
+    const REPLY: ReplyKind = ReplyKind::Done;
+    type Params = Params;
+
+    fn request(params: Params) -> Result<AgentRequest, InvalidParams> {
+        check_absolute("path", params.path.as_deref())?;
+        Ok(AgentRequest::SourceFile { path: params.path })
+    }
+}

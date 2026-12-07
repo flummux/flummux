@@ -10,7 +10,7 @@ use std::time::Duration;
 use flummux_protocol::{DetachReason, ServerMessage, TermModes};
 
 use super::State;
-use crate::model::{ClientEntry, ClientId, Focus, Highlight, HostModesSent, PaneId, SessionId};
+use crate::model::{ClientId, Focus, Highlight, HostModesSent, PaneId, SessionId, WindowId};
 use crate::outbox::{Delivery, OutboxSender};
 use crate::render::PULSE_TICKS;
 use crate::screen::PaneModes;
@@ -135,18 +135,23 @@ impl State {
         })
     }
 
+    /// The clients attached to `session`, in id order. Agents are never
+    /// attached, so are never listed.
+    pub(crate) fn clients_attached_to(&self, session: SessionId) -> Vec<ClientId> {
+        let mut ids: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.attached == Some(session))
+            .map(|(&id, _)| id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
     /// The client attached to `session` that connected last, which is where
     /// a command line's messages are shown.
     pub(crate) fn latest_client_of(&self, session: SessionId) -> Option<ClientId> {
-        let attached = |entry: &ClientEntry| entry.attached == Some(session);
-        let mut ids: Vec<_> = self
-            .clients
-            .iter()
-            .filter(|(_, entry)| attached(entry))
-            .map(|(id, _)| *id)
-            .collect();
-        ids.sort_unstable();
-        ids.pop()
+        self.clients_attached_to(session).pop()
     }
 
     /// Where a command aimed at `pane` runs: its window, and the session that
@@ -158,6 +163,12 @@ impl State {
             window: loc.window,
             pane,
         })
+    }
+
+    /// The session that holds `window`, if it exists.
+    pub(crate) fn session_of_window(&self, window: WindowId) -> Option<SessionId> {
+        self.window_in_session(window)
+            .map(|(session, _)| session.id)
     }
 
     /// Where a command aimed at no pane runs: the active pane of the active

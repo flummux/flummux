@@ -76,8 +76,9 @@ The kinds and their defaults are listed in
 
 It does not limit what an agent runs. Creating a pane starts a program as you:
 your default shell (or `default-command`), or the program the agent names (the
-`command` of the `split-window` tool). So an agent that may create panes,
-which the defaults allow, can run any program as you without typing a key.
+`command` of the `split-window`, `new-window` and `new-session` tools). So an
+agent that may create panes, which the defaults allow, can run any program as
+you without typing a key.
 That program has the server's socket in its environment, like every pane's.
 
 It does not filter what an agent types into a pane. The `send-keys` tool types

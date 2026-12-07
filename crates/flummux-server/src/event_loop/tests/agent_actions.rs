@@ -1,80 +1,633 @@
 //! The action requests an agent sends, mapped in `agent/actions.rs`.
 
-use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep};
+use std::path::PathBuf;
 
-use super::agent::{Scene, split};
+use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
+
+use super::agent::{Scene, agent};
+use super::wire::Wire;
 use super::*;
+use crate::pty::SpawnError;
 
-/// What an agent is told for a request this server cannot map yet.
-const UNSUPPORTED: &str = "this flummux server does not support this request yet";
+/// Why an agent may not resize, zoom, scroll or break another's pane.
+const CHANGE: &str =
+    "agents may not change a pane they did not create unless allowed in [agents] allow";
+/// Why an agent may not close another's pane.
+const CLOSE: &str =
+    "agents may not close a pane they did not create unless allowed in [agents] allow";
+/// Why an agent may not close a session or window with another's pane.
+const CLOSE_ALL: &str = "agents may not close a session or window with a pane they did not \
+                         create unless allowed in [agents] allow";
+/// Why an agent may not rename a session or window with another's pane.
+const RENAME_ALL: &str = "agents may not rename a session or window with a pane they did not \
+                          create unless allowed in [agents] allow";
+/// Why an agent may not move the focus.
+const FOCUS: &str = "agents may not move a human's focus unless allowed in [agents] allow";
+/// Why an agent may not show a message to a client.
+const MESSAGE: &str =
+    "agents may not put text on a human's screen unless allowed in [agents] allow";
+/// Why an agent may not detach a client.
+const DETACH: &str = "agents may not control clients unless allowed in [agents] allow";
+/// Why an agent may not stop the server.
+const STOP: &str = "agents may not stop the server unless allowed in [agents] allow";
+/// What an agent started outside any pane is told for a missing target.
+const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
+/// What an agent is told for a relative `cwd` of `rel`.
+const RELATIVE: &str = "cwd rel is relative: give an absolute directory";
 
-/// Every action request but `SplitPane`, in the order they are on the wire.
-fn actions_other_than_split() -> [AgentRequest; 17] {
+/// The person's client.
+const PERSON: u64 = 1;
+/// The agent's client.
+const AGENT: u64 = 2;
+
+/// A state run step by step with client 1, a person attached to session
+/// `w` (`$0 @0 %0`), and client 2, an agent started in `%0` that has made
+/// session `$1` (`@1 %1`) and split `%1` into `%2`, every pane started.
+struct Stage {
+    wire: Wire,
+    /// The id of the agent's next request.
+    next_id: u64,
+}
+
+impl Stage {
+    /// Sets the scene under the `[agents]` lines `agents`.
+    fn new(agents: &str) -> Stage {
+        let mut wire = Wire::with_agents(agents, INPUT_BACKLOG, 2);
+        wire.request(PERSON, new_session(true));
+        wire.state.start_queued_panes();
+        wire.hello(AGENT, Some(0));
+        let welcome = ServerMessage::AgentWelcome { agent: 0 };
+        assert_eq!(wire.queued(AGENT), [welcome]);
+        let mut stage = Stage { wire, next_id: 1 };
+        let own = AgentReply::SessionCreated {
+            session: 1,
+            window: 1,
+            pane: 1,
+        };
+        assert_eq!(stage.ask(new_session_of(None, None, None)), Ok(own));
+        let split = split_of(Some(1), None);
+        assert_eq!(stage.ask(split), Ok(AgentReply::PaneCreated { pane: 2 }));
+        stage.wire.queued(PERSON);
+        stage
+    }
+
+    /// The id of the agent's next request, counted as sent.
+    fn take_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// Sends `request` from the agent, starts the panes it queued and
+    /// returns the one reply it got.
+    fn ask(&mut self, request: AgentRequest) -> Result<AgentReply, String> {
+        let id = self.take_id();
+        self.wire.ask(AGENT, id, request)
+    }
+
+    /// Asserts that the person was shown nothing and not detached.
+    fn assert_person_untouched(&mut self) {
+        assert_eq!(self.wire.shown(PERSON), (None, false));
+    }
+}
+
+/// A `NewSession` request.
+fn new_session_of(
+    name: Option<String>,
+    command: Option<Vec<String>>,
+    cwd: Option<PathBuf>,
+) -> AgentRequest {
+    AgentRequest::NewSession { name, command, cwd }
+}
+
+/// A `NewWindow` request in `session` that leaves the focus as it is.
+fn new_window_of(session: Option<u32>, cwd: Option<PathBuf>) -> AgentRequest {
+    AgentRequest::NewWindow {
+        session,
+        command: None,
+        cwd,
+        focus: false,
+    }
+}
+
+/// A left/right `SplitPane` request of `pane` that leaves the focus as it
+/// is.
+fn split_of(pane: Option<u32>, cwd: Option<PathBuf>) -> AgentRequest {
+    AgentRequest::SplitPane {
+        pane,
+        axis: SplitAxis::LeftRight,
+        command: None,
+        cwd,
+        focus: false,
+    }
+}
+
+/// The reply to request `id`.
+fn answered(id: u64, result: Result<AgentReply, String>) -> ServerMessage {
+    ServerMessage::AgentReply { id, result }
+}
+
+/// The safe kinds' requests, each on the person's session where it has a
+/// target, and their replies.
+fn safe_rows() -> [(AgentRequest, AgentReply); 2] {
     [
-        AgentRequest::NewSession {
-            name: Some("n".into()),
-            command: None,
-            cwd: None,
+        (
+            new_session_of(None, None, None),
+            AgentReply::SessionCreated {
+                session: 2,
+                window: 2,
+                pane: 3,
+            },
+        ),
+        (
+            new_window_of(Some(0), None),
+            AgentReply::WindowCreated { window: 2, pane: 3 },
+        ),
+    ]
+}
+
+/// An own-panes kind's request.
+struct OwnPanes {
+    /// The kind, as `[agents]` spells it.
+    kind: &'static str,
+    /// The request on the pane, window or session with this id.
+    on: fn(u32) -> AgentRequest,
+    /// The id of the agent's own target.
+    own: u32,
+    /// The reply on the agent's own target.
+    made: AgentReply,
+    /// Why it is refused on another's target.
+    reason: &'static str,
+}
+
+impl OwnPanes {
+    /// What the agent is told for the request on another's target.
+    fn denial(&self) -> Result<AgentReply, String> {
+        Err(format!("{} denied: {}", self.kind, self.reason))
+    }
+}
+
+/// The own-panes kinds' requests, on the agent's `%2`, `@1` or `$1` and on
+/// the person's `%0`, `@0` or `$0`.
+fn own_rows() -> impl Iterator<Item = OwnPanes> {
+    pane_rows().into_iter().chain(window_and_session_rows())
+}
+
+/// The own-panes kinds' requests that aim at a pane.
+fn pane_rows() -> [OwnPanes; 4] {
+    [
+        OwnPanes {
+            kind: "pane.resize",
+            on: |pane| AgentRequest::ResizePane {
+                pane: Some(pane),
+                direction: PaneDirection::Left,
+                cells: 1,
+            },
+            own: 2,
+            made: AgentReply::Done,
+            reason: CHANGE,
         },
-        AgentRequest::NewWindow {
-            session: None,
-            command: None,
-            cwd: None,
-            focus: false,
+        OwnPanes {
+            kind: "pane.scroll",
+            on: |pane| AgentRequest::ScrollPane {
+                pane: Some(pane),
+                lines: 1,
+            },
+            own: 2,
+            made: AgentReply::Done,
+            reason: CHANGE,
         },
+        OwnPanes {
+            kind: "pane.kill",
+            on: |pane| AgentRequest::KillPane { pane: Some(pane) },
+            own: 2,
+            made: AgentReply::Done,
+            reason: CLOSE,
+        },
+        OwnPanes {
+            kind: "pane.break",
+            on: |pane| AgentRequest::BreakPane {
+                pane: Some(pane),
+                focus: false,
+            },
+            own: 2,
+            made: AgentReply::WindowCreated { window: 2, pane: 2 },
+            reason: CHANGE,
+        },
+    ]
+}
+
+/// The own-panes kinds' requests that aim at a window or a session.
+fn window_and_session_rows() -> [OwnPanes; 5] {
+    [
+        OwnPanes {
+            kind: "pane.zoom",
+            on: |window| AgentRequest::ZoomPane {
+                window: Some(window),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: CHANGE,
+        },
+        OwnPanes {
+            kind: "window.kill",
+            on: |window| AgentRequest::KillWindow {
+                window: Some(window),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: CLOSE_ALL,
+        },
+        OwnPanes {
+            kind: "window.rename",
+            on: |window| AgentRequest::RenameWindow {
+                window: Some(window),
+                name: "x".into(),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: RENAME_ALL,
+        },
+        OwnPanes {
+            kind: "session.kill",
+            on: |session| AgentRequest::KillSession {
+                session: Some(session),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: CLOSE_ALL,
+        },
+        OwnPanes {
+            kind: "session.rename",
+            on: |session| AgentRequest::RenameSession {
+                session: Some(session),
+                name: "x".into(),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: RENAME_ALL,
+        },
+    ]
+}
+
+/// The dangerous kinds' requests, each on the agent's own target, and why
+/// each is refused by default.
+fn dangerous_rows() -> [(&'static str, AgentRequest, &'static str); 5] {
+    [
+        (
+            "client.message",
+            AgentRequest::DisplayMessage {
+                session: Some(0),
+                text: "hi".into(),
+            },
+            MESSAGE,
+        ),
+        (
+            "client.detach",
+            AgentRequest::DetachClient { session: Some(0) },
+            DETACH,
+        ),
+        (
+            "pane.focus",
+            AgentRequest::SelectPane {
+                pane: Some(1),
+                step: Some(PaneStep::Next),
+            },
+            FOCUS,
+        ),
+        (
+            "window.focus",
+            AgentRequest::SelectWindow { window: Some(1) },
+            FOCUS,
+        ),
+        ("server.kill", AgentRequest::KillServer, STOP),
+    ]
+}
+
+#[test]
+fn each_action_kind_keeps_its_default() {
+    for (request, made) in safe_rows() {
+        let sent = format!("{request:?}");
+        assert_eq!(Stage::new("").ask(request), Ok(made), "{sent}");
+    }
+    for row in own_rows() {
+        let own = Stage::new("").ask((row.on)(row.own));
+        assert_eq!(own, Ok(row.made.clone()), "{} on its own", row.kind);
+        let theirs = Stage::new("").ask((row.on)(0));
+        assert_eq!(theirs, row.denial(), "{} on a person's", row.kind);
+    }
+    for (kind, request, reason) in dangerous_rows() {
+        let denial = Err(format!("{kind} denied: {reason}"));
+        let mut w = Stage::new("");
+        assert_eq!(w.ask(request.clone()), denial, "{kind}");
+        w.assert_person_untouched();
+        let allowed = format!("allow = [\"{kind}\"]");
+        let done = Ok(AgentReply::Done);
+        assert_eq!(Stage::new(&allowed).ask(request), done, "{kind} allowed");
+    }
+}
+
+#[test]
+fn source_file_is_always_denied() {
+    let unconfirmed = "config.reload denied: agents may not run this command: it needs the \
+                       user's confirmation, so it can only be put in [agents] request";
+    let requested =
+        "config.reload denied: needs the user's confirmation, which flummux cannot ask for yet";
+    let configs = [
+        ("", unconfirmed),
+        ("request = [\"config.reload\"]", requested),
+    ];
+    for (toml, denial) in configs {
+        let mut w = Stage::new(toml);
+        for path in [Some(PathBuf::from("/c.toml")), None] {
+            let request = AgentRequest::SourceFile { path };
+            assert_eq!(w.ask(request), Err(denial.to_owned()), "{toml:?}");
+        }
+    }
+}
+
+#[test]
+fn missing_ids_read_like_a_persons_where_policy_answers_first() {
+    for row in own_rows() {
+        let missing = Stage::new("").ask((row.on)(9));
+        assert_eq!(missing, row.denial(), "{} on a missing id", row.kind);
+    }
+    let not_found = [
+        (
+            AgentRequest::SelectPane {
+                pane: Some(9),
+                step: None,
+            },
+            "can't find pane: %9",
+        ),
+        (
+            AgentRequest::SelectWindow { window: Some(9) },
+            "can't find window: @9",
+        ),
+        (new_window_of(Some(9), None), "can't find session: $9"),
+    ];
+    for (request, error) in not_found {
+        let sent = format!("{request:?}");
+        assert_eq!(Stage::new("").ask(request), Err(error.to_owned()), "{sent}");
+    }
+}
+
+/// Every targeted action request with a `None` target: those that aim at a
+/// pane, then those that aim at a window or a session.
+fn untargeted() -> ([AgentRequest; 5], [AgentRequest; 9]) {
+    let panes = [
         AgentRequest::SelectPane {
             pane: None,
-            step: Some(PaneStep::Towards(PaneDirection::Left)),
+            step: None,
         },
-        AgentRequest::SelectWindow { window: None },
         AgentRequest::ResizePane {
             pane: None,
             direction: PaneDirection::Right,
-            cells: 2,
+            cells: 1,
         },
-        AgentRequest::ZoomPane { window: None },
         AgentRequest::ScrollPane {
             pane: None,
-            lines: 3,
+            lines: 1,
         },
         AgentRequest::BreakPane {
             pane: None,
             focus: false,
         },
-        AgentRequest::KillPane { pane: Some(0) },
-        AgentRequest::DisplayMessage {
-            session: None,
-            text: "m".into(),
-        },
-        AgentRequest::DetachClient { session: None },
-        AgentRequest::KillSession { session: None },
+        AgentRequest::KillPane { pane: None },
+    ];
+    let windows_and_sessions = [
+        new_window_of(None, None),
+        AgentRequest::SelectWindow { window: None },
+        AgentRequest::ZoomPane { window: None },
         AgentRequest::KillWindow { window: None },
-        AgentRequest::RenameSession {
-            session: None,
-            name: "r".into(),
-        },
         AgentRequest::RenameWindow {
             window: None,
-            name: "r".into(),
+            name: "x".into(),
         },
-        AgentRequest::KillServer,
-        AgentRequest::SourceFile { path: None },
-    ]
+        AgentRequest::KillSession { session: None },
+        AgentRequest::RenameSession {
+            session: None,
+            name: "x".into(),
+        },
+        message_to(None, "hi"),
+        AgentRequest::DetachClient { session: None },
+    ];
+    (panes, windows_and_sessions)
 }
 
 #[tokio::test]
-async fn actions_other_than_split_are_not_supported_yet() {
-    let mut s = Scene::new(Some(0)).await;
-    s.each_refused(actions_other_than_split(), UNSUPPORTED)
+async fn targets_of_none_name_why_without_an_origin_pane() {
+    let mut s = Scene::new(None).await;
+    let (panes, windows_and_sessions) = untargeted();
+    s.each_refused(panes.into_iter().chain(windows_and_sessions), NO_ORIGIN)
         .await;
     s.rig.settle().await;
     assert_eq!(s.rig.spawned.lock().unwrap().len(), 1, "nothing was run");
-    let created = Ok(AgentReply::PaneCreated { pane: 1 });
-    assert_eq!(
-        s.ask(split(30, None, false)).await,
-        ServerMessage::AgentReply {
-            id: 30,
-            result: created
+}
+
+#[tokio::test]
+async fn window_and_session_targets_after_the_origin_pane_closed_name_it() {
+    let mut s = Scene::new(Some(0)).await;
+    let mut cli = s.rig.connect(3, OUTBOX).await;
+    s.rig
+        .request(3, command(&["kill-pane", "-t", "%0"], None))
+        .await;
+    assert_eq!(result(&mut cli).await, None, "%0 was closed");
+    let (_panes, windows_and_sessions) = untargeted();
+    s.each_refused(windows_and_sessions, "can't find pane: %0")
+        .await;
+}
+
+#[tokio::test]
+async fn new_session_and_new_window_answer_once_started_with_real_ids() {
+    let rig = Rig::start();
+    let (_person, _first) = rig.create_with_pane().await;
+    let mut agent_rx = agent(&rig, 2, Some(0), 0).await;
+    let ask = |id, request| ClientMessage::AgentRequest { id, request };
+    let release = rig.hold_next_spawn();
+    let named = new_session_of(Some("a".into()), None, None);
+    rig.request(2, ask(1, named)).await;
+    rig.settle().await;
+    assert_eq!(queued(&mut agent_rx), [], "answered while held");
+    release.send(()).expect("the start is waiting");
+    let made = AgentReply::SessionCreated {
+        session: 1,
+        window: 1,
+        pane: 1,
+    };
+    assert_eq!(recv(&mut agent_rx).await, answered(1, Ok(made)));
+
+    let mut cli = rig.connect(3, OUTBOX).await;
+    let ids = "#{session_id} #{window_id} #{pane_id}";
+    rig.request(3, command(&["list-panes", "-a", "-F", ids], None))
+        .await;
+    let listed = recv(&mut cli).await;
+    let ServerMessage::CommandResult {
+        error: None,
+        output,
+    } = &listed
+    else {
+        panic!("list-panes did not succeed: {listed:?}");
+    };
+    assert!(output.lines().any(|line| line == "$1 @1 %1"), "{output}");
+
+    rig.request(2, ask(2, new_window_of(None, None))).await;
+    let made = AgentReply::WindowCreated { window: 2, pane: 2 };
+    assert_eq!(recv(&mut agent_rx).await, answered(2, Ok(made)));
+    rig.fail_next_spawn();
+    rig.request(2, ask(3, new_window_of(None, None))).await;
+    let failed = recv(&mut agent_rx).await;
+    let ServerMessage::AgentReply {
+        id: 3,
+        result: Err(why),
+    } = &failed
+    else {
+        panic!("expected an error reply to request 3, got {failed:?}");
+    };
+    assert!(why.starts_with("%3 did not start: "), "{why}");
+}
+
+#[test]
+fn kill_server_answers_done_before_the_server_stops() {
+    let mut w = Stage::new("allow = [\"server.kill\"]");
+    let id = w.take_id();
+    let request = AgentRequest::KillServer;
+    let flow = w
+        .wire
+        .request(AGENT, ClientMessage::AgentRequest { id, request });
+    assert_eq!(flow, Flow::Stop);
+    let done = answered(id, Ok(AgentReply::Done));
+    assert_eq!(w.wire.queued(AGENT), [done]);
+}
+
+#[test]
+fn agent_strings_and_numbers_are_checked_at_the_boundary() {
+    let long = "a".repeat(65);
+    let bidi = "a\u{202e}b";
+    let rel = || Some(PathBuf::from("rel"));
+    let relative = || Err(RELATIVE.to_owned());
+    let done = || Ok(AgentReply::Done);
+    let made = AgentReply::SessionCreated {
+        session: 2,
+        window: 2,
+        pane: 3,
+    };
+    let scroll = |lines| AgentRequest::ScrollPane {
+        pane: Some(2),
+        lines,
+    };
+    let rows = [
+        (new_session_of(Some("a".repeat(64)), None, None), Ok(made)),
+        (
+            new_session_of(Some(long.clone()), None, None),
+            Err(format!("invalid session name: {long:?}")),
+        ),
+        (
+            new_session_of(Some(bidi.into()), None, None),
+            Err(format!("invalid session name: {bidi:?}")),
+        ),
+        (
+            AgentRequest::RenameWindow {
+                window: Some(1),
+                name: String::new(),
+            },
+            Err("invalid window name: \"\"".to_owned()),
+        ),
+        (
+            new_session_of(None, Some(Vec::new()), None),
+            Err(SpawnError::EmptyCommand.to_string()),
+        ),
+        (new_session_of(None, None, rel()), relative()),
+        (new_window_of(Some(1), rel()), relative()),
+        (split_of(Some(1), rel()), relative()),
+        (scroll(i32::MIN), done()),
+        (scroll(i32::MAX), done()),
+        (
+            AgentRequest::ResizePane {
+                pane: Some(2),
+                direction: PaneDirection::Left,
+                cells: u16::MAX,
+            },
+            done(),
+        ),
+    ];
+    for (request, expected) in rows {
+        let sent = format!("{request:?}");
+        let mut w = Stage::new("");
+        let before = w.wire.started();
+        let refused = expected.is_err();
+        assert_eq!(w.ask(request), expected, "{sent}");
+        if refused {
+            assert_eq!(w.wire.started(), before, "nothing was started for {sent}");
         }
-    );
+    }
+}
+
+/// A `DisplayMessage` request to the clients of `session`.
+fn message_to(session: Option<u32>, text: &str) -> AgentRequest {
+    AgentRequest::DisplayMessage {
+        session,
+        text: text.into(),
+    }
+}
+
+/// A set-up where clients 1 and 3 are attached to `w`, client 4 to the
+/// agent's session `$1`, and the agent may use `kind`.
+fn crowd(kind: &str) -> Stage {
+    let mut w = Stage::new(&format!("allow = [\"{kind}\"]"));
+    w.wire.attach(3, "w");
+    w.wire.attach(4, "$1");
+    w
+}
+
+/// Whether the bottom row shown to client `n` holds `text`.
+fn shows(w: &mut Stage, n: u64, text: &str) -> bool {
+    matches!(w.wire.shown(n), (Some(row), false) if row.contains(text))
+}
+
+#[test]
+fn display_message_reaches_every_client_of_the_session() {
+    let mut w = crowd("client.message");
+    assert_eq!(w.ask(message_to(Some(0), "hi")), Ok(AgentReply::Done));
+    assert!(shows(&mut w, PERSON, "hi"), "client 1");
+    assert!(shows(&mut w, 3, "hi"), "client 3");
+    assert_eq!(w.wire.shown(4), (None, false), "client 4");
+}
+
+#[test]
+fn detach_client_detaches_every_client_of_the_session() {
+    let mut w = crowd("client.detach");
+    let detach = AgentRequest::DetachClient { session: Some(0) };
+    assert_eq!(w.ask(detach), Ok(AgentReply::Done));
+    assert!(w.wire.shown(PERSON).1, "client 1");
+    assert!(w.wire.shown(3).1, "client 3");
+    assert_eq!(w.wire.shown(4), (None, false), "client 4");
+}
+
+#[test]
+fn no_client_attached_is_a_clear_result() {
+    let allowed = "allow = [\"client.message\", \"client.detach\"]";
+    for toml in [allowed, ""] {
+        let mut w = Stage::new(toml);
+        for session in [1, 9] {
+            let error = Err(format!("no client attached to ${session}"));
+            assert_eq!(w.ask(message_to(Some(session), "hi")), error, "{toml:?}");
+            let detach = AgentRequest::DetachClient {
+                session: Some(session),
+            };
+            assert_eq!(w.ask(detach), error, "{toml:?}");
+        }
+    }
+}
+
+#[test]
+fn message_text_is_bounded() {
+    let mut w = crowd("client.message");
+    let fits = "a".repeat(1024);
+    assert_eq!(w.ask(message_to(Some(0), &fits)), Ok(AgentReply::Done));
+    w.wire.shown(PERSON);
+    let long = "a".repeat(1025);
+    let error = Err("message is too long: 1025 bytes, at most 1024".to_owned());
+    assert_eq!(w.ask(message_to(Some(0), &long)), error);
+    assert_eq!(w.wire.shown(PERSON), (None, false), "nothing was shown");
 }
