@@ -3,7 +3,7 @@
 use crate::outbox::{self, OutboxReceiver};
 use flummux_protocol::{DetachReason, ServerMessage, Size};
 
-use super::{Limits, State};
+use super::{Limits, StartReply, State};
 pub(super) use crate::command::Command;
 use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, PaneTarget};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
@@ -155,6 +155,19 @@ impl Harness {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         assert_eq!(h.agent_split(7, 0), PaneId(1));
         (h, rx)
+    }
+
+    /// Like [`Harness::viewing`], with `%1` split off `%0` and its start
+    /// held, and client 2 (80x24), a command line, owed the split's reply.
+    /// The receivers are client 1's and client 2's outboxes.
+    pub(super) fn owing_a_start() -> (Harness, OutboxReceiver, OutboxReceiver) {
+        let (mut h, viewer) = Harness::viewing(INPUT_BACKLOG);
+        let starter = h.client(2, 80, 24);
+        h.holding_starts();
+        assert_eq!(h.split(0, Axis::LeftRight, false), PaneId(1));
+        h.state
+            .owe_start_reply(PaneId(1), ClientId(2), StartReply::CommandResult);
+        (h, viewer, starter)
     }
 
     /// Like [`Harness::viewing`], with each `(pane, axis, focus)` split

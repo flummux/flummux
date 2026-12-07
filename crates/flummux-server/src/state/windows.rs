@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use super::panes::withdraw;
-use super::{PaneLoc, Start, State, move_focus};
+use super::spawn::Start;
+use super::{PaneLoc, State, move_focus};
 use crate::command::{Actor, CommandError, Outcome, WindowTarget};
 use crate::layout::{Removal, cycle};
 use crate::model::{PaneId, Session, SessionId, Window, WindowId};

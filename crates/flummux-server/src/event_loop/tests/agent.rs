@@ -37,12 +37,12 @@ pub(super) fn split(id: u64, pane: Option<u32>, focus: bool) -> ClientMessage {
 }
 
 /// The reply to request `id`.
-fn reply(id: u64, result: Result<AgentReply, String>) -> ServerMessage {
+pub(super) fn reply(id: u64, result: Result<AgentReply, String>) -> ServerMessage {
     ServerMessage::AgentReply { id, result }
 }
 
 /// The reply to request `id` when it made pane `pane`.
-fn created(id: u64, pane: u32) -> ServerMessage {
+pub(super) fn created(id: u64, pane: u32) -> ServerMessage {
     reply(id, Ok(AgentReply::PaneCreated { pane }))
 }
 

@@ -714,6 +714,7 @@ mod keys;
 mod kill;
 mod lifecycle;
 mod message;
+mod pending;
 mod pulse;
 mod reload;
 mod scripting;

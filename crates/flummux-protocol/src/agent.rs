@@ -5,6 +5,7 @@
 
 use crate::Size;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 /// One request from an agent, carried by
@@ -189,6 +190,66 @@ pub enum AgentRequest {
         /// Which panes.
         scope: PanesOf,
     },
+    /// Waits until a pane prints what the agent waits for, then answers
+    /// [`AgentReply::Waited`] with what it printed since the call. Ends at the
+    /// first condition met; with no condition it ends at its timeout. Not
+    /// answered in turn: the agent may send other requests, [`Cancel`]
+    /// among them, meanwhile.
+    ///
+    /// [`Cancel`]: AgentRequest::Cancel
+    WaitPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// Ends the wait once what the pane printed since the call matches
+        /// this regular expression (`regex-lite` syntax). The server refuses a
+        /// pattern over [`MAX_WAIT_PATTERN`] (1,024) bytes or one that does
+        /// not compile.
+        pattern: Option<String>,
+        /// Ends the wait once the pane has printed nothing for this many
+        /// milliseconds, within [`WAIT_MS_RANGE`] (1 to 600,000). The server
+        /// refuses any other value.
+        quiet_ms: Option<u32>,
+        /// Ends the wait when the command in the pane's foreground at the call
+        /// exits.
+        until_exit: bool,
+        /// Ends the wait after this many milliseconds whatever happened,
+        /// within [`WAIT_MS_RANGE`] (1 to 600,000). The server refuses any
+        /// other value.
+        timeout_ms: u32,
+    },
+    /// Settles the waiting reply of request `id` on this connection early:
+    /// that request is answered `Err("request cancelled")` at once, and what
+    /// it started carries on (a new pane still starts). This request is then
+    /// answered `Done`. A cancel of an id with no waiting reply (unknown,
+    /// already answered, or this request's own) changes nothing and is
+    /// answered `Done`.
+    Cancel {
+        /// The id of the request to cancel.
+        id: u64,
+    },
+}
+
+/// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
+/// server refuses a value outside this range; it never clamps one.
+pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
+/// The most bytes of [`AgentReply::Waited`]'s text: the latest are kept.
+pub const MAX_WAIT_TEXT: usize = 65_536;
+/// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
+pub const MAX_WAIT_PATTERN: usize = 1_024;
+
+/// What ended an [`AgentRequest::WaitPane`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitEnd {
+    /// The pattern matched.
+    Pattern,
+    /// The pane was quiet for the quiet time.
+    Quiet,
+    /// The foreground command exited.
+    Exited,
+    /// The timeout came first.
+    Timeout,
+    /// The pane closed.
+    PaneClosed,
 }
 
 /// A direction in a window's layout.
@@ -307,6 +368,19 @@ pub enum AgentReply {
     Panes {
         /// The rows.
         panes: Vec<PaneInfo>,
+    },
+    /// An [`AgentRequest::WaitPane`] ended. A timeout is an answer, not an
+    /// error.
+    Waited {
+        /// Which condition ended it.
+        ended: WaitEnd,
+        /// What the pane printed since the call, as plain text: no escape
+        /// sequences, and no control characters but newline and tab. At most
+        /// [`MAX_WAIT_TEXT`] (65,536) bytes, the latest kept, cut at a
+        /// character boundary.
+        text: String,
+        /// Set whenever earlier text was left out to keep within the bound.
+        cut: bool,
     },
 }
 
@@ -614,6 +688,39 @@ mod tests {
         ]
     }
 
+    fn wait_and_cancel_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::WaitPane {
+                    pane: Some(1),
+                    pattern: Some("ok".into()),
+                    quiet_ms: Some(500),
+                    until_exit: true,
+                    timeout_ms: 30_000,
+                },
+                b"\x17\x01\x01\x01\x02ok\x01\xf4\x03\x01\xb0\xea\x01",
+            ),
+            (
+                AgentRequest::WaitPane {
+                    pane: None,
+                    pattern: None,
+                    quiet_ms: None,
+                    until_exit: false,
+                    timeout_ms: 0,
+                },
+                b"\x17\x00\x00\x00\x00\x00",
+            ),
+            (AgentRequest::Cancel { id: 300 }, b"\x18\xac\x02"),
+        ]
+    }
+
+    #[test]
+    fn wait_bounds_are_pinned() {
+        assert_eq!(WAIT_MS_RANGE, 1..=600_000);
+        assert_eq!(MAX_WAIT_TEXT, 65_536);
+        assert_eq!(MAX_WAIT_PATTERN, 1_024);
+    }
+
     #[test]
     fn new_request_encodings_are_frozen() {
         let tables = [
@@ -622,10 +729,56 @@ mod tests {
             pane_requests(),
             message_requests(),
             read_and_input_requests(),
+            wait_and_cancel_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");
         }
+    }
+
+    fn waited_replies() -> Table<AgentReply> {
+        vec![
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::Pattern,
+                    text: "ok\n".into(),
+                    cut: false,
+                },
+                b"\x08\x00\x03ok\n\x00",
+            ),
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::Quiet,
+                    text: String::new(),
+                    cut: false,
+                },
+                b"\x08\x01\x00\x00",
+            ),
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::Exited,
+                    text: String::new(),
+                    cut: false,
+                },
+                b"\x08\x02\x00\x00",
+            ),
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::Timeout,
+                    text: String::new(),
+                    cut: true,
+                },
+                b"\x08\x03\x00\x01",
+            ),
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::PaneClosed,
+                    text: String::new(),
+                    cut: false,
+                },
+                b"\x08\x04\x00\x00",
+            ),
+        ]
     }
 
     #[test]
@@ -701,7 +854,7 @@ mod tests {
                 b"\x07\x01\x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00",
             ),
         ];
-        for (reply, expected) in table {
+        for (reply, expected) in table.into_iter().chain(waited_replies()) {
             assert_eq!(bytes(&reply), expected, "{reply:?}");
         }
     }

@@ -58,8 +58,8 @@ mod harness;
 mod kill;
 mod mouse;
 mod output;
-mod owed;
 mod panes;
+mod pending;
 mod reads;
 mod reload;
 mod rename;
@@ -70,11 +70,11 @@ mod windows;
 
 use capture::CAPTURE_CELLS;
 use output::Backlog;
-use owed::OwedReply;
-pub(crate) use owed::StartReply;
+#[cfg(test)]
+pub(crate) use pending::Probe;
+pub(crate) use pending::{Awaiting, PendingReplies, Start, StartReply, Ticket};
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
-use spawn::Start;
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits: not on the disk, and not on a process starting.
@@ -140,8 +140,8 @@ pub(crate) struct State {
     feed_budget: usize,
     /// How many bytes of writes may queue for one pane before it is busy.
     input_backlog: usize,
-    /// The clients owed a reply once a pane's start settles, by the pane.
-    owed_replies: BTreeMap<PaneId, OwedReply>,
+    /// Every reply owed later than its request arrived.
+    pub(crate) pending: PendingReplies,
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
@@ -184,7 +184,7 @@ impl State {
             backlogs: VecDeque::new(),
             feed_budget: FEED_BUDGET,
             input_backlog: INPUT_BACKLOG,
-            owed_replies: BTreeMap::new(),
+            pending: PendingReplies::default(),
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
@@ -213,9 +213,9 @@ impl State {
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
     /// through, so that no front end can change state without being checked.
-    /// Whatever the result, a client still owed a reply for a pane that is
-    /// now gone is answered. Every command an agent runs is logged here, once,
-    /// with its verdict.
+    /// Whatever the result, every pending reply whose pane is now gone is
+    /// ended. Every command an agent runs is logged here, once, with its
+    /// verdict.
     ///
     /// # Errors
     ///
@@ -231,7 +231,7 @@ impl State {
         if let Some(audit) = audit {
             audit.log(&result);
         }
-        self.answer_closed_starts();
+        self.settle_closed_panes();
         result
     }
 
@@ -263,13 +263,13 @@ impl State {
                 command,
                 cwd,
                 focus,
-            } => self.split_pane(actor, pane, axis, Start { command, cwd }, focus),
+            } => self.split_pane(actor, pane, axis, spawn::Start { command, cwd }, focus),
             Command::NewWindow {
                 session,
                 command,
                 cwd,
                 focus,
-            } => self.new_window(actor, session, Start { command, cwd }, focus),
+            } => self.new_window(actor, session, spawn::Start { command, cwd }, focus),
             Command::SelectWindow { session, target } => self.select_window(session, target),
             Command::SelectPane {
                 window,
@@ -328,18 +328,19 @@ impl State {
     }
 
     /// Forgets a client, detaching it first so its session's size is
-    /// recomputed without it. Panes it is owed a reply for carry on, and the
-    /// panes an agent created stay its own.
+    /// recomputed without it, then ends every reply still pending for it,
+    /// which can no longer be sent. Panes it is owed a reply for carry on,
+    /// and the panes an agent created stay its own.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
         if let Err(err) = self.dispatch(&actor, Command::DetachClient { client: id }) {
             tracing::debug!(%err, "removing a client that is not registered");
         }
-        self.forget_replies_to(id);
         let removed = self.clients.remove(&id);
         if let Some(seat) = removed.and_then(|entry| entry.agent) {
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
         }
+        self.settle_gone(id);
     }
 
     /// The work queued since the last call, for the event loop to carry out.

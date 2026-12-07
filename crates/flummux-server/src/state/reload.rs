@@ -24,9 +24,9 @@ pub(super) struct PendingReload {
 /// it finished.
 const SUPERSEDED: &str = "superseded by a later source-file";
 
-/// What `source-file` tells a requester whose reload the server stopped
-/// before it finished.
-const SERVER_EXITED: &str = "server exited";
+/// What a request the server stopped before answering is told: a
+/// `source-file` whose reload had not finished, or a pending reply.
+pub(super) const SERVER_EXITED: &str = "server exited";
 
 /// What the server knows about its own configuration file and environment.
 #[derive(Debug, Clone, Default)]

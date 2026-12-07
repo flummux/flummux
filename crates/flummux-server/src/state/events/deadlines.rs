@@ -50,7 +50,11 @@ impl State {
             .flat_map(|session| session.windows.values())
             .flat_map(|window| window.panes.values())
             .filter_map(|pane| Some(pane.sync_since? + SYNC_TIMEOUT));
-        key_timers.chain(messages).chain(syncs).min()
+        key_timers
+            .chain(messages)
+            .chain(syncs)
+            .chain(self.pending.next_deadline())
+            .min()
     }
 
     /// The current time by the state's clock.

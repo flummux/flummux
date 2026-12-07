@@ -31,7 +31,7 @@ last session has ended and no client is attached.
 **Upgrading.** A running server keeps the version of flummux it was started
 with. When a new version changes the protocol, the new `flummux` cannot talk
 to the old server, `kill-server` included: every command fails with a message
-such as `flummux: protocol version mismatch: ours 6, theirs 5`. So end the
+such as `flummux: protocol version mismatch: ours 7, theirs 6`. So end the
 server's sessions before you replace the binary, or stop the old server with a
 SIGTERM, which closes its sessions and hangs up the programs in them. From one
 of its panes, run `kill -TERM "${FLUMMUX##*,}"`: `$FLUMMUX` ends with the

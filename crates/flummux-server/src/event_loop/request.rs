@@ -36,7 +36,9 @@ fn reply(outcome: Outcome) -> Option<ServerMessage> {
 
 impl State {
     /// Handles one message. Nothing a client or pane sends can make this
-    /// fail: problems are replied to or logged.
+    /// fail: problems are replied to or logged. Every pending reply whose
+    /// pane the message closed is then ended, whether a command closed it or
+    /// its process exited or failed to start.
     ///
     /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
     /// signal, or a `kill-server` from a command line, a key press or an
@@ -44,6 +46,7 @@ impl State {
     /// line's reply included, is sent before their connections close.
     pub(super) fn handle(&mut self, msg: StateMsg) -> Flow {
         let flow = self.handle_message(msg);
+        self.settle_closed_panes();
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 
@@ -229,8 +232,9 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Takes down the messages whose time is up, and acts on every Escape the
-    /// clients held that is now due, as if it had just been typed.
+    /// Takes down the messages whose time is up, acts on every Escape the
+    /// clients held that is now due, as if it had just been typed, and ends
+    /// every pending reply that is due.
     fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_syncs();
@@ -239,6 +243,7 @@ impl State {
                 tracing::debug!(%client, "key press failed: {err}");
             }
         }
+        self.settle_due();
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
