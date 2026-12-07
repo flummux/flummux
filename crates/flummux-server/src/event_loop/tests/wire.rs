@@ -15,7 +15,9 @@ pub(super) struct Wire {
     /// The writer ends of the panes the state has started, until the test
     /// takes them.
     pub(super) receivers: Receivers,
-    /// The outboxes of clients 1 to `n`, in order.
+    /// Every start the fake spawner was asked for.
+    spawned: Spawned,
+    /// The outboxes of the connected clients, client 1's first.
     outboxes: Vec<OutboxReceiver>,
 }
 
@@ -23,19 +25,17 @@ impl Wire {
     /// A state run by `config`, whose panes' input backlogs hold `backlog`
     /// bytes, with clients 1 to `clients` connected.
     pub(super) fn connect(config: ServerConfig, backlog: usize, clients: u64) -> Wire {
-        let (mut state, _spawned, receivers, _clock) = fake_state(config, backlog);
-        let mut outboxes = Vec::new();
-        for n in 1..=clients {
-            let (tx, rx) = outbox::recording(OUTBOX);
-            outboxes.push(rx);
-            let client = ClientId(n);
-            state.handle(StateMsg::ClientConnected { client, tx });
-        }
-        Wire {
+        let (state, spawned, receivers, _clock) = fake_state(config, backlog);
+        let mut wire = Wire {
             state,
             receivers,
-            outboxes,
+            spawned,
+            outboxes: Vec::new(),
+        };
+        for n in 1..=clients {
+            wire.join(n);
         }
+        wire
     }
 
     /// Like [`Wire::connect`], under the `[agents]` lines `agents` (none for
@@ -45,10 +45,20 @@ impl Wire {
         Wire::connect(config, backlog, clients)
     }
 
-    /// Has the state handle `msg` from client `n`.
-    pub(super) fn request(&mut self, n: u64, msg: ClientMessage) {
+    /// Connects client `n`, the next one, and attaches it to `session` at
+    /// [`SIZE`], with what it was sent while attaching taken out.
+    pub(super) fn attach(&mut self, n: u64, session: &str) {
+        self.join(n);
+        self.request(n, attach_session(session, SIZE));
+        self.state.render_dirty();
+        self.queued(n);
+    }
+
+    /// Has the state handle `msg` from client `n`, and returns how the event
+    /// loop goes on.
+    pub(super) fn request(&mut self, n: u64, msg: ClientMessage) -> Flow {
         let client = ClientId(n);
-        self.state.handle(StateMsg::ClientRequest { client, msg });
+        self.state.handle(StateMsg::ClientRequest { client, msg })
     }
 
     /// Everything queued for client `n` since the last look.
@@ -66,8 +76,9 @@ impl Wire {
         self.request(n, hello);
     }
 
-    /// Sends `request` as request `id` from agent client `n` and returns the
-    /// result of the reply, checking it is the one message queued for `n`.
+    /// Sends `request` as request `id` from agent client `n`, starts the
+    /// panes it queued and returns the result of the reply, checking it is
+    /// the one message queued for `n`.
     pub(super) fn ask(
         &mut self,
         n: u64,
@@ -75,6 +86,7 @@ impl Wire {
         request: AgentRequest,
     ) -> Result<AgentReply, String> {
         self.request(n, ClientMessage::AgentRequest { id, request });
+        self.state.start_queued_panes();
         match self.queued(n).as_slice() {
             [
                 ServerMessage::AgentReply {
@@ -84,6 +96,42 @@ impl Wire {
             ] if *replied == id => result.clone(),
             told => panic!("expected one reply to request {id}, got {told:?}"),
         }
+    }
+
+    /// Draws what changed and returns the text the bottom row of client
+    /// `n`'s newest frame holds, if it holds any, and whether `n` was
+    /// detached.
+    pub(super) fn shown(&mut self, n: u64) -> (Option<String>, bool) {
+        self.state.render_dirty();
+        let told = self.queued(n);
+        let detached = told
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Detached { .. }));
+        let bottom = told.into_iter().rev().find_map(|msg| match msg {
+            ServerMessage::Frame(update) => message::bottom(&update)
+                .map(|(row, _)| row)
+                .filter(|row| !row.trim().is_empty()),
+            _ => None,
+        });
+        (bottom, detached)
+    }
+
+    /// How many starts the fake spawner was asked for.
+    pub(super) fn started(&self) -> usize {
+        self.spawned.lock().unwrap().len()
+    }
+
+    /// Connects client `n`, which must be the next one.
+    fn join(&mut self, n: u64) {
+        assert_eq!(
+            usize::try_from(n - 1),
+            Ok(self.outboxes.len()),
+            "client {n}"
+        );
+        let (tx, rx) = outbox::recording(OUTBOX);
+        self.outboxes.push(rx);
+        let client = ClientId(n);
+        self.state.handle(StateMsg::ClientConnected { client, tx });
     }
 
     /// The outbox of client `n`.

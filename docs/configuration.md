@@ -703,10 +703,10 @@ not cover the command line: see
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane | dangerous: denied | dangerous: denied |
 | `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
-| `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, and a `split-window`, `resize-pane`, `kill-pane` or `break-pane` that would unzoom | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
+| `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the agents' `zoom-pane` tool, and a `split-window`, `resize-pane`, `kill-pane` or `break-pane` that would unzoom | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
-| `pane.scroll` | the mouse wheel over history | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `pane.scroll` | the mouse wheel over history, the agents' `scroll-pane` tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
@@ -718,10 +718,14 @@ not cover the command line: see
 | `pane.read` | `capture-pane` (`capturep`) | safe: allowed | dangerous: denied (a pane can show secrets) |
 
 Keys, the mouse and the command line run as you and are never checked: the
-"Reached by" column says what an agent's tool would be doing. The session and
-window kinds are judged by every pane inside, as `pane.zoom` is judged by the
-panes it hides or reveals: one pane the agent did not create makes them
-dangerous.
+"Reached by" column says what an agent's tool would be doing. An agent's tool
+has the name of the command, plus `zoom-pane` and `scroll-pane`;
+`client.attach` and `client.resize` have no tool. Its `display-message` and
+`detach-client` reach every client attached to a session, and the policy
+judges each one. Its `source-file` is refused until the confirmation prompt
+exists. The session and window kinds are judged by every pane inside, as
+`pane.zoom` is judged by the panes it hides or reveals: one pane the agent did
+not create makes them dangerous.
 
 An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
 would unzoom a window is checked as `pane.zoom` on the zoomed pane. A program
