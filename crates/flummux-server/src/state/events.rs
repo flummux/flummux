@@ -31,11 +31,20 @@ pub(crate) const MAX_FRAME_GAP: Duration = Duration::from_millis(16);
 /// Queues `msg`, which is not a frame, for `client` without waiting,
 /// logging anything that fails.
 pub(super) fn offer(client: ClientId, tx: &OutboxSender, msg: ServerMessage) -> Delivery {
+    offer_as(client, tx, msg, false)
+}
+
+/// Like [`offer`], marking `msg` as the answer to a command if `answer`.
+fn offer_as(client: ClientId, tx: &OutboxSender, msg: ServerMessage, answer: bool) -> Delivery {
     // Owed host modes are offered again on every pass; their caller logs
     // only when the client starts falling behind, so they are not logged
     // here.
     let quiet = matches!(msg, ServerMessage::HostModes { .. });
-    let delivery = tx.send(msg);
+    let delivery = if answer {
+        tx.send_answer(msg)
+    } else {
+        tx.send(msg)
+    };
     match delivery {
         Delivery::Sent => {}
         Delivery::Full => {
@@ -58,8 +67,21 @@ impl State {
     /// Queues `msg` for `client` without waiting. Unknown clients and full or
     /// closed outboxes are logged, never errors: a reply is best effort.
     pub(crate) fn send_to(&self, client: ClientId, msg: ServerMessage) {
+        self.deliver(client, msg, false);
+    }
+
+    /// Queues `msg`, the one answer to a `ClientMessage::Command` from
+    /// `client`, without waiting. Every such command must be answered
+    /// through here, whatever the answer: the connection reads the client's
+    /// next request only once it is settled.
+    pub(crate) fn answer(&self, client: ClientId, msg: ServerMessage) {
+        self.deliver(client, msg, true);
+    }
+
+    /// Queues `msg` for `client`, as an answer to a command if `answer`.
+    fn deliver(&self, client: ClientId, msg: ServerMessage, answer: bool) {
         if let Some(entry) = self.clients.get(&client) {
-            offer(client, &entry.tx, msg);
+            offer_as(client, &entry.tx, msg, answer);
         } else {
             tracing::debug!(%client, "reply for an unknown client dropped");
         }

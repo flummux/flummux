@@ -265,3 +265,36 @@ fn a_listing_of_more_rows_than_its_bound_fails_before_any_lookup() {
     let windows = run(&mut state, &["list-windows", "-a"], None);
     assert_eq!(windows, (Some(too_long.into()), String::new()));
 }
+
+#[tokio::test]
+async fn every_reply_to_a_command_settles_it() {
+    let rig = Rig::start();
+    let _viewer = rig.create(1).await;
+    let mut cli = rig.connect_real(2, OUTBOX).await;
+    rig.request(2, command(&["list-sessions"], None)).await;
+    assert_eq!(result(&mut cli).await, None);
+    assert_eq!(cli.answers_settled(), 1, "an immediate result");
+    rig.request(2, command(&["split-window"], Some(0))).await;
+    assert_eq!(result(&mut cli).await, None);
+    assert_eq!(
+        cli.answers_settled(),
+        2,
+        "a result owed until the pane starts"
+    );
+    let mut agent = rig.connect_real(3, OUTBOX).await;
+    let hello = ClientMessage::AgentHello {
+        origin_pane: None,
+        name: None,
+    };
+    rig.request(3, hello).await;
+    assert!(matches!(
+        recv(&mut agent).await,
+        ServerMessage::AgentWelcome { .. }
+    ));
+    rig.request(3, command(&["list-sessions"], None)).await;
+    assert!(matches!(
+        recv(&mut agent).await,
+        ServerMessage::Error { .. }
+    ));
+    assert_eq!(agent.answers_settled(), 1, "an agent's refusal");
+}

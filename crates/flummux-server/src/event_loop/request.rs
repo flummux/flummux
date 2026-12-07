@@ -116,6 +116,7 @@ impl State {
             tracing::debug!(%client, "request from an unknown client ignored");
             return;
         }
+        let command = matches!(msg, ClientMessage::Command { .. });
         let result = match msg {
             ClientMessage::AgentHello { origin_pane, name } => {
                 Ok(Some(self.agent_hello(client, origin_pane, name)))
@@ -160,17 +161,20 @@ impl State {
                 Ok(self.command_line_request(client, &args, pane))
             }
         };
-        match result {
-            Ok(Some(msg @ ServerMessage::Attached { .. })) => {
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(err) => Some(ServerMessage::Error {
+                message: err.to_string(),
+            }),
+        };
+        match reply {
+            Some(msg) if command => self.answer(client, msg),
+            Some(msg @ ServerMessage::Attached { .. }) => {
                 self.send_to(client, msg);
                 self.send_host_modes(client);
             }
-            Ok(Some(msg)) => self.send_to(client, msg),
-            Ok(None) => {}
-            Err(err) => {
-                let message = err.to_string();
-                self.send_to(client, ServerMessage::Error { message });
-            }
+            Some(msg) => self.send_to(client, msg),
+            None => {}
         }
     }
 

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::{
-    ClientMessage, HandshakeError, ServerMessage, SocketError, SocketPaths, ensure_private_dir,
-    read_message, server_handshake, write_message,
+    ClientMessage, HandshakeError, SocketError, SocketPaths, ensure_private_dir, read_message,
+    server_handshake, write_message,
 };
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -407,12 +407,12 @@ async fn connection(
 /// Passes requests to the state until the client leaves or sends something
 /// unreadable.
 ///
-/// A `Command` is answered by exactly one `CommandResult`, which can carry
+/// The state answers each `Command` exactly once, and the answer can carry
 /// megabytes of output. So after passing one on, the next request is read
-/// only once `replies`, the count of command results written to the socket,
-/// has caught up: a client that sends commands without reading the results
-/// has at most one result waiting in its outbox. Ends if the writer goes
-/// first.
+/// only once `replies`, the count of answers settled (written to the socket,
+/// or refused by a full outbox), has caught up: a client that sends commands
+/// without reading the answers has at most one waiting in its outbox. Ends
+/// if the writer goes first, as it does when the state drops the client.
 async fn read_requests(
     client: ClientId,
     mut read: OwnedReadHalf,
@@ -454,9 +454,10 @@ async fn read_requests(
     }
 }
 
-/// Writes the client's outbox to it, counting in `written` each command
-/// result written. Ends when the state drops the outbox, after everything
-/// already queued has been written, or when a write fails.
+/// Writes the client's outbox to it, publishing in `written` how many
+/// answers to commands are settled after each write. Ends when the state
+/// drops the outbox, after everything already queued has been written, or
+/// when a write fails.
 ///
 /// When it empties an outbox that had refused a message, it tells the
 /// state: `HostModes` refused then is owed to the client, and nothing else
@@ -473,9 +474,8 @@ async fn write_replies(
             tracing::debug!(%client, %err, "write failed; closing the connection");
             return;
         }
-        if matches!(msg, ServerMessage::CommandResult { .. }) {
-            written.send_modify(|count| *count += 1);
-        }
+        let settled = outbox.answers_settled();
+        written.send_if_modified(|count| std::mem::replace(count, settled) != settled);
         // `try_send`: a full inbox means the state has messages to handle,
         // and it renders after each of them.
         if outbox.drained_after_refusal()
@@ -520,6 +520,36 @@ mod tests {
         let woken = timeout(Duration::from_secs(10), state_rx.recv()).await;
         let msg = woken.expect("woken in time").expect("inbox open");
         assert!(matches!(msg, StateMsg::OutboxDrained { client: c } if c == client));
+    }
+
+    #[tokio::test]
+    async fn an_answer_refused_by_a_full_outbox_still_frees_the_reader() {
+        let (server, mut peer) = UnixStream::pair().expect("socket pair");
+        let (_read, write) = server.into_split();
+        let (tx, outbox) = outbox::channel(OUTBOX);
+        let (inbox, _state_rx) = mpsc::channel(INBOX);
+        let error = || ServerMessage::Error {
+            message: "x".to_owned(),
+        };
+        for _ in 0..OUTBOX {
+            assert_eq!(tx.send(error()), Delivery::Sent);
+        }
+        assert_eq!(tx.send_answer(error()), Delivery::Full);
+        let (written, mut settled) = watch::channel(0);
+        tokio::spawn(async move {
+            write_replies(ClientId(3), write, outbox, &inbox, written).await;
+        });
+        for _ in 0..OUTBOX {
+            read_message::<_, ServerMessage>(&mut peer)
+                .await
+                .expect("readable")
+                .expect("message");
+        }
+        let freed = timeout(Duration::from_secs(10), settled.wait_for(|&n| n == 1)).await;
+        assert!(
+            freed.expect("in time").is_ok(),
+            "the refused answer is settled"
+        );
     }
 
     /// Writes a `Command` for `word` to `peer`.
