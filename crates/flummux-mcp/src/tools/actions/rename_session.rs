@@ -24,10 +24,11 @@ target_tool!(
     RenameSession,
     "rename-session",
     Params,
-    "Renames a flummux session. Kind session.rename: allowed when this agent created every pane \
-        in the session, denied otherwise by default. A missing target is the session holding \
-        the pane this agent runs in, and this agent did not create that pane, so by default it \
-        is refused there: name a session whose panes this agent created.",
+    concat!(
+        "Renames a flummux session. Kind session.rename: allowed when this agent created every \
+            pane in the session, denied otherwise by default. ",
+        missing_target!("session"),
+    ),
     hints: Hints::SETS,
     |target, params| {
         Ok(AgentRequest::RenameSession {

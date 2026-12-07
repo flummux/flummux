@@ -42,7 +42,7 @@ enum Reply {
     },
     /// The command's outcome is one its request has no reply for: a bug in
     /// the server, logged with the request's id when it is delivered.
-    NoReply,
+    Internal,
 }
 
 /// A group's answer to a request that is not its own: that this server does
@@ -115,7 +115,7 @@ impl State {
     /// server bug, logged and answered at once with an internal error.
     fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {
-            Reply::NoReply => {
+            Reply::Internal => {
                 tracing::warn!(%client, id, "no reply for the outcome of an agent request");
                 let internal = Reply::Now(Err(NO_REPLY.to_owned()));
                 self.deliver_agent_reply(client, id, internal, answered);
@@ -181,7 +181,7 @@ impl State {
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
     /// its error. An outcome `reply` hands back is a server bug: it is
-    /// answered [`Reply::NoReply`].
+    /// answered [`Reply::Internal`].
     fn run(
         &mut self,
         actor: &Actor,
@@ -189,7 +189,7 @@ impl State {
         reply: impl FnOnce(&State, Outcome) -> Result<Reply, Outcome>,
     ) -> Reply {
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
-            Ok(outcome) => reply(self, outcome).unwrap_or(Reply::NoReply),
+            Ok(outcome) => reply(self, outcome).unwrap_or(Reply::Internal),
             Err(err) => Reply::Now(Err(err.to_string())),
         }
     }
