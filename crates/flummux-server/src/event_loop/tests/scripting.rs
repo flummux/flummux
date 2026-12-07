@@ -3,10 +3,18 @@
 
 use super::*;
 use crate::command::{Actor, Axis, Command};
+use crate::testing::fake_state_running;
 
 /// A state with no session and command-line client 2 connected.
 fn empty_state(limits: Limits) -> State {
-    let (state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
+    probed_state(limits, Foreground::default())
+}
+
+/// Like [`empty_state`], with every pane's foreground process named, and
+/// counted, by `foreground`.
+fn probed_state(limits: Limits, foreground: Foreground) -> State {
+    let (state, _spawned, _receivers, _clock) =
+        fake_state_running(test_config(), INPUT_BACKLOG, foreground);
     let mut state = state.with_limits(limits);
     let (tx, _outbox) = outbox::recording(OUTBOX);
     state.handle(StateMsg::ClientConnected {
@@ -20,11 +28,7 @@ fn empty_state(limits: Limits) -> State {
 /// `%0` has been fed `output`.
 fn one_session(limits: Limits, name: &str, output: &[u8]) -> State {
     let mut state = empty_state(limits);
-    state.handle(StateMsg::ClientRequest {
-        client: ClientId(2),
-        msg: new_detached(name),
-    });
-    state.start_queued_panes();
+    new_session(&mut state, name);
     state.pane_output(PANE, output);
     state
 }
@@ -61,18 +65,7 @@ async fn the_output_of_a_listing_reaches_the_command_result() {
 #[test]
 fn a_script_reads_what_it_names() {
     let mut state = one_session(Limits::default(), "w", b"hello\r\n");
-    let split = Command::SplitPane {
-        pane: PANE,
-        axis: Axis::LeftRight,
-        command: None,
-        cwd: None,
-        focus: true,
-    };
-    let human = Actor::Human {
-        client: ClientId(2),
-    };
-    state.dispatch(&human, split).expect("the pane splits");
-    state.start_queued_panes();
+    split(&mut state, 0);
     state.pane_output(PaneId(1), b"world");
     let panes = [
         "list-panes",
@@ -170,4 +163,105 @@ fn reads_past_their_limits_fail_and_print_nothing() {
         "{error}"
     );
     assert_eq!(output, "");
+}
+
+/// Creates the detached session `name` and starts its pane.
+fn new_session(state: &mut State, name: &str) {
+    state.handle(StateMsg::ClientRequest {
+        client: ClientId(2),
+        msg: new_detached(name),
+    });
+    state.start_queued_panes();
+}
+
+/// Splits `pane`, as the person, and starts the new pane.
+fn split(state: &mut State, pane: u32) {
+    let split = Command::SplitPane {
+        pane: PaneId(pane),
+        axis: Axis::LeftRight,
+        command: None,
+        cwd: None,
+        focus: true,
+    };
+    let human = Actor::Human {
+        client: ClientId(2),
+    };
+    state.dispatch(&human, split).expect("the pane splits");
+    state.start_queued_panes();
+}
+
+#[test]
+fn a_listing_asks_panes_for_their_command_only_when_its_format_shows_it() {
+    let foreground = Foreground::default();
+    *foreground.lock().unwrap() = Some("vim".into());
+    let mut state = probed_state(Limits::default(), foreground.clone());
+    new_session(&mut state, "w");
+    split(&mut state, 0);
+    for line in [
+        &["list-panes"][..],
+        &["list-panes", "-s"],
+        &["list-panes", "-a"],
+        &["list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"],
+    ] {
+        printed(&mut state, line, None);
+        assert_eq!(foreground.lookups(), 0, "{line:?}");
+    }
+    let shown = ["#{pane_id} #{pane_current_command}"];
+    let all = printed(&mut state, &["list-panes", "-a", "-F", shown[0]], None);
+    assert_eq!(all, "%0 vim\n%1 vim\n");
+    assert_eq!(foreground.lookups(), 2, "one lookup per pane");
+    let window = printed(&mut state, &["list-panes", "-F", shown[0]], None);
+    assert_eq!(window, all);
+    assert_eq!(foreground.lookups(), 4, "one lookup per pane");
+}
+
+#[test]
+fn a_listing_of_more_rows_than_its_bound_fails_before_any_lookup() {
+    let foreground = Foreground::default();
+    let two_rows = Limits {
+        listing_rows: 2,
+        ..Limits::default()
+    };
+    let mut state = probed_state(two_rows, foreground.clone());
+    new_session(&mut state, "a");
+    split(&mut state, 0);
+    new_session(&mut state, "b");
+    let command = ["-F", "#{pane_current_command}"];
+    let at_bound = run(
+        &mut state,
+        &["list-panes", "-t", "a", command[0], command[1]],
+        None,
+    );
+    assert_eq!(at_bound, (None, "\n\n".into()));
+    assert_eq!(foreground.lookups(), 2);
+    let too_long = "listing too long: more than 2 rows; list less with -t";
+    let past = run(
+        &mut state,
+        &["list-panes", "-a", command[0], command[1]],
+        None,
+    );
+    assert_eq!(past, (Some(too_long.into()), String::new()));
+    assert_eq!(foreground.lookups(), 2, "no lookup for a refused listing");
+    assert_eq!(
+        printed(
+            &mut state,
+            &["list-sessions", "-F", "#{session_name}"],
+            None
+        ),
+        "a\nb\n"
+    );
+    assert_eq!(
+        printed(
+            &mut state,
+            &["list-windows", "-a", "-F", "#{window_id}"],
+            None
+        ),
+        "@0\n@1\n"
+    );
+    new_session(&mut state, "c");
+    let sessions = run(&mut state, &["list-sessions"], None);
+    let no_narrowing = "listing too long: more than 2 rows";
+    assert_eq!(sessions, (Some(no_narrowing.into()), String::new()));
+    let windows = run(&mut state, &["list-windows", "-a"], None);
+    assert_eq!(windows, (Some(too_long.into()), String::new()));
 }

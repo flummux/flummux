@@ -3,7 +3,38 @@
 
 use flummux_protocol::Size;
 
+use crate::format::{Format, Variable};
 use crate::model::{PaneId, SessionId, WindowId};
+
+/// The fields of a [`PaneRow`] that cost a system call per pane, which a
+/// pane listing fills in only when asked. Every other field is read from
+/// the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneFields {
+    /// Whether to read each pane's foreground process name into
+    /// [`PaneRow::command`].
+    pub current_command: bool,
+}
+
+impl PaneFields {
+    /// Every field.
+    pub const ALL: PaneFields = PaneFields {
+        current_command: true,
+    };
+
+    /// No costly field.
+    pub const NONE: PaneFields = PaneFields {
+        current_command: false,
+    };
+
+    /// The fields `format` writes. `None` stands for a listing's default
+    /// line, which writes none of them.
+    pub(crate) fn written_by(format: Option<&Format>) -> PaneFields {
+        PaneFields {
+            current_command: format.is_some_and(|f| f.uses(Variable::PaneCurrentCommand)),
+        }
+    }
+}
 
 /// One session, as a listing describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +85,8 @@ pub struct PaneRow {
     pub active: bool,
     /// The size the pane's program and screen last accepted.
     pub size: Size,
-    /// The name of the pane's foreground process, when it is known.
+    /// The name of the pane's foreground process, when it is known and the
+    /// listing asked for it ([`PaneFields::current_command`]).
     pub command: Option<String>,
     /// The pane's process id, once it has started.
     pub pid: Option<u32>,

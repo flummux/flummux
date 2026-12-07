@@ -1,7 +1,5 @@
 //! A state with fake panes, and shorthands for driving it in tests.
 
-use std::sync::Arc;
-
 use crate::outbox::{self, OutboxReceiver};
 use flummux_protocol::{DetachReason, ServerMessage, Size};
 
@@ -58,7 +56,7 @@ impl Harness {
     pub(super) fn configured(config: ServerConfig, backlog_bytes: usize) -> Harness {
         let foreground = Foreground::default();
         let (state, spawned, receivers, clock) =
-            fake_state_running(config, backlog_bytes, Arc::clone(&foreground));
+            fake_state_running(config, backlog_bytes, foreground.clone());
         Harness {
             state,
             spawned,

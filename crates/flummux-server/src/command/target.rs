@@ -55,6 +55,7 @@ impl Command {
             | Self::RenameWindow { window, .. }
             | Self::ListPanes {
                 scope: PaneScope::Window(window),
+                ..
             } => Some(CommandTarget::Window(*window)),
             Self::NewWindow { session, .. }
             | Self::SelectWindow { session, .. }
@@ -65,6 +66,7 @@ impl Command {
             }
             | Self::ListPanes {
                 scope: PaneScope::Session(session),
+                ..
             }
             | Self::HasSession { session } => Some(CommandTarget::Session(*session)),
             Self::AttachClient { client, .. }
@@ -80,6 +82,7 @@ impl Command {
             }
             | Self::ListPanes {
                 scope: PaneScope::All,
+                ..
             } => None,
         }
     }
@@ -91,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneScope, PaneTarget, WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WindowScope, WindowTarget,
     };
 
     type Cases = Vec<(Command, Option<&'static str>)>;
@@ -226,7 +229,10 @@ mod tests {
     fn read_cases() -> Cases {
         let (window, session) = (WindowId(0), SessionId(1));
         let windows = |scope| Command::ListWindows { scope };
-        let panes = |scope| Command::ListPanes { scope };
+        let panes = |scope| Command::ListPanes {
+            scope,
+            fields: PaneFields::ALL,
+        };
         vec![
             (Command::ListSessions, None),
             (windows(WindowScope::Session(session)), Some("$1")),

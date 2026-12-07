@@ -137,7 +137,7 @@ mod tests {
     use crate::command::{
         MAX_OUTPUT_BYTES, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
     };
-    use crate::format::{Format, Scope};
+    use crate::format::{Format, Scope, Variable};
     use crate::model::{PaneId, SessionId, WindowId};
 
     fn session_row(name: &str) -> SessionRow {
@@ -220,19 +220,32 @@ mod tests {
 
     #[test]
     fn every_default_format_parses_for_its_scope() {
-        let listed = [
+        for listed in every_listing() {
+            let text = listed.default_text();
+            let parsed = Format::parse(&text, listed.scope(), listed.command());
+            assert!(parsed.is_ok(), "{text}: {parsed:?}");
+        }
+    }
+
+    /// `PaneFields::written_by(None)` asks for no costly field on the
+    /// promise that no default line shows one.
+    #[test]
+    fn no_default_line_shows_a_costly_field() {
+        for listed in every_listing() {
+            let format = listed.default_format();
+            assert!(!format.uses(Variable::PaneCurrentCommand), "{listed:?}");
+        }
+    }
+
+    fn every_listing() -> [Listed; 6] {
+        [
             Listed::Sessions,
             Listed::Windows(WindowScope::Session(SessionId(0))),
             Listed::Windows(WindowScope::All),
             Listed::Panes(PaneScope::Window(WindowId(0))),
             Listed::Panes(PaneScope::Session(SessionId(0))),
             Listed::Panes(PaneScope::All),
-        ];
-        for listed in listed {
-            let text = listed.default_text();
-            let parsed = Format::parse(&text, listed.scope(), listed.command());
-            assert!(parsed.is_ok(), "{text}: {parsed:?}");
-        }
+        ]
     }
 
     #[test]

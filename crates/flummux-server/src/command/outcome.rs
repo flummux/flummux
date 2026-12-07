@@ -196,6 +196,17 @@ pub enum CommandError {
     #[error(transparent)]
     Target(#[from] TargetError),
 
+    /// A listing would have more than `limit` rows.
+    #[error(
+        "listing too long: more than {limit} rows{}",
+        .narrow.map(|narrow| format!("; {narrow}")).unwrap_or_default()
+    )]
+    ListingTooLong {
+        /// The most rows a listing may have.
+        limit: usize,
+        /// How to narrow the listing, if it can be narrowed.
+        narrow: Option<&'static str>,
+    },
     /// A listing's text would be longer than `limit` bytes.
     #[error("listing too large: more than {limit} bytes of text; {narrow}")]
     ListingTooLarge {

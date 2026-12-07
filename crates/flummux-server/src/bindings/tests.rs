@@ -596,6 +596,10 @@ fn reads_stand_for_their_commands() {
         target: None,
         format: None,
     };
+    let panes = |scope| Command::ListPanes {
+        scope,
+        fields: PaneFields::NONE,
+    };
     let range = CaptureRange {
         start: LineBound::Edge,
         end: LineBound::At(-1),
@@ -614,24 +618,9 @@ fn reads_stand_for_their_commands() {
                 scope: WindowScope::Session(focus.session),
             },
         ),
-        (
-            lists(true, false),
-            Command::ListPanes {
-                scope: PaneScope::All,
-            },
-        ),
-        (
-            lists(false, true),
-            Command::ListPanes {
-                scope: PaneScope::Session(focus.session),
-            },
-        ),
-        (
-            lists(false, false),
-            Command::ListPanes {
-                scope: PaneScope::Window(focus.window),
-            },
-        ),
+        (lists(true, false), panes(PaneScope::All)),
+        (lists(false, true), panes(PaneScope::Session(focus.session))),
+        (lists(false, false), panes(PaneScope::Window(focus.window))),
         (
             Binding::HasSession(Some(SessionRef::Name("x".into()))),
             Command::HasSession {
@@ -658,6 +647,30 @@ fn reads_stand_for_their_commands() {
             "{binding:?}"
         );
     }
+}
+
+#[test]
+fn a_pane_listing_asks_for_the_costly_fields_its_format_shows() {
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    let fields = |text: &str| {
+        let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
+        let binding = Binding::ListPanes {
+            all: false,
+            session: false,
+            target: None,
+            format: Some(format),
+        };
+        match command_for(&binding, ATTACHED, focus) {
+            Some(Command::ListPanes { fields, .. }) => fields,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    assert_eq!(fields("#{pane_id} #{pane_pid}"), PaneFields::NONE);
+    assert_eq!(fields("#{pane_current_command}"), PaneFields::ALL);
 }
 
 #[test]

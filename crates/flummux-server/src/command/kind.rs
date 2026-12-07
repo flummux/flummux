@@ -162,7 +162,7 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneScope, PaneTarget, WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WindowScope, WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -315,6 +315,7 @@ mod tests {
             },
             Command::ListPanes {
                 scope: PaneScope::Window(WindowId(0)),
+                fields: PaneFields::ALL,
             },
             Command::HasSession {
                 session: SessionId(0),

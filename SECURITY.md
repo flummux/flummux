@@ -118,9 +118,12 @@ longer than that is welcome.
 
 Reading a pane or listing what the server has cannot stall it either. A capture
 reads at most 2,097,152 cells (its lines times the pane's columns) and makes at
-most 4 MiB of text, and a listing makes at most 4 MiB. Past a bound the command
-fails with an error that names the limit and how to narrow the read, and prints
-nothing. The longest capture the bounds allow holds the server for about 20 ms
-(Apple M2, release build). See [Capturing a
+most 4 MiB of text. A listing has at most 4096 rows and makes at most 4 MiB of
+text, and it asks each pane for its foreground process, a system call per pane,
+only when its format shows `pane_current_command`. Past a bound the command
+fails with an error that names the limit and, where there is one, how to narrow
+the read, and prints nothing. The longest capture the bounds allow holds the
+server for about 20 ms, and so does the longest listing (Apple M2, release
+build). See [Formats](docs/configuration.md#formats) and [Capturing a
 pane](docs/configuration.md#capturing-a-pane). A report of a capture or a
 listing that holds up other panes, keystrokes or clients for long is welcome.
