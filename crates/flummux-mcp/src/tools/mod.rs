@@ -393,7 +393,7 @@ mod tests {
             ("zoom-pane", Hints::CHANGES),
             ("scroll-pane", Hints::CHANGES),
             ("display-message", Hints::CHANGES),
-            ("select-pane", Hints::SETS),
+            ("select-pane", Hints::CHANGES),
             ("select-window", Hints::SETS),
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),
