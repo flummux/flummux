@@ -20,13 +20,18 @@ pub(super) fn split(
 ) -> Command {
     Command::SplitPane {
         pane,
-        axis: match axis {
-            SplitAxis::LeftRight => Axis::LeftRight,
-            SplitAxis::TopBottom => Axis::TopBottom,
-        },
+        axis: along(axis),
         command,
         cwd,
         focus,
+    }
+}
+
+/// The axis `axis` names.
+fn along(axis: SplitAxis) -> Axis {
+    match axis {
+        SplitAxis::LeftRight => Axis::LeftRight,
+        SplitAxis::TopBottom => Axis::TopBottom,
     }
 }
 

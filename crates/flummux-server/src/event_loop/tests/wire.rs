@@ -100,11 +100,7 @@ impl Wire {
     /// Has client `n` say hello as an agent started in `origin`. Its welcome
     /// is left queued.
     pub(super) fn hello(&mut self, n: u64, origin: Option<u32>) {
-        let hello = ClientMessage::AgentHello {
-            origin_pane: origin,
-            name: Some("test agent".into()),
-        };
-        self.request(n, hello);
+        self.request(n, agent::hello(origin, Some("test agent")));
     }
 
     /// Sends `request` as request `id` from agent client `n`, starts the
@@ -130,14 +126,15 @@ impl Wire {
     }
 
     /// Draws what changed and returns the text the bottom row of client
-    /// `n`'s newest frame holds, if it holds any, and whether `n` was
-    /// detached.
-    pub(super) fn shown(&mut self, n: u64) -> (Option<String>, bool) {
+    /// `n`'s newest frame holds, if it holds any, and why `n` was detached,
+    /// if it was.
+    pub(super) fn shown(&mut self, n: u64) -> (Option<String>, Option<DetachReason>) {
         self.state.render_dirty();
         let told = self.queued(n);
-        let detached = told
-            .iter()
-            .any(|msg| matches!(msg, ServerMessage::Detached { .. }));
+        let detached = told.iter().find_map(|msg| match msg {
+            ServerMessage::Detached { reason } => Some(*reason),
+            _ => None,
+        });
         let bottom = told.into_iter().rev().find_map(|msg| match msg {
             ServerMessage::Frame(update) => message::bottom(&update)
                 .map(|(row, _)| row)
@@ -154,11 +151,7 @@ impl Wire {
 
     /// Connects client `n`, which must be the next one.
     fn join(&mut self, n: u64) {
-        assert_eq!(
-            usize::try_from(n - 1),
-            Ok(self.outboxes.len()),
-            "client {n}"
-        );
+        assert_eq!(index_of(n), self.outboxes.len(), "client {n}");
         let (tx, rx) = outbox::recording(OUTBOX);
         self.outboxes.push(rx);
         let client = ClientId(n);
@@ -167,7 +160,19 @@ impl Wire {
 
     /// The outbox of client `n`.
     fn outbox(&mut self, n: u64) -> &mut OutboxReceiver {
-        let index = usize::try_from(n - 1).expect("a small client id");
-        &mut self.outboxes[index]
+        &mut self.outboxes[index_of(n)]
     }
+}
+
+/// Where client `n`'s outbox is kept: clients are numbered from 1.
+fn index_of(n: u64) -> usize {
+    n.checked_sub(1)
+        .and_then(|index| usize::try_from(index).ok())
+        .unwrap_or_else(|| panic!("clients are numbered from 1, not {n}"))
+}
+
+#[test]
+#[should_panic(expected = "clients are numbered from 1, not 0")]
+fn client_zero_is_not_a_client() {
+    Wire::connect(crate::testing::test_config(), 0, 1).queued(0);
 }

@@ -14,12 +14,12 @@ use crate::settings::SettingsError;
 
 const NEEDS_CONFIRMATION: &str = "needs the user's confirmation, which flummux cannot ask for yet";
 
-/// The reason an agent is refused typing into another's pane under
+/// The reason an agent is refused typing into a pane it did not create under
 /// `[agents] input = "own-panes"`.
 pub(crate) const OWN_PANES_INPUT: &str =
     "agents may only type into panes they created ([agents] input = \"own-panes\")";
 
-/// The reason an agent is refused typing into another's pane under
+/// The reason an agent is refused typing into a pane it did not create under
 /// `[agents] input = "confirm"`.
 pub(crate) const CONFIRM_INPUT: &str = "typing into a pane the agent did not create needs the user's confirmation ([agents] input = \"confirm\"), which flummux cannot ask for yet";
 
@@ -311,8 +311,8 @@ pub(crate) fn check_pane_limit(
     Ok(())
 }
 
-/// Why a dangerous kind, or an own-pane kind on another's pane, is refused
-/// when the config did not allow it.
+/// Why a dangerous kind, or an own-pane kind on a pane it did not create, is
+/// refused when the config did not allow it.
 fn dangerous_reason(kind: CommandKind) -> &'static str {
     match kind {
         CommandKind::SelectPane | CommandKind::SelectWindow => {

@@ -1,6 +1,7 @@
 //! How the state task answers agents: the hello that makes a connection one,
 //! and the typed requests it sends after. Each request is routed to the child
-//! module for its group, which runs it as a [`Command`] through
+//! module for its group (`input` types, `read` captures and lists, `actions`
+//! changes everything else), which runs it as a [`Command`] through
 //! [`State::dispatch`], as the agent, and gives one [`Reply`]. That reply is
 //! delivered here, carrying the request's id, now or once the pane the request
 //! created has started or failed to start.
@@ -20,8 +21,9 @@ use crate::state::{StartReply, State};
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
 /// What an agent is told when it sends a request meant for a person.
 pub(super) const AGENT_ONLY: &str = "an agent connection sends only agent requests";
-/// What an agent is told for a request this server does not map to a
-/// command.
+/// What an agent is told for a request handed to a group that does not
+/// answer it. [`State::route`] hands every request to its own group, so this
+/// is a guard that nothing reaches.
 const UNSUPPORTED: &str = "this flummux server does not support this request yet";
 /// What an agent is told when its command made an outcome its request has no
 /// reply for: a bug in the server.
@@ -38,17 +40,16 @@ enum Reply {
         /// What the agent is told once it has started.
         reply: AgentReply,
     },
+    /// The command's outcome is one its request has no reply for: a bug in
+    /// the server, logged with the request's id when it is delivered.
+    NoReply,
 }
 
-/// The reply to a request this server does not map to a command.
-fn unsupported() -> Reply {
-    Reply::Now(Err(UNSUPPORTED.to_owned()))
-}
-
-/// A child's answer to a request it does not map to a command: that this
-/// server does not support it yet.
+/// A group's answer to a request that is not its own: that this server does
+/// not support it. A match over every [`AgentRequest`] needs the arm, and
+/// [`State::route`] never sends a request to the wrong group.
 fn unmapped(_: &mut State, _: &Actor, _: Option<PaneId>, _: AgentRequest) -> Reply {
-    unsupported()
+    Reply::Now(Err(UNSUPPORTED.to_owned()))
 }
 
 impl State {
@@ -87,8 +88,10 @@ impl State {
     /// Every request has a group: typing (`SendKeys`) goes to
     /// [`input::answer`], the capture and the three listings to
     /// [`read::answer`], and every other request, the actions, to
-    /// [`actions::answer`]. A child handed a request of another group answers
-    /// it with [`UNSUPPORTED`], through [`unmapped`], rather than run it.
+    /// [`actions::answer`], whose `match` names every request. No request
+    /// reaches [`unmapped`] through here: it answers [`UNSUPPORTED`] only
+    /// for a request handed to a group that is not its own, which this
+    /// function never does.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
@@ -112,6 +115,11 @@ impl State {
     /// server bug, logged and answered at once with an internal error.
     fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {
+            Reply::NoReply => {
+                tracing::warn!(%client, id, "no reply for the outcome of an agent request");
+                let internal = Reply::Now(Err(NO_REPLY.to_owned()));
+                self.deliver_agent_reply(client, id, internal, answered);
+            }
             Reply::Now(result) => {
                 if let Err(err) = &result {
                     self.log_failed_request(client, id, err);
@@ -172,8 +180,8 @@ impl State {
 
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
-    /// its error. An outcome `reply` hands back is a server bug: it is logged
-    /// and answered with an internal error.
+    /// its error. An outcome `reply` hands back is a server bug: it is
+    /// answered [`Reply::NoReply`].
     fn run(
         &mut self,
         actor: &Actor,
@@ -181,10 +189,7 @@ impl State {
         reply: impl FnOnce(&State, Outcome) -> Result<Reply, Outcome>,
     ) -> Reply {
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
-            Ok(outcome) => reply(self, outcome).unwrap_or_else(|_unexpected| {
-                tracing::warn!(?actor, "no reply for the outcome of an agent request");
-                Reply::Now(Err(NO_REPLY.to_owned()))
-            }),
+            Ok(outcome) => reply(self, outcome).unwrap_or(Reply::NoReply),
             Err(err) => Reply::Now(Err(err.to_string())),
         }
     }
