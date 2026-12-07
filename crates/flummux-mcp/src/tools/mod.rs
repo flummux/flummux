@@ -168,6 +168,21 @@ pub(crate) fn routes() -> Vec<Route> {
     routes
 }
 
+/// How many characters of a caller's text [`excerpt`] keeps.
+const EXCERPT_CHARS: usize = 32;
+
+/// `text` cut to its first [`EXCERPT_CHARS`] characters, marked with `…`
+/// when it was longer, so an error that quotes a caller's text stays small
+/// however long that text is. The server bounds what it quotes the same way.
+pub(crate) fn excerpt(text: &str) -> String {
+    let mark = if text.chars().nth(EXCERPT_CHARS).is_some() {
+        "…"
+    } else {
+        ""
+    };
+    format!("{text:.EXCERPT_CHARS$}{mark}")
+}
+
 /// The kind of thing an id names, and so the sigil of its display form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdKind {
@@ -218,7 +233,8 @@ impl IdKind {
             |(kind, _)| format!("a {} id, not a", kind.noun()),
         );
         Err(InvalidParams(format!(
-            "{text:?} is {found} {noun} id: name a {noun} like {example:?}"
+            "{:?} is {found} {noun} id: name a {noun} like {example:?}",
+            excerpt(text)
         )))
     }
 }
@@ -253,6 +269,22 @@ pub(crate) mod test_support {
             Ok(prepared) => prepared.request,
             Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
         }
+    }
+
+    /// A caller's text too long to quote whole: 31 `x`s after `start`.
+    pub(crate) fn long_text(start: &str) -> String {
+        format!("{start}{}", "x".repeat(100))
+    }
+
+    /// Checks that `error` quotes only the first 32 characters of `text`,
+    /// marked as cut.
+    pub(crate) fn assert_quoted_in_part(error: Result<impl Sized, InvalidParams>, text: &str) {
+        let Err(InvalidParams(message)) = error else {
+            panic!("{text:?} was accepted");
+        };
+        let start: String = text.chars().take(32).collect();
+        assert!(message.contains(&format!("{start}…")), "{message}");
+        assert!(!message.contains(text), "{message}");
     }
 }
 
@@ -317,6 +349,14 @@ mod tests {
             }
         }
         assert!(IdKind::Pane.read("%٣").is_err());
+    }
+
+    #[test]
+    fn a_long_id_is_quoted_in_part() {
+        for start in ["%", "@1", "é"] {
+            let text = test_support::long_text(start);
+            test_support::assert_quoted_in_part(IdKind::Pane.read(&text), &text);
+        }
     }
 
     #[test]

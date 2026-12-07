@@ -322,6 +322,22 @@ async fn invalid_parameters_are_a_protocol_error_and_send_nothing() {
 }
 
 #[tokio::test]
+async fn an_unknown_tool_is_named_in_part() {
+    let rig = start(None).await;
+    let name = format!("no-such-tool-{}", "x".repeat(100));
+    match rig.client.call(&name, json!({})).await {
+        Err(ServiceError::McpError(error)) => {
+            assert!(
+                error.message.contains(&format!("{}…", &name[..32])),
+                "{error:?}"
+            );
+            assert!(!error.message.contains(&name), "{error:?}");
+        }
+        other => panic!("expected invalid params, got {other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn unknown_ids_and_stray_messages_are_ignored() {
     let mut rig = start(None).await;
     let peer = async {

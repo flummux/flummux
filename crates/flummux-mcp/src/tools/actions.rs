@@ -421,6 +421,23 @@ mod tests {
     }
 
     #[test]
+    fn a_long_relative_path_is_quoted_in_part() {
+        let text = crate::tools::test_support::long_text("relative/");
+        for (tool, param) in [
+            ("new-session", "cwd"),
+            ("new-window", "cwd"),
+            ("split-window", "cwd"),
+            ("source-file", "path"),
+        ] {
+            let args = json!({ param: text });
+            crate::tools::test_support::assert_quoted_in_part(prepare(tool, &args), &text);
+            let absolute = format!("/{text}");
+            assert!(prepare(tool, &json!({ param: absolute })).is_ok(), "{tool}");
+            assert!(prepare(tool, &json!({})).is_ok(), "{tool}");
+        }
+    }
+
+    #[test]
     fn defaults_and_every_parameter_map() {
         let rows = [
             creating_rows(),

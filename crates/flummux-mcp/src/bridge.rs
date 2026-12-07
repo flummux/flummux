@@ -111,7 +111,7 @@ impl ServerHandler for Bridge {
             .iter()
             .find(|route| route.tool.name == request.name)
         else {
-            let message = format!("there is no tool named {:?}", request.name);
+            let message = format!("there is no tool named {:?}", tools::excerpt(&request.name));
             return Err(ErrorData::invalid_params(message, None));
         };
         let prepared = route
