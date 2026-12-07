@@ -6,6 +6,7 @@ use flummux_protocol::{
     AgentReply, AgentRequest, ClientMessage, CodecError, ServerMessage, read_message, write_message,
 };
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
@@ -18,6 +19,10 @@ const WENT_AWAY: &str = "the flummux server went away";
 /// server may have run it before going, so the outcome is unknown.
 const UNANSWERED: &str =
     "the flummux server went away before answering: the call may or may not have taken effect";
+
+/// What a call the host cancelled returns. rmcp drops it: the host no longer
+/// waits.
+const CANCELLED: &str = "the call was cancelled";
 
 type Waiter = oneshot::Sender<Result<AgentReply, String>>;
 
@@ -57,24 +62,57 @@ impl Link {
         (link, queued)
     }
 
-    /// Sends `request` and waits for its reply. `name` labels the agent in
-    /// the hello, if this is the first call.
+    /// Sends `request` and waits for its reply, or for `cancelled`: then the
+    /// server is sent `Cancel` for it and the call returns `CANCELLED`.
+    /// `name` labels the agent in the hello, if this is the first call.
     pub(crate) async fn call(
         &self,
         request: AgentRequest,
         name: Option<String>,
+        cancelled: impl Future<Output = ()>,
     ) -> Result<AgentReply, String> {
-        let reply = self.send(request, name)?;
-        reply.await.unwrap_or_else(|_| Err(UNANSWERED.to_owned()))
+        let (id, reply) = self.send(request, name)?;
+        tokio::select! {
+            // rmcp also cancels the token when the service stops, after the
+            // link has settled the call: that reply must win.
+            biased;
+            reply = reply => reply.unwrap_or_else(|_| Err(UNANSWERED.to_owned())),
+            () = cancelled => {
+                self.cancel(id);
+                Err(CANCELLED.to_owned())
+            }
+        }
     }
 
-    /// Queues the request, after the hello if none was sent yet. Queuing
+    /// Asks the server to cancel call `id`. The replies to both stay
+    /// registered with no one listening, so they are dropped as an
+    /// abandoned call's are.
+    fn cancel(&self, id: u64) {
+        let mut state = self.lock();
+        if state.ended.is_some() {
+            return;
+        }
+        let cancel = state.next_id;
+        let message = ClientMessage::AgentRequest {
+            id: cancel,
+            request: AgentRequest::Cancel { id },
+        };
+        if self.outbox.send(message).is_err() {
+            return;
+        }
+        state.next_id += 1;
+        let (waiter, _) = oneshot::channel();
+        state.waiting.insert(cancel, waiter);
+    }
+
+    /// Queues the request, after the hello if none was sent yet, and returns
+    /// its id and the receiver of its reply. Queuing
     /// under the lock is what puts the one hello before every request.
     fn send(
         &self,
         request: AgentRequest,
         name: Option<String>,
-    ) -> Result<oneshot::Receiver<Result<AgentReply, String>>, String> {
+    ) -> Result<(u64, oneshot::Receiver<Result<AgentReply, String>>), String> {
         let mut state = self.lock();
         if let Some(text) = &state.ended {
             return Err(text.clone());
@@ -96,7 +134,7 @@ impl Link {
         state.next_id += 1;
         let (waiter, reply) = oneshot::channel();
         state.waiting.insert(id, waiter);
-        Ok(reply)
+        Ok((id, reply))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -214,6 +252,7 @@ async fn write_all<W: AsyncWrite + Unpin>(
 mod tests {
     use super::*;
     use flummux_protocol::SplitAxis;
+    use std::future::pending;
     use tokio::io::DuplexStream;
 
     fn request() -> AgentRequest {
@@ -265,7 +304,7 @@ mod tests {
         );
         for _ in 0..2 {
             assert_eq!(
-                link.call(request(), None).await,
+                link.call(request(), None, pending()).await,
                 Err("no agents here".to_owned())
             );
         }
@@ -285,8 +324,11 @@ mod tests {
                 assert!(message.is_some(), "the bridge closed its stream");
             }
         };
-        let (reply, error, ()) =
-            tokio::join!(link.call(request(), None), run(&link, ours, queued), server);
+        let (reply, error, ()) = tokio::join!(
+            link.call(request(), None, pending()),
+            run(&link, ours, queued),
+            server
+        );
         assert_eq!(
             reply,
             Err("the flummux server went away before answering: \
@@ -294,7 +336,10 @@ mod tests {
                 .to_owned())
         );
         assert!(matches!(error, BridgeError::ServerClosed), "{error:?}");
-        assert_eq!(link.call(request(), None).await, Err(WENT_AWAY.to_owned()));
+        assert_eq!(
+            link.call(request(), None, pending()).await,
+            Err(WENT_AWAY.to_owned())
+        );
     }
 
     #[tokio::test]
@@ -309,7 +354,72 @@ mod tests {
         let error = run(&link, ours, queued).await;
         assert!(matches!(error, BridgeError::ServerClosed), "{error:?}");
         for _ in 0..2 {
-            assert_eq!(link.call(request(), None).await, Err(WENT_AWAY.to_owned()));
+            assert_eq!(
+                link.call(request(), None, pending()).await,
+                Err(WENT_AWAY.to_owned())
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_call_sends_cancel_and_drops_the_late_replies() {
+        let Rig {
+            link,
+            queued,
+            ours,
+            mut theirs,
+        } = rig();
+        let (fire, cancelled) = oneshot::channel::<()>();
+        let first = link.call(request(), None, async {
+            let _ = cancelled.await;
+        });
+        let server = async {
+            let hello: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
+            assert!(
+                matches!(hello, ClientMessage::AgentHello { .. }),
+                "{hello:?}"
+            );
+            let sent: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
+            assert!(
+                matches!(sent, ClientMessage::AgentRequest { id: 0, .. }),
+                "{sent:?}"
+            );
+            fire.send(()).unwrap();
+            let cancel: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
+            let ClientMessage::AgentRequest { id: 1, request } = cancel else {
+                panic!("expected the cancel, got {cancel:?}");
+            };
+            assert_eq!(request, AgentRequest::Cancel { id: 0 });
+            let late = [
+                (0, Err("request cancelled".to_owned())),
+                (1, Ok(AgentReply::Done)),
+            ];
+            for (id, result) in late {
+                write_message(&mut theirs, &ServerMessage::AgentReply { id, result })
+                    .await
+                    .unwrap();
+            }
+            let next: ClientMessage = read_message(&mut theirs).await.unwrap().unwrap();
+            assert!(
+                matches!(next, ClientMessage::AgentRequest { id: 2, .. }),
+                "{next:?}"
+            );
+            let reply = ServerMessage::AgentReply {
+                id: 2,
+                result: Ok(AgentReply::PaneCreated { pane: 4 }),
+            };
+            write_message(&mut theirs, &reply).await.unwrap();
+        };
+        let second = async {
+            let cancelled = first.await;
+            let next = link.call(request(), None, pending()).await;
+            (cancelled, next)
+        };
+        let ((cancelled, next), ()) = tokio::select! {
+            done = async { tokio::join!(second, server) } => done,
+            error = run(&link, ours, queued) => panic!("the link ended: {error:?}"),
+        };
+        assert_eq!(cancelled, Err(CANCELLED.to_owned()));
+        assert_eq!(next, Ok(AgentReply::PaneCreated { pane: 4 }));
     }
 }

@@ -1,6 +1,7 @@
 //! Typing into panes, splitting them, and closing them when they exit.
 
-use super::{Start, State, move_focus};
+use super::spawn::Start;
+use super::{State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
 use crate::model::{ClientId, Pane, PaneId, Window};

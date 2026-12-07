@@ -56,6 +56,10 @@ By default:
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
   not against a host that reconnects or runs several bridges.
+- Each agent may have at most 32 requests waiting for a reply at once (new
+  panes still starting, waits, confirmations). Past that its requests are
+  refused until it cancels one or one is answered, so one agent cannot make
+  the server hold replies without bound.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, or kill or rename a
   session or window holding one, they did not create, show messages on a

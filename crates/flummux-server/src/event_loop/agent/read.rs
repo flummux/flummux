@@ -24,9 +24,10 @@ use crate::state::State;
 /// The reply to `request`, a read from `actor`, whose origin pane is
 /// `origin`.
 ///
-/// [`route`](super::State::route) hands this only the capture and the three
-/// listings. The last arm answers any other request with [`unmapped`], so
-/// that the match is exhaustive, and cannot be reached through it.
+/// [`route`](super::State::route) hands this only the capture, the three
+/// listings and the wait (`WaitPane`). The last arm answers any other
+/// request with [`unmapped`], so that the match is exhaustive: through
+/// `route` it is reached only by the wait, which is not mapped yet.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -207,7 +208,7 @@ mod tests {
     use crate::outbox;
     use crate::pty::INPUT_BACKLOG;
     use crate::screen::MAX_TITLE_BYTES;
-    use crate::state::Limits;
+    use crate::state::{Limits, Start};
     use crate::testing::{fake_state, test_config};
 
     #[test]
@@ -215,10 +216,7 @@ mod tests {
         let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
         let (tx, mut rx) = outbox::channel(OUTBOX);
         state.add_client(ClientId(1), tx, Size::new(80, 24));
-        let reply = Reply::WhenStarted {
-            pane: PaneId(0),
-            reply: AgentReply::Done,
-        };
+        let reply = Reply::Later(Start::agent(PaneId(0), AgentReply::Done));
         state.deliver_agent_reply(ClientId(1), 7, reply, true);
         let answer = ServerMessage::AgentReply {
             id: 7,

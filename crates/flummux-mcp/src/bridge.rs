@@ -126,7 +126,7 @@ impl ServerHandler for Bridge {
             .map(|info| info.client_info.name.clone());
         let result = match self
             .link
-            .call(prepared.request, name)
+            .call(prepared.request, name, context.ct.cancelled())
             .await
             .and_then(prepared.finish)
         {

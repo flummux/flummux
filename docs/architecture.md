@@ -433,6 +433,12 @@ state and exits, and the thread ends with the process.
   if its process had exited, and the clients attached to its session are
   told why: with a message on their bottom row or, when that ends the
   session, with an error just before they are detached.
+- Some replies come later than their request: a new pane's once its process
+  has started, and an agent's wait or confirmation. One registry in the state
+  holds them all, by connection and request id, and answers each exactly
+  once: when what it waits for happens, when its pane closes, when its time
+  is up, when the agent cancels it, or with `server exited` when the server
+  stops. When its connection goes it is dropped.
 - Pane input. What is typed into a pane (keys, pastes, `send-keys`, an agent's
   input) waits in the pane's input queue for its writer task, up to 16 MiB
   (`INPUT_BACKLOG`, the largest message); a write that would not fit is refused
@@ -566,6 +572,20 @@ over the Unix socket. A build without the `mcp` feature has no bridge (see [The
 - Requests name panes, windows and sessions by id, never by name or by a tmux
   target string. A request that names none means the agent's origin pane, or the
   window or session that holds it. An agent finds ids with the listing tools.
+- Calls overlap: each reply carries its request's id. Only a capture or a
+  listing holds the connection, until its reply is written, even while a
+  prompt asks to confirm it. Any other request whose reply waits (a new
+  pane's start, a wait, a confirmation) does not, so other calls and cancels
+  get through.
+- When the agent host cancels a call, the bridge sends `Cancel` with its id.
+  A reply still waiting is answered `request cancelled` at once. What the
+  request started carries on: a new pane still starts. A cancel of a request
+  that is not waiting does nothing.
+- An agent may have at most 32 requests waiting for a reply. Past that, every
+  request but a cancel is refused before it runs, reads included, with `too
+  many requests waiting for a reply, at most 32 at once: cancel one or wait
+  for one to be answered`. A request that reuses the id of one still waiting
+  is refused too.
 - If the server goes away (it exits, or drops an agent whose reply it cannot
   queue), the bridge fails its calls and exits with one line on stderr. A
   call in flight then has an unknown outcome, since the server may already

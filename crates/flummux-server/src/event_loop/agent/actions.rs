@@ -12,7 +12,7 @@ use crate::command::{
     WindowTarget,
 };
 use crate::model::{PaneId, SessionId, WindowId};
-use crate::state::State;
+use crate::state::{Start, State};
 use flummux_protocol::excerpt;
 
 mod clients;
@@ -113,7 +113,9 @@ pub(super) fn answer(
             | AgentRequest::CapturePane { .. }
             | AgentRequest::ListSessions
             | AgentRequest::ListWindows { .. }
-            | AgentRequest::ListPanes { .. }) => return unmapped(state, actor, origin, request),
+            | AgentRequest::ListPanes { .. }
+            | AgentRequest::WaitPane { .. }
+            | AgentRequest::Cancel { .. }) => return unmapped(state, actor, origin, request),
         }
     };
     let made = cmd.as_ref().ok().map(|cmd| (cmd.kind(), cmd.target()));
@@ -223,27 +225,24 @@ fn reply_to(
     outcome: &Outcome,
 ) -> Option<Reply> {
     let reply = match (kind, outcome) {
-        (CommandKind::SplitPane, &Outcome::PaneCreated { pane }) => Reply::WhenStarted {
-            pane,
-            reply: AgentReply::PaneCreated { pane: pane.0 },
-        },
-        (CommandKind::NewSession, &Outcome::SessionCreated { session, pane, .. }) => {
-            Reply::WhenStarted {
-                pane,
-                reply: AgentReply::SessionCreated {
-                    session: session.0,
-                    window: state.focus_of_pane(pane)?.window.0,
-                    pane: pane.0,
-                },
-            }
+        (CommandKind::SplitPane, &Outcome::PaneCreated { pane }) => {
+            Reply::Later(Start::agent(pane, AgentReply::PaneCreated { pane: pane.0 }))
         }
-        (CommandKind::NewWindow, &Outcome::WindowCreated { window, pane }) => Reply::WhenStarted {
-            pane,
-            reply: AgentReply::WindowCreated {
+        (CommandKind::NewSession, &Outcome::SessionCreated { session, pane, .. }) => {
+            let reply = AgentReply::SessionCreated {
+                session: session.0,
+                window: state.focus_of_pane(pane)?.window.0,
+                pane: pane.0,
+            };
+            Reply::Later(Start::agent(pane, reply))
+        }
+        (CommandKind::NewWindow, &Outcome::WindowCreated { window, pane }) => {
+            let reply = AgentReply::WindowCreated {
                 window: window.0,
                 pane: pane.0,
-            },
-        },
+            };
+            Reply::Later(Start::agent(pane, reply))
+        }
         (CommandKind::BreakPane, &Outcome::PaneBroken { window }) => {
             let Some(CommandTarget::Pane(pane)) = target else {
                 return None;
@@ -311,7 +310,7 @@ mod tests {
         assert!(matches!(killed, Err(Outcome::PaneKilled)));
         let pane = PaneId(0);
         let created = reply_on_pane(CommandKind::SplitPane, Outcome::PaneCreated { pane });
-        assert!(matches!(created, Ok(Reply::WhenStarted { .. })));
+        assert!(matches!(created, Ok(Reply::Later(_))));
     }
 
     #[test]

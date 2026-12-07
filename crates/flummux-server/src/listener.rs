@@ -633,18 +633,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_agent_action_is_passed_on_at_once() {
-        let split = |id| {
-            let request = AgentRequest::SplitPane {
-                pane: None,
-                axis: SplitAxis::LeftRight,
-                command: None,
-                cwd: None,
-                focus: false,
-            };
-            agent(id, request)
+    async fn an_agent_action_a_wait_and_a_cancel_are_passed_on_at_once() {
+        let split = AgentRequest::SplitPane {
+            pane: None,
+            axis: SplitAxis::LeftRight,
+            command: None,
+            cwd: None,
+            focus: false,
         };
-        let requests = [split(1), split(2), split(3)];
+        let wait = AgentRequest::WaitPane {
+            pane: None,
+            pattern: None,
+            quiet_ms: None,
+            until_exit: false,
+            timeout_ms: 1000,
+        };
+        let cancel = AgentRequest::Cancel { id: 1 };
+        let requests = [agent(1, split), agent(2, wait), agent(3, cancel)];
         let (reader, mut state_rx, written) = reading(&requests).await;
         // The writer ends having written nothing: a reader waiting for an
         // answer would stop after the first request.

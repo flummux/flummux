@@ -2,7 +2,7 @@
 //! in display form (`%5`, `@2`, `$0`).
 
 use crate::tools::IdKind;
-use flummux_protocol::{AgentReply, PaneInfo, SessionInfo, WindowInfo};
+use flummux_protocol::{AgentReply, PaneInfo, SessionInfo, WaitEnd, WindowInfo};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 
@@ -42,6 +42,8 @@ reply_kinds! {
     Windows,
     /// [`AgentReply::Panes`].
     Panes,
+    /// [`AgentReply::Waited`].
+    Waited,
 }
 
 /// What a tool returns when the request succeeded and has nothing to say.
@@ -77,6 +79,19 @@ pub(crate) fn result(reply: AgentReply) -> Value {
         AgentReply::Panes { panes } => {
             json!({ "panes": panes.iter().map(pane_row).collect::<Vec<_>>() })
         }
+        AgentReply::Waited { ended, text, cut } => {
+            json!({ "ended": wait_end(ended), "text": text, "cut": cut })
+        }
+    }
+}
+
+fn wait_end(ended: WaitEnd) -> &'static str {
+    match ended {
+        WaitEnd::Pattern => "pattern",
+        WaitEnd::Quiet => "quiet",
+        WaitEnd::Exited => "exit",
+        WaitEnd::Timeout => "timeout",
+        WaitEnd::PaneClosed => "pane-closed",
     }
 }
 
@@ -228,6 +243,27 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_names_how_it_ended() {
+        for (ended, name) in [
+            (WaitEnd::Pattern, "pattern"),
+            (WaitEnd::Quiet, "quiet"),
+            (WaitEnd::Exited, "exit"),
+            (WaitEnd::Timeout, "timeout"),
+            (WaitEnd::PaneClosed, "pane-closed"),
+        ] {
+            let reply = AgentReply::Waited {
+                ended,
+                text: "a\n".to_owned(),
+                cut: true,
+            };
+            assert_eq!(
+                result(reply),
+                json!({"ended": name, "text": "a\n", "cut": true})
+            );
+        }
+    }
+
+    #[test]
     fn tool_result_is_text_for_a_capture_and_structured_otherwise() {
         let capture = tool_result(Value::String("a\nb\n".to_owned()));
         assert_eq!(capture.structured_content, None);
@@ -269,6 +305,14 @@ mod tests {
             ),
             (AgentReply::Windows { windows: vec![] }, ReplyKind::Windows),
             (AgentReply::Panes { panes: vec![] }, ReplyKind::Panes),
+            (
+                AgentReply::Waited {
+                    ended: WaitEnd::Timeout,
+                    text: String::new(),
+                    cut: false,
+                },
+                ReplyKind::Waited,
+            ),
         ];
         for (reply, kind) in cases {
             assert_eq!(ReplyKind::of(&reply), kind);

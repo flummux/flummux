@@ -458,3 +458,29 @@ async fn mcp_input_ending_before_initialisation_returns_ok() {
     drop(client_end);
     assert!(ended(bridge).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_call_the_host_cancels_is_cancelled_on_the_server() {
+    let mut rig = start(Some(0)).await;
+    let params = CallToolRequestParams::new("split-window".to_owned())
+        .with_arguments(json!({}).as_object().cloned().unwrap());
+    {
+        let call = rig.client.0.call_tool(params);
+        tokio::pin!(call);
+        let peer = &mut rig.peer;
+        tokio::select! {
+            _ = &mut call => panic!("the call ended before the server answered"),
+            (id, _) = async {
+                peer.expect_hello().await;
+                peer.expect_request().await
+            } => assert_eq!(id, 0),
+        }
+    }
+    let (id, request) = rig.peer.expect_request().await;
+    assert_eq!((id, request), (1, AgentRequest::Cancel { id: 0 }));
+    rig.peer.reply(0, Err("request cancelled".to_owned())).await;
+    rig.peer.reply(1, Ok(AgentReply::Done)).await;
+    let split = rig.client.split(json!({}));
+    let (next, ()) = tokio::join!(split, rig.peer.answer_next(4));
+    assert_eq!(next.structured_content, Some(json!({ "pane": "%4" })));
+}

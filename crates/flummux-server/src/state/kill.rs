@@ -31,12 +31,13 @@ impl State {
 
     /// Stops the server: every attached client is told it is exiting, every
     /// session is removed, which hangs up its panes' processes, every reply
-    /// still owed is answered, and the state is marked stopping.
+    /// still pending is answered, and the state is marked stopping.
     ///
     /// The order matters. Clients are told first, because removing a
-    /// session forgets who was attached to it. Owed starts are answered
-    /// after the sessions have gone, because a start is answered once its
-    /// pane no longer exists.
+    /// session forgets who was attached to it. Pending replies are ended
+    /// after the sessions have gone: each whose pane has closed as a closed
+    /// pane ends it (a start is told its pane was closed before its process
+    /// started), and every other with `server exited`.
     pub(crate) fn stop_server(&mut self) {
         self.notify_shutdown();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
@@ -44,7 +45,8 @@ impl State {
             self.remove_session(session);
         }
         self.abandon_reload();
-        self.answer_closed_starts();
+        self.settle_closed_panes();
+        self.settle_stopping();
         self.stopping = true;
     }
 
@@ -60,12 +62,11 @@ mod tests {
     use flummux_config::InputMode;
     use flummux_protocol::{DetachReason, ServerMessage};
 
-    use super::super::StartReply;
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, assert_session_ended,
         denied_kind, drain, human, new_session,
     };
-    use crate::command::{Axis, CommandKind, Outcome, Requester};
+    use crate::command::{CommandKind, Outcome, Requester};
     use crate::model::{ClientId, SessionId};
 
     const EXITED: ServerMessage = ServerMessage::Detached {
@@ -119,12 +120,7 @@ mod tests {
 
     #[test]
     fn killing_a_session_answers_a_start_still_owed_inside_it() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        let mut cli = h.client(2, 80, 24);
-        h.holding_starts();
-        assert_eq!(h.split(0, Axis::LeftRight, false), P1);
-        h.state
-            .owe_start_reply(P1, ClientId(2), StartReply::CommandResult);
+        let (mut h, _rx, mut cli) = Harness::owing_a_start();
         h.run(human(1), kill_session(SessionId(0))).unwrap();
         assert_eq!(
             drain(&mut cli),
@@ -133,7 +129,7 @@ mod tests {
                 output: String::new(),
             }]
         );
-        assert!(h.state.owed_replies.is_empty());
+        assert!(h.state.pending.is_empty());
         assert!(!h.start(P1));
         assert_eq!(drain(&mut cli), []);
         assert!(h.state.locate(P1).is_none());
@@ -228,12 +224,8 @@ mod tests {
 
     #[test]
     fn kill_server_detaches_everyone_and_answers_every_owed_reply() {
-        let (mut h, mut viewer) = Harness::viewing(INPUT_BACKLOG);
-        let (mut starter, mut reloader) = (h.client(2, 80, 24), h.client(3, 80, 24));
-        h.holding_starts();
-        assert_eq!(h.split(0, Axis::LeftRight, false), P1);
-        h.state
-            .owe_start_reply(P1, ClientId(2), StartReply::CommandResult);
+        let (mut h, mut viewer, mut starter) = Harness::owing_a_start();
+        let mut reloader = h.client(3, 80, 24);
         let reload = Command::SourceFile {
             path: Some("/x.toml".into()),
             requester: Some(Requester::Cli(ClientId(3))),

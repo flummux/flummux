@@ -1,9 +1,13 @@
 //! How the state task answers agents: the hello that makes a connection one,
-//! and the typed requests it sends after. Each request is routed to the child
-//! module for its group (`input` types, `read` captures and lists, `actions`
-//! changes everything else), which runs it as a [`Command`] through
-//! [`State::dispatch`], as the agent, and gives one [`Reply`]. That reply is
-//! delivered here, carrying the request's id, now or once the pane the request
+//! and the typed requests it sends after. Each request is first admitted
+//! against the registry of pending replies (`state/pending.rs`): one reusing
+//! the id of a request still waiting, or sent while its agent has the most
+//! replies waiting, is refused, and `Cancel` is answered here. Any other is
+//! routed to the child module for its group (`input` types, `read` captures
+//! and lists, `actions` changes everything else), which runs it as a
+//! [`Command`] through [`State::dispatch`], as the agent, and gives one
+//! [`Reply`]. That reply is delivered here, carrying the request's id, now or
+//! later, through the registry: a split's, for example, once the pane it
 //! created has started or failed to start.
 
 mod actions;
@@ -15,15 +19,15 @@ use flummux_protocol::{AgentReply, AgentRequest, ServerMessage};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
-use crate::state::{StartReply, State};
+use crate::state::{Awaiting, State, Ticket};
 
 /// The reply to a request from a connection that has not said hello.
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
 /// What an agent is told when it sends a request meant for a person.
 pub(super) const AGENT_ONLY: &str = "an agent connection sends only agent requests";
-/// What an agent is told for a request handed to a group that does not
-/// answer it. [`State::route`] hands every request to its own group, so this
-/// is a guard that nothing reaches.
+/// What an agent is told for a request this server does not answer yet: the
+/// wait, which [`State::route`] hands to a group that does not map it. For
+/// any other request it is a guard that nothing reaches.
 const UNSUPPORTED: &str = "this flummux server does not support this request yet";
 /// What an agent is told when its command made an outcome its request has no
 /// reply for: a bug in the server.
@@ -38,13 +42,10 @@ const FEWER_LINES: &str = "choose fewer lines with start and end";
 enum Reply {
     /// At once.
     Now(Result<AgentReply, String>),
-    /// Once `pane`'s process has started, or with why it did not.
-    WhenStarted {
-        /// The pane whose start the reply waits for.
-        pane: PaneId,
-        /// What the agent is told once it has started.
-        reply: AgentReply,
-    },
+    /// Later, by this entry of the registry of pending replies, which
+    /// answers the request itself when its event comes or the registry ends
+    /// it.
+    Later(Box<dyn Awaiting>),
     /// The command's outcome is one its request has no reply for: a bug in
     /// the server, logged with the request's id when it is delivered.
     Internal,
@@ -80,44 +81,74 @@ impl State {
         let answered = outbox::is_answered_agent_request(&request);
         let reply = match self.agent_actor(client) {
             Some(actor @ Actor::Agent { origin_pane, .. }) => {
-                self.route(&actor, origin_pane, request)
+                self.admit(client, id, &actor, origin_pane, request)
             }
             _ => Reply::Now(Err(NOT_AN_AGENT.to_owned())),
         };
         self.deliver_agent_reply(client, id, reply, answered);
     }
 
+    /// The reply to `request`, request `id` from `actor`, the agent on
+    /// `client`, whose origin pane is `origin`.
+    ///
+    /// A request whose id is still waiting for its reply is refused, and so
+    /// is every request but `Cancel` while the agent has the most replies
+    /// waiting it may have (32, `MAX_PENDING`), before it runs. `Cancel`
+    /// ends the waiting reply it names, if there is one, and is answered
+    /// `Done`. Every other request is [`route`](Self::route)d.
+    fn admit(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        actor: &Actor,
+        origin: Option<PaneId>,
+        request: AgentRequest,
+    ) -> Reply {
+        let bounded = !matches!(request, AgentRequest::Cancel { .. });
+        if let Err(err) = self.pending.check(Ticket::agent(client, id), bounded) {
+            return Reply::Now(Err(err.to_string()));
+        }
+        match request {
+            AgentRequest::Cancel { id: cancelled } => {
+                self.cancel_request(Ticket::agent(client, cancelled));
+                Reply::Now(Ok(AgentReply::Done))
+            }
+            request => self.route(actor, origin, request),
+        }
+    }
+
     /// The reply to `request` from `actor`, whose origin pane is `origin`,
     /// from the child module for its group.
     ///
     /// Every request has a group: typing (`SendKeys`) goes to
-    /// [`input::answer`], the capture and the three listings to
-    /// [`read::answer`], and every other request, the actions, to
-    /// [`actions::answer`], whose `match` names every request. No request
-    /// reaches [`unmapped`] through here: it answers [`UNSUPPORTED`] only
-    /// for a request handed to a group that is not its own, which this
-    /// function never does.
+    /// [`input::answer`], the capture, the three listings and the wait
+    /// (`WaitPane`) to [`read::answer`], and every other request, the
+    /// actions, to [`actions::answer`], whose `match` names every request.
+    /// `Cancel` never comes here: [`State::admit`] answers it. Of these only
+    /// the wait reaches [`unmapped`] through here, and is answered
+    /// [`UNSUPPORTED`]: its group does not map it yet.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
             request @ (AgentRequest::CapturePane { .. }
             | AgentRequest::ListSessions
             | AgentRequest::ListWindows { .. }
-            | AgentRequest::ListPanes { .. }) => read::answer(self, actor, origin, request),
+            | AgentRequest::ListPanes { .. }
+            | AgentRequest::WaitPane { .. }) => read::answer(self, actor, origin, request),
             request => actions::answer(self, actor, origin, request),
         }
     }
 
-    /// Sends `reply` to request `id` from `client`, now or once the pane it
-    /// waits for has started. Every reply to an [`AgentRequest`] passes
-    /// through here and nowhere else, so a rule about how those replies are
-    /// queued belongs here.
+    /// Sends `reply` to request `id` from `client`, now or later, through
+    /// the registry of pending replies. Every reply to an [`AgentRequest`]
+    /// passes through here, and a late one is held here, so a rule about how
+    /// those replies are queued belongs here.
     ///
     /// When `answered`, the request is one [`outbox::is_answered`] counts,
     /// and its reply, whatever it is, is queued as its answer: the
     /// connection reads the agent's next request only once it is settled.
-    /// Such a reply cannot wait for a pane to start, so one that would is a
-    /// server bug, logged and answered at once with an internal error.
+    /// Such a reply cannot wait, so one that would is a server bug, logged
+    /// and answered at once with an internal error.
     fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {
             Reply::Internal => {
@@ -135,13 +166,11 @@ impl State {
                     self.send_agent_reply(client, id, result);
                 }
             }
-            Reply::WhenStarted { .. } if answered => {
-                tracing::warn!(%client, id, "an answered agent request would wait for a pane");
+            Reply::Later(_) if answered => {
+                tracing::warn!(%client, id, "an answered agent request would wait");
                 self.answer_agent(client, id, Err(NO_REPLY.to_owned()));
             }
-            Reply::WhenStarted { pane, reply } => {
-                self.owe_start_reply(pane, client, StartReply::Agent { id, reply });
-            }
+            Reply::Later(entry) => self.pending.hold(Ticket::agent(client, id), entry),
         }
     }
 

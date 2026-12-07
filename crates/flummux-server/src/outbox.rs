@@ -47,8 +47,9 @@ pub(crate) fn is_answered(msg: &ClientMessage) -> bool {
 
 /// Whether an agent's `request` is answered in turn: the reads, whose
 /// replies can carry megabytes. Nothing else is: a request whose reply
-/// waits, such as a split's for its new pane to start, would hold up every
-/// request sent behind it.
+/// waits, such as a split's for its new pane to start or a wait's for what
+/// it waits for, would hold up every request sent behind it, `Cancel`
+/// among them.
 pub(crate) fn is_answered_agent_request(request: &AgentRequest) -> bool {
     matches!(
         request,
@@ -382,10 +383,19 @@ mod tests {
             pane: None,
             keys: Vec::new(),
         };
+        let wait = AgentRequest::WaitPane {
+            pane: None,
+            pattern: None,
+            quiet_ms: None,
+            until_exit: false,
+            timeout_ms: 1000,
+        };
         let others = [
             agent(split),
             agent(keys),
             agent(AgentRequest::KillServer),
+            agent(wait),
+            agent(AgentRequest::Cancel { id: 0 }),
             ClientMessage::AgentHello {
                 origin_pane: None,
                 name: None,
