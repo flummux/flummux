@@ -37,6 +37,18 @@ cargo install --path crates/flummux --locked   # installs to ~/.cargo/bin
 
 The crates are not published, so there is no install from crates.io.
 
+MCP support is a cargo feature, `mcp`, on by default. To leave it and the
+`rmcp` SDK out, build with `--no-default-features`:
+
+```sh
+cargo build --release --locked -p flummux --no-default-features
+cargo install --path crates/flummux --locked --no-default-features
+```
+
+In such a build `flummux mcp` exits with an error saying it has no MCP
+support. Everything else works as before, the config's `[agents]` table
+included.
+
 ## Quick start
 
 Run `flummux`. It starts a server and a session and attaches to it. The prefix

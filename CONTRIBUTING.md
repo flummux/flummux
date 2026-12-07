@@ -16,6 +16,10 @@ cargo fmt --all --check
 scripts/check-unsafe-confinement.sh
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
+cargo clippy -p flummux --all-targets --no-default-features -- -D warnings
+cargo build -p flummux --no-default-features
+cargo test -p flummux --no-default-features
+scripts/check-mcp-feature.sh
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 npx --yes jscpd@5.4.3 --no-tips --exit-code 1
 cargo deny check

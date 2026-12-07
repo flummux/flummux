@@ -8,6 +8,7 @@ mod command;
 mod config;
 mod greeting;
 mod logging;
+#[cfg(feature = "mcp")]
 mod mcp;
 
 use std::io::{self, Write};
@@ -27,6 +28,9 @@ use tokio::runtime::Runtime;
 
 /// Set inside every pane; its presence means we are already in a session.
 const NESTING_VAR: &str = command::SERVER_VAR;
+/// What `flummux mcp` says in a build without the `mcp` feature.
+#[cfg(not(feature = "mcp"))]
+const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its default features (or --features mcp) to get it";
 /// The size a session created without a terminal starts with.
 const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 
@@ -68,7 +72,8 @@ enum Command {
     /// Serve flummux's agent tools over MCP on stdin and stdout, for an agent
     /// host to launch. Starts the server if needed. A server that is already
     /// running keeps its own config, `[agents]` policy included: `-f` is read
-    /// only when this starts the server.
+    /// only when this starts the server. A build without the default `mcp`
+    /// feature has no MCP support and refuses this.
     Mcp,
     /// Any other word is a command to run in the server, such as
     /// `select-pane -L` or `source-file`; a running server is required. An
@@ -130,7 +135,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let setup = || Setup::new(cli.socket_name.clone(), cli.config.as_deref());
     match command {
         Command::Tmux(args) => command::run(cli.socket_name.as_deref(), args),
+        #[cfg(feature = "mcp")]
         Command::Mcp => mcp::run(cli.socket_name.as_deref(), cli.config.as_deref()),
+        #[cfg(not(feature = "mcp"))]
+        Command::Mcp => bail!(NO_MCP),
         Command::Server => {
             let Setup { paths, config, .. } = setup()?;
             run_server(paths, config)
