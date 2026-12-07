@@ -12,7 +12,7 @@ use crate::pty::SpawnError;
 /// The most bytes of text one read may print: a quarter of
 /// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
 /// fits in a message.
-pub(crate) const MAX_OUTPUT_BYTES: usize = 4_194_304;
+pub(crate) const MAX_OUTPUT_BYTES: usize = flummux_protocol::MAX_MESSAGE_LEN as usize / 4;
 
 /// What a successful command did.
 #[derive(Debug, Clone, PartialEq, Eq)]

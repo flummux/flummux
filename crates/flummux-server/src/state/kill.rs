@@ -72,33 +72,19 @@ mod tests {
         reason: DetachReason::SessionExited,
     };
 
-    fn kill_session(session: SessionId, _: WindowId) -> Command {
+    fn kill_session(session: SessionId) -> Command {
         Command::KillSession { session }
     }
 
-    fn kill_window(_: SessionId, window: WindowId) -> Command {
+    fn kill_window(window: WindowId) -> Command {
         Command::KillWindow { window }
-    }
-
-    fn rename_session(session: SessionId, _: WindowId) -> Command {
-        Command::RenameSession {
-            session,
-            name: "c".into(),
-        }
-    }
-
-    fn rename_window(_: SessionId, window: WindowId) -> Command {
-        Command::RenameWindow {
-            window,
-            name: "w".into(),
-        }
     }
 
     #[test]
     fn kill_session_ends_it_and_detaches_its_clients_with_session_exited() {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         h.create(Some("b"));
-        let killed = h.run(human(1), kill_session(SessionId(0), WindowId(0)));
+        let killed = h.run(human(1), kill_session(SessionId(0)));
         assert_eq!(killed.ok(), Some(Outcome::SessionKilled));
         assert!(drain(&mut rx).contains(&EXITED));
         assert!(h.state.locate(P0).is_none());
@@ -110,14 +96,14 @@ mod tests {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
         let (window, _) = h.new_window(0, true);
         assert_eq!(h.session(0).last_window, Some(WindowId(0)));
-        let killed = h.run(human(1), kill_window(SessionId(0), window));
+        let killed = h.run(human(1), kill_window(window));
         assert_eq!(killed.ok(), Some(Outcome::WindowKilled));
         let session = h.session(0);
         assert_eq!((session.active, session.last_window), (WindowId(0), None));
         assert_eq!(session.windows.len(), 1);
         assert!(!drain(&mut rx).contains(&EXITED));
 
-        let killed = h.run(human(1), kill_window(SessionId(0), WindowId(0)));
+        let killed = h.run(human(1), kill_window(WindowId(0)));
         assert_eq!(killed.ok(), Some(Outcome::WindowKilled));
         assert_session_ended(&h, &mut rx);
     }
@@ -126,15 +112,8 @@ mod tests {
     fn kills_of_what_does_not_exist_read_like_tmux() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let mut error = |cmd: Command| h.run(human(1), cmd).unwrap_err().to_string();
-        let missing = (SessionId(9), WindowId(9));
-        assert_eq!(
-            error(kill_session(missing.0, missing.1)),
-            "can't find session: $9"
-        );
-        assert_eq!(
-            error(kill_window(missing.0, missing.1)),
-            "can't find window: @9"
-        );
+        assert_eq!(error(kill_session(SessionId(9))), "can't find session: $9");
+        assert_eq!(error(kill_window(WindowId(9))), "can't find window: @9");
         assert_eq!(h.session(0).windows.len(), 1);
     }
 
@@ -146,8 +125,7 @@ mod tests {
         assert_eq!(h.split(0, Axis::LeftRight, false), P1);
         h.state
             .owe_start_reply(P1, ClientId(2), StartReply::CommandResult);
-        h.run(human(1), kill_session(SessionId(0), WindowId(0)))
-            .unwrap();
+        h.run(human(1), kill_session(SessionId(0))).unwrap();
         assert_eq!(
             drain(&mut cli),
             [ServerMessage::CommandResult {
@@ -178,12 +156,42 @@ mod tests {
         h
     }
 
+    /// A command aimed at a session and a window, and what it has done to
+    /// them once it has run.
+    struct Case {
+        make: fn(SessionId, WindowId) -> Command,
+        done: fn(&Harness, SessionId, WindowId) -> bool,
+    }
+
+    const CASES: [Case; 4] = [
+        Case {
+            make: |session, _| Command::RenameSession {
+                session,
+                name: "c".into(),
+            },
+            done: |h, session, _| h.state.sessions[&session].name == "c",
+        },
+        Case {
+            make: |_, window| Command::RenameWindow {
+                window,
+                name: "w".into(),
+            },
+            done: |h, session, window| h.state.sessions[&session].windows[&window].name == "w",
+        },
+        Case {
+            make: |session, _| kill_session(session),
+            done: |h, session, _| !h.state.sessions.contains_key(&session),
+        },
+        Case {
+            make: |_, window| kill_window(window),
+            done: |h, session, _| !h.state.sessions.contains_key(&session),
+        },
+    ];
+
     #[test]
     fn agents_kill_and_rename_only_what_they_created_every_pane_of() {
-        let commands: [fn(SessionId, WindowId) -> Command; 4] =
-            [rename_session, rename_window, kill_session, kill_window];
         let (persons, agents) = ((SessionId(0), WindowId(0)), (SessionId(1), WindowId(1)));
-        for make in commands {
+        for Case { make, done } in CASES {
             let mut h = an_agents_session_beside_a_persons();
             let kind = make(persons.0, persons.1).kind();
             for (session, window) in [persons, (SessionId(9), WindowId(9))] {
@@ -193,14 +201,20 @@ mod tests {
             let stolen = h.run(agent(8), make(agents.0, agents.1));
             assert_eq!(denied_kind(&stolen), Some(kind));
             assert_eq!(h.state.sessions.len(), 2, "{kind}: nothing was killed");
+            assert!(!done(&h, agents.0, agents.1), "{kind}: nothing was done");
 
             let own = h.run(agent(7), make(agents.0, agents.1));
             assert!(own.is_ok(), "{kind}: {own:?}");
+            assert!(done(&h, agents.0, agents.1), "{kind}: done to its own");
 
             let mut h = an_agents_session_beside_a_persons();
             h.state.config.policy = Policy::with_dangerous([kind], InputMode::OwnPanes);
             let listed = h.run(agent(7), make(persons.0, persons.1));
             assert!(listed.is_ok(), "{kind}: {listed:?}");
+            assert!(
+                done(&h, persons.0, persons.1),
+                "{kind}: done to the person's"
+            );
         }
     }
 

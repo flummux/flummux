@@ -30,8 +30,7 @@ impl State {
         escapes: bool,
     ) -> Result<Outcome, CommandError> {
         let screen = &self
-            .locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane))
+            .pane(pane)
             .ok_or(CommandError::PaneNotFound(pane))?
             .screen;
         let size = screen.size();
