@@ -7,6 +7,8 @@ use tokio::time::timeout;
 
 use crate::harness::{GUARD, Harness, NEW_DETACHED, Terminal};
 
+mod tools;
+
 /// What the default `[agents]` policy tells an agent that asks for focus.
 const FOCUS_DENIED: &str =
     "pane.focus denied: agents may not move a human's focus unless allowed in [agents] allow";

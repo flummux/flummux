@@ -1,0 +1,254 @@
+//! The tools end to end: an agent drives a pane it made, is refused what the
+//! default policy keeps for people, lists what exists, and acts where a
+//! person sees it.
+
+use tokio::time::timeout;
+
+use super::{SPLIT_FIRST, assert_made, assert_tool_error, start_session};
+use crate::harness::{GUARD, Harness, READY_THEN_CAT};
+
+/// Every tool the bridge offers, sorted.
+const TOOLS: [&str; 23] = [
+    "break-pane",
+    "capture-pane",
+    "detach-client",
+    "display-message",
+    "kill-pane",
+    "kill-server",
+    "kill-session",
+    "kill-window",
+    "list-panes",
+    "list-sessions",
+    "list-windows",
+    "new-session",
+    "new-window",
+    "rename-session",
+    "rename-window",
+    "resize-pane",
+    "scroll-pane",
+    "select-pane",
+    "select-window",
+    "send-keys",
+    "source-file",
+    "split-window",
+    "zoom-pane",
+];
+/// What the default `[agents] input` tells an agent typing into a pane it
+/// did not create, as JSON text.
+const INPUT_DENIED: &str = r#"pane.input denied: agents may only type into panes they created ([agents] input = \"own-panes\")"#;
+/// What the default policy tells an agent reading a pane it did not create.
+const READ_DENIED: &str = "pane.read denied: agents may not read a pane they did not create unless allowed in [agents] allow";
+/// What the default policy tells an agent that asks to stop the server.
+const KILL_SERVER_DENIED: &str =
+    "server.kill denied: agents may not stop the server unless allowed in [agents] allow";
+/// A tool result that succeeded with nothing to say.
+const DONE: &str = r#""structuredContent":{}"#;
+
+/// Asserts that `response` is a tool result that succeeded.
+fn assert_ok(response: &str) {
+    assert!(response.contains(r#""isError":false"#), "{response}");
+}
+
+/// The structured content of a tool result.
+fn structured(response: &str) -> &str {
+    let (_, content) = response
+        .split_once(r#""structuredContent":"#)
+        .unwrap_or_else(|| panic!("no structured content: {response}"));
+    content
+}
+
+/// The one row of a listing's structured content that holds `field`. A row
+/// is a flat object, so it runs from the brace before `field` to the brace
+/// after it.
+fn row<'a>(response: &'a str, field: &str) -> &'a str {
+    let content = structured(response);
+    let at = content
+        .find(field)
+        .unwrap_or_else(|| panic!("no {field} in {response}"));
+    let start = content[..at]
+        .rfind('{')
+        .expect("a row opens before its field");
+    let end = at
+        + content[at..]
+            .find('}')
+            .expect("a row closes after its field");
+    &content[start..=end]
+}
+
+/// Asserts that `row` holds every one of `fields`.
+fn assert_row(row: &str, fields: &[&str]) {
+    for field in fields {
+        assert!(row.contains(field), "no {field} in {row}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_types_into_a_session_it_made_and_reads_the_answer() {
+    let h = Harness::new("mcp-drive");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let made = bridge
+        .call("new-session", r#"{"command":["/bin/sh"]}"#)
+        .await;
+    assert_ok(&made);
+    assert_row(
+        structured(&made),
+        &[r#""session":"$0""#, r#""window":"@0""#, r#""pane":"%0""#],
+    );
+
+    let typing = r#"{"target":"%0","keys":[{"text":"echo hi"},{"key":"Enter"}]}"#;
+    let typed = bridge.call("send-keys", typing).await;
+    assert_ok(&typed);
+    assert!(typed.contains(DONE), "{typed}");
+
+    let reading = async {
+        loop {
+            let capture = bridge.call("capture-pane", r#"{"target":"%0"}"#).await;
+            if capture.contains(r"\nhi\n") {
+                return capture;
+            }
+        }
+    };
+    let capture = timeout(GUARD, reading)
+        .await
+        .expect("the pane shows hi in time");
+    assert_ok(&capture);
+    assert!(!capture.contains("structuredContent"), "{capture}");
+    assert_eq!(capture.matches(r#"{"type":"#).count(), 1, "{capture}");
+    assert!(
+        capture.contains(r#""content":[{"type":"text","text":""#),
+        "{capture}"
+    );
+}
+
+#[tokio::test]
+async fn typing_into_a_persons_pane_is_refused_and_types_nothing() {
+    let h = Harness::new("mcp-input");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let typing = r#"{"target":"%0","keys":[{"text":"agent-typed"},{"key":"Enter"}]}"#;
+    assert_tool_error(&bridge.call("send-keys", typing).await, INPUT_DENIED);
+
+    // What the person types after the refusal reaches the pane after
+    // anything the agent's call could have typed, so once it shows, the
+    // agent's text would have too.
+    let (status, stderr) = h
+        .run_in_pane_env(&["send-keys", "person-typed", "Enter"], Some("%0"))
+        .await;
+    assert!(status.success(), "{stderr}");
+    let reading = async {
+        loop {
+            let capture = h.script_ok(&["capture-pane", "-p", "-t", "work"]).await;
+            if capture.contains("person-typed") {
+                return capture;
+            }
+        }
+    };
+    let capture = timeout(GUARD, reading)
+        .await
+        .expect("the pane shows what the person typed in time");
+    assert!(!capture.contains("agent-typed"), "{capture}");
+}
+
+#[tokio::test]
+async fn a_plain_capture_from_a_persons_pane_is_refused() {
+    let h = Harness::new("mcp-read");
+    start_session(&h).await;
+    let mut inside = h.bridge_in_pane("%0");
+    inside.initialize().await;
+    assert_tool_error(&inside.call("capture-pane", "{}").await, READ_DENIED);
+}
+
+#[tokio::test]
+async fn the_listings_show_what_was_made_and_which_agent_made_it() {
+    let h = Harness::new("mcp-list");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    assert_made(&bridge.split(SPLIT_FIRST).await, "%1");
+
+    let sessions = bridge.call("list-sessions", "{}").await;
+    assert_ok(&sessions);
+    assert_eq!(structured(&sessions).matches(r#""session":"#).count(), 1);
+    let session = row(&sessions, r#""session":"$0""#);
+    assert_row(session, &[r#""name":"work""#, r#""windows":1"#]);
+
+    let windows = bridge.call("list-windows", r#"{"target":"$0"}"#).await;
+    assert_ok(&windows);
+    assert_eq!(structured(&windows).matches(r#""window":"#).count(), 1);
+    let window = row(&windows, r#""window":"@0""#);
+    assert_row(window, &[r#""session":"$0""#, r#""panes":2"#]);
+
+    let panes = bridge.call("list-panes", r#"{"target":"@0"}"#).await;
+    assert_ok(&panes);
+    assert_eq!(structured(&panes).matches(r#""pane":"#).count(), 2);
+    let persons = row(&panes, r#""pane":"%0""#);
+    assert_row(persons, &[r#""agent":null"#, r#""agent_label":null"#]);
+    let agents = row(&panes, r#""pane":"%1""#);
+    assert_row(agents, &[r#""agent":0"#, r#""agent_label":"e2e-agent""#]);
+}
+
+#[tokio::test]
+async fn the_bridge_offers_exactly_its_tools_each_described_and_annotated() {
+    let h = Harness::new("mcp-tools");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let listing = bridge.request("tools/list", "{}").await;
+    let tools: Vec<&str> = listing.split(r#"{"name":""#).skip(1).collect();
+    let mut names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool.split('"').next().unwrap_or_default())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, TOOLS, "{listing}");
+    // A tool's fields, and its schema's, come in key order, so a schema's
+    // own type is its last field and the annotations follow it.
+    for tool in tools {
+        let (_, fields) = tool.split_once('"').unwrap_or_default();
+        assert!(fields.starts_with(r#","description":""#), "{tool}");
+        assert!(!fields.starts_with(r#","description":"""#), "{tool}");
+        assert!(fields.contains(r#""inputSchema":{"#), "{tool}");
+        let typed = r#""type":"object"},"annotations":{"readOnlyHint":"#;
+        assert!(fields.contains(typed), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn an_agents_rename_shows_in_a_persons_listing() {
+    let h = Harness::new("mcp-rename");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let opening = r#"{"target":"$0","command":["/bin/sh","-c","exec cat"]}"#;
+    let opened = bridge.call("new-window", opening).await;
+    assert_ok(&opened);
+    assert_row(structured(&opened), &[r#""window":"@1""#, r#""pane":"%1""#]);
+
+    let renaming = r#"{"target":"@1","name":"agent-work"}"#;
+    let renamed = bridge.call("rename-window", renaming).await;
+    assert_ok(&renamed);
+    assert!(renamed.contains(DONE), "{renamed}");
+    let listing = [
+        "list-windows",
+        "-t",
+        "work",
+        "-F",
+        "#{window_id} #{window_name}",
+    ];
+    let windows = h.script_ok(&listing).await;
+    assert!(windows.contains("@1 agent-work\n"), "{windows:?}");
+}
+
+#[tokio::test]
+async fn an_agent_cannot_stop_the_server_by_default() {
+    let h = Harness::new("mcp-stop");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    assert_tool_error(&bridge.call("kill-server", "{}").await, KILL_SERVER_DENIED);
+
+    assert_eq!(h.script_ok(&["has-session", "-t", "work"]).await, "");
+    assert_ok(&bridge.call("list-sessions", "{}").await);
+    assert!(h.socket_path().exists(), "the server's socket is gone");
+}
