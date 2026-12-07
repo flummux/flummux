@@ -135,12 +135,12 @@ pub enum CommandError {
     /// A session with this name exists.
     #[error("duplicate session: {0}")]
     DuplicateSession(String),
-    /// The requested name cannot be used. The message quotes it as
-    /// [`excerpt`] gives it.
+    /// The requested name cannot be used. The message quotes at most its
+    /// first 32 characters.
     #[error("invalid session name: {:?}", excerpt(.0))]
     InvalidSessionName(String),
     /// The requested window name breaks the rules names follow. The message
-    /// quotes it as [`excerpt`] gives it.
+    /// quotes at most its first 32 characters.
     #[error("invalid window name: {:?}", excerpt(.0))]
     InvalidWindowName(String),
     /// There is nothing to attach to.
