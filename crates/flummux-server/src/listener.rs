@@ -494,22 +494,33 @@ mod tests {
     use super::*;
     use crate::outbox::Delivery;
 
-    #[tokio::test]
-    async fn draining_a_full_outbox_wakes_the_state() {
+    /// Fills an outbox, offers it one more message (an answer to a command
+    /// if `answer`), which it refuses, then has the writer write everything
+    /// to a peer that reads it all. Returns the client, the state's inbox
+    /// and the count of settled answers the writer publishes.
+    async fn drain_a_full_outbox(
+        answer: bool,
+    ) -> (ClientId, mpsc::Receiver<StateMsg>, watch::Receiver<u64>) {
         let (server, mut peer) = UnixStream::pair().expect("socket pair");
         let (_read, write) = server.into_split();
         let (tx, outbox) = outbox::channel(OUTBOX);
-        let (inbox, mut state_rx) = mpsc::channel(INBOX);
+        let (inbox, state_rx) = mpsc::channel(INBOX);
         let error = || ServerMessage::Error {
             message: "x".to_owned(),
         };
         for _ in 0..OUTBOX {
             assert_eq!(tx.send(error()), Delivery::Sent);
         }
-        assert_eq!(tx.send(error()), Delivery::Full);
+        let refused = if answer {
+            tx.send_answer(error())
+        } else {
+            tx.send(error())
+        };
+        assert_eq!(refused, Delivery::Full);
         let client = ClientId(3);
+        let (written, settled) = watch::channel(0);
         tokio::spawn(async move {
-            write_replies(client, write, outbox, &inbox, watch::channel(0).0).await;
+            write_replies(client, write, outbox, &inbox, written).await;
         });
         for _ in 0..OUTBOX {
             read_message::<_, ServerMessage>(&mut peer)
@@ -517,6 +528,12 @@ mod tests {
                 .expect("readable")
                 .expect("message");
         }
+        (client, state_rx, settled)
+    }
+
+    #[tokio::test]
+    async fn draining_a_full_outbox_wakes_the_state() {
+        let (client, mut state_rx, _settled) = drain_a_full_outbox(false).await;
         let woken = timeout(Duration::from_secs(10), state_rx.recv()).await;
         let msg = woken.expect("woken in time").expect("inbox open");
         assert!(matches!(msg, StateMsg::OutboxDrained { client: c } if c == client));
@@ -524,27 +541,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_refused_by_a_full_outbox_still_frees_the_reader() {
-        let (server, mut peer) = UnixStream::pair().expect("socket pair");
-        let (_read, write) = server.into_split();
-        let (tx, outbox) = outbox::channel(OUTBOX);
-        let (inbox, _state_rx) = mpsc::channel(INBOX);
-        let error = || ServerMessage::Error {
-            message: "x".to_owned(),
-        };
-        for _ in 0..OUTBOX {
-            assert_eq!(tx.send(error()), Delivery::Sent);
-        }
-        assert_eq!(tx.send_answer(error()), Delivery::Full);
-        let (written, mut settled) = watch::channel(0);
-        tokio::spawn(async move {
-            write_replies(ClientId(3), write, outbox, &inbox, written).await;
-        });
-        for _ in 0..OUTBOX {
-            read_message::<_, ServerMessage>(&mut peer)
-                .await
-                .expect("readable")
-                .expect("message");
-        }
+        let (_client, _state_rx, mut settled) = drain_a_full_outbox(true).await;
         let freed = timeout(Duration::from_secs(10), settled.wait_for(|&n| n == 1)).await;
         assert!(
             freed.expect("in time").is_ok(),
