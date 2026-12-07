@@ -1,0 +1,80 @@
+//! Sessions and windows changed from the command line: `-t` targets that
+//! reach past the current session, renames, and kills seen by the clients
+//! attached to what was killed and to what was not.
+
+use crate::harness::{DETACH, Harness, READY_THEN_CAT};
+
+/// Lists the windows of `session` by index and name.
+async fn windows_of(h: &Harness, session: &str) -> String {
+    let format = "#{window_index} #{window_name}";
+    h.script_ok(&["list-windows", "-t", session, "-F", format])
+        .await
+}
+
+#[tokio::test]
+async fn targets_reach_a_window_of_another_session() {
+    let h = Harness::new("tg");
+    h.new_detached_session("other", READY_THEN_CAT).await;
+    // Both land in `other`, the most recently used session.
+    h.script_ok(&["new-window"]).await;
+    h.script_ok(&["new-window"]).await;
+    h.new_detached_session("here", READY_THEN_CAT).await;
+
+    h.script_ok(&["kill-window", "-t", "other:1"]).await;
+    h.script_ok(&["rename-window", "-t", "other:2", "renamed"])
+        .await;
+    assert_eq!(windows_of(&h, "other").await, "0 sh\n2 renamed\n");
+    let current = h
+        .script_ok(&["list-windows", "-F", "#{session_name} #{window_index}"])
+        .await;
+    assert_eq!(current, "here 0\n", "the current session is untouched");
+
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn a_renamed_session_answers_to_its_new_name_only() {
+    let h = Harness::new("rn");
+    h.new_detached_session("old", READY_THEN_CAT).await;
+    h.script_ok(&["rename-session", "-t", "old", "new"]).await;
+
+    let old = h.script(&["has-session", "-t", "old"]).await;
+    let stderr = String::from_utf8_lossy(&old.stderr);
+    assert_eq!(old.status.code(), Some(1), "{stderr}");
+    assert!(old.stdout.is_empty(), "{:?}", old.stdout);
+    assert_eq!(stderr, "flummux: can't find session: old\n");
+    assert_eq!(h.script_ok(&["has-session", "-t", "new"]).await, "");
+
+    let mut term = h.run(&["attach-session", "-t", "new"], &[]);
+    term.read_until("READY").await;
+    term.write(DETACH).await;
+    term.read_until("[detached (from session new)]").await;
+    assert!(term.finish().await.success());
+
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn kill_session_ends_only_the_killed_sessions_client() {
+    let h = Harness::new("kx");
+    let new = |name| ["new", "-s", name, "--", "/bin/sh", "-c", READY_THEN_CAT];
+    let mut doomed = h.run(&new("doomed"), &[]);
+    doomed.read_until("READY").await;
+    let mut kept = h.run(&new("kept"), &[]);
+    kept.read_until("READY").await;
+
+    h.script_ok(&["kill-session", "-t", "doomed"]).await;
+    doomed.read_until("[exited]").await;
+    assert!(doomed.finish().await.success());
+
+    let sessions = h
+        .script_ok(&["list-sessions", "-F", "#{session_name} #{session_attached}"])
+        .await;
+    assert_eq!(sessions, "kept 1\n");
+    kept.write(b"alive\r").await;
+    kept.read_until("alive").await;
+    kept.end_session().await;
+    h.server_exits().await;
+}
