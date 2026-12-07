@@ -234,6 +234,8 @@ fn pane_rows(window_row: &WindowRow, window: &Window, fields: PaneFields) -> Vec
                     .and_then(ProcessProbe::command),
                 pid: probe.and_then(ProcessProbe::pid),
                 history: pane.screen.scroll_position().1,
+                title: pane.screen.title().to_owned(),
+                owner: pane.owner,
             }
         })
         .collect()
@@ -389,6 +391,7 @@ mod tests {
         h.settle();
         *h.foreground.lock().unwrap() = Some("vim".into());
         h.print_lines(0, 40);
+        h.state.pane_output(P0, b"\x1b]2;build\x07");
         let rows = panes(&mut h, PaneScope::Window(WindowId(0)));
         let shown: Vec<_> = rows.iter().map(|r| (r.id, r.index, r.active)).collect();
         assert_eq!(shown, [(P0, 0, false), (P2, 1, false), (P1, 2, true)]);
@@ -400,6 +403,9 @@ mod tests {
         }
         assert!(rows[0].history > 0, "{:?}", rows[0]);
         assert_eq!(rows[1].history, 0);
+        assert_eq!(rows[0].title, "build");
+        assert_eq!(rows[1].title, "");
+        assert_eq!(rows[2].title, "");
         assert_eq!(panes(&mut h, PaneScope::Session(SessionId(0))), rows);
         let scope = PaneScope::All;
         let outcome = h.run(

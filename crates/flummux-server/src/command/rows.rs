@@ -4,7 +4,7 @@
 use flummux_protocol::Size;
 
 use crate::format::{Format, Variable};
-use crate::model::{PaneId, SessionId, WindowId};
+use crate::model::{AgentId, PaneId, SessionId, WindowId};
 
 /// The fields of a [`PaneRow`] that cost a system call per pane, which a
 /// pane listing fills in only when asked. Every other field is read from
@@ -92,4 +92,8 @@ pub struct PaneRow {
     pub pid: Option<u32>,
     /// How many lines of history `capture-pane -S` can reach.
     pub history: usize,
+    /// The title the pane's program last set, empty until it sets one.
+    pub title: String,
+    /// The agent that created the pane; `None` for a person's pane.
+    pub owner: Option<AgentId>,
 }

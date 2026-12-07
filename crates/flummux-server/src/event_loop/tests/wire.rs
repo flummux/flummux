@@ -6,7 +6,7 @@
 use flummux_protocol::{AgentReply, AgentRequest};
 
 use super::*;
-use crate::testing::config_from;
+use crate::testing::{config_from, fake_state_running};
 
 /// A state with clients 1 to `n` connected through recording outboxes.
 pub(super) struct Wire {
@@ -17,6 +17,8 @@ pub(super) struct Wire {
     pub(super) receivers: Receivers,
     /// Every start the fake spawner was asked for.
     spawned: Spawned,
+    /// The foreground process every pane reports.
+    foreground: Foreground,
     /// The outboxes of the connected clients, client 1's first.
     outboxes: Vec<OutboxReceiver>,
 }
@@ -25,11 +27,14 @@ impl Wire {
     /// A state run by `config`, whose panes' input backlogs hold `backlog`
     /// bytes, with clients 1 to `clients` connected.
     pub(super) fn connect(config: ServerConfig, backlog: usize, clients: u64) -> Wire {
-        let (state, spawned, receivers, _clock) = fake_state(config, backlog);
+        let foreground = Foreground::default();
+        let (state, spawned, receivers, _clock) =
+            fake_state_running(config, backlog, foreground.clone());
         let mut wire = Wire {
             state,
             receivers,
             spawned,
+            foreground,
             outboxes: Vec::new(),
         };
         for n in 1..=clients {
@@ -43,6 +48,17 @@ impl Wire {
     pub(super) fn with_agents(agents: &str, backlog: usize, clients: u64) -> Wire {
         let config = config_from(&format!("[agents]\n{agents}\n"));
         Wire::connect(config, backlog, clients)
+    }
+
+    /// The same wire with the state held within `limits`.
+    pub(super) fn within(mut self, limits: Limits) -> Wire {
+        self.state = self.state.with_limits(limits);
+        self
+    }
+
+    /// Has every pane report `name` as its foreground process.
+    pub(super) fn run_in_every_pane(&self, name: &str) {
+        *self.foreground.lock().unwrap() = Some(name.into());
     }
 
     /// Connects client `n`, the next one, and attaches it to `session` at
@@ -64,6 +80,21 @@ impl Wire {
     /// Everything queued for client `n` since the last look.
     pub(super) fn queued(&mut self, n: u64) -> Vec<ServerMessage> {
         queued(self.outbox(n))
+    }
+
+    /// Has client `n` run the command line `line` in no pane and returns
+    /// what it printed, checking it succeeded.
+    pub(super) fn command_line(&mut self, n: u64, line: &[&str]) -> String {
+        self.request(n, command(line, None));
+        match self.queued(n).as_slice() {
+            [
+                ServerMessage::CommandResult {
+                    error: None,
+                    output,
+                },
+            ] => output.clone(),
+            told => panic!("{line:?}: {told:?}"),
+        }
     }
 
     /// Has client `n` say hello as an agent started in `origin`. Its welcome

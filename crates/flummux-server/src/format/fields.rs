@@ -79,6 +79,7 @@ impl Fields for PaneRow {
             Variable::PaneHeight => Some(number(self.size.rows)),
             Variable::PaneCurrentCommand => self.command.as_deref().map(text),
             Variable::PanePid => self.pid.map(number),
+            Variable::PaneTitle => Some(text(&self.title)),
             Variable::HistorySize => Some(number(self.history)),
             _ => self.window.value(var),
         }

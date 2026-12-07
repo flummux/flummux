@@ -186,6 +186,8 @@ pub(crate) struct Emulator {
     /// Cells written since the terminal was made: what a feed's budget is
     /// charged.
     pub(crate) cells_written: u64,
+    /// The title the program last set with OSC 0 or 2.
+    pub(crate) title: String,
 }
 
 /// Columns between the default tab stops.
@@ -224,6 +226,7 @@ impl Emulator {
             frozen: None,
             freezes: 0,
             cells_written: 0,
+            title: String::new(),
         }
     }
 
@@ -287,8 +290,8 @@ impl Emulator {
         }
     }
 
-    /// RIS: everything but the character REP repeats and the replies not yet
-    /// taken goes back to how a new terminal starts. It is charged a screen
+    /// RIS: everything but the character REP repeats, the title and the
+    /// replies not yet taken goes back to how a new terminal starts. It is charged a screen
     /// of cell writes.
     pub(crate) fn reset(&mut self) {
         let size = self.size();
@@ -299,6 +302,7 @@ impl Emulator {
             replies: std::mem::take(&mut self.replies),
             freezes: self.freezes,
             cells_written: self.cells_written,
+            title: std::mem::take(&mut self.title),
             ..fresh
         };
     }
@@ -422,6 +426,14 @@ impl Terminal {
     /// The emulator, for tests and the fuzz body that look inside it.
     pub(crate) fn emulator(&self) -> &Emulator {
         &self.emu
+    }
+
+    /// The title the program last set with OSC 0 or 2, at most
+    /// [`MAX_TITLE_BYTES`](crate::MAX_TITLE_BYTES) bytes. It is empty until
+    /// the program sets one. A reset keeps it, and the primary and alternate
+    /// screens share it.
+    pub fn title(&self) -> &str {
+        &self.emu.title
     }
 
     /// The cursor as it should be drawn on the view: hidden while the view

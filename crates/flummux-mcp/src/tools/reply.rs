@@ -3,6 +3,7 @@
 
 use crate::tools::IdKind;
 use flummux_protocol::{AgentReply, PaneInfo, SessionInfo, WindowInfo};
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 
 macro_rules! reply_kinds {
@@ -48,7 +49,7 @@ fn done() -> Value {
     json!({})
 }
 
-/// The tool result for a reply.
+/// The tool result for a reply. A capture is its text alone, not an object.
 pub(crate) fn result(reply: AgentReply) -> Value {
     let pane = |id| IdKind::Pane.display(id);
     let window = |id| IdKind::Window.display(id);
@@ -64,7 +65,7 @@ pub(crate) fn result(reply: AgentReply) -> Value {
         AgentReply::WindowCreated { window: w, pane: p } => {
             json!({ "window": window(w), "pane": pane(p) })
         }
-        AgentReply::Captured { text } => json!({ "text": text }),
+        AgentReply::Captured { text } => Value::String(text),
         AgentReply::Sessions { sessions } => {
             json!({ "sessions": sessions.iter().map(session_row).collect::<Vec<_>>() })
         }
@@ -74,6 +75,16 @@ pub(crate) fn result(reply: AgentReply) -> Value {
         AgentReply::Panes { panes } => {
             json!({ "panes": panes.iter().map(pane_row).collect::<Vec<_>>() })
         }
+    }
+}
+
+/// What the agent gets back: the text itself for a string, so a capture is
+/// read as a terminal shows it and is not sent twice; the JSON as structured
+/// content for anything else.
+pub(crate) fn tool_result(value: Value) -> CallToolResult {
+    match value {
+        Value::String(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+        other => CallToolResult::structured(other),
     }
 }
 
@@ -186,7 +197,7 @@ mod tests {
                 AgentReply::Captured {
                     text: "a\n".to_owned(),
                 },
-                json!({"text": "a\n"}),
+                Value::String("a\n".to_owned()),
             ),
             (
                 sessions,
@@ -212,6 +223,19 @@ mod tests {
         for (reply, expected) in cases {
             assert_eq!(result(reply.clone()), expected);
         }
+    }
+
+    #[test]
+    fn tool_result_is_text_for_a_capture_and_structured_otherwise() {
+        let capture = tool_result(Value::String("a\nb\n".to_owned()));
+        assert_eq!(capture.structured_content, None);
+        assert_eq!(capture.content.len(), 1);
+        assert_eq!(
+            capture.content[0].as_text().map(|t| t.text.as_str()),
+            Some("a\nb\n")
+        );
+        let value = json!({"pane": "%5"});
+        assert_eq!(tool_result(value.clone()).structured_content, Some(value));
     }
 
     #[test]

@@ -13,6 +13,7 @@
 //!   or of history;
 //! - the cursor, as tracked and as drawn, is inside the screen;
 //! - the view is no further back than history goes;
+//! - the title is at most [`MAX_TITLE_BYTES`] bytes;
 //! - a budgeted feed takes at most the bytes it is given, stops early only
 //!   once its budget is spent, and never takes nothing twice in a row, so
 //!   feeding always gets through its input.
@@ -21,7 +22,7 @@ use flummux_protocol::Cell;
 use flummux_protocol::fuzz::FuzzInput;
 
 use crate::grid::{Grid, orphan_at};
-use crate::{Config, Size, Terminal};
+use crate::{Config, MAX_TITLE_BYTES, Size, Terminal};
 
 /// The op that resizes the terminal; two bytes follow.
 const RESIZE: u8 = 0xFF;
@@ -64,7 +65,8 @@ const UNLIMITED: u8 = 0xFC;
 /// - E4, view: the view is further back than history goes;
 /// - E5, work: a feed takes more bytes than it is given, stops before
 ///   writing as many cells as its budget (at least 1), or takes nothing
-///   twice in a row.
+///   twice in a row;
+/// - E6, title: the title is longer than `MAX_TITLE_BYTES`.
 pub fn feed(data: &[u8]) {
     let mut input = FuzzInput::new(data);
     let cols = 1 + u16::from(input.byte() % 64);
@@ -127,7 +129,7 @@ fn feed_all(t: &mut Terminal, bytes: &[u8], budget: usize) {
     }
 }
 
-/// Checks the sizes, pairs, cursor and view of `t` (E1 to E4).
+/// Checks the sizes, pairs, cursor, view and title of `t` (E1 to E4, E6).
 fn check(t: &Terminal) {
     let emu = t.emulator();
     let size = t.size();
@@ -152,6 +154,11 @@ fn check(t: &Terminal) {
     assert!(
         back <= lines,
         "E4: the view is {back} lines back in {lines} of history"
+    );
+    assert!(
+        t.title().len() <= MAX_TITLE_BYTES,
+        "E6: the title is {} bytes",
+        t.title().len()
     );
 }
 

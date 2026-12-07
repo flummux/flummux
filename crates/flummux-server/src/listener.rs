@@ -407,23 +407,25 @@ async fn connection(
 /// Passes requests to the state until the client leaves or sends something
 /// unreadable.
 ///
-/// The state answers each `Command` exactly once, and the answer can carry
-/// megabytes of output. So after passing one on, the next request is read
-/// only once `replies`, the count of answers settled (written to the socket,
-/// or refused by a full outbox), has caught up: a client that sends commands
-/// without reading the answers has at most one waiting in its outbox. Ends
-/// if the writer goes first, as it does when the state drops the client.
+/// The state answers each `Command` and each agent read exactly once, and
+/// such an answer can carry megabytes: a command's output, a capture or a
+/// listing. [`outbox::is_answered`] says which requests those are. After
+/// passing one on, the next request is read only once `replies`, the count
+/// of answers settled (written to the socket, or refused by a full outbox),
+/// has caught up: a client that sends them without reading the answers has
+/// at most one waiting in its outbox. Ends if the writer goes first, as it
+/// does when the state drops the client.
 async fn read_requests(
     client: ClientId,
     mut read: OwnedReadHalf,
     inbox: &mpsc::Sender<StateMsg>,
     mut replies: watch::Receiver<u64>,
 ) {
-    let mut commands: u64 = 0;
+    let mut answers: u64 = 0;
     loop {
         match read_message::<_, ClientMessage>(&mut read).await {
             Ok(Some(msg)) => {
-                let command = matches!(msg, ClientMessage::Command { .. });
+                let answered = outbox::is_answered(&msg);
                 if inbox
                     .send(StateMsg::ClientRequest { client, msg })
                     .await
@@ -431,10 +433,10 @@ async fn read_requests(
                 {
                     return;
                 }
-                if command {
-                    commands += 1;
+                if answered {
+                    answers += 1;
                     if replies
-                        .wait_for(|&written| written >= commands)
+                        .wait_for(|&written| written >= answers)
                         .await
                         .is_err()
                     {
@@ -455,9 +457,9 @@ async fn read_requests(
 }
 
 /// Writes the client's outbox to it, publishing in `written` how many
-/// answers to commands are settled after each write. Ends when the state
-/// drops the outbox, after everything already queued has been written, or
-/// when a write fails.
+/// answers ([`outbox::is_answered`]) are settled after each write. Ends
+/// when the state drops the outbox, after everything already queued has
+/// been written, or when a write fails.
 ///
 /// When it empties an outbox that had refused a message, it tells the
 /// state: `HostModes` refused then is owed to the client, and nothing else
@@ -489,15 +491,15 @@ async fn write_replies(
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::ServerMessage;
+    use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis};
 
     use super::*;
     use crate::outbox::Delivery;
 
-    /// Fills an outbox, offers it one more message (an answer to a command
-    /// if `answer`), which it refuses, then has the writer write everything
-    /// to a peer that reads it all. Returns the client, the state's inbox
-    /// and the count of settled answers the writer publishes.
+    /// Fills an outbox, offers it one more message (an answer to a counted
+    /// request if `answer`), which it refuses, then has the writer write
+    /// everything to a peer that reads it all. Returns the client, the
+    /// state's inbox and the count of settled answers the writer publishes.
     async fn drain_a_full_outbox(
         answer: bool,
     ) -> (ClientId, mpsc::Receiver<StateMsg>, watch::Receiver<u64>) {
@@ -549,51 +551,108 @@ mod tests {
         );
     }
 
-    /// Writes a `Command` for `word` to `peer`.
-    async fn send_command(peer: &mut UnixStream, word: &str) {
-        let command = ClientMessage::Command {
-            args: vec![word.to_owned()],
-            pane: None,
-        };
-        write_message(peer, &command)
-            .await
-            .expect("write a command");
-    }
-
-    /// The word of the command in `msg`, a forwarded request.
-    fn command_word(msg: StateMsg) -> String {
-        match msg {
-            StateMsg::ClientRequest {
-                msg: ClientMessage::Command { mut args, .. },
-                ..
-            } => args.remove(0),
-            other => panic!("expected a command, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_command_waits_for_the_reply_to_the_one_before() {
+    /// A reader of a peer that has sent `requests` and hung up, the
+    /// state's inbox it passes them to and the count of settled answers it
+    /// waits on.
+    async fn reading(
+        requests: &[ClientMessage],
+    ) -> (
+        tokio::task::JoinHandle<()>,
+        mpsc::Receiver<StateMsg>,
+        watch::Sender<u64>,
+    ) {
         let (server, mut peer) = UnixStream::pair().expect("socket pair");
         let (read, _write) = server.into_split();
-        for word in ["first", "second", "third"] {
-            send_command(&mut peer, word).await;
+        for request in requests {
+            write_message(&mut peer, request)
+                .await
+                .expect("write a request");
         }
         drop(peer);
-        let (inbox, mut state_rx) = mpsc::channel(INBOX);
+        let (inbox, state_rx) = mpsc::channel(INBOX);
         let (written, replies) = watch::channel(0);
         let reader = tokio::spawn(async move {
             read_requests(ClientId(3), read, &inbox, replies).await;
         });
-        let first = state_rx.recv().await.expect("the first command");
-        assert_eq!(command_word(first), "first");
+        (reader, state_rx, written)
+    }
+
+    /// The request in `msg`, a forwarded one.
+    fn forwarded(msg: Option<StateMsg>) -> ClientMessage {
+        match msg {
+            Some(StateMsg::ClientRequest { msg, .. }) => msg,
+            other => panic!("expected a request, got {other:?}"),
+        }
+    }
+
+    /// Checks that each of `requests` is read only once the answer to the
+    /// one before is settled.
+    async fn each_waits_for_the_last(requests: [ClientMessage; 3]) {
+        let (reader, mut state_rx, written) = reading(&requests).await;
+        assert_eq!(forwarded(state_rx.recv().await), requests[0]);
         written.send_modify(|count| *count += 1);
-        let second = state_rx.recv().await.expect("the second command");
-        assert_eq!(command_word(second), "second");
+        assert_eq!(forwarded(state_rx.recv().await), requests[1]);
         // The writer ends with the second reply unwritten: the reader stops
-        // without taking the third command.
+        // without taking the third request.
         drop(written);
         reader.await.expect("the reader ends");
-        assert!(state_rx.try_recv().is_err(), "the third command was read");
+        assert!(state_rx.try_recv().is_err(), "the third request was read");
+    }
+
+    /// Agent request `id`, asking for `request`.
+    fn agent(id: u64, request: AgentRequest) -> ClientMessage {
+        ClientMessage::AgentRequest { id, request }
+    }
+
+    #[tokio::test]
+    async fn a_command_waits_for_the_reply_to_the_one_before() {
+        let command = |word: &str| ClientMessage::Command {
+            args: vec![word.to_owned()],
+            pane: None,
+        };
+        each_waits_for_the_last([command("first"), command("second"), command("third")]).await;
+    }
+
+    #[tokio::test]
+    async fn an_agent_read_waits_for_the_reply_to_the_one_before() {
+        let capture = AgentRequest::CapturePane {
+            pane: None,
+            start: None,
+            end: None,
+            styles: false,
+        };
+        let panes = AgentRequest::ListPanes {
+            scope: PanesOf::All,
+        };
+        each_waits_for_the_last([
+            agent(1, AgentRequest::ListSessions),
+            agent(2, capture),
+            agent(3, panes),
+        ])
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_agent_action_is_passed_on_at_once() {
+        let split = |id| {
+            let request = AgentRequest::SplitPane {
+                pane: None,
+                axis: SplitAxis::LeftRight,
+                command: None,
+                cwd: None,
+                focus: false,
+            };
+            agent(id, request)
+        };
+        let requests = [split(1), split(2), split(3)];
+        let (reader, mut state_rx, written) = reading(&requests).await;
+        // The writer ends having written nothing: a reader waiting for an
+        // answer would stop after the first request.
+        drop(written);
+        for request in &requests {
+            assert_eq!(&forwarded(state_rx.recv().await), request);
+        }
+        reader.await.expect("the reader ends");
     }
 
     #[tokio::test(start_paused = true)]

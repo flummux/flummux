@@ -1,4 +1,5 @@
-//! The tools that change the multiplexer.
+//! The tools that change the multiplexer. Its `target_params!` and
+//! `target_tool!` also build `capture-pane`, a read on one pane.
 
 /// Implements [`params::TargetParams`] for parameters with a `target` field.
 macro_rules! target_params {
@@ -71,7 +72,7 @@ mod kill_session;
 mod kill_window;
 mod new_session;
 mod new_window;
-mod params;
+pub(super) mod params;
 mod rename_session;
 mod rename_window;
 mod resize_pane;

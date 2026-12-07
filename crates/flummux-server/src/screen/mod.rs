@@ -10,6 +10,8 @@ mod term;
 use std::ops::Range;
 
 use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
+#[cfg(test)]
+pub(crate) use term::MAX_TITLE_BYTES;
 use term::TermScreen;
 
 /// A copy of everything visible on a screen at one instant.
@@ -78,6 +80,9 @@ pub(crate) trait Screen: Send {
     /// Everything the program running in the pane asked of its terminal that
     /// changes what input must be sent.
     fn pane_modes(&self) -> PaneModes;
+    /// The title the pane's program last set (OSC 0 or 2), at most
+    /// [`MAX_TITLE_BYTES`] bytes; empty until it sets one.
+    fn title(&self) -> &str;
     /// Whether the view is held back by a synchronized update that has not
     /// ended.
     fn sync_open(&self) -> bool;

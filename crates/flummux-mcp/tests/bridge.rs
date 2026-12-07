@@ -160,7 +160,13 @@ fn assert_pane(result: &CallToolResult, pane: &str) {
 async fn tools_list_shows_every_tool_with_its_schema() {
     let rig = start(None).await;
     let tools = rig.client.0.list_all_tools().await.unwrap();
-    for name in ["split-window", "new-session", "kill-server"] {
+    for name in [
+        "split-window",
+        "new-session",
+        "kill-server",
+        "capture-pane",
+        "list-panes",
+    ] {
         assert!(
             tools.iter().any(|tool| tool.name == name),
             "{name}: {tools:?}"

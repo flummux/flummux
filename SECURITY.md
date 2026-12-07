@@ -44,9 +44,11 @@ By default:
   `window.kill`, `session.rename`, `window.rename`) when they created every
   pane in it.
 - Agents may list sessions, windows and panes (`server.list`): their ids,
-  names, sizes, the names of the commands in the panes' foreground, the
-  process ids of the panes' programs and how much history each pane holds,
-  but not what a pane shows.
+  names, sizes, each pane's title, the names of the commands in the panes'
+  foreground, the process ids of the panes' programs, how much history each
+  pane holds and which agent created it, but not the text a pane shows. A
+  title is set by the program in the pane: shells and editors often put the
+  working directory or the open file in it.
 - Each agent may own up to `pane-limit` panes at once. An agent is one bridge
   connection: each connection starts a new count, and the panes of an agent
   that has gone keep running. So the limit guards against one runaway agent,
@@ -87,6 +89,12 @@ typed text can do anything keys can. A pane runs a shell as you, so typing into
 any pane, the agent's own included, runs commands as you.
 Command-level safety is the job of the agent's own permission system.
 
+It does not vet what an agent reads. What a pane shows, its title and the name
+of its foreground command come from whatever runs in the pane: a build log, a
+web page, a file someone else wrote. An agent must treat them as data, not as
+instructions. The tools' descriptions tell it so, but flummux cannot make it
+obey.
+
 It does not govern the command line or key bindings. `flummux <command line>`
 acts as the person who owns the socket and is not checked against `[agents]`.
 
@@ -124,13 +132,15 @@ Reading a pane or listing what the server has cannot stall it either. A capture
 reads at most 2,097,152 cells (its lines times the pane's columns) and makes at
 most 4 MiB of text. A listing has at most 4096 rows and makes at most 4 MiB of
 text, and it asks each pane for its foreground process, a system call per pane,
-only when its format shows `pane_current_command`. Past a bound the command
-fails with an error that names the limit and, where there is one, how to narrow
-the read, and prints nothing. The longest capture the bounds allow holds the
-server for about 20 ms, and so does the longest listing (Apple M2, release
-build). A connection's next command is read only once the result of the one
-before has been written to it, so a connection that sends commands without
-reading the results holds at most one result, at most 4 MiB of text, in the
-server's memory. See [Formats](docs/configuration.md#formats) and [Capturing a
+only when its format shows `pane_current_command`; an agent's listing always
+does. Past a bound the command fails with an error that names the limit and,
+where there is one, how to narrow the read, and prints nothing. The longest
+capture the bounds allow holds the server for about 20 ms, and so does the
+longest listing (Apple M2, release build). A connection's next command, or an
+agent's next request after a capture or a listing, is read only once the reply
+to the one before has been written to it. So a connection that sends them
+without reading the replies holds at most one reply, at most 4 MiB of capture
+text or 4096 listing rows, in the server's memory. See
+[Formats](docs/configuration.md#formats) and [Capturing a
 pane](docs/configuration.md#capturing-a-pane). A report of a capture or a
 listing that holds up other panes, keystrokes or clients for long is welcome.

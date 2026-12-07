@@ -357,7 +357,8 @@ pub struct PaneInfo {
     pub active: bool,
     /// The size its program last accepted.
     pub size: Size,
-    /// Its title; empty until the server stores titles.
+    /// The title the pane's program last set with OSC 0 or 2, at most 1,024
+    /// bytes; empty until it sets one.
     pub title: String,
     /// The foreground process's name, when known.
     pub command: Option<String>,

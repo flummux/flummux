@@ -91,16 +91,7 @@ impl Desk {
     /// Closes `pane` with `kill-pane -t %N` from client 3.
     fn kill(&mut self, pane: u32) {
         let target = format!("%{pane}");
-        self.wire
-            .request(3, command(&["kill-pane", "-t", &target], None));
-        let told = self.wire.queued(3);
-        assert!(
-            matches!(
-                told.as_slice(),
-                [ServerMessage::CommandResult { error: None, .. }]
-            ),
-            "{told:?}"
-        );
+        self.wire.command_line(3, &["kill-pane", "-t", &target]);
     }
 
     /// Whether a border pulses.

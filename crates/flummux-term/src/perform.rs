@@ -3,7 +3,7 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{charset, cursor, edit, modes, print, reply, sgr};
+use crate::{charset, cursor, edit, modes, print, reply, sgr, title};
 
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
@@ -60,6 +60,10 @@ impl vte::Perform for Performer<'_> {
             ([b' '], 'q') => modes::cursor_style(emu, param(params, 0, 0)),
             _ => {}
         }
+    }
+
+    fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        title::osc(self.emu, params);
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {

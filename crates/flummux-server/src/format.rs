@@ -91,6 +91,7 @@ variables! {
     PaneHeight => "pane_height", Pane;
     PaneCurrentCommand => "pane_current_command", Pane;
     PanePid => "pane_pid", Pane;
+    PaneTitle => "pane_title", Pane;
     HistorySize => "history_size", Pane;
 }
 
@@ -305,6 +306,8 @@ mod tests {
             command: Some("vim".into()),
             pid: Some(4242),
             history: 7,
+            title: "t\x1b".into(),
+            owner: None,
         }
     }
 
@@ -361,6 +364,7 @@ mod tests {
             ("pane_height", "23"),
             ("pane_current_command", "vim"),
             ("pane_pid", "4242"),
+            ("pane_title", "t\\033"),
             ("history_size", "7"),
         ];
         assert_eq!(expected.len(), Variable::ALL.len());

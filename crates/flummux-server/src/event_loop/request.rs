@@ -10,6 +10,7 @@ use crate::bindings::{Binding, command_for, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
+use crate::outbox;
 use crate::pty::PaneEvent;
 use crate::state::{StartReply, State};
 
@@ -116,7 +117,7 @@ impl State {
             tracing::debug!(%client, "request from an unknown client ignored");
             return;
         }
-        let command = matches!(msg, ClientMessage::Command { .. });
+        let answered = outbox::is_answered(&msg);
         let result = match msg {
             ClientMessage::AgentHello { origin_pane, name } => {
                 Ok(Some(self.agent_hello(client, origin_pane, name)))
@@ -168,7 +169,7 @@ impl State {
             }),
         };
         match reply {
-            Some(msg) if command => self.answer(client, msg),
+            Some(msg) if answered => self.answer(client, msg),
             Some(msg @ ServerMessage::Attached { .. }) => {
                 self.send_to(client, msg);
                 self.send_host_modes(client);

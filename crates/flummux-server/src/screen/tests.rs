@@ -600,3 +600,10 @@ fn a_message_of_combining_marks_is_laid_out_from_a_bounded_prefix() {
     assert_eq!(laid_out.chars().count(), 5 * (1 + MAX_ZEROWIDTH));
     assert_eq!(line_cells(&text, 5), line_cells(&laid_out, 5));
 }
+
+#[test]
+fn the_screen_reads_the_title() {
+    let (s, _) = screen(10, 3, b"\x1b]2;vim notes\x07");
+    assert_eq!(s.title(), "vim notes");
+    assert!(s.title().len() <= MAX_TITLE_BYTES);
+}
