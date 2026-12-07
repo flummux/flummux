@@ -60,6 +60,8 @@ fn open(capacity: usize, frames: Frames) -> (OutboxSender, OutboxReceiver) {
     let shared = Arc::new(Shared {
         inner: Mutex::new(Inner {
             queue: VecDeque::new(),
+            answers: VecDeque::new(),
+            answers_settled: 0,
             capacity,
             frame: None,
             refused: false,
@@ -86,6 +88,19 @@ impl OutboxSender {
     /// already queued. A refusal is remembered for
     /// [`OutboxReceiver::drained_after_refusal`].
     pub(crate) fn send(&self, msg: ServerMessage) -> Delivery {
+        self.push(msg, false)
+    }
+
+    /// Like [`OutboxSender::send`], for the one reply to a
+    /// `ClientMessage::Command`. The answer counts towards
+    /// [`OutboxReceiver::answers_settled`] once it has been taken, or at
+    /// once if it is refused.
+    pub(crate) fn send_answer(&self, msg: ServerMessage) -> Delivery {
+        self.push(msg, true)
+    }
+
+    /// Queues `msg`, an answer if `answer`, unless the queue is full.
+    fn push(&self, msg: ServerMessage, answer: bool) -> Delivery {
         debug_assert!(
             !matches!(msg, ServerMessage::Frame(_)),
             "frames go through send_frame"
@@ -96,9 +111,11 @@ impl OutboxSender {
         }
         if inner.replies_queued() >= inner.capacity {
             inner.refused = true;
+            inner.answers_settled += u64::from(answer);
             return Delivery::Full;
         }
         inner.queue.push_back(msg);
+        inner.answers.push_back(answer);
         drop(inner);
         self.shared.wake.notify_one();
         Delivery::Sent
@@ -125,6 +142,7 @@ impl OutboxSender {
             #[cfg(test)]
             Frames::Every => {
                 inner.queue.push_back(ServerMessage::Frame(update));
+                inner.answers.push_back(false);
                 None
             }
         };
@@ -178,6 +196,15 @@ impl OutboxReceiver {
         }
     }
 
+    /// How many answers to `Command`s have been settled: taken from the
+    /// outbox, so written once the message taken last has been, or refused
+    /// for want of room. The connection reads a client's next request only
+    /// once every command it passed on is settled, so this must count every
+    /// answer, whatever became of it.
+    pub(crate) fn answers_settled(&self) -> u64 {
+        self.shared.lock().answers_settled
+    }
+
     /// Whether the queue has emptied since a message was refused for want
     /// of room. True once each time it empties after refusals, so the state
     /// is woken once to offer again what it was refused.
@@ -220,6 +247,10 @@ struct Inner {
     /// Messages in the order they were sent; frames too when every frame
     /// is kept.
     queue: VecDeque<ServerMessage>,
+    /// For each message in `queue`, whether it answers a `Command`.
+    answers: VecDeque<bool>,
+    /// How many answers have been taken from `queue` or refused.
+    answers_settled: u64,
     /// How many messages other than frames `queue` may hold.
     capacity: usize,
     /// The waiting frame, and how many queued messages go before it.
@@ -258,10 +289,19 @@ impl Inner {
                 .map(|(_, update)| ServerMessage::Frame(update)),
             Some((ahead, _)) => {
                 *ahead -= 1;
-                self.queue.pop_front()
+                self.pop_queued()
             }
-            None => self.queue.pop_front(),
+            None => self.pop_queued(),
         }
+    }
+
+    /// Takes the head of the queue, settling it if it is an answer.
+    fn pop_queued(&mut self) -> Option<ServerMessage> {
+        let msg = self.queue.pop_front()?;
+        if self.answers.pop_front() == Some(true) {
+            self.answers_settled += 1;
+        }
+        Some(msg)
     }
 }
 
@@ -296,6 +336,20 @@ mod tests {
     /// The frame `f(n)` as a message.
     fn frame(n: u16) -> ServerMessage {
         ServerMessage::Frame(f(n))
+    }
+
+    #[test]
+    fn an_answer_is_settled_once_taken_or_refused() {
+        let (tx, mut rx) = channel(2);
+        assert_eq!(tx.send(c(1)), Delivery::Sent);
+        assert_eq!(tx.send_answer(c(2)), Delivery::Sent);
+        assert_eq!(rx.answers_settled(), 0, "queued answers are not settled");
+        assert_eq!(tx.send_answer(c(3)), Delivery::Full);
+        assert_eq!(rx.answers_settled(), 1, "a refused answer is settled");
+        assert_eq!(rx.try_recv(), Ok(c(1)));
+        assert_eq!(rx.answers_settled(), 1, "other messages do not count");
+        assert_eq!(rx.try_recv(), Ok(c(2)));
+        assert_eq!(rx.answers_settled(), 2);
     }
 
     /// One thing sent to an outbox.

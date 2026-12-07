@@ -362,3 +362,60 @@ async fn reload_via_binding() {
     client.wait_for_redraw().await;
     open_window_by(&mut client, '\x01').await;
 }
+
+/// Connects as an agent with no origin pane, sends a command line, and
+/// checks the agent is refused with the agent-only error.
+async fn agent_refused_a_command(paths: &flummux_protocol::SocketPaths) -> TestClient {
+    let mut agent = TestClient::connect(paths).await;
+    let hello = ClientMessage::AgentHello {
+        origin_pane: None,
+        name: None,
+    };
+    agent.send(&hello).await;
+    assert!(matches!(
+        agent.recv().await,
+        ServerMessage::AgentWelcome { .. }
+    ));
+    let command = ClientMessage::Command {
+        args: vec!["list-sessions".into()],
+        pane: None,
+    };
+    agent.send(&command).await;
+    let refusal = ServerMessage::Error {
+        message: "an agent connection sends only agent requests".into(),
+    };
+    assert_eq!(agent.recv().await, refusal);
+    agent
+}
+
+#[tokio::test]
+async fn an_agent_refused_a_command_line_is_still_heard() {
+    let (dir, paths) = temp_paths();
+    let server = TestServer::start_in(dir, paths.clone());
+    let mut agent = agent_refused_a_command(&paths).await;
+    let split = ClientMessage::AgentRequest {
+        id: 1,
+        request: flummux_protocol::AgentRequest::SplitPane {
+            pane: None,
+            axis: flummux_protocol::SplitAxis::TopBottom,
+            command: None,
+            cwd: None,
+            focus: false,
+        },
+    };
+    agent.send(&split).await;
+    assert!(
+        matches!(agent.recv().await, ServerMessage::AgentReply { id: 1, .. }),
+        "the request after the refused command is read"
+    );
+    drop(agent);
+    assert_eq!(server.finished().await, ServeOutcome::Finished);
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_after_a_refused_command_is_forgotten() {
+    let (dir, paths) = temp_paths();
+    let server = TestServer::start_in(dir, paths.clone());
+    drop(agent_refused_a_command(&paths).await);
+    assert_eq!(server.finished().await, ServeOutcome::Finished);
+}

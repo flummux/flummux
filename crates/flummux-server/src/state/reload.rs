@@ -105,7 +105,7 @@ impl State {
             }
             Some(Requester::Cli(client)) => {
                 let error = result.err();
-                self.send_to(
+                self.answer(
                     client,
                     ServerMessage::CommandResult {
                         error,
