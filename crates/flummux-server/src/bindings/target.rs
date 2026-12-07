@@ -30,7 +30,7 @@ pub enum TargetError {
     /// The target, or the name after its `=`, is empty.
     #[error("empty target")]
     Empty,
-    /// The target is longer than 128 bytes; it is this many.
+    /// The target is longer than `MAX_TARGET_BYTES`; it is this many.
     #[error("target too long: {} bytes, at most {}", .0, MAX_TARGET_BYTES)]
     TooLong(usize),
     /// An id's sign is not followed by decimal digits that fit a `u32`.
@@ -314,8 +314,8 @@ mod tests {
     #[test]
     fn session_targets_parse() {
         let name = |text: &str| Ok(SessionRef::Name(text.to_owned()));
-        let long = "a".repeat(129);
-        let longest = "a".repeat(128);
+        let long = "a".repeat(MAX_TARGET_BYTES + 1);
+        let longest = "a".repeat(MAX_TARGET_BYTES);
         assert_parse(vec![
             ("$0", Ok(SessionRef::Id(SessionId(0)))),
             ("$4294967295", Ok(SessionRef::Id(SessionId(u32::MAX)))),

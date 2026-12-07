@@ -91,7 +91,8 @@ pub(crate) enum CommandLineError {
         /// Why it was refused.
         reason: Box<CommandLineError>,
     },
-    /// A `-t` value names no session, window or pane.
+    /// A `-t` value is not a well-formed target. Whether it names anything
+    /// is only known when it is resolved, against the state.
     #[error(transparent)]
     Target(#[from] TargetError),
     /// A flag that needs a value, or a command that needs a flag, has none.
