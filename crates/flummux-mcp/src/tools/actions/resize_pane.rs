@@ -28,9 +28,10 @@ target_tool!(
     ResizePane,
     "resize-pane",
     Params,
-    "Moves a flummux pane's border by some cells, like tmux \
-        `resize-pane -U`, `-D`, `-L` or `-R`. Kind pane.resize: allowed on panes this agent \
-        created, denied on others by default.",
+    "Moves a flummux pane's border by some cells, like tmux `resize-pane -U`, `-D`, `-L` or \
+        `-R`. Kind pane.resize: allowed on panes this agent created, denied on others by \
+        default. A missing target is the pane this agent runs in, which this agent did not \
+        create, so by default it is refused there: name a pane this agent created.",
     |target, params| {
         Ok(AgentRequest::ResizePane {
             pane: target,

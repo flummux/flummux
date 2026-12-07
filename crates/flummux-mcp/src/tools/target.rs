@@ -1,0 +1,77 @@
+//! What the tools that take a `target` share: the trait that reads it, the
+//! macros that build such a tool and the list of routes.
+
+use crate::tools::{IdKind, InvalidParams};
+use rmcp::schemars::JsonSchema;
+
+/// Parameters that hold one target of a known kind.
+pub(crate) trait TargetParams: serde::de::DeserializeOwned + JsonSchema + 'static {
+    /// What the target names.
+    const KIND: IdKind;
+
+    /// The target as the agent wrote it.
+    fn target(&self) -> Option<&str>;
+}
+
+/// Reads a target of `kind`; `None` is the pane the agent runs in, or what
+/// holds it.
+pub(super) fn read_target(
+    kind: IdKind,
+    target: Option<&str>,
+) -> Result<Option<u32>, InvalidParams> {
+    target.map(|id| kind.read(id)).transpose()
+}
+
+/// Implements [`target::TargetParams`](TargetParams) for parameters with a
+/// `target` field.
+macro_rules! target_params {
+    ($($params:ty => $kind:ident),* $(,)?) => {$(
+        impl crate::tools::target::TargetParams for $params {
+            const KIND: crate::tools::IdKind = crate::tools::IdKind::$kind;
+
+            fn target(&self) -> Option<&str> {
+                self.target.as_deref()
+            }
+        }
+    )*};
+}
+
+/// Defines a tool whose parameters hold a `target`: its type, its name, its
+/// parameters, its description and how its request is made from the target
+/// (`None` is the agent's own) and the parameters. After the description, a
+/// tool may name its `reply:` (default `Done`) and its `hints:` (default
+/// [`Hints::CHANGES`](crate::tools::Hints::CHANGES)).
+macro_rules! target_tool {
+    (
+        $tool:ident, $name:literal, $params:ty, $description:expr,
+        $(reply: $reply:expr,)?
+        $(hints: $hints:expr,)?
+        |$target:ident, $args:ident| $request:expr
+    ) => {
+        #[doc = concat!("The `", $name, "` tool.")]
+        pub(crate) struct $tool;
+
+        impl crate::tools::Tool for $tool {
+            const NAME: &'static str = $name;
+            const DESCRIPTION: &'static str = $description;
+            $(const REPLY: crate::tools::ReplyKind = $reply;)?
+            $(const HINTS: crate::tools::Hints = $hints;)?
+            type Params = $params;
+
+            fn request(
+                $args: $params,
+            ) -> Result<flummux_protocol::AgentRequest, crate::tools::InvalidParams> {
+                use crate::tools::target::{TargetParams, read_target};
+                let $target = read_target(<$params as TargetParams>::KIND, $args.target())?;
+                $request
+            }
+        }
+    };
+}
+
+/// The routes of tools, in the order given.
+macro_rules! routes_of {
+    ($($tool:ty),* $(,)?) => {
+        vec![$(crate::tools::route::<$tool>()),*]
+    };
+}

@@ -57,7 +57,7 @@ target_tool!(
     "Splits a flummux pane in two and starts a command in the new pane. Returns the new pane's id, \
      like {\"pane\": \"%5\"}. Kind pane.split: allowed by default; focusing the new pane also \
      needs pane.focus.",
-    ReplyKind::PaneCreated,
+    reply: ReplyKind::PaneCreated,
     |target, params| {
         let (command, cwd) = check_spawn(params.command, params.cwd)?;
         Ok(AgentRequest::SplitPane {

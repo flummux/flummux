@@ -6,7 +6,7 @@ mod list_panes;
 mod list_sessions;
 mod list_windows;
 
-use crate::tools::{InvalidParams, Route, route};
+use crate::tools::{InvalidParams, Route};
 
 /// What a listing covers, from its `target` and `all` arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,7 @@ macro_rules! listing_tool {
             const NAME: &'static str = $name;
             const DESCRIPTION: &'static str = $description;
             const REPLY: $crate::tools::ReplyKind = $crate::tools::ReplyKind::$reply;
+            const HINTS: $crate::tools::Hints = $crate::tools::Hints::READS;
             type Params = Params;
 
             fn request(
@@ -84,25 +85,21 @@ use listing_tool;
 
 /// The read tools.
 pub(super) fn routes() -> Vec<Route> {
-    vec![
-        route::<capture_pane::CapturePane>(),
-        route::<list_sessions::ListSessions>(),
-        route::<list_windows::ListWindows>(),
-        route::<list_panes::ListPanes>(),
+    routes_of![
+        capture_pane::CapturePane,
+        list_sessions::ListSessions,
+        list_windows::ListWindows,
+        list_panes::ListPanes,
     ]
 }
 
-/// The helpers the read tools' tests share.
+/// The helpers the read tools' tests add to the shared ones.
 #[cfg(test)]
 mod test_support {
-    use crate::tools::{InvalidParams, Prepared, Tool, route};
+    use crate::tools::Tool;
+    use crate::tools::test_support::{prepare, request};
     use flummux_protocol::AgentRequest;
     use serde_json::Value;
-
-    /// Prepares a call to the tool `T`.
-    pub(super) fn prepare<T: Tool>(args: &Value) -> Result<Prepared, InvalidParams> {
-        (route::<T>().prepare)(args.as_object().cloned().unwrap())
-    }
 
     /// Checks that each arguments object makes its request.
     pub(super) fn assert_requests<T: Tool>(cases: &[(Value, AgentRequest)]) {
@@ -117,14 +114,6 @@ mod test_support {
             assert!(prepare::<T>(args).is_err(), "{args} was accepted");
         }
     }
-
-    /// The request a valid call to the tool `T` makes.
-    pub(super) fn request<T: Tool>(args: &Value) -> AgentRequest {
-        match prepare::<T>(args) {
-            Ok(prepared) => prepared.request,
-            Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -132,7 +121,8 @@ mod tests {
     use super::*;
     use crate::tools::read::list_panes::ListPanes;
     use crate::tools::read::list_windows::ListWindows;
-    use crate::tools::read::test_support::{assert_refused, assert_requests, prepare};
+    use crate::tools::read::test_support::{assert_refused, assert_requests};
+    use crate::tools::test_support::prepare;
     use flummux_protocol::{AgentRequest, PanesOf, WindowsOf};
     use serde_json::{Value, json};
 

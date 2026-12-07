@@ -1,6 +1,6 @@
 //! `list-sessions`: lists every session.
 
-use crate::tools::{InvalidParams, ReplyKind, Tool};
+use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -21,6 +21,7 @@ impl Tool for ListSessions {
         \"windows\" and number of \"attached\" clients. Allowed by default. It shows every \
         session, including a person's, at most 4096 rows.";
     const REPLY: ReplyKind = ReplyKind::Sessions;
+    const HINTS: Hints = Hints::READS;
     type Params = Params;
 
     fn request(_: Params) -> Result<AgentRequest, InvalidParams> {
@@ -31,7 +32,7 @@ impl Tool for ListSessions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::read::test_support::{prepare, request};
+    use crate::tools::test_support::{prepare, request};
     use serde_json::json;
 
     #[test]

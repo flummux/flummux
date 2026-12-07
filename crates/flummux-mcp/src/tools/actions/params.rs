@@ -1,8 +1,7 @@
-//! What the action tools share: targets, direction, the checks on `command`
-//! and paths, and the `TargetParams` impls the targeted tools, and
-//! `capture-pane`, are built on.
+//! What the action tools share: targets, direction, and the checks on
+//! `command` and paths.
 
-use crate::tools::{IdKind, InvalidParams};
+use crate::tools::InvalidParams;
 use flummux_protocol::PaneDirection;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -38,23 +37,7 @@ pub(crate) struct SessionTarget {
     target: Option<String>,
 }
 
-/// Parameters that hold one target of a known kind.
-pub(crate) trait TargetParams: serde::de::DeserializeOwned + JsonSchema + 'static {
-    /// What the target names.
-    const KIND: IdKind;
-
-    /// The target as the agent wrote it.
-    fn target(&self) -> Option<&str>;
-}
-
 target_params!(PaneTarget => Pane, WindowTarget => Window, SessionTarget => Session);
-
-pub(in crate::tools) fn read_target(
-    kind: IdKind,
-    target: Option<&str>,
-) -> Result<Option<u32>, InvalidParams> {
-    target.map(|id| kind.read(id)).transpose()
-}
 
 /// What a new pane runs and where, once checked.
 pub(crate) type Spawn = (Option<Vec<String>>, Option<PathBuf>);

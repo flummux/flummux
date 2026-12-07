@@ -2,9 +2,9 @@
 
 mod send_keys;
 
-use crate::tools::{Route, route};
+use crate::tools::Route;
 
 /// The input tools.
 pub(super) fn routes() -> Vec<Route> {
-    vec![route::<send_keys::SendKeys>()]
+    routes_of![send_keys::SendKeys]
 }

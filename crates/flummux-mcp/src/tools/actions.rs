@@ -1,67 +1,4 @@
-//! The tools that change the multiplexer. Its `target_params!` and
-//! `target_tool!` also build `capture-pane`, a read on one pane.
-
-/// Implements [`params::TargetParams`] for parameters with a `target` field.
-macro_rules! target_params {
-    ($($params:ty => $kind:ident),* $(,)?) => {$(
-        impl crate::tools::actions::params::TargetParams for $params {
-            const KIND: crate::tools::IdKind = crate::tools::IdKind::$kind;
-
-            fn target(&self) -> Option<&str> {
-                self.target.as_deref()
-            }
-        }
-    )*};
-}
-
-/// Defines a tool whose parameters hold a `target`: its type, its name, its
-/// parameters, its description and how its request is made from the target
-/// (`None` is the agent's own) and the parameters. A tool that does not
-/// answer `Done` names its reply after the description.
-macro_rules! target_tool {
-    (
-        $tool:ident, $name:literal, $params:ty, $description:expr,
-        |$target:ident, $args:ident| $request:expr
-    ) => {
-        target_tool!(
-            $tool,
-            $name,
-            $params,
-            $description,
-            crate::tools::ReplyKind::Done,
-            |$target, $args| $request
-        );
-    };
-    (
-        $tool:ident, $name:literal, $params:ty, $description:expr, $reply:expr,
-        |$target:ident, $args:ident| $request:expr
-    ) => {
-        #[doc = concat!("The `", $name, "` tool.")]
-        pub(crate) struct $tool;
-
-        impl crate::tools::Tool for $tool {
-            const NAME: &'static str = $name;
-            const DESCRIPTION: &'static str = $description;
-            const REPLY: crate::tools::ReplyKind = $reply;
-            type Params = $params;
-
-            fn request(
-                $args: $params,
-            ) -> Result<flummux_protocol::AgentRequest, crate::tools::InvalidParams> {
-                use crate::tools::actions::params::{TargetParams, read_target};
-                let $target = read_target(<$params as TargetParams>::KIND, $args.target())?;
-                $request
-            }
-        }
-    };
-}
-
-/// The routes of tools, in the order given.
-macro_rules! routes_of {
-    ($($tool:ty),* $(,)?) => {
-        vec![$(crate::tools::route::<$tool>()),*]
-    };
-}
+//! The tools that change the multiplexer.
 
 mod break_pane;
 mod detach_client;
@@ -72,7 +9,7 @@ mod kill_session;
 mod kill_window;
 mod new_session;
 mod new_window;
-pub(super) mod params;
+mod params;
 mod rename_session;
 mod rename_window;
 mod resize_pane;
@@ -80,7 +17,7 @@ mod scroll_pane;
 mod select_pane;
 mod select_window;
 mod source_file;
-pub(super) mod split_window;
+mod split_window;
 mod zoom_pane;
 
 use crate::tools::Route;
