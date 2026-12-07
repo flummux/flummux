@@ -467,5 +467,5 @@ async fn every_reply_to_an_agent_read_settles_it() {
     let welcome = ServerMessage::AgentWelcome { agent: 2 };
     assert_eq!(recv(&mut full).await, welcome, "it took the one slot");
     let end = timeout(GUARD, full.recv()).await.expect("outbox closes");
-    assert_eq!(end, None, "dropped rather than left waiting (R-5)");
+    assert_eq!(end, None, "dropped rather than left waiting");
 }
