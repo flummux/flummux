@@ -216,10 +216,11 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
 | `rename-session [-t SESSION] NAME` (`rename`) | Renames a session by the rules of `new -s` |
 | `rename-window [-t WINDOW] NAME` (`renamew`) | Renames a window; it may hold `:` and `.`, and need not be unique |
+| `kill-server` | Stops the server; unbound by default. Kind `server.kill`, denied to agents unless `[agents]` allows it |
 | `list-sessions [-F FORMAT]` (`ls`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Prints to the command line; cannot be bound. Kind `server.list` |
-| `has-session [-t SESSION]` (`has`) | Prints to the command line; cannot be bound. Kind `server.list` |
+| `has-session [-t SESSION]` (`has`) | Prints nothing: its exit status is the answer; cannot be bound. Kind `server.list` |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Prints to the command line; cannot be bound. Kind `pane.read` |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
@@ -342,9 +343,9 @@ flummux -f path/to/config.toml -L cfgcheck-$$ new -d -- true
 On success the command starts a server with one session that runs `true`. The
 session ends at once, and the server exits by itself when its last session has
 ended and no client is attached. If one did not, `flummux -L cfgcheck-$$
-kill-server` stops it. The check leaves a `.log` and `.lock` file for the
-name in the socket directory (under `$XDG_RUNTIME_DIR` or `$TMPDIR`), which
-are safe to delete.
+kill-server` stops it. The check leaves a `.log` and `.lock` file for the name
+in the socket directory (under `$XDG_RUNTIME_DIR` or `$TMPDIR`), which are safe
+to delete.
 
 Do not run the check against the user's own server name, and do not run
 `source-file` yourself: the policy denies it to you, and it would not check
