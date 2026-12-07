@@ -22,6 +22,10 @@ use crate::state::State;
 
 /// The reply to `request`, a read from `actor`, whose origin pane is
 /// `origin`.
+///
+/// [`route`](super::State::route) hands this only the capture and the three
+/// listings. The last arm answers any other request with [`unmapped`], so
+/// that the match is exhaustive, and cannot be reached through it.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -40,12 +44,11 @@ pub(super) fn answer(
                 start: line(start),
                 end: line(end),
             };
-            let capture = |pane| Command::CapturePane {
+            let cmd = aim.pane(pane).map(|pane| Command::CapturePane {
                 pane,
                 range,
                 escapes: styles,
-            };
-            let cmd = state.target(pane, origin, PaneId, |f| f.pane).map(capture);
+            });
             state.run(actor, cmd, read)
         }
         AgentRequest::ListSessions => state.run(actor, Ok(Command::ListSessions), read),
@@ -80,6 +83,11 @@ struct Aim<'a> {
 }
 
 impl Aim<'_> {
+    /// The pane `id` names, or the origin pane.
+    fn pane(&self, id: Option<u32>) -> Result<PaneId, CommandError> {
+        self.state.target(id, self.origin, PaneId, |f| f.pane)
+    }
+
     /// The session `id` names, or the one holding the origin pane.
     fn session(&self, id: Option<u32>) -> Result<SessionId, CommandError> {
         self.state.target(id, self.origin, SessionId, |f| f.session)

@@ -31,7 +31,8 @@ enum Refusal {
     /// A key name the command line's parser does not know, as [`shown`].
     #[error("unknown key {0:?}: name keys as send-keys does, like \"Enter\", \"C-c\" or \"Up\"")]
     UnknownKey(String),
-    /// No pane to aim at.
+    /// No pane to aim at: the agent was started in no pane, or the pane it
+    /// was started in has closed.
     #[error(transparent)]
     Target(#[from] CommandError),
     /// The items encode to no bytes.

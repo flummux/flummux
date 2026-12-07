@@ -291,8 +291,8 @@ impl Emulator {
     }
 
     /// RIS: everything but the character REP repeats, the title and the
-    /// replies not yet taken goes back to how a new terminal starts. It is charged a screen
-    /// of cell writes.
+    /// replies not yet taken goes back to how a new terminal starts. It is
+    /// charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         let size = self.size();
         self.wrote(usize::from(size.cols) * usize::from(size.rows));

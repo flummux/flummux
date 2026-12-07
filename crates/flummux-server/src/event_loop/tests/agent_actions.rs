@@ -87,7 +87,7 @@ impl Stage {
 
     /// Asserts that the person was shown nothing and not detached.
     fn assert_person_untouched(&mut self) {
-        assert_eq!(self.wire.shown(PERSON), (None, false));
+        assert_eq!(self.wire.shown(PERSON), (None, None));
     }
 }
 
@@ -582,7 +582,7 @@ fn crowd(kind: &str) -> Stage {
 
 /// Whether the bottom row shown to client `n` holds `text`.
 fn shows(w: &mut Stage, n: u64, text: &str) -> bool {
-    matches!(w.wire.shown(n), (Some(row), false) if row.contains(text))
+    matches!(w.wire.shown(n), (Some(row), None) if row.contains(text))
 }
 
 #[test]
@@ -591,7 +591,7 @@ fn display_message_reaches_every_client_of_the_session() {
     assert_eq!(w.ask(message_to(Some(0), "hi")), Ok(AgentReply::Done));
     assert!(shows(&mut w, PERSON, "hi"), "client 1");
     assert!(shows(&mut w, 3, "hi"), "client 3");
-    assert_eq!(w.wire.shown(4), (None, false), "client 4");
+    assert_eq!(w.wire.shown(4), (None, None), "client 4");
 }
 
 #[test]
@@ -599,9 +599,10 @@ fn detach_client_detaches_every_client_of_the_session() {
     let mut w = crowd("client.detach");
     let detach = AgentRequest::DetachClient { session: Some(0) };
     assert_eq!(w.ask(detach), Ok(AgentReply::Done));
-    assert!(w.wire.shown(PERSON).1, "client 1");
-    assert!(w.wire.shown(3).1, "client 3");
-    assert_eq!(w.wire.shown(4), (None, false), "client 4");
+    let requested = Some(DetachReason::Requested);
+    assert_eq!(w.wire.shown(PERSON).1, requested, "client 1");
+    assert_eq!(w.wire.shown(3).1, requested, "client 3");
+    assert_eq!(w.wire.shown(4), (None, None), "client 4");
 }
 
 #[test]
@@ -629,5 +630,5 @@ fn message_text_is_bounded() {
     let long = "a".repeat(1025);
     let error = Err("message is too long: 1025 bytes, at most 1024".to_owned());
     assert_eq!(w.ask(message_to(Some(0), &long)), error);
-    assert_eq!(w.wire.shown(PERSON), (None, false), "nothing was shown");
+    assert_eq!(w.wire.shown(PERSON), (None, None), "nothing was shown");
 }

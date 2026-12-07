@@ -81,7 +81,7 @@ pub(crate) trait Screen: Send {
     /// changes what input must be sent.
     fn pane_modes(&self) -> PaneModes;
     /// The title the pane's program last set (OSC 0 or 2), at most
-    /// [`MAX_TITLE_BYTES`] bytes; empty until it sets one.
+    /// `MAX_TITLE_BYTES` bytes; empty until it sets one.
     fn title(&self) -> &str;
     /// Whether the view is held back by a synchronized update that has not
     /// ended.

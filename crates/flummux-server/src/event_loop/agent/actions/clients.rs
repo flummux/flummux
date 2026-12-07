@@ -16,7 +16,7 @@ const MAX_MESSAGE_BYTES: usize = 1024;
 /// The reply to showing `text` on every client attached to `session`, or,
 /// when that is `None`, to the session that holds the agent's origin pane
 /// `origin`.
-pub(in crate::event_loop::agent) fn display_message(
+pub(super) fn display_message(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,
@@ -39,7 +39,7 @@ pub(in crate::event_loop::agent) fn display_message(
 
 /// The reply to detaching every client attached to `session`, or, when that
 /// is `None`, to the session that holds the agent's origin pane `origin`.
-pub(in crate::event_loop::agent) fn detach_clients(
+pub(super) fn detach_clients(
     state: &mut State,
     actor: &Actor,
     origin: Option<PaneId>,

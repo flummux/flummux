@@ -15,7 +15,7 @@ const AGENT_ONLY: &str = "an agent connection sends only agent requests";
 
 /// An agent's hello, from a bridge started in `origin` by an MCP client
 /// called `name`.
-fn hello(origin: Option<u32>, name: Option<&str>) -> ClientMessage {
+pub(super) fn hello(origin: Option<u32>, name: Option<&str>) -> ClientMessage {
     ClientMessage::AgentHello {
         origin_pane: origin,
         name: name.map(str::to_owned),

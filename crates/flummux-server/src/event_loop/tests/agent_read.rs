@@ -285,6 +285,14 @@ fn reads_without_a_usable_target_name_why() {
     w.kill(0);
     let gone = w.ask(AGENT, capture(None, Some(0), None, false));
     assert_eq!(gone, Err("can't find pane: %0".to_owned()));
+    for request in [
+        list_windows(WindowsOf::Session(None)),
+        list_panes(PanesOf::Session(None)),
+        list_panes(PanesOf::Window(None)),
+    ] {
+        let sent = format!("{request:?}");
+        assert_eq!(w.ask(AGENT, request), gone, "{sent}");
+    }
     let window = w.ask(AGENT, list_panes(PanesOf::Window(Some(99))));
     assert_eq!(window, Err("can't find window: @99".to_owned()));
     let session = w.ask(AGENT, list_windows(WindowsOf::Session(Some(9))));

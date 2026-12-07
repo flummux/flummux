@@ -211,8 +211,9 @@ fn reply(
 /// with the outcome that carries its ids; any other outcome gets `None`.
 /// The other actions have nothing to tell but that they happened, so any
 /// outcome of theirs is answered `Done`. Source-file, which policy always
-/// denies for now, gets `None`, as a kind that is not an action's does. The per-client actions (display-message, detach-client) do not come
-/// through here.
+/// denies for now, gets `None`, as a kind that is not an action's does. The
+/// per-client actions (display-message, detach-client) do not come through
+/// here.
 fn reply_to(
     state: &State,
     kind: CommandKind,
@@ -309,6 +310,17 @@ mod tests {
         let pane = PaneId(0);
         let created = reply_on_pane(CommandKind::SplitPane, Outcome::PaneCreated { pane });
         assert!(matches!(created, Ok(Reply::WhenStarted { .. })));
+    }
+
+    #[test]
+    fn a_new_session_whose_pane_has_gone_is_not_answered() {
+        let outcome = Outcome::SessionCreated {
+            session: SessionId(0),
+            name: "s".to_owned(),
+            pane: PaneId(0),
+        };
+        let gone = reply_on_pane(CommandKind::NewSession, outcome);
+        assert!(matches!(gone, Err(Outcome::SessionCreated { .. })));
     }
 
     #[test]
