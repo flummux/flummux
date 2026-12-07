@@ -439,6 +439,18 @@ impl State {
             .get_mut(&loc.window)
     }
 
+    /// The live pane `pane`.
+    fn pane(&self, pane: PaneId) -> Option<&Pane> {
+        self.window(self.locate(pane)?)?.panes.get(&pane)
+    }
+
+    /// Window `id` and the session that holds it.
+    fn window_in_session(&self, id: WindowId) -> Option<(&Session, &Window)> {
+        self.sessions
+            .values()
+            .find_map(|session| Some((session, session.windows.get(&id)?)))
+    }
+
     /// The live pane `pane`, for changing.
     fn pane_mut(&mut self, pane: PaneId) -> Option<&mut Pane> {
         let loc = self.locate(pane)?;

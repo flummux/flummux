@@ -623,6 +623,13 @@ mod tests {
     }
 
     #[test]
+    fn a_program_with_an_empty_name_gives_its_window_a_name_anyway() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let pane = open_running(&mut h, &[""]);
+        assert_eq!(window_name(&h, pane.0), "unnamed");
+    }
+
+    #[test]
     fn a_window_name_keeps_only_visible_characters() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let pane = open_running(&mut h, &["/x/a\u{1b}[31m\u{202e}b"]);

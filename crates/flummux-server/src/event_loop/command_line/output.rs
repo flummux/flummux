@@ -92,6 +92,7 @@ mod tests {
             Outcome::SessionRenamed,
             Outcome::WindowRenamed,
             Outcome::ServerKilled,
+            Outcome::SessionFound { session },
         ];
         for outcome in outcomes {
             let printed = output(&outcome, None, MAX_OUTPUT_BYTES);

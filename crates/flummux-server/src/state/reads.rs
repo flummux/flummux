@@ -50,10 +50,7 @@ impl State {
     pub(super) fn list_panes(&self, scope: PaneScope) -> Result<Outcome, CommandError> {
         let windows: Vec<(&Session, &Window)> = match scope {
             PaneScope::Window(id) => {
-                let found = self
-                    .sessions
-                    .values()
-                    .find_map(|session| Some((session, session.windows.get(&id)?)));
+                let found = self.window_in_session(id);
                 vec![found.ok_or(CommandError::WindowNotFound(id))?]
             }
             PaneScope::Session(id) => {

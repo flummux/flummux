@@ -109,9 +109,7 @@ impl State {
 
     /// Window `id`, in whichever session holds it.
     fn find_window(&self, id: WindowId) -> Option<&Window> {
-        self.sessions
-            .values()
-            .find_map(|session| session.windows.get(&id))
+        self.window_in_session(id).map(|(_, window)| window)
     }
 
     /// How many live panes, in every session, `agent` created.
@@ -127,10 +125,7 @@ impl State {
     /// Who owns `pane`; unowned when it does not exist, so an agent probing
     /// unknown ids is refused by policy rather than told what exists.
     fn owner_of(&self, pane: PaneId) -> PaneOwner {
-        let owner = self
-            .locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane)?.owner);
-        PaneOwner(owner)
+        PaneOwner(self.pane(pane).and_then(|pane| pane.owner))
     }
 }
 

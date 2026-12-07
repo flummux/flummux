@@ -13,6 +13,18 @@ async fn detached(rx: &mut OutboxReceiver) -> DetachReason {
     }
 }
 
+/// The output of `line`, run as client 2 in `pane`, which must succeed.
+async fn printed(f: &mut Fixture, line: &[&str], pane: Option<u32>) -> String {
+    f.rig.request(2, command(line, pane)).await;
+    match recv(&mut f.cli).await {
+        ServerMessage::CommandResult {
+            error: None,
+            output,
+        } => output,
+        other => panic!("{line:?} did not succeed: {other:?}"),
+    }
+}
+
 /// Asserts that `pane`'s process was hung up.
 async fn assert_hung_up(pane: &mut FakePane) {
     let closed = timeout(GUARD, pane.next_write()).await;
@@ -75,6 +87,8 @@ async fn renames_take_targets_and_default_to_the_current_session() {
     assert_eq!(f.run(&["kill-session", "-t", "work"], None).await, None);
     assert_eq!(detached(&mut f.viewer).await, DetachReason::SessionExited);
     assert_eq!(f.run(&["rename-window", "x"], Some(2)).await, None);
+    let names = ["list-windows", "-F", "#{window_name}"];
+    assert_eq!(printed(&mut f, &names, Some(2)).await, "x\n");
     let empty = f.run(&["rename-window", ""], Some(2)).await;
     assert_eq!(empty.as_deref(), Some("invalid window name: \"\""));
 }
@@ -207,7 +221,7 @@ async fn a_bound_kill_server_ends_the_server() {
 
 #[tokio::test]
 async fn a_signal_answers_what_is_owed_too() {
-    let (rig, _viewer, _pane, mut cli) = solo().await;
+    let (rig, mut viewer, _pane, mut cli) = solo().await;
     let _held = rig.hold_next_spawn();
     rig.request(2, command(&["split-window"], Some(0))).await;
     rig.send(StateMsg::Shutdown).await;
@@ -216,5 +230,6 @@ async fn a_signal_answers_what_is_owed_too() {
         owed.as_deref(),
         Some("%1 was closed before its process started")
     );
+    assert_eq!(detached(&mut viewer).await, DetachReason::ServerExiting);
     rig.ends().await;
 }

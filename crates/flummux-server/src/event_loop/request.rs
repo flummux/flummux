@@ -46,7 +46,8 @@ impl State {
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 
-    /// Handles one message and returns how the loop goes on.
+    /// Handles one message and returns how the loop goes on, except that a
+    /// stop is left to [`State::handle`], which sees it in the state.
     fn handle_message(&mut self, msg: StateMsg) -> Flow {
         match msg {
             StateMsg::ClientConnected { client, tx } => {
@@ -101,7 +102,7 @@ impl State {
             }
             StateMsg::Shutdown => {
                 self.stop_server();
-                Flow::Stop
+                Flow::Continue
             }
         }
     }

@@ -21,13 +21,22 @@ pub(super) struct Start {
     pub(super) cwd: Option<PathBuf>,
 }
 
+/// The window name of a pane whose program has no name to go by. A window
+/// name is listed and a person may rename it, and a rename refuses an empty
+/// name, so none starts out empty.
+const UNNAMED_PROGRAM: &str = "unnamed";
+
 /// The name a pane's program goes by: the last path component of `argv0`,
-/// or all of it when it has none, with only visible characters kept.
+/// or all of it when it has none, with only visible characters kept, or
+/// [`UNNAMED_PROGRAM`] when that leaves nothing.
 fn program_name(argv0: &str) -> String {
     let name = Path::new(argv0)
         .file_name()
         .map_or_else(|| argv0.into(), |name| name.to_string_lossy());
-    visible_label(&name)
+    match visible_label(&name) {
+        label if label.is_empty() => UNNAMED_PROGRAM.to_owned(),
+        label => label,
+    }
 }
 
 impl State {
