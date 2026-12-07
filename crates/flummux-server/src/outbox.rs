@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use flummux_protocol::{FrameUpdate, ServerMessage};
+use flummux_protocol::{AgentRequest, ClientMessage, FrameUpdate, ServerMessage};
 use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::mpsc::error::TryRecvError;
@@ -29,6 +29,34 @@ pub(crate) enum Delivery {
     Full,
     /// The client's connection is gone.
     Closed,
+}
+
+/// Whether the state answers `msg` exactly once, through
+/// [`OutboxSender::send_answer`], so that its connection reads the next
+/// request only once that answer is settled: a `Command`, and an agent's
+/// request that [`is_answered_agent_request`] accepts. The connection's
+/// reader and the state both decide by this, so every answer it counts is
+/// settled.
+pub(crate) fn is_answered(msg: &ClientMessage) -> bool {
+    match msg {
+        ClientMessage::Command { .. } => true,
+        ClientMessage::AgentRequest { request, .. } => is_answered_agent_request(request),
+        _ => false,
+    }
+}
+
+/// Whether an agent's `request` is answered in turn: the reads, whose
+/// replies can carry megabytes. Nothing else is: a request whose reply
+/// waits, such as a split's for its new pane to start, would hold up every
+/// request sent behind it.
+pub(crate) fn is_answered_agent_request(request: &AgentRequest) -> bool {
+    matches!(
+        request,
+        AgentRequest::CapturePane { .. }
+            | AgentRequest::ListSessions
+            | AgentRequest::ListWindows { .. }
+            | AgentRequest::ListPanes { .. }
+    )
 }
 
 /// An outbox that queues at most `capacity` messages other than frames.
@@ -91,8 +119,8 @@ impl OutboxSender {
         self.push(msg, false)
     }
 
-    /// Like [`OutboxSender::send`], for the one reply to a
-    /// `ClientMessage::Command`. The answer counts towards
+    /// Like [`OutboxSender::send`], for the one reply to a request
+    /// [`is_answered`] counts. The answer counts towards
     /// [`OutboxReceiver::answers_settled`] once it has been taken, or at
     /// once if it is refused.
     pub(crate) fn send_answer(&self, msg: ServerMessage) -> Delivery {
@@ -196,11 +224,11 @@ impl OutboxReceiver {
         }
     }
 
-    /// How many answers to `Command`s have been settled: taken from the
-    /// outbox, so written once the message taken last has been, or refused
-    /// for want of room. The connection reads a client's next request only
-    /// once every command it passed on is settled, so this must count every
-    /// answer, whatever became of it.
+    /// How many answers to requests [`is_answered`] counts have been
+    /// settled: taken from the outbox, so written once the message taken
+    /// last has been, or refused for want of room. The connection reads a
+    /// client's next request only once every counted request it passed on
+    /// is settled, so this must count every answer, whatever became of it.
     pub(crate) fn answers_settled(&self) -> u64 {
         self.shared.lock().answers_settled
     }
@@ -247,7 +275,8 @@ struct Inner {
     /// Messages in the order they were sent; frames too when every frame
     /// is kept.
     queue: VecDeque<ServerMessage>,
-    /// For each message in `queue`, whether it answers a `Command`.
+    /// For each message in `queue`, whether it is an answer to a request
+    /// [`is_answered`] counts.
     answers: VecDeque<bool>,
     /// How many answers have been taken from `queue` or refused.
     answers_settled: u64,
@@ -307,9 +336,68 @@ impl Inner {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Cursor, DetachReason, Size, TermModes};
+    use flummux_protocol::{Cursor, DetachReason, PanesOf, Size, SplitAxis, TermModes, WindowsOf};
 
     use super::*;
+
+    /// `request` as an agent's request.
+    fn agent(request: AgentRequest) -> ClientMessage {
+        ClientMessage::AgentRequest { id: 1, request }
+    }
+
+    #[test]
+    fn the_requests_answered_in_turn() {
+        let command = ClientMessage::Command {
+            args: vec!["list-sessions".to_owned()],
+            pane: None,
+        };
+        let capture = AgentRequest::CapturePane {
+            pane: None,
+            start: None,
+            end: None,
+            styles: false,
+        };
+        let reads = [
+            capture,
+            AgentRequest::ListSessions,
+            AgentRequest::ListWindows {
+                scope: WindowsOf::All,
+            },
+            AgentRequest::ListPanes {
+                scope: PanesOf::All,
+            },
+        ];
+        let answered = std::iter::once(command).chain(reads.map(agent));
+        for msg in answered {
+            assert!(is_answered(&msg), "{msg:?} is answered in turn");
+        }
+        let split = AgentRequest::SplitPane {
+            pane: None,
+            axis: SplitAxis::LeftRight,
+            command: None,
+            cwd: None,
+            focus: false,
+        };
+        let keys = AgentRequest::SendKeys {
+            pane: None,
+            keys: Vec::new(),
+        };
+        let others = [
+            agent(split),
+            agent(keys),
+            agent(AgentRequest::KillServer),
+            ClientMessage::AgentHello {
+                origin_pane: None,
+                name: None,
+            },
+            ClientMessage::Input(b"x".to_vec()),
+            ClientMessage::Resize(Size::new(80, 24)),
+            ClientMessage::Hello { version: 6 },
+        ];
+        for msg in others {
+            assert!(!is_answered(&msg), "{msg:?} is not answered in turn");
+        }
+    }
 
     /// A message that is not a frame, told apart by `n`.
     fn c(n: u16) -> ServerMessage {

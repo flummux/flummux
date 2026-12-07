@@ -173,6 +173,8 @@ mod tests {
             command: Some("sh".into()),
             pid: Some(7),
             history: 3,
+            title: String::new(),
+            owner: None,
         }
     }
 

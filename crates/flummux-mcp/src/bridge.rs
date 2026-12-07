@@ -127,7 +127,7 @@ impl ServerHandler for Bridge {
             .await
             .and_then(prepared.finish)
         {
-            Ok(value) => CallToolResult::structured(value),
+            Ok(value) => tools::tool_result(value),
             Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]),
         };
         Ok(result.into())

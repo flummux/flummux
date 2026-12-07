@@ -1,5 +1,6 @@
 //! What the action tools share: targets, direction, the checks on `command`
-//! and paths, and the `TargetParams` impls the targeted tools are built on.
+//! and paths, and the `TargetParams` impls the targeted tools, and
+//! `capture-pane`, are built on.
 
 use crate::tools::{IdKind, InvalidParams};
 use flummux_protocol::PaneDirection;
@@ -48,7 +49,7 @@ pub(crate) trait TargetParams: serde::de::DeserializeOwned + JsonSchema + 'stati
 
 target_params!(PaneTarget => Pane, WindowTarget => Window, SessionTarget => Session);
 
-pub(super) fn read_target(
+pub(in crate::tools) fn read_target(
     kind: IdKind,
     target: Option<&str>,
 ) -> Result<Option<u32>, InvalidParams> {

@@ -98,6 +98,19 @@ impl State {
     ) {
         self.send_or_drop(client, ServerMessage::AgentReply { id, result });
     }
+
+    /// Like [`Self::send_agent_reply`], for a request
+    /// [`crate::outbox::is_answered_agent_request`] counts: the reply is
+    /// queued as its answer, so the connection reads the agent's next
+    /// request once it is settled.
+    pub(crate) fn answer_agent(
+        &mut self,
+        client: ClientId,
+        id: u64,
+        result: Result<AgentReply, String>,
+    ) {
+        self.answer_or_drop(client, ServerMessage::AgentReply { id, result });
+    }
 }
 
 /// What is logged about one command an agent dispatches.

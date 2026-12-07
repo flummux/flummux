@@ -7,6 +7,10 @@ use flummux_term as term;
 
 use super::{Fed, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
 
+/// The most bytes of a title a pane keeps.
+#[cfg(test)]
+pub(crate) const MAX_TITLE_BYTES: usize = term::MAX_TITLE_BYTES;
+
 /// A pane's screen kept by `flummux-term`.
 pub(super) struct TermScreen {
     term: term::Terminal,
@@ -113,6 +117,10 @@ impl Screen for TermScreen {
 
     fn release_sync(&mut self) {
         self.term.release_sync();
+    }
+
+    fn title(&self) -> &str {
+        self.term.title()
     }
 
     fn sync_epoch(&self) -> u64 {

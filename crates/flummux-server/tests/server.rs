@@ -8,8 +8,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use flummux_protocol::{
-    ClientMessage, DetachReason, PROTOCOL_VERSION, ServerMessage, client_handshake,
-    ensure_private_dir, write_message,
+    AgentReply, AgentRequest, ClientMessage, DetachReason, PROTOCOL_VERSION, PanesOf,
+    ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
 };
 use flummux_server::{ServeOutcome, serve};
 use support::{
@@ -367,11 +367,7 @@ async fn reload_via_binding() {
 /// checks the agent is refused with the agent-only error.
 async fn agent_refused_a_command(paths: &flummux_protocol::SocketPaths) -> TestClient {
     let mut agent = TestClient::connect(paths).await;
-    let hello = ClientMessage::AgentHello {
-        origin_pane: None,
-        name: None,
-    };
-    agent.send(&hello).await;
+    agent.send(&agent_hello(None)).await;
     assert!(matches!(
         agent.recv().await,
         ServerMessage::AgentWelcome { .. }
@@ -395,9 +391,9 @@ async fn an_agent_refused_a_command_line_is_still_heard() {
     let mut agent = agent_refused_a_command(&paths).await;
     let split = ClientMessage::AgentRequest {
         id: 1,
-        request: flummux_protocol::AgentRequest::SplitPane {
+        request: AgentRequest::SplitPane {
             pane: None,
-            axis: flummux_protocol::SplitAxis::TopBottom,
+            axis: SplitAxis::TopBottom,
             command: None,
             cwd: None,
             focus: false,
@@ -418,4 +414,171 @@ async fn an_agent_that_leaves_after_a_refused_command_is_forgotten() {
     let server = TestServer::start_in(dir, paths.clone());
     drop(agent_refused_a_command(&paths).await);
     assert_eq!(server.finished().await, ServeOutcome::Finished);
+}
+
+/// How many reads the agent sends without reading a reply: twice the
+/// replies an outbox holds.
+const UNREAD: u64 = 128;
+
+/// What a capture of a pane the agent did not create is refused with.
+const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
+                         unless allowed in [agents] allow";
+
+/// Connects and says hello from `origin`, welcomed as agent `agent`.
+async fn agent(server: &TestServer, origin: Option<u32>, agent: u64) -> TestClient {
+    let mut client = TestClient::connect(&server.paths).await;
+    client.send(&agent_hello(origin)).await;
+    assert_eq!(client.recv().await, ServerMessage::AgentWelcome { agent });
+    client
+}
+
+/// An agent's hello from a bridge started in `origin`.
+fn agent_hello(origin: Option<u32>) -> ClientMessage {
+    ClientMessage::AgentHello {
+        origin_pane: origin,
+        name: None,
+    }
+}
+
+/// Sends request `id`, asking for `request`.
+async fn send(client: &mut TestClient, id: u64, request: AgentRequest) {
+    let msg = ClientMessage::AgentRequest { id, request };
+    client.send(&msg).await;
+}
+
+/// The result of the next message, which must be the reply to request
+/// `id`.
+async fn reply(client: &mut TestClient, id: u64) -> Result<AgentReply, String> {
+    match client.recv().await {
+        ServerMessage::AgentReply { id: got, result } if got == id => result,
+        other => panic!("the reply to request {id}, got {other:?}"),
+    }
+}
+
+/// Sends request `id`, asking for `request`, and returns its result.
+async fn ask(
+    client: &mut TestClient,
+    id: u64,
+    request: AgentRequest,
+) -> Result<AgentReply, String> {
+    send(client, id, request).await;
+    reply(client, id).await
+}
+
+/// Asks for every session as request `id` and checks it is answered.
+async fn lists_sessions(client: &mut TestClient, id: u64) {
+    let listed = ask(client, id, AgentRequest::ListSessions).await;
+    assert!(
+        matches!(listed, Ok(AgentReply::Sessions { .. })),
+        "{listed:?}"
+    );
+}
+
+/// A capture of `pane`, from `start` (`None` is the start of the history)
+/// to the bottom of the screen.
+fn capture(pane: Option<u32>, start: Option<i32>) -> AgentRequest {
+    AgentRequest::CapturePane {
+        pane,
+        start,
+        end: None,
+        styles: false,
+    }
+}
+
+#[tokio::test]
+async fn an_agent_read_is_answered_whatever_its_answer() {
+    let server = TestServer::start();
+    let _person = TestClient::create(&server.paths, sh("printf ready; read _")).await;
+    let mut inside = agent(&server, Some(0), 0).await;
+    lists_sessions(&mut inside, 1).await;
+    let denied = Err(NOT_YOURS.to_owned());
+    assert_eq!(ask(&mut inside, 2, capture(Some(0), Some(0))).await, denied);
+    assert_eq!(
+        ask(&mut inside, 3, capture(Some(99), Some(0))).await,
+        denied
+    );
+    let window = AgentRequest::ListPanes {
+        scope: PanesOf::Window(Some(99)),
+    };
+    let missing = Err("can't find window: @99".to_owned());
+    assert_eq!(ask(&mut inside, 4, window).await, missing);
+    lists_sessions(&mut inside, 5).await;
+
+    let mut outside = agent(&server, None, 1).await;
+    let unaimed = Err("no target pane: this agent was not started inside a pane".to_owned());
+    assert_eq!(ask(&mut outside, 1, capture(None, Some(0))).await, unaimed);
+    lists_sessions(&mut outside, 2).await;
+
+    let mut stranger = TestClient::connect(&server.paths).await;
+    let early = ask(&mut stranger, 1, AgentRequest::ListSessions).await;
+    assert_eq!(early, Err("not an agent: send AgentHello first".to_owned()));
+    stranger.send(&agent_hello(None)).await;
+    let welcome = ServerMessage::AgentWelcome { agent: 2 };
+    assert_eq!(stranger.recv().await, welcome);
+}
+
+/// A script that prints the numbers 0 to 999, each as a 79-digit line,
+/// then `ready`, and waits.
+fn numbered_lines() -> Vec<String> {
+    sh(
+        "i=0; while [ $i -lt 1000 ]; do printf '%079d\\n' $i; i=$((i+1)); done; printf ready; read _",
+    )
+}
+
+/// Runs `list-sessions` from a new command-line client and checks it
+/// succeeds.
+async fn command_line_lists(server: &TestServer) {
+    let mut cli = TestClient::connect(&server.paths).await;
+    let command = ClientMessage::Command {
+        args: vec!["list-sessions".to_owned()],
+        pane: None,
+    };
+    cli.send(&command).await;
+    match cli.recv().await {
+        ServerMessage::CommandResult { error: None, .. } => {}
+        other => panic!("list-sessions: {other:?}"),
+    }
+}
+
+/// Checks `result` is a capture of the pane [`numbered_lines`] runs in,
+/// from the start of its history.
+fn captured_every_line(result: Result<AgentReply, String>) {
+    let Ok(AgentReply::Captured { text }) = result else {
+        panic!("a capture: {result:?}");
+    };
+    assert_eq!(text.lines().next(), Some("0".repeat(79).as_str()));
+    assert!(text.contains("ready"), "the whole history and screen");
+}
+
+/// An agent that writes many captures without reading a reply holds at
+/// most one in the server. The command line's `list-sessions` round trip
+/// comes before the agent reads anything, to give the server time to
+/// handle what the agent has already written: by the time the result
+/// arrives, a reader that did not wait for each reply would have passed on
+/// far more captures than the agent's outbox holds, and the agent would be
+/// dropped.
+#[tokio::test]
+async fn an_agent_that_does_not_read_its_replies_holds_one_at_a_time() {
+    let server = TestServer::start();
+    let mut person = TestClient::create(&server.paths, sh("read _")).await;
+    let mut reader = agent(&server, Some(0), 0).await;
+    let split = AgentRequest::SplitPane {
+        pane: Some(0),
+        axis: SplitAxis::TopBottom,
+        command: Some(numbered_lines()),
+        cwd: None,
+        focus: false,
+    };
+    let created = ask(&mut reader, 1000, split).await;
+    assert_eq!(created, Ok(AgentReply::PaneCreated { pane: 1 }));
+    person.wait_for_text("ready").await;
+
+    for id in 1..=UNREAD {
+        send(&mut reader, id, capture(Some(1), None)).await;
+    }
+    command_line_lists(&server).await;
+    for id in 1..=UNREAD {
+        captured_every_line(reply(&mut reader, id).await);
+    }
+    lists_sessions(&mut reader, UNREAD + 1).await;
 }

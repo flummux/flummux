@@ -363,6 +363,7 @@ it is, and each row's line ends with a newline. So `flummux list-panes -F
 | `pane_width`, `pane_height` | The pane's size in cells |
 | `pane_current_command` | The name of the pane's foreground process, as the kernel keeps it (see `if-pane-command`); empty when it cannot be read |
 | `pane_pid` | The process id of the pane's program; empty before it starts |
+| `pane_title` | The title the pane's program last set (OSC 0 or 2), at most 1,024 bytes; empty until it sets one |
 | `history_size` | How many lines of history the pane holds: how far back `capture-pane -S` reaches |
 
 Every listing has the session variables. `list-windows` and `list-panes` also
@@ -383,8 +384,9 @@ Without `-F`, each listing prints its default line. As formats, they are:
 | `list-panes -a` | `#{session_name}:#{window_index}.#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}] #{pane_id}` |
 
 **Escaping.** A value can hold text from outside flummux: a pane's foreground
-command is a name any program can give itself, and a window takes the name of
-the program it started with. A listing goes to a terminal, where a control
+command is a name any program can give itself, a pane's title is whatever its
+program sets, and a window takes the name of the program it started with. A
+listing goes to a terminal, where a control
 character would act as part of an escape sequence, or to a script, where a
 newline would split a row in two. So each control character in a value (C0, DEL
 and C1) is printed as a backslash and the three octal digits of each of its
@@ -418,6 +420,8 @@ for about 20 ms (Apple M2, release build).
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
   and `-F` with `#{pane_active}` marks the active pane.
+- `pane_title` is empty until the pane's program sets a title. tmux starts it
+  as the host name.
 
 ### Capturing a pane
 
@@ -649,7 +653,8 @@ not cover the command line: see
   with the agent, its label, the kind, the target and whether it was allowed,
   denied (and why) or failed. The label is the MCP client's own name, cut to
   32 characters, with every character that is not alphanumeric, ASCII
-  punctuation or a plain space replaced by U+FFFD.
+  punctuation or a plain space replaced by U+FFFD. An agent's `list-panes`
+  shows each pane's creator and, while that agent is connected, its label.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
 - `request` means the user must confirm. The confirmation prompt does not exist
@@ -714,8 +719,8 @@ not cover the command line: see
 | `session.rename` | `rename-session` (`rename`) | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
-| `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`) | safe: allowed (ids, names, sizes, foreground command names, process ids and history sizes, not what a pane shows) | safe: allowed (same) |
-| `pane.read` | `capture-pane` (`capturep`) | safe: allowed | dangerous: denied (a pane can show secrets) |
+| `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
+| `pane.read` | `capture-pane` (`capturep`), the `capture-pane` agent tool | safe: allowed | dangerous: denied (a pane can show secrets) |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent's tool

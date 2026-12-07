@@ -449,6 +449,7 @@ Do not write these. They are errors or do nothing.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
 The reads `list-sessions`, `list-windows`, `list-panes`, `has-session` and
-`capture-pane` exist, but only for `flummux <command line>`. Do not bind them
-to a key, in an `if-pane-command` branch either: the config fails to load.
+`capture-pane` exist for `flummux <command line>`, and all but `has-session`
+as agent tools, but cannot be bound. Do not bind them to a key, in an
+`if-pane-command` branch either: the config fails to load.
 `choose-tree`, `join-pane`, the status bar and copy mode are milestone 5.

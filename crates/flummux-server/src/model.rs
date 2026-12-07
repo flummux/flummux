@@ -369,7 +369,8 @@ pub(crate) struct AgentSeat {
     /// The pane `None` targets: the pane the bridge was started in, if it
     /// existed when the agent said hello.
     pub(crate) origin_pane: Option<PaneId>,
-    /// The name its MCP client gave, made safe to log. Only ever logged.
+    /// The name its MCP client gave, made safe to log and to show: it is
+    /// logged and shown as the creator of the panes the agent made.
     pub(crate) label: String,
 }
 

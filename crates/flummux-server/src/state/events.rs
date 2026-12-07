@@ -34,7 +34,8 @@ pub(super) fn offer(client: ClientId, tx: &OutboxSender, msg: ServerMessage) -> 
     offer_as(client, tx, msg, false)
 }
 
-/// Like [`offer`], marking `msg` as the answer to a command if `answer`.
+/// Like [`offer`], marking `msg` as the answer to a counted request
+/// ([`crate::outbox::is_answered`]) if `answer`.
 fn offer_as(client: ClientId, tx: &OutboxSender, msg: ServerMessage, answer: bool) -> Delivery {
     // Owed host modes are offered again on every pass; their caller logs
     // only when the client starts falling behind, so they are not logged
@@ -78,7 +79,8 @@ impl State {
         self.deliver(client, msg, true);
     }
 
-    /// Queues `msg` for `client`, as an answer to a command if `answer`.
+    /// Queues `msg` for `client`, as an answer to a counted request if
+    /// `answer`.
     fn deliver(&self, client: ClientId, msg: ServerMessage, answer: bool) {
         if let Some(entry) = self.clients.get(&client) {
             offer_as(client, &entry.tx, msg, answer);
@@ -227,10 +229,23 @@ impl State {
     /// connection closes. Other replies (`Error`, `Attached`, ...) leave the
     /// client in a state it can recover from, so they stay best effort.
     pub(super) fn send_or_drop(&mut self, client: ClientId, msg: ServerMessage) {
+        self.queue_or_drop(client, msg, false);
+    }
+
+    /// Like [`Self::send_or_drop`], for the one answer to a request
+    /// [`crate::outbox::is_answered`] counts: it is settled once taken, or
+    /// at once if it is refused.
+    pub(super) fn answer_or_drop(&mut self, client: ClientId, msg: ServerMessage) {
+        self.queue_or_drop(client, msg, true);
+    }
+
+    /// Queues `msg` for `client`, as an answer if `answer`, or drops the
+    /// client if it cannot be queued.
+    fn queue_or_drop(&mut self, client: ClientId, msg: ServerMessage, answer: bool) {
         let Some(entry) = self.clients.get(&client) else {
             return;
         };
-        if offer(client, &entry.tx, msg) != Delivery::Sent {
+        if offer_as(client, &entry.tx, msg, answer) != Delivery::Sent {
             self.gone.push(client);
         }
     }

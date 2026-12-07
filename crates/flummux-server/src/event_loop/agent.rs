@@ -13,6 +13,7 @@ use flummux_protocol::{AgentReply, AgentRequest, ServerMessage};
 
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{ClientId, Focus, PaneId};
+use crate::outbox;
 use crate::state::{StartReply, State};
 
 /// The reply to a request from a connection that has not said hello.
@@ -70,22 +71,24 @@ impl State {
     /// Runs request `id` from `client` as its agent and answers it, or
     /// refuses it if `client` has not said hello.
     pub(super) fn agent_request(&mut self, client: ClientId, id: u64, request: AgentRequest) {
+        let answered = outbox::is_answered_agent_request(&request);
         let reply = match self.agent_actor(client) {
             Some(actor @ Actor::Agent { origin_pane, .. }) => {
                 self.route(&actor, origin_pane, request)
             }
             _ => Reply::Now(Err(NOT_AN_AGENT.to_owned())),
         };
-        self.deliver_agent_reply(client, id, reply);
+        self.deliver_agent_reply(client, id, reply, answered);
     }
 
     /// The reply to `request` from `actor`, whose origin pane is `origin`,
     /// from the child module for its group.
     ///
-    /// The actions are the default group: every request that is not typing
-    /// or a read goes to [`actions::answer`]. A request no child maps to a
-    /// command, such as one added to the protocol later, is answered with
-    /// [`UNSUPPORTED`] until one does.
+    /// Every request has a group: typing (`SendKeys`) goes to
+    /// [`input::answer`], the capture and the three listings to
+    /// [`read::answer`], and every other request, the actions, to
+    /// [`actions::answer`]. A child handed a request of another group answers
+    /// it with [`UNSUPPORTED`], through [`unmapped`], rather than run it.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),
@@ -101,13 +104,27 @@ impl State {
     /// waits for has started. Every reply to an [`AgentRequest`] passes
     /// through here and nowhere else, so a rule about how those replies are
     /// queued belongs here.
-    fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply) {
+    ///
+    /// When `answered`, the request is one [`outbox::is_answered`] counts,
+    /// and its reply, whatever it is, is queued as its answer: the
+    /// connection reads the agent's next request only once it is settled.
+    /// Such a reply cannot wait for a pane to start, so one that would is a
+    /// server bug, logged and answered at once with an internal error.
+    fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {
             Reply::Now(result) => {
                 if let Err(err) = &result {
                     self.log_failed_request(client, id, err);
                 }
-                self.send_agent_reply(client, id, result);
+                if answered {
+                    self.answer_agent(client, id, result);
+                } else {
+                    self.send_agent_reply(client, id, result);
+                }
+            }
+            Reply::WhenStarted { .. } if answered => {
+                tracing::warn!(%client, id, "an answered agent request would wait for a pane");
+                self.answer_agent(client, id, Err(NO_REPLY.to_owned()));
             }
             Reply::WhenStarted { pane, reply } => {
                 self.owe_start_reply(pane, client, StartReply::Agent { id, reply });

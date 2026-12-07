@@ -6,6 +6,7 @@
 //! is one entry in the `routes` of its group (`actions`, `input` or `read`),
 //! which [`routes`] joins.
 
+#[macro_use]
 mod actions;
 mod input;
 mod read;
@@ -13,6 +14,7 @@ mod reply;
 
 use flummux_protocol::{AgentReply, AgentRequest};
 use reply::ReplyKind;
+pub(crate) use reply::tool_result;
 use rmcp::handler::server::common::schema_for_type;
 use serde_json::{Map, Value};
 use std::fmt;

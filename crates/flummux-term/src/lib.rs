@@ -24,8 +24,10 @@ mod sync;
 mod terminal;
 #[cfg(test)]
 mod testing;
+mod title;
 mod utf8;
 mod width;
 
 pub use terminal::{Config, Cursor, Fed, Modes, MouseMode, Size, Terminal};
+pub use title::MAX_TITLE_BYTES;
 pub use width::char_width;
