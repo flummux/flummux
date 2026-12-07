@@ -23,7 +23,12 @@ pub(super) fn output(outcome: &Outcome) -> String {
         | Outcome::PaneBroken { .. }
         | Outcome::PaneScrolled
         | Outcome::MessageShown
-        | Outcome::ReloadQueued => String::new(),
+        | Outcome::ReloadQueued
+        | Outcome::SessionKilled
+        | Outcome::WindowKilled
+        | Outcome::SessionRenamed
+        | Outcome::WindowRenamed
+        | Outcome::ServerKilled => String::new(),
     }
 }
 
@@ -59,6 +64,11 @@ mod tests {
             Outcome::PaneScrolled,
             Outcome::MessageShown,
             Outcome::ReloadQueued,
+            Outcome::SessionKilled,
+            Outcome::WindowKilled,
+            Outcome::SessionRenamed,
+            Outcome::WindowRenamed,
+            Outcome::ServerKilled,
         ];
         for outcome in outcomes {
             assert_eq!(output(&outcome), "", "{outcome:?}");

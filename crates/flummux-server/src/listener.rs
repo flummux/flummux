@@ -98,8 +98,8 @@ pub enum ServeError {
     Bind(#[source] io::Error),
 }
 
-/// Runs a server on `opts.paths` until no sessions or clients remain, or
-/// until SIGTERM or SIGINT. SIGHUP is ignored. Before returning it waits, for
+/// Runs a server on `opts.paths` until no sessions or clients remain, until
+/// SIGTERM or SIGINT, or until a kill-server. SIGHUP is ignored. Before returning it waits, for
 /// at most 2 s in all, for its clients to be told and its panes' processes to
 /// be reaped.
 ///

@@ -9,7 +9,7 @@ use crate::bindings::SessionRef;
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{ClientId, Session, SessionId, Window};
 
-/// The longest session name, in bytes.
+/// The longest session or window name a person may give, in bytes.
 const MAX_NAME_BYTES: usize = 64;
 
 /// The bidirectional formatting characters of Unicode Standard Annex #9
@@ -28,6 +28,22 @@ const ZERO_WIDTH: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '
 
 fn is_invisible_format(c: char) -> bool {
     BIDI_FORMATTING.contains(&c) || ZERO_WIDTH.contains(&c)
+}
+
+/// Whether `name` follows the rules every name a person gives a session or
+/// window follows: not empty, at most [`MAX_NAME_BYTES`] bytes, and no
+/// control, bidi or zero-width character.
+///
+/// A name is printed to the user's terminal, by the exit line and by
+/// listings, where a control character would be interpreted as an escape
+/// sequence and a bidi or zero-width character can make one name look like
+/// another.
+pub(super) fn is_safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && !name
+            .chars()
+            .any(|c| c.is_control() || is_invisible_format(c))
 }
 
 impl State {
@@ -75,16 +91,11 @@ impl State {
         })
     }
 
-    fn validate_name(&self, name: String) -> Result<String, CommandError> {
-        if name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || name.contains(':')
-            || name.contains('.')
-            // The exit line prints the name to the user's terminal, where a
-            // control character would be interpreted as an escape sequence and
-            // a bidi or zero-width character can make one name look like another.
-            || name.chars().any(|c| c.is_control() || is_invisible_format(c))
-        {
+    /// `name` if a session may take it: it is a safe name ([`is_safe_name`]),
+    /// holds no `:` or `.`, which a target uses to name a window and a
+    /// pane, and no other session has it.
+    pub(super) fn validate_name(&self, name: String) -> Result<String, CommandError> {
+        if !is_safe_name(&name) || name.contains(':') || name.contains('.') {
             return Err(CommandError::InvalidSessionName(name));
         }
         if self.sessions.values().any(|s| s.name == name) {
@@ -259,10 +270,7 @@ mod tests {
 
     #[test]
     fn attach_without_target_uses_last_used() {
-        let mut h = Harness::safe();
-        let _rx = h.client(1, 80, 24);
-        h.create(Some("a"));
-        h.create(Some("b"));
+        let (mut h, _rx) = Harness::client_and_a_and_b();
         let outcome = h.attach(1, None).unwrap();
         assert_eq!(session_name(&outcome), "b");
         h.attach(1, Some("a")).unwrap();

@@ -53,7 +53,8 @@ boundary, the same model tmux uses. A named-socket option (like `tmux -L`)
 allows several independent servers.
 The first client that finds no server starts one; a lock file next to the
 socket makes sure only one of several racing starts serves. The server exits
-once its last session has ended and no client is connected, and a client that
+once its last session has ended and no client is connected, or when
+`kill-server` or a SIGTERM stops it, and a client that
 connected just as it decided to exit, whose `Hello` is dropped unanswered,
 connects again once, starting a new server if it may.
 
@@ -566,8 +567,11 @@ killing a session.
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`
   and `pane.kill` are allowed on a pane the agent created and are dangerous on
-  any other. A pane's creator is its owner for good, through breaking a pane
-  out and a reload.
+  any other. `session.kill`, `window.kill`, `session.rename` and
+  `window.rename` are judged by every pane inside: allowed when the agent
+  created all of them, dangerous otherwise, so an agent can clean up after
+  itself. A pane's creator is its owner for good, through breaking a pane out
+  and a reload.
 - **`pane.zoom` is judged by the panes it hides or reveals**, not by the pane
   it zooms: zooming in is allowed when the agent created every pane the zoom
   hides, zooming out when it created the zoomed pane, and in a one-pane window
@@ -595,8 +599,10 @@ killing a session.
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
   `session.new`, `pane.split`, `window.new`. Safe on panes the agent created,
   dangerous on others: `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`
-  and `pane.zoom` (as above). Dangerous: `client.attach`, `client.detach`,
-  `client.resize`, `pane.focus`, `window.focus` and `client.message`. A
+  and `pane.zoom`, and `session.kill`, `window.kill`, `session.rename` and
+  `window.rename` on every pane inside (as above). Dangerous: `client.attach`, `client.detach`,
+  `client.resize`, `pane.focus`, `window.focus`, `client.message` and
+  `server.kill`. A
   `break-pane` that moves focus also needs `window.focus`. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous.
   `if-pane-command` has no kind: the branch that runs is checked.

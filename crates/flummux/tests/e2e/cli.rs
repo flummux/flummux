@@ -305,3 +305,19 @@ async fn warning_false_silences_the_warning() {
 async fn tmux_parity_fixture_loads_without_warnings() {
     starts_silently("c7", include_str!("../fixtures/tmux-parity.toml")).await;
 }
+
+#[tokio::test]
+async fn kill_server_stops_the_server_from_the_command_line() {
+    let h = Harness::new("ks");
+    let mut term = h.run(
+        &["new", "-s", "work", "--", "/bin/sh", "-c", READY_THEN_CAT],
+        &[],
+    );
+    term.read_until("READY").await;
+    let (status, stderr) = h.run_to_end(&["kill-server"]).await;
+    assert!(status.success(), "{stderr}");
+    assert_eq!(stderr, "");
+    term.read_until("[server exited]").await;
+    assert!(term.finish().await.success());
+    h.server_exits().await;
+}

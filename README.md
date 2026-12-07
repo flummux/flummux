@@ -61,8 +61,8 @@ flummux new -d               # start a session without attaching
 flummux -L other new         # a separate server, with its own socket
 ```
 
-No command stops a server yet. It exits when its last session ends and no
-client is attached.
+`flummux kill-server` stops a server. It also exits when its last session ends
+and no client is attached.
 
 ## Configuration
 

@@ -258,4 +258,35 @@ pub enum Command {
         /// for the result.
         requester: Option<Requester>,
     },
+    /// Close a session, hanging up every pane's process and detaching its
+    /// clients, as its last pane's exit does.
+    KillSession {
+        /// The session to close.
+        session: SessionId,
+    },
+    /// Close a window, hanging up every pane's process, as its last pane's
+    /// exit does. Its session closes with its last window.
+    KillWindow {
+        /// The window to close.
+        window: WindowId,
+    },
+    /// Give a session a new name, which follows the rules of a name given to
+    /// `new-session -s`.
+    RenameSession {
+        /// The session to rename.
+        session: SessionId,
+        /// Its new name.
+        name: String,
+    },
+    /// Give a window a new name, which follows the rules a session name
+    /// does except that it may hold `:` and `.` and need not be unique.
+    RenameWindow {
+        /// The window to rename.
+        window: WindowId,
+        /// Its new name.
+        name: String,
+    },
+    /// Stop the server: detach every attached client, hang up every pane's
+    /// process and answer every reply still owed, as a SIGTERM does.
+    KillServer,
 }

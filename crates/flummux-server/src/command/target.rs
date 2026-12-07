@@ -32,10 +32,12 @@ impl fmt::Display for CommandTarget {
 
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
-    /// new session or reloads the configuration. `State::authorize` checks
-    /// the owner of a [`CommandTarget::Pane`] target, except for a split, and
-    /// judges `ZoomPane`, whose target is a window, by the owners of the
-    /// panes the zoom changes.
+    /// new session, reloads the configuration or stops the server.
+    /// `State::authorize` checks the owner of a [`CommandTarget::Pane`]
+    /// target, except for a split, judges `ZoomPane`, whose target is a
+    /// window, by the owners of the panes the zoom changes, and judges the
+    /// session and window kills and renames by the owners of every pane
+    /// inside.
     #[must_use]
     pub fn target(&self) -> Option<CommandTarget> {
         match self {
@@ -45,17 +47,19 @@ impl Command {
             | Self::KillPane { pane }
             | Self::BreakPane { pane, .. }
             | Self::ScrollPane { pane, .. } => Some(CommandTarget::Pane(*pane)),
-            Self::SelectPane { window, .. } | Self::ZoomPane { window } => {
-                Some(CommandTarget::Window(*window))
-            }
-            Self::NewWindow { session, .. } | Self::SelectWindow { session, .. } => {
-                Some(CommandTarget::Session(*session))
-            }
+            Self::SelectPane { window, .. }
+            | Self::ZoomPane { window }
+            | Self::KillWindow { window }
+            | Self::RenameWindow { window, .. } => Some(CommandTarget::Window(*window)),
+            Self::NewWindow { session, .. }
+            | Self::SelectWindow { session, .. }
+            | Self::KillSession { session }
+            | Self::RenameSession { session, .. } => Some(CommandTarget::Session(*session)),
             Self::AttachClient { client, .. }
             | Self::DetachClient { client }
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. } => Some(CommandTarget::Client(*client)),
-            Self::NewSession { .. } | Self::SourceFile { .. } => None,
+            Self::NewSession { .. } | Self::SourceFile { .. } | Self::KillServer => None,
         }
     }
 }
@@ -173,10 +177,38 @@ mod tests {
         ]
     }
 
+    fn kill_and_rename_cases() -> Cases {
+        let (session, window) = (SessionId(0), WindowId(1));
+        vec![
+            (Command::KillSession { session }, Some("$0")),
+            (Command::KillWindow { window }, Some("@1")),
+            (
+                Command::RenameSession {
+                    session,
+                    name: "a".into(),
+                },
+                Some("$0"),
+            ),
+            (
+                Command::RenameWindow {
+                    window,
+                    name: "a".into(),
+                },
+                Some("@1"),
+            ),
+            (Command::KillServer, None),
+        ]
+    }
+
     #[test]
     fn every_command_names_its_target() {
-        let cases = [client_and_session_cases(), pane_and_window_cases()].concat();
-        assert_eq!(cases.len(), 16, "one case per command");
+        let cases = [
+            client_and_session_cases(),
+            pane_and_window_cases(),
+            kill_and_rename_cases(),
+        ]
+        .concat();
+        assert_eq!(cases.len(), 21, "one case per command");
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");

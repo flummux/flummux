@@ -212,10 +212,14 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
+| `kill-session [-t SESSION]` | Closes `SESSION` or the current session; unbound by default |
+| `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
+| `rename-session [-t SESSION] NAME` (`rename`) | Renames a session by the rules of `new -s` |
+| `rename-window [-t WINDOW] NAME` (`renamew`) | Renames a window; it may hold `:` and `.`, and need not be unique |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
-`source`, `killp`, `breakp`, `send`, `display`, `last`, `lastp`, `next`,
-`prev` and `detach`.
+`source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
+`last`, `lastp`, `next`, `prev` and `detach`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -246,7 +250,8 @@ else its default.
 |---|---|
 | `session.new`, `pane.split`, `window.new` | allowed anywhere |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
-| `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message` | denied |
+| `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
+| `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
@@ -285,7 +290,8 @@ What `input` means for you:
 
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
-`pane.scroll`, `pane.break` and `pane.kill`), and `input = "any"`. The warning
+`pane.scroll`, `pane.break`, `pane.kill`, `session.kill`, `window.kill`,
+`session.rename` and `window.rename`), and `input = "any"`. The warning
 is `warning = true` by default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
@@ -329,8 +335,8 @@ flummux -f path/to/config.toml -L cfgcheck-$$ new -d -- true
 
 On success the command starts a server with one session that runs `true`. The
 session ends at once, and the server exits by itself when its last session has
-ended and no client is attached. There is no command to stop a server yet, so
-this is the cleanest option. It leaves a `.log` and `.lock` file for the
+ended and no client is attached. If one did not, `flummux -L cfgcheck-$$
+kill-server` stops it. The check leaves a `.log` and `.lock` file for the
 name in the socket directory (under `$XDG_RUNTIME_DIR` or `$TMPDIR`), which
 are safe to delete.
 

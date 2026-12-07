@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::outbox::{self, OutboxReceiver};
-use flummux_protocol::{ServerMessage, Size};
+use flummux_protocol::{DetachReason, ServerMessage, Size};
 
 use super::{Limits, State};
 pub(super) use crate::command::Command;
@@ -122,6 +122,17 @@ impl Harness {
         let mut h = Harness::safe();
         h.create(None);
         h
+    }
+
+    /// A [`Harness::safe`] with client 1 at 80x24, attached to nothing, and
+    /// the person's sessions `a` (`$0`) and `b` (`$1`), created in that
+    /// order. The receiver is client 1's outbox.
+    pub(super) fn client_and_a_and_b() -> (Harness, OutboxReceiver) {
+        let mut h = Harness::safe();
+        let rx = h.client(1, 80, 24);
+        h.create(Some("a"));
+        h.create(Some("b"));
+        (h, rx)
     }
 
     /// Client 1 (80x24) attached to session `a`, whose pane's input backlog
@@ -484,6 +495,15 @@ pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
     h.requests(0);
     h.requests(1);
     (h, rx)
+}
+
+/// Asserts every session is gone and `rx`'s client was told its own ended.
+pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
+    let detached = ServerMessage::Detached {
+        reason: DetachReason::SessionExited,
+    };
+    assert!(drain(rx).contains(&detached));
+    assert!(h.state.sessions.is_empty());
 }
 
 /// Every message queued for a client so far.

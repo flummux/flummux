@@ -4,108 +4,113 @@
 use std::fmt;
 
 use super::Command;
+use crate::policy::Access;
 
-/// The capability a [`Command`] exercises, which the agent policy checks.
-///
-/// Several commands, keys and side effects can share a kind, and one command
-/// can need two. The [`Display`](fmt::Display) name (`object.verb`) is how
-/// `[agents]`, denials and warnings spell it; `docs/configuration.md` maps
-/// commands to kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum CommandKind {
+/// Defines [`CommandKind`] from one table: each row is a kind's doc, its
+/// variant (which names the [`Command`] variant of that kind), its name and
+/// its default [`Access`] class.
+macro_rules! command_kinds {
+    ($($(#[doc = $doc:literal])* $kind:ident => $name:literal, $access:ident;)*) => {
+        /// The capability a [`Command`] exercises, which the agent policy
+        /// checks.
+        ///
+        /// Several commands, keys and side effects can share a kind, and one
+        /// command can need two. The [`Display`](fmt::Display) name
+        /// (`object.verb`) is how `[agents]`, denials and warnings spell it;
+        /// `docs/configuration.md` maps commands to kinds.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum CommandKind {
+            $($(#[doc = $doc])* $kind,)*
+        }
+
+        impl CommandKind {
+            /// Every kind, in declaration order.
+            pub const ALL: [CommandKind; [$(CommandKind::$kind,)*].len()] =
+                [$(CommandKind::$kind,)*];
+
+            /// The name `[agents]`, denials and warnings use.
+            const fn name(self) -> &'static str {
+                match self {
+                    $(CommandKind::$kind => $name,)*
+                }
+            }
+
+            /// What an agent may do with this kind when the config says
+            /// nothing about it. The only place a kind's class is written.
+            pub(crate) const fn access(self) -> Access {
+                match self {
+                    $(CommandKind::$kind => Access::$access,)*
+                }
+            }
+        }
+
+        impl Command {
+            /// The kind of this command.
+            #[must_use]
+            pub fn kind(&self) -> CommandKind {
+                match self {
+                    $(Command::$kind { .. } => CommandKind::$kind,)*
+                }
+            }
+        }
+    };
+}
+
+command_kinds! {
     /// [`Command::NewSession`].
-    NewSession,
+    NewSession => "session.new", Safe;
     /// [`Command::AttachClient`].
-    AttachClient,
+    AttachClient => "client.attach", Dangerous;
     /// [`Command::DetachClient`].
-    DetachClient,
+    DetachClient => "client.detach", Dangerous;
     /// [`Command::ResizeClient`].
-    ResizeClient,
+    ResizeClient => "client.resize", Dangerous;
     /// [`Command::SendInput`].
-    SendInput,
+    SendInput => "pane.input", Input;
     /// [`Command::SplitPane`].
-    SplitPane,
+    SplitPane => "pane.split", Safe;
     /// [`Command::NewWindow`].
-    NewWindow,
+    NewWindow => "window.new", Safe;
     /// Moving a window's focus to another pane: [`Command::SelectPane`], or
     /// a focusing [`Command::SplitPane`].
-    SelectPane,
+    SelectPane => "pane.focus", Dangerous;
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
     /// or a focusing [`Command::NewWindow`] or [`Command::BreakPane`].
-    SelectWindow,
+    SelectWindow => "window.focus", Dangerous;
     /// [`Command::ResizePane`].
-    ResizePane,
+    ResizePane => "pane.resize", OwnPanes;
     /// [`Command::ZoomPane`], or the unzoom a split, resize, kill or break
     /// does in a zoomed window.
-    ZoomPane,
+    ZoomPane => "pane.zoom", OwnPanes;
     /// [`Command::KillPane`].
-    KillPane,
+    KillPane => "pane.kill", OwnPanes;
     /// [`Command::BreakPane`].
-    BreakPane,
+    BreakPane => "pane.break", OwnPanes;
     /// [`Command::ScrollPane`].
-    ScrollPane,
+    ScrollPane => "pane.scroll", OwnPanes;
     /// [`Command::DisplayMessage`].
-    DisplayMessage,
+    DisplayMessage => "client.message", Dangerous;
     /// [`Command::SourceFile`].
-    SourceFile,
+    SourceFile => "config.reload", ConfirmOnly;
+    /// [`Command::KillSession`].
+    KillSession => "session.kill", OwnPanes;
+    /// [`Command::KillWindow`].
+    KillWindow => "window.kill", OwnPanes;
+    /// [`Command::RenameSession`].
+    RenameSession => "session.rename", OwnPanes;
+    /// [`Command::RenameWindow`].
+    RenameWindow => "window.rename", OwnPanes;
+    /// [`Command::KillServer`].
+    KillServer => "server.kill", Dangerous;
 }
 
 impl CommandKind {
-    /// Every kind, in declaration order.
-    pub const ALL: [CommandKind; 16] = {
-        use CommandKind::{
-            AttachClient, BreakPane, DetachClient, DisplayMessage, KillPane, NewSession, NewWindow,
-            ResizeClient, ResizePane, ScrollPane, SelectPane, SelectWindow, SendInput, SourceFile,
-            SplitPane, ZoomPane,
-        };
-        [
-            NewSession,
-            AttachClient,
-            DetachClient,
-            ResizeClient,
-            SendInput,
-            SplitPane,
-            NewWindow,
-            SelectPane,
-            SelectWindow,
-            ResizePane,
-            ZoomPane,
-            KillPane,
-            BreakPane,
-            ScrollPane,
-            DisplayMessage,
-            SourceFile,
-        ]
-    };
-
     /// The kind whose [`Display`](fmt::Display) name is `name`.
     #[must_use]
     pub fn from_name(name: &str) -> Option<CommandKind> {
         CommandKind::ALL
             .into_iter()
             .find(|kind| kind.name() == name)
-    }
-
-    /// The name `[agents]`, denials and warnings use.
-    const fn name(self) -> &'static str {
-        match self {
-            CommandKind::NewSession => "session.new",
-            CommandKind::AttachClient => "client.attach",
-            CommandKind::DetachClient => "client.detach",
-            CommandKind::ResizeClient => "client.resize",
-            CommandKind::SendInput => "pane.input",
-            CommandKind::SplitPane => "pane.split",
-            CommandKind::NewWindow => "window.new",
-            CommandKind::SelectPane => "pane.focus",
-            CommandKind::SelectWindow => "window.focus",
-            CommandKind::ResizePane => "pane.resize",
-            CommandKind::ZoomPane => "pane.zoom",
-            CommandKind::KillPane => "pane.kill",
-            CommandKind::BreakPane => "pane.break",
-            CommandKind::ScrollPane => "pane.scroll",
-            CommandKind::DisplayMessage => "client.message",
-            CommandKind::SourceFile => "config.reload",
-        }
     }
 }
 
@@ -114,41 +119,6 @@ impl fmt::Display for CommandKind {
         f.write_str(self.name())
     }
 }
-
-/// Defines [`Command::kind`], mapping each listed variant to the
-/// [`CommandKind`] of the same name.
-macro_rules! kind_by_name {
-    ($($variant:ident),* $(,)?) => {
-        impl Command {
-            /// The kind of this command.
-            #[must_use]
-            pub fn kind(&self) -> CommandKind {
-                match self {
-                    $(Command::$variant { .. } => CommandKind::$variant,)*
-                }
-            }
-        }
-    };
-}
-
-kind_by_name!(
-    NewSession,
-    AttachClient,
-    DetachClient,
-    ResizeClient,
-    SendInput,
-    SplitPane,
-    NewWindow,
-    SelectWindow,
-    SelectPane,
-    ResizePane,
-    ZoomPane,
-    KillPane,
-    BreakPane,
-    ScrollPane,
-    DisplayMessage,
-    SourceFile,
-);
 
 impl Command {
     /// The focus move this command makes besides its own change, which the
@@ -247,6 +217,42 @@ mod tests {
                 },
                 CommandKind::ScrollPane,
             ),
+        ];
+        for (command, kind) in cases {
+            assert_eq!(command.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn kind_of_kill_and_rename_commands() {
+        let cases = [
+            (
+                Command::KillSession {
+                    session: SessionId(0),
+                },
+                CommandKind::KillSession,
+            ),
+            (
+                Command::KillWindow {
+                    window: WindowId(0),
+                },
+                CommandKind::KillWindow,
+            ),
+            (
+                Command::RenameSession {
+                    session: SessionId(0),
+                    name: "a".into(),
+                },
+                CommandKind::RenameSession,
+            ),
+            (
+                Command::RenameWindow {
+                    window: WindowId(0),
+                    name: "a".into(),
+                },
+                CommandKind::RenameWindow,
+            ),
+            (Command::KillServer, CommandKind::KillServer),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);

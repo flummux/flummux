@@ -76,6 +76,16 @@ pub enum Outcome {
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.
     ReloadQueued,
+    /// A session was closed.
+    SessionKilled,
+    /// A window was closed.
+    WindowKilled,
+    /// A session was renamed.
+    SessionRenamed,
+    /// A window was renamed.
+    WindowRenamed,
+    /// The server is stopping.
+    ServerKilled,
 }
 
 /// Why a command failed. Messages are user-facing.
@@ -90,6 +100,9 @@ pub enum CommandError {
     /// The requested name cannot be used.
     #[error("invalid session name: {0:?}")]
     InvalidSessionName(String),
+    /// The requested window name breaks the rules names follow.
+    #[error("invalid window name: {0:?}")]
+    InvalidWindowName(String),
     /// There is nothing to attach to.
     #[error("no sessions")]
     NoSessions,
