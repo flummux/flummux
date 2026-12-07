@@ -157,15 +157,14 @@ fn assert_pane(result: &CallToolResult, pane: &str) {
 }
 
 #[tokio::test]
-async fn tools_list_shows_split_window_with_its_schema() {
+async fn tools_list_shows_every_tool_with_its_schema() {
     let rig = start(None).await;
     let tools = rig.client.0.list_all_tools().await.unwrap();
-    let [tool] = tools.as_slice() else {
-        panic!("expected one tool: {tools:?}");
-    };
-    assert_eq!(tool.name, "split-window");
-    assert_ne!(tool.description.as_deref().unwrap_or_default(), "");
-    assert!(tool.input_schema["properties"].get("target").is_some());
+    assert!(tools.iter().any(|tool| tool.name == "split-window"));
+    for tool in &tools {
+        assert_ne!(tool.description.as_deref().unwrap_or_default(), "");
+        assert_eq!(tool.input_schema["type"], "object", "{tool:?}");
+    }
 }
 
 #[tokio::test]

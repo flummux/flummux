@@ -22,6 +22,12 @@ impl State {
         }
     }
 
+    /// How many bytes of typed input a pane's backlog holds: a write larger
+    /// than this is refused even by an empty backlog.
+    pub(crate) fn input_backlog(&self) -> usize {
+        self.input_backlog
+    }
+
     /// Shows `err`, which a key press of `client`'s ran into (a bound
     /// command that failed, or typing a busy pane refused), on its bottom
     /// row if it is still attached, replacing any message already there.

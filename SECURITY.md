@@ -56,7 +56,8 @@ By default:
   session or window holding one, they did not create, show messages on a
   person's screen, or stop the server. A pane can show secrets, so reading one
   is refused like changing it.
-- Agents type only into panes they created (`input = "own-panes"`).
+- Agents type, with the `send-keys` tool, only into panes they created
+  (`input = "own-panes"`). A refusal names the `input` setting that made it.
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, is denied until flummux has a confirmation prompt.
 - `config.reload` (the `source-file` command) can never be allowed
@@ -79,8 +80,10 @@ your default shell (or `default-command`), or the program the agent names (the
 which the defaults allow, can run any program as you without typing a key.
 That program has the server's socket in its environment, like every pane's.
 
-It does not filter what an agent types into a pane. A pane runs a shell as
-you, so typing into any pane, the agent's own included, runs commands as you.
+It does not filter what an agent types into a pane. The `send-keys` tool types
+text exactly as given, control characters and escape sequences included, so
+typed text can do anything keys can. A pane runs a shell as you, so typing into
+any pane, the agent's own included, runs commands as you.
 Command-level safety is the job of the agent's own permission system.
 
 It does not govern the command line or key bindings. `flummux <command line>`

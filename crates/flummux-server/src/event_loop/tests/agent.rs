@@ -3,6 +3,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, SplitAxis};
 
+use super::wire::Wire;
 use super::*;
 use crate::command::{Actor, Command};
 use crate::model::AgentId;
@@ -321,26 +322,16 @@ async fn a_connected_agent_keeps_the_server_alive() {
 
 #[test]
 fn wire_created_pane_is_owned_by_its_agent() {
-    let (mut state, _spawned, _receivers, _clock) = fake_state(test_config(), INPUT_BACKLOG);
-    let mut outboxes = Vec::new();
-    for n in 1..=3 {
-        let (tx, rx) = outbox::recording(OUTBOX);
-        outboxes.push(rx);
-        let client = ClientId(n);
-        state.handle(StateMsg::ClientConnected { client, tx });
-    }
-    let mut request = |n, msg| {
-        let client = ClientId(n);
-        state.handle(StateMsg::ClientRequest { client, msg });
-    };
-    request(1, new_session(false));
-    request(2, hello(None, Some("a")));
-    request(3, hello(None, Some("b")));
-    request(2, split(1, Some(0), false));
-    state.start_queued_panes();
+    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 3);
+    wire.request(1, new_session(false));
+    wire.request(2, hello(None, Some("a")));
+    wire.request(3, hello(None, Some("b")));
+    wire.request(2, split(1, Some(0), false));
+    wire.state.start_queued_panes();
     let welcome = |agent| ServerMessage::AgentWelcome { agent };
-    assert_eq!(queued(&mut outboxes[1]), [welcome(0), created(1, 1)]);
-    assert_eq!(queued(&mut outboxes[2]), [welcome(1)]);
+    assert_eq!(wire.queued(2), [welcome(0), created(1, 1)]);
+    assert_eq!(wire.queued(3), [welcome(1)]);
+    let state = &mut wire.state;
 
     let a = Actor::Agent {
         id: AgentId(0),

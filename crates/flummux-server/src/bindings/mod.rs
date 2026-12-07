@@ -485,18 +485,24 @@ pub(crate) fn send_keys_command(
     keys: &[SendKey],
     modes: TermModes,
 ) -> Option<Command> {
-    let bytes: Vec<u8> = keys
-        .iter()
-        .flat_map(|key| match key {
-            SendKey::Key(key) => encode_key(*key, modes),
-            SendKey::Text(text) => text.as_bytes().to_vec(),
-        })
-        .collect();
+    let bytes = typed_bytes(keys, modes);
     (!bytes.is_empty()).then_some(Command::SendInput {
         pane,
         bytes,
         typed: true,
     })
+}
+
+/// The bytes `keys` type into a pane whose screen is in `modes`: each key
+/// encoded as a terminal sends it, each text as it is, never wrapped in
+/// paste brackets.
+pub(crate) fn typed_bytes(keys: &[SendKey], modes: TermModes) -> Vec<u8> {
+    keys.iter()
+        .flat_map(|key| match key {
+            SendKey::Key(key) => encode_key(*key, modes),
+            SendKey::Text(text) => text.as_bytes().to_vec(),
+        })
+        .collect()
 }
 
 /// The command `binding` stands for when `requester` is looking at `focus`,
