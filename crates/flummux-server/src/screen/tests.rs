@@ -607,3 +607,15 @@ fn the_screen_reads_the_title() {
     assert_eq!(s.title(), "vim notes");
     assert!(s.title().len() <= MAX_TITLE_BYTES);
 }
+
+#[test]
+fn wrap_breaks_at_spaces_and_inside_long_words() {
+    assert_eq!(wrap("hello world foo", 11), ["hello world", "foo"]);
+    assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    assert_eq!(wrap("a\n\nb", 5), ["a", "", "b"]);
+    assert_eq!(wrap("世界世", 4), ["世界", "世"]);
+    assert_eq!(wrap("a世", 2), ["a", "世"]);
+    assert_eq!(wrap("世", 1), ["\u{FFFD}"]);
+    assert_eq!(wrap("x", 0), Vec::<String>::new());
+    assert_eq!(text_width("a世\x07"), 4);
+}

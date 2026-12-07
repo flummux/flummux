@@ -5,7 +5,7 @@ use super::reload::frames;
 use super::*;
 
 /// The last row of [`SIZE`].
-const BOTTOM: u16 = SIZE.rows - 1;
+pub(super) const BOTTOM: u16 = SIZE.rows - 1;
 const DISPLAY_TIME: Duration = Duration::from_millis(750);
 const JUST_BEFORE: Duration = Duration::from_millis(749);
 const REST: Duration = Duration::from_millis(1);
@@ -32,7 +32,7 @@ pub(super) fn bottom(update: &FrameUpdate) -> Option<(String, bool)> {
 }
 
 /// The newest frame queued for `rx`, if any.
-fn latest(rx: &mut OutboxReceiver) -> Option<FrameUpdate> {
+pub(super) fn latest(rx: &mut OutboxReceiver) -> Option<FrameUpdate> {
     frames(rx).pop()
 }
 
@@ -59,15 +59,22 @@ async fn message_shows_on_bottom_row_until_display_time() {
     assert_eq!(row.trim_end(), "hello");
     assert!(reversed, "the message is in reverse video");
 
+    assert_message_gone(&redrawn_at_display_time(&rig, &mut rx).await);
+}
+
+/// Moves `rig`'s clock to just before `display-time` and then to it,
+/// sending a deadline each time. Asserts that nothing is redrawn for `rx`
+/// at first, and returns the frame drawn at `display-time`.
+pub(super) async fn redrawn_at_display_time(rig: &Rig, rx: &mut OutboxReceiver) -> FrameUpdate {
     rig.clock.advance(JUST_BEFORE);
     rig.send(StateMsg::Deadline).await;
     rig.settle().await;
-    assert!(latest(&mut rx).is_none(), "not due yet");
+    assert!(latest(rx).is_none(), "not due yet");
 
     rig.clock.advance(REST);
     rig.send(StateMsg::Deadline).await;
     rig.settle().await;
-    assert_message_gone(&latest(&mut rx).expect("the row was redrawn"));
+    latest(rx).expect("redrawn at display-time")
 }
 
 #[tokio::test(start_paused = true)]
@@ -96,12 +103,11 @@ async fn key_clears_message() {
 }
 
 #[tokio::test]
-async fn message_truncated_to_width() {
-    let long = "w".repeat(usize::from(SIZE.cols) + 10);
-    let rig = showing(&long);
+async fn a_message_as_wide_as_the_row_fills_it() {
+    let full = "w".repeat(usize::from(SIZE.cols));
+    let rig = showing(&full);
     let mut rx = rig.create(1).await;
-    let (row, _) = show(&rig, &mut rx).await;
-    assert_eq!(row, "w".repeat(usize::from(SIZE.cols)));
+    assert_eq!(show(&rig, &mut rx).await, (full, true));
 }
 
 #[tokio::test]
@@ -122,7 +128,7 @@ async fn a_message_shown_while_the_client_is_behind_is_in_the_frame_it_takes() {
 
 /// What a client's queued messages hold: its frames, and whether any
 /// `ServerMessage::Error` came with them.
-fn drained(rx: &mut OutboxReceiver) -> (Vec<FrameUpdate>, bool) {
+pub(super) fn drained(rx: &mut OutboxReceiver) -> (Vec<FrameUpdate>, bool) {
     let mut frames = Vec::new();
     let mut errored = false;
     while let Ok(msg) = rx.try_recv() {
@@ -136,7 +142,7 @@ fn drained(rx: &mut OutboxReceiver) -> (Vec<FrameUpdate>, bool) {
 }
 
 /// Whether `update` draws a message on the bottom row.
-fn shows_a_message(update: &FrameUpdate) -> bool {
+pub(super) fn shows_a_message(update: &FrameUpdate) -> bool {
     matches!(bottom(update), Some((_, true)))
 }
 
@@ -152,19 +158,15 @@ async fn failed_bindings_show_their_error_only_to_the_client_that_pressed_them()
         "C-b",
         "none",
         10,
-        &[
-            (Table::Prefix, "h", "if-pane-command zsh last-window", false),
-            (Table::Prefix, "r", "source-file", false),
-        ],
+        &[(Table::Prefix, "h", "if-pane-command zsh last-window", false)],
     );
     let rig = Rig::start_keyed(keys);
     *rig.foreground.lock().unwrap() = Some("zsh".into());
     let (mut rx1, _pane) = rig.create_with_pane().await;
     let (mut rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
-    let cases: [(&[u8], &str); 4] = [
+    let cases: [(&[u8], &str); 3] = [
         (b"\x029", "can't find window: 9"),
         (b"\x02;", "no last pane"),
-        (b"\x02r", "no config file to reload"),
         (b"\x02h", "no last window"),
     ];
     for (keys, text) in cases {

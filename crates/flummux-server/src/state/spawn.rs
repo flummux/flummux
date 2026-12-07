@@ -138,8 +138,8 @@ impl State {
     }
 
     /// Closes `pane`, whose process could not start, and tells the clients
-    /// attached to its session `why`: on their bottom row, or, when it was
-    /// the session's last pane, with an error just before they are detached.
+    /// attached to its session `why`: as a message, or, when it was the
+    /// session's last pane, with an error just before they are detached.
     /// Returns whether its session ended.
     fn close_unstarted(&mut self, pane: PaneId, why: &str) -> bool {
         let Some(loc) = self.locate(pane) else {
@@ -355,10 +355,12 @@ mod tests {
         h.agent_split(8, 0);
     }
 
-    /// The message `client` shows, if any.
+    /// The message `client` shows, if any: on its bottom row, or in a box
+    /// when it is too wide for the row.
     fn message(h: &Harness, client: u64) -> Option<&str> {
         let entry = &h.state.clients[&ClientId(client)];
-        entry.message.as_ref().map(|m| m.text.as_str())
+        let boxed = entry.floats.shown().map(|s| s.float.content.body.as_str());
+        entry.message.as_ref().map(|m| m.text.as_str()).or(boxed)
     }
 
     /// A [`Harness::viewing`] whose starts are held, with `%1` split off

@@ -30,8 +30,8 @@ impl State {
     }
 
     /// Shows `err`, which a key press of `client`'s ran into (a bound
-    /// command that failed, or typing a busy pane refused), on its bottom
-    /// row if it is still attached, replacing any message already there.
+    /// command that failed, or typing a busy pane refused), as a message if
+    /// it is still attached, as [`State::display_message`] shows one.
     pub(crate) fn show_failed_key(&mut self, client: ClientId, err: &CommandError) {
         if self.focus(client).is_none() {
             return;

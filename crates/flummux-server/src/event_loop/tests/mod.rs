@@ -79,11 +79,25 @@ impl Rig {
         Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes, FEED_BUDGET)
     }
 
+    /// Starts run by `config`.
+    fn start_configured(config: ServerConfig) -> Rig {
+        Rig::run_configured(config, Vec::new(), INPUT_BACKLOG, FEED_BUDGET)
+    }
+
     fn run(keys: KeyTable, queued: Vec<StateMsg>, backlog_bytes: usize, feed_budget: usize) -> Rig {
         let config = ServerConfig {
             keys,
             ..test_config()
         };
+        Rig::run_configured(config, queued, backlog_bytes, feed_budget)
+    }
+
+    fn run_configured(
+        config: ServerConfig,
+        queued: Vec<StateMsg>,
+        backlog_bytes: usize,
+        feed_budget: usize,
+    ) -> Rig {
         let foreground = Foreground::default();
         let control = SpawnControl::default();
         let (state, spawned, receivers, clock) =
@@ -710,6 +724,7 @@ mod agent_input;
 mod agent_read;
 mod cli;
 mod clients;
+mod floating;
 mod keys;
 mod kill;
 mod lifecycle;

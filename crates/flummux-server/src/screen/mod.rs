@@ -191,6 +191,93 @@ pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
     screen.snapshot().cells
 }
 
+/// The columns `c` takes in a row of text: a control character shows as a
+/// space, so it takes one.
+fn cell_width(c: char) -> usize {
+    if c.is_control() {
+        1
+    } else {
+        flummux_term::char_width(c)
+    }
+}
+
+/// The columns [`line_cells`] would use for `text` on an unbounded row. A
+/// control character counts 1, as it shows as a space.
+pub(crate) fn text_width(text: &str) -> usize {
+    text.chars().map(cell_width).sum()
+}
+
+/// A line of [`wrap`] being built.
+#[derive(Default)]
+struct Line {
+    /// The text so far.
+    text: String,
+    /// The columns it takes.
+    width: usize,
+    /// The byte offset of its last space, if any.
+    last_space: Option<usize>,
+}
+
+impl Line {
+    /// Adds `c`, which takes `width` columns.
+    fn push(&mut self, c: char, width: usize) {
+        if c == ' ' {
+            self.last_space = Some(self.text.len());
+        }
+        self.text.push(c);
+        self.width += width;
+    }
+
+    /// Ends the line, at its last space when it has one (the space is
+    /// dropped and the text after it stays as the start of the next line),
+    /// else where it is. Returns the finished line.
+    fn break_line(&mut self) -> String {
+        let Some(at) = self.last_space else {
+            self.width = 0;
+            return std::mem::take(&mut self.text);
+        };
+        let mut rest = Line::default();
+        for c in self.text[at + 1..].chars() {
+            rest.push(c, cell_width(c));
+        }
+        self.text.truncate(at);
+        std::mem::replace(self, rest).text
+    }
+}
+
+/// Breaks `text` into lines of at most `cols` columns. Each `\n` starts a
+/// line. Inside a paragraph a line breaks at its last space that keeps it
+/// within `cols`, and that space is dropped; a word longer than a line is
+/// broken at `cols`. A wide character is never split, and one wider than
+/// `cols` becomes U+FFFD. With no columns there are no lines. An empty
+/// paragraph is an empty line.
+pub(crate) fn wrap(text: &str, cols: u16) -> Vec<String> {
+    let cols = usize::from(cols);
+    let mut lines = Vec::new();
+    if cols == 0 {
+        return lines;
+    }
+    for paragraph in text.split('\n') {
+        let mut line = Line::default();
+        for c in paragraph.chars() {
+            let (c, width) = match cell_width(c) {
+                w if w > cols => ('\u{FFFD}', 1),
+                w => (c, w),
+            };
+            if c == ' ' && line.width + width > cols {
+                lines.push(std::mem::take(&mut line).text);
+                continue;
+            }
+            while line.width + width > cols {
+                lines.push(line.break_line());
+            }
+            line.push(c, width);
+        }
+        lines.push(line.text);
+    }
+    lines
+}
+
 /// The start of `text` that a row of `cols` cells can show, with control
 /// characters made spaces. It is never longer than the row's cells and
 /// their combining marks, however many zero-width characters `text` holds.

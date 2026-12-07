@@ -232,11 +232,12 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Takes down the messages whose time is up, acts on every Escape the
-    /// clients held that is now due, as if it had just been typed, and ends
-    /// every pending reply that is due.
+    /// Takes down the messages and floating boxes whose time is up, acts on
+    /// every Escape the clients held that is now due, as if it had just been
+    /// typed, and ends every pending reply that is due.
     fn on_deadline(&mut self) {
         self.expire_messages();
+        self.expire_floats();
         self.expire_syncs();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
@@ -265,6 +266,9 @@ impl State {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
+            if self.float_takes(client, &action) {
+                continue;
+            }
             if let InputAction::Mouse(event) = action {
                 self.mouse(client, event);
                 continue;

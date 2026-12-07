@@ -6,6 +6,7 @@
 //! the previous one.
 
 mod compose;
+mod floating;
 mod glyphs;
 mod highlight;
 mod message;
@@ -17,6 +18,7 @@ use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 use crate::screen::Snapshot;
 
 pub(crate) use compose::{PaneView, View, compose};
+pub(crate) use floating::{Panel, lay_out, overlay_float};
 #[cfg(test)]
 pub(crate) use highlight::PulseOptions;
 pub(crate) use highlight::{PULSE_TICKS, Pulse};

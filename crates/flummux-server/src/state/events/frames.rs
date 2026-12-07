@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::model::{ClientEntry, ClientId, HostModesSent, SessionId};
 use crate::outbox::Delivery;
-use crate::render::{Look, PaneView, Pulse, View, compose, diff, overlay_message};
+use crate::render::{Look, PaneView, Pulse, View, compose, diff, overlay_float, overlay_message};
 use crate::state::State;
 
 impl State {
@@ -135,6 +135,9 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) 
     let mut grid = compose(client.size, view, look);
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
+    }
+    if let Some(shown) = client.floats.shown() {
+        overlay_float(&mut grid, &shown.panel, look);
     }
     let waiting = client.tx.frame_waiting();
     if waiting {
