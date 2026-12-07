@@ -7,6 +7,7 @@
 
 mod agent;
 mod codec;
+mod excerpt;
 mod frame;
 pub mod fuzz;
 mod handshake;
@@ -18,6 +19,7 @@ pub use agent::{
     SplitAxis, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, read_message, write_message};
+pub use excerpt::excerpt;
 pub use frame::{
     Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH,
     Marks, Size, Style, TermModes,

@@ -168,21 +168,6 @@ pub(crate) fn routes() -> Vec<Route> {
     routes
 }
 
-/// How many characters of a caller's text [`excerpt`] keeps.
-const EXCERPT_CHARS: usize = 32;
-
-/// `text` cut to its first [`EXCERPT_CHARS`] characters, marked with `…`
-/// when it was longer, so an error that quotes a caller's text stays small
-/// however long that text is. The server bounds what it quotes the same way.
-pub(crate) fn excerpt(text: &str) -> String {
-    let mark = if text.chars().nth(EXCERPT_CHARS).is_some() {
-        "…"
-    } else {
-        ""
-    };
-    format!("{text:.EXCERPT_CHARS$}{mark}")
-}
-
 /// The kind of thing an id names, and so the sigil of its display form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdKind {
@@ -234,7 +219,7 @@ impl IdKind {
         );
         Err(InvalidParams(format!(
             "{:?} is {found} {noun} id: name a {noun} like {example:?}",
-            excerpt(text)
+            flummux_protocol::excerpt(text)
         )))
     }
 }

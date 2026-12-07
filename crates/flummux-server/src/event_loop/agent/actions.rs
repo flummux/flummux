@@ -11,8 +11,9 @@ use crate::command::{
     Actor, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
     WindowTarget,
 };
-use crate::model::{PaneId, SessionId, WindowId, excerpt};
+use crate::model::{PaneId, SessionId, WindowId};
 use crate::state::State;
+use flummux_protocol::excerpt;
 
 mod clients;
 mod create;

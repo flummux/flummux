@@ -14,8 +14,9 @@ use super::{Reply, unmapped};
 use crate::bindings::{SendKey, typed_bytes};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::Key;
-use crate::model::{PaneId, excerpt};
+use crate::model::PaneId;
 use crate::state::State;
+use flummux_protocol::excerpt;
 
 /// The most items one call may type.
 const MAX_ITEMS: usize = 1024;

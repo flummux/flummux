@@ -1,7 +1,8 @@
 //! `list-panes`: lists the panes of a window or session, or of every session.
 
 use crate::tools::read::listing_tool;
-use crate::tools::{IdKind, InvalidParams, excerpt};
+use crate::tools::{IdKind, InvalidParams};
+use flummux_protocol::excerpt;
 use flummux_protocol::{AgentRequest, PanesOf};
 
 listing_tool!(
