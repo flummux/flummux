@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
+use crate::floating::Floats;
 use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
@@ -386,6 +387,8 @@ pub(crate) struct ClientEntry {
     pub(crate) keys: PrefixDecoder,
     /// The message on its bottom row.
     pub(crate) message: Option<Message>,
+    /// The floating boxes shown over its panes, and those waiting.
+    pub(crate) floats: Floats,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.

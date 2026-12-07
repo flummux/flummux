@@ -48,6 +48,10 @@ const HEAVY: GlyphSet = ['┃', '━', '╋', '┣', '┫', '┳', '┻', '┏',
 /// ASCII lines, with `+` for every junction.
 const SIMPLE: GlyphSet = ['|', '-', '+', '+', '+', '+', '+', '+', '+', '+', '+'];
 
+/// Rounded corners with thin lines, for a floating box: no pane border uses
+/// them.
+const ROUNDED: GlyphSet = ['│', '─', '┼', '├', '┤', '┬', '┴', '╭', '╮', '╰', '╯'];
+
 /// Which of a border cell's four neighbours are border cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Neighbours(u8);
@@ -114,6 +118,16 @@ pub(crate) fn glyph(lines: BorderLines, near: Neighbours, axis: Axis) -> char {
     set[shape(near, axis) as usize]
 }
 
+/// The glyph of `lines` for a cell of a floating box's frame with the given
+/// neighbours: ASCII for simple lines, else rounded.
+pub(crate) fn float_glyph(lines: BorderLines, near: Neighbours) -> char {
+    let set = match lines {
+        BorderLines::Simple => SIMPLE,
+        BorderLines::Single | BorderLines::Double | BorderLines::Heavy => ROUNDED,
+    };
+    set[shape(near, Axis::LeftRight) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +171,18 @@ mod tests {
         assert_eq!(isolated(BorderLines::Single, Axis::TopBottom), '─');
         assert_eq!(isolated(BorderLines::Double, Axis::LeftRight), '║');
         assert_eq!(isolated(BorderLines::Simple, Axis::TopBottom), '-');
+    }
+
+    #[test]
+    fn float_corners_are_rounded_unless_simple() {
+        let down_right = Neighbours::NONE
+            .with(Neighbours::DOWN, true)
+            .with(Neighbours::RIGHT, true);
+        let up_left = Neighbours::NONE
+            .with(Neighbours::UP, true)
+            .with(Neighbours::LEFT, true);
+        assert_eq!(float_glyph(BorderLines::Single, down_right), '╭');
+        assert_eq!(float_glyph(BorderLines::Heavy, up_left), '╯');
+        assert_eq!(float_glyph(BorderLines::Simple, down_right), '+');
     }
 }

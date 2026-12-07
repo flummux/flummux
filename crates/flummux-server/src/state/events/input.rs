@@ -1,13 +1,23 @@
-//! A client's input: decoding its keys, what they are bound to, and the
-//! bottom-row message a key takes down.
+//! A client's input: decoding its keys, what they are bound to, the
+//! bottom-row message a key takes down, and the keys a floating box takes
+//! before anything else sees them: any key, or the key after the prefix,
+//! closes a box that only shows, and a box that asks swallows every key but
+//! its answer.
 
 use flummux_config::Table;
 
 use crate::bindings::{Binding, Bound};
 use crate::command::{CommandError, Outcome};
+use crate::floating::{Content, Float, Opener, Take};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, Focus, Message, PaneId};
+use crate::screen::text_width;
 use crate::state::State;
+
+/// The title of a box holding a message too wide for the message row.
+const MESSAGE_TITLE: &str = "Message";
+/// The footer of a box holding a message too wide for the message row.
+const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder. Empty for unknown
@@ -43,10 +53,57 @@ impl State {
         }
     }
 
+    /// Whether a box on `client`'s screen took `action`, ending it if it should.
+    pub(crate) fn float_takes(&mut self, client: ClientId, action: &InputAction) -> bool {
+        let modes = self
+            .focus(client)
+            .and_then(|focus| self.pane_modes(focus.pane))
+            .unwrap_or_default();
+        let now = self.clock.now();
+        let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
+            return false;
+        };
+        match shown.takes(action, modes, now) {
+            Take::Pass => false,
+            Take::Swallow => true,
+            Take::End(ending) => {
+                self.end_shown_float(client, ending);
+                true
+            }
+        }
+    }
+
+    /// Shows `text` to `client`: on its bottom row, as
+    /// [`State::show_on_row`] does, when the text fits the row or the client
+    /// is attached to nothing; otherwise in a box over its panes, which lasts
+    /// `display-time` from when it is shown, or until a key when that is
+    /// zero.
+    pub(in crate::state) fn display_message(
+        &mut self,
+        client: ClientId,
+        text: String,
+    ) -> Result<Outcome, CommandError> {
+        let too_wide = self.clients.get(&client).is_some_and(|entry| {
+            entry.attached.is_some() && text_width(&text) > usize::from(entry.size.cols)
+        });
+        if !too_wide {
+            return self.show_on_row(client, text);
+        }
+        self.clear_message(client);
+        let float = Float {
+            content: Content::new(MESSAGE_TITLE, &text, Some(MESSAGE_FOOTER)),
+            keys: Vec::new(),
+            lasts: self.config.display_time,
+            opener: Opener::Message,
+        };
+        self.open_float(client, float);
+        Ok(Outcome::MessageShown)
+    }
+
     /// Shows `text` on `client`'s bottom row for `display-time`, or until
     /// the client types a key when that is zero, replacing any message
     /// already there.
-    pub(in crate::state) fn display_message(
+    pub(in crate::state) fn show_on_row(
         &mut self,
         client: ClientId,
         text: String,
@@ -57,7 +114,7 @@ impl State {
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
         entry.message = Some(Message::new(text, entry.size.cols, expiry));
-        self.redraw_message(client);
+        self.redraw_client(client);
         Ok(Outcome::MessageShown)
     }
 
@@ -66,7 +123,7 @@ impl State {
         if let Some(entry) = self.clients.get_mut(&client)
             && entry.message.take().is_some()
         {
-            self.redraw_message(client);
+            self.redraw_client(client);
         }
     }
 
@@ -84,8 +141,9 @@ impl State {
         }
     }
 
-    /// Has `client`'s session redrawn, so its message appears or goes.
-    fn redraw_message(&mut self, client: ClientId) {
+    /// Has `client`'s session redrawn, so what is drawn over its panes
+    /// alone, its message or its floating box, appears or goes.
+    pub(in crate::state) fn redraw_client(&mut self, client: ClientId) {
         let attached = self.clients.get(&client).and_then(|entry| entry.attached);
         if let Some(session) = attached {
             self.mark_dirty(session);
@@ -98,14 +156,8 @@ impl State {
     /// returning the actions in client order.
     pub(crate) fn expire_keys(&mut self) -> Vec<(ClientId, Vec<InputAction>)> {
         let now = self.clock.now();
-        let mut due: Vec<ClientId> = self
-            .clients
-            .iter()
-            .filter(|(_, entry)| entry.keys.deadline().is_some_and(|at| at <= now))
-            .map(|(&id, _)| id)
-            .collect();
-        due.sort_unstable();
-        due.into_iter()
+        self.clients_due(now, |entry| entry.keys.deadline())
+            .into_iter()
             .filter_map(|id| {
                 let entry = self.clients.get_mut(&id)?;
                 let actions = entry.keys.expire(now, &self.config.keys);
@@ -177,6 +229,9 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
+    use crate::floating::tests::{N, Y, float};
+    use crate::floating::{ANSWER_GUARD, Shown};
+    use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
@@ -304,6 +359,131 @@ mod tests {
             .resize_client(ClientId(1), Size::new(5, 24))
             .unwrap();
         assert_eq!(cells(&h), 5);
+    }
+
+    /// Types `bytes` as client 1 and acts on what they decode to.
+    fn press(h: &mut Harness, bytes: &[u8]) {
+        let actions = h.state.feed_keys(ClientId(1), bytes);
+        drop(h.state.act_on(ClientId(1), actions));
+    }
+
+    /// The box on client 1's screen.
+    fn shown(h: &Harness) -> Option<&Shown> {
+        h.state.clients[&ClientId(1)].floats.shown()
+    }
+
+    fn windows(h: &Harness) -> usize {
+        h.state.sessions[&SessionId(0)].windows.len()
+    }
+
+    /// Presses each of `reads` in turn, and asserts that the box on client
+    /// 1's screen stays up and that nothing reached `%0`.
+    fn assert_swallowed(h: &mut Harness, reads: &[&[u8]]) {
+        for read in reads {
+            press(h, read);
+            assert!(shown(h).is_some(), "{read:?}");
+        }
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
+    /// Presses `read`, and asserts that it closed the box on client 1's
+    /// screen and did not reach `%0`.
+    fn assert_closes(h: &mut Harness, read: &[u8]) {
+        press(h, read);
+        assert!(shown(h).is_none(), "{read:?}");
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
+    /// Client 1 viewing session `a`, with a box answered by `keys` on its
+    /// screen.
+    fn boxed(keys: &[Key]) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.open_float(ClientId(1), float("q", keys, None));
+        assert!(shown(&h).is_some());
+        (h, rx)
+    }
+
+    #[test]
+    fn a_showing_box_swallows_the_key_that_closes_it() {
+        let (mut h, _rx) = boxed(&[]);
+        assert_closes(&mut h, b"x");
+        press(&mut h, b"y");
+        assert_eq!(h.typed(0), [b"y".to_vec()]);
+
+        h.state.open_float(ClientId(1), float("q", &[], None));
+        press(&mut h, b"\x02c");
+        assert!(shown(&h).is_none());
+        assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
+    }
+
+    #[test]
+    fn an_asking_box_keeps_every_other_key_from_the_pane() {
+        let (mut h, _rx) = boxed(&[Y, N]);
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"a", b"\x02c", b"\x1b[A"]);
+        assert_eq!(windows(&h), 1);
+        assert_closes(&mut h, b"n");
+    }
+
+    #[test]
+    fn a_key_inside_the_guard_is_swallowed_not_queued() {
+        let (mut h, _rx) = boxed(&[Y]);
+        assert_swallowed(&mut h, &[b"y"]);
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"a"]);
+        assert_closes(&mut h, b"y");
+    }
+
+    #[test]
+    fn a_paste_or_a_burst_never_answers() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"\x1b[200~y\x1b[201~", b"yy"]);
+    }
+
+    #[test]
+    fn the_prefix_alone_leaves_a_showing_box_up() {
+        let (mut h, _rx) = boxed(&[]);
+        assert_swallowed(&mut h, &[b"\x02"]);
+        assert_closes(&mut h, b"c");
+        assert_eq!(windows(&h), 1);
+    }
+
+    #[test]
+    fn a_burst_is_judged_key_by_key() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        press(&mut h, b"y\x02c");
+        assert!(shown(&h).is_none());
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_eq!(windows(&h), 2, "the chord after the answer ran");
+    }
+
+    #[test]
+    fn a_message_too_long_for_the_row_opens_a_box() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let long = "w".repeat(81);
+        show_message(&mut h, &long);
+        assert!(!has_message(&h));
+        let s = shown(&h).expect("a box shows the message");
+        let content = &s.float.content;
+        assert_eq!(content.body, long);
+        assert_eq!(content.title, MESSAGE_TITLE);
+        assert_eq!(content.footer.as_deref(), Some(MESSAGE_FOOTER));
+        assert_eq!(s.float.lasts, h.state.config.display_time);
+        assert_eq!(s.due, Some(s.since + Duration::from_millis(750)));
+        assert_eq!(s.float.opener, Opener::Message);
+        assert!(!s.float.asks());
+
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        show_message(&mut h, &"w".repeat(80));
+        assert!(has_message(&h));
+        assert!(shown(&h).is_none());
+
+        let (mut h, _rx) = harness_with_lasting_message(|_| {});
+        show_message(&mut h, &long);
+        assert!(!has_message(&h), "the box takes the row's message down");
+        assert_eq!(shown(&h).map(|s| s.due), Some(None));
     }
 
     #[test]

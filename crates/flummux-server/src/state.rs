@@ -8,6 +8,7 @@ use flummux_protocol::Size;
 
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, MAX_OUTPUT_BYTES, Outcome};
+use crate::floating::Floats;
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
@@ -52,6 +53,7 @@ mod arrange;
 mod authorize;
 mod capture;
 mod events;
+mod floating;
 mod focus;
 #[cfg(test)]
 mod harness;
@@ -320,6 +322,7 @@ impl State {
                 last_frame: None,
                 keys: PrefixDecoder::default(),
                 message: None,
+                floats: Floats::default(),
                 grab: None,
                 host_focused: true,
                 agent: None,
@@ -355,14 +358,21 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached; telling them is the caller's
-    /// job because only it knows why the session went.
+    /// were attached to it are left unattached, their floating boxes closed;
+    /// telling them is the caller's job because only it knows why the
+    /// session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
-        for client in self.clients.values_mut() {
-            if client.attached == Some(id) {
-                client.attached = None;
+        let mut unattached = Vec::new();
+        for (&client, entry) in &mut self.clients {
+            if entry.attached == Some(id) {
+                entry.attached = None;
+                unattached.push(client);
             }
+        }
+        unattached.sort_unstable();
+        for client in unattached {
+            self.close_floats(client);
         }
         self.usage.retain(|used| *used != id);
     }

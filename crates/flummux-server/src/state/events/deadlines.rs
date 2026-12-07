@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use super::{MAX_FRAME_GAP, SYNC_TIMEOUT};
-use crate::model::PaneId;
+use crate::model::{ClientEntry, ClientId, PaneId};
 use crate::state::State;
 
 impl State {
@@ -44,6 +44,7 @@ impl State {
             .clients
             .values()
             .filter_map(|c| c.message.as_ref()?.expiry);
+        let floats = self.clients.values().filter_map(|c| c.floats.due());
         let syncs = self
             .sessions
             .values()
@@ -52,9 +53,27 @@ impl State {
             .filter_map(|pane| Some(pane.sync_since? + SYNC_TIMEOUT));
         key_timers
             .chain(messages)
+            .chain(floats)
             .chain(syncs)
             .chain(self.pending.next_deadline())
             .min()
+    }
+
+    /// The clients whose timer, as `timer` reads it, is due at `now`, in id
+    /// order.
+    pub(in crate::state) fn clients_due(
+        &self,
+        now: Instant,
+        timer: impl Fn(&ClientEntry) -> Option<Instant>,
+    ) -> Vec<ClientId> {
+        let mut due: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| timer(entry).is_some_and(|at| at <= now))
+            .map(|(&id, _)| id)
+            .collect();
+        due.sort_unstable();
+        due
     }
 
     /// The current time by the state's clock.

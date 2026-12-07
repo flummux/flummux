@@ -1,0 +1,342 @@
+//! Floating boxes: text laid out for a client's size and drawn over its
+//! composed grid.
+
+use flummux_protocol::{Attrs, Cell, CellWidth, Size};
+
+use super::Grid;
+use super::glyphs::{Neighbours, float_glyph};
+use super::style::{BorderStyle, Look};
+use crate::floating::Content;
+use crate::layout::Rect;
+use crate::screen::{line_cells, text_width, wrap};
+
+/// Columns a box takes beyond its text: a frame and a blank on each side.
+const SIDES: u16 = 4;
+/// Columns kept clear of the client's edges: at least one blank each side
+/// beyond the box's own frame and padding.
+const MARGIN: u16 = 2;
+/// Columns a title or footer needs beyond its text: a space on each side.
+const LABEL_PADDING: usize = 2;
+/// Column of the frame's top and bottom edge where a label's text starts.
+const LABEL_COL: usize = 3;
+
+/// A box laid out for one client: where it goes and its cells.
+#[derive(Debug, Clone)]
+pub(crate) struct Panel {
+    /// The box including its frame.
+    pub(crate) rect: Rect,
+    /// The title's cells, without trailing blanks.
+    title: Vec<Cell>,
+    /// One row of exactly the text width per body line.
+    body: Vec<Vec<Cell>>,
+    /// The footer's cells, without trailing blanks.
+    footer: Vec<Cell>,
+}
+
+/// Lays `content` out for a client of `size`, centred. `None` when the box
+/// cannot fit: no room for any text, or more rows than the client has.
+pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
+    let avail = usize::from(client.cols.saturating_sub(SIDES + MARGIN));
+    if avail == 0 {
+        return None;
+    }
+    let widest = content.body.split('\n').map(text_width).max().unwrap_or(0);
+    let footer = content.footer.as_deref().unwrap_or("");
+    let wanted = [
+        widest,
+        text_width(&content.title) + LABEL_PADDING,
+        text_width(footer) + LABEL_PADDING,
+        1,
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(1);
+    let text_cols = u16::try_from(avail.min(wanted)).ok()?;
+    let mut lines = wrap(&content.body, text_cols);
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    let rows = u16::try_from(lines.len() + 2).ok()?;
+    if rows > client.rows {
+        return None;
+    }
+    let cols = text_cols + SIDES;
+    let label_cols = text_cols.saturating_sub(2);
+    Some(Panel {
+        rect: Rect {
+            col: (client.cols - cols) / 2,
+            row: (client.rows - rows) / 2,
+            cols,
+            rows,
+        },
+        title: label(&content.title, label_cols),
+        body: lines.iter().map(|l| line_cells(l, text_cols)).collect(),
+        footer: label(footer, label_cols),
+    })
+}
+
+/// The cells of `text` cut to `cols` columns, without trailing blanks.
+fn label(text: &str, cols: u16) -> Vec<Cell> {
+    let mut cells = line_cells(text, cols);
+    while cells.last().is_some_and(|c| *c == Cell::blank()) {
+        cells.pop();
+    }
+    cells
+}
+
+/// Draws `panel` over `grid`, a grid of the client's size, and hides the
+/// cursor and asks the host to bracket pastes, so a paste cannot pass for a
+/// key while the box is up. A wide character cut by the box's left or right
+/// edge is blanked, so no half is left beneath it.
+pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
+    let rect = panel.rect;
+    let fits = usize::from(rect.col + rect.cols) <= usize::from(grid.size.cols)
+        && usize::from(rect.row + rect.rows) <= usize::from(grid.size.rows);
+    if fits {
+        clear_edges(grid, rect);
+        draw_frame(grid, rect, look);
+        draw_label(grid, rect, 0, &panel.title, look.active_border, Attrs::BOLD);
+        let bottom = usize::from(rect.rows) - 1;
+        draw_label(
+            grid,
+            rect,
+            bottom,
+            &panel.footer,
+            look.active_border,
+            Attrs::EMPTY,
+        );
+        draw_body(grid, rect, &panel.body);
+    }
+    grid.cursor.visible = false;
+    grid.modes.bracketed_paste = true;
+}
+
+/// The index of the cell at (`row`, `col`) of `grid`.
+fn index(grid: &Grid, row: usize, col: usize) -> usize {
+    row * usize::from(grid.size.cols) + col
+}
+
+/// Blanks the half of a wide character that the box's edges would leave
+/// alone: a `Wide` cell just left of the box, a `WideSpacer` just right.
+fn clear_edges(grid: &mut Grid, rect: Rect) {
+    let left = usize::from(rect.col);
+    let right = left + usize::from(rect.cols);
+    for row in usize::from(rect.row)..usize::from(rect.row + rect.rows) {
+        if let Some(col) = left.checked_sub(1) {
+            let i = index(grid, row, col);
+            if grid.cells[i].width == CellWidth::Wide {
+                grid.cells[i] = Cell::blank();
+            }
+        }
+        if right < usize::from(grid.size.cols) {
+            let i = index(grid, row, right);
+            if grid.cells[i].width == CellWidth::WideSpacer {
+                grid.cells[i] = Cell::blank();
+            }
+        }
+    }
+}
+
+/// A cell showing `ch` in `style`.
+fn styled(ch: char, style: BorderStyle) -> Cell {
+    Cell {
+        ch,
+        fg: style.fg,
+        bg: style.bg,
+        attrs: style.attrs,
+        ..Cell::blank()
+    }
+}
+
+/// Fills the box with blanks and draws its frame.
+fn draw_frame(grid: &mut Grid, rect: Rect, look: &Look) {
+    let (cols, rows) = (usize::from(rect.cols), usize::from(rect.rows));
+    let on_frame = |row: usize, col: usize| {
+        row < rows && col < cols && (row == 0 || row + 1 == rows || col == 0 || col + 1 == cols)
+    };
+    for row in 0..rows {
+        for col in 0..cols {
+            let near = Neighbours::NONE
+                .with(Neighbours::UP, row > 0 && on_frame(row - 1, col))
+                .with(Neighbours::DOWN, on_frame(row + 1, col))
+                .with(Neighbours::LEFT, col > 0 && on_frame(row, col - 1))
+                .with(Neighbours::RIGHT, on_frame(row, col + 1));
+            let cell = if on_frame(row, col) {
+                styled(float_glyph(look.lines, near), look.active_border)
+            } else {
+                Cell::blank()
+            };
+            let i = index(
+                grid,
+                usize::from(rect.row) + row,
+                usize::from(rect.col) + col,
+            );
+            grid.cells[i] = cell;
+        }
+    }
+}
+
+/// Draws `cells` on the frame's `row`, at the label column with a space
+/// either side, in `style` with `extra` attributes. Nothing for no text.
+fn draw_label(
+    grid: &mut Grid,
+    rect: Rect,
+    row: usize,
+    cells: &[Cell],
+    style: BorderStyle,
+    extra: Attrs,
+) {
+    if cells.is_empty() {
+        return;
+    }
+    let first = usize::from(rect.col) + LABEL_COL - 1;
+    let styled_cell = |cell: &Cell| Cell {
+        fg: style.fg,
+        bg: style.bg,
+        attrs: style.attrs | extra,
+        ..cell.clone()
+    };
+    let spaced = std::iter::once(Cell::blank())
+        .chain(cells.iter().cloned())
+        .chain(std::iter::once(Cell::blank()));
+    for (offset, cell) in spaced.enumerate() {
+        let i = index(grid, usize::from(rect.row) + row, first + offset);
+        grid.cells[i] = styled_cell(&cell);
+    }
+}
+
+/// Copies the body's rows into the box, inside the frame and one blank.
+fn draw_body(grid: &mut Grid, rect: Rect, body: &[Vec<Cell>]) {
+    for (n, cells) in body.iter().enumerate() {
+        let start = index(
+            grid,
+            usize::from(rect.row) + 1 + n,
+            usize::from(rect.col) + 2,
+        );
+        grid.cells[start..start + cells.len()].clone_from_slice(cells);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_config::BorderLines;
+    use flummux_protocol::Color;
+
+    use super::super::tests::{at, snapshot, text};
+    use super::super::{View, compose};
+    use super::*;
+
+    /// A grid of `size` with `rows` of pane text, the box drawn over it.
+    fn drawn(size: Size, rows: &[&str], panel: &Panel, look: &Look) -> Grid {
+        let mut g = compose(size, &View::single(snapshot(size, rows)), look);
+        overlay_float(&mut g, panel, look);
+        g
+    }
+
+    /// Asserts every `Wide` cell is followed by its spacer and every spacer
+    /// preceded by a `Wide`.
+    fn assert_pairs_intact(g: &Grid) {
+        let cols = usize::from(g.size.cols);
+        for row in g.cells.chunks(cols) {
+            for (col, cell) in row.iter().enumerate() {
+                let next = row.get(col + 1).map(|c| c.width);
+                let prev = col.checked_sub(1).map(|c| row[c].width);
+                if cell.width == CellWidth::Wide {
+                    assert_eq!(next, Some(CellWidth::WideSpacer), "col {col}");
+                }
+                if cell.width == CellWidth::WideSpacer {
+                    assert_eq!(prev, Some(CellWidth::Wide), "col {col}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_is_centred_with_its_title_body_and_footer() {
+        let content = Content::new("Note", "hello world", Some("any key"));
+        let size = Size::new(20, 6);
+        let panel = lay_out(&content, size).unwrap();
+        assert_eq!(
+            (
+                panel.rect.col,
+                panel.rect.row,
+                panel.rect.cols,
+                panel.rect.rows
+            ),
+            (2, 1, 15, 3)
+        );
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_eq!(text(&g, 0), " ".repeat(20));
+        assert_eq!(text(&g, 1), "  ╭─ Note ──────╮   ");
+        assert_eq!(text(&g, 2), "  │ hello world │   ");
+        assert_eq!(text(&g, 3), "  ╰─ any key ───╯   ");
+        assert_eq!(at(&g, 1, 2).fg, Color::Indexed(2));
+        assert!(at(&g, 1, 5).attrs.contains(Attrs::BOLD));
+        assert_eq!(at(&g, 2, 4).fg, Color::Default);
+    }
+
+    #[test]
+    fn boxes_fit_or_refuse_at_every_size() {
+        let long = Content::new("Message", &"word ".repeat(40), None);
+        assert!(lay_out(&long, Size::new(80, 24)).is_some());
+        assert!(lay_out(&long, Size::new(20, 5)).is_none());
+        let short = Content::new("", "hi", None);
+        assert_eq!(
+            lay_out(&short, Size::new(8, 3)).map(|p| p.rect.cols),
+            Some(6)
+        );
+        assert!(lay_out(&short, Size::new(6, 10)).is_none());
+        assert!(lay_out(&short, Size::new(80, 2)).is_none());
+        assert!(lay_out(&short, Size { cols: 0, rows: 0 }).is_none());
+        for cols in 0..=12 {
+            for rows in 0..=5 {
+                let size = Size { cols, rows };
+                if let Some(panel) = lay_out(&long, size) {
+                    let g = drawn(size, &[], &panel, &Look::default());
+                    assert_eq!(g.cells.len(), size.area());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_characters_keep_their_spacer_inside_and_at_the_edges() {
+        let content = Content::new("世界", "世界世界世界", Some("世"));
+        for cols in 20..=24 {
+            let size = Size::new(cols, 5);
+            let panel = lay_out(&content, size).unwrap();
+            let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
+            for row in 0..usize::from(size.rows) {
+                for col in (0..usize::from(cols) - 1).step_by(2) {
+                    let i = row * usize::from(cols) + col;
+                    g.cells[i].ch = '世';
+                    g.cells[i].width = CellWidth::Wide;
+                    g.cells[i + 1].width = CellWidth::WideSpacer;
+                }
+            }
+            assert_pairs_intact(&g);
+            overlay_float(&mut g, &panel, &Look::default());
+            assert_pairs_intact(&g);
+        }
+    }
+
+    #[test]
+    fn simple_lines_draw_an_ascii_box() {
+        let look = Look {
+            lines: BorderLines::Simple,
+            ..Look::default()
+        };
+        let panel = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        let g = drawn(Size::new(10, 3), &[], &panel, &look);
+        assert_eq!(text(&g, 0).trim(), "+----+");
+        assert_eq!(text(&g, 1).trim(), "| hi |");
+    }
+
+    #[test]
+    fn a_box_hides_the_cursor_and_asks_for_bracketed_paste() {
+        let panel = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        let g = drawn(Size::new(10, 3), &[], &panel, &Look::default());
+        assert!(!g.cursor.visible);
+        assert!(g.modes.bracketed_paste);
+    }
+}

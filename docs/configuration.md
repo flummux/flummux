@@ -263,7 +263,7 @@ a command line:
 | `resize-pane -Z` | Toggle zoom |
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
-| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
+| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Text too wide for the row shows in a box over the panes instead, titled `Message`, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
@@ -295,7 +295,9 @@ When a bound key's command fails (`select-window -t 9` with no window 9,
 `last-pane` with no last pane, a split of a pane too small to split,
 including the branch an `if-pane-command` runs), the error shows on the bottom
 row of the client that pressed the key, as `display-message` would, for
-`display-time`, as in tmux. Other clients attached to the session see nothing.
+`display-time`, as in tmux. An error too wide for the row shows in a box over
+the panes instead, for `display-time` or until a key, and that key does
+nothing else. Other clients attached to the session see nothing.
 A command line run as `flummux ...` prints its error instead (see "The command
 line").
 
@@ -590,7 +592,7 @@ for at least 1 ms, as with `mouse`.
 | `mouse` | See above |
 | `focus-events` | See above |
 | `history-limit` | Lines of scrollback kept by each pane, up to 1000000 (default 2000). It applies to panes created after it is set; the wheel scrolls the history, and the view stays on its line while the pane prints. A resize keeps the line at the top of the view there as far as the history allows: with too few rows left under it, the view returns to the live screen. Once the history is full the view holds its line until it reaches the oldest line, but a program that scrolls part of the screen (a region with a top margin) can then move it. Each line of history takes about 90 bytes plus 24 bytes for each column up to its last non-blank cell: a full 80-column line about 2 KB, a full 200-column line about 4.9 KB. So for text without combining marks the default, 2000 lines at 80 columns, takes about 4 MB per pane, and 1000000 lines at 200 columns about 4.9 GB per pane (about 1 GB when lines average 40 characters). Each cell that carries combining marks costs another 16 bytes plus 4 per mark (at most 16 marks), so decomposed text with a mark on every character takes nearly twice as much. A resize briefly needs about 32 bytes per column for every line |
-| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not |
+| `display-time` | Milliseconds a message stays on the bottom row of a client's screen, unless that client types a key first (default 750); `0` keeps it until a key is typed. Any key clears it, as in tmux, including Escape and the prefix; host focus reports and mouse events do not. A message too wide for the row shows in a box over the panes instead, for as long or until a key, and that key does nothing else: the prefix alone leaves the box up, and the key after it closes the box without running its binding |
 | `base-index` | Number given to a new session's first window (at most 2147483647); applies to every window created after it is set |
 | `renumber-windows` | When a window closes, renumber the session's windows from `base-index` in index order |
 | `default-shell` | Shell for new panes; empty means `$SHELL`, else `/bin/sh` |

@@ -344,10 +344,38 @@ client is attached from. On macOS the visible change is that after `^S` only
 ### Rendering: the server composes, the client paints
 
 Attached clients can have different sizes. For each client, the server lays out
-that client's view (panes, borders, status bar) into a cell grid and sends only
-the cells that changed since the last frame. The client turns those cells into
-escape sequences for the host terminal with `crossterm`. Clients stay thin and
-hold no layout logic.
+that client's view (panes, borders, status bar and, over them, the floating
+box at the front of its queue) into a cell grid and sends only the cells that
+changed since the last frame. The client turns those cells into escape
+sequences for the host terminal with `crossterm`. Clients stay thin and hold
+no layout logic.
+
+**Floating boxes.** The server can draw a bordered box over one client's
+panes, to show that client a message or to ask it something. The box is drawn
+into that client's frame alone. It is not in the layout, has no PTY and needs
+no change to the wire protocol. Each client has a queue of at most 8 boxes.
+One is shown at a time, oldest first. Past the bound the oldest waiting box
+that only shows is dropped; when every waiting box asks, the new box is
+refused, and whoever opened it is told. A box either shows or asks. One that
+shows closes on any key, or on the key after the prefix (the prefix alone
+leaves it up), or when its time runs out, and that key does nothing else. One
+that asks is answered only by one decoded key that is one of its keys: a run
+of typed bytes that is exactly that key, or a bound root key that is one. It
+is judged key by key, not read by read, so in one read of `y` followed by a
+prefix chord the `y` answers the box and the chord then runs. The answer must
+come at least 0.5 s after the box appears. A key inside that half second is
+swallowed and forgotten. Every other key is swallowed too, the prefix and the
+key after it included, so nothing reaches the pane beneath. While a box is up
+the host is asked to bracket pastes, so a paste that arrives in one read never
+answers. A paste the host delivers over several reads reaches the box one read
+at a time without its brackets, so a read in its middle that is exactly one of
+the keys answers it. The mouse is
+not taken, as it cannot type an answer. A box that does not fit the client
+falls back to the message row if it only shows, and ends as "cannot show" if
+it asks. Its text has control, bidi and zero-width characters replaced, and
+its length is bounded. Opening a box is not a `Command`: it is how a
+command's effect, or a question from the policy, reaches a person. Closing
+one is a client's key, decided where its input is acted on.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
@@ -431,8 +459,8 @@ state and exits, and the thread ends with the process.
   runs. Until its process prints it shows nothing, and what is typed into it
   waits in its input backlog. If its process cannot start, the pane closes as
   if its process had exited, and the clients attached to its session are
-  told why: with a message on their bottom row or, when that ends the
-  session, with an error just before they are detached.
+  told why: with a message or, when that ends the session, with an error
+  just before they are detached.
 - Some replies come later than their request: a new pane's once its process
   has started, and an agent's wait or confirmation. One registry in the state
   holds them all, by connection and request id, and answers each exactly

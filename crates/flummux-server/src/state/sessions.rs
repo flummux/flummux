@@ -130,6 +130,7 @@ impl State {
     }
 
     pub(super) fn detach_client(&mut self, client: ClientId) -> Result<Outcome, CommandError> {
+        self.close_floats(client);
         let entry = self
             .clients
             .get_mut(&client)
@@ -159,6 +160,7 @@ impl State {
         if let Some(session) = entry.attached {
             self.recompute_size(session);
         }
+        self.resize_floats(client);
         Ok(Outcome::Resized)
     }
 }

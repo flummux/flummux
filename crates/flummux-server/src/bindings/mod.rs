@@ -83,7 +83,8 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show this text on the client's bottom row.
+    /// Show this text on the client's bottom row, or in a box over its
+    /// panes when too wide.
     DisplayMessage(String),
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
