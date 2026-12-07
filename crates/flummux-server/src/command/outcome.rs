@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use super::{PaneRow, PaneScope, SessionRow, WindowRow, WindowScope};
 use crate::bindings::TargetError;
-use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::model::{ClientId, PaneId, SessionId, WindowId, excerpt};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
 
@@ -135,11 +135,13 @@ pub enum CommandError {
     /// A session with this name exists.
     #[error("duplicate session: {0}")]
     DuplicateSession(String),
-    /// The requested name cannot be used.
-    #[error("invalid session name: {0:?}")]
+    /// The requested name cannot be used. The message quotes it as
+    /// [`excerpt`] gives it.
+    #[error("invalid session name: {:?}", excerpt(.0))]
     InvalidSessionName(String),
-    /// The requested window name breaks the rules names follow.
-    #[error("invalid window name: {0:?}")]
+    /// The requested window name breaks the rules names follow. The message
+    /// quotes it as [`excerpt`] gives it.
+    #[error("invalid window name: {:?}", excerpt(.0))]
     InvalidWindowName(String),
     /// There is nothing to attach to.
     #[error("no sessions")]

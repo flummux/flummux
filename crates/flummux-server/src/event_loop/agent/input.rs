@@ -14,13 +14,11 @@ use super::{Reply, unmapped};
 use crate::bindings::{SendKey, typed_bytes};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::keys::Key;
-use crate::model::PaneId;
+use crate::model::{PaneId, excerpt};
 use crate::state::State;
 
 /// The most items one call may type.
 const MAX_ITEMS: usize = 1024;
-/// How many characters of an unknown key's name an error shows.
-const SHOWN_NAME: usize = 32;
 
 /// Why a call is refused before it is dispatched.
 #[derive(Debug, thiserror::Error)]
@@ -28,7 +26,8 @@ enum Refusal {
     /// More than [`MAX_ITEMS`] items.
     #[error("too many items to type at once: {0}, send-keys takes at most {MAX_ITEMS}")]
     TooMany(usize),
-    /// A key name the command line's parser does not know, as [`shown`].
+    /// A key name the command line's parser does not know, as [`excerpt`]
+    /// gives it.
     #[error("unknown key {0:?}: name keys as send-keys does, like \"Enter\", \"C-c\" or \"Up\"")]
     UnknownKey(String),
     /// No pane to aim at: the agent was started in no pane, or the pane it
@@ -111,16 +110,7 @@ fn send_key(item: KeyInput) -> Result<SendKey, Refusal> {
         KeyInput::Key(name) => name
             .parse::<Key>()
             .map(SendKey::Key)
-            .map_err(|_| Refusal::UnknownKey(shown(&name))),
-    }
-}
-
-/// `name` cut to its first [`SHOWN_NAME`] characters, marked with `…` when
-/// it was longer, so an error about it stays small.
-fn shown(name: &str) -> String {
-    match name.char_indices().nth(SHOWN_NAME) {
-        Some((cut, _)) => format!("{}…", &name[..cut]),
-        None => name.to_owned(),
+            .map_err(|_| Refusal::UnknownKey(excerpt(&name).into_owned())),
     }
 }
 

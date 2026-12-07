@@ -11,7 +11,7 @@ use crate::command::{
     Actor, Command, CommandError, CommandKind, CommandTarget, Direction, Outcome, PaneTarget,
     WindowTarget,
 };
-use crate::model::{PaneId, SessionId, WindowId};
+use crate::model::{PaneId, SessionId, WindowId, excerpt};
 use crate::state::State;
 
 mod clients;
@@ -122,7 +122,8 @@ pub(super) fn answer(
 }
 
 /// The refusal of a request whose working directory is relative, which the
-/// server would otherwise resolve against its own working directory.
+/// server would otherwise resolve against its own working directory. It
+/// quotes the directory as [`excerpt`] gives it.
 fn relative_cwd(request: &AgentRequest) -> Option<Reply> {
     let (AgentRequest::SplitPane { cwd: Some(cwd), .. }
     | AgentRequest::NewSession { cwd: Some(cwd), .. }
@@ -135,7 +136,7 @@ fn relative_cwd(request: &AgentRequest) -> Option<Reply> {
     }
     let relative = format!(
         "cwd {} is relative: give an absolute directory",
-        cwd.display()
+        excerpt(&cwd.to_string_lossy())
     );
     Some(Reply::Now(Err(relative)))
 }
