@@ -6,7 +6,8 @@
 //!
 //! An agent's pane listing always asks for every field, so it reads each
 //! pane's foreground process, a system call per pane. The longest listing
-//! (4096 panes) holds the server for about 20 ms (R-31's measurement).
+//! (4096 panes) holds the server for about 20 ms (measured on an Apple M2,
+//! release build).
 
 use flummux_protocol::{
     AgentReply, AgentRequest, PaneInfo, PanesOf, SessionInfo, WindowInfo, WindowsOf,
