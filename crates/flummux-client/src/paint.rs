@@ -4,44 +4,8 @@ use crossterm::cursor::{Hide, MoveTo, Show};
 use crossterm::queue;
 use crossterm::style::{Attribute, Print, SetAttribute};
 use crossterm::terminal::{Clear, ClearType};
-use flummux_protocol::{Attrs, Cell, CellRun, CellWidth, Color, FrameUpdate, TermModes};
+use flummux_protocol::{Attrs, CellRun, CellWidth, Color, FrameUpdate, Style, TermModes};
 use std::io::{self, Write};
-
-/// Attribute flags paired with the SGR parameter that turns each one on.
-const SGR_ATTRIBUTES: [(Attrs, u8); 8] = [
-    (Attrs::BOLD, 1),
-    (Attrs::DIM, 2),
-    (Attrs::ITALIC, 3),
-    (Attrs::UNDERLINE, 4),
-    (Attrs::BLINK, 5),
-    (Attrs::REVERSE, 7),
-    (Attrs::HIDDEN, 8),
-    (Attrs::STRIKE, 9),
-];
-
-/// The visual style of a cell, compared to avoid redundant escape sequences.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Style {
-    fg: Color,
-    bg: Color,
-    attrs: Attrs,
-}
-
-impl Style {
-    const PLAIN: Style = Style {
-        fg: Color::Default,
-        bg: Color::Default,
-        attrs: Attrs::EMPTY,
-    };
-
-    fn of(cell: &Cell) -> Style {
-        Style {
-            fg: cell.fg,
-            bg: cell.bg,
-            attrs: cell.attrs,
-        }
-    }
-}
 
 /// Writes a colour as raw SGR; `layer` is 38 for foreground, 48 for
 /// background. Written by hand rather than with crossterm's colour commands
@@ -61,7 +25,7 @@ fn write_color<W: Write>(out: &mut W, layer: u8, color: Color) -> io::Result<()>
 fn queue_style<W: Write>(out: &mut W, style: Style) -> io::Result<()> {
     write_color(out, 38, style.fg)?;
     write_color(out, 48, style.bg)?;
-    for (flag, code) in SGR_ATTRIBUTES {
+    for (flag, code) in Attrs::SGR {
         if style.attrs.contains(flag) {
             write!(out, "\x1b[{code}m")?;
         }
@@ -82,7 +46,7 @@ fn queue_run<W: Write>(out: &mut W, run: &CellRun) -> io::Result<()> {
         SetAttribute(Attribute::Reset),
         MoveTo(run.col, run.row)
     )?;
-    let mut current = Style::PLAIN;
+    let mut current = Style::DEFAULT;
     for cell in &run.cells {
         // Neither the server nor `fold` splits a wide character across runs,
         // so skipping the spacer cannot leave the cursor misplaced.
@@ -242,7 +206,7 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flummux_protocol::{CellRun, Cursor, Size};
+    use flummux_protocol::{Cell, CellRun, Cursor, Size};
 
     fn cell(ch: char) -> Cell {
         Cell {

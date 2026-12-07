@@ -6,12 +6,14 @@
 
 use flummux_protocol::ServerMessage;
 
+mod listing;
 mod output;
 
 use self::output::output;
 use super::request::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
-use crate::command::{Command, CommandError, Outcome, Requester};
+use crate::command::{Command, CommandError, Outcome, PaneScope, Requester, WindowScope};
+use crate::format::Format;
 use crate::model::{ClientId, Focus, PaneId};
 use crate::state::{StartReply, State};
 
@@ -49,27 +51,35 @@ impl State {
         pane: Option<u32>,
     ) -> Option<ServerMessage> {
         let (error, output) = match self.run_command_line(client, args, pane) {
-            Ok(Some(Outcome::ReloadQueued)) => return None,
-            Ok(Some(Outcome::PaneCreated { pane } | Outcome::WindowCreated { pane, .. })) => {
+            Ok(Some((Outcome::ReloadQueued, _))) => return None,
+            Ok(Some((Outcome::PaneCreated { pane } | Outcome::WindowCreated { pane, .. }, _))) => {
                 self.owe_start_reply(pane, client, StartReply::CommandResult);
                 return None;
             }
-            Ok(Some(outcome)) => (None, output(&outcome)),
+            Ok(Some((outcome, format))) => {
+                match output(&outcome, format.as_ref(), self.output_bytes()) {
+                    Ok(text) => (None, text),
+                    Err(err) => (Some(err.to_string()), String::new()),
+                }
+            }
             Ok(None) => (None, String::new()),
             Err(err) => (Some(err.to_string()), String::new()),
         };
         Some(ServerMessage::CommandResult { error, output })
     }
 
+    /// Runs the command line `args`: its outcome and the `-F` format its
+    /// output is written with, or `None` when it had nothing to run.
     fn run_command_line(
         &mut self,
         client: ClientId,
         args: &[String],
         pane: Option<u32>,
-    ) -> Result<Option<Outcome>, CommandLineFailure> {
+    ) -> Result<Option<(Outcome, Option<Format>)>, CommandLineFailure> {
         let binding = parse_args(args)?;
         if let Some(cmd) = unaimed(&binding, client) {
-            return Ok(Some(self.dispatch(&human(client), cmd)?));
+            let outcome = self.dispatch(&human(client), cmd)?;
+            return Ok(Some((outcome, binding.format().cloned())));
         }
         let focus = self.command_line_focus(pane)?;
         let Some(binding) = self.resolve_binding(&binding, focus) else {
@@ -88,7 +98,8 @@ impl State {
         let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
             return Ok(None);
         };
-        Ok(Some(self.dispatch(&human(client), cmd)?))
+        let outcome = self.dispatch(&human(client), cmd)?;
+        Ok(Some((outcome, binding.format().cloned())))
     }
 
     /// Where a command line aimed at `pane` runs.
@@ -104,6 +115,8 @@ impl State {
 
 /// The command `binding` stands for when it needs no focus, so it runs
 /// even with no session or with `$FLUMMUX_PANE` naming a pane that has gone.
+/// The lists of the whole server are among them, so a server with no
+/// sessions answers them with nothing rather than with `no sessions`.
 fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
     match binding {
         Binding::SourceFile(path) => Some(Command::SourceFile {
@@ -111,6 +124,13 @@ fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
             requester: Some(Requester::Cli(client)),
         }),
         Binding::KillServer => Some(Command::KillServer),
+        Binding::ListSessions(_) => Some(Command::ListSessions),
+        Binding::ListWindows { all: true, .. } => Some(Command::ListWindows {
+            scope: WindowScope::All,
+        }),
+        Binding::ListPanes { all: true, .. } => Some(Command::ListPanes {
+            scope: PaneScope::All,
+        }),
         _ => None,
     }
 }
@@ -122,5 +142,52 @@ fn refused(binding: &Binding) -> Option<&'static str> {
         Binding::Detach => Some("detach-client"),
         Binding::SendPrefix { .. } => Some("send-prefix"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_reloads_kill_server_and_the_lists_of_everything_need_no_focus() {
+        let windows = |all| Binding::ListWindows {
+            all,
+            target: None,
+            format: None,
+        };
+        let panes = |all, session| Binding::ListPanes {
+            all,
+            session,
+            target: None,
+            format: None,
+        };
+        let all_windows = Command::ListWindows {
+            scope: WindowScope::All,
+        };
+        let all_panes = Command::ListPanes {
+            scope: PaneScope::All,
+        };
+        let client = ClientId(1);
+        let reload = Command::SourceFile {
+            path: None,
+            requester: Some(Requester::Cli(client)),
+        };
+        let table = [
+            (Binding::SourceFile(None), Some(reload)),
+            (Binding::KillServer, Some(Command::KillServer)),
+            (Binding::ListSessions(None), Some(Command::ListSessions)),
+            (windows(true), Some(all_windows)),
+            (windows(false), None),
+            (panes(true, false), Some(all_panes)),
+            (panes(false, true), None),
+            (panes(false, false), None),
+            (Binding::HasSession(None), None),
+            (Binding::KillSession(None), None),
+            (Binding::ZoomPane, None),
+        ];
+        for (binding, command) in table {
+            assert_eq!(unaimed(&binding, client), command, "{binding:?}");
+        }
     }
 }

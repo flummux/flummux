@@ -3,10 +3,16 @@
 
 use std::path::PathBuf;
 
+use super::{PaneRow, PaneScope, SessionRow, WindowRow, WindowScope};
 use crate::bindings::TargetError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
+
+/// The most bytes of text one read may print: a quarter of
+/// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
+/// fits in a message.
+pub(crate) const MAX_OUTPUT_BYTES: usize = 4_194_304;
 
 /// What a successful command did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +92,38 @@ pub enum Outcome {
     WindowRenamed,
     /// The server is stopping.
     ServerKilled,
+
+    /// The sessions, by name.
+    SessionsListed {
+        /// One row per session.
+        rows: Vec<SessionRow>,
+    },
+    /// The windows a listing asked for.
+    WindowsListed {
+        /// Which windows were asked for.
+        scope: WindowScope,
+        /// One row per window, by session name, then by index.
+        rows: Vec<WindowRow>,
+    },
+    /// The panes a listing asked for.
+    PanesListed {
+        /// Which panes were asked for.
+        scope: PaneScope,
+        /// One row per pane, by session name, then by window index, then in
+        /// layout order.
+        rows: Vec<PaneRow>,
+    },
+    /// The session exists.
+    SessionFound {
+        /// Its id.
+        session: SessionId,
+    },
+
+    /// The text of a pane's lines.
+    PaneCaptured {
+        /// One string per line, without its line ending.
+        lines: Vec<String>,
+    },
 }
 
 /// Why a command failed. Messages are user-facing.
@@ -157,6 +195,31 @@ pub enum CommandError {
     /// A `-t` target's text names nothing.
     #[error(transparent)]
     Target(#[from] TargetError),
+
+    /// A listing's text would be longer than `limit` bytes.
+    #[error("listing too large: more than {limit} bytes of text; {narrow}")]
+    ListingTooLarge {
+        /// The most bytes the text may take.
+        limit: usize,
+        /// How to narrow the listing.
+        narrow: &'static str,
+    },
+
+    /// A capture would read more than `limit` cells, lines times columns.
+    #[error(
+        "capture too large: {lines} lines of {cols} columns, more than {limit} cells; choose fewer lines with -S and -E"
+    )]
+    CaptureTooLarge {
+        /// The lines asked for.
+        lines: usize,
+        /// The pane's columns.
+        cols: u16,
+        /// The most cells a capture may read.
+        limit: usize,
+    },
+    /// A capture's text would be longer than this many bytes.
+    #[error("capture too large: more than {0} bytes of text; choose fewer lines with -S and -E")]
+    CaptureTextTooLarge(usize),
 }
 
 #[cfg(test)]

@@ -71,8 +71,8 @@ impl SpawnSpec {
     }
 }
 
-/// Names the process in a pane's foreground. A trait so state tests can say
-/// what a pane is running.
+/// Names the process in a pane's foreground, and the process the pane
+/// started. A trait so state tests can say what a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// The name of the foreground process group's leader, or `None` when it
     /// cannot be read.
@@ -81,11 +81,29 @@ pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// a `TIOCGPGRP` ioctl and reads the name from procfs (Linux) or
     /// `proc_name(3)` (macOS), none of which waits on I/O.
     fn command(&self) -> Option<String>;
+
+    /// The id of the process the pane started, or `None` when it is not
+    /// known.
+    fn pid(&self) -> Option<u32>;
 }
 
-impl ProcessProbe for ForegroundProbe {
+/// What a pane started on a real PTY reports about its processes.
+#[derive(Debug)]
+struct PaneProcess {
+    /// Reads the PTY's foreground process.
+    foreground: ForegroundProbe,
+    /// The id of the child the spawner started, taken before anything could
+    /// reap it.
+    pid: Option<u32>,
+}
+
+impl ProcessProbe for PaneProcess {
     fn command(&self) -> Option<String> {
-        ForegroundProbe::command(self)
+        self.foreground.command()
+    }
+
+    fn pid(&self) -> Option<u32> {
+        self.pid
     }
 }
 
@@ -309,7 +327,10 @@ impl PaneSpawner for PtySpawner {
             clear_env: false,
         };
         let (pty, child) = flummux_pty::spawn(&command, pty_size(size)).map_err(SpawnError::Pty)?;
-        let probe = Box::new(pty.foreground());
+        let probe = Box::new(PaneProcess {
+            foreground: pty.foreground(),
+            pid: child.id(),
+        });
         let (reader, writer) = pty.split();
         let (hangup_tx, hangup_rx) = oneshot::channel();
         tokio::spawn(write_task(writer, input, sizes, alive, hangup_tx));
@@ -747,6 +768,17 @@ mod tests {
     #[tokio::test]
     async fn dropping_handle_ends_the_pane() {
         let (handle, mut rx) = start(spec(&["/bin/cat"]));
+        drop(handle);
+        collect_until_exit(&mut rx).await;
+    }
+
+    #[tokio::test]
+    async fn the_probe_names_the_process_it_started() {
+        let (handle, mut rx) = start(sh("echo $$; exec cat"));
+        let out = collect(&mut rx, Some("\n")).await;
+        let first = out.lines().next().expect("a line of output");
+        let pid: u32 = first.trim().parse().expect("the shell's pid");
+        assert_eq!(handle.probe.as_ref().unwrap().pid(), Some(pid));
         drop(handle);
         collect_until_exit(&mut rx).await;
     }

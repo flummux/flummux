@@ -64,6 +64,10 @@ Everything that changes multiplexer state is a `Command`, dispatched through a
 **single** entry point in the server. That covers keybindings, CLI commands,
 config-driven actions and MCP tools.
 
+Reads are commands too: listing sessions, windows and panes and capturing a
+pane go through the same entry point, so the policy that governs what an agent
+may read lives in the same place.
+
 Every command carries an **actor**:
 
 ```rust
@@ -240,10 +244,10 @@ drawing to its own size, and the alternate screen is cut or padded rather than
 reflowed, so a program told a size its screen lacks would be drawn wrong. This
 departs from tmux, which resizes hidden windows at once. The cost: a program
 in a hidden window keeps its old size until the window is shown, and is then
-told the final size once. A command that reads a pane's content or size (a
-future `capture-pane`, the MCP read tools of milestone 4) sees the applied
-size, which for a pane in a hidden window is the size it was last given: at
-spawn, or when its window was last on show.
+told the final size once. A command that reads a pane's content or size
+(`capture-pane`, the MCP read tools of milestone 4) sees the applied size,
+which for a pane in a hidden window is the size it was last given: at spawn,
+or when its window was last on show.
 
 Measured on an Apple M2, release build, best of three, each batch ending with
 the render that the event loop runs. Panes are 200 columns wide, "short" lines
@@ -565,10 +569,11 @@ killing a session.
 
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
-- **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`
-  and `pane.kill` are allowed on a pane the agent created and are dangerous on
-  any other. `session.kill`, `window.kill`, `session.rename` and
-  `window.rename` are judged by every pane inside: allowed when the agent
+- **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
+  `pane.kill` and `pane.read` are allowed on a pane the agent created and are
+  dangerous on any other: a pane can show secrets, so reading another's is
+  refused like changing it. `session.kill`, `window.kill`, `session.rename`
+  and `window.rename` are judged by every pane inside: allowed when the agent
   created all of them, dangerous otherwise, so an agent can clean up after
   itself. A pane's creator is its owner for good, through breaking a pane out
   and a reload.
@@ -597,12 +602,13 @@ killing a session.
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
-  `session.new`, `pane.split`, `window.new`. Safe on panes the agent created,
-  dangerous on others: `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`
-  and `pane.zoom`, and `session.kill`, `window.kill`, `session.rename` and
-  `window.rename` on every pane inside (as above). Dangerous: `client.attach`, `client.detach`,
-  `client.resize`, `pane.focus`, `window.focus`, `client.message` and
-  `server.kill`. A
+  `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
+  `has-session`). Safe on panes the agent created, dangerous on others:
+  `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` (the
+  `capture-pane` read) and `pane.zoom`, and `session.kill`, `window.kill`,
+  `session.rename` and `window.rename` on every pane inside (as above).
+  Dangerous: `client.attach`, `client.detach`, `client.resize`, `pane.focus`,
+  `window.focus`, `client.message` and `server.kill`. A
   `break-pane` that moves focus also needs `window.focus`. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous.
   `if-pane-command` has no kind: the branch that runs is checked.

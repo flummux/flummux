@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::{ExitStatus, Stdio};
+use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter, spawn};
@@ -200,20 +200,32 @@ impl Harness {
         invocation: Vec<OsString>,
         extra: &[(&str, &str)],
     ) -> (ExitStatus, String) {
-        let output = self
-            .process(&invocation, extra)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output();
-        let output = timeout(GUARD, output)
-            .await
-            .expect("exits in time")
-            .expect("start flummux");
+        let output = self.piped(&invocation, extra).await;
         (
             output.status,
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
+    }
+
+    /// Runs `flummux -L <socket> <args>` to completion as a script would,
+    /// with stdout and stderr piped, and returns everything it produced.
+    pub(crate) async fn script(&self, args: &[&str]) -> Output {
+        self.piped(&self.command_line(args), &[]).await
+    }
+
+    /// Runs `invocation` to completion with no input and both output
+    /// streams piped.
+    async fn piped(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> Output {
+        let output = self
+            .process(invocation, extra)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output();
+        timeout(GUARD, output)
+            .await
+            .expect("exits in time")
+            .expect("start flummux")
     }
 
     /// A listener on the socket `flummux -L <socket>` connects to, standing

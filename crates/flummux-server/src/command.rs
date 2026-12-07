@@ -1,5 +1,6 @@
-//! The vocabulary of state changes: who asks ([`Actor`]), what they ask
-//! ([`Command`]) and what comes back ([`Outcome`] or [`CommandError`]).
+//! The vocabulary of commands, which change or read the state: who asks
+//! ([`Actor`]), what they ask ([`Command`]) and what comes back ([`Outcome`]
+//! or [`CommandError`]).
 
 use std::path::PathBuf;
 
@@ -8,11 +9,14 @@ use flummux_protocol::Size;
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use kind::CommandKind;
+pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{CommandError, Outcome};
+pub use rows::{PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 
 mod kind;
 mod outcome;
+mod rows;
 mod target;
 
 /// How a split arranges its two panes.
@@ -79,7 +83,57 @@ pub enum PaneTarget {
     Last,
 }
 
-/// Who is asking for a state change.
+/// Which windows `list-windows` lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowScope {
+    /// The windows of this session.
+    Session(SessionId),
+    /// Every session's windows.
+    All,
+}
+
+/// Which panes `list-panes` lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneScope {
+    /// The panes of this window.
+    Window(WindowId),
+    /// The panes of every window of this session.
+    Session(SessionId),
+    /// Every pane.
+    All,
+}
+
+/// One end of the lines `capture-pane` reads, in tmux's numbering: 0 is the
+/// screen's first row, and negative numbers reach back into history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineBound {
+    /// This line, kept within the history and the screen.
+    At(i32),
+    /// The oldest line of history for the start, the screen's last row for
+    /// the end (`-` in tmux's `-S` and `-E`).
+    Edge,
+}
+
+/// The lines `capture-pane` reads, both ends included. If the end is above
+/// the start, the two swap. The default is the screen: `At(0)` to `Edge`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureRange {
+    /// The first line.
+    pub start: LineBound,
+    /// The last line.
+    pub end: LineBound,
+}
+
+impl Default for CaptureRange {
+    fn default() -> CaptureRange {
+        CaptureRange {
+            start: LineBound::At(0),
+            end: LineBound::Edge,
+        }
+    }
+}
+
+/// Who is asking for a state change or a read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
     /// A person at a terminal, or the command line, which acts as the person
@@ -117,7 +171,7 @@ impl Requester {
     }
 }
 
-/// A state change request.
+/// A state change request, or a read of the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Create a session running `command`.
@@ -289,4 +343,33 @@ pub enum Command {
     /// Stop the server: detach every attached client, hang up every pane's
     /// process and answer every reply still owed, as a SIGTERM does.
     KillServer,
+
+    /// List every session, by name.
+    ListSessions,
+    /// List windows, ordered by session name, then by index.
+    ListWindows {
+        /// Which windows.
+        scope: WindowScope,
+    },
+    /// List panes, ordered by session name, then by window index, then in
+    /// the window's layout order.
+    ListPanes {
+        /// Which panes.
+        scope: PaneScope,
+    },
+    /// Check that a session exists.
+    HasSession {
+        /// The session.
+        session: SessionId,
+    },
+
+    /// Read the text of a range of a pane's lines.
+    CapturePane {
+        /// The pane to read.
+        pane: PaneId,
+        /// Which lines.
+        range: CaptureRange,
+        /// Whether to write colours and attributes as escape sequences.
+        escapes: bool,
+    },
 }

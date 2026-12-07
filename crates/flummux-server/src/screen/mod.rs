@@ -7,6 +7,8 @@
 mod golden;
 mod term;
 
+use std::ops::Range;
+
 use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
 use term::TermScreen;
 
@@ -37,6 +39,10 @@ pub(crate) struct Fed {
     /// and device-attribute replies).
     pub(crate) replies: Vec<u8>,
 }
+
+/// A capture's text would pass the most bytes it may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OverLimit;
 
 /// A terminal emulator holding one pane's screen.
 pub(crate) trait Screen: Send {
@@ -81,6 +87,25 @@ pub(crate) trait Screen: Send {
     /// means one began in it: the view is a whole frame, and any update
     /// held before has ended.
     fn sync_epoch(&self) -> u64;
+    /// The text of `lines`, one string per line, numbered from the oldest
+    /// line of history: lines `0..h` are history, `h` being the second
+    /// number of [`Screen::scroll_position`], and the screen's rows follow.
+    /// It reads the live screen whatever the view shows. With `escapes`,
+    /// colours and attributes are written as SGR sequences.
+    ///
+    /// Each line counts its bytes and one for the newline it is printed
+    /// with. Making lines stops at the first that takes the count past
+    /// `max_bytes`, so no more than one line is made past the bound.
+    ///
+    /// # Errors
+    ///
+    /// [`OverLimit`] if the text passes `max_bytes`.
+    fn capture(
+        &self,
+        lines: Range<usize>,
+        escapes: bool,
+        max_bytes: usize,
+    ) -> Result<Vec<String>, OverLimit>;
 }
 
 /// How much of the mouse a program asked to be told about.

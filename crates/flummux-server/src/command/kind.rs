@@ -7,10 +7,14 @@ use super::Command;
 use crate::policy::Access;
 
 /// Defines [`CommandKind`] from one table: each row is a kind's doc, its
-/// variant (which names the [`Command`] variant of that kind), its name and
-/// its default [`Access`] class.
+/// variant, its name and its default [`Access`] class. The variant names the
+/// [`Command`] variant of that kind, unless the row lists in parentheses the
+/// commands that share it.
 macro_rules! command_kinds {
-    ($($(#[doc = $doc:literal])* $kind:ident => $name:literal, $access:ident;)*) => {
+    ($(
+        $(#[doc = $doc:literal])*
+        $kind:ident $(($($command:ident),+))? => $name:literal, $access:ident;
+    )*) => {
         /// The capability a [`Command`] exercises, which the agent policy
         /// checks.
         ///
@@ -49,10 +53,21 @@ macro_rules! command_kinds {
             #[must_use]
             pub fn kind(&self) -> CommandKind {
                 match self {
-                    $(Command::$kind { .. } => CommandKind::$kind,)*
+                    $(kind_commands!($kind $(($($command),+))?) => CommandKind::$kind,)*
                 }
             }
         }
+    };
+}
+
+/// The pattern for the commands of a [`command_kinds!`] row: the [`Command`]
+/// variant named like the kind, or the commands the row lists.
+macro_rules! kind_commands {
+    ($kind:ident) => {
+        Command::$kind { .. }
+    };
+    ($kind:ident ($($command:ident),+)) => {
+        $(Command::$command { .. })|+
     };
 }
 
@@ -102,6 +117,12 @@ command_kinds! {
     RenameWindow => "window.rename", OwnPanes;
     /// [`Command::KillServer`].
     KillServer => "server.kill", Dangerous;
+    /// Reading what the server has: [`Command::ListSessions`],
+    /// [`Command::ListWindows`], [`Command::ListPanes`] and
+    /// [`Command::HasSession`].
+    ServerList(ListSessions, ListWindows, ListPanes, HasSession) => "server.list", Safe;
+    /// [`Command::CapturePane`].
+    CapturePane => "pane.read", OwnPanes;
 }
 
 impl CommandKind {
@@ -140,7 +161,9 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
+    use crate::command::{
+        Axis, CaptureRange, Direction, PaneScope, PaneTarget, WindowScope, WindowTarget,
+    };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
     #[test]
@@ -281,6 +304,37 @@ mod tests {
             requester: None,
         };
         assert_eq!(reload.kind(), CommandKind::SourceFile);
+    }
+
+    #[test]
+    fn every_read_is_server_list() {
+        let reads = [
+            Command::ListSessions,
+            Command::ListWindows {
+                scope: WindowScope::All,
+            },
+            Command::ListPanes {
+                scope: PaneScope::Window(WindowId(0)),
+            },
+            Command::HasSession {
+                session: SessionId(0),
+            },
+        ];
+        for read in reads {
+            assert_eq!(read.kind(), CommandKind::ServerList, "{read:?}");
+            assert_eq!(read.focus_kind(), None, "{read:?}");
+        }
+    }
+
+    #[test]
+    fn capture_is_pane_read() {
+        let capture = Command::CapturePane {
+            pane: PaneId(0),
+            range: CaptureRange::default(),
+            escapes: false,
+        };
+        assert_eq!(capture.kind(), CommandKind::CapturePane);
+        assert_eq!(capture.focus_kind(), None);
     }
 
     fn break_pane(focus: bool) -> Command {

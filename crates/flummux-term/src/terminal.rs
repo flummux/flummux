@@ -12,6 +12,7 @@ use crate::reflow;
 use crate::sync::Frozen;
 
 mod feed;
+mod text;
 
 pub use feed::Fed;
 

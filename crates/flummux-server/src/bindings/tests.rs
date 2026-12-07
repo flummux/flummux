@@ -3,6 +3,8 @@ use std::time::Duration;
 use flummux_config::{Config, Table};
 
 use super::*;
+use crate::command::LineBound;
+use crate::format::Scope;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
 /// The requester the command tests use.
@@ -543,4 +545,129 @@ fn root_none_unbinds_and_errors_name_the_table() {
     assert!(!with(vec![root("a", None)]).decodes_all());
     let err = build("C-b", vec![root("M-h", Some("frobnicate"))]).expect_err("bad command");
     assert_eq!(err.at, "[root-bindings] \"M-h\"");
+}
+
+#[test]
+fn a_read_cannot_be_bound_to_a_key() {
+    let refused = |table: BindingSpec| build("C-b", vec![table]).expect_err("a read");
+    let reads = [
+        ("list-sessions", "list-sessions"),
+        ("lsw -a", "list-windows"),
+        ("list-panes -s", "list-panes"),
+        ("has-session -t x", "has-session"),
+        ("capture-pane -p", "capture-pane"),
+    ];
+    for (line, name) in reads {
+        let message = format!("{name} prints to the command line, so it cannot be bound to a key");
+        let err = refused(user("l", Some(line)));
+        assert_eq!(err.at, "[bindings] \"l\"", "{line:?}");
+        assert_eq!(err.message, message, "{line:?}");
+        let err = refused(root("M-l", Some(line)));
+        assert_eq!(err.message, message, "{line:?}");
+    }
+    let then = refused(user("l", Some("if-pane-command vim 'capture-pane -p'")));
+    assert_eq!(
+        then.message,
+        "capture-pane prints to the command line, so it cannot be bound to a key"
+    );
+    let otherwise = "if-pane-command vim 'send-keys x' 'list-panes'";
+    let err = refused(user("l", Some(otherwise)));
+    assert_eq!(
+        err.message,
+        "list-panes prints to the command line, so it cannot be bound to a key"
+    );
+}
+
+#[test]
+fn reads_stand_for_their_commands() {
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    let lists = |all: bool, session: bool| Binding::ListPanes {
+        all,
+        session,
+        target: None,
+        format: None,
+    };
+    let windows = |all: bool| Binding::ListWindows {
+        all,
+        target: None,
+        format: None,
+    };
+    let range = CaptureRange {
+        start: LineBound::Edge,
+        end: LineBound::At(-1),
+    };
+    let table = [
+        (Binding::ListSessions(None), Command::ListSessions),
+        (
+            windows(true),
+            Command::ListWindows {
+                scope: WindowScope::All,
+            },
+        ),
+        (
+            windows(false),
+            Command::ListWindows {
+                scope: WindowScope::Session(focus.session),
+            },
+        ),
+        (
+            lists(true, false),
+            Command::ListPanes {
+                scope: PaneScope::All,
+            },
+        ),
+        (
+            lists(false, true),
+            Command::ListPanes {
+                scope: PaneScope::Session(focus.session),
+            },
+        ),
+        (
+            lists(false, false),
+            Command::ListPanes {
+                scope: PaneScope::Window(focus.window),
+            },
+        ),
+        (
+            Binding::HasSession(Some(SessionRef::Name("x".into()))),
+            Command::HasSession {
+                session: focus.session,
+            },
+        ),
+        (
+            Binding::CapturePane {
+                target: Some(PaneRef::Id(PaneId(99))),
+                range,
+                escapes: true,
+            },
+            Command::CapturePane {
+                pane: focus.pane,
+                range,
+                escapes: true,
+            },
+        ),
+    ];
+    for (binding, command) in table {
+        assert_eq!(
+            command_for(&binding, ATTACHED, focus),
+            Some(command),
+            "{binding:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_listing_has_a_format() {
+    let format = Format::parse("#{session_name}", Scope::Session, "list-sessions").unwrap();
+    let listing = Binding::ListSessions(Some(format.clone()));
+    assert_eq!(listing.format(), Some(&format));
+    assert_eq!(listing.prints(), Some("list-sessions"));
+    assert_eq!(Binding::ListSessions(None).format(), None);
+    assert_eq!(Binding::HasSession(None).format(), None);
+    assert_eq!(Binding::ZoomPane.format(), None);
+    assert_eq!(Binding::ZoomPane.prints(), None);
 }

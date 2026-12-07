@@ -7,7 +7,8 @@ use std::str::FromStr;
 use super::scan::Scanned;
 use super::target::TargetError;
 use super::{Binding, PanePattern, SendKey, lex};
-use crate::command::{Axis, Direction, PaneTarget, WindowTarget};
+use crate::command::{Axis, CaptureRange, Direction, LineBound, PaneTarget, WindowTarget};
+use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
@@ -101,6 +102,13 @@ pub(crate) enum CommandLineError {
         /// The flag that is missing or has no value.
         flag: &'static str,
     },
+
+    /// A `-F` value is not a format the command's rows can answer.
+    #[error(transparent)]
+    Format(#[from] FormatError),
+    /// `capture-pane` without `-p`, which would capture into a paste buffer.
+    #[error("capture-pane needs -p: flummux has no paste buffers, so it can only print")]
+    NoBuffers,
 }
 
 /// What a command accepts and how its arguments become a binding.
@@ -187,7 +195,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 22] = [
+const SPECS: [Spec; 27] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -337,6 +345,44 @@ const SPECS: [Spec; 22] = [
             ..fixed("source-file", build_source)
         },
     ),
+    aliased(
+        "ls",
+        Spec {
+            valued: &["-F"],
+            ..plain("list-sessions", Build::Fallible(build_list_sessions))
+        },
+    ),
+    aliased(
+        "lsw",
+        Spec {
+            switches: &["-a"],
+            valued: &["-F", "-t"],
+            ..plain("list-windows", Build::Fallible(build_list_windows))
+        },
+    ),
+    aliased(
+        "lsp",
+        Spec {
+            switches: &["-a", "-s"],
+            valued: &["-F", "-t"],
+            ..plain("list-panes", Build::Fallible(build_list_panes))
+        },
+    ),
+    aliased(
+        "has",
+        Spec {
+            valued: &["-t"],
+            ..plain("has-session", Build::Fallible(build_has_session))
+        },
+    ),
+    aliased(
+        "capturep",
+        Spec {
+            switches: &["-p", "-e"],
+            valued: &["-S", "-E", "-t"],
+            ..plain("capture-pane", Build::Fallible(build_capture_pane))
+        },
+    ),
 ];
 
 /// The direction `flag` stands for.
@@ -484,6 +530,86 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
 /// `source-file [PATH]`.
 fn build_source(scanned: &Scanned) -> Binding {
     Binding::SourceFile(scanned.positional.first().map(PathBuf::from))
+}
+
+/// The `-F` format given to `spec`'s command, parsed for rows of `scope`.
+fn format_of(spec: &Spec, scanned: &Scanned, scope: Scope) -> Result<Option<Format>, FormatError> {
+    scanned
+        .value("-F")
+        .map(|text| Format::parse(text, scope, spec.name))
+        .transpose()
+}
+
+/// The `-t` value given to a command, parsed as the target `T`.
+fn target<T: FromStr<Err = TargetError>>(scanned: &Scanned) -> Result<Option<T>, TargetError> {
+    scanned.value("-t").map(str::parse).transpose()
+}
+
+/// `list-sessions [-F FORMAT]`.
+fn build_list_sessions(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let format = format_of(spec, scanned, Scope::Session)?;
+    Ok(Binding::ListSessions(format))
+}
+
+/// `list-windows [-a] [-F FORMAT] [-t SESSION]`.
+fn build_list_windows(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    scanned.one_of(spec.name, &["-a", "-t"])?;
+    Ok(Binding::ListWindows {
+        all: scanned.has("-a"),
+        target: target(scanned)?,
+        format: format_of(spec, scanned, Scope::Window)?,
+    })
+}
+
+/// `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]`.
+fn build_list_panes(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    scanned.one_of(spec.name, &["-a", "-s"])?;
+    scanned.one_of(spec.name, &["-a", "-t"])?;
+    Ok(Binding::ListPanes {
+        all: scanned.has("-a"),
+        session: scanned.has("-s"),
+        target: target(scanned)?,
+        format: format_of(spec, scanned, Scope::Pane)?,
+    })
+}
+
+/// `has-session [-t SESSION]`.
+fn build_has_session(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    Ok(Binding::HasSession(target(scanned)?))
+}
+
+/// `capture-pane -p [-e] [-S START] [-E END] [-t PANE]`.
+fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    if !scanned.has("-p") {
+        return Err(CommandLineError::NoBuffers);
+    }
+    let bound = |flag, default| {
+        scanned
+            .value(flag)
+            .map_or(Ok(default), |text| line_bound(spec, text))
+    };
+    let defaults = CaptureRange::default();
+    Ok(Binding::CapturePane {
+        target: target(scanned)?,
+        range: CaptureRange {
+            start: bound("-S", defaults.start)?,
+            end: bound("-E", defaults.end)?,
+        },
+        escapes: scanned.has("-e"),
+    })
+}
+
+/// The line a `-S` or `-E` value names: `-` for the edge, or a decimal
+/// number with an optional leading `-`.
+fn line_bound(spec: &Spec, text: &str) -> Result<LineBound, CommandLineError> {
+    if text == "-" {
+        return Ok(LineBound::Edge);
+    }
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(spec.bad(text));
+    }
+    text.parse().map(LineBound::At).map_err(|_| spec.bad(text))
 }
 
 /// The binding a command line stands for.
@@ -880,5 +1006,146 @@ mod tests {
                 flag: "THEN"
             })
         );
+    }
+
+    /// A window target with no `:`: window `index` of the current session,
+    /// else the active window of the session `session`.
+    fn bare(index: Option<u32>, session: &str) -> WindowRef {
+        WindowRef::Bare {
+            index,
+            session: SessionRef::Name(session.to_owned()),
+        }
+    }
+
+    #[test]
+    fn the_read_commands_parse() {
+        let parsed = |line: &str| parse_command(line).unwrap();
+        let named = |name: &str| Some(SessionRef::Name(name.to_owned()));
+        assert_eq!(parsed("ls"), Binding::ListSessions(None));
+        assert!(matches!(
+            parsed("list-sessions -F '#{session_name}'"),
+            Binding::ListSessions(Some(_))
+        ));
+        let all_windows = Binding::ListWindows {
+            all: true,
+            target: None,
+            format: None,
+        };
+        assert_eq!(parsed("lsw -a"), all_windows);
+        assert!(matches!(
+            parsed("list-windows -t work"),
+            Binding::ListWindows { all: false, target, format: None } if target == named("work")
+        ));
+        assert_eq!(
+            parsed("lsp -s -t work"),
+            Binding::ListPanes {
+                all: false,
+                session: true,
+                target: Some(bare(None, "work")),
+                format: None,
+            }
+        );
+        assert_eq!(parsed("has -t =x"), Binding::HasSession(named("x")));
+        assert_eq!(parsed("has-session"), Binding::HasSession(None));
+        assert_eq!(
+            parsed("capturep -p"),
+            Binding::CapturePane {
+                target: None,
+                range: CaptureRange::default(),
+                escapes: false,
+            }
+        );
+        assert_eq!(
+            parsed("capture-pane -pe -S - -E -1 -t %3"),
+            Binding::CapturePane {
+                target: Some(PaneRef::Id(PaneId(3))),
+                range: CaptureRange {
+                    start: LineBound::Edge,
+                    end: LineBound::At(-1),
+                },
+                escapes: true,
+            }
+        );
+        assert!(matches!(
+            parsed("capture-pane -p -S-10"),
+            Binding::CapturePane {
+                range: CaptureRange {
+                    start: LineBound::At(-10),
+                    end: LineBound::Edge,
+                },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn read_command_errors_are_named() {
+        let error = |line: &str| parse_command(line).unwrap_err().to_string();
+        assert_eq!(
+            error("capture-pane"),
+            "capture-pane needs -p: flummux has no paste buffers, so it can only print"
+        );
+        for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
+            assert_eq!(
+                parse_command(&format!("capture-pane -p -S '{bound}'")),
+                Err(CommandLineError::BadArgument {
+                    command: "capture-pane",
+                    argument: bound.to_owned(),
+                }),
+                "{bound:?}"
+            );
+        }
+        assert_eq!(
+            error("capture-pane -p -S x"),
+            "invalid argument \"x\" for capture-pane"
+        );
+        assert_eq!(
+            error("list-windows -a -t w"),
+            "-t cannot be combined with -a for list-windows"
+        );
+        assert_eq!(
+            error("list-panes -a -s"),
+            "-s cannot be combined with -a for list-panes"
+        );
+        assert_eq!(
+            error("list-panes -a -t :1"),
+            "-t cannot be combined with -a for list-panes"
+        );
+        assert_eq!(
+            error("list-sessions -F '#{pane_id}'"),
+            "format variable pane_id is not available in list-sessions"
+        );
+        assert_eq!(
+            error("list-windows -F '#{pane_id}'"),
+            "format variable pane_id is not available in list-windows"
+        );
+        assert_eq!(
+            error("list-panes -F '#{nope}'"),
+            "unknown format variable: nope"
+        );
+        assert_eq!(error("has-session -F x"), "unknown flag -F for has-session");
+        assert_eq!(
+            error("capture-pane -p -J"),
+            "unknown flag -J for capture-pane"
+        );
+        assert_eq!(
+            error("list-panes -t :x"),
+            "invalid window index in target \":x\""
+        );
+    }
+
+    #[test]
+    fn read_aliases_parse_as_their_command() {
+        let pairs = [
+            ("ls -F x", "list-sessions -F x"),
+            ("lsw -a", "list-windows -a"),
+            ("lsp -s", "list-panes -s"),
+            ("has -t a", "has-session -t a"),
+            ("capturep -p -t %1", "capture-pane -p -t %1"),
+        ];
+        for (alias, full) in pairs {
+            assert!(parse_command(full).is_ok(), "{full:?}");
+            assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
+        }
     }
 }
