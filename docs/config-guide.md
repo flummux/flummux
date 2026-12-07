@@ -31,18 +31,15 @@ last session has ended and no client is attached.
 **Upgrading.** A running server keeps the version of flummux it was started
 with. When a new version changes the protocol, the new `flummux` cannot talk
 to the old server, `kill-server` included: every command fails with a message
-such as `flummux: protocol version mismatch: ours 5, theirs 4`, ours being the
-new `flummux` and theirs the server. So end the server's sessions before you
-replace the binary. Otherwise stop the old server with a SIGTERM, which closes
-its sessions and hangs up the programs in them. From one of its panes, `kill
--TERM "${FLUMMUX##*,}"` does it, since `$FLUMMUX` ends with the server's
-process id. From elsewhere, look for `pid=` in the `server starting` lines of
-its log, `default.log` (or `NAME.log` for `-L NAME`) beside the socket. The
-log keeps every run, and a start that found a server already running logs that
-line too before it gives up, so the last one may name a process that has gone.
-Before you signal a pid, check it: `ps -p PID -o command=` must show the path
-of a `flummux` followed by `-L NAME`, perhaps `-f FILE`, and `server` at the
-end, with `default` as the name if you never gave `-L`.
+such as `flummux: protocol version mismatch: ours 5, theirs 4`. So end the
+server's sessions before you replace the binary, or stop the old server with a
+SIGTERM, which closes its sessions and hangs up the programs in them. From one
+of its panes, run `kill -TERM "${FLUMMUX##*,}"`: `$FLUMMUX` ends with the
+server's process id. From elsewhere, `lsof -t -- DIR/NAME.lock` prints the
+process id of the server, which holds that file open for its whole life.
+`NAME` is `default` unless you gave `-L`, and `DIR` is the socket directory:
+`$XDG_RUNTIME_DIR/flummux`, else `$TMPDIR/flummux-UID`, else
+`/tmp/flummux-UID` (see [SECURITY.md](../SECURITY.md#the-socket)).
 
 **Bad files are refused.** Before starting a server, `flummux` checks the file
 and prints the problem. It does not start a server with a bad config. See
