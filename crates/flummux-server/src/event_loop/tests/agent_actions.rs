@@ -520,7 +520,7 @@ fn agent_strings_and_numbers_are_checked_at_the_boundary() {
         (new_session_of(Some("a".repeat(64)), None, None), Ok(made)),
         (
             new_session_of(Some(long.clone()), None, None),
-            Err(format!("invalid session name: {long:?}")),
+            Err(format!("invalid session name: \"{}…\"", "a".repeat(32))),
         ),
         (
             new_session_of(Some(bidi.into()), None, None),
@@ -560,6 +560,46 @@ fn agent_strings_and_numbers_are_checked_at_the_boundary() {
         if refused {
             assert_eq!(w.wire.started(), before, "nothing was started for {sent}");
         }
+    }
+}
+
+#[test]
+fn an_oversized_name_or_cwd_is_echoed_cut_short() {
+    let huge = "\u{202e}".repeat(1024 * 1024);
+    let cut = format!("{:?}", format!("{}…", "\u{202e}".repeat(32)));
+    let far = || Some(PathBuf::from(&huge));
+    let rows = [
+        (
+            new_session_of(Some(huge.clone()), None, None),
+            format!("invalid session name: {cut}"),
+        ),
+        (
+            AgentRequest::RenameSession {
+                session: Some(1),
+                name: huge.clone(),
+            },
+            format!("invalid session name: {cut}"),
+        ),
+        (
+            AgentRequest::RenameWindow {
+                window: Some(1),
+                name: huge.clone(),
+            },
+            format!("invalid window name: {cut}"),
+        ),
+        (
+            new_session_of(None, None, far()),
+            format!(
+                "cwd {}… is relative: give an absolute directory",
+                "\u{202e}".repeat(32)
+            ),
+        ),
+    ];
+    for (request, expected) in rows {
+        let mut w = Stage::new("");
+        let why = w.ask(request).expect_err("an oversized string is refused");
+        assert!(why.len() < 512, "a {}-byte error", why.len());
+        assert_eq!(why, expected);
     }
 }
 

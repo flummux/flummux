@@ -1,5 +1,6 @@
 //! Identifiers and the session model.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -35,6 +36,19 @@ pub(crate) fn visible_label(text: &str) -> String {
             }
         })
         .collect()
+}
+
+/// How many characters of a caller's text [`excerpt`] keeps.
+const EXCERPT_CHARS: usize = 32;
+
+/// `text` cut to its first [`EXCERPT_CHARS`] characters, marked with `…`
+/// when it was longer, so an error that quotes a caller's text stays small
+/// however long that text is.
+pub(crate) fn excerpt(text: &str) -> Cow<'_, str> {
+    match text.char_indices().nth(EXCERPT_CHARS) {
+        Some((cut, _)) => Cow::Owned(format!("{}…", &text[..cut])),
+        None => Cow::Borrowed(text),
+    }
 }
 
 /// Declares an id newtype that displays as `prefix` followed by the number.
@@ -416,6 +430,13 @@ mod tests {
         assert_eq!(visible_label("Claude Code 1.0 (x)"), "Claude Code 1.0 (x)");
         assert_eq!(visible_label(&"é".repeat(40)), "é".repeat(32));
         assert_eq!(visible_label(""), "");
+    }
+
+    #[test]
+    fn an_excerpt_keeps_32_characters_and_marks_a_cut() {
+        assert_eq!(excerpt(&"é".repeat(32)), "é".repeat(32));
+        assert_eq!(excerpt(&"é".repeat(33)), format!("{}…", "é".repeat(32)));
+        assert_eq!(excerpt(""), "");
     }
 
     #[test]
