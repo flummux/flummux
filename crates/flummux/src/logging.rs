@@ -36,6 +36,7 @@ pub(crate) fn init_file_logging(path: &Path, default_level: &str) -> io::Result<
 /// # Errors
 ///
 /// Fails if a logger is already installed.
+#[cfg(feature = "mcp")]
 pub(crate) fn init_stderr_logging(default_level: &str) -> io::Result<()> {
     init_logging(io::stderr, default_level)
 }

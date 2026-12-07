@@ -53,6 +53,7 @@ pub(crate) struct Target {
     pub(crate) pane: Option<u32>,
     /// Whether the socket is the one the pane's own `$FLUMMUX` names, which
     /// is a server that is already running.
+    #[cfg(feature = "mcp")]
     pub(crate) own_server: bool,
 }
 
@@ -79,6 +80,7 @@ pub(crate) fn target(
     Ok(Target {
         socket,
         pane,
+        #[cfg(feature = "mcp")]
         own_server,
     })
 }
@@ -177,17 +179,23 @@ mod tests {
         let server = var("/run/f/work,9");
         let pane = var("%3");
         let own = target(None, Some(&server), Some(&pane)).unwrap();
-        assert_eq!(
-            (own.socket, own.pane, own.own_server),
-            ("/run/f/work".into(), Some(3), true)
-        );
+        assert_eq!((own.socket, own.pane), ("/run/f/work".into(), Some(3)));
         let none = target(None, None, Some(&pane)).unwrap();
         assert_eq!(none.pane, None, "without $FLUMMUX the pane has no server");
-        assert!(!none.own_server);
         let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
         assert_eq!(other.pane, None, "another server's pane ids mean nothing");
-        assert!(!other.own_server);
         assert!(target(None, Some(&server), Some(&var("three"))).is_err());
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn own_server_is_the_server_the_panes_variable_names() {
+        let server = var("/run/f/work,9");
+        let pane = var("%3");
+        assert!(target(None, Some(&server), Some(&pane)).unwrap().own_server);
+        assert!(!target(None, None, Some(&pane)).unwrap().own_server);
+        let other = target(Some("other"), Some(&server), Some(&pane)).unwrap();
+        assert!(!other.own_server);
     }
 
     /// A writer whose every call fails with one kind of error.

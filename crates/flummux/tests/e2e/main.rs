@@ -5,6 +5,9 @@
 
 mod cli;
 mod harness;
+#[cfg(feature = "mcp")]
 mod mcp;
 mod script;
 mod sessions;
+#[cfg(not(feature = "mcp"))]
+mod without_mcp;

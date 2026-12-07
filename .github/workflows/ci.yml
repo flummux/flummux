@@ -36,6 +36,14 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo test --workspace --all-features
+      # Without the default mcp feature. Only the flummux package has
+      # features, so only it builds and tests differently.
+      - run: cargo clippy -p flummux --all-targets --no-default-features -- -D warnings
+      - run: cargo build -p flummux --no-default-features
+      - run: cargo test -p flummux --no-default-features
+      - name: no MCP bridge without the mcp feature
+        shell: bash
+        run: scripts/check-mcp-feature.sh
       - run: cargo doc --workspace --no-deps --all-features
         env:
           RUSTDOCFLAGS: -D warnings

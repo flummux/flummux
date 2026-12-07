@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool per command an agent may run: the multiplexer's actions, `send-keys`, `capture-pane` and the listings. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool per command an agent may run: the multiplexer's actions, `send-keys`, `capture-pane` and the listings. Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -133,6 +133,20 @@ calls the `fuzz` module of its subject crate, which is test support and not
 supported API, and which `cargo test` also runs over the committed seeds. The
 emulator target sits on `flummux-term` itself because its invariants live
 below the public API.
+
+### The `mcp` feature
+
+The binary's `mcp` feature is on by default. It gates the binary's dependency
+on `flummux-mcp` (and so on `rmcp`) and everything in the binary that exists
+only for the bridge. Without it `flummux mcp` still parses and fails with a
+message saying the build has no MCP support.
+
+Outside the feature are the `Actor::Agent` path, `[agents]`, attribution and
+the agent wire messages. They live in the server and the protocol, so the
+config and the wire format are the same in both builds, and a server built
+without the feature still serves a bridge from a full build. End-to-end tests
+that drive the bridge are compiled only with the feature. CI checks both
+builds, and that the one without the feature lists no `rmcp`.
 
 ## Key technical decisions
 
@@ -533,6 +547,8 @@ This rules out a whole class of deadlock and race bugs.
 
 Agent hosts launch `flummux mcp` as a subprocess (`{"command": "flummux",
 "args": ["mcp"]}`). The bridge connects to the server over the Unix socket.
+A build without the `mcp` feature has no bridge (see
+[The `mcp` feature](#the-mcp-feature)).
 
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.

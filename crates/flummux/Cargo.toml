@@ -7,16 +7,21 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = ["mcp"]
+# The MCP bridge (`flummux mcp`), and with it the `rmcp` SDK.
+mcp = ["dep:flummux-mcp", "tokio/io-std"]
+
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
 flummux-client = { path = "../flummux-client" }
 flummux-config = { path = "../flummux-config" }
-flummux-mcp = { path = "../flummux-mcp" }
+flummux-mcp = { path = "../flummux-mcp", optional = true }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-server = { path = "../flummux-server" }
 rustix = { workspace = true }
-tokio = { workspace = true, features = ["io-std", "io-util", "net", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
