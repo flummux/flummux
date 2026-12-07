@@ -54,9 +54,9 @@ allows several independent servers.
 The first client that finds no server starts one; a lock file next to the
 socket makes sure only one of several racing starts serves. The server exits
 once its last session has ended and no client is connected, or when
-`kill-server` or a SIGTERM stops it, and a client that
-connected just as it decided to exit, whose `Hello` is dropped unanswered,
-connects again once, starting a new server if it may.
+`kill-server` or a SIGTERM stops it, and a client that connected just as it
+decided to exit, whose `Hello` is dropped unanswered, connects again once,
+starting a new server if it may.
 
 ## The command layer
 
@@ -608,10 +608,10 @@ killing a session.
   `capture-pane` read) and `pane.zoom`, and `session.kill`, `window.kill`,
   `session.rename` and `window.rename` on every pane inside (as above).
   Dangerous: `client.attach`, `client.detach`, `client.resize`, `pane.focus`,
-  `window.focus`, `client.message` and `server.kill`. A
-  `break-pane` that moves focus also needs `window.focus`. Text on a human's
-  screen could pass for flummux's own, so `client.message` is dangerous.
-  `if-pane-command` has no kind: the branch that runs is checked.
+  `window.focus`, `client.message` and `server.kill`. A `break-pane` that moves
+  focus also needs `window.focus`. Text on a human's screen could pass for
+  flummux's own, so `client.message` is dangerous. `if-pane-command` has no
+  kind: the branch that runs is checked.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every
   pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a process in a
