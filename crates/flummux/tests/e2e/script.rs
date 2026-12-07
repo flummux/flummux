@@ -12,22 +12,22 @@ fn stderr(out: &Output) -> Cow<'_, str> {
 }
 
 /// Creates the detached session `work`, whose pane runs `script`, and
-/// attaches a client to it that has shown `shown`: from then on the
+/// attaches a held client to it that has shown `shown`: from then on the
 /// server's screen holds it, so a capture cannot race it.
 async fn work_showing(h: &Harness, script: &str, shown: &str) -> Terminal {
     h.new_detached_session("work", script).await;
     // attach-session -t, spelled in full.
-    let mut term = h.run(&["attach-session", "-t", "work"], &[]);
+    let mut term = h.run_held(&["attach-session", "-t", "work"]);
     term.read_until(shown).await;
     term
 }
 
 /// Stops the server from the command line and checks `term`, its one
-/// attached client, says so and exits cleanly.
+/// attached client, held so its last words survive it exiting while
+/// `kill-server` runs, says so and exits cleanly.
 async fn kill_server(h: &Harness, mut term: Terminal) {
     h.script_ok(&["kill-server"]).await;
-    term.read_until("[server exited]").await;
-    assert!(term.finish().await.success());
+    term.release_after("[server exited]").await;
     h.server_exits().await;
 }
 
