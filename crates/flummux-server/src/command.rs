@@ -11,7 +11,7 @@ use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 pub use kind::CommandKind;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{CommandError, Outcome};
-pub use rows::{PaneRow, SessionRow, WindowRow};
+pub use rows::{PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 
 mod kind;
@@ -356,6 +356,8 @@ pub enum Command {
     ListPanes {
         /// Which panes.
         scope: PaneScope,
+        /// Which costly fields to fill in.
+        fields: PaneFields,
     },
     /// Check that a session exists.
     HasSession {

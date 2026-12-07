@@ -12,7 +12,9 @@ mod output;
 use self::output::output;
 use super::request::human;
 use crate::bindings::{Binding, CommandLineError, parse_args};
-use crate::command::{Command, CommandError, Outcome, PaneScope, Requester, WindowScope};
+use crate::command::{
+    Command, CommandError, Outcome, PaneFields, PaneScope, Requester, WindowScope,
+};
 use crate::format::Format;
 use crate::model::{ClientId, Focus, PaneId};
 use crate::state::{StartReply, State};
@@ -128,8 +130,11 @@ fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
         Binding::ListWindows { all: true, .. } => Some(Command::ListWindows {
             scope: WindowScope::All,
         }),
-        Binding::ListPanes { all: true, .. } => Some(Command::ListPanes {
+        Binding::ListPanes {
+            all: true, format, ..
+        } => Some(Command::ListPanes {
             scope: PaneScope::All,
+            fields: PaneFields::written_by(format.as_ref()),
         }),
         _ => None,
     }
@@ -167,6 +172,7 @@ mod tests {
         };
         let all_panes = Command::ListPanes {
             scope: PaneScope::All,
+            fields: PaneFields::NONE,
         };
         let client = ClientId(1);
         let reload = Command::SourceFile {

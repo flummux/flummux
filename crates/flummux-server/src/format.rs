@@ -207,6 +207,11 @@ impl Format {
         Ok(Format { parts })
     }
 
+    /// Whether the format names `variable`.
+    pub(crate) fn uses(&self, variable: Variable) -> bool {
+        self.parts.contains(&Part::Variable(variable))
+    }
+
     /// Writes the format for `row` to `out`.
     pub(crate) fn expand(&self, row: &impl Fields, out: &mut String) {
         for part in &self.parts {
@@ -319,6 +324,18 @@ mod tests {
             ),
             Ok("work:2.1 %5".into())
         );
+    }
+
+    #[test]
+    fn a_format_uses_only_the_variables_it_names() {
+        let format = Format::parse("#{pane_id} pane_pid ##{pane_index}", Scope::Pane, "x");
+        let format = format.unwrap();
+        assert!(format.uses(Variable::PaneId));
+        assert!(
+            !format.uses(Variable::PanePid),
+            "literal text is no variable"
+        );
+        assert!(!format.uses(Variable::PaneIndex), "## is a literal #");
     }
 
     #[test]

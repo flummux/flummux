@@ -3,20 +3,38 @@
 
 use super::State;
 use crate::command::{
-    CommandError, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+    CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
 };
 use crate::model::{Session, SessionId, Window};
 use crate::pty::ProcessProbe;
 
+/// The most rows one listing may have. It bounds how long a listing holds
+/// the server, which the bound on a reply's size does not: every row is
+/// built, and each pane's foreground process looked up if the format shows
+/// it, before any text is written. At about 4 µs a lookup, the longest
+/// listing it allows holds the server for about 20 ms. It is as many PTYs
+/// as Linux allows by default (`kernel.pty.max`); macOS allows 511
+/// (`kern.tty.ptmx_max`), so only a raised system limit reaches it.
+pub(crate) const MAX_LISTING_ROWS: usize = 4096;
+
+/// How to narrow a listing of windows or panes.
+const NARROW: Option<&str> = Some("list less with -t");
+
 impl State {
     /// Every session, by name.
-    pub(super) fn list_sessions(&self) -> Outcome {
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ListingTooLong`] if there are more sessions than a
+    /// listing may have.
+    pub(super) fn list_sessions(&self) -> Result<Outcome, CommandError> {
+        self.check_rows(self.sessions.len(), None)?;
         let rows = self
             .sessions_by_name()
             .into_iter()
             .map(|session| self.session_row(session))
             .collect();
-        Outcome::SessionsListed { rows }
+        Ok(Outcome::SessionsListed { rows })
     }
 
     /// The windows `scope` names, by session name, then by index.
@@ -24,12 +42,15 @@ impl State {
     /// # Errors
     ///
     /// [`CommandError::UnknownSession`] if the scope's session does not
-    /// exist.
+    /// exist, [`CommandError::ListingTooLong`] if it has more windows than a
+    /// listing may have.
     pub(super) fn list_windows(&self, scope: WindowScope) -> Result<Outcome, CommandError> {
         let sessions = match scope {
             WindowScope::Session(id) => vec![self.session(id)?],
             WindowScope::All => self.sessions_by_name(),
         };
+        let count = sessions.iter().map(|session| session.windows.len()).sum();
+        self.check_rows(count, NARROW)?;
         let rows = sessions
             .into_iter()
             .flat_map(|session| {
@@ -41,13 +62,19 @@ impl State {
     }
 
     /// The panes `scope` names, by session name, then by window index, then
-    /// in each window's layout order.
+    /// in each window's layout order, with the costly `fields` filled in.
     ///
     /// # Errors
     ///
     /// [`CommandError::UnknownSession`] or [`CommandError::WindowNotFound`]
-    /// if the scope's session or window does not exist.
-    pub(super) fn list_panes(&self, scope: PaneScope) -> Result<Outcome, CommandError> {
+    /// if the scope's session or window does not exist,
+    /// [`CommandError::ListingTooLong`] if it has more panes than a listing
+    /// may have.
+    pub(super) fn list_panes(
+        &self,
+        scope: PaneScope,
+        fields: PaneFields,
+    ) -> Result<Outcome, CommandError> {
         let windows: Vec<(&Session, &Window)> = match scope {
             PaneScope::Window(id) => {
                 let found = self.window_in_session(id);
@@ -63,14 +90,26 @@ impl State {
                 .flat_map(|session| by_index(session).map(move |window| (session, window)))
                 .collect(),
         };
+        let count = windows.iter().map(|(_, window)| window.panes.len()).sum();
+        self.check_rows(count, NARROW)?;
         let rows = windows
             .into_iter()
             .flat_map(|(session, window)| {
                 let row = window_row(&self.session_row(session), session, window);
-                pane_rows(&row, window)
+                pane_rows(&row, window, fields)
             })
             .collect();
         Ok(Outcome::PanesListed { scope, rows })
+    }
+
+    /// Refuses a listing of `count` rows when that is more than a listing may
+    /// have, naming how to `narrow` it.
+    fn check_rows(&self, count: usize, narrow: Option<&'static str>) -> Result<(), CommandError> {
+        let limit = self.listing_rows;
+        if count > limit {
+            return Err(CommandError::ListingTooLong { limit, narrow });
+        }
+        Ok(())
     }
 
     /// Whether `session` exists.
@@ -129,8 +168,9 @@ fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> W
     }
 }
 
-/// The panes of `window`, whose row is `window_row`, in layout order.
-fn pane_rows(window_row: &WindowRow, window: &Window) -> Vec<PaneRow> {
+/// The panes of `window`, whose row is `window_row`, in layout order, with
+/// the costly `fields` filled in.
+fn pane_rows(window_row: &WindowRow, window: &Window, fields: PaneFields) -> Vec<PaneRow> {
     window
         .layout
         .panes()
@@ -145,7 +185,9 @@ fn pane_rows(window_row: &WindowRow, window: &Window) -> Vec<PaneRow> {
                 index,
                 active: window.active == pane.id,
                 size: pane.size,
-                command: probe.and_then(ProcessProbe::command),
+                command: probe
+                    .filter(|_| fields.current_command)
+                    .and_then(ProcessProbe::command),
                 pid: probe.and_then(ProcessProbe::pid),
                 history: pane.screen.scroll_position().1,
             }
@@ -162,7 +204,8 @@ mod tests {
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
     };
     use crate::command::{
-        Axis, CommandKind, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
+        Axis, CommandKind, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
+        WindowScope,
     };
     use crate::model::SessionId;
     use crate::testing::FIXED_PID;
@@ -188,7 +231,14 @@ mod tests {
     }
 
     fn panes(h: &mut Harness, scope: PaneScope) -> Vec<PaneRow> {
-        listed!(h, Command::ListPanes { scope }, PanesListed)
+        listed!(
+            h,
+            Command::ListPanes {
+                scope,
+                fields: PaneFields::ALL
+            },
+            PanesListed
+        )
     }
 
     /// The four reads, aimed at `$0` where they take a target.
@@ -200,6 +250,7 @@ mod tests {
             },
             Command::ListPanes {
                 scope: PaneScope::All,
+                fields: PaneFields::ALL,
             },
             Command::HasSession {
                 session: SessionId(0),
@@ -281,7 +332,13 @@ mod tests {
         assert_eq!(rows[1].history, 0);
         assert_eq!(panes(&mut h, PaneScope::Session(SessionId(0))), rows);
         let scope = PaneScope::All;
-        let outcome = h.run(human(1), Command::ListPanes { scope });
+        let outcome = h.run(
+            human(1),
+            Command::ListPanes {
+                scope,
+                fields: PaneFields::ALL,
+            },
+        );
         assert_eq!(outcome.ok(), Some(Outcome::PanesListed { scope, rows }));
     }
 
@@ -295,6 +352,25 @@ mod tests {
         let in_b = panes(&mut h, PaneScope::Session(SessionId(0)));
         assert_eq!(ids(in_b), [P0, P2]);
         assert_eq!(ids(panes(&mut h, PaneScope::All)), [P1, P0, P2]);
+    }
+
+    #[test]
+    fn a_pane_listing_reads_the_foreground_only_when_asked() {
+        let mut h = Harness::with_session();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        let cmd = Command::ListPanes {
+            scope: PaneScope::All,
+            fields: PaneFields::NONE,
+        };
+        let rows = listed!(h, cmd, PanesListed);
+        assert_eq!(
+            (rows[0].command.as_deref(), rows[0].pid),
+            (None, Some(FIXED_PID))
+        );
+        assert_eq!(h.foreground.lookups(), 0);
+        let rows = panes(&mut h, PaneScope::All);
+        assert_eq!(rows[0].command.as_deref(), Some("vim"));
+        assert_eq!(h.foreground.lookups(), 1);
     }
 
     #[test]
@@ -345,12 +421,14 @@ mod tests {
             (
                 Command::ListPanes {
                     scope: PaneScope::Session(SessionId(9)),
+                    fields: PaneFields::ALL,
                 },
                 "can't find session: $9",
             ),
             (
                 Command::ListPanes {
                     scope: PaneScope::Window(WindowId(9)),
+                    fields: PaneFields::ALL,
                 },
                 "can't find window: @9",
             ),

@@ -393,12 +393,17 @@ is printed the same way, as `\134`, so a script can tell `\012` the escape from
 a value that holds a backslash and the digits 012. Nothing else in a value is
 changed, and the format's own text is never escaped.
 
-**Bounds.** A format is at most 1024 bytes. A listing's text is at most 4 MiB
-(4,194,304 bytes). Past that the command fails and prints nothing, rather than
-print a listing cut short that would look whole to a script. The error names
-the limit and how to list less:
-`listing too large: more than 4194304 bytes of text; list less with -t, or use
-a shorter -F` (for `list-sessions`, `use a shorter -F`).
+**Bounds.** A format is at most 1024 bytes. A listing has at most 4096 rows,
+and its text is at most 4 MiB (4,194,304 bytes). Past either bound the command
+fails and prints nothing, rather than print a listing cut short that would look
+whole to a script. The error names the limit and how to list less: `listing
+too long: more than 4096 rows; list less with -t`, or `listing too large: more
+than 4194304 bytes of text; list less with -t, or use a shorter -F`.
+`list-sessions` has no `-t`, so its first error stops after the limit and its
+second ends `use a shorter -F`. A listing asks each pane for its foreground
+process, a system call per pane, only when the format shows
+`pane_current_command`. The longest listing the bounds allow holds the server
+for about 20 ms (Apple M2, release build).
 
 **Differences from tmux.**
 

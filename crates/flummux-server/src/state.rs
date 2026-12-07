@@ -29,6 +29,8 @@ pub(crate) struct Limits {
     pub(crate) output_bytes: usize,
     /// Cells, lines times columns, one capture may read.
     pub(crate) capture_cells: usize,
+    /// Rows one listing may have.
+    pub(crate) listing_rows: usize,
 }
 
 #[cfg(test)]
@@ -39,6 +41,7 @@ impl Default for Limits {
             input_backlog: INPUT_BACKLOG,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
+            listing_rows: MAX_LISTING_ROWS,
         }
     }
 }
@@ -69,6 +72,7 @@ use capture::CAPTURE_CELLS;
 use output::Backlog;
 use owed::OwedReply;
 pub(crate) use owed::StartReply;
+use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 use spawn::Start;
 
@@ -145,6 +149,8 @@ pub(crate) struct State {
     output_bytes: usize,
     /// How many cells, lines times columns, one capture may read.
     capture_cells: usize,
+    /// How many rows one listing may have.
+    listing_rows: usize,
 }
 
 impl State {
@@ -182,18 +188,21 @@ impl State {
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
+            listing_rows: MAX_LISTING_ROWS,
         }
     }
 
     /// This state with the limits `limits` in place of the real ones, so a
     /// test can watch a read fed over several turns, fill an input backlog
-    /// or pass the bounds on what a read prints and what a capture reads.
+    /// or pass the bounds on what a read prints, what a capture reads and
+    /// how many rows a listing has.
     #[cfg(test)]
     pub(crate) fn with_limits(mut self, limits: Limits) -> State {
         self.feed_budget = limits.feed_budget;
         self.input_backlog = limits.input_backlog;
         self.output_bytes = limits.output_bytes;
         self.capture_cells = limits.capture_cells;
+        self.listing_rows = limits.listing_rows;
         self
     }
 
@@ -284,9 +293,9 @@ impl State {
             Command::RenameWindow { window, name } => self.rename_window(window, name),
             Command::KillServer => Ok(self.kill_server()),
 
-            Command::ListSessions => Ok(self.list_sessions()),
+            Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),
-            Command::ListPanes { scope } => self.list_panes(scope),
+            Command::ListPanes { scope, fields } => self.list_panes(scope, fields),
             Command::HasSession { session } => self.has_session(session),
 
             Command::CapturePane {

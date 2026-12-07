@@ -86,12 +86,8 @@ impl Rig {
         };
         let foreground = Foreground::default();
         let control = SpawnControl::default();
-        let (state, spawned, receivers, clock) = fake_state_controlled(
-            config,
-            backlog_bytes,
-            Arc::clone(&foreground),
-            control.clone(),
-        );
+        let (state, spawned, receivers, clock) =
+            fake_state_controlled(config, backlog_bytes, foreground.clone(), control.clone());
         let (tx, rx) = mpsc::channel(INBOX);
         for msg in queued {
             tx.try_send(msg).expect("inbox has room");

@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LockResult, Mutex, MutexGuard};
 
 use flummux_config::{BindingSpec, Config, Origin, Table};
 use flummux_protocol::Size;
@@ -61,8 +62,24 @@ impl FakePane {
 }
 
 /// What every fake pane reports as its foreground process, which the test
-/// may change at any time.
-pub(crate) type Foreground = Arc<Mutex<Option<String>>>;
+/// may change at any time, and how many times a pane was asked.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Foreground {
+    name: Arc<Mutex<Option<String>>>,
+    lookups: Arc<AtomicUsize>,
+}
+
+impl Foreground {
+    /// The name every pane reports, to read or change.
+    pub(crate) fn lock(&self) -> LockResult<MutexGuard<'_, Option<String>>> {
+        self.name.lock()
+    }
+
+    /// How many times any pane has been asked for its foreground process.
+    pub(crate) fn lookups(&self) -> usize {
+        self.lookups.load(Ordering::Relaxed)
+    }
+}
 
 /// The process id every fake pane reports once it has started.
 pub(crate) const FIXED_PID: u32 = 4242;
@@ -73,6 +90,7 @@ pub(crate) struct FixedProbe(pub(crate) Foreground);
 
 impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
+        self.0.lookups.fetch_add(1, Ordering::Relaxed);
         self.0.lock().unwrap().clone()
     }
 
@@ -154,7 +172,7 @@ impl PaneSpawner for FakeSpawner {
         };
         self.receivers.lock().unwrap().insert(pane, fake);
         self.control.recorded.send_modify(|count| *count += 1);
-        Ok(Box::new(FixedProbe(Arc::clone(&self.foreground))))
+        Ok(Box::new(FixedProbe(self.foreground.clone())))
     }
 }
 

@@ -19,8 +19,8 @@ use flummux_config::{BindingSpec, Origin, Table};
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, CommandError, Direction, PaneScope, PaneTarget, Requester,
-    WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, CommandError, Direction, PaneFields, PaneScope, PaneTarget,
+    Requester, WindowScope, WindowTarget,
 };
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
@@ -597,12 +597,18 @@ fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
                 WindowScope::Session(focus.session)
             },
         },
-        Binding::ListPanes { all, session, .. } => Command::ListPanes {
+        Binding::ListPanes {
+            all,
+            session,
+            ref format,
+            ..
+        } => Command::ListPanes {
             scope: match (all, session) {
                 (true, _) => PaneScope::All,
                 (false, true) => PaneScope::Session(focus.session),
                 (false, false) => PaneScope::Window(focus.window),
             },
+            fields: PaneFields::written_by(format.as_ref()),
         },
         Binding::HasSession(_) => Command::HasSession {
             session: focus.session,
