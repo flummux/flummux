@@ -268,8 +268,7 @@ fn a_listing_of_more_rows_than_its_bound_fails_before_any_lookup() {
 
 #[tokio::test]
 async fn every_reply_to_a_command_settles_it() {
-    let rig = Rig::start();
-    let _viewer = rig.create(1).await;
+    let (rig, _viewer) = Rig::with_viewer().await;
     let mut cli = rig.connect_real(2, OUTBOX).await;
     rig.request(2, command(&["list-sessions"], None)).await;
     assert_eq!(result(&mut cli).await, None);

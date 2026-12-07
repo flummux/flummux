@@ -194,6 +194,14 @@ impl Rig {
         self.join(n, new_session(true)).await.0
     }
 
+    /// A running state with client 1 attached to a new session `w`, and
+    /// client 1's outbox.
+    async fn with_viewer() -> (Rig, OutboxReceiver) {
+        let rig = Rig::start();
+        let viewer = rig.create(1).await;
+        (rig, viewer)
+    }
+
     /// Connects client 1 to a new session and takes the first pane's
     /// writer end.
     async fn create_with_pane(&self) -> (OutboxReceiver, FakePane) {
