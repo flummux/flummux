@@ -38,6 +38,40 @@ pub(crate) fn visible_label(text: &str) -> String {
         .collect()
 }
 
+/// The bidirectional formatting characters of Unicode Standard Annex #9
+/// (Unicode Bidirectional Algorithm), section 2: ALM, LRM, RLM, LRE, RLE, PDF,
+/// LRO, RLO, LRI, RLI, FSI and PDI. These code points only, not all of
+/// category Cf.
+const BIDI_FORMATTING: [char; 12] = [
+    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// The zero-width characters: ZERO WIDTH SPACE, ZERO WIDTH NON-JOINER, ZERO
+/// WIDTH JOINER, WORD JOINER and ZERO WIDTH NO-BREAK SPACE. These code points
+/// only, not all of category Cf.
+const ZERO_WIDTH: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
+
+/// Whether `c` is a control character (C0, DEL or C1), which a terminal
+/// showing it would act on, or a bidi formatting or zero-width character,
+/// which can make one text look like another. No name a person or agent
+/// gives may hold one.
+pub(crate) fn is_hidden(c: char) -> bool {
+    c.is_control() || BIDI_FORMATTING.contains(&c) || ZERO_WIDTH.contains(&c)
+}
+
+/// `text`, set by a program in a pane, with each [`is_hidden`] character
+/// made U+FFFD, for an agent, whose host may show it to a person.
+pub(crate) fn hidden_marked(text: String) -> String {
+    if text.chars().any(is_hidden) {
+        text.chars()
+            .map(|c| if is_hidden(c) { '\u{FFFD}' } else { c })
+            .collect()
+    } else {
+        text
+    }
+}
+
 /// How many characters of a caller's text [`excerpt`] keeps.
 const EXCERPT_CHARS: usize = 32;
 

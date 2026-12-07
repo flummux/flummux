@@ -17,7 +17,7 @@ use crate::command::{
     Actor, CaptureRange, Command, CommandError, LineBound, Outcome, PaneFields, PaneRow, PaneScope,
     SessionRow, WindowRow, WindowScope,
 };
-use crate::model::{Focus, PaneId, SessionId, WindowId};
+use crate::model::{Focus, PaneId, SessionId, WindowId, hidden_marked};
 use crate::state::State;
 
 /// The reply to `request`, a read from `actor`, whose origin pane is
@@ -168,6 +168,12 @@ fn window_info(row: &WindowRow) -> WindowInfo {
 
 /// `row` as the wire describes a pane, with the label `state` has for the
 /// agent that created it.
+///
+/// The title and the foreground command's name are set by the program in
+/// the pane, so each control, bidi formatting or zero-width character in
+/// them is made U+FFFD ([`hidden_marked`]): an agent's host may show them to
+/// a person in a terminal. The command line escapes the same fields its own
+/// way, when it formats them.
 fn pane_info(state: &State, row: PaneRow) -> PaneInfo {
     let label = row
         .owner
@@ -179,8 +185,8 @@ fn pane_info(state: &State, row: PaneRow) -> PaneInfo {
         session: row.window.session.id.0,
         active: row.active,
         size: row.size,
-        title: row.title,
-        command: row.command,
+        title: hidden_marked(row.title),
+        command: row.command.map(hidden_marked),
         pid: row.pid,
         history: count(row.history),
         agent: row.owner.map(|agent| agent.0),
@@ -249,7 +255,7 @@ mod tests {
             session: u32::MAX,
             active: true,
             size: Size::new(u16::MAX, u16::MAX),
-            title: text(MAX_TITLE_BYTES),
+            title: hidden_marked("\u{7f}".repeat(MAX_TITLE_BYTES)),
             command: Some(text(128)),
             pid: Some(u32::MAX),
             history: u32::MAX,

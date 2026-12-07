@@ -299,6 +299,42 @@ fn reads_without_a_usable_target_name_why() {
     assert_eq!(session, Err("can't find session: $9".to_owned()));
 }
 
+#[test]
+fn hidden_characters_in_a_title_or_command_reach_an_agent_marked() {
+    let mut w = Shelf::standard();
+    let set = "a\u{7f}b\u{85}c\u{9b}d\u{202e}e\u{2066}f\u{200b}g\u{feff}h — ✳";
+    let mut osc = b"\x1b]2;".to_vec();
+    osc.extend_from_slice(set.as_bytes());
+    osc.push(0x07);
+    w.wire.state.pane_output(PaneId(0), &osc);
+    w.wire
+        .run_in_every_pane("\u{1b}[31m\nvi\u{7f}m\u{9b}\u{202e}");
+
+    let panes = w.panes(AGENT, PanesOf::All);
+    let row = |p: &PaneInfo| (p.id, p.title.clone(), p.command.clone());
+    let named = "\u{FFFD}[31m\u{FFFD}vi\u{FFFD}m\u{FFFD}\u{FFFD}";
+    let expected = (
+        0,
+        "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}e\u{FFFD}f\u{FFFD}g\u{FFFD}h — ✳".to_owned(),
+        Some(named.to_owned()),
+    );
+    assert_eq!(panes.iter().map(row).next(), Some(expected));
+
+    let printed = w.printed(&[
+        "list-panes",
+        "-t",
+        "@0",
+        "-F",
+        "#{pane_title}|#{pane_current_command}",
+    ]);
+    let title = "a\\177b\\302\\205c\\302\\233d\u{202e}e\u{2066}f\u{200b}g\u{feff}h — ✳";
+    let command = "\\033[31m\\012vi\\177m\\302\\233\u{202e}";
+    assert_eq!(
+        printed.lines().next(),
+        Some(format!("{title}|{command}").as_str())
+    );
+}
+
 /// The scene with the default policy, within `limits`.
 fn limited(limits: Limits) -> Shelf {
     Shelf::new("", limits)

@@ -393,7 +393,9 @@ the three octal digits of each of its UTF-8 bytes: a newline is `\012` and an
 escape `\033`. A backslash in a value is printed the same way, as `\134`, so a
 script can tell `\012` the escape from a value that holds a backslash and the
 digits 012. Nothing else in a value is changed, and the format's own text is
-never escaped.
+never escaped. An agent's `list-panes` tool does not escape: in a pane's title
+and command name it gets each control, bidi formatting and zero-width
+character as U+FFFD.
 
 **Bounds.** A format is at most 1024 bytes. A listing has at most 4096 rows,
 and its text is at most 4 MiB (4,194,304 bytes). Past either bound the command

@@ -358,9 +358,11 @@ pub struct PaneInfo {
     /// The size its program last accepted.
     pub size: Size,
     /// The title the pane's program last set with OSC 0 or 2, at most 1,024
-    /// bytes; empty until it sets one.
+    /// bytes as set; empty until it sets one. The server sends each control,
+    /// bidi formatting or zero-width character in it as U+FFFD.
     pub title: String,
-    /// The foreground process's name, when known.
+    /// The foreground process's name, when known. The server sends each
+    /// control, bidi formatting or zero-width character in it as U+FFFD.
     pub command: Option<String>,
     /// The id of the process the pane started, once it has started (tmux
     /// `pane_pid`).

@@ -7,28 +7,10 @@ use flummux_protocol::{DetachReason, Size};
 use super::State;
 use crate::bindings::SessionRef;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{ClientId, Session, SessionId, Window};
+use crate::model::{ClientId, Session, SessionId, Window, is_hidden};
 
 /// The longest session or window name a person may give, in bytes.
 const MAX_NAME_BYTES: usize = 64;
-
-/// The bidirectional formatting characters of Unicode Standard Annex #9
-/// (Unicode Bidirectional Algorithm), section 2: ALM, LRM, RLM, LRE, RLE, PDF,
-/// LRO, RLO, LRI, RLI, FSI and PDI. These code points only, not all of
-/// category Cf.
-const BIDI_FORMATTING: [char; 12] = [
-    '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
-    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
-];
-
-/// The zero-width characters: ZERO WIDTH SPACE, ZERO WIDTH NON-JOINER, ZERO
-/// WIDTH JOINER, WORD JOINER and ZERO WIDTH NO-BREAK SPACE. These code points
-/// only, not all of category Cf.
-const ZERO_WIDTH: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
-
-fn is_invisible_format(c: char) -> bool {
-    BIDI_FORMATTING.contains(&c) || ZERO_WIDTH.contains(&c)
-}
 
 /// Whether `name` follows the rules every name a person gives a session or
 /// window follows: not empty, at most [`MAX_NAME_BYTES`] bytes, and no
@@ -39,11 +21,7 @@ fn is_invisible_format(c: char) -> bool {
 /// sequence and a bidi or zero-width character can make one name look like
 /// another.
 pub(super) fn is_safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && !name
-            .chars()
-            .any(|c| c.is_control() || is_invisible_format(c))
+    !name.is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(is_hidden)
 }
 
 impl State {
