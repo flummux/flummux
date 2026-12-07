@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use flummux_config::ConfigSource;
 use flummux_protocol::{
-    ClientMessage, HandshakeError, SocketError, SocketPaths, ensure_private_dir, read_message,
-    server_handshake, write_message,
+    ClientMessage, HandshakeError, ServerMessage, SocketError, SocketPaths, ensure_private_dir,
+    read_message, server_handshake, write_message,
 };
 use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
@@ -392,11 +392,12 @@ async fn connection(
     drop(pending);
     tracing::debug!(%client, "connected");
     let (read, write) = stream.into_split();
+    let (written, replies) = watch::channel(0);
     // Whichever direction ends first ends the connection: the other half is
     // dropped with it, which closes the socket.
     tokio::select! {
-        () = read_requests(client, read, &inbox) => {}
-        () = write_replies(client, write, outbox, &inbox) => {}
+        () = read_requests(client, read, &inbox, replies) => {}
+        () = write_replies(client, write, outbox, &inbox, written) => {}
     }
     if inbox.send(StateMsg::ClientGone { client }).await.is_err() {
         tracing::debug!(%client, "state already stopped");
@@ -405,16 +406,40 @@ async fn connection(
 
 /// Passes requests to the state until the client leaves or sends something
 /// unreadable.
-async fn read_requests(client: ClientId, mut read: OwnedReadHalf, inbox: &mpsc::Sender<StateMsg>) {
+///
+/// A `Command` is answered by exactly one `CommandResult`, which can carry
+/// megabytes of output. So after passing one on, the next request is read
+/// only once `replies`, the count of command results written to the socket,
+/// has caught up: a client that sends commands without reading the results
+/// has at most one result waiting in its outbox. Ends if the writer goes
+/// first.
+async fn read_requests(
+    client: ClientId,
+    mut read: OwnedReadHalf,
+    inbox: &mpsc::Sender<StateMsg>,
+    mut replies: watch::Receiver<u64>,
+) {
+    let mut commands: u64 = 0;
     loop {
         match read_message::<_, ClientMessage>(&mut read).await {
             Ok(Some(msg)) => {
+                let command = matches!(msg, ClientMessage::Command { .. });
                 if inbox
                     .send(StateMsg::ClientRequest { client, msg })
                     .await
                     .is_err()
                 {
                     return;
+                }
+                if command {
+                    commands += 1;
+                    if replies
+                        .wait_for(|&written| written >= commands)
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
             }
             Ok(None) => {
@@ -429,8 +454,9 @@ async fn read_requests(client: ClientId, mut read: OwnedReadHalf, inbox: &mpsc::
     }
 }
 
-/// Writes the client's outbox to it. Ends when the state drops the outbox,
-/// after everything already queued has been written, or when a write fails.
+/// Writes the client's outbox to it, counting in `written` each command
+/// result written. Ends when the state drops the outbox, after everything
+/// already queued has been written, or when a write fails.
 ///
 /// When it empties an outbox that had refused a message, it tells the
 /// state: `HostModes` refused then is owed to the client, and nothing else
@@ -440,11 +466,15 @@ async fn write_replies(
     mut write: OwnedWriteHalf,
     mut outbox: OutboxReceiver,
     inbox: &mpsc::Sender<StateMsg>,
+    written: watch::Sender<u64>,
 ) {
     while let Some(msg) = outbox.recv().await {
         if let Err(err) = write_message(&mut write, &msg).await {
             tracing::debug!(%client, %err, "write failed; closing the connection");
             return;
+        }
+        if matches!(msg, ServerMessage::CommandResult { .. }) {
+            written.send_modify(|count| *count += 1);
         }
         // `try_send`: a full inbox means the state has messages to handle,
         // and it renders after each of them.
@@ -478,7 +508,9 @@ mod tests {
         }
         assert_eq!(tx.send(error()), Delivery::Full);
         let client = ClientId(3);
-        tokio::spawn(async move { write_replies(client, write, outbox, &inbox).await });
+        tokio::spawn(async move {
+            write_replies(client, write, outbox, &inbox, watch::channel(0).0).await;
+        });
         for _ in 0..OUTBOX {
             read_message::<_, ServerMessage>(&mut peer)
                 .await
@@ -488,6 +520,53 @@ mod tests {
         let woken = timeout(Duration::from_secs(10), state_rx.recv()).await;
         let msg = woken.expect("woken in time").expect("inbox open");
         assert!(matches!(msg, StateMsg::OutboxDrained { client: c } if c == client));
+    }
+
+    /// Writes a `Command` for `word` to `peer`.
+    async fn send_command(peer: &mut UnixStream, word: &str) {
+        let command = ClientMessage::Command {
+            args: vec![word.to_owned()],
+            pane: None,
+        };
+        write_message(peer, &command)
+            .await
+            .expect("write a command");
+    }
+
+    /// The word of the command in `msg`, a forwarded request.
+    fn command_word(msg: StateMsg) -> String {
+        match msg {
+            StateMsg::ClientRequest {
+                msg: ClientMessage::Command { mut args, .. },
+                ..
+            } => args.remove(0),
+            other => panic!("expected a command, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_waits_for_the_reply_to_the_one_before() {
+        let (server, mut peer) = UnixStream::pair().expect("socket pair");
+        let (read, _write) = server.into_split();
+        for word in ["first", "second", "third"] {
+            send_command(&mut peer, word).await;
+        }
+        drop(peer);
+        let (inbox, mut state_rx) = mpsc::channel(INBOX);
+        let (written, replies) = watch::channel(0);
+        let reader = tokio::spawn(async move {
+            read_requests(ClientId(3), read, &inbox, replies).await;
+        });
+        let first = state_rx.recv().await.expect("the first command");
+        assert_eq!(command_word(first), "first");
+        written.send_modify(|count| *count += 1);
+        let second = state_rx.recv().await.expect("the second command");
+        assert_eq!(command_word(second), "second");
+        // The writer ends with the second reply unwritten: the reader stops
+        // without taking the third command.
+        drop(written);
+        reader.await.expect("the reader ends");
+        assert!(state_rx.try_recv().is_err(), "the third command was read");
     }
 
     #[tokio::test(start_paused = true)]
