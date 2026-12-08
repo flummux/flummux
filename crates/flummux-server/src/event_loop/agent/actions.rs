@@ -15,6 +15,7 @@ use crate::model::{PaneId, SessionId, WindowId};
 use crate::state::{Reload, Start, State};
 use flummux_protocol::excerpt;
 
+mod arrange;
 mod clients;
 mod create;
 
@@ -68,6 +69,7 @@ pub(super) fn answer(
             KillWindow => window_id(window);
             RenameSession => session_id(session), name;
             RenameWindow => window_id(window), name;
+            RotateWindow => window_id(window), down;
         }
         and {
             AgentRequest::SplitPane {
@@ -104,6 +106,12 @@ pub(super) fn answer(
                 axis,
                 focus,
             } => pane_id(pane).map(|pane| join(pane, beside, axis, focus)),
+            AgentRequest::SelectLayout { window, layout } => {
+                window_id(window).map(|window| arrange::layout(window, layout))
+            }
+            AgentRequest::SwapPane { pane, with, focus } => {
+                pane_id(pane).map(|pane| arrange::swap(state, pane, with, focus))
+            }
             AgentRequest::KillServer => Ok(Command::KillServer),
             AgentRequest::SourceFile { path } => Ok(Command::SourceFile {
                 path,
