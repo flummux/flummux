@@ -962,6 +962,9 @@ command line: see
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
+| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d` | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
+| `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
+| `client.clipboard` | `set-buffer -w` | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has

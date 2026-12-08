@@ -46,9 +46,9 @@ pub(crate) struct Buffers {
     next_auto: u64,
 }
 
-/// Why a buffer operation failed. A failed operation changes nothing.
+/// Why a paste buffer operation failed. A failed operation changes nothing.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub(crate) enum BufferError {
+pub enum BufferError {
     /// No buffer was named and there is no automatic buffer.
     #[error("no buffer")]
     NoBuffer,
@@ -56,15 +56,16 @@ pub(crate) enum BufferError {
     /// characters.
     #[error("unknown buffer: {}", excerpt(.0))]
     Unknown(String),
-    /// The name breaks the rules every name follows ([`is_safe_name`]). The
-    /// message quotes at most its first 32 characters.
+    /// The name breaks the rules a window name follows: 1 to 64 bytes, and
+    /// no control, bidi or zero-width character. The message quotes at most
+    /// its first 32 characters.
     #[error("invalid buffer name: {:?}", excerpt(.0))]
     InvalidName(String),
-    /// The write would leave a buffer holding this many bytes, more than
-    /// [`MAX_BUFFER_BYTES`].
+    /// The write would leave a buffer holding this many bytes, more than the
+    /// 1 MiB a buffer may hold.
     #[error("buffer too large: {0} bytes, at most {max}", max = MAX_BUFFER_BYTES)]
     TooLarge(usize),
-    /// [`MAX_NAMED_BUFFERS`] named buffers exist already.
+    /// The 256 named buffers there may be exist already.
     #[error(
         "too many named buffers: at most {max}; delete one with delete-buffer",
         max = MAX_NAMED_BUFFERS
@@ -190,7 +191,7 @@ impl Buffers {
             None => at,
         };
         let buffer = &mut self.list[at];
-        buffer.name = to.to_owned();
+        to.clone_into(&mut buffer.name);
         buffer.automatic = false;
         Ok(old)
     }
@@ -224,11 +225,6 @@ impl Buffers {
     /// Every buffer, newest first.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Buffer> {
         self.list.iter()
-    }
-
-    /// Whether there is no buffer.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.list.is_empty()
     }
 
     fn position(&self, name: &str) -> Option<usize> {
@@ -325,6 +321,14 @@ mod tests {
         buffers.iter().map(|b| b.name.as_str()).collect()
     }
 
+    /// A store holding only the named buffer `a`, which agent 1 wrote with
+    /// `text`.
+    fn agent_1_wrote_a(text: &str) -> Buffers {
+        let mut b = Buffers::default();
+        b.set("a", text.into(), Some(AgentId(1))).unwrap();
+        b
+    }
+
     #[test]
     fn automatic_names_count_up_and_skip_names_in_use() {
         let mut b = Buffers::default();
@@ -344,7 +348,7 @@ mod tests {
     fn empty_text_adds_nothing() {
         let mut b = Buffers::default();
         assert_eq!(b.add(String::new(), None, 50), Ok(None));
-        assert!(b.is_empty());
+        assert_eq!(b.iter().count(), 0);
     }
 
     #[test]
@@ -370,8 +374,7 @@ mod tests {
 
     #[test]
     fn a_write_moves_a_buffer_to_newest_and_replace_takes_the_writer() {
-        let mut b = Buffers::default();
-        b.set("a", "1".into(), Some(AgentId(1))).unwrap();
+        let mut b = agent_1_wrote_a("1");
         b.add("auto".into(), None, 50).unwrap();
         assert_eq!(names(&b), ["buffer0", "a"]);
         b.set("a", "2".into(), None).unwrap();
@@ -392,8 +395,7 @@ mod tests {
 
     #[test]
     fn append_keeps_the_writer_only_for_the_same_writer() {
-        let mut b = Buffers::default();
-        b.set("a", "x".into(), Some(AgentId(1))).unwrap();
+        let mut b = agent_1_wrote_a("x");
         let name = b.append(Some("a"), "y", Some(AgentId(1)), 50).unwrap();
         assert_eq!(name.as_deref(), Some("a"));
         let a = b.find("a").unwrap();
@@ -426,8 +428,7 @@ mod tests {
 
     #[test]
     fn rename_replaces_the_target_and_keeps_the_writer() {
-        let mut b = Buffers::default();
-        b.set("a", "1".into(), Some(AgentId(1))).unwrap();
+        let mut b = agent_1_wrote_a("1");
         b.set("b", "2".into(), None).unwrap();
         assert_eq!(b.rename(Some("a"), "b"), Ok("a".into()));
         let renamed = b.find("b").unwrap();

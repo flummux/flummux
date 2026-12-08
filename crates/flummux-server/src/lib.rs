@@ -26,9 +26,10 @@ mod state;
 mod testing;
 
 pub use bindings::TargetError;
+pub use buffers::BufferError;
 pub use command::{
-    Actor, Ask, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
-    DisplayText, ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget,
+    Actor, Ask, Axis, BufferRow, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
+    Direction, DisplayText, ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget,
     Requester, SessionRow, WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
 };
 pub use format::ExpandError;

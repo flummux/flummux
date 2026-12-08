@@ -13,7 +13,7 @@ pub(crate) use display::Shown;
 pub use kind::CommandKind;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
-pub use rows::{PaneFields, PaneRow, SessionRow, WindowRow};
+pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
@@ -156,6 +156,16 @@ pub enum Actor {
         /// The pane the agent runs in, if it was started from one.
         origin_pane: Option<PaneId>,
     },
+}
+
+impl Actor {
+    /// The agent this actor is, or `None` for a person.
+    pub(crate) fn agent(&self) -> Option<AgentId> {
+        match self {
+            Actor::Agent { id, .. } => Some(*id),
+            Actor::Human { .. } => None,
+        }
+    }
 }
 
 /// Who is waiting to hear how a command went, for commands whose result
@@ -396,4 +406,64 @@ pub enum Command {
         /// What ends the wait.
         until: WaitFor,
     },
+
+    /// Write a paste buffer, making it the newest. Empty text changes
+    /// nothing.
+    SetBuffer {
+        /// The buffer to replace or create; a new automatic buffer when
+        /// `None`, or with `append` the newest automatic buffer.
+        name: Option<String>,
+        /// The text to write.
+        text: String,
+        /// Whether to add `text` to the end of the buffer instead of
+        /// replacing it.
+        append: bool,
+        /// The client whose host clipboard is also given the buffer's text,
+        /// unless `set-clipboard` is `off`.
+        clipboard: Option<ClientId>,
+    },
+    /// Give a paste buffer a new name, replacing any buffer that has it.
+    RenameBuffer {
+        /// The buffer to rename; the newest automatic buffer when `None`.
+        name: Option<String>,
+        /// Its new name.
+        new_name: String,
+    },
+    /// Delete a paste buffer.
+    DeleteBuffer {
+        /// The buffer to delete; the newest automatic buffer when `None`.
+        name: Option<String>,
+    },
+    /// List the paste buffers, newest first.
+    ListBuffers,
+    /// Type a paste buffer into a pane, as typing does: a busy pane refuses
+    /// all of it. With no buffer named and none to paste, nothing happens.
+    PasteBuffer {
+        /// The pane to type into.
+        pane: PaneId,
+        /// The buffer to paste; the newest automatic buffer when `None`.
+        name: Option<String>,
+        /// Whether to delete the buffer once it is pasted.
+        delete: bool,
+        /// Whether to wrap the paste in bracketed paste markers when the
+        /// pane's program has bracketed paste mode on.
+        bracket: bool,
+        /// What each linefeed of the text is typed as.
+        separator: String,
+    },
+}
+
+impl Command {
+    /// What copying `text` on `client` runs: a new automatic buffer holding
+    /// `text`, also sent to `client`'s host clipboard unless `set-clipboard`
+    /// is `off`. The one way copy mode hands over what it copied.
+    #[must_use]
+    pub fn copy(client: ClientId, text: String) -> Command {
+        Command::SetBuffer {
+            name: None,
+            text,
+            append: false,
+            clipboard: Some(client),
+        }
+    }
 }

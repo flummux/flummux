@@ -427,6 +427,86 @@ fn rows_waiting() -> Vec<Row> {
     ]
 }
 
+fn rows_setting_buffers() -> Vec<Row> {
+    let set = |name: Option<&str>, text: &str, append, clipboard| Command::SetBuffer {
+        name: name.map(str::to_owned),
+        text: text.to_owned(),
+        append,
+        clipboard,
+    };
+    let rename = |name: Option<&str>| Command::RenameBuffer {
+        name: name.map(str::to_owned),
+        new_name: "m".into(),
+    };
+    vec![
+        (
+            set(None, "x", false, None),
+            vec![],
+            "set-buffer a new automatic buffer to \"x\"",
+        ),
+        (
+            set(Some("n"), "a\nb", false, Some(ClientId(3))),
+            vec![CommandKind::ClientClipboard],
+            "set-buffer \"n\" to \"a^Jb\", and sets the clipboard, and needs client.clipboard",
+        ),
+        (
+            set(Some("n"), "c", true, None),
+            vec![],
+            "set-buffer \"n\": appends \"c\"",
+        ),
+        (
+            set(None, "c", true, None),
+            vec![],
+            "set-buffer the newest automatic buffer: appends \"c\"",
+        ),
+        (
+            rename(Some("n")),
+            vec![],
+            "set-buffer \"n\": renames it to \"m\"",
+        ),
+        (
+            rename(None),
+            vec![],
+            "set-buffer the newest automatic buffer: renames it to \"m\"",
+        ),
+    ]
+}
+
+fn rows_using_buffers() -> Vec<Row> {
+    let paste = |pane, name: Option<&str>, delete, bracket, separator: &str| Command::PasteBuffer {
+        pane,
+        name: name.map(str::to_owned),
+        delete,
+        bracket,
+        separator: separator.to_owned(),
+    };
+    vec![
+        (
+            Command::DeleteBuffer {
+                name: Some("n".into()),
+            },
+            vec![],
+            "delete-buffer \"n\"",
+        ),
+        (
+            Command::DeleteBuffer { name: None },
+            vec![],
+            "delete-buffer the newest automatic buffer",
+        ),
+        (Command::ListBuffers, vec![], "list-buffers"),
+        (
+            paste(P1, Some("n"), true, true, "\r"),
+            vec![CommandKind::BufferRead, CommandKind::BufferWrite],
+            "paste-buffer %1 (vim): \"n\", each newline as \"^M\", bracketed if the program asks, then deletes it, and needs buffer.read, and needs buffer.write",
+        ),
+        (
+            paste(P0, None, false, false, "\n"),
+            vec![],
+            "paste-buffer %0 (zsh): the newest automatic buffer, each newline as \"^J\"",
+        ),
+    ]
+}
+
 #[test]
 fn each_kind_is_described_in_one_shape() {
     let h = setup();
@@ -439,6 +519,8 @@ fn each_kind_is_described_in_one_shape() {
         rows_acting(),
         rows_reading(),
         rows_waiting(),
+        rows_setting_buffers(),
+        rows_using_buffers(),
     ]
     .concat();
     for (cmd, asks, line) in all {

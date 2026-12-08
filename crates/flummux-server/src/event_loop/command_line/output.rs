@@ -48,7 +48,11 @@ pub(super) fn output(
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
-        | Outcome::WaitStarted { .. } => Ok(String::new()),
+        | Outcome::WaitStarted { .. }
+        | Outcome::BufferSet { .. }
+        | Outcome::BufferRenamed
+        | Outcome::BufferDeleted
+        | Outcome::BuffersListed { .. } => Ok(String::new()),
 
         Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, limit),
         Outcome::WindowsListed { scope, rows } => {

@@ -11,6 +11,9 @@ use crate::model::{PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
 
+/// The buffer a paste buffer command that names none uses.
+const NEWEST_BUFFER: &str = "the newest automatic buffer";
+
 /// What a zoom is said to do. It names no direction: the window may be
 /// zoomed or unzoomed by someone else before the person answers, and the
 /// command toggles whatever it finds.
@@ -203,6 +206,60 @@ fn arguments(cmd: &Command) -> Option<String> {
         } => " of every session".to_owned(),
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
+        _ => return buffer_detail(cmd),
+    };
+    Some(text)
+}
+
+/// What a paste buffer command carries, in words: the buffer it uses, the
+/// text it writes and how it pastes; `None` for any other command.
+fn buffer_detail(cmd: &Command) -> Option<String> {
+    let which = |name: &Option<String>| {
+        name.as_deref()
+            .map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
+    };
+    let text = match cmd {
+        Command::SetBuffer {
+            name,
+            text,
+            append,
+            clipboard,
+        } => {
+            let set = match (name, append) {
+                (_, true) => format!(" {}: appends {}", which(name), quoted(text)),
+                (Some(name), false) => format!(" {} to {}", quoted(name), quoted(text)),
+                (None, false) => format!(" a new automatic buffer to {}", quoted(text)),
+            };
+            let copies = if clipboard.is_some() {
+                ", and sets the clipboard"
+            } else {
+                ""
+            };
+            format!("{set}{copies}")
+        }
+        Command::RenameBuffer { name, new_name } => {
+            format!(" {}: renames it to {}", which(name), quoted(new_name))
+        }
+        Command::DeleteBuffer { name } => format!(" {}", which(name)),
+        Command::PasteBuffer {
+            name,
+            delete,
+            bracket,
+            separator,
+            ..
+        } => {
+            let bracketed = if *bracket {
+                ", bracketed if the program asks"
+            } else {
+                ""
+            };
+            let deletes = if *delete { ", then deletes it" } else { "" };
+            let newline = quoted(separator);
+            format!(
+                ": {}, each newline as {newline}{bracketed}{deletes}",
+                which(name)
+            )
+        }
         _ => return None,
     };
     Some(text)
@@ -295,7 +352,10 @@ fn tool(cmd: &Command) -> String {
         CommandKind::AttachClient => "attach-client",
         CommandKind::DetachClient => "detach-client",
         CommandKind::ResizeClient => "resize-client",
-        CommandKind::SendInput => "send-keys",
+        CommandKind::SendInput => match cmd {
+            Command::PasteBuffer { .. } => "paste-buffer",
+            _ => "send-keys",
+        },
         CommandKind::SplitPane => "split-window",
         CommandKind::NewWindow => "new-window",
         CommandKind::SelectPane => "select-pane",
@@ -325,6 +385,12 @@ fn tool(cmd: &Command) -> String {
             Command::WaitPane { .. } => "wait-for-output",
             _ => return kind.to_string(),
         },
+        CommandKind::BufferWrite => match cmd {
+            Command::DeleteBuffer { .. } => "delete-buffer",
+            _ => "set-buffer",
+        },
+        CommandKind::BufferRead => "list-buffers",
+        CommandKind::ClientClipboard => return kind.to_string(),
     };
     name.to_owned()
 }

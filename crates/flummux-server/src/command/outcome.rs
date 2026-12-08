@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 
 use super::{
-    Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
+    BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
     WindowScope,
 };
 use crate::bindings::TargetError;
 use crate::format::ExpandError;
+use crate::buffers::BufferError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
@@ -140,6 +141,24 @@ pub enum Outcome {
         /// The foreground it watches for an exit, when it ends on one.
         exit: Option<ExitWatch>,
     },
+
+    /// A paste buffer was written.
+    BufferSet {
+        /// The buffer's name; `None` when the text was empty and nothing
+        /// changed.
+        name: Option<String>,
+        /// Whether its text was sent to a client's host clipboard.
+        clipboard: bool,
+    },
+    /// A paste buffer was renamed.
+    BufferRenamed,
+    /// A paste buffer was deleted.
+    BufferDeleted,
+    /// The paste buffers.
+    BuffersListed {
+        /// One row per buffer, newest first.
+        rows: Vec<BufferRow>,
+    },
 }
 
 /// A command the policy asks the user about, and the kinds it asks for, in
@@ -239,6 +258,12 @@ pub enum CommandError {
     /// A `-t` target's text names nothing.
     #[error(transparent)]
     Target(#[from] TargetError),
+    /// A paste buffer could not be found, named or written.
+    #[error(transparent)]
+    Buffer(#[from] BufferError),
+    /// The command needs an attached client and there is none.
+    #[error("no client attached")]
+    NoClient,
 
     /// A listing would have more than `limit` rows.
     #[error(

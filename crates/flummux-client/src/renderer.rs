@@ -716,6 +716,14 @@ mod tests {
         probe.written(2).await;
     }
 
+    /// Unblocks the writer for one wake, checks that the wake wrote
+    /// `written` after the alternate-screen entry, then closes.
+    async fn assert_one_wake_writes(r: &mut Renderer, probe: &mut Probe, written: &str) {
+        release_one_wake(probe).await;
+        assert_eq!(probe.output(), format!("\x1b[?1049h{written}"));
+        closed(r, probe, None).await;
+    }
+
     /// Closes, unblocks the writer, and returns all it was given.
     async fn closed(
         r: &mut Renderer,
@@ -785,9 +793,8 @@ mod tests {
             motion: true,
         };
         assert_eq!(r.pending_host_modes(), Some(last));
-        release_one_wake(&mut probe).await;
-        assert_eq!(probe.output(), format!("\x1b[?1049h{MOUSE_ON}\x1b[?1003h"));
-        closed(&mut r, &mut probe, None).await;
+        let modes = format!("{MOUSE_ON}\x1b[?1003h");
+        assert_one_wake_writes(&mut r, &mut probe, &modes).await;
     }
 
     #[tokio::test]
@@ -950,9 +957,7 @@ mod tests {
     async fn a_clipboard_alone_is_written() {
         let (mut r, mut probe) = blocked().await;
         r.clipboard("hi".to_owned());
-        release_one_wake(&mut probe).await;
-        assert_eq!(probe.output(), "\x1b[?1049h\x1b]52;c;aGk=\x07");
-        closed(&mut r, &mut probe, None).await;
+        assert_one_wake_writes(&mut r, &mut probe, "\x1b]52;c;aGk=\x07").await;
     }
 
     #[tokio::test]

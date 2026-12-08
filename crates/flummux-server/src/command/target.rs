@@ -32,9 +32,9 @@ impl fmt::Display for CommandTarget {
 
 impl Command {
     /// The object this command acts on; `None` for a command that makes a
-    /// new session, reloads the configuration, stops the server or lists
-    /// everything. A listing names the session or window whose contents it
-    /// lists. `State::authorize` checks the owner of a
+    /// new session, reloads the configuration, stops the server, lists
+    /// everything or acts on paste buffers alone. A listing names the session
+    /// or window whose contents it lists, and a paste the pane it types into. `State::authorize` checks the owner of a
     /// [`CommandTarget::Pane`] target, except for a split, judges
     /// `ZoomPane`, whose target is a window, by the owners of the panes the
     /// zoom changes, and judges the session and window kills and renames by
@@ -49,7 +49,8 @@ impl Command {
             | Self::BreakPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
-            | Self::WaitPane { pane, .. } => Some(CommandTarget::Pane(*pane)),
+            | Self::WaitPane { pane, .. }
+            | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
             | Self::ZoomPane { window }
             | Self::KillWindow { window }
@@ -69,7 +70,11 @@ impl Command {
             Self::NewSession { .. }
             | Self::SourceFile { .. }
             | Self::KillServer
-            | Self::ListSessions => None,
+            | Self::ListSessions
+            | Self::SetBuffer { .. }
+            | Self::RenameBuffer { .. }
+            | Self::DeleteBuffer { .. }
+            | Self::ListBuffers => None,
         }
     }
 }
@@ -276,6 +281,39 @@ mod tests {
         ]
     }
 
+    fn buffer_cases() -> Cases {
+        vec![
+            (
+                Command::SetBuffer {
+                    name: Some("n".into()),
+                    text: "x".into(),
+                    append: false,
+                    clipboard: Some(ClientId(3)),
+                },
+                None,
+            ),
+            (
+                Command::RenameBuffer {
+                    name: None,
+                    new_name: "n".into(),
+                },
+                None,
+            ),
+            (Command::DeleteBuffer { name: None }, None),
+            (Command::ListBuffers, None),
+            (
+                Command::PasteBuffer {
+                    pane: PaneId(2),
+                    name: None,
+                    delete: true,
+                    bracket: true,
+                    separator: "\r".into(),
+                },
+                Some("%2"),
+            ),
+        ]
+    }
+
     #[test]
     fn every_command_names_its_target() {
         let cases = [
@@ -283,9 +321,10 @@ mod tests {
             pane_and_window_cases(),
             kill_and_rename_cases(),
             read_cases(),
+            buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 31, "one case per command and scope");
+        assert_eq!(cases.len(), 36, "one case per command and scope");
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");

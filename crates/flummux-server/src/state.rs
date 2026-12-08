@@ -6,6 +6,7 @@ use std::sync::Arc;
 use flummux_config::ConfigSource;
 use flummux_protocol::Size;
 
+use crate::buffers::Buffers;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
@@ -52,6 +53,7 @@ mod agents;
 mod aim;
 mod arrange;
 mod authorize;
+mod buffers;
 mod capture;
 mod describe;
 mod events;
@@ -180,6 +182,8 @@ pub(crate) struct State {
     capture_cells: usize,
     /// How many rows one listing may have.
     listing_rows: usize,
+    /// The paste buffers, which outlive every session and client.
+    buffers: Buffers,
 }
 
 impl State {
@@ -221,6 +225,7 @@ impl State {
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
             listing_rows: MAX_LISTING_ROWS,
+            buffers: Buffers::default(),
         }
     }
 
@@ -301,16 +306,7 @@ impl State {
             Command::AttachClient { client, target } => self.attach_client(client, target),
             Command::DetachClient { client } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
-            Command::SendInput { pane, bytes, typed } => {
-                let sent = self.send_input(pane, bytes)?;
-                if typed {
-                    self.return_to_live(pane);
-                }
-                if matches!(actor, Actor::Agent { .. }) {
-                    self.restart_pulse(pane);
-                }
-                Ok(sent)
-            }
+            Command::SendInput { pane, bytes, typed } => self.type_input(actor, pane, bytes, typed),
             Command::SplitPane {
                 pane,
                 axis,
@@ -359,6 +355,25 @@ impl State {
                 escapes,
             } => self.capture_pane(pane, range, escapes),
             Command::WaitPane { pane, until } => self.wait_pane(pane, until),
+
+            Command::SetBuffer {
+                name,
+                text,
+                append,
+                clipboard,
+            } => self.set_buffer(actor, name, text, append, clipboard),
+            Command::RenameBuffer { name, new_name } => {
+                self.rename_buffer(name.as_deref(), &new_name)
+            }
+            Command::DeleteBuffer { name } => self.delete_buffer(name.as_deref()),
+            Command::ListBuffers => Ok(self.list_buffers()),
+            Command::PasteBuffer {
+                pane,
+                name,
+                delete,
+                bracket,
+                separator,
+            } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
         }
     }
 

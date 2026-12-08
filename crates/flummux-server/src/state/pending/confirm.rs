@@ -14,7 +14,7 @@ use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget};
 use crate::floating::{Content, Ending, Float, MAX_BODY_CHARS, Opener};
 use crate::keys::{Key, KeyCode, Mods};
-use crate::model::{AgentId, ClientId, PaneId};
+use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
 use crate::state::authorize::Confirmed;
@@ -143,14 +143,6 @@ fn names(kinds: &[CommandKind]) -> String {
     names.join(", ")
 }
 
-/// The agent `actor` is, if it is one.
-fn agent_of(actor: &Actor) -> Option<AgentId> {
-    match actor {
-        Actor::Agent { id, .. } => Some(*id),
-        Actor::Human { .. } => None,
-    }
-}
-
 /// Logs that the confirmation of `kinds` for `actor`, asked of `client` if
 /// it was, ended as `how`.
 fn log_ended(
@@ -160,7 +152,7 @@ fn log_ended(
     how: &dyn fmt::Display,
 ) {
     tracing::info!(
-        agent = agent_of(actor).map(tracing::field::display),
+        agent = actor.agent().map(tracing::field::display),
         kinds = %names(kinds),
         client = client.map(tracing::field::display),
         how = %how,
@@ -282,7 +274,7 @@ impl State {
         if let Some(waiting) = self.pending.find_mut(|c: &Confirmation| c.prompt == prompt) {
             waiting.asked = Some(client);
         }
-        let agent = agent_of(&actor);
+        let agent = actor.agent();
         tracing::info!(
             agent = agent.map(tracing::field::display),
             label = agent.and_then(|agent| self.agent_label(agent)),

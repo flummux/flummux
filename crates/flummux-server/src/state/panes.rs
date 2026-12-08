@@ -23,6 +23,26 @@ impl State {
         }
     }
 
+    /// Types `bytes` into `pane` as `actor`: when `typed`, as a person types,
+    /// which returns a scrolled pane to live output, and as an agent, which
+    /// pulses the pane's border.
+    pub(super) fn type_input(
+        &mut self,
+        actor: &Actor,
+        pane: PaneId,
+        bytes: Vec<u8>,
+        typed: bool,
+    ) -> Result<Outcome, CommandError> {
+        let sent = self.send_input(pane, bytes)?;
+        if typed {
+            self.return_to_live(pane);
+        }
+        if matches!(actor, Actor::Agent { .. }) {
+            self.restart_pulse(pane);
+        }
+        Ok(sent)
+    }
+
     /// How many bytes of typed input a pane's backlog holds: a write larger
     /// than this is refused even by an empty backlog.
     pub(crate) fn input_backlog(&self) -> usize {
