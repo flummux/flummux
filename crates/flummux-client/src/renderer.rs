@@ -2,13 +2,15 @@
 //!
 //! Writes to a terminal block while it is not reading, so they happen on their
 //! own OS thread and the async loop only ever takes a lock that the thread
-//! never holds while writing. The loop's pending work is two slots, never a
-//! queue: the unpainted frame, into which newer frames are folded, and the
-//! latest host modes. Both are states the terminal only needs the latest of,
-//! so however long the terminal stalls, the client holds at most two screens
-//! of cells and one mode value.
+//! never holds while writing. The loop's pending work is three slots, never a
+//! queue: the unpainted frame, into which newer frames are folded, the latest
+//! host modes and the latest clipboard text. Each is a state the terminal
+//! only needs the latest of, so however long the terminal stalls, the client
+//! holds at most two screens of cells, one mode value and one clipboard
+//! text.
 
 use crate::AttachOutcome;
+use crate::clipboard::osc52;
 use crate::exit_line::write_exit_line;
 use crate::fold::fold;
 use crate::paint::Painter;
@@ -43,6 +45,8 @@ struct Slots {
     host_modes: Option<HostModes>,
     /// The frame not yet painted, with every later frame folded in.
     frame: Option<FrameUpdate>,
+    /// Clipboard text not yet written; only the latest.
+    clipboard: Option<String>,
     /// Set by [`Renderer::close`].
     closing: Option<Closing>,
     /// The write error the thread ended with.
@@ -59,7 +63,10 @@ impl Slots {
 
     /// Whether the thread has something to do.
     fn has_work(&self) -> bool {
-        self.closing.is_some() || self.host_modes.is_some() || self.frame.is_some()
+        self.closing.is_some()
+            || self.host_modes.is_some()
+            || self.frame.is_some()
+            || self.clipboard.is_some()
     }
 }
 
@@ -101,6 +108,7 @@ impl Shared {
         match &slots.closing {
             Some(closing) => Work::Close(closing.clone()),
             None => Work::Paint {
+                clipboard: slots.clipboard.take(),
                 host_modes: slots.host_modes.take(),
                 frame: slots.frame.take(),
             },
@@ -110,8 +118,10 @@ impl Shared {
 
 /// One wake's work for the paint thread.
 enum Work {
-    /// Write the host modes, if any, then paint the frame, if any.
+    /// Write the clipboard text, if any, then the host modes, if any, then
+    /// paint the frame, if any.
     Paint {
+        clipboard: Option<String>,
         host_modes: Option<HostModes>,
         frame: Option<FrameUpdate>,
     },
@@ -208,10 +218,21 @@ impl Renderer {
         });
     }
 
-    /// Drops the frame and host modes not yet written and has the thread
-    /// write the teardown, after any write it has already started: every mode
-    /// off, leave the alternate screen, show the cursor, then `exit_line` if
-    /// given. A second call does nothing.
+    /// Puts `text` in the clipboard slot, replacing text not yet written, for
+    /// the thread to write to the host terminal's clipboard before the next
+    /// frame. Does nothing once closed.
+    pub(crate) fn clipboard(&self, text: String) {
+        self.shared.update(|slots| {
+            if slots.open() {
+                slots.clipboard = Some(text);
+            }
+        });
+    }
+
+    /// Drops the frame, host modes and clipboard text not yet written and has
+    /// the thread write the teardown, after any write it has already started:
+    /// every mode off, leave the alternate screen, show the cursor, then
+    /// `exit_line` if given. A second call does nothing.
     pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
             if slots.open() {
@@ -220,6 +241,7 @@ impl Renderer {
                 });
                 slots.host_modes = None;
                 slots.frame = None;
+                slots.clipboard = None;
             }
         });
     }
@@ -376,7 +398,14 @@ fn serve<W: Write>(
     let _ = entered.send(());
     loop {
         match shared.next_work() {
-            Work::Paint { host_modes, frame } => {
+            Work::Paint {
+                clipboard,
+                host_modes,
+                frame,
+            } => {
+                if let Some(text) = clipboard {
+                    osc52(&text, buf);
+                }
                 if let Some(modes) = host_modes {
                     painter.set_host_modes(buf, modes.mouse, modes.focus_events, modes.motion)?;
                 }
@@ -900,5 +929,40 @@ mod tests {
         assert!(!probe.writer_dropped());
         probe.release();
         probe.released_writer().await;
+    }
+
+    #[tokio::test]
+    async fn only_the_latest_clipboard_is_written_before_the_frame() {
+        let (mut r, mut probe) = blocked().await;
+        r.clipboard("one".to_owned());
+        r.clipboard("two".to_owned());
+        r.frame(full_frame("x"));
+        release_one_wake(&mut probe).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert_eq!(out.matches("\x1b]52;c;dHdv\x07").count(), 1, "{out:?}");
+        assert!(!out.contains("b25l"), "{out:?}");
+        let clipboard = out.find("\x1b]52").expect("clipboard written");
+        assert!(clipboard < out.find("\x1b[?2026h").unwrap(), "{out:?}");
+        assert!(out.contains("\x1b[1;1Hx"), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_clipboard_alone_is_written() {
+        let (mut r, mut probe) = blocked().await;
+        r.clipboard("hi".to_owned());
+        release_one_wake(&mut probe).await;
+        assert_eq!(probe.output(), "\x1b[?1049h\x1b]52;c;aGk=\x07");
+        closed(&mut r, &mut probe, None).await;
+    }
+
+    #[tokio::test]
+    async fn a_close_drops_a_pending_clipboard() {
+        let (mut r, mut probe) = blocked().await;
+        r.clipboard("x".to_owned());
+        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        assert!(!out.contains("\x1b]52"), "{out:?}");
+        assert!(out.ends_with(TEARDOWN_END), "{out:?}");
+        r.clipboard("y".to_owned());
+        assert!(r.shared.lock().clipboard.is_none());
     }
 }

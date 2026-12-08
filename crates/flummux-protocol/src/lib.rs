@@ -31,7 +31,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;
