@@ -63,7 +63,9 @@ impl ReloadEnv {
 
 impl State {
     /// Queues a read of the file `path` names. Nothing changes until the
-    /// result arrives through [`State::config_loaded`].
+    /// result arrives through [`State::config_loaded`]. A reload already
+    /// queued is superseded: its requester, and any agent waiting for it, is
+    /// told so.
     pub(super) fn source_file(
         &mut self,
         path: Option<&Path>,
@@ -77,7 +79,9 @@ impl State {
             path: source.path.clone(),
         };
         if let Some(older) = self.pending_reload.replace(pending) {
-            self.report(older.requester, Err(SUPERSEDED.to_owned()));
+            let superseded = Err(SUPERSEDED.to_owned());
+            self.answer_reloads(&superseded);
+            self.report(older.requester, superseded);
         }
         self.effects.push(Effect::LoadConfig { seq, source });
         Ok(Outcome::ReloadQueued)
@@ -124,7 +128,8 @@ impl State {
 
     /// Handles the result of load `seq`. Only the latest request counts, so
     /// a slow older read cannot replace a newer one's configuration. A
-    /// failed load is logged and changes nothing.
+    /// failed load is logged and changes nothing. Its requester, and every
+    /// agent waiting for it, hears how it went.
     pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, LoadError>) {
         if seq != self.reloads_issued {
             tracing::debug!(
@@ -146,6 +151,7 @@ impl State {
             Ok(()) => Ok(format!("Reloaded {}", path.display())),
             Err(error) => Err(error.to_string()),
         };
+        self.answer_reloads(&result);
         self.report(requester, result);
     }
 

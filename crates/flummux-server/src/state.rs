@@ -76,7 +76,7 @@ use output::Backlog;
 #[cfg(test)]
 pub(crate) use pending::Probe;
 pub(crate) use pending::{
-    Awaiting, Matcher, PendingReplies, Start, StartReply, Then, Ticket, WaitReport,
+    Awaiting, Matcher, PendingReplies, Reload, Start, StartReply, Then, Ticket, WaitReport,
 };
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;

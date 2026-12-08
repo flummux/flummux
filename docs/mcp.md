@@ -252,7 +252,9 @@ or `"any"`. `pane.input` is not in the lists: naming it there is an error.
 `source-file` reloads the config, which can change the very policy that
 governs the agent, so it is never allowed outright. It can be put in
 `request` and then needs your `y` each time, and the prompt shows the end of
-the file's path. This is refused when the config loads:
+the file's path. The call returns once the file has been read and applied,
+or with why it was not, so the agent's next call runs under the new policy.
+This is refused when the config loads:
 
 ```toml-invalid
 [agents]

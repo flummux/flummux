@@ -12,8 +12,9 @@ use super::wire::Wire;
 use super::*;
 use crate::floating::tests::{Y, float};
 use crate::floating::{ANSWER_GUARD, Opener};
+use crate::settings::{LoadError, ServerConfig};
 use crate::state::Effect;
-use crate::testing::config_from;
+use crate::testing::{config_from, load_error};
 
 /// The person's client, attached to session `w`.
 const PERSON: u64 = 1;
@@ -538,26 +539,106 @@ fn reloads(effects: &[Effect]) -> bool {
         .any(|effect| matches!(effect, Effect::LoadConfig { .. }))
 }
 
+/// The `[agents]` lines that ask about `config.reload`.
+const REQUEST_RELOAD: &str = "request = [\"config.reload\"]";
+
+/// An agent's request to reload `/c.toml`.
+fn reload_c() -> AgentRequest {
+    AgentRequest::SourceFile {
+        path: Some("/c.toml".into()),
+    }
+}
+
+/// The number of the reload `effects` queue, if they queue one.
+fn reload_queued(effects: &[Effect]) -> Option<u64> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::LoadConfig { seq, .. } => Some(*seq),
+        _ => None,
+    })
+}
+
+/// Asks for reload `id` from the agent, has the person allow it, and
+/// returns the number of the reload it queued.
+fn allowed_reload(s: &mut Scene, id: u64) -> u64 {
+    s.send(AGENT, id, reload_c());
+    s.answer(PERSON, b"y");
+    reload_queued(&s.wire.state.take_effects()).expect("y queues the reload")
+}
+
+/// Delivers the result of reload `seq`.
+fn load(s: &mut Scene, seq: u64, result: Result<ServerConfig, LoadError>) {
+    s.wire.state.handle(StateMsg::ConfigLoaded {
+        seq,
+        result: Box::new(result),
+    });
+}
+
 #[test]
 fn config_reload_runs_only_after_y() {
-    let mut s = Scene::new("request = [\"config.reload\"]");
-    let reload = || AgentRequest::SourceFile {
-        path: Some("/c.toml".into()),
-    };
-    s.send(AGENT, 1, reload());
+    let mut s = Scene::new(REQUEST_RELOAD);
+    s.send(AGENT, 1, reload_c());
     assert_eq!(s.prompts(PERSON), [body("source-file \"/c.toml\"", 0)]);
     assert!(!reloads(&s.wire.state.take_effects()));
     s.answer(PERSON, b"y");
+    let seq = reload_queued(&s.wire.state.take_effects()).expect("y queues the reload");
+    load(
+        &mut s,
+        seq,
+        Ok(config_from(&format!("[agents]\n{REQUEST_RELOAD}\n"))),
+    );
     assert_eq!(s.replies(AGENT), [done(1)]);
-    assert!(reloads(&s.wire.state.take_effects()));
 
     s.input(PERSON, b"\x02d");
-    s.send(AGENT, 2, reload());
+    s.send(AGENT, 2, reload_c());
     let nobody = "config.reload denied: needs the user's confirmation, and no client is \
                   attached to ask";
     assert_eq!(s.replies(AGENT), [denied(2, nobody)]);
     assert!(!reloads(&s.wire.state.take_effects()));
     s.assert_no_prompt();
+}
+
+#[test]
+fn a_confirmed_reload_is_answered_once_the_file_is_applied_or_failed() {
+    let mut s = Scene::new(REQUEST_RELOAD);
+    let seq = allowed_reload(&mut s, 1);
+    assert_eq!(s.replies(AGENT), [], "answered before the file was read");
+    load(
+        &mut s,
+        seq,
+        Ok(config_from(&format!("[agents]\n{REQUEST_RELOAD}\n"))),
+    );
+    assert_eq!(s.replies(AGENT), [done(1)]);
+
+    let seq = allowed_reload(&mut s, 2);
+    load(&mut s, seq, Err(load_error("/c.toml")));
+    let failed = load_error("/c.toml").to_string();
+    assert_eq!(s.replies(AGENT), [(2, Err(failed))]);
+}
+
+#[test]
+fn a_reload_replaced_by_a_later_one_is_answered_superseded() {
+    let mut s = Scene::new(REQUEST_RELOAD);
+    let first = allowed_reload(&mut s, 1);
+    let second = allowed_reload(&mut s, 2);
+    let superseded = "superseded by a later source-file".to_owned();
+    assert_eq!(s.replies(AGENT), [(1, Err(superseded))]);
+    load(&mut s, first, Ok(config_from("")));
+    assert_eq!(s.replies(AGENT), [], "a stale result answers nothing");
+    load(&mut s, second, Ok(config_from("")));
+    assert_eq!(s.replies(AGENT), [done(2)]);
+}
+
+#[test]
+fn a_reload_cancelled_or_stopped_before_its_file_is_read_is_answered() {
+    let mut s = Scene::new(REQUEST_RELOAD);
+    allowed_reload(&mut s, 1);
+    s.send(AGENT, 2, AgentRequest::Cancel { id: 1 });
+    let cancelled = "request cancelled".to_owned();
+    assert_eq!(s.replies(AGENT), [(1, Err(cancelled)), done(2)]);
+
+    allowed_reload(&mut s, 3);
+    s.wire.state.handle(StateMsg::Shutdown);
+    assert_eq!(s.replies(AGENT), [(3, Err("server exited".to_owned()))]);
 }
 
 #[test]

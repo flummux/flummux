@@ -12,6 +12,7 @@
 //! kinds and a new kind changes nothing here.
 
 mod confirm;
+mod reload;
 mod start;
 mod wait;
 
@@ -26,6 +27,7 @@ use super::reload::SERVER_EXITED;
 use crate::model::{ClientId, PaneId};
 
 pub(crate) use confirm::Then;
+pub(crate) use reload::Reload;
 pub(crate) use start::{Start, StartReply};
 pub(crate) use wait::{Matcher, WaitReport};
 
