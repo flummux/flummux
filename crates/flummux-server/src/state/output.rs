@@ -106,6 +106,7 @@ impl State {
         let epoch = target.screen.sync_epoch();
         let fed = target.screen.feed_within(bytes, budget);
         let clipboard = target.screen.take_clipboard();
+        let named = target.screen.take_window_name();
         let held = target.screen.sync_open();
         let began = target.screen.sync_epoch() != epoch;
         target.sync_since = match target.sync_since {
@@ -136,6 +137,9 @@ impl State {
         }
         if let Some(text) = clipboard {
             self.pane_clipboard(pane, text);
+        }
+        if let Some(name) = named {
+            self.program_named(loc.window, &name);
         }
         Some(fed.consumed)
     }

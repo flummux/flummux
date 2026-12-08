@@ -88,6 +88,9 @@ pub(crate) trait Screen: Send {
     /// The text the pane's program put on the clipboard (OSC 52) since the
     /// last take, the newest if it set it more than once.
     fn take_clipboard(&mut self) -> Option<String>;
+    /// The name the pane's program set with `ESC k` since the last call, if
+    /// it finished one; the latest wins.
+    fn take_window_name(&mut self) -> Option<String>;
     /// Whether the view is held back by a synchronized update that has not
     /// ended.
     fn sync_open(&self) -> bool;

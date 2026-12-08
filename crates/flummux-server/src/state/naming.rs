@@ -73,6 +73,28 @@ impl State {
         }
     }
 
+    /// Applies the name a program in one of `window`'s panes set with
+    /// `ESC k`. Nothing happens while `allow-rename` is off. A name renames
+    /// the window to [`visible_label`] of it, and nothing renames it
+    /// automatically from then on; an empty one gives the name back to the
+    /// active pane's command.
+    pub(in crate::state) fn program_named(&mut self, window: WindowId, name: &str) {
+        if !self.config.naming.allow_rename {
+            return;
+        }
+        let Ok((_, found)) = self.window_by_id_mut(window) else {
+            return;
+        };
+        if name.is_empty() {
+            found.automatic = true;
+            found.named_for = None;
+        } else {
+            found.name = visible_label(name);
+            found.automatic = false;
+            found.name_due = None;
+        }
+    }
+
     /// The earliest moment a window's name is checked.
     pub(crate) fn name_deadline(&self) -> Option<Instant> {
         self.sessions
@@ -209,6 +231,79 @@ mod tests {
         names_after(&mut h, b"x");
         assert_eq!(h.state.next_deadline(), None);
         assert_eq!(h.window_of(0).name, "sh");
+    }
+
+    #[test]
+    fn esc_k_renames_only_while_allow_rename_is_on() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.pane_output(P0, b"\x1bkignored\x1b\\");
+        assert_eq!(h.window_of(0).name, "sh");
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.allow_rename = true);
+        h.state.pane_output(P0, b"\x1b]2;a title\x07");
+        assert_eq!(
+            h.window_of(0).name,
+            "sh",
+            "OSC 2 names the pane, not the window"
+        );
+        h.state.pane_output(P0, b"\x1bkbuild\x1b[0m\x1b\\");
+        assert_eq!(h.window_of(0).name, "build");
+        assert!(!h.window_of(0).automatic);
+        h.state.pane_output(P0, b"\x1bka\nb\x1b\\");
+        assert_eq!(h.window_of(0).name, "ab");
+        h.state.pane_output(P0, "\x1bka\u{202e}b\x1b\\".as_bytes());
+        assert_eq!(h.window_of(0).name, "a\u{FFFD}b");
+        h.state
+            .pane_output(P0, "\x1bk\u{e9}\u{1f642}\x1b\\".as_bytes());
+        assert_eq!(h.window_of(0).name, "\u{e9}\u{FFFD}");
+    }
+
+    #[test]
+    fn an_esc_k_name_is_cut_to_a_label() {
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.allow_rename = true);
+        h.state
+            .pane_output(P0, format!("\x1bk{}\x1b\\", "x".repeat(500)).as_bytes());
+        assert_eq!(h.window_of(0).name, "x".repeat(32));
+    }
+
+    #[test]
+    fn a_name_set_while_allow_rename_is_off_is_gone() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.pane_output(P0, b"\x1bklate\x1b\\");
+        h.state.apply_config(
+            ServerConfig::resolve(
+                &flummux_config::parse("[options]\nallow-rename = true").unwrap(),
+                Some("/bin/sh"),
+            )
+            .unwrap(),
+        );
+        h.state.pane_output(P0, b"x");
+        assert_eq!(h.window_of(0).name, "sh");
+    }
+
+    #[test]
+    fn an_empty_esc_k_gives_the_name_back_to_the_command() {
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.allow_rename = true);
+        h.state.pane_output(P0, b"\x1bkfixed\x1b\\");
+        *h.foreground.lock().unwrap() = Some("make".into());
+        names_after(&mut h, b"x");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "fixed", "a program's name stays");
+        names_after(&mut h, b"\x1bk\x1b\\");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "make");
+    }
+
+    #[test]
+    fn any_pane_of_the_window_may_name_it_and_a_hidden_one_too() {
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.allow_rename = true);
+        let p1 = h.split(0, Axis::LeftRight, false);
+        h.state.pane_output(p1, b"\x1bkside\x1b\\");
+        assert_eq!(h.window_of(0).name, "side");
+        let (_, pane) = h.new_window(0, false);
+        h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
+        assert_eq!(h.window_of(pane.0).name, "hidden");
     }
 
     #[test]

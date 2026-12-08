@@ -127,6 +127,10 @@ impl Screen for TermScreen {
         self.term.take_clipboard()
     }
 
+    fn take_window_name(&mut self) -> Option<String> {
+        self.term.take_window_name()
+    }
+
     fn sync_epoch(&self) -> u64 {
         self.term.sync_epoch()
     }
