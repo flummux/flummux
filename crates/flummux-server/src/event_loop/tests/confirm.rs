@@ -2,6 +2,7 @@
 //! asks about waits for the person's answer in a floating box, and every way
 //! the wait can end answers the agent once and takes the box down.
 
+mod layout;
 mod wait;
 
 use flummux_protocol::{AgentReply, AgentRequest, KeyInput};

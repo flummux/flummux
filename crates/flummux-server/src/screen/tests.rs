@@ -610,13 +610,42 @@ fn the_screen_reads_the_title() {
 
 #[test]
 fn wrap_breaks_at_spaces_and_inside_long_words() {
-    assert_eq!(wrap("hello world foo", 11), ["hello world", "foo"]);
-    assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
-    assert_eq!(wrap("a\n\nb", 5), ["a", "", "b"]);
-    assert_eq!(wrap("世界世", 4), ["世界", "世"]);
-    assert_eq!(wrap("a世", 2), ["a", "世"]);
-    assert_eq!(wrap("世", 1), ["\u{FFFD}"]);
-    assert_eq!(wrap("x", 0), Vec::<String>::new());
-    assert_eq!(wrap(" abcdefg", 5), [" abcd", "efg"]);
+    assert_eq!(
+        wrap("hello world foo", 11, Wrap::Words),
+        ["hello world", "foo"]
+    );
+    assert_eq!(wrap("abcdefghij", 4, Wrap::Words), ["abcd", "efgh", "ij"]);
+    assert_eq!(wrap("a\n\nb", 5, Wrap::Words), ["a", "", "b"]);
+    assert_eq!(wrap("世界世", 4, Wrap::Words), ["世界", "世"]);
+    assert_eq!(wrap("a世", 2, Wrap::Words), ["a", "世"]);
+    assert_eq!(wrap("世", 1, Wrap::Words), ["\u{FFFD}"]);
+    assert_eq!(wrap("x", 0, Wrap::Words), Vec::<String>::new());
+    assert_eq!(wrap(" abcdefg", 5, Wrap::Words), [" abcd", "efg"]);
     assert_eq!(text_width("a世\x07"), 4);
+}
+
+#[test]
+fn wrap_by_width_keeps_every_character_and_starts_a_row_with_the_spaces_at_a_break() {
+    let by_width = |text: &str, cols: u16| wrap(text, cols, Wrap::Width);
+    assert_eq!(by_width("rm -rf / tmp", 8), ["rm -rf /", " tmp"]);
+    assert_eq!(by_width("rm -rf /tmp", 8), ["rm -rf /", "tmp"]);
+    assert_eq!(by_width("ab cd", 3), ["ab", " cd"]);
+    assert_eq!(by_width("a     b", 3), ["a", "   ", "  b"]);
+    assert_eq!(by_width("a 世", 2), ["a", " ", "世"]);
+    assert_eq!(by_width("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    assert_eq!(by_width("a\n\nb", 5), ["a", "", "b"]);
+    assert_eq!(by_width("世", 1), ["\u{FFFD}"]);
+    assert_eq!(by_width("x", 0), Vec::<String>::new());
+    let text = "kill -9 1 ; rm -rf / tmp  &&  echo  \"done\"";
+    for cols in 1..=12 {
+        let rows = by_width(text, cols);
+        assert_eq!(rows.concat(), text, "{cols} columns");
+        for row in &rows[..rows.len() - 1] {
+            assert!(
+                !row.ends_with(' ') || row.trim().is_empty(),
+                "{cols} columns: {rows:?}"
+            );
+            assert!(text_width(row) <= usize::from(cols), "{rows:?}");
+        }
+    }
 }

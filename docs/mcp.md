@@ -209,9 +209,15 @@ is a rounded box over the panes of one client:
 ```
 
 One line names each action, then who asked. An action is shown whole, never
-cut: the text it types, the command it runs, a name or a path. One too long to
-show in full in a prompt is denied without asking, and so is one whose prompt
-does not fit the asked client's screen. The prompt goes to the attached
+cut: the text it types, the command it runs, a name or a path. A command's
+arguments are quoted one by one, so `"sh" "-c" "a b"` and `"sh" "-c" "a" "b"`
+differ, and the folder it starts in is shown when the agent gave one. A line
+too long for the box wraps at the box's edge, inside a word if need be, and
+drops no character. Spaces that fall at a break start the next row, so they
+show as an indent: `/` at the end of a row followed by ` tmp` is `/ tmp`, and
+followed by `tmp` is `/tmp`. One too long to show in full in a prompt is
+denied without asking, and so is one whose prompt does not fit the asked
+client's screen. The prompt goes to the attached
 client that sent input or attached most recently, of any session. Any input
 counts, a click or a focus report included. Prompts come one at a time, in the
 order the agents asked. A key answers only after 0.5 seconds, so one you were

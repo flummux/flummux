@@ -723,7 +723,8 @@ killing a session.
 - Allowing a dangerous action produces a warning whenever the config is loaded,
   unless `warning = false`. `request` asks for the user's confirmation: a
   floating box on the client used last names the agent and the whole action,
-  never cut, `y` allows it once, and `n`, Escape, `confirm-timeout` (timed
+  never cut and wrapped by width so that no character is lost and a space at
+  a break starts the next row, `y` allows it once, and `n`, Escape, `confirm-timeout` (timed
   from when the box shows) or no attached client refuses it. An action too
   long to show in full in a box is refused without asking. The action is checked again when it runs. `deny` refuses a kind
   outright.
