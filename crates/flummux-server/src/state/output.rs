@@ -101,6 +101,7 @@ impl State {
         let active = session.active == loc.window;
         let window = session.windows.get_mut(&loc.window)?;
         let shown = active && window.shows(pane);
+        window.name_stale |= pane == window.active;
         let target = window.panes.get_mut(&pane)?;
         let epoch = target.screen.sync_epoch();
         let fed = target.screen.feed_within(bytes, budget);

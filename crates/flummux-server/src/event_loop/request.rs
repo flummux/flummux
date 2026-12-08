@@ -250,6 +250,7 @@ impl State {
     fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_floats();
+        self.rename_due();
         self.expire_syncs();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {

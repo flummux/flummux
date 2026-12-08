@@ -66,6 +66,7 @@ mod join;
 mod kill;
 mod layouts;
 mod mouse;
+mod naming;
 mod output;
 mod panes;
 mod pending;

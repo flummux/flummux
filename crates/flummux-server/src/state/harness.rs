@@ -105,10 +105,7 @@ impl Harness {
 
     /// A harness whose `[options]` table `edit` has changed from the defaults.
     pub(super) fn with_options(edit: impl FnOnce(&mut Options)) -> Harness {
-        let mut config = Config::default();
-        edit(&mut config.options);
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        Harness::configured(resolved, INPUT_BACKLOG)
+        Harness::configured(options_config(edit), INPUT_BACKLOG)
     }
 
     pub(super) fn safe() -> Harness {
@@ -232,6 +229,14 @@ impl Harness {
         h.attach(1, Some("a")).unwrap();
         h.settle();
         (h, rx)
+    }
+
+    /// Like [`Harness::viewing`], with the `[options]` table `edit` has
+    /// changed from the defaults.
+    pub(super) fn viewing_with_options(
+        edit: impl FnOnce(&mut Options),
+    ) -> (Harness, OutboxReceiver) {
+        Harness::viewing_configured(options_config(edit), INPUT_BACKLOG, Size::new(80, 24))
     }
 
     /// Runs `cmd` as `actor`, then starts the panes it queued unless the
@@ -470,7 +475,18 @@ impl Harness {
 
     /// Opens a window in session `$n` as a human, expecting success.
     pub(super) fn new_window(&mut self, n: u32, focus: bool) -> (WindowId, PaneId) {
-        match self.run(human(0), new_window(n, focus)) {
+        self.new_window_as(human(0), n, focus)
+    }
+
+    /// Agent `n` opens a window in session `$0` without focus, expecting
+    /// success.
+    pub(super) fn agent_new_window(&mut self, n: u64) -> (WindowId, PaneId) {
+        self.new_window_as(agent(n), 0, false)
+    }
+
+    /// Opens a window in session `$session` as `actor`, expecting success.
+    fn new_window_as(&mut self, actor: Actor, session: u32, focus: bool) -> (WindowId, PaneId) {
+        match self.run(actor, new_window(session, focus)) {
             Ok(Outcome::WindowCreated { window, pane }) => (window, pane),
             other => panic!("new-window failed: {other:?}"),
         }
@@ -585,6 +601,13 @@ pub(super) fn agent(n: u64) -> Actor {
         id: AgentId(n),
         origin_pane: None,
     }
+}
+
+/// The built-in configuration with the `[options]` table `edit` has changed.
+fn options_config(edit: impl FnOnce(&mut Options)) -> ServerConfig {
+    let mut config = Config::default();
+    edit(&mut config.options);
+    ServerConfig::resolve(&config, Some("/bin/sh")).unwrap()
 }
 
 /// Creates an 80x24 session running the default command in [`CWD`].

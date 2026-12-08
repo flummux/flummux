@@ -1,0 +1,245 @@
+//! Naming windows after what runs in them.
+//!
+//! A window nobody has named takes the name of its active pane's foreground
+//! process, so the name follows `vim` as it starts and stops. The process is
+//! asked about only [`RENAME_DELAY`] after the active pane prints or the
+//! active pane changes, and again at most that often while it keeps
+//! printing: a shell echoes a command before it runs it, so a check at once
+//! would still find the shell, and a check on every frame would cost a
+//! system call per window per frame. While nothing prints there is no
+//! deadline, so an idle server never wakes for this.
+//!
+//! The name is the process's own, which any program can choose, so it is
+//! made safe with [`visible_label`] as the first program's name is.
+
+use std::time::{Duration, Instant};
+
+use super::State;
+use crate::model::{PaneId, SessionId, WindowId, visible_label};
+
+/// How long after the active pane prints, or changes, a window's name is
+/// checked.
+pub(crate) const RENAME_DELAY: Duration = Duration::from_millis(500);
+
+impl State {
+    /// Schedules a check, [`RENAME_DELAY`] from now, for every window that
+    /// has none and whose name may be out of date: its active pane printed,
+    /// or is not the pane it was last checked for. Does nothing while
+    /// `automatic-rename` is off.
+    pub(in crate::state) fn schedule_names(&mut self) {
+        if !self.config.naming.automatic_rename {
+            return;
+        }
+        let due = self.clock.now() + RENAME_DELAY;
+        for session in self.sessions.values_mut() {
+            for window in session.windows.values_mut() {
+                let stale = window.name_stale || window.named_for != Some(window.active);
+                if window.automatic && window.name_due.is_none() && stale {
+                    window.name_due = Some(due);
+                    window.name_stale = false;
+                }
+            }
+        }
+    }
+
+    /// Checks the name of every window whose check has come: while
+    /// `automatic-rename` is on, a window nobody has named takes its active
+    /// pane's foreground command, unless that cannot be read or is empty.
+    pub(crate) fn rename_due(&mut self) {
+        let now = self.clock.now();
+        let mut checks: Vec<(SessionId, WindowId, PaneId)> = Vec::new();
+        for (&session, entry) in &mut self.sessions {
+            for (&id, window) in &mut entry.windows {
+                if window.name_due.is_some_and(|due| due <= now) {
+                    window.name_due = None;
+                    window.named_for = Some(window.active);
+                    if window.automatic {
+                        checks.push((session, id, window.active));
+                    }
+                }
+            }
+        }
+        if !self.config.naming.automatic_rename {
+            return;
+        }
+        for (session, window, pane) in checks {
+            let Some(command) = self.pane_command(pane).filter(|name| !name.is_empty()) else {
+                continue;
+            };
+            let found = self.sessions.get_mut(&session);
+            if let Some(window) = found.and_then(|entry| entry.windows.get_mut(&window)) {
+                window.name = visible_label(&command);
+            }
+        }
+    }
+
+    /// The earliest moment a window's name is checked.
+    pub(crate) fn name_deadline(&self) -> Option<Instant> {
+        self.sessions
+            .values()
+            .flat_map(|session| session.windows.values())
+            .filter_map(|window| window.name_due)
+            .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::RENAME_DELAY;
+    use crate::command::Axis;
+    use crate::settings::ServerConfig;
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, agent, human};
+
+    fn names_after(h: &mut Harness, output: &[u8]) {
+        h.state.pane_output(P0, output);
+        h.state.render_dirty();
+    }
+
+    #[test]
+    fn a_window_takes_its_active_pane_s_command_a_delay_after_output() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        assert_eq!(h.state.next_deadline(), None, "no output, no check");
+        names_after(&mut h, b"x");
+        let due = h.state.now() + RENAME_DELAY;
+        assert_eq!(h.state.next_deadline(), Some(due));
+        h.clock
+            .advance(RENAME_DELAY.saturating_sub(Duration::from_millis(1)));
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "sh");
+        h.clock.advance(Duration::from_millis(1));
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "vim");
+        h.state.render_dirty();
+        assert_eq!(h.state.next_deadline(), None, "nothing printed since");
+    }
+
+    #[test]
+    fn a_change_of_active_pane_schedules_a_check() {
+        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+        *h.foreground.lock().unwrap() = Some("htop".into());
+        h.state.render_dirty();
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "htop");
+    }
+
+    #[test]
+    fn a_program_name_is_made_visible() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("ev\x1b[2Jil\u{202e}".into());
+        names_after(&mut h, b"x");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "ev\u{FFFD}[2Jil\u{FFFD}");
+        *h.foreground.lock().unwrap() = None;
+        names_after(&mut h, b"x");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(
+            h.window_of(0).name,
+            "ev\u{FFFD}[2Jil\u{FFFD}",
+            "unreadable keeps the name"
+        );
+        *h.foreground.lock().unwrap() = Some(String::new());
+        names_after(&mut h, b"x");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(
+            h.window_of(0).name,
+            "ev\u{FFFD}[2Jil\u{FFFD}",
+            "empty keeps the name"
+        );
+    }
+
+    #[test]
+    fn a_person_s_rename_stops_automatic_renaming() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let rename = Command::RenameWindow {
+            window: WindowId(0),
+            name: "mine".into(),
+        };
+        h.run(human(1), rename).unwrap();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        names_after(&mut h, b"x");
+        assert_eq!(h.state.next_deadline(), None);
+        assert_eq!(h.window_of(0).name, "mine");
+    }
+
+    #[test]
+    fn a_rename_while_a_check_is_due_wins() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        names_after(&mut h, b"x");
+        assert!(h.state.next_deadline().is_some());
+        let rename = Command::RenameWindow {
+            window: WindowId(0),
+            name: "mine".into(),
+        };
+        h.run(human(1), rename).unwrap();
+        assert_eq!(h.state.next_deadline(), None);
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "mine");
+    }
+
+    #[test]
+    fn an_agent_s_rename_stops_automatic_renaming_too() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let (window, pane) = h.agent_new_window(7);
+        let rename = Command::RenameWindow {
+            window,
+            name: "agent".into(),
+        };
+        h.run(agent(7), rename).unwrap();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        h.state.pane_output(pane, b"x");
+        h.state.render_dirty();
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(pane.0).name, "agent");
+    }
+
+    #[test]
+    fn automatic_rename_off_renames_nothing_and_schedules_nothing() {
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.automatic_rename = false);
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        names_after(&mut h, b"x");
+        assert_eq!(h.state.next_deadline(), None);
+        assert_eq!(h.window_of(0).name, "sh");
+    }
+
+    #[test]
+    fn a_reload_turns_automatic_renaming_off_and_on() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        names_after(&mut h, b"x");
+        h.state.apply_config(
+            ServerConfig::resolve(
+                &flummux_config::parse("[options]\nautomatic-rename = false").unwrap(),
+                Some("/bin/sh"),
+            )
+            .unwrap(),
+        );
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(
+            h.window_of(0).name,
+            "sh",
+            "a check due when it went off renames nothing"
+        );
+        assert_eq!(h.state.next_deadline(), None);
+        h.state
+            .apply_config(ServerConfig::defaults(Some("/bin/sh")));
+        names_after(&mut h, b"x");
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(
+            h.window_of(0).name,
+            "vim",
+            "a window never named by hand follows again"
+        );
+    }
+}

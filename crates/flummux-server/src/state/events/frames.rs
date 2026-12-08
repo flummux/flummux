@@ -83,6 +83,7 @@ impl State {
     /// whether they want all pointer motion.
     fn render_pass(&mut self) {
         self.settle_sizes();
+        self.schedule_names();
         let owed: Vec<ClientId> = self
             .clients
             .iter()
