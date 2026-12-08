@@ -242,7 +242,7 @@ fn rows_moving() -> Vec<Row> {
         (
             Command::ZoomPane { window },
             vec![],
-            "zoom-pane @0 \"w\": zooms %0 (zsh)",
+            "zoom-pane @0 \"w\": zooms its active pane, or unzooms it if it is zoomed",
         ),
         (Command::KillPane { pane: P1 }, vec![], "kill-pane %1 (vim)"),
         (
@@ -472,15 +472,17 @@ fn what_differs_between_two_commands_of_a_kind_shows() {
 }
 
 #[test]
-fn a_zoomed_window_is_described_as_unzoomed() {
+fn a_zoom_is_described_the_same_whichever_way_it_would_go() {
     let mut h = setup();
-    h.window_of_mut(0).zoomed = true;
     let zoom = Command::ZoomPane {
         window: WindowId(0),
     };
-    assert_eq!(
-        described(&h, &zoom, &[]),
-        "zoom-pane @0 \"w\": unzooms %0 (zsh)"
+    let unzoomed = described(&h, &zoom, &[]);
+    h.window_of_mut(0).zoomed = true;
+    assert_eq!(described(&h, &zoom, &[]), unzoomed);
+    assert!(
+        unzoomed.ends_with("or unzooms it if it is zoomed"),
+        "{unzoomed}"
     );
 }
 
