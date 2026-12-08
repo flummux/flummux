@@ -38,8 +38,21 @@ pub(super) fn named_ids(names: &[String]) -> HashMap<String, TableId> {
         .collect()
 }
 
-/// The key and binding `spec` stands for, or `None` for an unbind.
-fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> {
+/// The table named `name`: `prefix`, `root` or one of `names`.
+pub(super) fn find(names: &HashMap<String, TableId>, name: &str) -> Option<TableId> {
+    match name {
+        "prefix" => Some(TableId::PREFIX),
+        "root" => Some(TableId::ROOT),
+        _ => names.get(name).copied(),
+    }
+}
+
+/// The key and binding `spec` stands for, or `None` for an unbind. A switch
+/// to a key table must name one of `names`, `prefix` or `root`.
+fn resolve(
+    spec: &BindingSpec,
+    names: &HashMap<String, TableId>,
+) -> Result<(Key, Option<Binding>), SettingsError> {
     let at = || spec.origin.to_string();
     let key = spec.key.parse::<Key>().map_err(|e| SettingsError {
         at: at(),
@@ -70,6 +83,14 @@ fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> 
             return Err(SettingsError {
                 at: at(),
                 message: CommandError::RelativeConfigPath(path.clone()).to_string(),
+            });
+        }
+        if let Binding::SwitchClient(table) = leaf
+            && find(names, table).is_none()
+        {
+            return Err(SettingsError {
+                at: at(),
+                message: CommandError::KeyTableNotFound(table.clone()).to_string(),
             });
         }
     }
@@ -134,7 +155,7 @@ impl<'a> Builder<'a> {
         prefix2: Option<u8>,
     ) -> Result<(), SettingsError> {
         let table = self.table_of(spec)?;
-        let (key, binding) = resolve(spec)?;
+        let (key, binding) = resolve(spec, self.names)?;
         if spec.origin.is_user()
             && let Some(first) = self.written_by.insert((table, key), &spec.origin)
         {

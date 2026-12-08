@@ -195,6 +195,34 @@ mod tests {
     }
 
     #[test]
+    fn a_bound_switch_runs_across_reads() {
+        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
+        h.press(1, b"\x02r");
+        h.press(1, b"h");
+        assert_eq!(windows(&h), 2);
+
+        let chain = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
+        let (mut h, _rx) = in_table(chain);
+        h.press(1, b"\x1b[15~");
+        h.press(1, b"b");
+        h.press(1, b"c");
+        assert_eq!(windows(&h), 2);
+    }
+
+    #[test]
+    fn a_repeat_binding_that_switches_ends_the_repeat() {
+        let toml = format!("{T}u = {{ command = \"switch-client -T t\", repeat = true }}\n");
+        let (mut h, _rx) = in_table(&toml);
+        switch(&mut h, "r").unwrap();
+        h.press(1, b"u");
+        h.press(1, b"h");
+        assert_eq!(windows(&h), 2, "h ran in t");
+        h.press(1, b"h");
+        assert_eq!(h.typed(1), [b"h".to_vec()]);
+        assert_eq!(windows(&h), 2);
+    }
+
+    #[test]
     fn a_click_ends_a_table_and_motion_does_not() {
         let (mut h, _rx) = in_table(&format!("[options]\nmouse = true\n{T}"));
         switch(&mut h, "t").unwrap();

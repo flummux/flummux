@@ -102,6 +102,8 @@ pub(crate) enum Binding {
         /// What to do otherwise.
         otherwise: Option<Box<Binding>>,
     },
+    /// Look up the client's next key in this key table.
+    SwitchClient(String),
 
     /// List every session, each with this `-F` format or the default line.
     ListSessions(Option<Format>),
@@ -335,11 +337,7 @@ impl KeyTable {
     /// The table named `name`: `prefix`, `root` or one declared under
     /// `[key-tables]`.
     pub(crate) fn table_named(&self, name: &str) -> Option<TableId> {
-        match name {
-            "prefix" => Some(TableId::PREFIX),
-            "root" => Some(TableId::ROOT),
-            _ => self.names.get(name).copied(),
-        }
+        tables::find(&self.names, name)
     }
 
     /// What `key`, typed without the prefix, is bound to.
@@ -512,6 +510,10 @@ pub(crate) fn command_for(
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),
+        },
+        Binding::SwitchClient(ref table) => Command::SwitchClient {
+            client,
+            table: table.clone(),
         },
         Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
             return None;

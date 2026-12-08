@@ -771,3 +771,36 @@ fn a_spec_for_an_undeclared_table_is_refused() {
     assert_eq!(err.at, "[key-tables.t] \"h\"");
     assert_eq!(err.message, "can't find key table: t");
 }
+
+#[test]
+fn switch_client_parses_with_its_alias_and_needs_t() {
+    for line in ["switch-client -T t", "switchc -Tt"] {
+        assert_eq!(
+            parse::parse_command(line),
+            Ok(Binding::SwitchClient("t".into())),
+            "{line}"
+        );
+    }
+    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    assert_eq!(message("switch-client"), "switch-client needs -T");
+    assert_eq!(
+        message("switch-client -c x -T t"),
+        "unknown flag -c for switch-client"
+    );
+}
+
+#[test]
+fn a_switch_to_an_undeclared_table_is_a_config_error() {
+    for line in [
+        "switch-client -T nope",
+        "if-pane-command x 'send-keys a' 'switch-client -T nope'",
+    ] {
+        let err = keys_of(&format!("[bindings]\nr = {line:?}\n")).expect_err("undeclared");
+        assert_eq!(err.at, "[bindings] \"r\"", "{line}");
+        assert_eq!(err.message, "can't find key table: nope", "{line}");
+    }
+    for table in ["prefix", "root"] {
+        keys_of(&format!("[bindings]\nr = \"switch-client -T {table}\"\n")).expect(table);
+    }
+    keys_of("[bindings]\nr = \"switch-client -T e\"\n[key-tables.e]\n").expect("empty, declared");
+}
