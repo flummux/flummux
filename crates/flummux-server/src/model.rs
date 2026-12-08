@@ -399,9 +399,9 @@ pub(crate) struct ClientEntry {
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
-    /// When it was last used, by typing or attaching, in the state's count
-    /// of uses: the attached client with the highest is the one a
-    /// confirmation prompt asks.
+    /// When it was last used, by any input from it or by attaching, in the
+    /// state's count of uses: the attached client with the highest is the
+    /// one a confirmation prompt asks.
     pub(crate) touched: u64,
 }
 

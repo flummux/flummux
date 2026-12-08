@@ -38,9 +38,10 @@ impl State {
     /// and a confirmation prompt that removing a session closes answers
     /// `server exited`. Clients are told next, because removing a session
     /// forgets who was attached to it. Pending replies are ended after the
-    /// sessions have gone: each whose pane has closed as a closed pane ends
-    /// it (a start is told its pane was closed before its process started, a
-    /// wait that the server exited), and every other with `server exited`.
+    /// sessions have gone. One waiting on a pane that has closed ends as a
+    /// closed pane ends it: a start is told its pane was closed before its
+    /// process started, and a wait that the server exited. Every other ends
+    /// with `server exited`.
     pub(crate) fn stop_server(&mut self) {
         self.stopping = true;
         self.notify_shutdown();

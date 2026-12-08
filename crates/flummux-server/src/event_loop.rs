@@ -21,11 +21,11 @@ use crate::state::{State, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
-/// `read_task`), and a wait's search reports take at most one, because its
-/// matcher sends the next only after the last was taken. So a flood fills
-/// the inbox only when more than `INBOX` panes and waits report at once: a
-/// keystroke waits behind at most one read per pane with output and one
-/// search report per wait.
+/// `read_task`), and a wait's search reports take at most one: a match ends
+/// its matcher, and one that caught up is sent nothing more until the state
+/// has taken its report. So a flood fills the inbox only when more than
+/// `INBOX` panes and waits report at once: a keystroke waits behind at most
+/// one read per pane with output and one search report per wait.
 pub(crate) const INBOX: usize = 1024;
 /// How many messages other than frames may queue for one client before more
 /// are refused; a client's frames take one slot (see `outbox`).

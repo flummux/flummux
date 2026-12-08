@@ -55,7 +55,9 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
 
 /// Does `work` on a blocking thread and posts what `report` makes of the
 /// result to `inbox`, unless the server has stopped listening. `inbox` stays
-/// weak while `work` runs, so the work cannot keep the channel open.
+/// weak while `work` runs, so the work cannot keep the channel open. If
+/// `work` panics or is cancelled, `report` gets the [`JoinError`] in place
+/// of its result.
 async fn off_the_state_task<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     report: impl FnOnce(Result<T, JoinError>) -> StateMsg,

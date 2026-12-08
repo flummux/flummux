@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::panes::withdraw;
-use super::spawn::Start;
+use super::spawn::Launch;
 use super::{PaneLoc, State, move_focus};
 use crate::command::{Actor, CommandError, Outcome, WindowTarget};
 use crate::layout::{Removal, cycle};
@@ -15,14 +15,14 @@ impl State {
         &mut self,
         actor: &Actor,
         session: SessionId,
-        start: Start,
+        launch: Launch,
         focus: bool,
     ) -> Result<Outcome, CommandError> {
         let target = self.session(session)?;
         let index = lowest_free_index(target, self.config.windows.base_index)
             .ok_or(CommandError::NoFreeWindowIndex)?;
         let size = target.size;
-        let pane = self.spawn_in(actor, session, start, size)?;
+        let pane = self.spawn_in(actor, session, launch, size)?;
         let pane_id = pane.id;
         let window = self.take_window_id();
         let target = self.session_mut(session)?;
