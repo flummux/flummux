@@ -3,7 +3,7 @@ use super::*;
 use flummux_protocol::Cell;
 
 use crate::clock::Clock;
-use crate::testing::{PaneRequest, fake_state};
+use crate::testing::{PaneRequest, config_from, fake_state};
 
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut OutboxReceiver, input: &[u8]) {
@@ -287,6 +287,32 @@ fn deadline_message_expires_escape() {
     while let Ok(msg) = rx.try_recv() {
         assert!(!matches!(msg, ServerMessage::Error { .. }), "{msg:?}");
     }
+}
+
+#[test]
+fn a_bound_key_still_runs_over_a_key_mode_dead_pane() {
+    let config = config_from("[options]\nremain-on-exit = \"key\"\n");
+    let (mut state, spawned, _receivers, _clock) = fake_state(config, INPUT_BACKLOG);
+    let (client, _rx) = attach_client(&mut state);
+    state.handle(process_exit(PANE));
+    let typed = |state: &mut State, bytes: &[u8]| {
+        let msg = ClientMessage::Input(bytes.to_vec());
+        state.handle(StateMsg::ClientRequest { client, msg });
+        state.start_queued_panes();
+        state.focus(client).map(|focus| focus.pane)
+    };
+    assert_eq!(typed(&mut state, b"\x02c"), Some(PaneId(1)));
+    assert_eq!(spawned.lock().unwrap().len(), 2, "new-window ran");
+    assert_eq!(
+        typed(&mut state, b"\x02l"),
+        Some(PANE),
+        "%0 is still there to go back to"
+    );
+    assert_eq!(
+        typed(&mut state, b"x"),
+        Some(PaneId(1)),
+        "typing closed %0 and its window"
+    );
 }
 
 #[test]

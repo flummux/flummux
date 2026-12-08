@@ -264,6 +264,10 @@ pub enum CommandError {
     /// The pane's input backlog has no room for the write.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
+    /// The pane's process has exited and the pane was kept: nothing reads
+    /// what is typed into it.
+    #[error("pane {0} is dead")]
+    PaneDead(PaneId),
     /// `source-file` named no file and the server has none of its own.
     #[error("no config file to reload")]
     NoConfigFile,

@@ -3,6 +3,7 @@
 use flummux_config::RemainOnExit;
 
 use super::State;
+use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{Dead, Life, PaneExit, PaneId};
 
 /// How a pane whose process ended as `exit` is kept under `mode`, or
@@ -58,6 +59,32 @@ impl State {
         self.mark_dirty(session);
         self.end_waits_on_exit(pane);
     }
+
+    /// Types `bytes` into `pane` for `actor`, as [`State::type_input`]
+    /// does, `typed` when it is input rather than a report the server makes
+    /// for the pane's program. A dead pane refuses them, unless it was kept
+    /// in a key mode and a person typed them: then it closes.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneDead`] for a dead pane that does not close, and
+    /// the errors of writing to a live pane.
+    pub(super) fn type_into(
+        &mut self,
+        actor: &Actor,
+        pane: PaneId,
+        bytes: Vec<u8>,
+        typed: bool,
+    ) -> Result<Outcome, CommandError> {
+        if let Some(Life::Dead(dead)) = self.pane(pane).map(|found| &found.life) {
+            let person = matches!(actor, Actor::Human { .. });
+            if typed && person && dead.closes_on_key {
+                return self.kill_pane(pane);
+            }
+            return Err(CommandError::PaneDead(pane));
+        }
+        self.type_input(actor, pane, bytes, typed)
+    }
 }
 
 #[cfg(test)]
@@ -68,12 +95,13 @@ mod tests {
     use flummux_protocol::{AgentReply, DetachReason, ServerMessage, Size, WaitEnd};
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, P1, agent, denied_kind, drain, human, split,
+        Command, Harness, INPUT_BACKLOG, P0, P1, agent, denied_kind, drain, human, split, type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern};
     use crate::command::{
-        Axis, CaptureRange, CommandKind, Outcome, PaneFields, PaneScope, PaneTarget, WaitFor,
+        Axis, CaptureRange, CommandError, CommandKind, Outcome, PaneFields, PaneScope, PaneTarget,
+        WaitFor,
     };
     use crate::model::{ClientId, Life, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
@@ -261,5 +289,65 @@ mod tests {
         assert_eq!(drain(&mut rx2), [told]);
         assert!(h.state.pending.is_empty());
         assert!(h.state.locate(PaneId(0)).is_some(), "the pane stays");
+    }
+
+    /// `%1`, split off `%0` and kept dead under `remain-on-exit = "{mode}"`,
+    /// with client 1 viewing them. The receiver is client 1's outbox.
+    fn dead_split(mode: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_under(mode, "");
+        assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+        h.state.process_exited(P1, PaneExit::Status(0));
+        (h, rx)
+    }
+
+    /// A report the server types into `%pane` for its program.
+    fn report(pane: u32) -> Command {
+        Command::SendInput {
+            pane: PaneId(pane),
+            bytes: b"\x1b[I".to_vec(),
+            typed: false,
+        }
+    }
+
+    #[test]
+    fn a_persons_typing_closes_a_key_mode_dead_pane() {
+        let (mut h, _rx) = dead_split("key");
+        let reported = h.run(human(1), report(1));
+        assert!(
+            matches!(reported, Err(CommandError::PaneDead(P1))),
+            "{reported:?}"
+        );
+        assert!(h.state.locate(P1).is_some(), "a report is not typing");
+        let typed = h.run(human(1), type_into(1));
+        assert_eq!(typed.ok(), Some(Outcome::PaneKilled));
+        assert!(h.state.locate(P1).is_none());
+    }
+
+    #[test]
+    fn typing_into_a_dead_pane_is_refused() {
+        let (mut h, _rx) = dead_split("on");
+        for cmd in [type_into(1), report(1)] {
+            let refused = h.run(human(1), cmd);
+            assert!(
+                matches!(refused, Err(CommandError::PaneDead(P1))),
+                "{refused:?}"
+            );
+        }
+        assert!(h.state.locate(P1).is_some());
+        assert_eq!(h.typed(1), [] as [Vec<u8>; 0]);
+        assert_eq!(CommandError::PaneDead(P1).to_string(), "pane %1 is dead");
+    }
+
+    #[test]
+    fn an_agents_send_keys_never_closes_a_dead_pane() {
+        let (mut h, _rx) = viewing_under("key", "");
+        assert_eq!(h.agent_split(1, 0), P1);
+        h.state.process_exited(P1, PaneExit::Status(0));
+        let refused = h.run(agent(1), type_into(1));
+        assert!(
+            matches!(refused, Err(CommandError::PaneDead(P1))),
+            "{refused:?}"
+        );
+        assert!(h.state.locate(P1).is_some());
     }
 }

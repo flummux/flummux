@@ -290,7 +290,7 @@ impl State {
     fn mouse_command(&mut self, client: ClientId, command: Command) {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => {}
-            Err(err @ CommandError::Denied(_)) => {
+            Err(err @ (CommandError::Denied(_) | CommandError::PaneDead(_))) => {
                 tracing::debug!(%client, "mouse action refused: {err}");
             }
             Err(err) => tracing::warn!(%client, "mouse action failed: {err}"),
