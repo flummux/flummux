@@ -356,7 +356,7 @@ a command line:
 | `resize-pane -Z` | Toggle zoom |
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
-| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on the newest client attached to `PANE`'s session. `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
+| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
@@ -500,8 +500,11 @@ then gives `D`, or nothing when there is no unpaired last value. `C` is a
 variable's name, a user option's `@name`, or a format that holds a `#`, which
 is expanded and then judged. A value is true unless it is empty or `0`. Only
 the branch chosen is expanded. A comma inside a nested `#{…}` does not split
-the arguments, and `#,` is a comma inside one: `#{?pane_active,#[bold]#,,}`.
-`#{?window_zoomed_flag,(zoomed),}` shows `(zoomed)` in a zoomed window.
+the arguments, and `#,` is a comma inside one: `#{?pane_active,yes#, active,no}`
+gives `yes, active` or `no`. A comma in a `#[STYLE]` does split them, so inside
+a conditional separate a style's words with spaces:
+`#{?pane_active,#[fg=red bold]*,}`. `#{?window_zoomed_flag,(zoomed),}` shows
+`(zoomed)` in a zoomed window.
 
 **Comparisons and logic.** `#{==:A,B}`, `#{!=:A,B}`, `#{<:A,B}`,
 `#{>:A,B}`, `#{<=:A,B}` and `#{>=:A,B}` expand both sides as formats and
