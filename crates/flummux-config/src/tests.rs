@@ -39,6 +39,23 @@ fn empty_file_is_the_defaults() {
 }
 
 #[test]
+fn naming_options_default_as_tmux_does() {
+    let o = parse("").expect("parses").options;
+    assert!(o.automatic_rename && !o.allow_rename && !o.set_titles);
+    assert_eq!(
+        o.set_titles_string,
+        "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
+    );
+    let set = parse(
+        "[options]\nautomatic-rename = false\nallow-rename = true\nset-titles = true\nset-titles-string = \"#{window_name}\"",
+    )
+    .expect("parses")
+    .options;
+    assert!(!set.automatic_rename && set.allow_rename && set.set_titles);
+    assert_eq!(set.set_titles_string, "#{window_name}");
+}
+
+#[test]
 fn set_option_overrides_only_itself() {
     let config = parse("[options]\nrepeat-time = 0").expect("parses");
     assert_eq!(config.options.repeat_time, 0);

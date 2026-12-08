@@ -26,6 +26,10 @@ pub struct Config {
 /// The `[options]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate option of the flat [options] table, set on its own"
+)]
 pub struct Options {
     /// Prefix key.
     pub prefix: String,
@@ -77,6 +81,16 @@ pub struct Options {
     pub set_clipboard: SetClipboard,
     /// Automatic paste buffers kept; from 1 to 1000.
     pub buffer_limit: u32,
+    /// Whether a window not named by hand or by a program takes the name of
+    /// its active pane's foreground command.
+    pub automatic_rename: bool,
+    /// Whether a program may name its window with `ESC k`.
+    pub allow_rename: bool,
+    /// Whether each client's terminal title follows `set-titles-string`.
+    pub set_titles: bool,
+    /// The format of the terminal title while `set-titles` is on, for the
+    /// client's current pane.
+    pub set_titles_string: String,
 }
 
 impl Default for Options {
@@ -104,6 +118,11 @@ impl Default for Options {
             pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
+            automatic_rename: true,
+            allow_rename: false,
+            set_titles: false,
+            set_titles_string: "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
+                .into(),
         }
     }
 }
