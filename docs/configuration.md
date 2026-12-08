@@ -663,20 +663,20 @@ command line: see
   creator and, while that agent is connected, its label.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
-- `request` means the user must confirm. The agent's action puts a prompt on
-  the client you used last (typed on, or attached), on any session. The prompt
+- `request` means the user must confirm. The agent's action puts a prompt on the
+  client you used last (any input, or attaching), on any session. The prompt
   names the agent and the action. `y` allows that action once. `n` or Escape
   refuses it, and so does no answer within `confirm-timeout`. With no client
   attached the action is refused at once. Prompts come one at a time, in the
-  order the agents asked. The action is checked again when it runs, so a
-  reload that now denies the kind, or a pane that has closed, refuses it. The
-  agent is told only that you refused, did not answer, or could not be asked.
-  A paste never answers a prompt.
+  order the agents asked. The action is checked again when it runs, so a reload
+  that now denies the kind, or a pane that has closed, refuses it. The agent is
+  told only that you refused, did not answer, or could not be asked. A paste
+  never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes allowed,
-  others put a confirmation prompt on your client, as `request` does) or `"any"`.
-  An agent types with the `send-keys` tool. One call is judged once and typed
-  whole, or refused with nothing typed. A refusal names the setting, like
+  others put a confirmation prompt on your client, as `request` does) or
+  `"any"`. An agent types with the `send-keys` tool. One call is judged once and
+  typed whole, or refused with nothing typed. A refusal names the setting, like
   `([agents] input = "own-panes")`. A call may hold only so many items, and
   the bytes it types may not exceed what a pane's input queue holds: the bound
   is on the bytes typed, so a key counts as the bytes it sends, and the error
@@ -742,13 +742,13 @@ command line: see
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
-the name of the command, plus `zoom-pane`, `scroll-pane` and
-`wait-for-output`; `client.attach` and `client.resize` have no tool. The `display-message` and `detach-client` tools
-reach every client attached to a session, and the policy judges each one. The
-`source-file` tool always needs your confirmation. The session
-and window kinds are judged by every pane inside, as `pane.zoom` is judged by
-the panes it hides or reveals: one pane the agent did not create makes them
-dangerous.
+the name of the command, plus `zoom-pane`, `scroll-pane` and `wait-for-output`;
+`client.attach` and `client.resize` have no tool. The `display-message` and
+`detach-client` tools reach every client attached to a session, and the policy
+judges each one. The `source-file` tool always needs your confirmation. The
+session and window kinds are judged by every pane inside, as `pane.zoom` is
+judged by the panes it hides or reveals: one pane the agent did not create makes
+them dangerous.
 
 An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
 would unzoom a window is checked as `pane.zoom` on the zoomed pane. A program

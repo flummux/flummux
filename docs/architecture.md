@@ -254,16 +254,15 @@ its program was last told, because the program wrote it for that size.
 `settle_sizes` fits only each session's active window. The panes of a hidden
 window keep their size, program and screen alike, until the window is shown,
 and are then fitted once, to the size their layout gives them by then. They
-cannot be fitted earlier with only one half changed: the emulator clamps
-drawing to its own size, and the alternate screen is cut or padded rather than
-reflowed, so a program told a size its screen lacks would be drawn wrong. This
-departs from tmux, which resizes hidden windows at once. The cost: a program
-in a hidden window keeps its old size until the window is shown, and is then
-told the final size once. A command that reads a pane's content or size
-(`capture-pane` and the listings, from the command line or an agent) sees the
-applied size,
-which for a pane in a hidden window is the size it was last given: at spawn,
-or when its window was last on show.
+cannot be fitted earlier with only one half changed: the emulator clamps drawing
+to its own size, and the alternate screen is cut or padded rather than reflowed,
+so a program told a size its screen lacks would be drawn wrong. This departs
+from tmux, which resizes hidden windows at once. The cost: a program in a hidden
+window keeps its old size until the window is shown, and is then told the final
+size once. A command that reads a pane's content or size (`capture-pane` and the
+listings, from the command line or an agent) sees the applied size, which for a
+pane in a hidden window is the size it was last given: at spawn, or when its
+window was last on show.
 
 Measured on an Apple M2, release build, best of three, each batch ending with
 the render that the event loop runs. Panes are 200 columns wide, "short" lines
@@ -354,17 +353,16 @@ no layout logic.
 **Floating boxes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
-no change to the wire protocol. Each client has a queue of at most 8 boxes.
-One is shown at a time, oldest first. Past the bound the oldest waiting box
-that only shows is dropped; when every waiting box asks, the new box is
-refused, and whoever opened it is told. A box either shows or asks. One that
-shows closes on any key, or on the key after the prefix (the prefix alone
-leaves it up), or when its time runs out, and that key does nothing else. One
-that asks is answered only by one decoded key that is one of its keys: a run
-of typed bytes that is exactly that key, or a bound root key that is one. In a
-read without a paste it is judged key by key, not read by read, so in one read
-of `y` followed by a prefix chord the `y` answers the box and the chord then
-runs. The answer must
+no change to the wire protocol. Each client has a queue of at most 8 boxes. One
+is shown at a time, oldest first. Past the bound the oldest waiting box that
+only shows is dropped; when every waiting box asks, the new box is refused, and
+whoever opened it is told. A box either shows or asks. One that shows closes on
+any key, or on the key after the prefix (the prefix alone leaves it up), or when
+its time runs out, and that key does nothing else. One that asks is answered
+only by one decoded key that is one of its keys: a run of typed bytes that is
+exactly that key, or a bound root key that is one. In a read without a paste it
+is judged key by key, not read by read, so in one read of `y` followed by a
+prefix chord the `y` answers the box and the chord then runs. The answer must
 come at least 0.5 s after the box appears. A key inside that half second is
 swallowed and forgotten. Every other key is swallowed too, the prefix and the
 key after it included, so nothing reaches the pane beneath. While a box is up
@@ -372,15 +370,15 @@ the host is asked to bracket pastes, and the decoder marks every byte of a
 bracketed paste as pasted, however many reads it comes in. Pasted bytes never
 answer or close a box, and nor does a key in a read that holds a paste, as
 pasted text can carry its own end and start brackets around a `y`: a box
-swallows it. A paste is judged by where it began. One begun while a box is up
-is swallowed to its end bracket, or until it goes quiet for 5 s, even if the
-box closes first. One begun before the box appeared reaches the pane whole.
-The mouse is not taken, as it cannot type an answer. A box that does not fit
-the client falls back to the message row if it only shows, and ends as "cannot
-show" if it asks. Its text has control, bidi and zero-width characters
-replaced, and its length is bounded. Opening a box is not a `Command`: it is how a
-command's effect, or a question from the policy, reaches a person. Closing
-one is a client's key, decided where its input is acted on.
+swallows it. A paste is judged by where it began. One begun while a box is up is
+swallowed to its end bracket, or until it goes quiet for 5 s, even if the box
+closes first. One begun before the box appeared reaches the pane whole. The
+mouse is not taken, as it cannot type an answer. A box that does not fit the
+client falls back to the message row if it only shows, and ends as "cannot show"
+if it asks. Its text has control, bidi and zero-width characters replaced, and
+its length is bounded. Opening a box is not a `Command`: it is how a command's
+effect, or a question from the policy, reaches a person. Closing one is a
+client's key, decided where its input is acted on.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
@@ -471,31 +469,31 @@ state and exits, and the thread ends with the process.
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
-  stops. When its connection goes it is dropped.
-- An agent's wait is matched off the state task. A search can cost far
-  more than the text it reads, and the agent chooses both the pattern and,
-  in a pane of its own, the text. So each turn the state task only strips
-  what the pane printed to plain text, keeps the latest 64 KiB for the
-  reply and hands the turn's text to the wait's matcher without waiting.
-  The matcher searches each piece it is handed together with the 4 KiB
-  before it, so a match that a turn's end cut in two is found if it is at
-  most that long, and a longer one that spans turns is not. The matcher
-  runs each search on tokio's blocking pool, one at a time, and sends a match to the state task as a message. When
-  it falls behind, the state task stops handing it text until it catches up, and then hands it
-  the kept text to search afresh. So once output pauses the pattern has
+  stops (a start still held is told instead that its pane closed). When its
+  connection goes it is dropped.
+- An agent's wait is matched off the state task. A search can cost far more than
+  the text it reads, and the agent chooses both the pattern and, in a pane of
+  its own, the text. So each turn the state task only strips what the pane
+  printed to plain text, keeps the latest 64 KiB for the reply and hands the
+  turn's text to the wait's matcher without waiting. The matcher searches each
+  piece it is handed together with the 4 KiB before it, so a match that a turn's
+  end cut in two is found if it is at most that long, and a longer one that
+  spans turns is not. The matcher runs each search on tokio's blocking pool, one
+  at a time, and sends a match to the state task as a message. When it falls
+  behind, the state task stops handing it text until it catches up, and then
+  hands it the kept text to search afresh. So once output pauses the pattern has
   been searched against the latest 64 KiB, but text that left them during a
-  flood may never be searched. A match that arrives after quiet, the
-  timeout or the pane closing has ended the wait is ignored. The state task
-  does bounded work per turn for each wait: in proportion to the bytes the
-  turn fed, never a search. With 32 waits on one pane, each with a
-  1,024-byte pattern and 64 KiB already kept, a turn of 4 KiB costs about
-  0.6 ms more than with no wait and one of 64 KiB about 9 ms more (about
-  4.5 ns a byte for each wait, on an Apple M2 in a release build). One
-  search of such a pattern over 1 KiB of text built to defeat it takes
-  about 13 ms, which is why searches never run on the state task. Quiet and
-  the timeout are deadlines on the server's clock, and a wait that ends on
-  an exit reads its pane's foreground process group every 100 ms on the
-  same clock, never per turn of output. A command that starts and ends
+  flood may never be searched. A match that arrives after quiet, the timeout or
+  the pane closing has ended the wait is ignored. The state task does bounded
+  work per turn for each wait: in proportion to the bytes the turn fed, never a
+  search. With 32 waits on one pane, each with a 1,024-byte pattern and 64 KiB
+  already kept, a turn of 4 KiB costs about 0.6 ms more than with no wait and
+  one of 64 KiB about 9 ms more (about 4.5 ns a byte for each wait, on an Apple
+  M2 in a release build). One search of such a pattern over 1 KiB of text built
+  to defeat it takes about 13 ms, which is why searches never run on the state
+  task. Quiet and the timeout are deadlines on the server's clock, and a wait
+  that ends on an exit reads its pane's foreground process group every 100 ms on
+  the same clock, never per turn of output. A command that starts and ends
   between two checks is missed.
 - Pane input. What is typed into a pane (keys, pastes, `send-keys`, an agent's
   input) waits in the pane's input queue for its writer task, up to 16 MiB
@@ -705,13 +703,13 @@ killing a session.
   `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` (the
-  `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`, `window.kill`,
-  `session.rename` and `window.rename` on every pane inside (as above).
-  Dangerous: `client.attach`, `client.detach`, `client.resize`, `pane.focus`,
-  `window.focus`, `client.message` and `server.kill`. A `break-pane` that moves
-  focus also needs `window.focus`. Text on a human's screen could pass for
-  flummux's own, so `client.message` is dangerous. `if-pane-command` has no
-  kind: the branch that runs is checked.
+  `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
+  `window.kill`, `session.rename` and `window.rename` on every pane inside (as
+  above). Dangerous: `client.attach`, `client.detach`, `client.resize`,
+  `pane.focus`, `window.focus`, `client.message` and `server.kill`. A
+  `break-pane` that moves focus also needs `window.focus`. Text on a human's
+  screen could pass for flummux's own, so `client.message` is dangerous.
+  `if-pane-command` has no kind: the branch that runs is checked.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every
   pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a process in a
@@ -720,11 +718,12 @@ killing a session.
   `[agents]` governs the MCP bridge's requests, not the programs they start;
   what an agent's shell may run is the agent's own permission system's job.
   See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
-- Allowing a dangerous action produces a warning whenever the config is
-  loaded, unless `warning = false`. `request` asks for the user's confirmation:
-  a floating box on the client used last names the agent and the action, `y`
+- Allowing a dangerous action produces a warning whenever the config is loaded,
+  unless `warning = false`. `request` asks for the user's confirmation: a
+  floating box on the client used last names the agent and the action, `y`
   allows it once, and `n`, Escape, `confirm-timeout` or no attached client
-  refuses it. The action is checked again when it runs. `deny` refuses a kind outright.
+  refuses it. The action is checked again when it runs. `deny` refuses a kind
+  outright.
 - Agents may never run `config.reload` (`source-file`) unconfirmed, because a
   reload can change this policy. It is denied by default, `request` is
   accepted (the prompt shows the end of the file's path) and `allow` is a
