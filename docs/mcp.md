@@ -210,7 +210,10 @@ is a rounded box over the panes of one client:
 ```
 
 One line names each action, then who asked. An action is shown whole, never
-cut: the text it types, the command it runs, a name or a path. A command's
+cut, with every argument that changes what it does: the text it types, the
+command it runs, a name or a path, the pane or window it selects and from
+where, how far it resizes or scrolls, the lines it captures, and what ends a
+wait. A command's
 arguments are quoted one by one, so `"sh" "-c" "a b"` and `"sh" "-c" "a" "b"`
 differ, and the folder it starts in is shown when the agent gave one. A line
 too long for the box wraps at the box's edge, inside a word if need be, and

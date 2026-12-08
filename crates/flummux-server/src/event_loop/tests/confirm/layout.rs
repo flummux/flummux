@@ -9,7 +9,7 @@ use super::*;
 
 /// A screen whose prompt has 30 columns of text, and rows enough for the
 /// prompt below and no more.
-const SNUG: Size = Size { cols: 36, rows: 7 };
+const SNUG: Size = Size { cols: 36, rows: 8 };
 
 /// How the agent hears that its split's prompt did not fit.
 const SPLIT_NO_ROOM: &str = "pane.split denied: the prompt does not fit the user's screen";
@@ -65,16 +65,17 @@ fn drawn_prompt(s: &mut Scene, size: Size) -> Vec<String> {
 #[test]
 fn a_prompt_wraps_by_width_and_a_space_at_a_break_starts_the_next_row() {
     let heading = "An agent asks to run:";
-    let first = "split-window %0 (zsh): runs \"s";
+    let first = "split-window %0 (zsh) with a n";
+    let second = "ew pane to the right: runs \"sh";
     let asked = "Asked by agent 0 test agent";
     let cases = [
-        ("cd /var/log; rm -rf / tmp", " tmp\""),
-        ("cd /var/log; rm -rf /tmp", "tmp\""),
+        ("cd /var/logs; rm -rf / tmp", " tmp\""),
+        ("cd /var/logs; rm -rf /tmp", "tmp\""),
     ];
     for (script, last) in cases {
         let mut s = asking_to_split(SNUG, script);
-        let second = "h\" \"-c\" \"cd /var/log; rm -rf /";
-        let rows = [heading, first, second, last, asked];
+        let third = "\" \"-c\" \"cd /var/logs; rm -rf /";
+        let rows = [heading, first, second, third, last, asked];
         assert_eq!(drawn_prompt(&mut s, SNUG), rows, "{script}");
         assert_eq!(s.replies(AGENT), []);
         s.answer(PERSON, b"n");
@@ -85,7 +86,7 @@ fn a_prompt_wraps_by_width_and_a_space_at_a_break_starts_the_next_row() {
 
 #[test]
 fn a_prompt_one_row_too_tall_for_the_screen_is_denied_not_cut() {
-    let script = "cd /var/log; rm -rf / tmp";
+    let script = "cd /var/logs; rm -rf / tmp";
     let short = Size {
         rows: SNUG.rows - 1,
         ..SNUG

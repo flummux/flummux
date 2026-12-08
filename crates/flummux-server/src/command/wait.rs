@@ -51,6 +51,11 @@ impl WaitPattern {
         })
     }
 
+    /// The pattern as written.
+    pub(crate) fn source(&self) -> &str {
+        &self.source
+    }
+
     /// Whether `text` holds a match that starts at or after byte `start`,
     /// which must be a character boundary. Anchors and word boundaries see
     /// the text before `start`.

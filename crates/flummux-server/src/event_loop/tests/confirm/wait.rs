@@ -46,7 +46,13 @@ impl Scene {
     fn asking_to_wait_on_p0() -> Scene {
         let mut s = Scene::new(REQUEST_READ);
         s.send(AGENT, 1, wait_ok(0));
-        assert_eq!(s.prompts(PERSON), [body("wait-for-output %0 (zsh)", 0)]);
+        assert_eq!(
+            s.prompts(PERSON),
+            [body(
+                "wait-for-output %0 (zsh): for \"ok\", at most 60 s",
+                0
+            )]
+        );
         assert_eq!(s.replies(AGENT), []);
         s
     }
