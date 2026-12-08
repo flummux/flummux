@@ -2,6 +2,7 @@
 
 mod navigate;
 mod preset;
+mod reorder;
 
 pub(crate) use navigate::cycle;
 pub(crate) use preset::MainPane;
