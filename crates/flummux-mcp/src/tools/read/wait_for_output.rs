@@ -81,7 +81,8 @@ target_tool!(
             can fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
             searched is never matched, after which `^` matches where the kept text begins, and \
             a match found after quiet or the timeout has ended the wait does not count. \
-            `until_exit` is checked every 100 ms. \
+            `until_exit` is checked every 100 ms, and a command suspended or sent to the \
+            background has not exited. \
             A command that starts and ends between two checks is missed, so pair until_exit \
             with pattern or quiet when the command may be very short. A full-screen program's \
             repaints come through as fragments, so wait with `quiet` and read its screen with \

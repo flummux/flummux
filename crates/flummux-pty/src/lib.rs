@@ -26,7 +26,7 @@ use rustix::io::Errno;
 use rustix::termios::Winsize;
 use tokio::process::Child;
 
-pub use foreground::ForegroundProbe;
+pub use foreground::{ForegroundProbe, process_group_exists};
 pub use io::{PtyReader, PtyWriter};
 
 /// The erase character (`VERASE`) every pane's terminal starts with: DEL, the

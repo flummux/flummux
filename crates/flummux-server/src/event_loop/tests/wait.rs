@@ -123,6 +123,11 @@ impl Watch {
         self.wire.foreground.set_group(group);
     }
 
+    /// Has `group` be the one process group that still exists, or none.
+    fn alive(&self, group: Option<u32>) {
+        self.wire.foreground.set_alive(group);
+    }
+
     /// How many times any pane has been asked for its foreground group.
     fn group_lookups(&self) -> usize {
         self.wire.foreground.group_lookups()
@@ -731,6 +736,33 @@ fn an_unreadable_foreground_ends_a_wait_on_a_command() {
     let mut w = Watch::waiting_for_exit(COMMAND, LONG);
     w.group(None);
     w.due(CHECK_MS);
+    w.ends(&[exited()]);
+}
+
+#[test]
+fn a_command_that_leaves_the_foreground_alive_is_still_waited_for() {
+    let mut w = Watch::waiting_for_exit(COMMAND, LONG);
+    w.alive(Some(COMMAND));
+    w.check(FIXED_PID);
+    w.still_held("the command was suspended, not ended");
+    w.group(None);
+    w.due(CHECK_MS);
+    w.still_held("the foreground is unreadable but the command lives");
+    w.alive(None);
+    w.check(FIXED_PID);
+    w.ends(&[exited()]);
+}
+
+#[test]
+fn a_suspended_next_command_is_still_waited_for() {
+    let mut w = Watch::waiting_for_exit(FIXED_PID, LONG);
+    w.check(COMMAND);
+    w.still_held("the next command runs");
+    w.alive(Some(COMMAND));
+    w.check(FIXED_PID);
+    w.still_held("the next command was suspended, not ended");
+    w.alive(None);
+    w.check(FIXED_PID);
     w.ends(&[exited()]);
 }
 
