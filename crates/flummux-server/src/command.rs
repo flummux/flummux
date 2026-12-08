@@ -309,6 +309,21 @@ pub enum Command {
         /// Whether the new window becomes the session's active window.
         focus: bool,
     },
+    /// Move a pane beside another, in its own window or any other, splitting
+    /// that one: tmux `join-pane` and `move-pane`. The pane's window closes
+    /// if it was its last pane.
+    JoinPane {
+        /// The pane to move.
+        pane: PaneId,
+        /// The pane it is put beside, which is split.
+        beside: PaneId,
+        /// How the two are arranged: the moved pane goes right of or below
+        /// `beside`.
+        axis: Axis,
+        /// Whether the moved pane becomes its window's active pane and that
+        /// window its session's active window.
+        focus: bool,
+    },
     /// Move what a pane shows back into its history, or forward again. Only
     /// the view moves; the pane's program notices nothing.
     ScrollPane {

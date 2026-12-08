@@ -399,6 +399,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::ZoomPane => "zoom-pane",
         CommandKind::KillPane => "kill-pane",
         CommandKind::BreakPane => "break-pane",
+        CommandKind::JoinPane => "join-pane",
         CommandKind::ScrollPane => "scroll-pane",
         CommandKind::DisplayMessage => "display-message",
         CommandKind::SourceFile => "source-file",

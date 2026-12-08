@@ -142,6 +142,8 @@ command_kinds! {
     /// Reading paste buffers: [`Command::ListBuffers`], and the buffer a
     /// [`Command::PasteBuffer`] types.
     BufferRead(ListBuffers) => "buffer.read", OwnPanes;
+    /// [`Command::JoinPane`].
+    JoinPane => "pane.join", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -257,6 +259,7 @@ mod tests {
             ),
             (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
             (break_pane(true), CommandKind::BreakPane),
+            (join(true), CommandKind::JoinPane),
             (
                 Command::ScrollPane {
                     pane: PaneId(0),
@@ -464,6 +467,15 @@ mod tests {
     fn break_pane(focus: bool) -> Command {
         Command::BreakPane {
             pane: PaneId(0),
+            focus,
+        }
+    }
+
+    fn join(focus: bool) -> Command {
+        Command::JoinPane {
+            pane: PaneId(0),
+            beside: PaneId(1),
+            axis: Axis::LeftRight,
             focus,
         }
     }

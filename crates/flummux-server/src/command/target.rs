@@ -49,6 +49,7 @@ impl Command {
             | Self::ResizePane { pane, .. }
             | Self::KillPane { pane }
             | Self::BreakPane { pane, .. }
+            | Self::JoinPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
@@ -209,6 +210,15 @@ mod tests {
             (Command::ZoomPane { window }, Some("@0")),
             (Command::KillPane { pane }, Some("%2")),
             (Command::BreakPane { pane, focus: false }, Some("%2")),
+            (
+                Command::JoinPane {
+                    pane,
+                    beside: PaneId(0),
+                    axis: Axis::LeftRight,
+                    focus: false,
+                },
+                Some("%2"),
+            ),
             (Command::ScrollPane { pane, lines: 1 }, Some("%2")),
             (
                 Command::DisplayMessage {
@@ -337,7 +347,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 36, "one case per command and scope");
+        assert_eq!(cases.len(), 37, "one case per command and scope");
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");

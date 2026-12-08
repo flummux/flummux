@@ -81,6 +81,8 @@ pub enum Outcome {
         /// The new window.
         window: WindowId,
     },
+    /// A pane was moved beside another.
+    PaneJoined,
     /// A pane's view was moved.
     PaneScrolled,
     /// A message was put on a client's screen.
@@ -250,6 +252,9 @@ pub enum CommandError {
     /// `break-pane` on a window's only pane.
     #[error("can't break with only one pane")]
     OnlyPane,
+    /// `join-pane` naming one pane as both source and target.
+    #[error("source and target panes must be different")]
+    SamePane,
     /// The pane's input backlog has no room for the write.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
@@ -382,6 +387,10 @@ mod tests {
         assert_eq!(
             CommandError::OnlyPane.to_string(),
             "can't break with only one pane"
+        );
+        assert_eq!(
+            CommandError::SamePane.to_string(),
+            "source and target panes must be different"
         );
         assert_eq!(CommandError::NoLastWindow.to_string(), "no last window");
         assert_eq!(CommandError::NoLastPane.to_string(), "no last pane");

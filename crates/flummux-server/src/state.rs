@@ -62,6 +62,7 @@ mod floating;
 mod focus;
 #[cfg(test)]
 mod harness;
+mod join;
 mod kill;
 mod mouse;
 mod output;
@@ -335,6 +336,12 @@ impl State {
             Command::ZoomPane { window } => self.zoom_pane(window),
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
+            Command::JoinPane {
+                pane,
+                beside,
+                axis,
+                focus,
+            } => self.join_pane(pane, beside, axis, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
