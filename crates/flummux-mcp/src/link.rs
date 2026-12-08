@@ -8,6 +8,7 @@ use flummux_protocol::{
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
@@ -25,6 +26,9 @@ const UNANSWERED: &str =
 const CANCELLED: &str = "the call was cancelled";
 
 type Waiter = oneshot::Sender<Result<AgentReply, String>>;
+
+/// A queued request's id and the receiver of its reply.
+type Sent = (u64, oneshot::Receiver<Result<AgentReply, String>>);
 
 struct State {
     next_id: u64,
@@ -63,7 +67,8 @@ impl Link {
     }
 
     /// Sends `request` and waits for its reply, or for `cancelled`: then the
-    /// server is sent `Cancel` for it and the call returns `CANCELLED`.
+    /// server is sent `Cancel` for it and the call returns `CANCELLED`. A
+    /// call whose `cancelled` has already fired sends nothing.
     /// `name` labels the agent in the hello, if this is the first call.
     pub(crate) async fn call(
         &self,
@@ -71,6 +76,11 @@ impl Link {
         name: Option<String>,
         cancelled: impl Future<Output = ()>,
     ) -> Result<AgentReply, String> {
+        let mut cancelled = std::pin::pin!(cancelled);
+        let fired = std::future::poll_fn(|cx| Poll::Ready(cancelled.as_mut().poll(cx).is_ready()));
+        if fired.await {
+            return Err(CANCELLED.to_owned());
+        }
         let (id, reply) = self.send(request, name)?;
         tokio::select! {
             // rmcp also cancels the token when the service stops, after the
@@ -89,40 +99,36 @@ impl Link {
     /// abandoned call's are.
     fn cancel(&self, id: u64) {
         let mut state = self.lock();
-        if state.ended.is_some() {
-            return;
-        }
-        let cancel = state.next_id;
-        let message = ClientMessage::AgentRequest {
-            id: cancel,
-            request: AgentRequest::Cancel { id },
-        };
-        if self.outbox.send(message).is_err() {
-            return;
-        }
-        state.next_id += 1;
-        let (waiter, _) = oneshot::channel();
-        state.waiting.insert(cancel, waiter);
+        let _ = self.enqueue(&mut state, None, AgentRequest::Cancel { id });
     }
 
     /// Queues the request, after the hello if none was sent yet, and returns
-    /// its id and the receiver of its reply. Queuing
-    /// under the lock is what puts the one hello before every request.
-    fn send(
-        &self,
-        request: AgentRequest,
-        name: Option<String>,
-    ) -> Result<(u64, oneshot::Receiver<Result<AgentReply, String>>), String> {
+    /// its id and the receiver of its reply. Queuing under the lock is what
+    /// puts the one hello before every request.
+    fn send(&self, request: AgentRequest, name: Option<String>) -> Result<Sent, String> {
         let mut state = self.lock();
-        if let Some(text) = &state.ended {
-            return Err(text.clone());
-        }
-        let id = state.next_id;
         let hello = (!state.hello_sent).then_some(ClientMessage::AgentHello {
             origin_pane: self.origin_pane,
             name,
         });
-        for message in hello
+        let sent = self.enqueue(&mut state, hello, request)?;
+        state.hello_sent = true;
+        Ok(sent)
+    }
+
+    /// Queues `request` under the next id, after `first` if there is one,
+    /// and registers its reply. Nothing is queued once the stream has ended.
+    fn enqueue(
+        &self,
+        state: &mut State,
+        first: Option<ClientMessage>,
+        request: AgentRequest,
+    ) -> Result<Sent, String> {
+        if let Some(text) = &state.ended {
+            return Err(text.clone());
+        }
+        let id = state.next_id;
+        for message in first
             .into_iter()
             .chain([ClientMessage::AgentRequest { id, request }])
         {
@@ -130,7 +136,6 @@ impl Link {
                 return Err(WENT_AWAY.to_owned());
             }
         }
-        state.hello_sent = true;
         state.next_id += 1;
         let (waiter, reply) = oneshot::channel();
         state.waiting.insert(id, waiter);
@@ -359,6 +364,19 @@ mod tests {
                 Err(WENT_AWAY.to_owned())
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_call_cancelled_before_it_starts_sends_nothing() {
+        let Rig {
+            link, mut queued, ..
+        } = rig();
+        let fired = link.call(request(), None, async {}).await;
+        assert_eq!(fired, Err(CANCELLED.to_owned()));
+        assert!(
+            queued.try_recv().is_err(),
+            "no hello, no request, no cancel"
+        );
     }
 
     #[tokio::test]

@@ -233,12 +233,19 @@ async fn the_guide_names_every_tool_the_bridge_offers() {
     let guide = std::fs::read_to_string(guide_path).expect("docs/mcp.md");
     let tools = listed_tools(&listing);
     assert!(!tools.is_empty(), "{listing}");
+    let section: Vec<&str> = guide
+        .lines()
+        .skip_while(|line| *line != "## Tools")
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    assert!(!section.is_empty(), "docs/mcp.md has no ## Tools section");
     let missing: Vec<&str> = tools
         .iter()
         .map(|(name, _)| *name)
         .filter(|name| {
             let row = format!("| `{name}` |");
-            !guide.lines().any(|line| line.starts_with(&row))
+            !section.iter().any(|line| line.starts_with(&row))
         })
         .collect();
     assert!(missing.is_empty(), "docs/mcp.md has no row for {missing:?}");

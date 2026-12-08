@@ -66,7 +66,7 @@ target_tool!(
             600). Give at least one of `pattern`, `quiet` and `until_exit`: a wait with only a \
             timeout is a sleep. By default an agent may read only panes it created, and the \
             wait is a `pane.read`, so other panes are refused unless the person allows \
-            `pane.read`. ",
+            `pane.read`, or lists it in `request`, which asks the person first. ",
         missing_target!(pane),
         "Returns `{ended, text, cut}`: `ended` is one of `pattern`, `quiet`, `exit`, `timeout` \
             and `pane-closed`, and a timeout is an answer, not an error. `text` is what the \
@@ -108,9 +108,10 @@ target_tool!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::Tool;
     use crate::tools::test_support::{prepare, request};
     use crate::tools::{finish, tool_result};
-    use flummux_protocol::{AgentReply, WaitEnd};
+    use flummux_protocol::{AgentReply, MAX_WAIT_PATTERN, MAX_WAIT_TEXT, WaitEnd};
     use serde_json::json;
 
     #[test]
@@ -162,27 +163,63 @@ mod tests {
 
     #[test]
     fn out_of_range_and_bad_arguments_are_refused() {
-        for args in [
-            json!({"pattern": "a", "timeout": 0}),
-            json!({"pattern": "a", "timeout": 600.001}),
-            json!({"pattern": "a", "timeout": -1}),
-            json!({"quiet": 0.0004}),
-            json!({"quiet": 601}),
-            json!({"quiet": "x"}),
-            json!({"pattern": "a", "target": "@1"}),
-            json!({"pattern": "a", "lines": 1}),
+        let timeout = "timeout must be between 0.001 and 600 seconds";
+        let quiet = "quiet must be between 0.001 and 600 seconds";
+        for (args, expected) in [
+            (json!({"pattern": "a", "timeout": 0}), timeout),
+            (json!({"pattern": "a", "timeout": 600.001}), timeout),
+            (json!({"pattern": "a", "timeout": -1}), timeout),
+            (json!({"quiet": 0.0004}), quiet),
+            (json!({"quiet": 601}), quiet),
+            (
+                json!({"quiet": "x"}),
+                "invalid type: string \"x\", expected f64",
+            ),
+            (
+                json!({"pattern": "a", "target": "@1"}),
+                "\"@1\" is a window id, not a pane id: name a pane like \"%3\"",
+            ),
+            (
+                json!({"pattern": "a", "lines": 1}),
+                "unknown field `lines`, expected one of `target`, `pattern`, `quiet`, `timeout`, \
+                 `until_exit`",
+            ),
         ] {
-            assert!(
-                prepare::<WaitForOutput>(&args).is_err(),
-                "{args} was accepted"
-            );
+            let Err(InvalidParams(message)) = prepare::<WaitForOutput>(&args) else {
+                panic!("{args} was accepted");
+            };
+            assert_eq!(message, expected, "{args}");
         }
-        let Err(InvalidParams(message)) =
-            prepare::<WaitForOutput>(&json!({"pattern": "a", "timeout": 0}))
-        else {
-            panic!("a zero timeout was accepted");
-        };
-        assert_eq!(message, "timeout must be between 0.001 and 600 seconds");
+    }
+
+    #[test]
+    fn until_exit_alone_is_a_condition() {
+        assert_eq!(
+            request::<WaitForOutput>(&json!({"until_exit": true})),
+            AgentRequest::WaitPane {
+                pane: None,
+                pattern: None,
+                quiet_ms: None,
+                until_exit: true,
+                timeout_ms: 30_000
+            }
+        );
+    }
+
+    #[test]
+    fn the_numbers_the_tool_quotes_are_the_servers() {
+        let schema = serde_json::to_string(&rmcp::schemars::schema_for!(Params))
+            .unwrap()
+            .replace("\\n", " ");
+        assert_eq!(MAX_WAIT_PATTERN, 1_024);
+        assert!(schema.contains("at most 1,024 bytes"), "{schema}");
+        assert_eq!(MAX_WAIT_TEXT, 64 * 1024);
+        assert!(WaitForOutput::DESCRIPTION.contains("64 KiB"));
+        assert_eq!(WAIT_MS_RANGE, 1..=600_000);
+        assert!(schema.contains("0.001 to 600"), "{schema}");
+        assert!(WaitForOutput::DESCRIPTION.contains("at most 600"));
+        assert_eq!(DEFAULT_TIMEOUT_SECONDS, 30.0);
+        assert!(WaitForOutput::DESCRIPTION.contains("default 30"));
     }
 
     #[test]
