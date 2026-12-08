@@ -1,6 +1,6 @@
 //! The parser: format text into a tree of [`Node`]s.
 
-use super::{FormatError, Scope, Variable};
+use super::{FormatError, MAX_NESTING, Scope, Variable};
 
 /// One piece of a parsed format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,7 +9,93 @@ pub(super) enum Node {
     Literal(String),
     /// A variable, replaced by its value.
     Variable(Variable),
+    /// `#{?C1,A1,C2,A2,…,D}`: the value of the first arm whose condition is
+    /// true, else `otherwise`.
+    Choose {
+        /// Each condition and the value it chooses.
+        arms: Vec<(Condition, Vec<Node>)>,
+        /// The value when no condition is true; empty when none was given.
+        otherwise: Vec<Node>,
+    },
+    /// `#{==:A,B}` and the other comparisons: `1` or `0`.
+    Compare {
+        /// How the operands are compared.
+        op: Comparison,
+        /// The left operand.
+        left: Vec<Node>,
+        /// The right operand.
+        right: Vec<Node>,
+    },
+    /// `#{||:…}`, `#{&&:…}`, `#{!:A}` and `#{!!:A}`: `1` or `0`.
+    Logic {
+        /// What the operands are combined with.
+        op: Logic,
+        /// The operands, in the order they are evaluated.
+        operands: Vec<Vec<Node>>,
+    },
 }
+
+/// What a conditional tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Condition {
+    /// A variable, true when it has a value that is true.
+    Variable(Variable),
+    /// A format, true when its expansion is.
+    Format(Vec<Node>),
+}
+
+/// How a comparison compares its operands' text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Comparison {
+    /// `==`.
+    Eq,
+    /// `!=`.
+    Ne,
+    /// `<`.
+    Lt,
+    /// `>`.
+    Gt,
+    /// `<=`.
+    Le,
+    /// `>=`.
+    Ge,
+}
+
+/// How a logical operator combines its operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Logic {
+    /// `||`: any operand is true.
+    Any,
+    /// `&&`: every operand is true.
+    All,
+    /// `!`: the operand is false.
+    Not,
+    /// `!!`: the operand is true.
+    Truth,
+}
+
+/// An operator of a `#{OP:…}`.
+#[derive(Debug, Clone, Copy)]
+enum Operator {
+    /// A comparison of two operands.
+    Compare(Comparison),
+    /// A logical operator.
+    Logic(Logic),
+}
+
+/// Each operator, as it starts the body of its `#{…}`.
+const OPERATORS: [(&str, Operator); 10] = [
+    ("==:", Operator::Compare(Comparison::Eq)),
+    ("!=:", Operator::Compare(Comparison::Ne)),
+    ("<:", Operator::Compare(Comparison::Lt)),
+    (">:", Operator::Compare(Comparison::Gt)),
+    ("<=:", Operator::Compare(Comparison::Le)),
+    (">=:", Operator::Compare(Comparison::Ge)),
+    ("||:", Operator::Logic(Logic::Any)),
+    ("&&:", Operator::Logic(Logic::All)),
+    ("!:", Operator::Logic(Logic::Not)),
+    ("!!:", Operator::Logic(Logic::Truth)),
+];
 
 /// What a format may name: the variables of rows of `scope`, for the error
 /// that names `command` when it names a narrower one.
@@ -27,6 +113,9 @@ pub(super) fn parse_nodes(
     rules: Rules,
     depth: usize,
 ) -> Result<Vec<Node>, FormatError> {
+    if depth > MAX_NESTING {
+        return Err(FormatError::Nested);
+    }
     let mut nodes = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find('#') {
@@ -51,7 +140,7 @@ fn parse_hash<'t>(
     match next {
         '#' | ',' | '}' => push_literal(nodes, next.encode_utf8(&mut [0; 4])),
         '{' => {
-            let end = rest.find('}').ok_or(FormatError::Unclosed)?;
+            let end = closing(rest, b'}').ok_or(FormatError::Unclosed)?;
             nodes.push(parse_braced(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
@@ -66,8 +155,120 @@ fn parse_hash<'t>(
 }
 
 /// Parses the `body` of a `#{body}`.
-fn parse_braced(body: &str, rules: Rules, _depth: usize) -> Result<Node, FormatError> {
+fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
+    if let Some(arms) = body.strip_prefix('?') {
+        return parse_conditional(arms, rules, depth);
+    }
+    let operator = OPERATORS
+        .into_iter()
+        .find_map(|(prefix, operator)| Some((operator, body.strip_prefix(prefix)?)));
+    if let Some((operator, operands)) = operator {
+        return parse_operator(operator, operands, rules, depth);
+    }
     variable_named(body, rules).map(Node::Variable)
+}
+
+/// Parses the arms of a `#{?arms}`.
+fn parse_conditional(text: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
+    let arguments = split_arguments(text);
+    let mut rest = arguments.as_slice();
+    if rest.len() < 2 {
+        return Err(arity("#{?}", "a condition and a value", rest.len()));
+    }
+    let mut arms = Vec::new();
+    while let [condition, value, tail @ ..] = rest {
+        let condition = parse_condition(condition, rules, depth)?;
+        arms.push((condition, parse_nodes(value, rules, depth + 1)?));
+        rest = tail;
+    }
+    let otherwise = match rest {
+        [last] => parse_nodes(last, rules, depth + 1)?,
+        _ => Vec::new(),
+    };
+    Ok(Node::Choose { arms, otherwise })
+}
+
+/// Parses a conditional's condition: a format if it holds a `#`, else the
+/// name of a variable.
+fn parse_condition(text: &str, rules: Rules, depth: usize) -> Result<Condition, FormatError> {
+    if text.is_empty() {
+        return Err(FormatError::EmptyCondition);
+    }
+    if text.contains('#') {
+        return parse_nodes(text, rules, depth + 1).map(Condition::Format);
+    }
+    let variable = Variable::from_name(text).ok_or_else(|| FormatError::Unknown(text.into()))?;
+    in_scope(variable, rules).map(Condition::Variable)
+}
+
+/// Parses the operands of a `#{OP:operands}`.
+fn parse_operator(
+    operator: Operator,
+    text: &str,
+    rules: Rules,
+    depth: usize,
+) -> Result<Node, FormatError> {
+    let arguments = split_arguments(text);
+    let parse = |text: &str| parse_nodes(text, rules, depth + 1);
+    Ok(match (operator, arguments.as_slice()) {
+        (Operator::Compare(op), [left, right]) => Node::Compare {
+            op,
+            left: parse(left)?,
+            right: parse(right)?,
+        },
+        (Operator::Compare(op), _) => {
+            return Err(arity(op.construct(), "2 values", arguments.len()));
+        }
+        (Operator::Logic(op @ (Logic::Not | Logic::Truth)), [operand]) => Node::Logic {
+            op,
+            operands: vec![parse(operand)?],
+        },
+        (Operator::Logic(op @ (Logic::Not | Logic::Truth)), _) => {
+            return Err(arity(op.construct(), "1 value", arguments.len()));
+        }
+        (Operator::Logic(op), operands) => Node::Logic {
+            op,
+            operands: operands
+                .iter()
+                .map(|operand| parse(operand))
+                .collect::<Result<_, _>>()?,
+        },
+    })
+}
+
+/// The error for a construct given `given` arguments where it `takes` others.
+fn arity(construct: &'static str, takes: &'static str, given: usize) -> FormatError {
+    FormatError::Arity {
+        construct,
+        takes,
+        given,
+    }
+}
+
+impl Comparison {
+    /// The construct as an error names it, such as `#{==:}`.
+    fn construct(self) -> &'static str {
+        match self {
+            Comparison::Eq => "#{==:}",
+            Comparison::Ne => "#{!=:}",
+            Comparison::Lt => "#{<:}",
+            Comparison::Gt => "#{>:}",
+            Comparison::Le => "#{<=:}",
+            Comparison::Ge => "#{>=:}",
+        }
+    }
+}
+
+impl Logic {
+    /// The construct as an error names it, such as `#{!:}`.
+    fn construct(self) -> &'static str {
+        match self {
+            Logic::Any => "#{||:}",
+            Logic::All => "#{&&:}",
+            Logic::Not => "#{!:}",
+            Logic::Truth => "#{!!:}",
+        }
+    }
 }
 
 /// The variable a `#{...}` holds, whose `body` is the text between the braces.
@@ -106,10 +307,102 @@ fn push_literal(nodes: &mut Vec<Node>, text: &str) {
     }
 }
 
-/// Whether `nodes` name `variable` anywhere.
+/// The byte index in `text` of the first `close` that is not escaped and not
+/// inside a nested `#{…}`: the end of a construct whose body starts at
+/// `text`.
+pub(super) fn closing(text: &str, close: u8) -> Option<usize> {
+    TopLevel::new(text)
+        .find(|&(_, byte)| byte == close)
+        .map(|(at, _)| at)
+}
+
+/// `body` split at each `,` that is not escaped and not inside a nested
+/// `#{…}`. There is always at least one argument.
+fn split_arguments(body: &str) -> Vec<&str> {
+    let mut arguments = Vec::new();
+    let mut start = 0;
+    for (at, _) in TopLevel::new(body).filter(|&(_, byte)| byte == b',') {
+        arguments.push(&body[start..at]);
+        start = at + 1;
+    }
+    arguments.push(&body[start..]);
+    arguments
+}
+
+/// The bytes of a text that sit outside every nested `#{…}` and are not
+/// part of an escape (`##`, `#,`, `#}`), with their byte indices.
+///
+/// Only ASCII bytes are ever looked for, and an ASCII byte is never part of
+/// a longer UTF-8 character, so each index is on a character boundary.
+struct TopLevel<'t> {
+    /// The text's bytes.
+    bytes: &'t [u8],
+    /// The index of the next byte to look at.
+    at: usize,
+    /// How many `#{` are open.
+    depth: usize,
+}
+
+impl<'t> TopLevel<'t> {
+    fn new(text: &'t str) -> Self {
+        TopLevel {
+            bytes: text.as_bytes(),
+            at: 0,
+            depth: 0,
+        }
+    }
+}
+
+impl Iterator for TopLevel<'_> {
+    type Item = (usize, u8);
+
+    fn next(&mut self) -> Option<(usize, u8)> {
+        while let Some(&byte) = self.bytes.get(self.at) {
+            let at = self.at;
+            self.at += 1;
+            match (byte, self.bytes.get(self.at)) {
+                (b'#', Some(b'#' | b',' | b'}')) => self.at += 1,
+                (b'#', Some(b'{')) => {
+                    self.depth += 1;
+                    self.at += 1;
+                }
+                (b'}', _) if self.depth > 0 => self.depth -= 1,
+                _ if self.depth == 0 => return Some((at, byte)),
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+/// Whether `nodes` name `variable` anywhere, in every branch.
 pub(super) fn uses(nodes: &[Node], variable: Variable) -> bool {
-    nodes.iter().any(|node| match node {
-        Node::Literal(_) => false,
-        Node::Variable(named) => *named == variable,
-    })
+    nodes.iter().any(|node| node.uses(variable))
+}
+
+impl Node {
+    /// Whether the node names `variable` anywhere.
+    fn uses(&self, variable: Variable) -> bool {
+        match self {
+            Node::Literal(_) => false,
+            Node::Variable(named) => *named == variable,
+            Node::Choose { arms, otherwise } => {
+                arms.iter()
+                    .any(|(condition, value)| condition.uses(variable) || uses(value, variable))
+                    || uses(otherwise, variable)
+            }
+            Node::Compare { left, right, .. } => uses(left, variable) || uses(right, variable),
+            Node::Logic { operands, .. } => operands.iter().any(|operand| uses(operand, variable)),
+        }
+    }
+}
+
+impl Condition {
+    /// Whether the condition names `variable` anywhere.
+    fn uses(&self, variable: Variable) -> bool {
+        match self {
+            Condition::Variable(named) => *named == variable,
+            Condition::Format(nodes) => uses(nodes, variable),
+        }
+    }
 }

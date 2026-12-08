@@ -118,10 +118,6 @@ fn what_is_not_supported_is_named() {
     assert_eq!(error("a#{session_name"), "unclosed #{ in format");
     assert_eq!(error("#{nope}"), "unknown format variable: nope");
     assert_eq!(
-        error("#{?pane_active,a,b}"),
-        "not supported in a format: #{?pane_active,a,b}"
-    );
-    assert_eq!(
         error("#{=5:session_name}"),
         "not supported in a format: #{=5:session_name}"
     );
@@ -269,4 +265,76 @@ fn an_expansion_past_its_bytes_fails_whole() {
         .expand_text(&Context { row: &row }, &mut out)
         .unwrap_err();
     assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
+}
+
+#[test]
+fn conditionals_choose_their_branch() {
+    let cases = [
+        ("#{?pane_active,yes,no}", "yes"),
+        ("#{?pane_pid,a,b}", "b"),
+        ("#{?#{==:#S,work},w,o}", "w"),
+        ("#{?#{==:a,b},1,#{==:a,a},2,3}", "2"),
+        ("#{?#{==:a,b},1}", ""),
+        ("#{?pane_active,a#,b,c}", "a,b"),
+        ("#{?pane_active,#{pane_id},}", "%5"),
+        (
+            "#{==:a,b}#{!=:a,b}#{<:a,b}#{>=:b,a}#{<=:a,a}#{>:a,b}",
+            "011110",
+        ),
+        ("#{<:10,9}", "1"),
+        ("#{||:0,,1}#{&&:1,0}#{!:0}#{!!:x}", "1011"),
+    ];
+    let mut row = sample();
+    row.pid = None;
+    for (text, expected) in cases {
+        let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
+        let mut out = String::new();
+        format
+            .expand_text(&Context { row: &row }, &mut out)
+            .unwrap();
+        assert_eq!(out, expected, "{text}");
+    }
+}
+
+#[test]
+fn malformed_conditionals_and_comparisons_are_named() {
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    assert_eq!(error("#{?,x,y}"), "a conditional #{?...} needs a condition");
+    assert_eq!(
+        error("#{?pane_active}"),
+        "#{?} takes a condition and a value, given 1"
+    );
+    assert_eq!(error("#{==:a}"), "#{==:} takes 2 values, given 1");
+    assert_eq!(error("#{!:a,b}"), "#{!:} takes 1 value, given 2");
+    assert_eq!(error("#{?nope,a,b}"), "unknown format variable: nope");
+    assert_eq!(error("#{?pane_active,a"), "unclosed #{ in format");
+    assert_eq!(
+        Format::parse("#{?pane_active,a,b}", Scope::Session, "list-sessions")
+            .unwrap_err()
+            .to_string(),
+        "format variable pane_active is not available in list-sessions"
+    );
+}
+
+#[test]
+fn nesting_is_bounded() {
+    let nested = |n: usize| format!("{}x{}", "#{?pane_active,".repeat(n), "}".repeat(n));
+    assert!(Format::parse(&nested(16), Scope::Pane, "x").is_ok());
+    assert_eq!(
+        Format::parse(&nested(17), Scope::Pane, "x")
+            .unwrap_err()
+            .to_string(),
+        "format nested more than 16 deep"
+    );
+}
+
+#[test]
+fn a_format_uses_what_its_branches_name() {
+    let format = Format::parse(
+        "#{?pane_active,#{pane_current_command},}",
+        Scope::Pane,
+        "x",
+    )
+    .unwrap();
+    assert!(format.uses(Variable::PaneCurrentCommand));
 }

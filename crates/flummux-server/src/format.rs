@@ -3,8 +3,11 @@
 //! A format is plain text with variables written `#{name}`, where `name` is
 //! one of [`Variable::ALL`], or with tmux's one-letter aliases such as `#S`
 //! for `#{session_name}`. `##`, `#,` and `#}` are a literal `#`, `,` and `}`.
-//! Everything else is literal and written as it is. Conditionals,
-//! modifiers, `#(command)` and other `#` sequences are errors that name what
+//! `#{?C,A,B}` chooses between values, `#{==:A,B}` and the other
+//! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
+//! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
+//! it is empty or `0`. Everything else is literal and written as it is.
+//! Modifiers, `#(command)` and other `#` sequences are errors that name what
 //! is not supported, never silently empty.
 //!
 //! A format is parsed once, with [`Format::parse`], into a tree, and
@@ -41,6 +44,9 @@ pub(crate) use variables::{Scope, Variable};
 
 /// The longest format, in bytes.
 pub(crate) const MAX_FORMAT_BYTES: usize = 1024;
+
+/// The deepest a construct may sit inside others.
+const MAX_NESTING: usize = 16;
 
 /// The most steps one expansion takes: each piece of the format it visits
 /// is one.
@@ -84,6 +90,22 @@ pub(crate) enum FormatError {
     /// A `#` followed by a character that starts nothing.
     #[error("unknown format sequence #{0}: write ## for a #")]
     UnknownSequence(char),
+    /// A construct sits more than [`MAX_NESTING`] deep inside others.
+    #[error("format nested more than {MAX_NESTING} deep")]
+    Nested,
+    /// A conditional whose condition is empty.
+    #[error("a conditional #{{?...}} needs a condition")]
+    EmptyCondition,
+    /// A construct given the wrong number of arguments.
+    #[error("{construct} takes {takes}, given {given}")]
+    Arity {
+        /// The construct, such as `#{==:}`.
+        construct: &'static str,
+        /// What it takes, such as `2 values`.
+        takes: &'static str,
+        /// How many arguments it was given.
+        given: usize,
+    },
     /// The format ends with a single `#`.
     #[error("format ends with a lone #; write ## for a #")]
     LoneHash,

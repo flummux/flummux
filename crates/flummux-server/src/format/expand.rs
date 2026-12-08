@@ -1,7 +1,7 @@
 //! The evaluator: a parsed format's [`Node`]s, expanded against a
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
-use super::parse::Node;
+use super::parse::{Comparison, Condition, Logic, Node};
 use super::{ExpandError, Fields, MAX_EXPANDED_BYTES, MAX_STEPS, Value, Variable};
 
 /// What a format is expanded against.
@@ -100,9 +100,108 @@ impl Evaluator<'_> {
                     self.spend(written)?;
                 }
                 Node::Variable(variable) => self.variable(*variable, sink)?,
+                Node::Choose { arms, otherwise } => self.choose(arms, otherwise, sink)?,
+                Node::Compare { op, left, right } => self.compare(*op, left, right, sink)?,
+                Node::Logic { op, operands } => self.logic(*op, operands, sink)?,
             }
         }
         Ok(())
+    }
+
+    /// Expands the value of the first arm whose condition is true, else
+    /// `otherwise`. No other value is expanded.
+    fn choose(
+        &mut self,
+        arms: &[(Condition, Vec<Node>)],
+        otherwise: &[Node],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        for (condition, value) in arms {
+            if self.holds(condition)? {
+                return self.run(value, sink);
+            }
+        }
+        self.run(otherwise, sink)
+    }
+
+    /// Whether `condition` is true.
+    fn holds(&mut self, condition: &Condition) -> Result<bool, ExpandError> {
+        Ok(match condition {
+            Condition::Variable(variable) => match self.ctx.row.value(*variable) {
+                Some(Value::Text(text)) => is_true(&text),
+                Some(Value::Number(number)) => number != 0,
+                None => false,
+            },
+            Condition::Format(nodes) => self.truth(nodes)?,
+        })
+    }
+
+    /// Writes `1` if the operands' text compares as `op` says, else `0`.
+    fn compare(
+        &mut self,
+        op: Comparison,
+        left: &[Node],
+        right: &[Node],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        let (left, right) = (self.raw(left)?, self.raw(right)?);
+        let holds = match op {
+            Comparison::Eq => left == right,
+            Comparison::Ne => left != right,
+            Comparison::Lt => left < right,
+            Comparison::Gt => left > right,
+            Comparison::Le => left <= right,
+            Comparison::Ge => left >= right,
+        };
+        self.boolean(holds, sink)
+    }
+
+    /// Writes `1` if the operands combine to true under `op`, else `0`.
+    fn logic(
+        &mut self,
+        op: Logic,
+        operands: &[Vec<Node>],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        let holds = match op {
+            Logic::Any | Logic::Truth => self.first(operands, true)?,
+            Logic::All => self.first(operands, false)?,
+            Logic::Not => !self.first(operands, true)?,
+        };
+        self.boolean(holds, sink)
+    }
+
+    /// `wanted` if an operand's truth is `wanted`, else its opposite. The
+    /// operands are expanded in order, up to the first that decides.
+    fn first(&mut self, operands: &[Vec<Node>], wanted: bool) -> Result<bool, ExpandError> {
+        for operand in operands {
+            if self.truth(operand)? == wanted {
+                return Ok(wanted);
+            }
+        }
+        Ok(!wanted)
+    }
+
+    /// Whether the expansion of `nodes` is true.
+    fn truth(&mut self, nodes: &[Node]) -> Result<bool, ExpandError> {
+        Ok(is_true(&self.raw(nodes)?))
+    }
+
+    /// The expansion of `nodes` as unescaped text, under the same bounds.
+    fn raw(&mut self, nodes: &[Node]) -> Result<String, ExpandError> {
+        let mut out = String::new();
+        let mut sink = TextSink {
+            out: &mut out,
+            escape: false,
+        };
+        self.run(nodes, &mut sink)?;
+        Ok(out)
+    }
+
+    /// Writes `1` for true and `0` for false.
+    fn boolean(&mut self, holds: bool, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = sink.literal(if holds { "1" } else { "0" });
+        self.spend(written)
     }
 
     /// Writes the value of `variable`, if the row has one.
@@ -124,6 +223,11 @@ impl Evaluator<'_> {
             .ok_or(ExpandError::TooLarge)?;
         Ok(())
     }
+}
+
+/// Whether a value is true: neither empty nor `0`.
+fn is_true(text: &str) -> bool {
+    !text.is_empty() && text != "0"
 }
 
 /// Writes `byte` as a backslash and three octal digits.
@@ -176,5 +280,26 @@ mod tests {
             expand(&nodes, &Context { row: &row }, limits, sink),
             Err(ExpandError::TooManySteps)
         );
+    }
+
+    #[test]
+    fn only_the_chosen_branch_costs_steps() {
+        let rules = Rules {
+            scope: Scope::Pane,
+            command: "x",
+        };
+        let nodes = parse_nodes("#{?pane_active,x,#S#S#S#S#S}", rules, 0).unwrap();
+        let mut out = String::new();
+        let limits = Limits {
+            steps: 4,
+            bytes: Limits::DEFAULT.bytes,
+        };
+        let row = super::super::tests::sample();
+        let sink = &mut TextSink {
+            out: &mut out,
+            escape: true,
+        };
+        assert_eq!(expand(&nodes, &Context { row: &row }, limits, sink), Ok(()));
+        assert_eq!(out, "x");
     }
 }
