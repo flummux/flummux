@@ -6,6 +6,8 @@
 use flummux_protocol::{AgentReply, AgentRequest};
 
 use super::*;
+use crate::command::{Actor, Command};
+use crate::state::Matcher;
 use crate::testing::{config_from, fake_state_running};
 
 /// A state with clients 1 to `n` connected through recording outboxes.
@@ -18,9 +20,14 @@ pub(super) struct Wire {
     /// Every start the fake spawner was asked for.
     spawned: Spawned,
     /// The foreground process every pane reports.
-    foreground: Foreground,
+    pub(super) foreground: Foreground,
+    /// The clock the state reads, which only the test moves.
+    pub(super) clock: ManualClock,
     /// The outboxes of the connected clients, client 1's first.
     outboxes: Vec<OutboxReceiver>,
+    /// The waits' matchers the state has started, in the order it started
+    /// them.
+    matchers: Vec<Matcher>,
 }
 
 impl Wire {
@@ -28,14 +35,16 @@ impl Wire {
     /// bytes, with clients 1 to `clients` connected.
     pub(super) fn connect(config: ServerConfig, backlog: usize, clients: u64) -> Wire {
         let foreground = Foreground::default();
-        let (state, spawned, receivers, _clock) =
+        let (state, spawned, receivers, clock) =
             fake_state_running(config, backlog, foreground.clone());
         let mut wire = Wire {
             state,
             receivers,
             spawned,
             foreground,
+            clock,
             outboxes: Vec::new(),
+            matchers: Vec::new(),
         };
         for n in 1..=clients {
             wire.join(n);
@@ -142,6 +151,43 @@ impl Wire {
             _ => None,
         });
         (bottom, detached)
+    }
+
+    /// Runs the waits' matchers on this thread, as the event loop would off
+    /// the state task, and has the state handle what each reports, until
+    /// none has anything left to search. Each matcher searches all that is
+    /// queued for it, in the order the matchers started, and then the state
+    /// hears their reports in that order.
+    pub(super) fn search(&mut self) {
+        loop {
+            self.matchers.extend(self.state.take_matchers());
+            let mut reports = Vec::new();
+            for matcher in &mut self.matchers {
+                while let Some(chunk) = matcher.try_next() {
+                    reports.extend(matcher.search(chunk));
+                }
+            }
+            if reports.is_empty() {
+                return;
+            }
+            for report in reports {
+                self.state.handle(StateMsg::WaitSearched(report));
+            }
+        }
+    }
+
+    /// Has client `n`, a person, close `pane`.
+    pub(super) fn close(&mut self, n: u64, pane: u32) {
+        let person = Actor::Human {
+            client: ClientId(n),
+        };
+        let kill = Command::KillPane { pane: PaneId(pane) };
+        assert!(self.state.dispatch(&person, kill).is_ok());
+    }
+
+    /// Asserts that no reply is held any more.
+    pub(super) fn settled(&self) {
+        assert!(self.state.pending.is_empty(), "no reply is held");
     }
 
     /// How many starts the fake spawner was asked for.

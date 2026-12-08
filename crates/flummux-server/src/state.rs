@@ -14,7 +14,7 @@ use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
 };
 use crate::outbox::OutboxSender;
-use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart};
+use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
 use crate::screen::FEED_BUDGET;
 use crate::settings::ServerConfig;
 
@@ -74,12 +74,14 @@ use capture::CAPTURE_CELLS;
 use output::Backlog;
 #[cfg(test)]
 pub(crate) use pending::Probe;
-pub(crate) use pending::{Awaiting, PendingReplies, Start, StartReply, Ticket};
+pub(crate) use pending::{
+    Awaiting, Matcher, PendingReplies, Start, StartReply, Ticket, WaitReport,
+};
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 
 /// Work the state needs the event loop to do, because the state itself never
-/// waits: not on the disk, and not on a process starting.
+/// waits: not on the disk, not on a process starting, and not on a search.
 #[derive(Debug)]
 pub(crate) enum Effect {
     /// Read and resolve this file on a blocking task, then report back with
@@ -93,6 +95,10 @@ pub(crate) enum Effect {
     /// Start this pane's process on a blocking task, then report back with
     /// `StateMsg::PaneStarted`. The pane is already in its window.
     StartPane(PaneStart),
+    /// Run this wait's matcher, each search on a blocking task, reporting
+    /// back with `StateMsg::WaitSearched`, until its wait ends or it
+    /// matches.
+    Match(Matcher),
 }
 
 /// Where a pane lives.
@@ -144,6 +150,8 @@ pub(crate) struct State {
     input_backlog: usize,
     /// Every reply owed later than its request arrived.
     pub(crate) pending: PendingReplies,
+    /// How many waits' matchers have been started: the last one's number.
+    matchers_started: u64,
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
@@ -187,6 +195,7 @@ impl State {
             feed_budget: FEED_BUDGET,
             input_backlog: INPUT_BACKLOG,
             pending: PendingReplies::default(),
+            matchers_started: 0,
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
@@ -305,6 +314,7 @@ impl State {
                 range,
                 escapes,
             } => self.capture_pane(pane, range, escapes),
+            Command::WaitPane { pane, until } => self.wait_pane(pane, until),
         }
     }
 
@@ -462,6 +472,12 @@ impl State {
     /// The live pane `pane`.
     fn pane(&self, pane: PaneId) -> Option<&Pane> {
         self.window(self.locate(pane)?)?.panes.get(&pane)
+    }
+
+    /// What reports on the processes of the live pane `pane`, once its
+    /// process has started.
+    fn probe(&self, pane: PaneId) -> Option<&dyn ProcessProbe> {
+        self.pane(pane)?.handle.probe.as_deref()
     }
 
     /// Window `id` and the session that holds it.

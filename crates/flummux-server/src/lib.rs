@@ -27,8 +27,8 @@ mod testing;
 pub use bindings::TargetError;
 pub use command::{
     Actor, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
-    LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget, Requester, SessionRow,
-    WindowRow, WindowScope, WindowTarget,
+    ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget, Requester,
+    SessionRow, WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
 };
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;

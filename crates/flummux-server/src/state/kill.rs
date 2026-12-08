@@ -29,16 +29,19 @@ impl State {
         Outcome::ServerKilled
     }
 
-    /// Stops the server: every attached client is told it is exiting, every
-    /// session is removed, which hangs up its panes' processes, every reply
-    /// still pending is answered, and the state is marked stopping.
+    /// Stops the server: the state is marked stopping, every attached client
+    /// is told it is exiting, every session is removed, which hangs up its
+    /// panes' processes, and every reply still pending is answered.
     ///
-    /// The order matters. Clients are told first, because removing a
-    /// session forgets who was attached to it. Pending replies are ended
-    /// after the sessions have gone: each whose pane has closed as a closed
-    /// pane ends it (a start is told its pane was closed before its process
-    /// started), and every other with `server exited`.
+    /// The order matters. The state is marked first, so a pending reply
+    /// ended below can tell its pane closed because the server is stopping.
+    /// Clients are told next, because removing a session forgets who was
+    /// attached to it. Pending replies are ended after the sessions have
+    /// gone: each whose pane has closed as a closed pane ends it (a start is
+    /// told its pane was closed before its process started, a wait that the
+    /// server exited), and every other with `server exited`.
     pub(crate) fn stop_server(&mut self) {
+        self.stopping = true;
         self.notify_shutdown();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
@@ -47,7 +50,6 @@ impl State {
         self.abandon_reload();
         self.settle_closed_panes();
         self.settle_stopping();
-        self.stopping = true;
     }
 
     /// Whether [`State::stop_server`] has run: the event loop stops once the

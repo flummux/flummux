@@ -104,6 +104,10 @@ impl State {
                 self.config_loaded(seq, *result);
                 Flow::Continue
             }
+            StateMsg::WaitSearched(report) => {
+                self.wait_searched(report);
+                Flow::Continue
+            }
             StateMsg::Shutdown => {
                 self.stop_server();
                 Flow::Continue

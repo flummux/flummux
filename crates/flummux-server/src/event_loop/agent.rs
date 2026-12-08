@@ -25,9 +25,9 @@ use crate::state::{Awaiting, State, Ticket};
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
 /// What an agent is told when it sends a request meant for a person.
 pub(super) const AGENT_ONLY: &str = "an agent connection sends only agent requests";
-/// What an agent is told for a request this server does not answer yet: the
-/// wait, which [`State::route`] hands to a group that does not map it. For
-/// any other request it is a guard that nothing reaches.
+/// What an agent is told for a request this server does not answer. Every
+/// request is mapped by the group [`State::route`] hands it to, so this is a
+/// guard that nothing reaches.
 const UNSUPPORTED: &str = "this flummux server does not support this request yet";
 /// What an agent is told when its command made an outcome its request has no
 /// reply for: a bug in the server.
@@ -124,9 +124,9 @@ impl State {
     /// [`input::answer`], the capture, the three listings and the wait
     /// (`WaitPane`) to [`read::answer`], and every other request, the
     /// actions, to [`actions::answer`], whose `match` names every request.
-    /// `Cancel` never comes here: [`State::admit`] answers it. Of these only
-    /// the wait reaches [`unmapped`] through here, and is answered
-    /// [`UNSUPPORTED`]: its group does not map it yet.
+    /// `Cancel` never comes here: [`State::admit`] answers it. Each group
+    /// maps every request it is handed, so none reaches [`unmapped`] through
+    /// here.
     fn route(&mut self, actor: &Actor, origin: Option<PaneId>, request: AgentRequest) -> Reply {
         match request {
             request @ AgentRequest::SendKeys { .. } => input::answer(self, actor, origin, request),

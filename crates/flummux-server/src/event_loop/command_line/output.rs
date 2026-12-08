@@ -42,7 +42,8 @@ pub(super) fn output(
         | Outcome::SessionRenamed
         | Outcome::WindowRenamed
         | Outcome::ServerKilled
-        | Outcome::SessionFound { .. } => Ok(String::new()),
+        | Outcome::SessionFound { .. }
+        | Outcome::WaitStarted { .. } => Ok(String::new()),
 
         Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, limit),
         Outcome::WindowsListed { scope, rows } => {

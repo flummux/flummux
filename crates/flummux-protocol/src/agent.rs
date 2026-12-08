@@ -210,7 +210,8 @@ pub enum AgentRequest {
         /// refuses any other value.
         quiet_ms: Option<u32>,
         /// Ends the wait when the command in the pane's foreground at the call
-        /// exits.
+        /// exits. When the pane's own process holds the foreground at the
+        /// call, the wait ends when the next command run there exits.
         until_exit: bool,
         /// Ends the wait after this many milliseconds whatever happened,
         /// within [`WAIT_MS_RANGE`] (1 to 600,000). The server refuses any

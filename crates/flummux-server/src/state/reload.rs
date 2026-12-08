@@ -156,6 +156,7 @@ impl State {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        self.rejudge_waits();
         let mouse_on = self.config.keys.mouse();
         let mut held = Vec::new();
         for (&id, client) in &mut self.clients {
@@ -219,7 +220,7 @@ mod tests {
             .into_iter()
             .filter_map(|effect| match effect {
                 Effect::LoadConfig { seq, source } => Some((seq, source)),
-                Effect::StartPane(_) => None,
+                Effect::StartPane(_) | Effect::Match(_) => None,
             })
             .collect()
     }

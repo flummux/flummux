@@ -62,7 +62,7 @@ pub(super) struct Scene {
     /// Client 1's outbox.
     person: OutboxReceiver,
     /// Client 2's outbox.
-    agent: OutboxReceiver,
+    pub(super) agent: OutboxReceiver,
     /// `%0`'s writer end, kept so the pane stays as it is.
     _first: FakePane,
 }

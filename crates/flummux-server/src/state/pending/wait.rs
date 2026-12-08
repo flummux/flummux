@@ -1,0 +1,322 @@
+//! A wait for a pane's output to match, go quiet or end: an agent's
+//! `WaitPane`, held in the registry of pending replies once
+//! `Command::WaitPane` has been allowed. Each turn of the pane's output is
+//! told to every wait on the pane, which strips it to plain text and keeps
+//! the latest of it. A wait with a pattern hands the turn's text to its
+//! matcher, which searches it off the state task (see `matcher`) and
+//! reports a match, which ends the wait. Quiet and the timeout are
+//! deadlines on the state's clock.
+//!
+//! A wait that ends on an exit reads the pane's foreground process group
+//! every [`EXIT_CHECK`] on the clock, one `TIOCGPGRP` ioctl a check, and
+//! never per turn of output. It watches the group in the foreground at the
+//! call. When that is the pane's own process, its shell, it watches the
+//! next group to take the foreground instead. A command that starts and
+//! ends between two checks is not seen.
+//!
+//! The state task's work per wait per turn is in proportion to the bytes
+//! the turn fed: it never runs a pattern. With 32 waits on one pane, each
+//! with a 1,024-byte pattern that text of `a`s never matches and 64 KiB
+//! already kept, a turn of 16 `a`s costs the state task about 4 µs more
+//! than with no wait, one of 4 KiB about 0.6 ms more and one of 64 KiB
+//! about 9 ms more: about 4.5 ns a byte for each wait (Apple M2, release
+//! build). One search of that pattern over 1 KiB of the same text takes
+//! about 13 ms.
+//!
+//! What ends a wait is whatever the state task acts on first. Quiet, the
+//! timeout and the pane closing are acted on when they happen; a match
+//! when its report arrives. So a match reported after quiet or the timeout
+//! has ended the wait is too late, and the reply says what ended it.
+
+mod matcher;
+mod plain;
+mod seen;
+
+use std::time::{Duration, Instant};
+
+use flummux_protocol::{AgentReply, WaitEnd};
+
+use super::{Awaiting, End, Ticket};
+use crate::command::{Actor, Command, CommandError, ExitWatch, Outcome, WaitFor};
+use crate::model::PaneId;
+use crate::pty::ProcessProbe;
+use crate::state::{Effect, State};
+use matcher::{Feed, Found, MatcherId};
+pub(crate) use matcher::{Matcher, WaitReport};
+use plain::Plain;
+use seen::Kept;
+
+/// How often a wait that ends on an exit reads the pane's foreground.
+pub(super) const EXIT_CHECK: Duration = Duration::from_millis(100);
+
+/// A reply owed once `pane`'s output ends the wait `until` asks for.
+#[derive(Debug)]
+pub(crate) struct Wait {
+    /// The agent that waits.
+    actor: Actor,
+    /// The pane it watches.
+    pane: PaneId,
+    /// What ends it.
+    until: WaitFor,
+    /// The foreground it watches for an exit, when it ends on one.
+    exit: Option<ExitWatch>,
+    /// The group of the next command to take the foreground, once one has,
+    /// when the wait began with the pane's own process in the foreground.
+    next_command: Option<u32>,
+    /// Strips the pane's output to plain text.
+    plain: Plain,
+    /// The text since the call.
+    kept: Kept,
+    /// Where the text goes to be searched, when the wait has a pattern.
+    feed: Feed,
+    /// When the wait began.
+    started: Instant,
+    /// When the pane last printed, or when the wait began.
+    last_output: Instant,
+    /// When the foreground is next checked for an exit.
+    next_check: Option<Instant>,
+}
+
+impl Wait {
+    /// When the timeout ends the wait.
+    fn timeout_at(&self) -> Instant {
+        self.started + self.until.timeout
+    }
+
+    /// When the pane will have been quiet for the quiet time, if the wait
+    /// has one.
+    fn quiet_at(&self) -> Option<Instant> {
+        Some(self.last_output + self.until.quiet?)
+    }
+
+    /// What ends the wait at `now`, if anything is due: an exit, which
+    /// reads `pane`'s foreground if a check is due, before quiet, before the
+    /// timeout.
+    fn due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> Option<WaitEnd> {
+        if self.exit_due(now, pane) {
+            Some(WaitEnd::Exited)
+        } else if self.quiet_at().is_some_and(|at| at <= now) {
+            Some(WaitEnd::Quiet)
+        } else {
+            (self.timeout_at() <= now).then_some(WaitEnd::Timeout)
+        }
+    }
+
+    /// Whether the check of the foreground due by `now`, if one is, finds
+    /// the command watched has left it. Reads the group from `pane` once,
+    /// and schedules the next check if not.
+    fn exit_due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> bool {
+        let Some(at) = self.next_check.filter(|at| *at <= now) else {
+            return false;
+        };
+        let group = pane.and_then(ProcessProbe::group);
+        if self.exited(group) {
+            return true;
+        }
+        self.next_check = Some(at + EXIT_CHECK);
+        false
+    }
+
+    /// Whether `group`, now in the foreground, means the command watched has
+    /// left it. A wait begun at the pane's own process first waits for
+    /// another group to take the foreground, then for that one to leave it.
+    fn exited(&mut self, group: Option<u32>) -> bool {
+        let Some(exit) = self.exit else {
+            return false;
+        };
+        if !exit.shell {
+            return group != Some(exit.group);
+        }
+        if let Some(command) = self.next_command {
+            return group != Some(command);
+        }
+        self.next_command = group.filter(|&group| group != exit.group);
+        false
+    }
+
+    /// Answers `ticket` that `ended` ended the wait, with the text since the
+    /// call.
+    fn answer(self: Box<Self>, state: &mut State, ticket: Ticket, ended: WaitEnd) {
+        let (text, cut) = self.kept.into_parts();
+        state.reply_to_agent(ticket, Ok(AgentReply::Waited { ended, text, cut }));
+    }
+}
+
+impl Awaiting for Wait {
+    fn pane(&self) -> Option<PaneId> {
+        Some(self.pane)
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        [Some(self.timeout_at()), self.quiet_at(), self.next_check]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// A closed pane answers with the text so far, unless the server is
+    /// stopping: then, as for every wait left, the server exited.
+    fn end(mut self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {
+        match why {
+            End::PaneClosed(_) if state.is_stopping() => {
+                state.reply_to_agent(ticket, Err(End::Stopping.to_string()));
+            }
+            End::PaneClosed(_) => self.answer(state, ticket, WaitEnd::PaneClosed),
+            End::Due => match self.due(state.now(), state.probe(self.pane)) {
+                Some(ended) => self.answer(state, ticket, ended),
+                None => state.pending.hold(ticket, self),
+            },
+            End::Cancelled | End::Stopping => state.reply_to_agent(ticket, Err(why.to_string())),
+            End::Gone => {}
+        }
+    }
+}
+
+impl State {
+    /// Starts a wait on `pane` for what `until` asks: it must exist and,
+    /// if the wait ends on an exit, its foreground process group must be
+    /// readable.
+    pub(in crate::state) fn wait_pane(
+        &mut self,
+        pane: PaneId,
+        until: WaitFor,
+    ) -> Result<Outcome, CommandError> {
+        if self.locate(pane).is_none() {
+            return Err(CommandError::PaneNotFound(pane));
+        }
+        let exit = until
+            .until_exit
+            .then(|| self.exit_watch(pane))
+            .transpose()?;
+        Ok(Outcome::WaitStarted { pane, until, exit })
+    }
+
+    /// The foreground of `pane` a wait that ends on an exit watches: the
+    /// group in it now, and whether that is the pane's own process, which
+    /// leads its own group.
+    fn exit_watch(&self, pane: PaneId) -> Result<ExitWatch, CommandError> {
+        let probe = self.probe(pane);
+        let group = probe
+            .and_then(ProcessProbe::group)
+            .ok_or(CommandError::ForegroundUnknown(pane))?;
+        let shell = Some(group) == probe.and_then(ProcessProbe::pid);
+        Ok(ExitWatch { group, shell })
+    }
+
+    /// The entry of `actor`'s wait on `pane` for what `until` asks, begun
+    /// now, watching `exit` if it ends on an exit.
+    pub(crate) fn wait_entry(
+        &self,
+        actor: &Actor,
+        pane: PaneId,
+        until: WaitFor,
+        exit: Option<ExitWatch>,
+    ) -> Box<dyn Awaiting> {
+        let now = self.clock.now();
+        Box::new(Wait {
+            actor: *actor,
+            pane,
+            until,
+            exit,
+            next_command: None,
+            plain: Plain::default(),
+            kept: Kept::default(),
+            feed: Feed::default(),
+            started: now,
+            last_output: now,
+            next_check: exit.map(|_| now + EXIT_CHECK),
+        })
+    }
+
+    /// Tells every wait on `pane` that one turn fed it `bytes`. Each keeps
+    /// the turn's plain text and, if it has a pattern, hands the text to its
+    /// matcher without waiting, starting the matcher with the first text.
+    pub(in crate::state) fn waits_saw(&mut self, pane: PaneId, bytes: &[u8]) {
+        if self.pending.is_empty() || bytes.is_empty() {
+            return;
+        }
+        let now = self.clock.now();
+        for wait in self.pending.each_mut::<Wait>() {
+            if wait.pane != pane {
+                continue;
+            }
+            wait.last_output = now;
+            let mut text = String::new();
+            wait.plain.push(bytes, &mut text);
+            wait.kept.add(&text);
+            let Some(pattern) = wait.until.pattern.as_ref().filter(|_| !text.is_empty()) else {
+                continue;
+            };
+            let started = wait.feed.send(text, |rx| {
+                self.matchers_started += 1;
+                Matcher::new(MatcherId(self.matchers_started), pattern.clone(), rx)
+            });
+            self.effects.extend(started.map(Effect::Match));
+        }
+    }
+
+    /// Judges every running wait again under the policy now in force, as
+    /// the actor that started it, and answers one that is refused with the
+    /// denial a new wait would get, the text it had kept discarded.
+    pub(in crate::state) fn rejudge_waits(&mut self) {
+        let asked: Vec<_> = self
+            .pending
+            .each_mut::<Wait>()
+            .map(|wait| (wait.actor, wait.pane, wait.until.clone()))
+            .collect();
+        let mut denials: Vec<Option<String>> = asked
+            .into_iter()
+            .map(|(actor, pane, until)| {
+                let wait = Command::WaitPane { pane, until };
+                self.authorize(&actor, &wait)
+                    .err()
+                    .map(|denial| denial.to_string())
+            })
+            .rev()
+            .collect();
+        let mut refused = Vec::new();
+        let ended = self.pending.take_each::<Wait>(|_| {
+            let denial = denials.pop().flatten();
+            refused.extend(denial.clone());
+            denial.is_some()
+        });
+        for ((ticket, _), denial) in ended.into_iter().zip(refused) {
+            self.reply_to_agent(ticket, Err(denial));
+        }
+    }
+
+    /// Acts on what a wait's matcher reported: a match ends the wait, if it
+    /// is still waiting, and a matcher that caught up is handed the kept
+    /// text afresh.
+    pub(crate) fn wait_searched(&mut self, report: WaitReport) {
+        let mine = |wait: &Wait| wait.feed.is(report.matcher);
+        match report.found {
+            Found::Match => {
+                if let Some((ticket, wait)) = self.pending.take_first(mine) {
+                    wait.answer(self, ticket, WaitEnd::Pattern);
+                } else {
+                    tracing::trace!("a match for a wait that has ended");
+                }
+            }
+            Found::CaughtUp => {
+                if let Some(wait) = self.pending.each_mut::<Wait>().find(|wait| mine(wait)) {
+                    wait.feed.afresh(wait.kept.text());
+                }
+            }
+        }
+    }
+
+    /// Takes the queued matchers, in the order they started, leaving every
+    /// other effect queued in order.
+    #[cfg(test)]
+    pub(crate) fn take_matchers(&mut self) -> Vec<Matcher> {
+        let mut taken = Vec::new();
+        for effect in std::mem::take(&mut self.effects) {
+            match effect {
+                Effect::Match(matcher) => taken.push(matcher),
+                other => self.effects.push(other),
+            }
+        }
+        taken
+    }
+}

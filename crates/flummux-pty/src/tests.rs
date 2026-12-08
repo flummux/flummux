@@ -292,6 +292,8 @@ async fn foreground_is_the_exec_child() {
     writer.write_all(b"up\n").await.unwrap();
     read_until(&mut reader, "up", 2).await;
     assert_eq!(probe.command().as_deref(), Some("cat"));
+    let pid = child.id().expect("not reaped yet");
+    assert_eq!(probe.group(), Some(pid), "the child leads its own group");
     drop((probe, reader, writer));
     wait(&mut child).await;
 }
@@ -304,6 +306,7 @@ async fn foreground_none_after_exit() {
     read_all(&mut reader).await;
     wait(&mut child).await;
     assert_eq!(probe.command(), None);
+    assert_eq!(probe.group(), None);
 }
 
 /// `_POSIX_VDISABLE`, which differs between the platforms.

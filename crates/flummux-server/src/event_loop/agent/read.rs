@@ -4,6 +4,11 @@
 //! runs, so policy and bounds are the same: a read past a bound is refused
 //! whole, never cut.
 //!
+//! `WaitPane` (issue #19), a wait for what a pane prints, runs
+//! `Command::WaitPane`, judged as reading the pane as a capture is. Its
+//! reply comes later, from the registry of pending replies, once the wait
+//! ends.
+//!
 //! An agent's pane listing always asks for every field, so it reads each
 //! pane's foreground process, a system call per pane. The longest listing
 //! (4096 panes) holds the server for about 20 ms (measured on an Apple M2,
@@ -16,7 +21,7 @@ use flummux_protocol::{
 use super::{Reply, unmapped};
 use crate::command::{
     Actor, CaptureRange, Command, CommandError, LineBound, Outcome, PaneFields, PaneRow, PaneScope,
-    SessionRow, WindowRow, WindowScope,
+    SessionRow, WaitFor, WindowRow, WindowScope,
 };
 use crate::model::{Focus, PaneId, SessionId, WindowId, hidden_marked};
 use crate::state::State;
@@ -26,8 +31,8 @@ use crate::state::State;
 ///
 /// [`route`](super::State::route) hands this only the capture, the three
 /// listings and the wait (`WaitPane`). The last arm answers any other
-/// request with [`unmapped`], so that the match is exhaustive: through
-/// `route` it is reached only by the wait, which is not mapped yet.
+/// request with [`unmapped`], so that the match is exhaustive: `route`
+/// never reaches it.
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -66,6 +71,20 @@ pub(super) fn answer(
                 fields: PaneFields::ALL,
             });
             state.run(actor, cmd, read)
+        }
+        AgentRequest::WaitPane {
+            pane,
+            pattern,
+            quiet_ms,
+            until_exit,
+            timeout_ms,
+        } => {
+            let cmd = aim.pane(pane).and_then(|pane| {
+                let until = WaitFor::from_wire(pattern, quiet_ms, until_exit, timeout_ms)?;
+                Ok(Command::WaitPane { pane, until })
+            });
+            let actor = *actor;
+            state.run(&actor, cmd, |state, outcome| wait(state, &actor, outcome))
         }
         request => unmapped(state, actor, origin, request),
     }
@@ -137,6 +156,16 @@ fn read(state: &State, outcome: Outcome) -> Result<Reply, Outcome> {
         other => return Err(other),
     };
     Ok(Reply::Now(Ok(reply)))
+}
+
+/// The reply to a wait that began: the entry that answers it once it ends.
+fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Result<Reply, Outcome> {
+    match outcome {
+        Outcome::WaitStarted { pane, until, exit } => {
+            Ok(Reply::Later(state.wait_entry(actor, pane, until, exit)))
+        }
+        other => Err(other),
+    }
 }
 
 /// A count as the wire carries it.

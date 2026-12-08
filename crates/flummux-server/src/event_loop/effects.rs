@@ -1,5 +1,6 @@
-//! Work the state task starts and never waits for: loads and pane starts on
-//! blocking threads, and pane events forwarded to its inbox.
+//! Work the state task starts and never waits for: loads, pane starts and
+//! waits' searches on blocking threads, and pane events forwarded to its
+//! inbox.
 
 use std::sync::Arc;
 
@@ -10,10 +11,11 @@ use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
-use crate::state::{Effect, ReloadEnv, State};
+use crate::state::{Effect, Matcher, ReloadEnv, State};
 
-/// Starts the work the state queued. Nothing here waits: each load and each
-/// pane's start runs on a blocking thread and posts its result to the inbox.
+/// Starts the work the state queued. Nothing here waits: each load, each
+/// pane's start and each search runs on a blocking thread and posts its
+/// result to the inbox.
 pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
     for effect in state.take_effects() {
         if inbox.upgrade().is_none() {
@@ -44,6 +46,9 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
                     inbox,
                 ));
             }
+            Effect::Match(matcher) => {
+                tokio::spawn(search_off_the_state_task(matcher, inbox));
+            }
         }
     }
 }
@@ -63,6 +68,45 @@ async fn off_the_state_task<T: Send + 'static>(
     };
     if !posted {
         tracing::debug!("the server stopped before work off the state task finished");
+    }
+}
+
+/// Runs `matcher` until its wait ends or it matches, and posts what it
+/// reports to `inbox`, unless the server has stopped listening.
+///
+/// Each search runs on a blocking thread, because one can take long enough
+/// to hold up the other tasks of an async worker. Searches are bounded
+/// work that ends on its own, which is what tokio's blocking pool is for,
+/// and between them the matcher is an idle task that holds no thread. One
+/// search runs at a time for each wait, so an agent, with at most 32 waits,
+/// runs at most 32 at once. A search still running when its wait ends
+/// finishes, and the state ignores its report.
+async fn search_off_the_state_task(mut matcher: Matcher, inbox: mpsc::WeakSender<StateMsg>) {
+    while let Some(chunk) = matcher.next().await {
+        let searched = tokio::task::spawn_blocking(move || {
+            let report = matcher.search(chunk);
+            (matcher, report)
+        })
+        .await;
+        let report = match searched {
+            Ok((searching, report)) => {
+                matcher = searching;
+                report
+            }
+            Err(err) => {
+                tracing::warn!(%err, "a wait's search did not finish");
+                return;
+            }
+        };
+        let Some(report) = report else { continue };
+        let posted = match inbox.upgrade() {
+            Some(inbox) => inbox.send(StateMsg::WaitSearched(report)).await.is_ok(),
+            None => false,
+        };
+        if !posted {
+            tracing::debug!("the server stopped before a wait's search was reported");
+            return;
+        }
     }
 }
 

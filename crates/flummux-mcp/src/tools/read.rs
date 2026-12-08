@@ -1,10 +1,11 @@
 //! The tools that read the multiplexer: `capture-pane`, `list-sessions`,
-//! `list-windows` and `list-panes`.
+//! `list-windows`, `list-panes` and `wait-for-output`.
 
 mod capture_pane;
 mod list_panes;
 mod list_sessions;
 mod list_windows;
+mod wait_for_output;
 
 use crate::tools::{InvalidParams, Route};
 
@@ -90,6 +91,7 @@ pub(super) fn routes() -> Vec<Route> {
         list_sessions::ListSessions,
         list_windows::ListWindows,
         list_panes::ListPanes,
+        wait_for_output::WaitForOutput,
     ]
 }
 
@@ -189,6 +191,10 @@ mod tests {
             ("list-sessions", vec![]),
             ("list-windows", vec!["all", "target"]),
             ("list-panes", vec!["all", "target"]),
+            (
+                "wait-for-output",
+                vec!["pattern", "quiet", "target", "timeout", "until_exit"],
+            ),
         ];
         assert_eq!(routes.len(), expected.len());
         for (route, (name, expected_names)) in routes.iter().zip(expected) {
@@ -214,6 +220,17 @@ mod tests {
             let description = tool.description.as_deref().unwrap_or_default();
             if name == "capture-pane" {
                 assert!(description.contains("pane.read"), "{description}");
+            }
+            if name == "wait-for-output" {
+                assert!(description.contains("pane.read"), "{description}");
+                assert!(
+                    description.contains("starts and ends between two checks is missed"),
+                    "{description}"
+                );
+                assert_eq!(
+                    tool.annotations.as_ref().and_then(|a| a.read_only_hint),
+                    Some(true)
+                );
             }
             if name != "list-sessions" {
                 assert!(description.contains("data"), "{description}");
