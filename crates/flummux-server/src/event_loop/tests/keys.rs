@@ -117,6 +117,18 @@ async fn typing_goes_to_the_newly_focused_pane() {
 }
 
 #[tokio::test]
+async fn prefix_ctrl_o_rotates_the_window_and_the_pane_that_arrives_takes_the_keys() {
+    let rig = Rig::start();
+    let (_rx, mut first) = rig.create_with_pane().await;
+    rig.input(1, b"\x02%").await;
+    let mut second = rig.pane(PaneId(1)).await;
+    rig.input(1, b"\x02\x0fx").await;
+    assert_eq!(next_write(&mut first).await, b"x");
+    rig.settle().await;
+    assert_no_write(&mut second);
+}
+
+#[tokio::test]
 async fn bindings_work_while_the_pane_is_at_its_backlog_bound() {
     let rig = Rig::start_with_backlog_bytes(1);
     let mut rx = rig.create(1).await;

@@ -438,6 +438,7 @@ impl State {
                 axis: *axis,
                 focus: *select,
             }),
+            Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
             binding => command_for(binding, requester, focus),
         })
     }

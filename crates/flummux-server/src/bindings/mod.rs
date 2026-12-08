@@ -3,6 +3,7 @@
 //! `-t` and `-s` targets in it, and the commands a binding stands for once
 //! it is aimed at where a client is looking.
 
+mod arrange;
 mod buffers;
 #[cfg(test)]
 mod compat_tests;
@@ -28,6 +29,7 @@ use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
+pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
@@ -54,6 +56,8 @@ pub(crate) enum Binding {
     ResizePane(Direction, u16),
     /// Toggle zoom on the active window.
     ZoomPane,
+    /// Arrange the panes of a window: a layout, a swap or a rotation.
+    Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
     /// Close the session a `-t` target names, or the client's.
@@ -594,7 +598,8 @@ pub(crate) fn command_for(
         Binding::SendPrefix { .. }
         | Binding::SendKeys(_)
         | Binding::IfPaneCommand { .. }
-        | Binding::JoinPane { .. } => return None,
+        | Binding::JoinPane { .. }
+        | Binding::Arrange(_) => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }

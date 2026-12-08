@@ -2,11 +2,80 @@
 
 use super::State;
 use super::panes::{layout_error, set_active};
-use crate::command::{CommandError, LayoutChoice, Outcome};
+use crate::bindings::{Arrange, PaneRef, SwapSource};
+use crate::command::{Command, CommandError, LayoutChoice, Outcome};
 use crate::layout::{LayoutError, MainPane, cycle};
-use crate::model::{PaneId, Window, WindowId};
+use crate::model::{Focus, PaneId, Window, WindowId};
 
 impl State {
+    /// The command `arrange` stands for when it is run from `current`, with
+    /// the windows and panes it names, and the pane to swap with, resolved
+    /// now, so that policy judges and a prompt names the panes that move.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of a target that names nothing.
+    pub(crate) fn arrange_command(
+        &self,
+        arrange: &Arrange,
+        current: Focus,
+    ) -> Result<Command, CommandError> {
+        let (sessions, session) = (&self.sessions, current.session);
+        let pane_at = |target: &Option<PaneRef>| {
+            target
+                .as_ref()
+                .map_or(Ok(current), |t| t.resolve(sessions, session))
+        };
+        match arrange {
+            Arrange::Layout { target, choice } => Ok(Command::SelectLayout {
+                window: pane_at(target)?.window,
+                choice: *choice,
+            }),
+            Arrange::Rotate { target, down } => {
+                let at = target
+                    .as_ref()
+                    .map_or(Ok(current), |t| t.resolve(sessions, session))?;
+                Ok(Command::RotateWindow {
+                    window: at.window,
+                    down: *down,
+                })
+            }
+            Arrange::Swap {
+                target,
+                source,
+                focus,
+            } => {
+                let pane = pane_at(target)?.pane;
+                let with = match source {
+                    SwapSource::Current => current.pane,
+                    SwapSource::Pane(source) => source.resolve(sessions, session)?.pane,
+                    SwapSource::Next => self.pane_beside(pane, true)?,
+                    SwapSource::Previous => self.pane_beside(pane, false)?,
+                };
+                Ok(Command::SwapPane {
+                    pane,
+                    with,
+                    focus: *focus,
+                })
+            }
+        }
+    }
+
+    /// The pane after `pane` in its window's layout order, or before it if
+    /// not `forward`, wrapping. A pane alone in its window is beside itself.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] when no window has `pane`.
+    pub(crate) fn pane_beside(&self, pane: PaneId, forward: bool) -> Result<PaneId, CommandError> {
+        let order = self
+            .locate(pane)
+            .and_then(|loc| self.window(loc))
+            .map(|window| window.layout.panes())
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        Ok(cycle(&order, pane, forward).unwrap_or(pane))
+    }
+
     /// Arranges the panes of `window` as `choice` says.
     pub(super) fn select_layout(
         &mut self,
@@ -92,9 +161,10 @@ mod tests {
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
         new_window,
     };
+    use crate::bindings::{Arrange, PaneRef, SwapSource, WindowRef};
     use crate::command::{Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
     use crate::layout::Rect;
-    use crate::model::PaneId;
+    use crate::model::{ClientId, PaneId};
     use crate::settings::ServerConfig;
 
     const W0: WindowId = WindowId(0);
@@ -328,7 +398,7 @@ mod tests {
         };
         h.run(human(1), command).unwrap();
         assert_eq!(h.window_of(first.0).layout.panes(), [second, first]);
-        let focus = h.state.focus(crate::model::ClientId(1)).unwrap();
+        let focus = h.state.focus(ClientId(1)).unwrap();
         assert_eq!((focus.window, focus.pane), (W0, P0));
     }
 
@@ -366,6 +436,96 @@ mod tests {
         h.run(human(1), rotate(false)).unwrap();
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         assert_eq!(h.typed(1), [IN.to_vec()]);
+    }
+
+    fn arranged(h: &Harness, arrange: &Arrange) -> Result<Command, CommandError> {
+        let current = h.state.focus(ClientId(1)).expect("client 1 is viewing");
+        h.state.arrange_command(arrange, current)
+    }
+
+    fn swapping(target: Option<PaneRef>, source: SwapSource) -> Arrange {
+        Arrange::Swap {
+            target,
+            source,
+            focus: true,
+        }
+    }
+
+    #[test]
+    fn bindings_resolve_their_panes_before_running() {
+        let (h, _rx) = three();
+        let swaps = [
+            (None, SwapSource::Next, P0, P1),
+            (None, SwapSource::Previous, P0, P2),
+            (None, SwapSource::Current, P0, P0),
+            (Some(PaneRef::Id(P2)), SwapSource::Next, P2, P0),
+            (Some(PaneRef::Id(P2)), SwapSource::Previous, P2, P1),
+            (None, SwapSource::Pane(PaneRef::Id(P2)), P0, P2),
+            (
+                Some(PaneRef::Id(P1)),
+                SwapSource::Pane(PaneRef::Id(P2)),
+                P1,
+                P2,
+            ),
+        ];
+        for (target, source, pane, with) in swaps {
+            let arrange = swapping(target.clone(), source.clone());
+            let command = Command::SwapPane {
+                pane,
+                with,
+                focus: true,
+            };
+            assert_eq!(
+                arranged(&h, &arrange).ok(),
+                Some(command),
+                "{target:?} {source:?}"
+            );
+        }
+        let at_window = Some(PaneRef::Window(WindowRef::Id(W0)));
+        let select = Arrange::Layout {
+            target: at_window,
+            choice: LayoutChoice::Next,
+        };
+        let command = Command::SelectLayout {
+            window: W0,
+            choice: LayoutChoice::Next,
+        };
+        assert_eq!(arranged(&h, &select).ok(), Some(command));
+        let rotation = Arrange::Rotate {
+            target: Some(WindowRef::Id(W0)),
+            down: true,
+        };
+        assert_eq!(arranged(&h, &rotation).ok(), Some(rotate(true)));
+        let nowhere = PaneRef::Id(PaneId(9));
+        for missing in [
+            swapping(Some(nowhere.clone()), SwapSource::Current),
+            swapping(None, SwapSource::Pane(nowhere)),
+        ] {
+            let result = arranged(&h, &missing);
+            assert!(matches!(result, Err(CommandError::PaneNotFound(PaneId(9)))));
+        }
+        let missing = Arrange::Rotate {
+            target: Some(WindowRef::Id(WindowId(9))),
+            down: false,
+        };
+        let result = arranged(&h, &missing);
+        assert!(matches!(
+            result,
+            Err(CommandError::WindowNotFound(WindowId(9)))
+        ));
+    }
+
+    #[test]
+    fn the_pane_beside_one_wraps_and_a_lone_pane_has_none() {
+        let (h, _rx) = three();
+        assert_eq!(h.state.pane_beside(P2, true).ok(), Some(P0));
+        assert_eq!(h.state.pane_beside(P0, false).ok(), Some(P2));
+        assert_eq!(h.state.pane_beside(P1, true).ok(), Some(P2));
+        let result = h.state.pane_beside(PaneId(9), true);
+        assert!(matches!(result, Err(CommandError::PaneNotFound(PaneId(9)))));
+        let (h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_eq!(h.state.pane_beside(P0, true).ok(), Some(P0));
+        assert_eq!(h.state.pane_beside(P0, false).ok(), Some(P0));
     }
 
     const UNZOOM_DENIED: &str = "pane.zoom denied: this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";

@@ -1,0 +1,49 @@
+//! The bindings that arrange the panes of a window, with the panes they name
+//! not yet resolved.
+
+use super::{PaneRef, WindowRef};
+use crate::command::LayoutChoice;
+
+/// What a command that arranges panes asks for, before its targets are
+/// resolved against the state (`State::arrange_command`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Arrange {
+    /// `select-layout`, `next-layout` or `previous-layout`.
+    Layout {
+        /// A pane of the window to arrange, or the window itself; the
+        /// current window when `None`.
+        target: Option<PaneRef>,
+        /// Which arrangement.
+        choice: LayoutChoice,
+    },
+    /// `swap-pane`.
+    Swap {
+        /// The pane that takes the source's place, and becomes active when
+        /// `focus`; the current pane when `None`.
+        target: Option<PaneRef>,
+        /// The pane it changes places with.
+        source: SwapSource,
+        /// Whether the target becomes the active pane (no `-d`).
+        focus: bool,
+    },
+    /// `rotate-window`.
+    Rotate {
+        /// The window to rotate; the current one when `None`.
+        target: Option<WindowRef>,
+        /// Whether each pane moves one place on (`-D`) rather than back.
+        down: bool,
+    },
+}
+
+/// The pane a `swap-pane` exchanges places with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SwapSource {
+    /// Neither `-s`, `-U` nor `-D` was given: the current pane.
+    Current,
+    /// `-s`: this pane.
+    Pane(PaneRef),
+    /// `-D`: the pane after the target in layout order, wrapping.
+    Next,
+    /// `-U`: the pane before the target in layout order, wrapping.
+    Previous,
+}
