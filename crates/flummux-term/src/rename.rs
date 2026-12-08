@@ -143,10 +143,7 @@ mod tests {
         cut.extend(std::iter::repeat_n(b'a', MAX_TITLE_BYTES - 1));
         cut.extend("é\x07".as_bytes());
         t.feed(&cut);
-        assert_eq!(
-            t.take_window_name(),
-            Some("a".repeat(MAX_TITLE_BYTES - 1))
-        );
+        assert_eq!(t.take_window_name(), Some("a".repeat(MAX_TITLE_BYTES - 1)));
         let mut later = b"\x1bk".to_vec();
         later.extend(std::iter::repeat_n(b'a', MAX_TITLE_BYTES - 1));
         later.extend("éb\x07".as_bytes());
