@@ -4,9 +4,7 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
-use flummux_config::Table;
-
-use crate::bindings::{Binding, Bound};
+use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, Outcome};
 use crate::floating::{Content, Float, Opener, Take};
 use crate::keys::{InputAction, Key};
@@ -197,11 +195,8 @@ impl State {
     }
 
     /// What `key` is bound to in `table`.
-    pub(crate) fn binding(&self, key: Key, table: Table) -> Option<&Bound> {
-        match table {
-            Table::Prefix => self.config.keys.get(&key),
-            Table::Root => self.config.keys.root(&key),
-        }
+    pub(crate) fn binding(&self, key: Key, table: TableId) -> Option<&Bound> {
+        self.config.keys.get(table, &key)
     }
 
     /// The name of the process in `pane`'s foreground, if it can be read.

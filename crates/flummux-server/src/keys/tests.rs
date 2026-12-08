@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use flummux_config::{Config, Table};
 
 use super::*;
-use crate::bindings::KeyTable;
+use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
 
 mod focus;
@@ -41,7 +41,7 @@ fn forward(bytes: &[u8]) -> InputAction {
 fn key(name: &str) -> InputAction {
     InputAction::Key {
         key: name.parse().expect("a valid key name"),
-        table: Table::Prefix,
+        table: TableId::PREFIX,
     }
 }
 

@@ -4,12 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use flummux_config::Table;
-
 use super::mouse::decode_sgr;
 use super::paste::{Bracket, PASTE_END, PASTE_IDLE, PASTE_START};
 use super::{InputAction, Key, KeyCode, Mods, MouseEvent};
-use crate::bindings::KeyTable;
+use crate::bindings::{KeyTable, TableId};
 
 mod sequence;
 
@@ -39,8 +37,9 @@ enum State {
     /// Between keys.
     #[default]
     Normal,
-    /// The prefix was seen; the next key is a multiplexer key.
-    Prefix,
+    /// The next key is looked up in the decoder's table: the prefix was
+    /// seen, or the client was switched into a key table.
+    AwaitKey,
     /// An escape after the prefix. `meta` when it followed another escape,
     /// which is how terminals that send Meta as an escape prefix send it.
     /// Nothing more by `due` makes it a key of its own.
@@ -57,21 +56,23 @@ enum State {
     },
     /// Inside a multi-byte character that is not a key: how many bytes remain.
     Skip { need: usize },
-    /// A repeatable key was typed; keys typed until `until` need no prefix.
-    Repeat { until: Instant },
+    /// A repeatable key was typed in `table`; keys typed until `until` are
+    /// looked up in it again.
+    Repeat { until: Instant, table: TableId },
     /// Inside a bracketed paste: every byte goes to the pane; `end` is how
     /// much of the end bracket has been seen.
     Paste { end: Bracket },
 }
 
-/// A prefix or repeat mode that an escape sequence cut into, which a report
+/// A key table or repeat mode that an escape sequence cut into, which a report
 /// other than a press leaves pending.
 #[derive(Debug, Clone, Copy)]
 enum Pending {
-    /// The prefix was typed.
-    Prefix,
-    /// A repeatable key was typed; keys typed until `until` need no prefix.
-    Repeat { until: Instant },
+    /// The next key is looked up in this table.
+    Key(TableId),
+    /// A repeatable key was typed in `table`; keys typed until `until` are
+    /// looked up in it again.
+    Repeat { until: Instant, table: TableId },
 }
 
 /// Decoded output of one `feed`, with adjacent forwarded bytes, and adjacent
@@ -109,7 +110,7 @@ impl<'a> Output<'a> {
         self.starts = true;
     }
 
-    fn key(&mut self, key: Key, table: Table) {
+    fn key(&mut self, key: Key, table: TableId) {
         self.flush();
         self.actions.push(InputAction::Key { key, table });
     }
@@ -149,7 +150,7 @@ impl<'a> Output<'a> {
 pub(crate) struct PrefixDecoder {
     state: State,
     /// The table the key being decoded is looked up in.
-    table: Table,
+    table: TableId,
     /// When a root or repeat key that stopped part way is given up on and
     /// forwarded, or a paste that went quiet is over.
     partial_due: Option<Instant>,
@@ -214,7 +215,7 @@ impl PrefixDecoder {
             self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             return;
         }
-        if self.table != Table::Root && self.typed.is_none() {
+        if self.table != TableId::ROOT && self.typed.is_none() {
             return;
         }
         match self.state {
@@ -334,13 +335,13 @@ impl PrefixDecoder {
         }
         match state {
             State::Normal => self.normal(byte, out),
-            State::Prefix => self.after_prefix(byte, out),
+            State::AwaitKey => self.after_prefix(byte, out),
             State::Esc { meta, .. } => self.esc(meta, byte, out),
             State::Csi { params, meta } => self.csi(params, meta, byte, out),
             State::Ss3 { meta } => self.ss3(meta, byte, out),
             State::Utf8 { buf, need, meta } => self.utf8(buf, need, meta, byte, out),
             State::Skip { need } => self.skip(need, byte, out),
-            State::Repeat { until } => self.repeat(until, byte, out),
+            State::Repeat { until, table } => self.repeat(until, table, byte, out),
             State::Paste { end } => self.paste(end, byte, out),
         }
     }
@@ -382,16 +383,16 @@ impl PrefixDecoder {
             .extend_from_slice(PASTE_START.get(1..seen).unwrap_or_default());
     }
 
-    fn repeat(&mut self, until: Instant, byte: u8, out: &mut Output<'_>) {
+    fn repeat(&mut self, until: Instant, table: TableId, byte: u8, out: &mut Output<'_>) {
         if out.now > until {
             self.normal(byte, out);
         } else if out.keys.is_prefix(byte) {
             self.press_prefix();
         } else {
             if byte == ESC {
-                self.pending = Some(Pending::Repeat { until });
+                self.pending = Some(Pending::Repeat { until, table });
             }
-            self.table = Table::Prefix;
+            self.table = table;
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
         }
@@ -415,7 +416,7 @@ impl PrefixDecoder {
     fn begin_paste(&mut self, interrupted: &State, seen: usize, byte: u8, out: &mut Output<'_>) {
         let bracket = self.start_bracket(interrupted, seen, byte, out);
         out.start_paste(bracket);
-        self.table = Table::Root;
+        self.table = TableId::ROOT;
         self.end_key();
         self.paste_start = Bracket::default();
         self.state = State::Paste {
@@ -467,22 +468,23 @@ impl PrefixDecoder {
     fn emit(&mut self, key: Key, out: &mut Output<'_>) {
         let table = self.table;
         let typed = self.end_key();
-        if table == Table::Root {
+        if table == TableId::ROOT {
             match typed {
                 Some(typed) if out.keys.root(&key).is_none() => out.forward.extend(typed),
                 _ => out.key(key, table),
             }
             return;
         }
-        let repeats = out.keys.repeats(&key);
+        let repeats = out.keys.repeats(table, &key);
         match typed {
-            Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, Table::Root),
+            Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, TableId::ROOT),
             Some(typed) if !repeats => out.forward.extend(typed),
             _ => out.key(key, table),
         }
         if repeats {
             self.state = State::Repeat {
                 until: out.now + out.keys.repeat_time(),
+                table,
             };
         }
     }
@@ -511,9 +513,10 @@ impl PrefixDecoder {
         self.typed.take()
     }
 
-    /// The prefix was typed: the next key is a multiplexer key.
+    /// The prefix was typed: the next key is looked up in the prefix table.
     fn press_prefix(&mut self) {
-        self.state = State::Prefix;
+        self.table = TableId::PREFIX;
+        self.state = State::AwaitKey;
         self.prefix_pressed = true;
     }
 
@@ -521,12 +524,11 @@ impl PrefixDecoder {
     /// be bound, in which case it starts a key of the root table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if out.keys.is_prefix(byte) {
-            self.table = Table::Prefix;
             self.press_prefix();
         } else if !out.keys.decodes_all() {
             out.forward.push(byte);
         } else {
-            self.table = Table::Root;
+            self.table = TableId::ROOT;
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
         }
@@ -535,7 +537,7 @@ impl PrefixDecoder {
     /// A byte typed straight after the prefix.
     fn after_prefix(&mut self, byte: u8, out: &mut Output<'_>) {
         if byte == ESC {
-            self.pending = Some(Pending::Prefix);
+            self.pending = Some(Pending::Key(self.table));
         }
         self.prefix(byte, out);
     }
@@ -565,7 +567,7 @@ impl PrefixDecoder {
                 need,
                 meta,
             };
-        } else if byte.is_ascii() || self.table == Table::Prefix {
+        } else if byte.is_ascii() || self.table != TableId::ROOT {
             self.emit(char_key(char::from(byte), meta), out);
         } else {
             self.dropped(out);
@@ -671,11 +673,11 @@ impl PrefixDecoder {
     /// the repeat window's deadline unchanged.
     fn resume(&mut self, pending: Option<Pending>) {
         match pending {
-            Some(Pending::Prefix) => {
-                self.table = Table::Prefix;
-                self.state = State::Prefix;
+            Some(Pending::Key(table)) => {
+                self.table = table;
+                self.state = State::AwaitKey;
             }
-            Some(Pending::Repeat { until }) => self.state = State::Repeat { until },
+            Some(Pending::Repeat { until, table }) => self.state = State::Repeat { until, table },
             None => {}
         }
     }

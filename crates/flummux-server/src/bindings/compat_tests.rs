@@ -7,7 +7,7 @@ use flummux_config::{Config, Table};
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command};
-use super::{Binding, KeyTable, PanePattern, SendKey};
+use super::{Binding, KeyTable, PanePattern, SendKey, TableId};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -118,7 +118,7 @@ fn default_command_lines_keep_their_meaning() {
             continue;
         };
         let bound = match spec.table {
-            Table::Prefix => defaults.get(&key(&spec.key)),
+            Table::Prefix => defaults.get(TableId::PREFIX, &key(&spec.key)),
             Table::Root => defaults.root(&key(&spec.key)),
         }
         .expect("a default binding is in the table");

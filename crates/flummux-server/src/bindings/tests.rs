@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use flummux_config::{Config, Table};
+use flummux_config::{Config, Origin, Table};
 
 use super::*;
 use crate::command::LineBound;
@@ -36,7 +36,8 @@ fn with(extra: Vec<BindingSpec>) -> KeyTable {
 }
 
 fn bound(keys: &KeyTable, name: &str) -> Option<Binding> {
-    keys.get(&k(name)).map(|b| b.binding.clone())
+    keys.get(TableId::PREFIX, &k(name))
+        .map(|b| b.binding.clone())
 }
 
 #[test]
@@ -77,7 +78,7 @@ fn defaults_match_m2() {
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
     assert_eq!(keys.len(), 33, "no bindings beyond the defaults");
-    for (key, bound) in &keys.bound {
+    for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
     }
@@ -515,8 +516,8 @@ fn root_and_prefix_tables_are_separate() {
         keys.root(&k("C-\\")).map(|b| b.binding.clone()),
         Some(Binding::SelectPane(PaneTarget::Last))
     );
-    assert!(keys.get(&k("C-\\")).is_none());
-    assert!(keys.get(&k("z")).is_some());
+    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_none());
+    assert!(keys.get(TableId::PREFIX, &k("z")).is_some());
     assert!(keys.decodes_all());
     assert!(!with(vec![]).decodes_all());
 }
@@ -527,7 +528,7 @@ fn same_key_in_both_tables_is_not_a_clash() {
         user("C-\\", Some("select-pane -l")),
         root("C-\\", Some("select-pane -l")),
     ]);
-    assert!(keys.get(&k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
+    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
 }
 
 #[test]
