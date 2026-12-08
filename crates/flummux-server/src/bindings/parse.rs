@@ -331,6 +331,7 @@ const SPECS: [Spec; 28] = [
     aliased(
         "display",
         Spec {
+            valued: &["-t"],
             positionals: usize::MAX,
             ..plain("display-message", Build::Fallible(build_display))
         },
@@ -499,12 +500,17 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
     Ok(Binding::SendKeys(keys))
 }
 
-/// `display-message TEXT...`: the words are joined by single spaces.
+/// `display-message [-t PANE] TEXT...`: the words are joined by single
+/// spaces and parsed as a format of the pane.
 fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if scanned.positional.is_empty() {
         return Err(spec.needs("TEXT"));
     }
-    Ok(Binding::DisplayMessage(scanned.positional.join(" ")))
+    let text = scanned.positional.join(" ");
+    Ok(Binding::DisplayMessage {
+        target: target(scanned)?,
+        message: Format::parse(&text, Scope::Pane, spec.name)?,
+    })
 }
 
 /// `if-pane-command PATTERN THEN [ELSE]`: the branches are command lines.
@@ -655,6 +661,7 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
 
 #[cfg(test)]
 mod tests {
+    use super::super::display;
     use super::super::target::{PaneRef, SessionRef, WindowRef};
     use super::*;
     use crate::model::{PaneId, SessionId, WindowId};
@@ -728,7 +735,7 @@ mod tests {
             ("source-file", Binding::SourceFile(None)),
             (
                 "display-message hello 'big world'",
-                Binding::DisplayMessage("hello big world".into()),
+                display("hello big world"),
             ),
             (
                 "source-file '/a b.toml'",
@@ -933,6 +940,29 @@ mod tests {
     }
 
     #[test]
+    fn display_message_takes_a_pane_and_a_format() {
+        let Ok(Binding::DisplayMessage { target, message }) =
+            parse_command("display-message -t %1 'a #S'")
+        else {
+            panic!("display-message parses");
+        };
+        assert_eq!(target, Some(PaneRef::Id(PaneId(1))));
+        assert_eq!(message.source(), "a #S");
+        assert_eq!(
+            parse_command("display-message 'PR #29'")
+                .unwrap_err()
+                .to_string(),
+            "unknown format sequence #2: write ## for a #"
+        );
+        assert_eq!(
+            parse_command("display-message '#{pane_titl}'")
+                .unwrap_err()
+                .to_string(),
+            "unknown format variable: pane_titl"
+        );
+    }
+
+    #[test]
     fn double_dash_ends_the_flags() {
         let text = |text: &str| SendKey::Text(text.to_owned());
         assert_eq!(
@@ -946,10 +976,7 @@ mod tests {
                 SendKey::Key("Up".parse().expect("a valid key name"))
             ]))
         );
-        assert_eq!(
-            parse_command("display-message -- -n"),
-            Ok(Binding::DisplayMessage("-n".to_owned()))
-        );
+        assert_eq!(parse_command("display-message -- -n"), Ok(display("-n")));
         assert_eq!(
             parse_command("send-keys -n"),
             Err(CommandLineError::UnknownFlag {

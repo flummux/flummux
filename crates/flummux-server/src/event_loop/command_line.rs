@@ -92,8 +92,9 @@ impl State {
             return Err(CommandLineFailure::Refused(name));
         }
         let requester = match binding {
-            Binding::DisplayMessage(_) => {
-                let shown_on = self.latest_client_of(focus.session);
+            Binding::DisplayMessage { .. } => {
+                let session = self.aim(binding, focus)?.session;
+                let shown_on = self.latest_client_of(session);
                 Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)
             }
             _ => Requester::Cli(client),

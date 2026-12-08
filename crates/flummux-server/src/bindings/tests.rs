@@ -3,8 +3,8 @@ use std::time::Duration;
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::LineBound;
-use crate::format::Scope;
+use crate::command::{DisplayText, LineBound};
+use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
 /// The requester the command tests use.
@@ -331,10 +331,13 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Command::BreakPane { pane, focus: false },
         ),
         (
-            Binding::DisplayMessage("hi".into()),
+            display("#S"),
             Command::DisplayMessage {
                 client: ClientId(9),
-                text: "hi".into(),
+                text: DisplayText::format(
+                    Format::parse("#S", Scope::Pane, "display-message").unwrap(),
+                    pane,
+                ),
             },
         ),
         (Binding::KillServer, Command::KillServer),
@@ -548,6 +551,15 @@ fn root_none_unbinds_and_errors_name_the_table() {
     assert!(!with(vec![root("a", None)]).decodes_all());
     let err = build("C-b", vec![root("M-h", Some("frobnicate"))]).expect_err("bad command");
     assert_eq!(err.at, "[root-bindings] \"M-h\"");
+}
+
+#[test]
+fn a_bound_message_that_is_not_a_format_is_a_config_error() {
+    let err = build("C-b", vec![user("m", Some("display-message 'PR #29'"))]);
+    let err = err.expect_err("a lone # is refused");
+    assert_eq!(err.at, "[bindings] \"m\"");
+    assert_eq!(err.message, "unknown format sequence #2: write ## for a #");
+    assert!(build("C-b", vec![user("m", Some("display-message 'PR ##29'"))]).is_ok());
 }
 
 #[test]

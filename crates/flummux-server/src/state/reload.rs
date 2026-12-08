@@ -436,9 +436,9 @@ mod tests {
         (h, outbox)
     }
 
-    fn message(h: &Harness) -> Option<&str> {
+    fn message(h: &Harness) -> Option<String> {
         let entry = &h.state.clients[&ClientId(1)];
-        entry.message.as_ref().map(|m| m.text.as_str())
+        entry.message.as_ref().map(crate::model::Message::text)
     }
 
     #[test]
@@ -452,9 +452,13 @@ mod tests {
             .as_ref()
             .expect("a reload is pending");
         assert_eq!(pending.requester, Some(Requester::Attached(ClientId(1))));
-        assert_eq!(message(&h), None, "nothing to say until the file is read");
+        assert_eq!(
+            message(&h).as_deref(),
+            None,
+            "nothing to say until the file is read"
+        );
         h.state.config_loaded(1, Ok(config_from("")));
-        assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
+        assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
     #[test]
@@ -469,9 +473,9 @@ mod tests {
         };
         h.run(human(1), show).unwrap();
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b[1;"), []);
-        assert_eq!(message(&h), Some("hi"));
+        assert_eq!(message(&h).as_deref(), Some("hi"));
         h.state.apply_config(config_from(text));
-        assert_eq!(message(&h), None);
+        assert_eq!(message(&h).as_deref(), None);
     }
 
     #[test]
@@ -482,7 +486,7 @@ mod tests {
         let error = load_error("/path/config.toml");
         let shown = error.to_string();
         h.state.config_loaded(1, Err(error));
-        assert_eq!(message(&h), Some(shown.as_str()));
+        assert_eq!(message(&h).as_deref(), Some(shown.as_str()));
         assert_eq!(h.state.config, before);
     }
 
@@ -491,15 +495,18 @@ mod tests {
         let (mut h, _outbox) = viewing_reloader();
         h.run(human(1), source_file_from(1)).unwrap();
         h.run(human(1), source_file_from(1)).unwrap();
-        assert_eq!(message(&h), Some("superseded by a later source-file"));
+        assert_eq!(
+            message(&h).as_deref(),
+            Some("superseded by a later source-file")
+        );
         h.state.config_loaded(1, Ok(config_from("")));
         assert_eq!(
-            message(&h),
+            message(&h).as_deref(),
             Some("superseded by a later source-file"),
             "the older result is dropped"
         );
         h.state.config_loaded(2, Ok(config_from("")));
-        assert_eq!(message(&h), Some("Reloaded /path/config.toml"));
+        assert_eq!(message(&h).as_deref(), Some("Reloaded /path/config.toml"));
     }
 
     #[test]
@@ -507,7 +514,7 @@ mod tests {
         let (mut h, _outbox) = viewing_reloader();
         h.run(human(1), source_file(None)).unwrap();
         h.state.config_loaded(1, Ok(config_from("")));
-        assert_eq!(message(&h), None);
+        assert_eq!(message(&h).as_deref(), None);
     }
 
     fn source_file_from_cli(client: u64) -> Command {
@@ -540,7 +547,7 @@ mod tests {
         assert_eq!(results(&mut cli), Vec::<Option<String>>::new());
         h.state.config_loaded(1, Ok(config_from("")));
         assert_eq!(results(&mut cli), [None]);
-        assert_eq!(message(&h), None);
+        assert_eq!(message(&h).as_deref(), None);
     }
 
     #[test]

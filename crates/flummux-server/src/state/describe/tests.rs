@@ -7,9 +7,10 @@ use flummux_protocol::Size;
 
 use super::*;
 use crate::command::{
-    Axis, CaptureRange, Direction, LineBound, PaneFields, PaneScope, PaneTarget, WaitFor,
-    WaitPattern, WindowScope, WindowTarget,
+    Axis, CaptureRange, Direction, DisplayText, LineBound, PaneFields, PaneScope, PaneTarget,
+    WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
+use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::harness::{Harness, P0, P1, human};
 
@@ -559,7 +560,7 @@ fn every_text_a_command_carries_is_shown_whole() {
         },
         Command::DisplayMessage {
             client: ClientId(3),
-            text: long.clone(),
+            text: long.clone().into(),
         },
         Command::SourceFile {
             path: Some(PathBuf::from(format!("/{long}"))),
@@ -579,6 +580,20 @@ fn every_text_a_command_carries_is_shown_whole() {
     assert_eq!(
         described(&h, &rename, &[]),
         format!("rename-session $0 \"a\" to {quoted}")
+    );
+}
+
+#[test]
+fn a_message_from_a_format_is_described_as_written() {
+    let h = setup();
+    let format = Format::parse("#S #[fg=red]#{pane_id}", Scope::Pane, "display-message");
+    let message = Command::DisplayMessage {
+        client: ClientId(3),
+        text: DisplayText::format(format.unwrap(), P0),
+    };
+    assert_eq!(
+        described(&h, &message, &[]),
+        "display-message: \"#S #[fg=red]#{pane_id}\""
     );
 }
 

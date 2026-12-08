@@ -43,7 +43,7 @@ impl Listed {
             Listed::Sessions => SESSION_LINE.to_owned(),
             Listed::Windows(WindowScope::Session(_)) => WINDOW_LINE.to_owned(),
             Listed::Windows(WindowScope::All) => format!("#{{session_name}}:{WINDOW_LINE}"),
-            Listed::Panes(PaneScope::Window(_)) => PANE_LINE.to_owned(),
+            Listed::Panes(PaneScope::Window(_) | PaneScope::Pane(_)) => PANE_LINE.to_owned(),
             Listed::Panes(PaneScope::Session(_)) => format!("#{{window_index}}.{PANE_LINE}"),
             Listed::Panes(PaneScope::All) => {
                 format!("#{{session_name}}:#{{window_index}}.{PANE_LINE}")
@@ -228,6 +228,7 @@ mod tests {
         let pane_line = "0: [80x24] [history 3] %0\n";
         let one_window = PaneScope::Window(WindowId(0));
         assert_eq!(printed(&panes(one_window)), pane_line);
+        assert_eq!(printed(&panes(PaneScope::Pane(PaneId(0)))), pane_line);
         let in_session = PaneScope::Session(SessionId(0));
         assert_eq!(printed(&panes(in_session)), format!("0.{pane_line}"));
         assert_eq!(printed(&panes(PaneScope::All)), format!("w:0.{pane_line}"));
@@ -252,7 +253,7 @@ mod tests {
         }
     }
 
-    fn every_listing() -> [Listed; 6] {
+    fn every_listing() -> [Listed; 7] {
         [
             Listed::Sessions,
             Listed::Windows(WindowScope::Session(SessionId(0))),
@@ -260,6 +261,7 @@ mod tests {
             Listed::Panes(PaneScope::Window(WindowId(0))),
             Listed::Panes(PaneScope::Session(SessionId(0))),
             Listed::Panes(PaneScope::All),
+            Listed::Panes(PaneScope::Pane(PaneId(0))),
         ]
     }
 

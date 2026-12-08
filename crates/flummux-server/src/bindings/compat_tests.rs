@@ -7,7 +7,7 @@ use flummux_config::{Config, Table};
 
 use super::lex::quote;
 use super::parse::{CommandLineError, parse_args, parse_command};
-use super::{Binding, KeyTable, PanePattern, SendKey, TableId};
+use super::{Binding, KeyTable, PanePattern, SendKey, TableId, display};
 use crate::command::{Direction, PaneTarget};
 use crate::keys::Key;
 
@@ -166,18 +166,12 @@ fn argument_lists_keep_their_meaning() {
         (&["send-keys", "zz", "Enter"], {
             Binding::SendKeys(vec![SendKey::Text("zz".into()), SendKey::Key(key("Enter"))])
         }),
-        (
-            &["display-message", "hello"],
-            Binding::DisplayMessage("hello".into()),
-        ),
+        (&["display-message", "hello"], display("hello")),
         (
             &["source-file", "/a b.toml"],
             Binding::SourceFile(Some(PathBuf::from("/a b.toml"))),
         ),
-        (
-            &["display-message", "it's \"x\""],
-            Binding::DisplayMessage("it's \"x\"".into()),
-        ),
+        (&["display-message", "it's \"x\""], display("it's \"x\"")),
         (&["send-keys", "a b"], text(&["a b"])),
         (&["send-keys", "C-\\"], keys(&[r"C-\"])),
         (
@@ -216,10 +210,7 @@ fn flag_changes() -> [(&'static str, Result<Binding, CommandLineError>); 9] {
             ])),
         ),
         // Was the message `a b`.
-        (
-            "display-message a -- b",
-            Ok(Binding::DisplayMessage("a -- b".into())),
-        ),
+        ("display-message a -- b", Ok(display("a -- b"))),
         // Was the unknown flag `-la`.
         (
             "send-keys ls -la Enter",
@@ -280,10 +271,7 @@ fn inputs_whose_meaning_changes() {
         // Was the text `C-\\`.
         (r"send-keys C-\\", Ok(keys(&[r"C-\"]))),
         // Was the text `a\tb`, with a backslash.
-        (
-            r"display-message a\tb",
-            Ok(Binding::DisplayMessage("a\tb".into())),
-        ),
+        (r"display-message a\tb", Ok(display("a\tb"))),
         // Was the pattern `\d`.
         (
             r#"if-pane-command "\d" kill-pane"#,
@@ -345,10 +333,9 @@ fn reference_examples_mean_what_the_docs_say() {
         Binding::IfPaneCommand {
             pattern: PanePattern::new("fzf").expect("a valid pattern"),
             then: Box::new(keys(&["C-c"])),
-            otherwise: Some(Box::new(Binding::DisplayMessage("not vim or fzf".into()))),
+            otherwise: Some(Box::new(display("not vim or fzf"))),
         },
     );
-    let display = |message: &str| Binding::DisplayMessage(message.into());
     let examples = [
         (r#"display-message "say \"hi\"""#, display("say \"hi\"")),
         (

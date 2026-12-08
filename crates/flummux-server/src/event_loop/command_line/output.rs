@@ -115,6 +115,9 @@ mod tests {
         let printed = output(&captured, None, &UserOptions::default(), MAX_OUTPUT_BYTES).unwrap();
         assert_eq!(printed, "a\n\n\x1b[0;1mb\x1b[0m\n");
         let empty = Outcome::PaneCaptured { lines: vec![] };
-        assert_eq!(output(&empty, None, &UserOptions::default(), MAX_OUTPUT_BYTES).unwrap(), "");
+        assert_eq!(
+            output(&empty, None, &UserOptions::default(), MAX_OUTPUT_BYTES).unwrap(),
+            ""
+        );
     }
 }

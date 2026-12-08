@@ -1,10 +1,11 @@
 //! Tests of the format engine.
 
-use flummux_protocol::Size;
+use flummux_protocol::{Attrs, Color, Size};
 
 use super::*;
 use crate::command::{PaneRow, SessionRow, WindowRow};
 use crate::model::{PaneId, SessionId, WindowId};
+use crate::render::{BorderStyle, MESSAGE_STYLE};
 
 pub(super) fn sample() -> PaneRow {
     PaneRow {
@@ -222,7 +223,13 @@ fn no_short_string_panics_the_parser_or_the_expander() {
         for text in &level {
             count += 1;
             if let Ok(format) = Format::parse(text, Scope::Pane, "list-panes") {
-                let _ = format.expand_text(&Context { row: &row, user: &user }, &mut String::new());
+                let _ = format.expand_text(
+                    &Context {
+                        row: &row,
+                        user: &user,
+                    },
+                    &mut String::new(),
+                );
             }
         }
         if length < LONGEST {
@@ -273,7 +280,13 @@ fn an_expansion_past_its_bytes_fails_whole() {
     let mut out = String::new();
     let user = UserOptions::default();
     let error = format
-        .expand_text(&Context { row: &row, user: &user }, &mut out)
+        .expand_text(
+            &Context {
+                row: &row,
+                user: &user,
+            },
+            &mut out,
+        )
         .unwrap_err();
     assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
     assert_eq!(out, "");
@@ -337,12 +350,8 @@ fn nesting_is_bounded() {
 
 #[test]
 fn a_format_uses_what_its_branches_name() {
-    let format = Format::parse(
-        "#{?pane_active,#{pane_current_command},}",
-        Scope::Pane,
-        "x",
-    )
-    .unwrap();
+    let format =
+        Format::parse("#{?pane_active,#{pane_current_command},}", Scope::Pane, "x").unwrap();
     assert!(format.uses(Variable::PaneCurrentCommand));
 }
 
@@ -357,7 +366,10 @@ fn styles_are_written_back_in_text() {
         Ok("#[fg=red]x".into())
     );
     assert_eq!(
-        expand("#{?pane_active,#[fg=white#,bg=red],#[fg=red]}x", Scope::Pane),
+        expand(
+            "#{?pane_active,#[fg=white#,bg=red],#[fg=red]}x",
+            Scope::Pane
+        ),
         Ok("#[fg=white,bg=red]x".into())
     );
 }
@@ -472,4 +484,44 @@ fn e_counts_as_using_every_variable() {
     assert!(format.uses(Variable::PaneCurrentCommand));
     let format = Format::parse("#{@p}#{?@p,a,b}", Scope::Pane, "x").unwrap();
     assert!(!format.uses(Variable::PaneCurrentCommand));
+}
+
+#[test]
+fn styled_expansion_gives_spans() {
+    let base = MESSAGE_STYLE;
+    let red = BorderStyle {
+        fg: Color::Indexed(1),
+        ..base
+    };
+    let bold = BorderStyle {
+        attrs: Attrs::REVERSE | Attrs::BOLD,
+        ..base
+    };
+    let span = |style, text: &str| Span {
+        style,
+        text: text.into(),
+    };
+    let styled = |text: &str, row: &PaneRow| {
+        let format = Format::parse(text, Scope::Pane, "x").unwrap();
+        let user = UserOptions::default();
+        format.expand_styled(&Context { row, user: &user }, base)
+    };
+    let format = "#[fg=red]#S#[default] x#{?pane_active,#[bold],}!";
+    assert_eq!(
+        styled(format, &sample()),
+        Ok(vec![span(red, "work"), span(base, " x"), span(bold, "!")])
+    );
+    assert_eq!(
+        styled("#[fg=red]#[default]a#[fg=red]", &sample()),
+        Ok(vec![span(base, "a")])
+    );
+    let mut row = sample();
+    row.title = "a\x1bb#[bold]".into();
+    assert_eq!(styled("#T", &row), Ok(vec![span(base, "a\x1bb#[bold]")]));
+    assert_eq!(
+        styled(&"#T".repeat(512), &row).map(|spans| spans.len()),
+        Ok(1)
+    );
+    row.title = "x".repeat(1024);
+    assert_eq!(styled(&"#T".repeat(512), &row), Err(ExpandError::TooLarge));
 }

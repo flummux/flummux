@@ -338,7 +338,7 @@ impl State {
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
-            Command::DisplayMessage { client, text } => self.display_message(client, text),
+            Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),

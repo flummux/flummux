@@ -9,12 +9,13 @@ use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
 use crate::floating::Floats;
+use crate::format::Span;
 use crate::keys::PrefixDecoder;
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
-use crate::render::{Grid, PULSE_TICKS};
-use crate::screen::{Screen, line_cells};
+use crate::render::{Grid, PULSE_TICKS, styled_cells};
+use crate::screen::Screen;
 
 /// The most characters [`visible_label`] keeps.
 const LABEL_CHARS: usize = 32;
@@ -422,27 +423,33 @@ pub(crate) struct AgentSeat {
 /// shown at rather than on every frame.
 #[derive(Debug, Clone)]
 pub(crate) struct Message {
-    /// What was asked to be shown.
-    pub(crate) text: String,
-    /// `text` laid out on one row of the client's width.
+    /// What was asked to be shown, as runs of text in their styles.
+    pub(crate) spans: Vec<Span>,
+    /// `spans` laid out on one row of the client's width.
     pub(crate) cells: Vec<Cell>,
     /// The moment it goes away by itself, if it does.
     pub(crate) expiry: Option<Instant>,
 }
 
 impl Message {
-    /// `text` laid out for a row of `cols` columns.
-    pub(crate) fn new(text: String, cols: u16, expiry: Option<Instant>) -> Message {
+    /// `spans` laid out for a row of `cols` columns.
+    pub(crate) fn new(spans: Vec<Span>, cols: u16, expiry: Option<Instant>) -> Message {
         Message {
-            cells: line_cells(&text, cols),
-            text,
+            cells: styled_cells(&spans, cols),
+            spans,
             expiry,
         }
     }
 
     /// Lays the text out again for a row of `cols` columns.
     pub(crate) fn relayout(&mut self, cols: u16) {
-        self.cells = line_cells(&self.text, cols);
+        self.cells = styled_cells(&self.spans, cols);
+    }
+
+    /// The message's text, without its styles.
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> String {
+        self.spans.iter().map(|span| span.text.as_str()).collect()
     }
 }
 

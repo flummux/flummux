@@ -307,7 +307,7 @@ mod tests {
     fn kind_of_message_and_reload_commands() {
         let message = Command::DisplayMessage {
             client: ClientId(1),
-            text: String::new(),
+            text: String::new().into(),
         };
         assert_eq!(message.kind(), CommandKind::DisplayMessage);
         let reload = Command::SourceFile {
@@ -326,6 +326,10 @@ mod tests {
             },
             Command::ListPanes {
                 scope: PaneScope::Window(WindowId(0)),
+                fields: PaneFields::ALL,
+            },
+            Command::ListPanes {
+                scope: PaneScope::Pane(PaneId(0)),
                 fields: PaneFields::ALL,
             },
             Command::HasSession {

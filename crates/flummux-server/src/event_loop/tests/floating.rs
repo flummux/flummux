@@ -40,6 +40,15 @@ async fn show(rig: &Rig, rx: &mut OutboxReceiver) -> FrameUpdate {
 }
 
 #[tokio::test]
+async fn a_styled_message_wider_than_the_row_shows_whole_in_the_box() {
+    let command = "display-message '#[fg=red]no config #[bold]file#[default] to reload'";
+    let keys = key_table("C-b", "none", 10, &[(Table::Prefix, "m", command, false)]);
+    let rig = Rig::start_keyed(keys);
+    let mut rx = rig.create(1).await;
+    show(&rig, &mut rx).await;
+}
+
+#[tokio::test]
 async fn a_long_message_shows_in_a_box_until_display_time() {
     let rig = Rig::start_keyed(long_message_keys());
     let mut rx = rig.create(1).await;

@@ -19,6 +19,9 @@ impl State {
             Binding::KillPane(Some(pane))
             | Binding::CapturePane {
                 target: Some(pane), ..
+            }
+            | Binding::DisplayMessage {
+                target: Some(pane), ..
             } => pane.resolve(&self.sessions, current.session),
             Binding::KillSession(Some(session))
             | Binding::RenameSession {

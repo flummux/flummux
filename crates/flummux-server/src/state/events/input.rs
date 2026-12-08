@@ -5,10 +5,12 @@
 //! its answer.
 
 use crate::bindings::{Binding, Bound, TableId};
-use crate::command::{CommandError, Outcome};
+use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Float, Opener, Take};
+use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, Focus, Message, PaneId};
+use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
 use crate::state::State;
 
@@ -134,6 +136,34 @@ impl State {
         entry.swallow_paste
     }
 
+    /// Shows the message `text` to `client`, as [`State::display_message`]
+    /// does: a plain text as it is written, a format expanded against its
+    /// pane, with its styles on the row.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] if a format's pane has gone,
+    /// [`CommandError::Format`] if its expansion passes a bound, and
+    /// [`CommandError::ClientNotFound`] if `client` has gone.
+    pub(in crate::state) fn show_message(
+        &mut self,
+        client: ClientId,
+        text: &DisplayText,
+    ) -> Result<Outcome, CommandError> {
+        let spans = match text.shown() {
+            Shown::Plain(text) => plain(text.clone()),
+            Shown::Format { format, pane } => {
+                let row = self.pane_row(*pane, PaneFields::written_by(Some(format)))?;
+                let ctx = Context {
+                    row: &row,
+                    user: self.user_options(),
+                };
+                format.expand_styled(&ctx, MESSAGE_STYLE)?
+            }
+        };
+        self.display_spans(client, spans)
+    }
+
     /// Shows `text` to `client`: on its bottom row, as
     /// [`State::show_on_row`] does, when the text fits the row or the client
     /// is attached to nothing; otherwise in a box over its panes, which lasts
@@ -144,11 +174,22 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
+        self.display_spans(client, plain(text))
+    }
+
+    /// Shows `spans` to `client`, as [`State::display_message`] shows a
+    /// text: the box shows their text without its styles.
+    fn display_spans(
+        &mut self,
+        client: ClientId,
+        spans: Vec<Span>,
+    ) -> Result<Outcome, CommandError> {
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
         let too_wide = self.clients.get(&client).is_some_and(|entry| {
             entry.attached.is_some() && text_width(&text) > usize::from(entry.size.cols)
         });
         if !too_wide {
-            return self.show_on_row(client, text);
+            return self.show_spans_on_row(client, spans);
         }
         self.clear_message(client);
         let float = Float {
@@ -169,12 +210,22 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
+        self.show_spans_on_row(client, plain(text))
+    }
+
+    /// Shows `spans` on `client`'s bottom row, as [`State::show_on_row`]
+    /// shows a text.
+    fn show_spans_on_row(
+        &mut self,
+        client: ClientId,
+        spans: Vec<Span>,
+    ) -> Result<Outcome, CommandError> {
         let expiry = self.config.display_time.map(|time| self.clock.now() + time);
         let entry = self
             .clients
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
-        entry.message = Some(Message::new(text, entry.size.cols, expiry));
+        entry.message = Some(Message::new(spans, entry.size.cols, expiry));
         self.redraw_client(client);
         Ok(Outcome::MessageShown)
     }
@@ -272,6 +323,14 @@ impl State {
     }
 }
 
+/// `text` as a message in the row's own style.
+fn plain(text: String) -> Vec<Span> {
+    vec![Span {
+        style: MESSAGE_STYLE,
+        text,
+    }]
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -292,12 +351,12 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let show = |client: u64, text: &str| Command::DisplayMessage {
             client: ClientId(client),
-            text: text.to_owned(),
+            text: text.into(),
         };
         h.run(human(1), show(1, "first")).unwrap();
         h.run(human(1), show(1, "second")).unwrap();
         let shown = h.state.clients[&ClientId(1)].message.clone();
-        assert_eq!(shown.map(|m| m.text).as_deref(), Some("second"));
+        assert_eq!(shown.map(|m| m.text()).as_deref(), Some("second"));
         let err = h.run(human(1), show(7, "x")).unwrap_err();
         assert_eq!(err.to_string(), "can't find client: client 7");
     }
@@ -405,7 +464,7 @@ mod tests {
                 .cells
                 .len()
         };
-        assert_eq!(cells(&h), 80);
+        assert_eq!(cells(&h), "a long message".len());
         h.state
             .resize_client(ClientId(1), Size::new(5, 24))
             .unwrap();

@@ -7,7 +7,7 @@ use super::State;
 use crate::command::{
     CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
 };
-use crate::model::{Session, SessionId, Window};
+use crate::model::{PaneId, Session, SessionId, Window, WindowId};
 use crate::pty::ProcessProbe;
 
 /// The most rows one listing may have. It bounds how long a listing holds
@@ -73,44 +73,82 @@ impl State {
     ///
     /// # Errors
     ///
-    /// [`CommandError::UnknownSession`] or [`CommandError::WindowNotFound`]
-    /// if the scope's session or window does not exist,
-    /// [`CommandError::ListingTooLong`] if it has more panes than a listing
-    /// may have.
+    /// [`CommandError::UnknownSession`], [`CommandError::WindowNotFound`] or
+    /// [`CommandError::PaneNotFound`] if the scope's session, window or pane
+    /// does not exist, [`CommandError::ListingTooLong`] if it has more panes
+    /// than a listing may have.
     pub(super) fn list_panes(
         &self,
         scope: PaneScope,
         fields: PaneFields,
     ) -> Result<Outcome, CommandError> {
+        let rows = self.pane_listing(scope, fields)?;
+        Ok(Outcome::PanesListed { scope, rows })
+    }
+
+    /// The row `list-panes` gives `pane` alone, with the costly `fields`
+    /// filled in.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] if the pane does not exist.
+    pub(super) fn pane_row(
+        &self,
+        pane: PaneId,
+        fields: PaneFields,
+    ) -> Result<PaneRow, CommandError> {
+        self.pane_listing(PaneScope::Pane(pane), fields)?
+            .pop()
+            .ok_or(CommandError::PaneNotFound(pane))
+    }
+
+    /// The rows of [`State::list_panes`].
+    fn pane_listing(
+        &self,
+        scope: PaneScope,
+        fields: PaneFields,
+    ) -> Result<Vec<PaneRow>, CommandError> {
         self.check_rows(self.panes_in(scope)?, NARROW)?;
-        let sessions = match scope {
-            PaneScope::Window(id) => {
-                let (session, window) = self
-                    .window_in_session(id)
-                    .ok_or(CommandError::WindowNotFound(id))?;
-                vec![(session, vec![window])]
+        let (sessions, only) = match scope {
+            PaneScope::Window(id) => (vec![self.lone_window(id)?], None),
+            PaneScope::Pane(id) => {
+                let focus = self.focus_of_pane(id);
+                let window = focus.ok_or(CommandError::PaneNotFound(id))?.window;
+                (vec![self.lone_window(window)?], Some(id))
             }
             PaneScope::Session(id) => {
                 let session = self.session(id)?;
-                vec![(session, by_index(session).collect())]
+                (vec![(session, by_index(session).collect())], None)
             }
-            PaneScope::All => self
-                .sessions_by_name()
-                .into_iter()
-                .map(|session| (session, by_index(session).collect()))
-                .collect(),
+            PaneScope::All => {
+                let sessions = self.sessions_by_name().into_iter();
+                let windows = |session| (session, by_index(session).collect());
+                (sessions.map(windows).collect(), None)
+            }
         };
         let attached = self.attached_counts();
-        let rows = sessions
+        Ok(sessions
             .into_iter()
             .flat_map(|(session, windows)| {
                 let row = session_row(session, &attached);
                 windows.into_iter().flat_map(move |window| {
-                    pane_rows(&window_row(&row, session, window), window, fields)
+                    pane_rows(&window_row(&row, session, window), window, fields, only)
                 })
             })
-            .collect();
-        Ok(Outcome::PanesListed { scope, rows })
+            .collect())
+    }
+
+    /// `window` and the session that holds it, as the one window of a
+    /// listing.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::WindowNotFound`] if the window does not exist.
+    fn lone_window(&self, id: WindowId) -> Result<(&Session, Vec<&Window>), CommandError> {
+        let (session, window) = self
+            .window_in_session(id)
+            .ok_or(CommandError::WindowNotFound(id))?;
+        Ok((session, vec![window]))
     }
 
     /// How many panes `scope` holds, counted without collecting or sorting
@@ -137,6 +175,11 @@ impl State {
             }
             PaneScope::Session(id) => in_session(self.session(id)?),
             PaneScope::All => self.sessions.values().map(in_session).sum(),
+            PaneScope::Pane(id) => {
+                self.focus_of_pane(id)
+                    .ok_or(CommandError::PaneNotFound(id))?;
+                1
+            }
         })
     }
 
@@ -212,15 +255,22 @@ fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> W
     }
 }
 
-/// The panes of `window`, whose row is `window_row`, in layout order, with
-/// the costly `fields` filled in.
-fn pane_rows(window_row: &WindowRow, window: &Window, fields: PaneFields) -> Vec<PaneRow> {
+/// The panes of `window`, whose row is `window_row`, in layout order, or
+/// only the pane `only` when there is one, with the costly `fields` filled
+/// in.
+fn pane_rows(
+    window_row: &WindowRow,
+    window: &Window,
+    fields: PaneFields,
+    only: Option<PaneId>,
+) -> Vec<PaneRow> {
     window
         .layout
         .panes()
         .into_iter()
         .filter_map(|id| window.panes.get(&id))
         .enumerate()
+        .filter(|(_, pane)| only.is_none_or(|id| pane.id == id))
         .map(|(index, pane)| {
             let probe = pane.handle.probe.as_deref();
             PaneRow {
@@ -253,7 +303,7 @@ mod tests {
         Axis, CommandKind, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
         WindowScope,
     };
-    use crate::model::SessionId;
+    use crate::model::{PaneId, SessionId};
     use crate::testing::FIXED_PID;
 
     /// The rows a person's `$cmd` lists, out of its `Outcome::$variant`.
@@ -513,6 +563,39 @@ mod tests {
             let error = h.run(human(1), cmd.clone()).unwrap_err();
             assert_eq!(error.to_string(), expected, "{cmd:?}");
         }
+    }
+
+    #[test]
+    fn a_one_pane_listing_lists_that_pane() {
+        let mut h = Harness::safe();
+        h.create(Some("a"));
+        h.split(0, Axis::LeftRight, true);
+        h.split(0, Axis::LeftRight, false);
+        h.settle();
+        *h.foreground.lock().unwrap() = Some("vim".into());
+        let rows = panes(&mut h, PaneScope::Pane(P2));
+        let shown: Vec<_> = rows.iter().map(|r| (r.id, r.index, r.active)).collect();
+        assert_eq!(shown, [(P2, 1, false)]);
+        assert_eq!(rows[0].command.as_deref(), Some("vim"));
+        let all = panes(&mut h, PaneScope::All);
+        assert_eq!(rows[0], all[1]);
+        let missing = Command::ListPanes {
+            scope: PaneScope::Pane(PaneId(9)),
+            fields: PaneFields::ALL,
+        };
+        let error = h.run(human(1), missing).unwrap_err();
+        assert_eq!(error.to_string(), "can't find pane: %9");
+    }
+
+    #[test]
+    fn agents_may_list_one_pane() {
+        let mut h = Harness::with_session();
+        let one = Command::ListPanes {
+            scope: PaneScope::Pane(P0),
+            fields: PaneFields::ALL,
+        };
+        let result = h.run(agent(1), one);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]

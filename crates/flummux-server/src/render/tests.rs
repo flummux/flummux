@@ -1,6 +1,7 @@
 use super::*;
 use flummux_protocol::{Attrs, Color, Cursor, Size, TermModes};
 
+use crate::format::Span;
 use crate::screen::line_cells;
 
 /// Builds a grid of blanks with text written from the start of each row.
@@ -195,10 +196,57 @@ fn widened_span_does_not_leak_across_rows() {
     assert_runs(&diff(Some(&a), &b), &b, &[(0, 4, 2), (1, 0, 1)]);
 }
 
+/// The cells of `text` in the message row's own style, on a row of `cols`.
+fn plain_cells(text: &str, cols: u16) -> Vec<Cell> {
+    let span = Span {
+        style: MESSAGE_STYLE,
+        text: text.into(),
+    };
+    styled_cells(&[span], cols)
+}
+
 fn overlaid(size: Size, text: &str) -> Grid {
     let mut g = grid(size, &["pane", "pane"]);
-    overlay_message(&mut g.cells, size, &line_cells(text, size.cols));
+    overlay_message(&mut g.cells, size, &plain_cells(text, size.cols));
     g
+}
+
+#[test]
+fn styled_cells_keep_their_styles() {
+    let red = BorderStyle {
+        fg: Color::Indexed(1),
+        ..MESSAGE_STYLE
+    };
+    let spans = [
+        Span {
+            style: red,
+            text: "ab".into(),
+        },
+        Span {
+            style: MESSAGE_STYLE,
+            text: "c".into(),
+        },
+    ];
+    let size = Size::new(5, 1);
+    let cells = styled_cells(&spans, size.cols);
+    let shape: Vec<_> = cells.iter().map(|c| (c.ch, c.fg, c.attrs)).collect();
+    let reverse = Attrs::REVERSE;
+    assert_eq!(
+        shape,
+        [
+            ('a', Color::Indexed(1), reverse),
+            ('b', Color::Indexed(1), reverse),
+            ('c', Color::Default, reverse),
+        ]
+    );
+    let mut g = grid(size, &[]);
+    overlay_message(&mut g.cells, size, &cells);
+    assert_eq!(text(&g, 0), "abc  ");
+    for col in 3..5 {
+        let cell = at(&g, 0, col);
+        assert_eq!((cell.fg, cell.attrs), (Color::Default, reverse), "{col}");
+    }
+    assert_eq!(styled_cells(&spans, 1).len(), 1);
 }
 
 #[test]
@@ -233,7 +281,7 @@ fn message_marks_bidi_and_zero_width_characters() {
 #[test]
 fn message_on_an_empty_grid_does_nothing() {
     let mut cells = Vec::new();
-    overlay_message(&mut cells, Size::new(0, 0), &line_cells("hi", 0));
+    overlay_message(&mut cells, Size::new(0, 0), &plain_cells("hi", 0));
     assert_eq!(cells, []);
 }
 

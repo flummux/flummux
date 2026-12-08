@@ -20,8 +20,8 @@ use flummux_config::BindingSpec;
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, Direction, PaneFields, PaneScope, PaneTarget, Requester,
-    WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, CommandError, Direction, DisplayText, PaneFields, PaneScope,
+    PaneTarget, Requester, WindowScope, WindowTarget,
 };
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
@@ -85,9 +85,14 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show this text on the client's bottom row, or in a box over its
+    /// Show a message on the client's bottom row, or in a box over its
     /// panes when too wide.
-    DisplayMessage(String),
+    DisplayMessage {
+        /// The pane the message describes; the focused pane when `None`.
+        target: Option<PaneRef>,
+        /// The message, a format of the pane it describes.
+        message: Format,
+    },
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
@@ -526,9 +531,9 @@ pub(crate) fn command_for(
             pane: focus.pane,
             focus: select,
         },
-        Binding::DisplayMessage(ref text) => Command::DisplayMessage {
+        Binding::DisplayMessage { ref message, .. } => Command::DisplayMessage {
             client,
-            text: text.clone(),
+            text: DisplayText::format(message.clone(), focus.pane),
         },
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
@@ -586,6 +591,16 @@ fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
         _ => return None,
     };
     Some(command)
+}
+
+/// The binding `display-message TEXT` parses to, for the tests.
+#[cfg(test)]
+pub(crate) fn display(text: &str) -> Binding {
+    Binding::DisplayMessage {
+        target: None,
+        message: Format::parse(text, crate::format::Scope::Pane, "display-message")
+            .expect("a message that parses"),
+    }
 }
 
 #[cfg(test)]

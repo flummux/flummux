@@ -5,7 +5,7 @@ use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::{
     ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
 };
-use crate::render::{StyleWord, parse_style_words};
+use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
 
 /// What a format is expanded against.
 pub(crate) struct Context<'a> {
@@ -13,6 +13,15 @@ pub(crate) struct Context<'a> {
     pub(crate) row: &'a dyn Fields,
     /// The user options `#{@name}` and `#{E:@name}` read.
     pub(crate) user: &'a UserOptions,
+}
+
+/// Text of one style, from a styled expansion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Span {
+    /// The colours and attributes of the text.
+    pub(crate) style: BorderStyle,
+    /// The text, with values as they are.
+    pub(crate) text: String,
 }
 
 /// What an expansion may still spend.
@@ -73,6 +82,56 @@ impl Sink for TextSink<'_> {
     /// only control characters a style can hold are separators.
     fn style(&mut self, _words: &[StyleWord], source: &str) -> usize {
         self.literal("#[") + self.value(source) + self.literal("]")
+    }
+}
+
+/// A sink that gathers text into [`Span`]s by style, values unescaped.
+pub(super) struct StyledSink {
+    /// The style `#[default]` returns to.
+    base: BorderStyle,
+    /// The style of the text written next.
+    current: BorderStyle,
+    /// The text so far; neighbours differ in style and none is empty.
+    spans: Vec<Span>,
+}
+
+impl StyledSink {
+    /// A sink whose text starts in `base`.
+    pub(super) fn new(base: BorderStyle) -> StyledSink {
+        StyledSink {
+            base,
+            current: base,
+            spans: Vec::new(),
+        }
+    }
+
+    /// The text written, by style.
+    pub(super) fn into_spans(self) -> Vec<Span> {
+        self.spans
+    }
+}
+
+impl Sink for StyledSink {
+    fn literal(&mut self, text: &str) -> usize {
+        match self.spans.last_mut() {
+            _ if text.is_empty() => {}
+            Some(last) if last.style == self.current => last.text.push_str(text),
+            _ => self.spans.push(Span {
+                style: self.current,
+                text: text.to_owned(),
+            }),
+        }
+        text.len()
+    }
+
+    fn value(&mut self, text: &str) -> usize {
+        self.literal(text)
+    }
+
+    /// Applies the style to the text that follows; it writes nothing.
+    fn style(&mut self, words: &[StyleWord], _source: &str) -> usize {
+        self.current = apply_style(self.current, words, self.base);
+        0
     }
 }
 
@@ -349,7 +408,15 @@ mod tests {
         };
         let (row, user) = (super::super::tests::sample(), UserOptions::default());
         assert_eq!(
-            expand(&nodes, &Context { row: &row, user: &user }, limits, sink),
+            expand(
+                &nodes,
+                &Context {
+                    row: &row,
+                    user: &user
+                },
+                limits,
+                sink
+            ),
             Err(ExpandError::TooManySteps)
         );
     }
@@ -371,7 +438,10 @@ mod tests {
             out: &mut out,
             escape: true,
         };
-        let ctx = Context { row: &row, user: &user };
+        let ctx = Context {
+            row: &row,
+            user: &user,
+        };
         assert_eq!(expand(&nodes, &ctx, limits, sink), Ok(()));
         assert_eq!(out, "x");
     }

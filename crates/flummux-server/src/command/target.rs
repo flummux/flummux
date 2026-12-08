@@ -49,7 +49,11 @@ impl Command {
             | Self::BreakPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
-            | Self::WaitPane { pane, .. } => Some(CommandTarget::Pane(*pane)),
+            | Self::WaitPane { pane, .. }
+            | Self::ListPanes {
+                scope: PaneScope::Pane(pane),
+                ..
+            } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
             | Self::ZoomPane { window }
             | Self::KillWindow { window }
@@ -199,7 +203,7 @@ mod tests {
             (
                 Command::DisplayMessage {
                     client,
-                    text: String::new(),
+                    text: String::new().into(),
                 },
                 Some("client 3"),
             ),

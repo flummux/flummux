@@ -16,8 +16,10 @@
 //! option's under `E:`, which the user wrote.
 //!
 //! A format is parsed once, with [`Format::parse`], into a tree, and
-//! expanded as often as needed against a [`Context`]. An expansion is
-//! bounded: it takes at most [`MAX_STEPS`] steps and writes at most
+//! expanded as often as needed against a [`Context`]: as text with
+//! [`Format::expand_text`] (a listing, `display-message -p`), or as styled
+//! [`Span`]s with [`Format::expand_styled`] (the message row). An expansion
+//! is bounded: it takes at most [`MAX_STEPS`] steps and writes at most
 //! [`MAX_EXPANDED_BYTES`] bytes, or fails whole with an [`ExpandError`].
 //!
 //! # Escaping
@@ -39,14 +41,16 @@
 
 use std::borrow::Cow;
 
+use crate::render::BorderStyle;
+
 mod expand;
 mod fields;
 mod parse;
 mod user;
 mod variables;
 
-pub(crate) use expand::Context;
-use expand::{Limits, TextSink};
+pub(crate) use expand::{Context, Span};
+use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
 pub(crate) use user::UserOptions;
 pub(crate) use variables::{Scope, Variable};
@@ -180,6 +184,9 @@ pub enum ExpandError {
 /// A parsed format.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Format {
+    /// The text it was parsed from.
+    source: String,
+    /// What it expands.
     nodes: Vec<Node>,
 }
 
@@ -195,7 +202,15 @@ impl Format {
             return Err(FormatError::TooLong(text.len()));
         }
         let nodes = parse::parse_nodes(text, Rules { scope, command }, 0)?;
-        Ok(Format { nodes })
+        Ok(Format {
+            source: text.to_owned(),
+            nodes,
+        })
+    }
+
+    /// The text the format was parsed from.
+    pub(crate) fn source(&self) -> &str {
+        &self.source
     }
 
     /// Whether the format names `variable`, in any branch. A format with an
@@ -227,6 +242,24 @@ impl Format {
             out.truncate(start);
         }
         expanded
+    }
+
+    /// The format's expansion for `ctx` as runs of text, each in its own
+    /// style: what a `#[STYLE]` sets applies onto the style before it, and
+    /// `#[default]` returns to `base`, the style the text starts in. Values
+    /// are not escaped: a row of cells shows control characters as spaces.
+    ///
+    /// # Errors
+    ///
+    /// [`ExpandError`] if the expansion passes a bound.
+    pub(crate) fn expand_styled(
+        &self,
+        ctx: &Context<'_>,
+        base: BorderStyle,
+    ) -> Result<Vec<Span>, ExpandError> {
+        let mut sink = StyledSink::new(base);
+        expand::expand(&self.nodes, ctx, Limits::DEFAULT, &mut sink)?;
+        Ok(sink.into_spans())
     }
 }
 
