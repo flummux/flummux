@@ -1,0 +1,180 @@
+//! The evaluator: a parsed format's [`Node`]s, expanded against a
+//! [`Context`] into a [`Sink`], within [`Limits`].
+
+use super::parse::Node;
+use super::{ExpandError, Fields, MAX_EXPANDED_BYTES, MAX_STEPS, Value, Variable};
+
+/// What a format is expanded against.
+pub(crate) struct Context<'a> {
+    /// The row that answers the format's variables.
+    pub(crate) row: &'a dyn Fields,
+}
+
+/// What an expansion may still spend.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    /// Steps: each node visited is one.
+    pub(super) steps: usize,
+    /// Bytes written to a sink.
+    pub(super) bytes: usize,
+}
+
+impl Limits {
+    /// The bounds of every expansion: [`MAX_STEPS`] and
+    /// [`MAX_EXPANDED_BYTES`].
+    pub(super) const DEFAULT: Limits = Limits {
+        steps: MAX_STEPS,
+        bytes: MAX_EXPANDED_BYTES,
+    };
+}
+
+/// Where an expansion writes. Each method gives the number of bytes it
+/// wrote, which the expansion counts against its bound.
+pub(super) trait Sink {
+    /// Writes text of the format itself.
+    fn literal(&mut self, text: &str) -> usize;
+    /// Writes a variable's value.
+    fn value(&mut self, text: &str) -> usize;
+}
+
+/// A sink that appends to a string, with values escaped when `escape` is
+/// set (see the module docs of [`super`]).
+pub(super) struct TextSink<'o> {
+    /// The string written to.
+    pub(super) out: &'o mut String,
+    /// Whether values are escaped.
+    pub(super) escape: bool,
+}
+
+impl Sink for TextSink<'_> {
+    fn literal(&mut self, text: &str) -> usize {
+        self.out.push_str(text);
+        text.len()
+    }
+
+    fn value(&mut self, text: &str) -> usize {
+        if !self.escape {
+            return self.literal(text);
+        }
+        let start = self.out.len();
+        push_escaped(self.out, text);
+        self.out.len() - start
+    }
+}
+
+/// Expands `nodes` against `ctx` into `sink`, within `limits`.
+///
+/// # Errors
+///
+/// [`ExpandError`] once the expansion passes a bound. What the sink was
+/// given before then is part of an expansion that failed.
+pub(super) fn expand(
+    nodes: &[Node],
+    ctx: &Context<'_>,
+    limits: Limits,
+    sink: &mut dyn Sink,
+) -> Result<(), ExpandError> {
+    Evaluator { ctx, left: limits }.run(nodes, sink)
+}
+
+/// One expansion in progress.
+struct Evaluator<'c> {
+    /// What the format is expanded against.
+    ctx: &'c Context<'c>,
+    /// What the expansion may still spend.
+    left: Limits,
+}
+
+impl Evaluator<'_> {
+    /// Expands `nodes` into `sink`.
+    fn run(&mut self, nodes: &[Node], sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        for node in nodes {
+            self.left.steps = self
+                .left
+                .steps
+                .checked_sub(1)
+                .ok_or(ExpandError::TooManySteps)?;
+            match node {
+                Node::Literal(text) => {
+                    let written = sink.literal(text);
+                    self.spend(written)?;
+                }
+                Node::Variable(variable) => self.variable(*variable, sink)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the value of `variable`, if the row has one.
+    fn variable(&mut self, variable: Variable, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = match self.ctx.row.value(variable) {
+            Some(Value::Text(text)) => sink.value(&text),
+            Some(Value::Number(number)) => sink.value(&number.to_string()),
+            None => 0,
+        };
+        self.spend(written)
+    }
+
+    /// Counts `bytes` written against the bound.
+    fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
+        self.left.bytes = self
+            .left
+            .bytes
+            .checked_sub(bytes)
+            .ok_or(ExpandError::TooLarge)?;
+        Ok(())
+    }
+}
+
+/// Writes `byte` as a backslash and three octal digits.
+fn push_octal(out: &mut String, byte: u8) {
+    out.push('\\');
+    for shift in [6, 3, 0] {
+        out.push(char::from(b'0' + (byte >> shift & 0o7)));
+    }
+}
+
+/// Writes `text` with each control character and backslash as the octal of
+/// its bytes.
+fn push_escaped(out: &mut String, text: &str) {
+    let mut buffer = [0; 4];
+    for ch in text.chars() {
+        if ch == '\\' || ch.is_control() {
+            for byte in ch.encode_utf8(&mut buffer).bytes() {
+                push_octal(out, byte);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::Scope;
+    use crate::format::parse::{Rules, parse_nodes};
+
+    #[test]
+    fn every_node_costs_a_step() {
+        let rules = Rules {
+            scope: Scope::Pane,
+            command: "x",
+        };
+        let nodes = parse_nodes("#S#S#S#S", rules, 0).unwrap();
+        let mut out = String::new();
+        let limits = Limits {
+            steps: 3,
+            bytes: Limits::DEFAULT.bytes,
+        };
+        let sink = &mut TextSink {
+            out: &mut out,
+            escape: true,
+        };
+        let row = super::super::tests::sample();
+        assert_eq!(
+            expand(&nodes, &Context { row: &row }, limits, sink),
+            Err(ExpandError::TooManySteps)
+        );
+    }
+}

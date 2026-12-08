@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use crate::command::{CommandError, PaneScope, WindowScope};
-use crate::format::{Fields, Format, Scope};
+use crate::format::{Context, Fields, Format, Scope};
 
 /// The default line of `list-sessions`.
 const SESSION_LINE: &str =
@@ -109,8 +109,9 @@ pub(super) fn print<R: Fields>(
 /// # Errors
 ///
 /// [`CommandError::ListingTooLarge`], naming `limit` and `narrow`, at the
-/// first row that takes the text past `limit` bytes. Nothing is printed then:
-/// a listing cut short would look whole to a script.
+/// first row that takes the text past `limit` bytes, and
+/// [`CommandError::Format`] at the first row whose expansion fails. Nothing
+/// is printed then: a listing cut short would look whole to a script.
 pub(super) fn listing<R: Fields>(
     rows: &[R],
     format: &Format,
@@ -119,7 +120,7 @@ pub(super) fn listing<R: Fields>(
 ) -> Result<String, CommandError> {
     let mut text = String::new();
     for row in rows {
-        format.expand(row, &mut text);
+        format.expand_text(&Context { row }, &mut text)?;
         text.push('\n');
         if text.len() > limit {
             return Err(CommandError::ListingTooLarge { limit, narrow });
@@ -281,6 +282,19 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_listing_whose_row_expands_too_large_prints_nothing() {
+        let mut row = pane_row();
+        row.title = "x".repeat(1024);
+        let outcome = Outcome::PanesListed {
+            scope: PaneScope::All,
+            rows: vec![row],
+        };
+        let format = Format::parse(&"#T".repeat(512), Scope::Pane, "list-panes").unwrap();
+        let error = output(&outcome, Some(&format), MAX_OUTPUT_BYTES).unwrap_err();
+        assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
     }
 
     #[test]

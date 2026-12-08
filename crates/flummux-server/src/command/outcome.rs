@@ -8,6 +8,7 @@ use super::{
     WindowScope,
 };
 use crate::bindings::TargetError;
+use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
@@ -307,6 +308,9 @@ pub enum CommandError {
     /// failed.
     #[error("can't tell what runs in {0}'s foreground")]
     ForegroundUnknown(PaneId),
+    /// A format could not be expanded.
+    #[error(transparent)]
+    Format(#[from] ExpandError),
 }
 
 #[cfg(test)]

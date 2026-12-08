@@ -1,0 +1,272 @@
+//! Tests of the format engine.
+
+use flummux_protocol::Size;
+
+use super::*;
+use crate::command::{PaneRow, SessionRow, WindowRow};
+use crate::model::{PaneId, SessionId, WindowId};
+
+pub(super) fn sample() -> PaneRow {
+    PaneRow {
+        window: WindowRow {
+            session: SessionRow {
+                id: SessionId(1),
+                name: "work".into(),
+                windows: 2,
+                attached: 1,
+            },
+            id: WindowId(3),
+            index: 2,
+            name: "vim".into(),
+            active: true,
+            last: false,
+            zoomed: true,
+            panes: 3,
+            size: Size { cols: 80, rows: 24 },
+        },
+        id: PaneId(5),
+        index: 1,
+        active: true,
+        size: Size { cols: 40, rows: 23 },
+        command: Some("vim".into()),
+        pid: Some(4242),
+        history: 7,
+        title: "t\x1b".into(),
+        owner: None,
+    }
+}
+
+fn expand(text: &str, scope: Scope) -> Result<String, FormatError> {
+    let format = Format::parse(text, scope, "list-panes")?;
+    let mut out = String::new();
+    format
+        .expand_text(&Context { row: &sample() }, &mut out)
+        .unwrap();
+    Ok(out)
+}
+
+#[test]
+fn variables_expand() {
+    assert_eq!(
+        expand(
+            "#{session_name}:#{window_index}.#{pane_index} #{pane_id}",
+            Scope::Pane
+        ),
+        Ok("work:2.1 %5".into())
+    );
+}
+
+#[test]
+fn a_format_uses_only_the_variables_it_names() {
+    let format = Format::parse("#{pane_id} pane_pid ##{pane_index}", Scope::Pane, "x");
+    let format = format.unwrap();
+    assert!(format.uses(Variable::PaneId));
+    assert!(
+        !format.uses(Variable::PanePid),
+        "literal text is no variable"
+    );
+    assert!(!format.uses(Variable::PaneIndex), "## is a literal #");
+}
+
+#[test]
+fn every_variable_has_its_value() {
+    let expected = [
+        ("session_name", "work"),
+        ("session_id", "$1"),
+        ("session_windows", "2"),
+        ("session_attached", "1"),
+        ("window_index", "2"),
+        ("window_id", "@3"),
+        ("window_name", "vim"),
+        ("window_active", "1"),
+        ("window_flags", "*Z"),
+        ("window_panes", "3"),
+        ("window_width", "80"),
+        ("window_height", "24"),
+        ("window_zoomed_flag", "1"),
+        ("pane_id", "%5"),
+        ("pane_index", "1"),
+        ("pane_active", "1"),
+        ("pane_width", "40"),
+        ("pane_height", "23"),
+        ("pane_current_command", "vim"),
+        ("pane_pid", "4242"),
+        ("pane_title", "t\\033"),
+        ("history_size", "7"),
+    ];
+    assert_eq!(expected.len(), Variable::ALL.len());
+    for (name, value) in expected {
+        assert_eq!(
+            expand(&format!("#{{{name}}}"), Scope::Pane),
+            Ok(value.into()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_double_hash_is_one_hash() {
+    assert_eq!(
+        expand("##{session_name} 100##", Scope::Session),
+        Ok("#{session_name} 100#".into())
+    );
+}
+
+#[test]
+fn what_is_not_supported_is_named() {
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    assert_eq!(error("a#{session_name"), "unclosed #{ in format");
+    assert_eq!(error("#{nope}"), "unknown format variable: nope");
+    assert_eq!(
+        error("#{?pane_active,a,b}"),
+        "not supported in a format: #{?pane_active,a,b}"
+    );
+    assert_eq!(
+        error("#{=5:session_name}"),
+        "not supported in a format: #{=5:session_name}"
+    );
+    assert_eq!(error("#{}"), "not supported in a format: #{}");
+    assert_eq!(error("#(date)"), "not supported in a format: #(");
+    assert_eq!(error("50#"), "format ends with a lone #; write ## for a #");
+}
+
+#[test]
+fn a_variable_the_listing_cannot_answer_is_refused() {
+    let parsed = Format::parse("#{pane_id}", Scope::Session, "list-sessions");
+    assert_eq!(
+        parsed.unwrap_err().to_string(),
+        "format variable pane_id is not available in list-sessions"
+    );
+    assert!(Format::parse("#{session_name}", Scope::Pane, "list-panes").is_ok());
+}
+
+#[test]
+fn a_window_variable_is_refused_in_list_sessions() {
+    let parsed = Format::parse("#{window_name}", Scope::Session, "list-sessions");
+    assert_eq!(
+        parsed.unwrap_err().to_string(),
+        "format variable window_name is not available in list-sessions"
+    );
+    assert!(Format::parse("#{window_name}", Scope::Window, "list-windows").is_ok());
+}
+
+#[test]
+fn a_format_is_bounded() {
+    let longest = "x".repeat(MAX_FORMAT_BYTES);
+    assert!(Format::parse(&longest, Scope::Session, "list-sessions").is_ok());
+    let longer = "x".repeat(MAX_FORMAT_BYTES + 1);
+    assert_eq!(
+        Format::parse(&longer, Scope::Session, "list-sessions")
+            .unwrap_err()
+            .to_string(),
+        "format too long: 1025 bytes, at most 1024"
+    );
+}
+
+#[test]
+fn control_characters_in_values_are_escaped() {
+    let mut row = sample();
+    row.command = Some("a\x1b[31mb\nc\u{9b}d\\012é".into());
+    let mut out = String::new();
+    Format::parse("#{pane_current_command}", Scope::Pane, "list-panes")
+        .unwrap()
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap();
+    assert_eq!(out, "a\\033[31mb\\012c\\302\\233d\\134012é");
+}
+
+#[test]
+fn literal_text_is_not_escaped() {
+    assert_eq!(expand("a\tb", Scope::Session), Ok("a\tb".into()));
+}
+
+#[test]
+fn values_a_pane_cannot_give_are_empty() {
+    let mut row = sample();
+    (row.command, row.pid) = (None, None);
+    let mut out = String::new();
+    Format::parse(
+        "[#{pane_current_command}][#{pane_pid}]",
+        Scope::Pane,
+        "list-panes",
+    )
+    .unwrap()
+    .expand_text(&Context { row: &row }, &mut out)
+        .unwrap();
+    assert_eq!(out, "[][]");
+}
+
+#[test]
+fn a_window_that_is_last_and_not_active_is_flagged() {
+    let mut row = sample();
+    (row.window.active, row.window.last, row.window.zoomed) = (false, true, false);
+    let mut out = String::new();
+    Format::parse("#{window_flags}", Scope::Pane, "list-panes")
+        .unwrap()
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap();
+    assert_eq!(out, "-");
+}
+
+#[test]
+fn no_short_string_panics_the_parser() {
+    const ALPHABET: [char; 11] = ['#', '{', '}', '?', '=', '(', ')', ':', ',', 'a', '_'];
+    const LONGEST: usize = 5;
+    let mut count = 0;
+    let mut level = vec![String::new()];
+    for length in 0..=LONGEST {
+        for text in &level {
+            count += 1;
+            let _ = Format::parse(text, Scope::Pane, "list-panes");
+        }
+        if length < LONGEST {
+            level = level
+                .iter()
+                .flat_map(|prefix| ALPHABET.iter().map(move |c| format!("{prefix}{c}")))
+                .collect();
+        }
+    }
+    assert_eq!(count, 1 + 11 + 121 + 1331 + 14641 + 161_051);
+}
+
+#[test]
+fn aliases_stand_for_their_variables() {
+    assert_eq!(
+        expand("#S:#I.#P #D #W#F #T", Scope::Pane),
+        Ok("work:2.1 %5 vim*Z t\\033".into())
+    );
+    assert_eq!(
+        Format::parse("#P", Scope::Session, "list-sessions")
+            .unwrap_err()
+            .to_string(),
+        "format variable pane_index is not available in list-sessions"
+    );
+}
+
+#[test]
+fn escapes_and_stray_delimiters() {
+    assert_eq!(expand("#,#}##a,b}c", Scope::Pane), Ok(",}#a,b}c".into()));
+}
+
+#[test]
+fn unknown_sequences_say_how_to_write_a_hash() {
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    assert_eq!(
+        error("PR #29"),
+        "unknown format sequence #2: write ## for a #"
+    );
+    assert_eq!(error("#H"), "not supported in a format: #H");
+    assert_eq!(error("#h"), "not supported in a format: #h");
+}
+
+#[test]
+fn an_expansion_past_its_bytes_fails_whole() {
+    let mut row = sample();
+    row.title = "x".repeat(1024);
+    let format = Format::parse(&"#T".repeat(512), Scope::Pane, "list-panes").unwrap();
+    let mut out = String::new();
+    let error = format
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap_err();
+    assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
+}
