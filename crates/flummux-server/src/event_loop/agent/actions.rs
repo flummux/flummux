@@ -12,7 +12,7 @@ use crate::command::{
     WindowTarget,
 };
 use crate::model::{PaneId, SessionId, WindowId};
-use crate::state::{Start, State};
+use crate::state::{Reload, Start, State};
 use flummux_protocol::excerpt;
 
 mod clients;
@@ -213,8 +213,9 @@ fn reply(
 ///
 /// A creating kind (split, new session, new window, break) is answered only
 /// with the outcome that carries its ids, and a source-file, which runs only
-/// once the user confirms it, only once its reload is queued; any other
-/// outcome gets `None`. The other actions have nothing to tell but that they
+/// once the user confirms it, only once its reload is queued, and then late,
+/// when the file has been applied or has failed; any other outcome gets
+/// `None`. The other actions have nothing to tell but that they
 /// happened, so any outcome of theirs is answered `Done`. A kind that is not
 /// an action's gets `None`. The per-client actions (display-message,
 /// detach-client) do not come through here.
@@ -265,8 +266,8 @@ fn reply_to(
             | CommandKind::RenameWindow
             | CommandKind::KillServer,
             _,
-        )
-        | (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Now(Ok(AgentReply::Done)),
+        ) => Reply::Now(Ok(AgentReply::Done)),
+        (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
         _ => return None,
     };
     Some(reply)

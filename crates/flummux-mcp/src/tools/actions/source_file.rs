@@ -25,7 +25,8 @@ impl Tool for SourceFile {
     const DESCRIPTION: &'static str = "Reloads flummux's configuration from a file. Kind \
         config.reload: always needs the person's confirmation, since a reload can change the \
         policy that governs this agent. It is refused unless [agents] request lists it and the \
-        person answers y at the prompt.";
+        person answers y at the prompt. Returns once the file has been read and applied, or \
+        with why it was not.";
     const REPLY: ReplyKind = ReplyKind::Done;
     const HINTS: Hints = Hints::SETS;
     type Params = Params;

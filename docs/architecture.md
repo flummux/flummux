@@ -465,7 +465,9 @@ state and exits, and the thread ends with the process.
   told why: with a message or, when that ends the session, with an error
   just before they are detached.
 - Some replies come later than their request: a new pane's once its process
-  has started, and an agent's wait or confirmation. One registry in the state
+  has started, an agent's `source-file` once its file has been applied or has
+  failed (a newer `source-file` answers it as superseded), and an agent's
+  wait or confirmation. One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
