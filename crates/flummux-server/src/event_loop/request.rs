@@ -364,7 +364,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a bound key whose `-t` target names nothing.
+    /// The [`CommandError`] of a bound key whose `-t` or `-s` target names
+    /// nothing.
     fn command_for_action(
         &self,
         client: ClientId,
@@ -400,7 +401,7 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a `-t` target that names nothing.
+    /// The [`CommandError`] of a `-t` or `-s` target that names nothing.
     pub(crate) fn command_for_binding(
         &self,
         binding: &Binding,

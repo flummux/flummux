@@ -1,7 +1,7 @@
 //! The key table (which command each key typed after the prefix runs), and
 //! the command lines it is built from: the parser of a command line, the
-//! `-t` targets in it, and the commands a binding stands for once it is aimed
-//! at where a client is looking.
+//! `-t` and `-s` targets in it, and the commands a binding stands for once
+//! it is aimed at where a client is looking.
 
 mod buffers;
 #[cfg(test)]

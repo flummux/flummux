@@ -1,5 +1,6 @@
-//! Aiming a binding: the focus its `-t` target names, read from the state on
-//! the human's behalf before the binding becomes a command.
+//! Aiming a binding: the focus its `-t` target names and the pane its `-s`
+//! source names, read from the state on the human's behalf before the
+//! binding becomes a command.
 
 use super::State;
 use crate::bindings::{Binding, BindingTarget, PaneRef};

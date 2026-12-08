@@ -93,7 +93,7 @@ pub(crate) enum CommandLineError {
         /// Why it was refused.
         reason: Box<CommandLineError>,
     },
-    /// A `-t` value is not a well-formed target. Whether it names anything
+    /// A `-t` or `-s` value is not a well-formed target. Whether it names anything
     /// is only known when it is resolved, against the state.
     #[error(transparent)]
     Target(#[from] TargetError),
