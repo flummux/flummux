@@ -225,6 +225,12 @@ fn message_hides_control_characters() {
 }
 
 #[test]
+fn message_marks_bidi_and_zero_width_characters() {
+    let g = overlaid(Size::new(10, 1), "a\u{202e}b\u{200b}c\u{feff}d\u{2066}");
+    assert_eq!(text(&g, 0), "a\u{FFFD}b\u{FFFD}c\u{FFFD}d\u{FFFD}  ");
+}
+
+#[test]
 fn message_on_an_empty_grid_does_nothing() {
     let mut cells = Vec::new();
     overlay_message(&mut cells, Size::new(0, 0), &line_cells("hi", 0));

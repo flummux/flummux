@@ -10,6 +10,8 @@ mod term;
 use std::ops::Range;
 
 use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
+
+use crate::model::is_hidden;
 #[cfg(test)]
 pub(crate) use term::MAX_TITLE_BYTES;
 use term::TermScreen;
@@ -191,10 +193,10 @@ pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
     screen.snapshot().cells
 }
 
-/// The columns `c` takes in a row of text: a control character shows as a
-/// space, so it takes one.
+/// The columns `c` takes in a row of text: a hidden character shows as a
+/// space or U+FFFD (see [`shown_char`]), so it takes one.
 fn cell_width(c: char) -> usize {
-    if c.is_control() {
+    if is_hidden(c) {
         1
     } else {
         flummux_term::char_width(c)
@@ -232,7 +234,7 @@ impl Line {
     /// dropped and the text after it stays as the start of the next line),
     /// else where it is. Returns the finished line.
     fn break_line(&mut self) -> String {
-        let Some(at) = self.last_space else {
+        let Some(at) = self.last_space.filter(|&at| at > 0) else {
             self.width = 0;
             return std::mem::take(&mut self.text);
         };
@@ -278,18 +280,33 @@ pub(crate) fn wrap(text: &str, cols: u16) -> Vec<String> {
     lines
 }
 
-/// The start of `text` that a row of `cols` cells can show, with control
-/// characters made spaces. It is never longer than the row's cells and
-/// their combining marks, however many zero-width characters `text` holds.
+/// What a row of text shows for `c`: a control character, which a terminal
+/// would act on, as a space; a bidi formatting or zero-width character,
+/// which can make one text look like another, as U+FFFD, as a floating box
+/// marks it; anything else as itself.
+fn shown_char(c: char) -> char {
+    if c.is_control() {
+        ' '
+    } else if is_hidden(c) {
+        '\u{FFFD}'
+    } else {
+        c
+    }
+}
+
+/// The start of `text` that a row of `cols` cells can show, with hidden
+/// characters replaced as [`shown_char`] does. It is never longer than the
+/// row's cells and their combining marks, however many zero-width
+/// characters `text` holds.
 fn row_text(text: &str, cols: u16) -> String {
     let mut used = 0;
     text.chars()
         .take(usize::from(cols) * (1 + MAX_ZEROWIDTH))
-        .map(|c| if c.is_control() { ' ' } else { c })
         .take_while(|&c| {
-            used += flummux_term::char_width(c);
+            used += cell_width(c);
             used <= usize::from(cols)
         })
+        .map(shown_char)
         .collect()
 }
 

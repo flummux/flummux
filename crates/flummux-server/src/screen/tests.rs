@@ -617,5 +617,6 @@ fn wrap_breaks_at_spaces_and_inside_long_words() {
     assert_eq!(wrap("a世", 2), ["a", "世"]);
     assert_eq!(wrap("世", 1), ["\u{FFFD}"]);
     assert_eq!(wrap("x", 0), Vec::<String>::new());
+    assert_eq!(wrap(" abcdefg", 5), [" abcd", "efg"]);
     assert_eq!(text_width("a世\x07"), 4);
 }
