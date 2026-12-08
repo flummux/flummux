@@ -506,10 +506,13 @@ fn two_waits_on_one_pane_are_both_answered() {
     w.hold(wait_ok(1, P1));
     w.hold(wait_ok(2, P1));
     w.print(P1, b"ok");
-    w.ends(&[
-        waited(1, WaitEnd::Pattern, "ok", false),
-        waited(2, WaitEnd::Pattern, "ok", false),
-    ]);
+    let told = w.wire.queued(AGENT);
+    for id in [1, 2] {
+        let answer = waited(id, WaitEnd::Pattern, "ok", false);
+        assert!(told.contains(&answer), "wait {id} is answered: {told:?}");
+    }
+    assert_eq!(told.len(), 2, "each once: {told:?}");
+    w.wire.settled();
 }
 
 #[test]
@@ -645,14 +648,53 @@ fn the_exit_check_runs_on_the_clock_not_per_output() {
     w.still_held("the command still runs");
 }
 
+/// Runs a wait begun at the shell through `groups`, the foreground group at
+/// each exit check in turn, and asserts that it is held until the last one,
+/// which ends it.
+fn shell_wait_ends_at_the_last(groups: &[Option<u32>]) {
+    let mut w = Watch::waiting_for_exit(FIXED_PID, LONG);
+    let (last, earlier) = groups.split_last().expect("a group to end on");
+    for group in earlier {
+        w.group(*group);
+        w.due(CHECK_MS);
+        w.still_held("the command it waits for has not left");
+    }
+    w.group(*last);
+    w.due(CHECK_MS);
+    w.ends(&[exited()]);
+}
+
 #[test]
 fn a_wait_begun_at_the_shell_waits_for_the_next_command() {
-    let mut w = Watch::waiting_for_exit(FIXED_PID, LONG);
-    w.check(FIXED_PID);
-    w.still_held("no command has started");
-    w.check(COMMAND);
-    w.still_held("the command runs");
-    w.check(FIXED_PID);
+    shell_wait_ends_at_the_last(&[Some(FIXED_PID), Some(COMMAND), Some(FIXED_PID)]);
+}
+
+#[test]
+fn an_unreadable_foreground_is_ignored_before_the_next_command_starts() {
+    shell_wait_ends_at_the_last(&[None, Some(COMMAND), Some(FIXED_PID)]);
+}
+
+#[test]
+fn a_different_command_replacing_the_one_watched_ends_the_wait() {
+    shell_wait_ends_at_the_last(&[Some(COMMAND), Some(COMMAND + 1)]);
+}
+
+#[test]
+fn a_stall_costs_one_exit_check_not_a_burst_of_catch_up_checks() {
+    let mut w = Watch::waiting_for_exit(COMMAND, LONG);
+    let n = w.group_lookups();
+    w.due(5 * CHECK_MS);
+    w.due(0);
+    assert_eq!(w.group_lookups(), n + 1, "one check for the whole stall");
+    w.due(CHECK_MS);
+    assert_eq!(w.group_lookups(), n + 2, "the next is a check later");
+}
+
+#[test]
+fn an_unreadable_foreground_ends_a_wait_on_a_command() {
+    let mut w = Watch::waiting_for_exit(COMMAND, LONG);
+    w.group(None);
+    w.due(CHECK_MS);
     w.ends(&[exited()]);
 }
 
