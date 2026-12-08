@@ -328,7 +328,7 @@ fn each_action_kind_keeps_its_default() {
 }
 
 #[test]
-fn source_file_is_always_denied() {
+fn source_file_is_denied_unconfirmed_and_when_no_client_can_be_asked() {
     let unconfirmed = "config.reload denied: agents may not run this command: it needs the \
                        user's confirmation, so it can only be put in [agents] request";
     let requested = "config.reload denied: needs the user's confirmation, and no client is \

@@ -246,7 +246,7 @@ fn any_types_into_every_pane() {
 }
 
 #[test]
-fn confirm_types_into_own_panes_and_refuses_others() {
+fn confirm_with_no_client_to_ask_types_into_own_panes_and_refuses_others() {
     let mut d = Desk::new("input = \"confirm\"", INPUT_BACKLOG, Some(0));
     assert_eq!(d.send(Some(1), vec![text("a")]), Ok(AgentReply::Done));
     assert_eq!(d.send(Some(0), vec![text("a")]), Err(CONFIRM.into()));

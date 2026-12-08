@@ -42,7 +42,7 @@ impl State {
                     .and_then(|pane| pane.handle.probe.as_deref())
                     .and_then(ProcessProbe::command);
                 match running {
-                    Some(command) => format!(" {target} ({})", excerpt(&escaped(&command))),
+                    Some(command) => format!(" {target} ({})", escaped(&excerpt(&command))),
                     None => format!(" {target}"),
                 }
             }
@@ -97,7 +97,7 @@ impl State {
             .ok()
             .or_else(|| path.map(std::path::Path::to_path_buf));
         read.map_or_else(String::new, |read| {
-            format!(" \"{}\"", path_tail(&escaped(&read.to_string_lossy())))
+            format!(" \"{}\"", escaped(&path_tail(&read.to_string_lossy())))
         })
     }
 }
@@ -161,9 +161,10 @@ fn also(ask: CommandKind) -> String {
     }
 }
 
-/// `text` [`escaped`] and cut, in quotes.
+/// `text` cut and then [`escaped`], in quotes. The cut comes first so it
+/// cannot fall inside an escape such as `^J` or `\"`.
 fn quoted(text: &str) -> String {
-    format!("\"{}\"", excerpt(&escaped(text)))
+    format!("\"{}\"", escaped(&excerpt(text)))
 }
 
 /// `text` on one line that cannot end a quote: each C0 control and DEL in
@@ -189,7 +190,8 @@ fn escaped(text: &str) -> String {
 }
 
 /// `path` as is when short, else its last characters behind `…`, so a long
-/// path cannot hide the file name.
+/// path cannot hide the file name. It is cut before it is [`escaped`], so
+/// the cut cannot fall inside an escape.
 fn path_tail(path: &str) -> String {
     let count = path.chars().count();
     match count.checked_sub(PATH_TAIL_CHARS) {
@@ -589,6 +591,42 @@ mod tests {
         assert!(inside.starts_with('…'));
         assert!(inside.ends_with("/config.toml"));
         assert!(path.ends_with(&inside[3..]));
+    }
+
+    #[test]
+    fn a_path_is_cut_at_32_characters_not_31_or_33() {
+        let h = setup();
+        let shown = |path: &str| {
+            let cmd = Command::SourceFile {
+                path: Some(PathBuf::from(path)),
+                requester: None,
+            };
+            described(&h, &cmd, &[])
+        };
+        let short = format!("/{}", "d".repeat(31));
+        assert_eq!(shown(&short), format!("source-file \"{short}\""));
+        let long = format!("/{}", "d".repeat(32));
+        assert_eq!(shown(&long), format!("source-file \"…{}\"", "d".repeat(32)));
+    }
+
+    #[test]
+    fn a_cut_never_splits_an_escape() {
+        let h = setup();
+        let mut text = vec![b'a'; 31];
+        text.extend_from_slice(b"\nb");
+        assert_eq!(
+            described(&h, &typing(&text), &[]),
+            format!("send-keys %0 (zsh): \"{}^J…\"", "a".repeat(31))
+        );
+        let path = format!("/\"{}", "x".repeat(31));
+        let cmd = Command::SourceFile {
+            path: Some(PathBuf::from(path)),
+            requester: None,
+        };
+        assert_eq!(
+            described(&h, &cmd, &[]),
+            format!("source-file \"…\\\"{}\"", "x".repeat(31))
+        );
     }
 
     #[test]

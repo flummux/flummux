@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget};
-use crate::floating::{Content, Ending, Float, Opener};
+use crate::floating::{Content, Ending, Float, MAX_BODY_CHARS, Opener};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{AgentId, ClientId, PaneId};
 use crate::policy::Denied;
@@ -29,6 +29,8 @@ const UNANSWERED: &str = "the prompt closed before the user answered";
 const TITLE: &str = "Confirm";
 /// The first line of the prompt's body.
 const HEADING: &str = "An agent asks to run:";
+/// Characters of the prompt's body kept free for its "…and N more" line.
+const MORE_ROOM: usize = 24;
 /// The keys the prompt names on its bottom edge.
 const FOOTER: &str = "y allow once · n or Esc deny";
 
@@ -202,6 +204,7 @@ impl State {
     /// none is up, on the attached client used most recently. With no client
     /// attached it is denied, and the next is tried; so is the next when a
     /// prompt ends as it is put up, because it cannot show or is displaced.
+    /// It does nothing while the server is stopping.
     pub(crate) fn ask_next_confirmation(&mut self) {
         while !self.stopping
             && self
@@ -299,16 +302,31 @@ impl State {
 
     /// The prompt's body: one line per distinct description of `commands`,
     /// in order, under the heading, and last who asked, so that nothing of
-    /// flummux's follows the agent's own label.
+    /// flummux's follows the agent's own label. Lines that would not leave
+    /// room for who asked, within what a box keeps, are replaced by a count.
     fn prompt_body(&self, commands: &[Command], kinds: &[CommandKind], asked_by: &str) -> String {
+        let asked = format!("Asked by {asked_by}");
+        let mut room = MAX_BODY_CHARS
+            .saturating_sub(HEADING.chars().count() + asked.chars().count() + MORE_ROOM + 3);
         let mut lines = vec![HEADING.to_owned()];
+        let mut left_out = 0;
         for cmd in commands {
             let line = self.describe(cmd, kinds);
-            if !lines[1..].contains(&line) {
-                lines.push(line);
+            if lines[1..].contains(&line) {
+                continue;
+            }
+            match room.checked_sub(line.chars().count() + 1) {
+                Some(left) if left_out == 0 => {
+                    room = left;
+                    lines.push(line);
+                }
+                _ => left_out += 1,
             }
         }
-        lines.push(format!("Asked by {asked_by}"));
+        if left_out > 0 {
+            lines.push(format!("…and {left_out} more"));
+        }
+        lines.push(asked);
         lines.join("\n")
     }
 
@@ -330,5 +348,29 @@ impl State {
             .filter(|(_, entry)| entry.attached.is_some())
             .max_by_key(|(id, entry)| (entry.touched, **id))
             .map(|(id, _)| *id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::command::{Command, CommandKind};
+    use crate::floating::{Content, MAX_BODY_CHARS};
+    use crate::model::PaneId;
+    use crate::state::harness::Harness;
+
+    #[test]
+    fn a_long_prompt_keeps_who_asked_and_counts_the_lines_it_left_out() {
+        let h = Harness::safe();
+        let commands: Vec<Command> = (0..200)
+            .map(|n| Command::KillPane { pane: PaneId(n) })
+            .collect();
+        let body = h
+            .state
+            .prompt_body(&commands, &[CommandKind::KillPane], "7 agent");
+        assert!(body.chars().count() <= MAX_BODY_CHARS, "{}", body.len());
+        assert_eq!(Content::new("", &body, None).body, body, "nothing is cut");
+        let lines: Vec<&str> = body.lines().collect();
+        assert_eq!(lines.last(), Some(&"Asked by 7 agent"));
+        assert!(lines[lines.len() - 2].starts_with("…and "), "{lines:?}");
     }
 }
