@@ -189,6 +189,16 @@ Escape = { command = "switch-client -T root", repeat = true }
 | `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it shows on their client; no answer refuses it. 5000 to 600000 |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 
+### `[user-options]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| any name | string | none | a value that formats read as `#{@name}` and expand as a format with `#{E:@name}` |
+
+A name is 1 to 64 ASCII letters, digits, `-` or `_`. A value is at most 1024
+bytes. At most 256 entries. Breaking a rule is a config error. A value that is
+not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails.
+
 ## Grammars
 
 ### Key names
@@ -242,7 +252,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
-| `display-message TEXT...` | the words are joined by single spaces; a binding needs at least one |
+| `display-message [-p] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-p` prints it to the command line; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 | `kill-session [-t SESSION]` | Closes `SESSION` or the current session; unbound by default |
@@ -269,7 +279,8 @@ Errors read like tmux's, for example `unknown command: split-windw` and
 
 Words separated by commas or spaces: `fg=C`, `bg=C`, `default`, `none`,
 `bold`, `dim`, `italics`, `underscore`, `blink`, `reverse`, `hidden`,
-`strikethrough`. Unknown words are errors.
+`strikethrough`, and `no` before an attribute word to clear it (`noreverse`).
+Unknown words are errors. A format's `#[STYLE]` takes the same words.
 
 A colour `C` is one of:
 
@@ -489,8 +500,9 @@ Do not write these. They are errors or do nothing.
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 
-The reads `list-sessions`, `list-windows`, `list-panes`, `has-session` and
-`capture-pane` exist for `flummux <command line>`, and all but `has-session` as
-agent tools, but cannot be bound. Do not bind them to a key, in an
+The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
+`capture-pane` and `display-message -p` exist for `flummux <command line>`,
+and all but `has-session` and `display-message -p` as agent tools, but cannot
+be bound. Do not bind them to a key, in an
 `if-pane-command` branch either: the config fails to load. `choose-tree`,
 `join-pane`, the status bar and copy mode are milestone 5.

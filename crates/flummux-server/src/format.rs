@@ -1,4 +1,7 @@
-//! The format engine: text with `#{name}` variables, for listings.
+//! The format engine: tmux's `#{…}` format language, for listings,
+//! `display-message` and, next, the status bar and `choose-tree`.
+//!
+//! # The language
 //!
 //! A format is plain text with variables written `#{name}`, where `name` is
 //! one of [`Variable::ALL`], or with tmux's one-letter aliases such as `#S`
@@ -6,25 +9,51 @@
 //! `#{?C,A,B}` chooses between values, `#{==:A,B}` and the other
 //! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
-//! it is empty or `0`. `#[STYLE]` sets the style of what follows, and text
-//! output writes it back as `#[STYLE]`. `#{@name}` is the value of a user
-//! option ([`UserOptions`]) and `#{E:@name}` that value expanded as a
-//! format, at most [`MAX_E_DEPTH`] deep. Everything else is literal and
-//! written as it is. Other modifiers, `#(command)` and other `#` sequences
-//! are errors that name what is not supported, never silently empty. A value
-//! is only ever text: it is never read as a format or a style, except a user
-//! option's under `E:`, which the user wrote.
+//! it is empty or `0`. `#[STYLE]` sets the style of what follows. `#{@name}`
+//! is the value of a user option ([`UserOptions`]) and `#{E:@name}` that
+//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. Everything else
+//! is literal and written as it is. Other modifiers, `#(command)` and other
+//! `#` sequences are errors that name what is not supported, never silently
+//! empty.
 //!
-//! A format is parsed once, with [`Format::parse`], into a tree, and
-//! expanded as often as needed against a [`Context`]: as text with
-//! [`Format::expand_text`] (a listing, `display-message -p`), or as styled
-//! [`Span`]s with [`Format::expand_styled`] (the message row). An expansion
-//! is bounded: it takes at most [`MAX_STEPS`] steps and writes at most
-//! [`MAX_EXPANDED_BYTES`] bytes, or fails whole with an [`ExpandError`].
+//! # Using it
+//!
+//! Parse once, expand many times:
+//!
+//! - [`Format::parse`] checks a format for rows of a [`Scope`] (a variable
+//!   of a narrower row is an error that names the command) and builds a
+//!   tree. Do it when the format is read (a command line, a binding, an
+//!   option), so a bad one is refused there and expansion never parses.
+//! - [`Format::expand_text`] appends the expansion to a string, with values
+//!   escaped (below) and a style run written back as `#[STYLE]`: for text
+//!   that goes to a terminal or a script.
+//! - [`Format::expand_styled`] gives [`Span`]s, runs of text each in its
+//!   own style, starting from a base style that `#[default]` returns to,
+//!   with values as they are: for cells, which show control characters as
+//!   spaces. [`render::styled_cells`](crate::render::styled_cells) lays them
+//!   out on a row.
+//!
+//! Both expand against a [`Context`]: a row that answers variables (any
+//! [`Fields`]; a new consumer implements it for its own row, and answers
+//! `None` for what it cannot give) and the user options. [`Format::uses`]
+//! tells whether a format may show a variable, so a costly value is looked
+//! up only then.
+//!
+//! An expansion is bounded, so a hostile format cannot hold the state task:
+//! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits
+//! is one) and writes at most [`MAX_EXPANDED_BYTES`] bytes, operands
+//! included, or fails whole with an [`ExpandError`] and writes nothing. A
+//! format is at most [`MAX_FORMAT_BYTES`] long and nests at most
+//! [`MAX_NESTING`] deep.
+//!
+//! A value is only ever text: it is never read as a format or a style, so a
+//! program that sets its pane's title cannot restyle or rewrite what shows
+//! it. Only `E:` reads text as a format, and only a user option's, which the
+//! user wrote.
 //!
 //! # Escaping
 //!
-//! In an expanded value, each control character (`char::is_control`: C0, DEL
+//! In text, each control character in a value (`char::is_control`: C0, DEL
 //! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes, and a
 //! backslash is written as `\134`, so that a script can tell an escape from
 //! a value that holds backslash and digits. Nothing else is changed, and the
@@ -37,7 +66,8 @@
 //! foreground command is the kernel's copy of a name any program can set,
 //! and renames and pane titles add more outside text. Escaping in the engine
 //! covers them all. Values with no outside text (numbers, ids) are written
-//! as they are.
+//! as they are. Styled spans are not escaped: comparisons and conditions see
+//! raw values too.
 
 use std::borrow::Cow;
 
@@ -167,8 +197,8 @@ pub enum ExpandError {
         /// Why that does not parse.
         reason: String,
     },
-    /// An `E:` sits more than [`MAX_E_DEPTH`] deep in the expansions of
-    /// others, as a user option that expands itself does.
+    /// An `E:` sits deeper than its bound in the expansions of others, as
+    /// one in a user option that expands itself does.
     #[error("E: expansions nested more than {MAX_E_DEPTH} deep")]
     TooDeep,
     /// An `E:` names a user option whose value is not a format.

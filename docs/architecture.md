@@ -668,6 +668,55 @@ feature](#the-mcp-feature)).
 **Constraint:** in the bridge, stdout carries only MCP messages. Logging goes to
 stderr or a file. This is enforced by lint (see `AGENTS.md`).
 
+### Formats
+
+The server has one engine for tmux's `#{…}` format language, in
+`crates/flummux-server/src/format.rs`. Every place that takes a format uses
+it: the `-F` of the listings, `display-message` and `display-message -p`, and
+next the status bar and `choose-tree`.
+
+- **Parse once, expand many.** `Format::parse` checks a format for the rows of
+  a scope (session, window or pane) and builds a tree, when the format is read:
+  a bad format in a binding is a config error, not a failure at each key
+  press. The tree is expanded as often as needed against a `Context`: a row
+  that answers variables (anything that implements `Fields`) and the user
+  options of `[user-options]`. A new consumer implements `Fields` for its row.
+- **Two sinks.** `expand_text` writes text for a terminal or a script: values
+  are escaped (control characters and `\` as `\ooo`) and a style run is
+  written back as `#[STYLE]`. `expand_styled` gives runs of text, each in its
+  own style, from a base style that `#[default]` returns to, and
+  `render::styled_cells` lays them out on a row. A row of cells already shows
+  control characters as spaces and bidi characters as U+FFFD, so styled
+  output is not escaped; escaping is a property of the output, not of the
+  expansion, and comparisons see raw values.
+- **Values are never parsed.** Styles are found in the format's own text when
+  it is parsed. A pane title that holds `#[fg=red]` or `#{pane_id}` is
+  inserted as text. tmux parses expanded output for styles, so a program that
+  sets its title can restyle the status line; flummux gives up styling that
+  comes from a value on purpose.
+- **`E:` expands only user options.** `#{E:@name}` expands the value of a user
+  option as a format, in the context of the format that names it. The user
+  wrote it in the config, so expanding it is as safe as the format itself.
+  tmux's `E:` works on any variable, which on `pane_title` would run text a
+  program controls as a format.
+- **Bounds by count, not time.** A format is at most 1024 bytes and nests at
+  most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
+  16,384 steps (each piece of the format it visits) and writes at most
+  65,536 bytes, operands included. Over a bound is an error and nothing of
+  the expansion is kept, never a silent truncation, so a listing is never
+  shorter than it looks. Counts make the worst case deterministic and
+  testable: without the step bound, a 1 KiB fan of `E:` references grows
+  exponentially with no output.
+
+The worst cases, measured on an Apple M2 (release build, best of three, parse
+included):
+
+| Format | Ends at | Time |
+|---|---|---|
+| `#{E:@a}`, where `a`, `b` and `c` each hold 100 `E:` references to the next | the step bound | 0.19 ms |
+| `#T` × 512 with a 1024-byte pane title | the byte bound | 0.08 ms |
+| 1022 bytes of `#{==:…,#T}` nested 16 deep | the byte bound with a 1024-byte title; done with a short one | 0.04 ms |
+
 ## Safety
 
 Agents can do two different kinds of thing, and they are governed separately.

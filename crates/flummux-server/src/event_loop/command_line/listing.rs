@@ -1,11 +1,10 @@
 //! The text of a listing: one line per row, from a `-F` format or the
 //! listing's default line, within a bound on its size.
 //!
-//! The default lines are tmux's, less the conditional parts that plain
-//! `#{name}` variables cannot express (` (attached)`, ` (active)`): the
-//! session line counts attached clients, the window line carries
-//! `#{window_flags}`, and the pane line has no active marker, which a `-F`
-//! with `#{pane_active}` can add.
+//! The default lines are tmux's, less its conditional parts (` (attached)`,
+//! ` (active)`): the session line counts attached clients, the window line
+//! carries `#{window_flags}`, and the pane line has no active marker, which a
+//! `-F` with `#{pane_active}` can add.
 
 use std::borrow::Cow;
 

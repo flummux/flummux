@@ -356,7 +356,7 @@ a command line:
 | `resize-pane -Z` | Toggle zoom |
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
-| `display-message TEXT` (`display`) | Show `TEXT` on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Text too wide for the row shows in a box over the panes instead, titled `Message`, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces. Bind it with `[bindings]`; no key has it by default |
+| `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on the newest client attached to `PANE`'s session. `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
@@ -373,9 +373,9 @@ a command line:
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
-`capture-pane` are reads. They answer to the
-command line (four print, and `has-session` answers by its exit status), so
-they are for `flummux <command line>` only: a key bound to one, in either
+`capture-pane` are reads, and so is `display-message -p`. They answer to the
+command line (all print but `has-session`, which answers by its exit status),
+so they are for `flummux <command line>` only: a key bound to one, in either
 branch of an `if-pane-command` too, is an error and the config does not load
 (see "The command line").
 
@@ -435,11 +435,18 @@ Differences from tmux:
 
 ### Formats
 
-`-F FORMAT` sets the line `list-sessions`, `list-windows` and `list-panes`
-print for each row. A format is text with variables in it: `#{name}` is the
-row's value of the variable `name`, and `##` is a `#`. The rest is printed as
-it is, and each row's line ends with a newline. So `flummux list-panes -F
-'#{pane_id} #{pane_current_command}'` prints lines such as `%3 vim`.
+A format is text with variables in it, in the language of tmux's formats. It
+is used in two places:
+
+- `-F FORMAT` sets the line `list-sessions`, `list-windows` and `list-panes`
+  print for each row; each row's line ends with a newline.
+- `display-message TEXT` shows `TEXT` as a format of a pane, and
+  `display-message -p` prints it.
+
+`#{name}` is the row's value of the variable `name`. The rest is printed as it
+is. So `flummux list-panes -F '#{pane_id} #{pane_current_command}'` prints
+lines such as `%3 vim`, and `flummux display -p '#S:#I.#P'` prints where the
+active pane is, such as `work:1.0`.
 
 | Variable | Value |
 |---|---|
@@ -464,11 +471,69 @@ it is, and each row's line ends with a newline. So `flummux list-panes -F
 | `pane_title` | The title the pane's program last set (OSC 0 or 2), at most 1,024 bytes; empty until it sets one |
 | `history_size` | How many lines of history the pane holds: how far back `capture-pane -S` reaches |
 
+Seven variables have tmux's one-letter aliases:
+
+| Alias | Variable |
+|---|---|
+| `#D` | `pane_id` |
+| `#F` | `window_flags` |
+| `#I` | `window_index` |
+| `#P` | `pane_index` |
+| `#S` | `session_name` |
+| `#T` | `pane_title` |
+| `#W` | `window_name` |
+
 Every listing has the session variables. `list-windows` and `list-panes` also
-have the window variables, and only `list-panes` has the pane variables. A
-variable a listing does not have is an error:
+have the window variables, and only `list-panes` and `display-message` have the
+pane variables. A variable a listing does not have, or its alias, is an error:
 `list-sessions -F '#{pane_id}'` fails with `format variable pane_id is not
 available in list-sessions`.
+
+**Escapes.** `##` is a `#`, `#,` a `,` and `#}` a `}`, anywhere in a format.
+Any other `#x` is an error, `unknown format sequence #x: write ## for a #`, and
+so is a format that ends in a lone `#`. A `}` or `,` outside a `#{…}` is
+printed as it is.
+
+**Conditionals.** `#{?C,A,B}` is `A` when `C` is true, else `B`, and
+`#{?C,A}` is `A` or nothing. `#{?C1,A1,C2,A2,…,D}` tries each pair in turn,
+then gives `D`, or nothing when there is no unpaired last value. `C` is a
+variable's name, a user option's `@name`, or a format that holds a `#`, which
+is expanded and then judged. A value is true unless it is empty or `0`. Only
+the branch chosen is expanded. A comma inside a nested `#{…}` does not split
+the arguments, and `#,` is a comma inside one: `#{?pane_active,#[bold]#,,}`.
+`#{?window_zoomed_flag,(zoomed),}` shows `(zoomed)` in a zoomed window.
+
+**Comparisons and logic.** `#{==:A,B}`, `#{!=:A,B}`, `#{<:A,B}`,
+`#{>:A,B}`, `#{<=:A,B}` and `#{>=:A,B}` expand both sides as formats and
+compare their text, byte by byte, giving `1` or `0`: `#{==:#S,work}`.
+`#{||:A,B,…}` gives `1` when any of its formats is true and `#{&&:A,B,…}`
+when all are, else `0`; each expands its formats left to right and stops once
+the answer is known. `#{!:A}` is `1` when `A` is false, else `0`, and
+`#{!!:A}` is `1` when `A` is true, else `0`.
+
+**Styles.** `#[STYLE]` sets the colours and attributes of the text after it,
+with the words of [Styles](#styles): `#[fg=red,bold]`, `#[noreverse]`,
+`#[default]`. On the message row, `#[default]` returns to the row's own
+reverse video, and `#[none]` or `#[noreverse]` leaves it. Text output (the
+listings and `display-message -p`) prints a style back as `#[STYLE]`, as
+`tmux display -p` does, so a script can pass it on. A style is checked when the
+format is read, `invalid style in format: unknown style "blod"`, unless it holds
+a `#`, as `#[fg=#{@accent}]` does: then it is checked once it is expanded,
+`invalid style #[fg=nope]: unknown colour "nope"`. A `#[` with
+no `]` is `unclosed #[ in format`.
+
+**User options.** `#{@name}` is the value of the user option `name` (see
+[`[user-options]`](#user-options)), or nothing if there is none.
+`#{E:@name}` expands that value as a format, in the place of the format that
+names it: nothing if there is none, and the error `user option @name is not a
+format: REASON` if its value does not read as one. Inside `E:`, a variable the
+row does not have is empty: `list-sessions -F '#{E:@where}'` leaves the pane
+variables of `where` out. `E:` nests at most 8 deep, so an option that expands
+itself fails with `E: expansions nested more than 8 deep` instead of looping.
+
+A value is never read as a format or a style. A pane's title that holds
+`#[fg=red]` or `#{pane_id}` is printed, or shown, as it is. Only `E:` reads
+text as a format, and only a user option's, which you wrote.
 
 Without `-F`, each listing prints its default line. As formats, they are:
 
@@ -484,39 +549,58 @@ Without `-F`, each listing prints its default line. As formats, they are:
 **Escaping.** A value can hold text from outside flummux: a pane's foreground
 command is a name any program can give itself, a pane's title is whatever its
 program sets, and a window takes the name of the program it started with. A
-listing goes to a terminal, where a control character would act as part of an
-escape sequence, or to a script, where a newline would split a row in two. So
-each control character in a value (C0, DEL and C1) is printed as a backslash and
-the three octal digits of each of its UTF-8 bytes: a newline is `\012` and an
-escape `\033`. A backslash in a value is printed the same way, as `\134`, so a
-script can tell `\012` the escape from a value that holds a backslash and the
-digits 012. Nothing else in a value is changed, and the format's own text is
-never escaped. An agent's `list-panes` tool does not escape: in a pane's title
-and command name it gets each control, bidi formatting and zero-width
-character as U+FFFD.
+listing, or `display-message -p`, goes to a terminal, where a control
+character would act as part of an escape sequence, or to a script, where a
+newline would split a row in two. So each control character in a value (C0,
+DEL and C1) is printed as a backslash and the three octal digits of each of
+its UTF-8 bytes: a newline is `\012` and an escape `\033`. A backslash in a
+value is printed the same way, as `\134`, so a script can tell `\012` the
+escape from a value that holds a backslash and the digits 012. Nothing else in
+a value is changed, and the format's own text is never escaped, except the
+text of a style, which may hold values and is escaped as a value is. On the message row values are
+not escaped: a control character shows as a space. Comparisons and conditions
+see values as they are. An agent's `list-panes` tool does not escape: in a
+pane's title and command name it gets each control, bidi formatting and
+zero-width character as U+FFFD.
 
-**Bounds.** A format is at most 1024 bytes. A listing has at most 4096 rows,
-and its text is at most 4 MiB (4,194,304 bytes). Past either bound the command
-fails and prints nothing, rather than print a listing cut short that would look
-whole to a script. The error names the limit and how to list less: `listing
-too long: more than 4096 rows; list less with -t`, or `listing too large: more
-than 4194304 bytes of text; list less with -t, or use a shorter -F`.
-`list-sessions` has no `-t`, so its first error stops after the limit and its
-second ends `use a shorter -F`. A listing asks each pane for its foreground
-process, a system call per pane, only when the format shows
-`pane_current_command`. The longest listing the bounds allow holds the server
-for about 20 ms (Apple M2, release build).
+**Bounds.** A format is at most 1024 bytes, and a `#{` or `#[` nests at most
+16 deep in others (`format nested more than 16 deep`). One expansion takes at
+most 16,384 steps, one for each piece of the format it visits (`format takes
+more than 16384 steps to expand`), and writes at most 65,536 bytes, the sides
+of comparisons included (`format expands to more than 65536 bytes`). A listing
+has at most 4096 rows, and its text is at most 4 MiB (4,194,304 bytes). Past
+any bound the command fails and prints, or shows, that error and nothing else,
+rather than print a listing cut short that would look whole to a script. The
+error names the limit and how to list less: `listing too long: more than 4096
+rows; list less with -t`, or `listing too large: more than 4194304 bytes of
+text; list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so
+its first error stops after the limit and its second ends `use a shorter -F`.
+A listing asks each pane for its foreground process, a system call per pane,
+only when the format may show `pane_current_command` (a format with an `E:`
+may). The longest listing the bounds allow holds the server for about 20 ms,
+and the longest expansion about 0.2 ms (Apple M2, release build).
 
 **Differences from tmux.**
 
-- There are no conditionals (`#{?...}`), modifiers (`#{=10:...}`,
-  `#{t:...}`), commands (`#(...)`) or one-letter aliases (`#S`, `#W`). Each
-  is an error that names it, such as `not supported in a format: #S`. A `#`
-  starts only `##` or `#{`.
+- An unknown `#x` is an error that says how to write a `#`, not text printed as
+  it is: `display-message "PR #29"` fails with `unknown format sequence #2:
+  write ## for a #`.
 - An unknown variable is an error, `unknown format variable: NAME`, not empty
   text.
 - A variable of a narrower object than the listing's rows (a pane variable in
   `list-windows`) is an error, not empty text.
+- A value is never read for styles: a program that sets its pane's title cannot
+  restyle what shows it.
+- `E:` expands only user options. On a variable it is an error, since a
+  variable's value can be text a program sets: `#{E:pane_title}` fails with
+  `E: expands only user options, such as #{E:@name}: #{E:pane_title}`.
+- Comparisons compare text only; tmux's numeric comparison (`#{e|<|:…}`) is not
+  built.
+- The other modifiers (`#{=10:…}`, `#{p10:…}`, `#{t:…}`, `#{m:…}`,
+  `#{e|…|:…}`, `#{s/…/…/:…}`, `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`,
+  `q:`, `b:`, `d:`, `n:`, `w:` and `;` chains), commands (`#(…)`) and the
+  host name (`#H`, `#h`) are not built. Each is an error that names it, such as
+  `not supported in a format: #{=5:pane_title}`.
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
   and `-F` with `#{pane_active}` marks the active pane.
@@ -715,6 +799,8 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 `strikethrough`. A colour is `default`, one of the eight names (`black`, `red`,
 `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`), `bright<name>`,
 `colourN` or `colorN` (0 to 255), or `#rrggbb`. An unknown word is an error.
+`no` before an attribute word clears it (`noreverse`, `nobold`). The same words
+make a format's `#[STYLE]` (see [Formats](#formats)).
 
 ### Border lines
 
@@ -724,6 +810,23 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 | `double` | `║═╬╠╣╦╩╔╗╚╝` |
 | `heavy` | `┃━╋┣┫┳┻┏┓┗┛` |
 | `simple` | `\|-+`, `+` at every junction |
+
+### [user-options]
+
+A table of named strings, which formats read as `#{@name}` and expand as
+formats with `#{E:@name}` (see [Formats](#formats)). A name is 1 to 64 ASCII
+letters, digits, `-` or `_`; a value is a string of at most 1024 bytes; there
+are at most 256. Breaking a rule is a config error at `[user-options] NAME`
+(`a user option name is 1 to 64 letters, digits, - or _`, `longer than 1024
+bytes`), or at `[user-options]` for `at most 256 user options`. A value need
+not be a valid format (`#1e1e2e` is a colour); only an `E:` of it fails. A
+reload replaces the table whole.
+
+```toml
+[user-options]
+accent = "#89b4fa"
+where = "#[fg=#{@accent}]#S#[default]:#I.#P"
+```
 
 ## Agent policy
 
@@ -926,12 +1029,13 @@ any, to stdout, then exits 0 or 1 with any error on stderr. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
 `detach-client`, `send-prefix` and `switch-client` are refused. `display-message` shows on the
-attached client of the target session with the highest id, and is an error if
-none is attached. `flummux kill-server` stops the server even when it has no
+attached client of the target session with the highest id (the session of its
+`-t` pane, if it has one), and is an error if none is attached. `flummux kill-server` stops the server even when it has no
 session, and exits 0 once the server has answered.
 
-The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session` and
-`capture-pane`, print to stdout, so a script can read them: `flummux
+The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
+`capture-pane` and `display-message -p`, print to stdout, so a script can read
+them: `flummux
 has-session -t work` exits 1 with `can't find session: work` when there is no
 session `work`. They cannot be bound to a key: a binding to one, in either
 branch of an `if-pane-command` too, fails the config load with `list-panes
