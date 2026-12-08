@@ -14,11 +14,14 @@ mod params;
 mod rename_session;
 mod rename_window;
 mod resize_pane;
+mod rotate_window;
 mod scroll_pane;
+mod select_layout;
 mod select_pane;
 mod select_window;
 mod source_file;
 mod split_window;
+mod swap_pane;
 mod zoom_pane;
 
 use crate::tools::Route;
@@ -35,11 +38,14 @@ use new_window::NewWindow;
 use rename_session::RenameSession;
 use rename_window::RenameWindow;
 use resize_pane::ResizePane;
+use rotate_window::RotateWindow;
 use scroll_pane::ScrollPane;
+use select_layout::SelectLayout;
 use select_pane::SelectPane;
 use select_window::SelectWindow;
 use source_file::SourceFile;
 use split_window::SplitWindow;
+use swap_pane::SwapPane;
 use zoom_pane::ZoomPane;
 
 /// The action tools.
@@ -64,6 +70,9 @@ pub(super) fn routes() -> Vec<Route> {
         RenameWindow,
         KillServer,
         SourceFile,
+        SelectLayout,
+        SwapPane,
+        RotateWindow,
     ]
 }
 
@@ -71,11 +80,14 @@ pub(super) fn routes() -> Vec<Route> {
 mod tests {
     use super::*;
     use crate::tools::{InvalidParams, Prepared};
-    use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
+    use flummux_protocol::{
+        AgentReply, AgentRequest, LayoutStep, PaneDirection, PaneStep, PresetLayout, SplitAxis,
+        SwapWith,
+    };
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 19] = [
+    const TOOLS: [&str; 22] = [
         "new-session",
         "new-window",
         "split-window",
@@ -95,6 +107,9 @@ mod tests {
         "rename-window",
         "kill-server",
         "source-file",
+        "select-layout",
+        "swap-pane",
+        "rotate-window",
     ];
 
     fn the_route(name: &str) -> Route {
@@ -332,6 +347,85 @@ mod tests {
         ]
     }
 
+    fn arrange_rows() -> Vec<Row> {
+        let preset = |preset| LayoutStep::Preset(preset);
+        let layout = |window, layout| AgentRequest::SelectLayout { window, layout };
+        let swap = |pane, with, focus| AgentRequest::SwapPane { pane, with, focus };
+        let rotate = |window, down| AgentRequest::RotateWindow { window, down };
+        vec![
+            (
+                "select-layout",
+                json!({"target": "@1", "layout": "main-vertical-mirrored"}),
+                layout(Some(1), preset(PresetLayout::MainVerticalMirrored)),
+            ),
+            (
+                "select-layout",
+                json!({"layout": "next"}),
+                layout(None, LayoutStep::Next),
+            ),
+            (
+                "select-layout",
+                json!({"layout": "previous"}),
+                layout(None, LayoutStep::Previous),
+            ),
+            (
+                "swap-pane",
+                json!({"target": "%2", "with": "%1"}),
+                swap(Some(2), SwapWith::Pane(1), false),
+            ),
+            (
+                "swap-pane",
+                json!({"with": "previous", "focus": true}),
+                swap(None, SwapWith::Previous, true),
+            ),
+            (
+                "swap-pane",
+                json!({"with": "next", "focus": false}),
+                swap(None, SwapWith::Next, false),
+            ),
+            ("rotate-window", json!({}), rotate(None, false)),
+            (
+                "rotate-window",
+                json!({"target": "@3", "direction": "down"}),
+                rotate(Some(3), true),
+            ),
+            (
+                "rotate-window",
+                json!({"direction": "up"}),
+                rotate(None, false),
+            ),
+        ]
+    }
+
+    #[test]
+    fn select_layout_names_every_preset_as_tmux_does() {
+        use PresetLayout::*;
+        let names = [
+            ("even-horizontal", EvenHorizontal),
+            ("even-vertical", EvenVertical),
+            ("main-horizontal", MainHorizontal),
+            ("main-horizontal-mirrored", MainHorizontalMirrored),
+            ("main-vertical", MainVertical),
+            ("main-vertical-mirrored", MainVerticalMirrored),
+            ("tiled", Tiled),
+        ];
+        for (name, preset) in names {
+            let expected = AgentRequest::SelectLayout {
+                window: None,
+                layout: LayoutStep::Preset(preset),
+            };
+            assert_eq!(request("select-layout", &json!({"layout": name})), expected);
+        }
+    }
+
+    #[test]
+    fn a_swap_partner_that_is_not_a_pane_names_a_pane_id() {
+        let Err(InvalidParams(message)) = prepare("swap-pane", &json!({"with": "@1"})) else {
+            panic!("swap-pane took a window id as the pane to swap with");
+        };
+        assert!(message.contains("a window id, not a pane id"), "{message}");
+    }
+
     fn session_rows() -> Vec<Row> {
         vec![
             (
@@ -467,6 +561,7 @@ mod tests {
             creating_rows(),
             pane_rows(),
             window_rows(),
+            arrange_rows(),
             session_rows(),
             other_rows(),
         ];
@@ -496,6 +591,18 @@ mod tests {
             ("detach-client", json!({"target": "@1"})),
             ("display-message", json!({"target": "%1", "text": "t"})),
             ("rename-session", json!({"target": "@1", "name": "n"})),
+            ("select-layout", json!({"target": "%1", "layout": "next"})),
+            ("select-layout", json!({"layout": "even-h"})),
+            ("select-layout", json!({"layout": "Tiled"})),
+            ("select-layout", json!({})),
+            ("swap-pane", json!({"target": "@1", "with": "next"})),
+            ("swap-pane", json!({"with": "nxt"})),
+            ("swap-pane", json!({"with": "@1"})),
+            ("swap-pane", json!({"with": "%1", "focus": "yes"})),
+            ("swap-pane", json!({})),
+            ("rotate-window", json!({"target": "%1"})),
+            ("rotate-window", json!({"direction": "sideways"})),
+            ("rotate-window", json!({"direction": "left"})),
             ("kill-pane", json!({"tagret": "%1"})),
             ("kill-server", json!({"force": true})),
             ("new-session", json!({"nam": "x"})),
@@ -565,6 +672,11 @@ mod tests {
             ("detach-client", "client.detach"),
             ("kill-session", "session.kill"),
             ("kill-window", "window.kill"),
+            ("select-layout", "window.layout"),
+            ("rotate-window", "window.layout"),
+            ("rotate-window", "pane.focus"),
+            ("swap-pane", "pane.swap"),
+            ("swap-pane", "pane.focus"),
             ("rename-session", "session.rename"),
             ("rename-window", "window.rename"),
             ("kill-server", "server.kill"),
@@ -621,6 +733,8 @@ mod tests {
             "display-message" => json!({"text": "t"}),
             "rename-session" | "rename-window" => json!({"name": "n"}),
             "join-pane" => json!({"beside": "%1"}),
+            "select-layout" => json!({"layout": "tiled"}),
+            "swap-pane" => json!({"with": "next"}),
             _ => json!({}),
         };
         args.as_object().cloned().unwrap()
