@@ -69,6 +69,10 @@ pub(crate) struct Wait {
     /// The group of the next command to take the foreground, once one has,
     /// when the wait began with the pane's own process in the foreground.
     next_command: Option<u32>,
+    /// How many bytes of the pane's output, read before the call, are yet to
+    /// be fed when the wait begins. They were printed before the call, so the
+    /// wait strips them only to keep its place in an escape sequence.
+    before_call: usize,
     /// Strips the pane's output to plain text.
     plain: Plain,
     /// The text since the call.
@@ -138,6 +142,24 @@ impl Wait {
         }
         self.next_command = group.filter(|&group| group != exit.group);
         false
+    }
+
+    /// Takes `bytes`, which one turn fed the pane at `now`, and returns the
+    /// plain text of those printed since the call, or `None` when it printed
+    /// none of them.
+    fn saw(&mut self, bytes: &[u8], now: Instant) -> Option<String> {
+        let (earlier, since) = bytes.split_at(self.before_call.min(bytes.len()));
+        self.before_call -= earlier.len();
+        let mut text = String::new();
+        self.plain.push(earlier, &mut text);
+        if since.is_empty() {
+            return None;
+        }
+        text.clear();
+        self.last_output = now;
+        self.plain.push(since, &mut text);
+        self.kept.add(&text);
+        Some(text)
     }
 
     /// Answers `ticket` that `ended` ended the wait, with the text since the
@@ -225,6 +247,7 @@ impl State {
             until,
             exit,
             next_command: None,
+            before_call: self.unfed(pane),
             plain: Plain::default(),
             kept: Kept::default(),
             feed: Feed::default(),
@@ -235,8 +258,9 @@ impl State {
     }
 
     /// Tells every wait on `pane` that one turn fed it `bytes`. Each keeps
-    /// the turn's plain text and, if it has a pattern, hands the text to its
-    /// matcher without waiting, starting the matcher with the first text.
+    /// the plain text of those printed since its call and, if it has a
+    /// pattern, hands the text to its matcher without waiting, starting the
+    /// matcher with the first text.
     pub(in crate::state) fn waits_saw(&mut self, pane: PaneId, bytes: &[u8]) {
         if self.pending.is_empty() || bytes.is_empty() {
             return;
@@ -246,10 +270,9 @@ impl State {
             if wait.pane != pane {
                 continue;
             }
-            wait.last_output = now;
-            let mut text = String::new();
-            wait.plain.push(bytes, &mut text);
-            wait.kept.add(&text);
+            let Some(text) = wait.saw(bytes, now) else {
+                continue;
+            };
             let Some(pattern) = wait.until.pattern.as_ref().filter(|_| !text.is_empty()) else {
                 continue;
             };

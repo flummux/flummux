@@ -55,6 +55,14 @@ impl State {
         }
     }
 
+    /// How many bytes of `pane`'s output are read and not yet fed.
+    pub(super) fn unfed(&self, pane: PaneId) -> usize {
+        self.backlogs
+            .iter()
+            .find(|b| b.pane == pane)
+            .map_or(0, |b| b.bytes.len() - b.fed)
+    }
+
     /// Whether any pane has output waiting for a turn.
     pub(crate) fn has_backlog(&self) -> bool {
         !self.backlogs.is_empty()
