@@ -58,7 +58,8 @@ allowed it, "allowed" when it runs.
 Tools name what they act on by id, in the form the listings show: `%3` for a
 pane, `@2` for a window, `$0` for a session. Find them with `list-panes`,
 `list-windows` and `list-sessions`. A tool's result is structured content,
-and the same JSON as text.
+and the same JSON as text, except for `capture-pane`, whose result is the
+captured text itself as plain text, with no structured content.
 
 A missing `target` is the pane the agent itself runs in, or the window or
 session that holds it. The agent did not create that pane, so the tools that
@@ -288,8 +289,10 @@ longer owns its predecessor's panes, which keep running. The label shown in
 Calls overlap. A capture or a listing holds the connection until its reply is
 written, even while a prompt asks to confirm it (under
 `request = ["pane.read"]`), so a cancel sent behind it is not read until the
-prompt ends: answer it, or wait for `confirm-timeout`. Other replies that wait
-(a pane's start, a wait, a confirmation of another kind) do not hold it.
+prompt ends: answer it, or wait for `confirm-timeout`. That timeout runs only
+once the prompt shows: a prompt queued behind another prompt or a message box
+has no timeout until then. Other replies that wait (a pane's start, a wait, a
+confirmation of another kind) do not hold it.
 
 When a host cancels a call (MCP `notifications/cancelled`), the waiting request
 is answered `request cancelled`, and its prompt, if it had one, is taken down
