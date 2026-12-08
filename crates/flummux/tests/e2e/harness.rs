@@ -15,6 +15,8 @@ use tokio::time::timeout;
 
 #[cfg(feature = "mcp")]
 mod bridge;
+#[cfg(feature = "mcp")]
+pub(crate) use bridge::Bridge;
 
 /// Only a guard against hangs: every wait below ends on a condition.
 pub(crate) const GUARD: Duration = Duration::from_secs(20);

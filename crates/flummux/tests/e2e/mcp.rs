@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use crate::harness::{GUARD, Harness, NEW_DETACHED, Terminal};
 
 mod tools;
+mod wait;
 
 /// What the default `[agents]` policy tells an agent that asks for focus.
 const FOCUS_DENIED: &str =
@@ -57,6 +58,11 @@ fn assert_made(response: &str, pane: &str) {
     assert!(response.contains(&structured), "{response}");
     let text = format!(r#""text":"{{\"pane\":\"{pane}\"}}""#);
     assert!(response.contains(&text), "{response}");
+}
+
+/// Asserts that `response` is a tool result that succeeded.
+fn assert_ok(response: &str) {
+    assert!(response.contains(r#""isError":false"#), "{response}");
 }
 
 /// Asserts that `response` is a tool error whose text is `text`.
