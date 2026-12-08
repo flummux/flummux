@@ -51,6 +51,7 @@ impl Command {
             | Self::BreakPane { pane, .. }
             | Self::JoinPane { pane, .. }
             | Self::SwapPane { pane, .. }
+            | Self::RespawnPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
@@ -224,6 +225,15 @@ mod tests {
             ),
             (Command::ScrollPane { pane, lines: 1 }, Some("%2")),
             (
+                Command::RespawnPane {
+                    pane,
+                    kill: false,
+                    command: None,
+                    cwd: None,
+                },
+                Some("%2"),
+            ),
+            (
                 Command::DisplayMessage {
                     client,
                     text: String::new().into(),
@@ -373,7 +383,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 40, "one case per command and scope");
+        assert_eq!(cases.len(), 41, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

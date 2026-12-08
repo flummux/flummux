@@ -177,6 +177,22 @@ pub(crate) struct Pane {
     pub(crate) program: String,
     /// Whether its process runs or has exited.
     pub(crate) life: Life,
+    /// What its process was started with: what a respawn that names no
+    /// command or directory runs again.
+    pub(crate) launch: Launched,
+    /// Whether the result of its process's start has yet to come back. A
+    /// pane kept dead can be waiting for it too: its process can exit before
+    /// its start is reported.
+    pub(crate) starting: bool,
+}
+
+/// What a pane's process was started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Launched {
+    /// The program and its arguments, as run.
+    pub(crate) argv: Vec<String>,
+    /// The working directory; the server's when `None`.
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 /// Whether a pane's process runs.
@@ -186,6 +202,9 @@ pub(crate) enum Life {
     Live,
     /// It exited and `remain-on-exit` kept the pane.
     Dead(Dead),
+    /// `respawn-pane` hung it up: this starts in the pane once it has
+    /// exited.
+    Respawning(Launched),
 }
 
 /// A pane kept after its process exited.
@@ -260,7 +279,7 @@ impl Pane {
     pub(crate) fn exit(&self) -> Option<PaneExit> {
         match &self.life {
             Life::Dead(dead) => Some(dead.exit),
-            Life::Live => None,
+            Life::Live | Life::Respawning(_) => None,
         }
     }
 

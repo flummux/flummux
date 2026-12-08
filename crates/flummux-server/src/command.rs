@@ -354,6 +354,20 @@ pub enum Command {
         /// window its session's active window.
         focus: bool,
     },
+    /// Start a new process in a pane: one whose process has exited, or, with
+    /// `kill`, one whose process runs, hanging that process up first. The
+    /// pane keeps its id, size and place, and gets a fresh screen.
+    RespawnPane {
+        /// The pane to start the process in.
+        pane: PaneId,
+        /// Whether a process that still runs is hung up first, rather than
+        /// the respawn refused.
+        kill: bool,
+        /// The program and arguments, as run; the pane's last when `None`.
+        command: Option<Vec<String>>,
+        /// The working directory; the pane's last when `None`.
+        cwd: Option<PathBuf>,
+    },
     /// Move what a pane shows back into its history, or forward again. Only
     /// the view moves; the pane's program notices nothing.
     ScrollPane {

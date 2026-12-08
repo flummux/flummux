@@ -75,6 +75,7 @@ mod prompt;
 mod reads;
 mod reload;
 mod rename;
+mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -349,6 +350,12 @@ impl State {
                 axis,
                 focus,
             } => self.join_pane(pane, beside, axis, focus),
+            Command::RespawnPane {
+                pane,
+                kill,
+                command,
+                cwd,
+            } => self.respawn_pane(pane, kill, command, cwd),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),

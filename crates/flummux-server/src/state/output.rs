@@ -63,6 +63,12 @@ impl State {
             .map_or(0, |b| b.bytes.len() - b.fed)
     }
 
+    /// Drops the output of `pane` read and not yet fed, letting its reader
+    /// read again.
+    pub(super) fn drop_backlog(&mut self, pane: PaneId) {
+        self.backlogs.retain(|backlog| backlog.pane != pane);
+    }
+
     /// Whether any pane has output waiting for a turn.
     pub(crate) fn has_backlog(&self) -> bool {
         !self.backlogs.is_empty()

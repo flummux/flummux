@@ -1,0 +1,329 @@
+//! `respawn-pane`: a new process in a pane whose process exited, or, with
+//! `kill`, in one whose process runs, once that process has gone.
+
+use std::path::PathBuf;
+
+use super::spawn::program_name;
+use super::{Effect, State};
+use crate::command::{CommandError, Outcome};
+use crate::model::{Launched, Life, PaneId};
+use crate::pty::{PaneHandle, PaneStart, SpawnError};
+use crate::screen::new_screen;
+
+impl State {
+    /// Starts a new process in `pane`: `command` in `cwd`, each the pane's
+    /// last when `None`. A pane kept dead gets it at once. A pane whose
+    /// process runs gets it only with `kill`: its process is then hung up,
+    /// as when a pane closes, and the new one starts once it has exited.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] for an unknown pane,
+    /// [`SpawnError::EmptyCommand`] for an empty command,
+    /// [`CommandError::PaneStarting`] for a pane whose process has not
+    /// started yet or whose respawn waits, and
+    /// [`CommandError::PaneStillRunning`] for a running pane without `kill`.
+    /// None of them changes anything.
+    pub(super) fn respawn_pane(
+        &mut self,
+        pane: PaneId,
+        kill: bool,
+        command: Option<Vec<String>>,
+        cwd: Option<PathBuf>,
+    ) -> Result<Outcome, CommandError> {
+        let backlog = self.input_backlog;
+        let found = self
+            .pane_mut(pane)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        let launch = Launched {
+            argv: command.unwrap_or_else(|| found.launch.argv.clone()),
+            cwd: cwd.or_else(|| found.launch.cwd.clone()),
+        };
+        if launch.argv.is_empty() {
+            return Err(SpawnError::EmptyCommand.into());
+        }
+        match found.life {
+            _ if found.starting => return Err(CommandError::PaneStarting(pane)),
+            Life::Respawning(_) => return Err(CommandError::PaneStarting(pane)),
+            Life::Live if !kill => return Err(CommandError::PaneStillRunning(pane)),
+            Life::Live => {
+                let (unstarted, _) = PaneHandle::starting(found.size, backlog);
+                found.handle = unstarted;
+                found.life = Life::Respawning(launch);
+                found.starting = true;
+            }
+            Life::Dead(_) => self.start_respawn(pane, launch),
+        }
+        Ok(Outcome::PaneRespawned { pane })
+    }
+
+    /// What starts in `pane` once its process has exited, when
+    /// `respawn-pane` hung that process up; `None` for any other pane.
+    pub(super) fn respawn_due(&self, pane: PaneId) -> Option<Launched> {
+        let found = self.pane(pane)?;
+        let Life::Respawning(launch) = &found.life else {
+            return None;
+        };
+        Some(launch.clone())
+    }
+
+    /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
+    /// at the pane's size, with a new handle. Output of the old process not
+    /// yet fed is dropped, so none of it reaches the new screen.
+    pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
+        self.drop_backlog(pane);
+        let spec = self.spawn_spec(pane, launch.argv.clone(), launch.cwd.clone());
+        let (backlog, history) = (self.input_backlog, self.config.panes.history);
+        let Ok((session, found)) = self.pane_in_session_mut(pane) else {
+            return;
+        };
+        let (handle, io) = PaneHandle::starting(found.size, backlog);
+        found.handle = handle;
+        found.screen = new_screen(found.size, history);
+        found.sync_since = None;
+        found.life = Life::Live;
+        found.starting = true;
+        found.program = program_name(launch.argv.first().map_or("", String::as_str));
+        found.launch = launch;
+        self.effects
+            .push(Effect::StartPane(PaneStart { pane, spec, io }));
+        self.mark_dirty(session);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use flummux_protocol::Size;
+
+    use super::super::harness::{
+        CWD, Command, Harness, P0, P1, agent, dead_before_its_start, dead_split, denied_kind,
+        drain, failure, held_split, human, type_into, viewing_remaining, wait_exited,
+    };
+    use crate::command::{Axis, CommandKind, Outcome};
+    use crate::model::{AgentId, ClientId, Life, PaneExit, PaneId};
+    use crate::pty::NextRead;
+    use crate::state::{Limits, StartReply};
+
+    /// A respawn of `pane` running what it ran before, hanging up its
+    /// process first when `kill`.
+    fn respawn(pane: PaneId, kill: bool) -> Command {
+        Command::RespawnPane {
+            pane,
+            kill,
+            command: None,
+            cwd: None,
+        }
+    }
+
+    /// Whether every cell of `%pane`'s screen is blank.
+    fn blank(h: &Harness, pane: u32) -> bool {
+        let snapshot = h.pane(pane).screen.snapshot();
+        snapshot.cells.iter().all(|c| c.ch == ' ')
+    }
+
+    /// Asserts that `%pane` runs a process whose start was reported.
+    fn assert_runs(h: &Harness, pane: u32) {
+        assert!(matches!(h.pane(pane).life, Life::Live));
+        assert!(h.pane(pane).handle.probe.is_some());
+    }
+
+    /// How many processes have been started.
+    fn spawns(h: &Harness) -> usize {
+        h.spawned.lock().unwrap().len()
+    }
+
+    /// What the last process started ran, and where.
+    fn last_launch(h: &Harness) -> (Vec<String>, Option<PathBuf>) {
+        let (_, spec, _) = h.last_spawn();
+        (spec.argv, spec.cwd)
+    }
+
+    #[test]
+    fn respawning_a_dead_pane_runs_its_command_again() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        h.state.pane_output(P0, b"old");
+        assert!(!h.state.process_exited(P0, PaneExit::Status(1)));
+        let respawned = h.run(human(1), respawn(P0, false));
+        assert_eq!(respawned.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
+        assert_eq!(spawns(&h), 2);
+        let (pane, spec, size) = h.last_spawn();
+        assert_eq!((pane, size), (P0, Size::new(80, 24)));
+        assert_eq!(spec.argv, ["/bin/sh"]);
+        assert_eq!(spec.cwd.as_deref(), Some(Path::new(CWD)));
+        assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
+        assert!(blank(&h, 0), "a fresh screen, without the dead line");
+        assert_runs(&h, 0);
+    }
+
+    #[test]
+    fn respawn_runs_the_given_command_and_directory() {
+        let (mut h, _rx) = dead_split("on");
+        let given = Command::RespawnPane {
+            pane: P1,
+            kill: false,
+            command: Some(vec!["vim".to_owned()]),
+            cwd: Some(PathBuf::from("/tmp")),
+        };
+        assert!(h.run(human(1), given).is_ok());
+        let vim = (vec!["vim".to_owned()], Some(PathBuf::from("/tmp")));
+        assert_eq!(last_launch(&h), vim);
+        h.state.process_exited(P1, PaneExit::Status(0));
+        assert!(h.run(human(1), respawn(P1, false)).is_ok());
+        assert_eq!(last_launch(&h), vim, "a plain respawn runs them again");
+        assert_eq!(spawns(&h), 4);
+    }
+
+    #[test]
+    fn a_running_pane_needs_kill() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        let refused = failure(h.run(human(1), respawn(P0, false)));
+        assert_eq!(refused, "pane %0 is still running");
+        assert_eq!(spawns(&h), 1);
+        assert!(h.pane(0).handle.probe.is_some());
+    }
+
+    #[test]
+    fn an_empty_command_is_refused_and_changes_nothing() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        let empty = Command::RespawnPane {
+            pane: P0,
+            kill: true,
+            command: Some(Vec::new()),
+            cwd: None,
+        };
+        let refused = failure(h.run(human(1), empty));
+        assert_eq!(refused, "the command to run is empty");
+        assert_runs(&h, 0);
+    }
+
+    #[test]
+    fn a_kill_respawn_starts_only_at_the_old_exit() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        let mut starter = h.client(2, 80, 24);
+        let respawned = h.run(human(1), respawn(P0, true));
+        assert_eq!(respawned.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
+        h.state
+            .owe_start_reply(P0, ClientId(2), StartReply::CommandResult);
+        assert_eq!(spawns(&h), 1, "nothing starts before the old exit");
+        assert!(matches!(h.pane(0).life, Life::Respawning(_)));
+        assert!(h.pane(0).handle.probe.is_none(), "the old process is gone");
+        h.state.pane_output(P0, b"old");
+        assert_eq!(h.row0(0), "old", "the old screen takes the old output");
+        assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        assert_eq!(drain(&mut starter), [], "the reply waits for the new start");
+        assert!(!h.state.start_queued_panes());
+        assert_eq!(spawns(&h), 2);
+        assert_eq!(h.last_spawn().0, P0);
+        let live = matches!(h.pane(0).life, Life::Live);
+        assert!(live, "remain-on-exit is not applied");
+        assert!(blank(&h, 0), "a fresh screen: no old output, no dead line");
+        assert_eq!(drain(&mut starter).len(), 1, "answered once it started");
+    }
+
+    #[test]
+    fn old_output_left_unfed_at_the_exit_never_reaches_the_new_screen() {
+        let (h, _rx) = viewing_remaining("off", "");
+        let mut h = h.with_limits(Limits {
+            feed_budget: 1,
+            ..Limits::default()
+        });
+        assert!(h.run(human(1), respawn(P0, true)).is_ok());
+        let steps = b"o\x1b[2b\x1b[3b".to_vec();
+        h.state.pane_read(P0, steps, NextRead::new().0);
+        assert!(h.state.has_backlog(), "fed one step per turn");
+        assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        assert!(!h.state.has_backlog());
+        assert!(blank(&h, 0));
+    }
+
+    #[test]
+    fn a_kill_respawn_ends_the_waits_on_the_old_process() {
+        let (mut h, _rx) = viewing_remaining("off", "");
+        let mut waiter = h.agent_waiting_on(P0, 2);
+        assert!(h.run(human(1), respawn(P0, true)).is_ok());
+        h.state.pane_output(P0, b"bye");
+        h.state.process_exited(P0, PaneExit::Status(0));
+        assert_eq!(drain(&mut waiter), [wait_exited("bye")]);
+        assert!(h.state.pending.is_empty());
+    }
+
+    #[test]
+    fn typing_while_a_respawn_waits_is_refused() {
+        let (mut h, _rx) = viewing_remaining("off", "");
+        assert!(h.run(human(1), respawn(P0, true)).is_ok());
+        let typed = failure(h.run(human(1), type_into(0)));
+        assert_eq!(typed, "pane %0 has not started yet");
+    }
+
+    #[test]
+    fn a_pane_not_started_cannot_be_respawned() {
+        let (mut h, _rx) = held_split();
+        for kill in [false, true] {
+            let refused = failure(h.run(human(1), respawn(P1, kill)));
+            assert_eq!(refused, "pane %1 has not started yet");
+        }
+        assert!(h.run(human(1), respawn(P0, true)).is_ok());
+        let again = failure(h.run(human(1), respawn(P0, true)));
+        assert_eq!(again, "pane %0 has not started yet", "it is starting");
+    }
+
+    #[test]
+    fn a_dead_pane_whose_start_is_unreported_waits_for_the_report() {
+        let (mut h, _rx) = dead_before_its_start();
+        let early = failure(h.run(human(1), respawn(P1, false)));
+        assert_eq!(early, "pane %1 has not started yet");
+        assert!(!h.start(P1));
+        assert!(h.run(human(1), respawn(P1, false)).is_ok());
+        let probe = h.pane(1).handle.probe.is_some();
+        assert!(!probe, "no probe from the old start");
+    }
+
+    #[test]
+    fn killing_a_pane_while_it_respawns_cancels_it() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        let mut starter = h.client(2, 80, 24);
+        assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+        assert!(h.run(human(1), respawn(P1, true)).is_ok());
+        h.state
+            .owe_start_reply(P1, ClientId(2), StartReply::CommandResult);
+        let killed = h.run(human(1), Command::KillPane { pane: P1 });
+        assert_eq!(killed.ok(), Some(Outcome::PaneKilled));
+        let told = drain(&mut starter);
+        assert_eq!(told.len(), 1, "answered with the pane closed: {told:?}");
+        assert!(!h.state.process_exited(P1, PaneExit::Status(0)));
+        assert!(!h.state.start_queued_panes());
+        assert_eq!(spawns(&h), 2);
+        assert!(h.state.locate(P1).is_none());
+    }
+
+    #[test]
+    fn a_failed_respawn_start_closes_the_pane_and_says_why() {
+        let (mut h, _rx) = dead_split("on");
+        h.holding_starts();
+        assert!(h.run(human(1), respawn(P1, false)).is_ok());
+        assert!(!h.fail(P1));
+        assert_eq!(h.window_of(0).layout.panes(), [P0]);
+        let why = h.shown(1).unwrap_or_default();
+        assert!(why.starts_with("%1 did not start: "), "{why}");
+    }
+
+    #[test]
+    fn an_agent_respawns_its_own_pane_but_not_a_persons() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        assert_eq!(h.agent_split(1, 0), P1);
+        h.state.process_exited(P1, PaneExit::Status(0));
+        let own = h.run(agent(1), respawn(P1, false));
+        assert_eq!(own.ok(), Some(Outcome::PaneRespawned { pane: P1 }));
+        assert_eq!(h.pane(1).owner, Some(AgentId(1)), "still the agent's");
+        let persons = h.run(agent(1), respawn(P0, true));
+        assert_eq!(denied_kind(&persons), Some(CommandKind::RespawnPane));
+        assert_runs(&h, 0);
+
+        let (mut h, _rx) = viewing_remaining("on", "allow = [\"pane.respawn\"]");
+        let allowed = h.run(agent(1), respawn(P0, true));
+        assert_eq!(allowed.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
+        assert_eq!(h.pane(0).owner, None, "still the person's");
+    }
+}

@@ -275,6 +275,26 @@ fn rows_moving() -> Vec<Row> {
             vec![],
             "scroll-pane %0 (zsh): 1 line down",
         ),
+        (
+            Command::RespawnPane {
+                pane: P1,
+                kill: true,
+                command: Some(argv(&["make", "-j"])),
+                cwd: Some("/src".into()),
+            },
+            vec![],
+            "respawn-pane %1 (vim): runs \"make\" \"-j\" in \"/src\", hanging up what runs there first",
+        ),
+        (
+            Command::RespawnPane {
+                pane: P0,
+                kill: false,
+                command: None,
+                cwd: None,
+            },
+            vec![],
+            "respawn-pane %0 (zsh): runs its last command again",
+        ),
     ]
 }
 
