@@ -62,18 +62,9 @@ impl State {
             Command::SendInput { bytes, .. } => {
                 format!(": {}", quoted(&String::from_utf8_lossy(bytes)))
             }
-            Command::NewSession {
-                command: Some(argv),
-                ..
-            }
-            | Command::SplitPane {
-                command: Some(argv),
-                ..
-            }
-            | Command::NewWindow {
-                command: Some(argv),
-                ..
-            } => format!(": runs {}", quoted(&argv.join(" "))),
+            Command::NewSession { command, cwd, .. }
+            | Command::SplitPane { command, cwd, .. }
+            | Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
             Command::RenameSession { name, .. } | Command::RenameWindow { name, .. } => {
                 format!(" to {}", quoted(name))
             }
@@ -146,6 +137,24 @@ fn named(target: CommandTarget, name: Option<&str>) -> String {
         Some(name) => format!(" {target} {}", quoted(name)),
         None => format!(" {target}"),
     }
+}
+
+/// `: runs "{arg}" "{arg}"…` for a spawn's `argv`, each argument quoted on
+/// its own so their bounds show, then ` in "{cwd}"` when it was given.
+fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
+    let mut line = String::new();
+    if let Some(argv) = argv {
+        line.push_str(": runs");
+        for arg in argv {
+            line.push(' ');
+            line.push_str(&quoted(arg));
+        }
+    }
+    if let Some(cwd) = cwd {
+        line.push_str(" in ");
+        line.push_str(&quoted(&cwd.to_string_lossy()));
+    }
+    line
 }
 
 /// What `ask` adds to a command that is not itself of that kind.
@@ -291,7 +300,7 @@ mod tests {
                     focus: true,
                 },
                 vec![CommandKind::SplitPane, CommandKind::SelectPane],
-                "split-window %0 (zsh): runs \"rm -rf x\", and moves your focus",
+                "split-window %0 (zsh): runs \"rm\" \"-rf\" \"x\", and moves your focus",
             ),
             (
                 Command::NewWindow {
@@ -573,7 +582,7 @@ mod tests {
         };
         assert_eq!(
             described(&h, &runs, &[]),
-            "new-session: runs \"sh -c a\\\\^Jb\""
+            "new-session: runs \"sh\" \"-c\" \"a\\\\^Jb\""
         );
         let rename = Command::RenameSession {
             session: SessionId(0),
@@ -588,6 +597,46 @@ mod tests {
             requester: None,
         };
         assert_eq!(described(&h, &reload, &[]), "source-file \"/a/^Jb.toml\"");
+    }
+
+    #[test]
+    fn each_argument_and_the_working_directory_are_shown_apart() {
+        let h = setup();
+        let session = |command: &[&str], cwd: Option<&str>| Command::NewSession {
+            name: None,
+            command: Some(argv(command)),
+            cwd: cwd.map(PathBuf::from),
+            size: Size::new(80, 24),
+        };
+        let one = described(&h, &session(&["sh", "-c", "a b"], None), &[]);
+        let two = described(&h, &session(&["sh", "-c", "a", "b"], None), &[]);
+        assert_eq!(one, "new-session: runs \"sh\" \"-c\" \"a b\"");
+        assert_eq!(two, "new-session: runs \"sh\" \"-c\" \"a\" \"b\"");
+        let quote = described(&h, &session(&["echo", "a\" \"b"], None), &[]);
+        assert_eq!(quote, "new-session: runs \"echo\" \"a\\\" \\\"b\"");
+        let inside = described(&h, &session(&["make"], Some("/tmp/x y")), &[]);
+        assert_eq!(inside, "new-session: runs \"make\" in \"/tmp/x y\"");
+        let split = Command::SplitPane {
+            pane: P0,
+            axis: Axis::LeftRight,
+            command: None,
+            cwd: Some("/a\nb".into()),
+            focus: false,
+        };
+        assert_eq!(
+            described(&h, &split, &[]),
+            "split-window %0 (zsh) in \"/a^Jb\""
+        );
+        let window = Command::NewWindow {
+            session: SessionId(0),
+            command: Some(argv(&["top"])),
+            cwd: Some("/srv".into()),
+            focus: false,
+        };
+        assert_eq!(
+            described(&h, &window, &[]),
+            "new-window $0 \"a\": runs \"top\" in \"/srv\""
+        );
     }
 
     #[test]
