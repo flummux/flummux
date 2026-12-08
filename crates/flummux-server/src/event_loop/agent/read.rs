@@ -83,8 +83,10 @@ pub(super) fn answer(
                 let until = WaitFor::from_wire(pattern, quiet_ms, until_exit, timeout_ms)?;
                 Ok(Command::WaitPane { pane, until })
             });
-            let actor = *actor;
-            state.run(&actor, cmd, |state, outcome| wait(state, &actor, outcome))
+            let owner = *actor;
+            state.run(actor, cmd, move |state, outcome| {
+                wait(state, &owner, outcome)
+            })
         }
         request => unmapped(state, actor, origin, request),
     }

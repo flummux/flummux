@@ -61,7 +61,8 @@ By default:
   refused until it cancels one or one is answered, so one agent cannot make
   the server hold replies without bound.
 - Agents may wait on what their own panes print (the `wait-for-output` tool),
-  and with `allow = ["pane.read"]` on any pane. A wait reads the pane, so it
+  and with `allow = ["pane.read"]` on any pane. With `request = ["pane.read"]`
+  each wait asks you first, and it starts only after your `y`. A wait reads the pane, so it
   is judged as `pane.read`, like a capture. It reads everything the pane
   prints for up to ten minutes. Its reply holds at most the latest 64 KiB of
   what the pane printed after the call, as plain text. Its pattern is at most
@@ -71,9 +72,11 @@ By default:
   can run up to 32 at once, each taking up to about a second, and they share
   the blocking thread pool with pane starts and config loads. When a pane prints faster than a pattern is searched, text that
   leaves the kept 64 KiB may never be searched; once output pauses, the
-  latest 64 KiB always has been. A reload that no longer allows a running
-  wait ends it with the denial a new wait would get, and discards what it
-  had read.
+  latest 64 KiB always has been. A reload keeps a running wait only if the
+  new policy allows it outright. One the new policy refuses is ended with
+  the denial a new wait would get. One it would ask you about is ended
+  without asking, and the agent is told to call again to be asked. Either
+  way what the wait had read is discarded.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, or kill or rename a
   session or window holding one, they did not create, show messages on a
@@ -82,10 +85,14 @@ By default:
 - Agents type, with the `send-keys` tool, only into panes they created
   (`input = "own-panes"`). A refusal names the `input` setting that made it.
 - A kind listed in `request`, and typing into other panes under
-  `input = "confirm"`, is denied until flummux has a confirmation prompt.
+  `input = "confirm"`, puts a prompt on the client you used last. It names the
+  agent and the action. `y` allows that action once. `n` or Escape refuses it,
+  and so does no answer within `[agents] confirm-timeout`. With no client
+  attached it is refused at once. A paste never answers a prompt.
 - `config.reload` (the `source-file` command) can never be allowed
   unconfirmed, because a reload can change the policy. Listing it in `allow`
-  is a config error.
+  is a config error. In `request` it is confirmed each time, and the prompt
+  shows the end of the file's path.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,

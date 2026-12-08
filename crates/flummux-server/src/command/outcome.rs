@@ -3,7 +3,10 @@
 
 use std::path::PathBuf;
 
-use super::{ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow, WindowScope};
+use super::{
+    Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
+    WindowScope,
+};
 use crate::bindings::TargetError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
@@ -136,12 +139,35 @@ pub enum Outcome {
     },
 }
 
+/// A command the policy asks the user about, and the kinds it asks for, in
+/// the order they are checked.
+#[derive(Debug)]
+pub struct Ask {
+    /// The command, as the actor asked for it.
+    pub(crate) command: Command,
+    /// The kinds whose check asked, in check order, without repeats.
+    pub(crate) kinds: Vec<CommandKind>,
+}
+
+impl Ask {
+    /// The kind the message names: the first that asked.
+    fn kind(&self) -> CommandKind {
+        self.kinds
+            .first()
+            .copied()
+            .unwrap_or_else(|| self.command.kind())
+    }
+}
+
 /// Why a command failed. Messages are user-facing.
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
     /// Policy refused the actor.
     #[error("{} denied: {}", .0.kind, .0.reason)]
     Denied(Denied),
+    /// Policy lets the actor run the command only once the user confirms it.
+    #[error("{} needs the user's confirmation", .0.kind())]
+    NeedsConfirmation(Box<Ask>),
     /// A session with this name exists.
     #[error("duplicate session: {0}")]
     DuplicateSession(String),

@@ -49,7 +49,10 @@ pub(crate) fn is_answered(msg: &ClientMessage) -> bool {
 /// replies can carry megabytes. Nothing else is: a request whose reply
 /// waits, such as a split's for its new pane to start or a wait's for what
 /// it waits for, would hold up every request sent behind it, `Cancel`
-/// among them.
+/// among them. A read the user is asked about does hold them up, until its
+/// prompt ends: at the latest `[agents] confirm-timeout` after the prompt is
+/// put on a client. A prompt waiting its turn behind another is not yet
+/// timed.
 pub(crate) fn is_answered_agent_request(request: &AgentRequest) -> bool {
     matches!(
         request,

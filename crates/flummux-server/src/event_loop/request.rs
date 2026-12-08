@@ -38,7 +38,10 @@ impl State {
     /// Handles one message. Nothing a client or pane sends can make this
     /// fail: problems are replied to or logged. Every pending reply whose
     /// pane the message closed is then ended, whether a command closed it or
-    /// its process exited or failed to start.
+    /// its process exited or failed to start. Then, if no confirmation
+    /// prompt is up, the next waiting is put up: an answer, a timeout, a
+    /// cancel or a client going is followed by the next prompt once the
+    /// message is done, never from inside the ending.
     ///
     /// [`Flow::Stop`] once the state is stopping, whatever stopped it: a
     /// signal, or a `kill-server` from a command line, a key press or an
@@ -47,6 +50,7 @@ impl State {
     pub(super) fn handle(&mut self, msg: StateMsg) -> Flow {
         let flow = self.handle_message(msg);
         self.settle_closed_panes();
+        self.ask_next_confirmation();
         if self.is_stopping() { Flow::Stop } else { flow }
     }
 
@@ -266,11 +270,14 @@ impl State {
         let mut failed_key = None;
         let mut refused = None;
         let mut lost = None;
+        let pasted = actions
+            .iter()
+            .any(|action| matches!(action, InputAction::Paste { .. }));
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            if self.float_takes(client, &action) {
+            if self.float_takes(client, &action, pasted) {
                 continue;
             }
             if let InputAction::Mouse(event) = action {
@@ -330,11 +337,13 @@ impl State {
     ) -> Result<Option<Command>, CommandError> {
         match action {
             InputAction::Mouse(_) | InputAction::Focus(_) => Ok(None),
-            InputAction::Forward(bytes) => Ok(Some(Command::SendInput {
-                pane: focus.pane,
-                bytes,
-                typed: true,
-            })),
+            InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
+                Ok(Some(Command::SendInput {
+                    pane: focus.pane,
+                    bytes,
+                    typed: true,
+                }))
+            }
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
                     tracing::trace!(?key, ?table, "key is not bound");

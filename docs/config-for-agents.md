@@ -150,10 +150,11 @@ with is held for `escape-time`.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `allow` | array of kind names | `[]` | agents may run these |
-| `request` | array of kind names | `[]` | need the user's confirmation. Denied for now. |
+| `request` | array of kind names | `[]` | need the user's confirmation: a prompt is put on their client. |
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
 | `pane-limit` | integer | `32` | the most panes you may have created and still open at once, counted per bridge connection (see [the policy, from your side](#the-policy-from-your-side)). 0: you may create none |
+| `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it is put on their client; no answer refuses it. 5000 to 600000 |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 
 ## Grammars
@@ -260,10 +261,11 @@ else its default.
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
 | `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
-| `config.reload` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
+| `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
 Each of your tools is named after its command, plus `zoom-pane`,
-`scroll-pane` and `wait-for-output` (a `pane.read`). `source-file` is denied until the confirmation prompt exists.
+`scroll-pane` and `wait-for-output` (a `pane.read`). `source-file` always
+needs the user's confirmation.
 
 `pane.zoom` is judged by the panes the zoom hides or reveals, not by the pane
 it zooms: to zoom in you need to have created every pane the zoom hides (in a
@@ -284,9 +286,14 @@ several bridges. Do not reconnect or start more bridges to get round it.
 What the lists mean for you:
 
 - `allow`: you may run the kind.
-- `request`: you may not, because the user must confirm and flummux has no
-  confirmation prompt yet. The denial reads `needs the user's confirmation,
-  which flummux cannot ask for yet`.
+- `request`: the user must confirm. A prompt naming you and the action is put
+  on the client they used last. `y` allows that action once. `n`, Escape or no
+  answer within `confirm-timeout` refuses it, and with no client attached it is
+  refused at once. You are told only that the user refused, did not answer, or
+  could not be asked. Do not retry a refused action unasked. A
+  `wait-for-output` the user confirms starts only after their `y`. If a
+  reload means a running wait would need confirming, it ends with
+  `pane.read denied:` and a reason saying so. Call again to be asked.
 - `deny`: you may not, even if the default allows it.
 - A kind in two lists is an error. An unknown kind name is an error.
 
@@ -295,7 +302,7 @@ What `input` means for you:
 | Value | You may type into |
 |---|---|
 | `"own-panes"` | panes you created |
-| `"confirm"` | your own panes; other panes need confirmation, so they are denied for now |
+| `"confirm"` | your own panes; other panes need the user's confirmation, as `request` does |
 | `"any"` | every pane. This triggers a warning on every load. |
 
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane

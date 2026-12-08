@@ -331,14 +331,16 @@ fn each_action_kind_keeps_its_default() {
 fn source_file_is_always_denied() {
     let unconfirmed = "config.reload denied: agents may not run this command: it needs the \
                        user's confirmation, so it can only be put in [agents] request";
-    let requested =
-        "config.reload denied: needs the user's confirmation, which flummux cannot ask for yet";
+    let requested = "config.reload denied: needs the user's confirmation, and no client is \
+                     attached to ask";
     let configs = [
         ("", unconfirmed),
         ("request = [\"config.reload\"]", requested),
     ];
     for (toml, denial) in configs {
         let mut w = Stage::new(toml);
+        w.wire
+            .request(PERSON, ClientMessage::Input(b"\x02d".to_vec()));
         for path in [Some(PathBuf::from("/c.toml")), None] {
             let request = AgentRequest::SourceFile { path };
             assert_eq!(w.ask(request), Err(denial.to_owned()), "{toml:?}");

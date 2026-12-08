@@ -107,6 +107,7 @@ request = []
 deny = []
 input = "own-panes"
 pane-limit = 32
+confirm-timeout = 30000              # ms to answer a confirmation prompt
 warning = true
 ```
 
@@ -661,12 +662,18 @@ not cover the command line: see
   creator and, while that agent is connected, its label.
 - An unknown name is an error naming the name and listing the valid kinds. A
   kind in more than one list is an error naming both lists.
-- `request` means the user must confirm. The confirmation prompt does not exist
-  yet, so requests are denied with the reason `needs the user's confirmation,
-  which flummux cannot ask for yet`.
+- `request` means the user must confirm. The agent's action puts a prompt on
+  the client you used last (typed on, or attached), on any session. The prompt
+  names the agent and the action. `y` allows that action once. `n` or Escape
+  refuses it, and so does no answer within `confirm-timeout`. With no client
+  attached the action is refused at once. Prompts come one at a time, in the
+  order the agents asked. The action is checked again when it runs, so a
+  reload that now denies the kind, or a pane that has closed, refuses it. The
+  agent is told only that you refused, did not answer, or could not be asked.
+  A paste never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes allowed,
-  others need confirmation, and are denied until the prompt exists) or `"any"`.
+  others put a confirmation prompt on your client, as `request` does) or `"any"`.
   An agent types with the `send-keys` tool. One call is judged once and typed
   whole, or refused with nothing typed. A refusal names the setting, like
   `([agents] input = "own-panes")`. A call may hold only so many items, and
@@ -676,9 +683,9 @@ not cover the command line: see
   nothing was typed, and the call can be retried.
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
-  unconfirmed. Listing it in `allow` is an error. It is denied until the
-  confirmation prompt exists, and is then confirmed by the user each time.
-  Listing it in `deny` is accepted. It never produces a warning.
+  unconfirmed. Listing it in `allow` is an error. In `request` it is
+  confirmed by the user each time, and the prompt shows the end of the
+  file's path. Listing it in `deny` is accepted. It never produces a warning.
 - `pane-limit` (default 32) is the most panes one agent may have created and
   still open at once. At the limit `session.new`, `window.new` and
   `pane.split` are denied with `agents may not own more panes at once than
@@ -689,6 +696,11 @@ not cover the command line: see
   agent, not against a host that reconnects or runs several bridges. `0` lets
   agents create none. The lists do not lift it, and no value means unlimited:
   to lift it in practice, set a large number such as `pane-limit = 1000`.
+- `confirm-timeout` (default 30000) is how many milliseconds you have to answer
+  a confirmation prompt. The time starts when the prompt is put on your client,
+  not when the agent asks, so a prompt waiting its turn behind another is not
+  timed until then. No answer in time refuses the action. It must be from 5000
+  to 600000 (5 seconds to 10 minutes).
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
@@ -732,7 +744,7 @@ Keys, the mouse and the command line run as you and are never checked: the
 the name of the command, plus `zoom-pane`, `scroll-pane` and
 `wait-for-output`; `client.attach` and `client.resize` have no tool. The `display-message` and `detach-client` tools
 reach every client attached to a session, and the policy judges each one. The
-`source-file` tool is refused until the confirmation prompt exists. The session
+`source-file` tool always needs your confirmation. The session
 and window kinds are judged by every pane inside, as `pane.zoom` is judged by
 the panes it hides or reveals: one pane the agent did not create makes them
 dangerous.
@@ -745,13 +757,17 @@ it too, as in tmux, but is checked only as `pane.focus`, so allowing
 `pane.focus` also lets an agent unzoom any window.
 
 A kind that is safe on an agent's own panes is dangerous on others: listing it
-in `allow` grants it on every pane and warns; `deny` and `request` refuse it on
-every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included,
-and `allow = ["pane.read"]` lets them read what any pane shows and keeps in its
+in `allow` grants it on every pane and warns; `deny` refuses it on every pane,
+and `request` asks about it on every pane, the agent's own included.
+`allow = ["pane.kill"]` lets agents close any pane, yours included, and
+`allow = ["pane.read"]` lets them read what any pane shows and keeps in its
 history. It also lets them wait on what any pane prints, as the
-`wait-for-output` tool does. A reload judges the waits already running again,
-and one the new policy refuses is answered with the denial a new wait would
-get.
+`wait-for-output` tool does. Under `request` a wait asks first and starts
+after your `y`. A reload judges the waits already running again and keeps
+only those the new policy allows outright. One it refuses is answered with
+the denial a new wait would get. One it would ask about is ended without a
+prompt, with `pane.read denied:` and a reason telling the agent to call
+again.
 
 ### What the policy does not cover
 

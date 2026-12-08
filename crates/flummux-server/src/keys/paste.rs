@@ -1,8 +1,10 @@
-//! Bracketed pastes. While the active pane asks for it, the host terminal
-//! wraps each paste in [`PASTE_START`] and [`PASTE_END`], and everything
-//! between them reaches the pane whole, never read as keys. A paste that goes
-//! quiet for [`PASTE_IDLE`] counts as over, so that a lost end bracket cannot
-//! leave the bindings off.
+//! Bracketed pastes. While the active pane asks for it, or a floating box is
+//! up, the host terminal wraps each paste in [`PASTE_START`] and
+//! [`PASTE_END`]. Everything from the one to the other, brackets included,
+//! is marked as pasted, in every read it arrives in, and is never read as
+//! keys, so it reaches the pane whole or, begun under a box, not at all. A
+//! paste that goes quiet for [`PASTE_IDLE`] counts as over, so that a lost
+//! end bracket cannot leave the bindings off.
 
 use std::time::Duration;
 
@@ -15,7 +17,7 @@ pub(super) const PASTE_START: &[u8] = b"\x1b[200~";
 pub(super) const PASTE_END: &[u8] = b"\x1b[201~";
 
 /// How long a paste may go without input before it counts as over.
-pub(super) const PASTE_IDLE: Duration = Duration::from_secs(5);
+pub(crate) const PASTE_IDLE: Duration = Duration::from_secs(5);
 
 /// How far the bytes seen so far are into a bracket.
 #[derive(Debug, Default, Clone, Copy)]

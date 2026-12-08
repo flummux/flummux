@@ -4,8 +4,8 @@
 
 use flummux_protocol::AgentReply;
 
-use super::super::Reply;
-use crate::command::{Actor, Command};
+use super::super::{Confirming, Reply};
+use crate::command::{Actor, Ask, Command, CommandError};
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::State;
 
@@ -52,7 +52,9 @@ pub(super) fn detach_clients(
 
 /// Dispatches the command `command` makes for each client attached to
 /// `session`, in id order, as `actor`. Each is judged by policy on its own.
-/// The first error stops the rest and is the answer.
+/// The first error stops the rest and is the answer. When the policy asks
+/// about one, the person is asked once for it and the ones after it, and the
+/// request is answered `Done` once they have run.
 fn fan_out(
     state: &mut State,
     actor: &Actor,
@@ -60,18 +62,29 @@ fn fan_out(
     session: Option<u32>,
     command: impl Fn(ClientId) -> Command,
 ) -> Reply {
-    let result = state
-        .target(session, origin, SessionId, |focus| focus.session)
-        .map_err(|err| err.to_string())
-        .and_then(|session| {
-            let clients = state.clients_attached_to(session);
-            if clients.is_empty() {
-                return Err(format!("no client attached to ${}", session.0));
+    let session = match state.target(session, origin, SessionId, |focus| focus.session) {
+        Ok(session) => session,
+        Err(err) => return Reply::Now(Err(err.to_string())),
+    };
+    let clients = state.clients_attached_to(session);
+    if clients.is_empty() {
+        return Reply::Now(Err(format!("no client attached to ${}", session.0)));
+    }
+    let mut commands = clients.into_iter().map(command);
+    while let Some(next) = commands.next() {
+        match state.dispatch(actor, next) {
+            Ok(_) => {}
+            Err(CommandError::NeedsConfirmation(ask)) => {
+                let Ask { command, kinds } = *ask;
+                return Reply::Confirm(Confirming {
+                    actor: *actor,
+                    commands: std::iter::once(command).chain(commands).collect(),
+                    kinds,
+                    map: Box::new(|_, _| Reply::Now(Ok(AgentReply::Done))),
+                });
             }
-            clients.into_iter().try_for_each(|client| {
-                let run = state.dispatch(actor, command(client));
-                run.map(drop).map_err(|err| err.to_string())
-            })
-        });
-    Reply::Now(result.map(|()| AgentReply::Done))
+            Err(err) => return Reply::Now(Err(err.to_string())),
+        }
+    }
+    Reply::Now(Ok(AgentReply::Done))
 }

@@ -43,7 +43,7 @@ pub(crate) struct ReloadEnv {
 impl ReloadEnv {
     /// The file `path` names: the server's own when `None`, else `path` with
     /// a leading `~/` expanded, which must then be absolute.
-    fn resolve(&self, path: Option<&Path>) -> Result<ConfigSource, CommandError> {
+    pub(super) fn resolve(&self, path: Option<&Path>) -> Result<ConfigSource, CommandError> {
         let Some(path) = path else {
             return self.source.clone().ok_or(CommandError::NoConfigFile);
         };
@@ -193,6 +193,7 @@ mod tests {
     use flummux_config::{Agents, ConfigSource, InputMode};
     use flummux_protocol::{ServerMessage, Size};
 
+    use super::super::authorize::Confirmed;
     use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
     use super::*;
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
@@ -263,26 +264,54 @@ mod tests {
         Policy::from_config(&agents).unwrap()
     }
 
-    #[test]
-    fn agent_source_file_is_denied_in_every_configuration() {
-        let requested = Policy::from_config(&Agents {
+    /// A policy with `config.reload` in `[agents] request`.
+    fn requesting_reload() -> Policy {
+        Policy::from_config(&Agents {
             request: vec!["config.reload".to_owned()],
             ..Agents::default()
         })
-        .unwrap();
-        for policy in [Policy::safe(), permissive(), requested] {
+        .unwrap()
+    }
+
+    /// Whether `result` refuses `config.reload` outright, or asks the user
+    /// about it when `asks`.
+    fn refuses_reload(result: &Result<Outcome, CommandError>, asks: bool) -> bool {
+        match result {
+            Err(CommandError::Denied(denied)) => !asks && denied.kind == CommandKind::SourceFile,
+            Err(CommandError::NeedsConfirmation(ask)) => {
+                asks && ask.kinds == [CommandKind::SourceFile]
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn agent_source_file_never_runs_unconfirmed() {
+        for (policy, asks) in [
+            (Policy::safe(), false),
+            (permissive(), false),
+            (requesting_reload(), true),
+        ] {
             let mut h = Harness::new(policy, INPUT_BACKLOG);
             h.state.reload.source = Some(source("/etc/flummux.toml"));
-            let denied = h.run(agent(1), source_file(None));
-            assert!(
-                matches!(denied, Err(CommandError::Denied(d)) if d.kind == CommandKind::SourceFile),
-                "{denied:?}"
-            );
+            let refused = h.run(agent(1), source_file(None));
+            assert!(refuses_reload(&refused, asks), "{refused:?}");
             let explicit = h.run(agent(1), source_file(Some("/x.toml")));
-            assert!(matches!(explicit, Err(CommandError::Denied(_))));
+            assert!(refuses_reload(&explicit, asks), "{explicit:?}");
             assert_eq!(loads(&mut h), []);
             assert!(h.run(human(1), source_file(None)).is_ok());
         }
+    }
+
+    #[test]
+    fn a_confirmed_reload_is_queued() {
+        let mut h = Harness::new(requesting_reload(), INPUT_BACKLOG);
+        h.state.reload.source = Some(source("/etc/flummux.toml"));
+        let kinds = vec![CommandKind::SourceFile];
+        let grant = Confirmed::new(agent(1), vec![source_file(None)], kinds, ClientId(1));
+        let outcomes = h.state.dispatch_confirmed(grant).unwrap();
+        assert_eq!(outcomes, [Outcome::ReloadQueued]);
+        assert_eq!(loads(&mut h), [load(1, "/etc/flummux.toml")]);
     }
 
     #[test]

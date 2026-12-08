@@ -8,7 +8,9 @@
 //! [`Command`] through [`State::dispatch`], as the agent, and gives one
 //! [`Reply`]. That reply is delivered here, carrying the request's id, now or
 //! later, through the registry: a split's, for example, once the pane it
-//! created has started or failed to start.
+//! created has started or failed to start, and a command the policy asks the
+//! user about once the user has answered, and, if they allowed it, it has
+//! run.
 
 mod actions;
 mod input;
@@ -16,10 +18,10 @@ mod read;
 
 use flummux_protocol::{AgentReply, AgentRequest, ServerMessage};
 
-use crate::command::{Actor, Command, CommandError, Outcome};
+use crate::command::{Actor, Ask, Command, CommandError, CommandKind, Outcome};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
-use crate::state::{Awaiting, State, Ticket};
+use crate::state::{Awaiting, State, Then, Ticket};
 
 /// The reply to a request from a connection that has not said hello.
 const NOT_AN_AGENT: &str = "not an agent: send AgentHello first";
@@ -46,10 +48,30 @@ enum Reply {
     /// answers the request itself when its event comes or the registry ends
     /// it.
     Later(Box<dyn Awaiting>),
+    /// Once the user has answered for these commands, which the policy asks
+    /// about.
+    Confirm(Confirming),
     /// The command's outcome is one its request has no reply for: a bug in
     /// the server, logged with the request's id when it is delivered.
     Internal,
 }
+
+/// Commands an agent asked for that wait for the user's answer, and how
+/// their outcomes become the reply.
+struct Confirming {
+    /// The agent they run as.
+    actor: Actor,
+    /// The commands, in the order they run.
+    commands: Vec<Command>,
+    /// The kinds the policy asked about.
+    kinds: Vec<CommandKind>,
+    /// The reply to the commands' outcomes, once they have run.
+    map: Map,
+}
+
+/// How the outcomes of confirmed commands, one per command in order, become
+/// the reply.
+type Map = Box<dyn FnOnce(&State, Vec<Outcome>) -> Reply + Send>;
 
 /// A group's answer to a request that is not its own: that this server does
 /// not support it. A match over every [`AgentRequest`] needs the arm, and
@@ -147,8 +169,10 @@ impl State {
     /// When `answered`, the request is one [`outbox::is_answered`] counts,
     /// and its reply, whatever it is, is queued as its answer: the
     /// connection reads the agent's next request only once it is settled.
-    /// Such a reply cannot wait, so one that would is a server bug, logged
-    /// and answered at once with an internal error.
+    /// Such a reply may wait only for the user's answer, which settles it
+    /// whichever way the prompt ends, so the connection's reader is held
+    /// until then. One that would wait for anything else is a server bug,
+    /// logged and answered at once with an internal error.
     fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {
             Reply::Internal => {
@@ -171,7 +195,34 @@ impl State {
                 self.answer_agent(client, id, Err(NO_REPLY.to_owned()));
             }
             Reply::Later(entry) => self.pending.hold(Ticket::agent(client, id), entry),
+            Reply::Confirm(confirming) => self.confirm_reply(client, id, confirming, answered),
         }
+    }
+
+    /// Holds `confirming`, the commands of request `id` from `client`, until
+    /// the user answers. Allowed, they run, judged again by the policy in
+    /// force, and their reply is delivered as any other under the same id,
+    /// so one that answers later still answers once. Refused or ended, the
+    /// request is answered with why. Either reply is its answer when
+    /// `answered`, as [`Self::deliver_agent_reply`] says.
+    fn confirm_reply(&mut self, client: ClientId, id: u64, confirming: Confirming, answered: bool) {
+        let Confirming {
+            actor,
+            commands,
+            kinds,
+            map,
+        } = confirming;
+        let then: Then = Box::new(move |state, answer| {
+            let reply = match answer {
+                Ok(confirmed) => {
+                    let outcomes = state.dispatch_confirmed(confirmed);
+                    replied(state, outcomes, map)
+                }
+                Err(text) => Reply::Now(Err(text)),
+            };
+            state.deliver_agent_reply(client, id, reply, answered);
+        });
+        self.confirm_later(Ticket::agent(client, id), actor, commands, kinds, then);
     }
 
     /// Logs that request `id` from `client` failed with `err`, naming the
@@ -215,17 +266,47 @@ impl State {
     /// Dispatches `cmd` as `actor` and turns its outcome into a reply with
     /// `reply`. A command that could not be made or failed is answered with
     /// its error, in the tools' terms ([`in_tool_terms`]). An outcome `reply`
-    /// hands back is a server bug: it is answered [`Reply::Internal`].
+    /// hands back is a server bug: it is answered [`Reply::Internal`]. A
+    /// command the policy asks the user about waits for the answer, as
+    /// [`Reply::Confirm`].
     fn run(
         &mut self,
         actor: &Actor,
         cmd: Result<Command, CommandError>,
-        reply: impl FnOnce(&State, Outcome) -> Result<Reply, Outcome>,
+        reply: impl FnOnce(&State, Outcome) -> Result<Reply, Outcome> + Send + 'static,
     ) -> Reply {
+        let one = |state: &State, outcome| reply(state, outcome).unwrap_or(Reply::Internal);
         match cmd.and_then(|cmd| self.dispatch(actor, cmd)) {
-            Ok(outcome) => reply(self, outcome).unwrap_or(Reply::Internal),
-            Err(err) => Reply::Now(Err(in_tool_terms(err).to_string())),
+            Err(CommandError::NeedsConfirmation(ask)) => {
+                let Ask { command, kinds } = *ask;
+                Reply::Confirm(Confirming {
+                    actor: *actor,
+                    commands: vec![command],
+                    kinds,
+                    map: Box::new(move |state, outcomes| {
+                        match <[Outcome; 1]>::try_from(outcomes) {
+                            Ok([outcome]) => one(state, outcome),
+                            Err(_) => Reply::Internal,
+                        }
+                    }),
+                })
+            }
+            outcome => replied(self, outcome, one),
         }
+    }
+}
+
+/// The reply to `result`, the outcome of what an agent asked for: `map`'s
+/// for an outcome, and for an error the error in the tools' terms
+/// ([`in_tool_terms`]).
+fn replied<T>(
+    state: &State,
+    result: Result<T, CommandError>,
+    map: impl FnOnce(&State, T) -> Reply,
+) -> Reply {
+    match result {
+        Ok(outcome) => map(state, outcome),
+        Err(err) => Reply::Now(Err(in_tool_terms(err).to_string())),
     }
 }
 

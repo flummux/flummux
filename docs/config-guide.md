@@ -403,20 +403,28 @@ shell. flummux warns you each time the config loads: `agents may type into any
 pane (set warning = false in [agents] to hide this)`. The `warning = false`
 setting hides the message and not the risk.
 
-### Why `request` and `input = "confirm"` deny for now
+### How flummux asks
 
-`request` and `"confirm"` mean "ask the user". flummux has no confirmation
-prompt yet, so it cannot ask. Rather than allow silently, it denies the action
-with a reason that ends `which flummux cannot ask for yet`. The settings are
-valid today and take effect when the prompt exists.
+`request` and `"confirm"` mean "ask the user". When an agent runs a requested
+kind, or types into another's pane under `input = "confirm"`, flummux puts a
+prompt on the client you used last (typed on, or attached). It names the agent
+and the action. Press `y` to allow that action once. Press `n` or Escape to
+refuse it. If you do not answer within `confirm-timeout` (30 seconds by
+default, counted from when the prompt is put on your client), it is refused.
+With no client attached it is refused at once.
+
+Prompts come one at a time. flummux checks the action again when it runs, so a
+pane that has closed or a policy you have reloaded can still refuse it. A
+paste never answers a prompt. The agent is told only that you refused, did not
+answer, or could not be asked.
 
 ### Why `config.reload` can only be requested
 
 Reloading can change the policy. An agent that could edit a file and reload it
 could grant itself anything. So agents may never run `config.reload` (the
 `source-file` command) unconfirmed. It is denied by default. You can move it
-to `request`, which will ask you each time once the confirmation prompt exists
-(today it is denied). Listing it in `allow` is an error. Listing it in `deny`
+to `request`, which asks you each time, and the prompt shows the end of the
+file's path. Listing it in `allow` is an error. Listing it in `deny`
 is accepted. This holds for the agent interface: a shell in a pane can still
 run `flummux source-file`.
 
@@ -507,6 +515,5 @@ These are deliberately not built yet.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
-- The confirmation prompt, so `request` and `input = "confirm"` deny for now.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.

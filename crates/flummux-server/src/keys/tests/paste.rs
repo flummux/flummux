@@ -1,4 +1,7 @@
-//! Bracketed pastes: forwarded to the pane whole, never read as keys.
+//! Bracketed pastes: marked as pasted and given to the pane whole, never
+//! read as keys.
+
+use std::time::Instant;
 
 use super::*;
 use crate::keys::paste::PASTE_IDLE;
@@ -30,26 +33,92 @@ fn for_every_mode(check: impl Fn(&KeyTable, usize)) {
     }
 }
 
-/// The bytes `actions` forward, asserting that nothing else came out.
+/// The bytes `actions` give the pane, typed or pasted, asserting that
+/// nothing else came out.
 fn forwarded(actions: &[InputAction]) -> Vec<u8> {
     actions
         .iter()
         .flat_map(|action| match action {
-            InputAction::Forward(bytes) => bytes.iter().copied(),
-            other => panic!("expected only forwarded bytes, got {other:?}"),
+            InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => bytes.iter().copied(),
+            other => panic!("expected only bytes for the pane, got {other:?}"),
         })
         .collect()
+}
+
+/// Bytes of a paste that hold its start bracket.
+fn pasted(bytes: &[u8]) -> InputAction {
+    InputAction::Paste {
+        bytes: bytes.to_vec(),
+        starts: true,
+    }
+}
+
+/// Bytes of a paste that began in an earlier read.
+fn more_pasted(bytes: &[u8]) -> InputAction {
+    InputAction::Paste {
+        bytes: bytes.to_vec(),
+        starts: false,
+    }
+}
+
+/// Under each table of [`every_mode`], feeds one fresh decoder `reads` in
+/// order, each at its time, asserting that each decodes to the actions given
+/// with it.
+fn assert_reads(reads: &[(&[u8], Instant, Vec<InputAction>)]) {
+    for_every_mode(|keys, mode| {
+        let mut d = PrefixDecoder::default();
+        for (bytes, at, actions) in reads {
+            let decoded = d.feed(bytes, *at, keys);
+            assert_eq!(&decoded, actions, "mode {mode}, read {bytes:?}");
+        }
+    });
+}
+
+#[test]
+fn a_paste_is_marked_from_its_start_bracket_to_its_end() {
+    let marked = vec![
+        forward(b"ab"),
+        pasted(b"\x1b[200~xy\x1b[201~"),
+        forward(b"cd"),
+    ];
+    assert_reads(&[(b"ab\x1b[200~xy\x1b[201~cd", t0(), marked)]);
+}
+
+#[test]
+fn a_key_cut_short_by_a_paste_is_typed_ahead_of_it() {
+    let typed_first = vec![forward(b"\x1b"), pasted(b"\x1b[200~x")];
+    assert_reads(&[(b"\x1b\x1b[200~x", t0(), typed_first)]);
+}
+
+#[test]
+fn a_paste_split_over_reads_is_marked_in_every_read() {
+    assert_reads(&[
+        (b"\x1b[200~x", t0(), vec![pasted(b"\x1b[200~x")]),
+        (b"y", t0(), vec![more_pasted(b"y")]),
+        (b"\x1b[201~", t0(), vec![more_pasted(b"\x1b[201~")]),
+        (b"y", t0(), vec![forward(b"y")]),
+    ]);
+}
+
+#[test]
+fn a_paste_without_its_end_is_over_after_paste_idle() {
+    let after = ms(0) + PASTE_IDLE;
+    assert_reads(&[
+        (b"\x1b[200~", ms(0), vec![pasted(b"\x1b[200~")]),
+        (b"y", after, vec![forward(b"y")]),
+        (b"\x02d", after, vec![key("d")]),
+    ]);
 }
 
 #[test]
 fn a_pasted_prefix_and_key_run_no_binding() {
     for_every_mode(|keys, mode| {
         let mut d = PrefixDecoder::default();
-        assert_eq!(d.feed(PASTE, t0(), keys), [forward(PASTE)], "mode {mode}");
+        assert_eq!(d.feed(PASTE, t0(), keys), [pasted(PASTE)], "mode {mode}");
         let root_key = b"\x1b[200~\x1c\x1b[201~";
         assert_eq!(
             d.feed(root_key, t0(), keys),
-            [forward(root_key)],
+            [pasted(root_key)],
             "mode {mode}"
         );
         assert_eq!(d.feed(b"\x02d", t0(), keys), [key("d")], "mode {mode}");
@@ -94,7 +163,7 @@ fn pasted_reports_reach_the_pane_as_typed() {
     let paste = b"\x1b[200~\x1b[<0;10;5M\x1b[I\x1b[O\x02\x1b[201~";
     for_every_mode(|keys, mode| {
         let mut d = PrefixDecoder::default();
-        assert_eq!(d.feed(paste, t0(), keys), [forward(paste)], "mode {mode}");
+        assert_eq!(d.feed(paste, t0(), keys), [pasted(paste)], "mode {mode}");
     });
 }
 
@@ -104,13 +173,13 @@ fn a_paste_with_no_end_bracket_ends_after_paste_idle() {
         let mut d = PrefixDecoder::default();
         assert_eq!(
             d.feed(b"\x1b[200~ab", ms(0), keys),
-            [forward(b"\x1b[200~ab")],
+            [pasted(b"\x1b[200~ab")],
             "mode {mode}"
         );
         assert_eq!(d.deadline(), Some(ms(0) + PASTE_IDLE), "mode {mode}");
         assert_eq!(
             d.feed(b"\x02d", ms(1000), keys),
-            [forward(b"\x02d")],
+            [more_pasted(b"\x02d")],
             "mode {mode}"
         );
         assert_eq!(d.deadline(), Some(ms(1000) + PASTE_IDLE), "mode {mode}");
@@ -118,15 +187,6 @@ fn a_paste_with_no_end_bracket_ends_after_paste_idle() {
         assert_eq!(d.deadline(), None, "mode {mode}");
         let after = ms(1000) + PASTE_IDLE;
         assert_eq!(d.feed(b"\x02d", after, keys), [key("d")], "mode {mode}");
-
-        let mut d = PrefixDecoder::default();
-        assert_eq!(
-            d.feed(b"\x1b[200~", ms(0), keys),
-            [forward(b"\x1b[200~")],
-            "mode {mode}"
-        );
-        let due = ms(0) + PASTE_IDLE;
-        assert_eq!(d.feed(b"\x02d", due, keys), [key("d")], "mode {mode}");
     });
 }
 
@@ -136,7 +196,7 @@ fn a_paste_after_the_prefix_cancels_it() {
         let mut d = PrefixDecoder::default();
         assert_eq!(
             d.feed(b"\x02\x1b[200~d\x1b[201~", t0(), keys),
-            [forward(b"\x1b[200~d\x1b[201~")],
+            [pasted(b"\x1b[200~d\x1b[201~")],
             "mode {mode}"
         );
         assert_eq!(d.feed(b"d", t0(), keys), [forward(b"d")], "mode {mode}");
@@ -146,7 +206,7 @@ fn a_paste_after_the_prefix_cancels_it() {
 #[test]
 fn a_paste_in_the_repeat_window_reaches_the_pane() {
     let (mut d, keys) = after_repeatable(500);
-    assert_eq!(at(&mut d, &keys, 10, PASTE), [forward(PASTE)]);
+    assert_eq!(at(&mut d, &keys, 10, PASTE), [pasted(PASTE)]);
     assert_eq!(at(&mut d, &keys, 20, b"\x1b[1;5A"), [forward(b"\x1b[1;5A")]);
 }
 
@@ -156,14 +216,14 @@ fn reset_keeps_a_paste_in_progress() {
         let mut d = PrefixDecoder::default();
         assert_eq!(
             d.feed(b"\x1b[200~a", ms(0), keys),
-            [forward(b"\x1b[200~a")],
+            [pasted(b"\x1b[200~a")],
             "mode {mode}"
         );
         assert_eq!(d.reset(), [], "mode {mode}");
         assert_eq!(d.deadline(), Some(ms(0) + PASTE_IDLE), "mode {mode}");
         assert_eq!(
             d.feed(b"\x02d\x1b[201~", ms(1), keys),
-            [forward(b"\x02d\x1b[201~")],
+            [more_pasted(b"\x02d\x1b[201~")],
             "mode {mode}"
         );
 
@@ -180,7 +240,7 @@ fn a_prefix_byte_that_closes_the_start_bracket_starts_the_paste() {
     let keys = key_table("~", "none", 10, &[]);
     let mut d = PrefixDecoder::default();
     let paste = b"\x1b[200~c\x1b[201~";
-    assert_eq!(d.feed(paste, t0(), &keys), [forward(paste)]);
+    assert_eq!(d.feed(paste, t0(), &keys), [pasted(paste)]);
     assert_eq!(d.feed(b"~c", t0(), &keys), [key("c")]);
 }
 

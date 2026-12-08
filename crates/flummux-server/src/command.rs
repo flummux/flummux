@@ -10,7 +10,7 @@ use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use kind::CommandKind;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
-pub use outcome::{CommandError, Outcome};
+pub use outcome::{Ask, CommandError, Outcome};
 pub use rows::{PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};

@@ -111,6 +111,7 @@ impl State {
         }
         self.recompute_size(session);
         self.touch(session);
+        self.touch_client(client);
         let name = self
             .sessions
             .get(&session)

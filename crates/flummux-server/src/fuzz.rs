@@ -153,7 +153,9 @@ impl<'a> Run<'a> {
     fn record(&mut self, actions: Vec<InputAction>) {
         for action in actions {
             match action {
-                InputAction::Forward(bytes) => self.forwarded.extend(bytes),
+                InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
+                    self.forwarded.extend(bytes);
+                }
                 InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Focus(_) => {
                     self.decoded = true;
                 }

@@ -212,12 +212,12 @@ fn reply(
 /// The reply to `outcome` from a command of `kind` on `target`.
 ///
 /// A creating kind (split, new session, new window, break) is answered only
-/// with the outcome that carries its ids; any other outcome gets `None`.
-/// The other actions have nothing to tell but that they happened, so any
-/// outcome of theirs is answered `Done`. Source-file, which policy always
-/// denies for now, gets `None`, as a kind that is not an action's does. The
-/// per-client actions (display-message, detach-client) do not come through
-/// here.
+/// with the outcome that carries its ids, and a source-file, which runs only
+/// once the user confirms it, only once its reload is queued; any other
+/// outcome gets `None`. The other actions have nothing to tell but that they
+/// happened, so any outcome of theirs is answered `Done`. A kind that is not
+/// an action's gets `None`. The per-client actions (display-message,
+/// detach-client) do not come through here.
 fn reply_to(
     state: &State,
     kind: CommandKind,
@@ -265,7 +265,8 @@ fn reply_to(
             | CommandKind::RenameWindow
             | CommandKind::KillServer,
             _,
-        ) => Reply::Now(Ok(AgentReply::Done)),
+        )
+        | (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Now(Ok(AgentReply::Done)),
         _ => return None,
     };
     Some(reply)

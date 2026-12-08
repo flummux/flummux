@@ -12,10 +12,9 @@ use crate::testing::PaneRequest;
 /// `[agents] input = "own-panes"`.
 const OWN_PANES: &str = "pane.input denied: agents may only type into panes they created ([agents] input = \"own-panes\")";
 /// How an agent is refused typing into another's pane under
-/// `[agents] input = "confirm"`.
-const CONFIRM: &str = "pane.input denied: typing into a pane the agent did not create needs the \
-                       user's confirmation ([agents] input = \"confirm\"), which flummux cannot \
-                       ask for yet";
+/// `[agents] input = "confirm"` while no client is attached to ask.
+const CONFIRM: &str =
+    "pane.input denied: needs the user's confirmation, and no client is attached to ask";
 /// How an agent is refused a call that would type nothing.
 const NOTHING: &str = "nothing to type: send-keys needs at least one key or some text";
 /// The most items one call may type: pins the server's bound.
