@@ -59,7 +59,8 @@ impl State {
                 return None;
             }
             Ok(Some((outcome, format))) => {
-                match output(&outcome, format.as_ref(), self.output_bytes()) {
+                let user = self.user_options();
+                match output(&outcome, format.as_ref(), user, self.output_bytes()) {
                     Ok(text) => (None, text),
                     Err(err) => (Some(err.to_string()), String::new()),
                 }

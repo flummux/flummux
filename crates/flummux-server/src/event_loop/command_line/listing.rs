@@ -10,7 +10,7 @@
 use std::borrow::Cow;
 
 use crate::command::{CommandError, PaneScope, WindowScope};
-use crate::format::{Context, Fields, Format, Scope};
+use crate::format::{Context, Fields, Format, Scope, UserOptions};
 
 /// The default line of `list-sessions`.
 const SESSION_LINE: &str =
@@ -89,7 +89,7 @@ impl Listed {
 }
 
 /// The text of `rows`, listed as `listed`: each row's expansion of `format`,
-/// or of the default line when there is none.
+/// or of the default line when there is none, with the user options `user`.
 ///
 /// # Errors
 ///
@@ -98,13 +98,15 @@ pub(super) fn print<R: Fields>(
     rows: &[R],
     listed: Listed,
     format: Option<&Format>,
+    user: &UserOptions,
     limit: usize,
 ) -> Result<String, CommandError> {
     let format = format.map_or_else(|| Cow::Owned(listed.default_format()), Cow::Borrowed);
-    listing(rows, &format, limit, listed.narrow())
+    listing(rows, &format, user, limit, listed.narrow())
 }
 
-/// Each row's expansion of `format`, each followed by a newline.
+/// Each row's expansion of `format` with the user options `user`, each
+/// followed by a newline.
 ///
 /// # Errors
 ///
@@ -115,12 +117,13 @@ pub(super) fn print<R: Fields>(
 pub(super) fn listing<R: Fields>(
     rows: &[R],
     format: &Format,
+    user: &UserOptions,
     limit: usize,
     narrow: &'static str,
 ) -> Result<String, CommandError> {
     let mut text = String::new();
     for row in rows {
-        format.expand_text(&Context { row }, &mut text)?;
+        format.expand_text(&Context { row, user }, &mut text)?;
         text.push('\n');
         if text.len() > limit {
             return Err(CommandError::ListingTooLarge { limit, narrow });
@@ -133,7 +136,6 @@ pub(super) fn listing<R: Fields>(
 mod tests {
     use flummux_protocol::Size;
 
-    use super::super::output::output;
     use super::*;
     use crate::command::{
         MAX_OUTPUT_BYTES, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
@@ -191,6 +193,16 @@ mod tests {
             scope,
             rows: vec![pane_row()],
         }
+    }
+
+    /// What `outcome` prints with `format`, or its default line, no user
+    /// options and a bound of `limit` bytes.
+    fn output(
+        outcome: &Outcome,
+        format: Option<&Format>,
+        limit: usize,
+    ) -> Result<String, CommandError> {
+        super::super::output::output(outcome, format, &UserOptions::default(), limit)
     }
 
     /// What `outcome` prints with its default line and no bound to speak of.

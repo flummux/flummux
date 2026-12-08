@@ -2,13 +2,17 @@
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
-use super::{ExpandError, Fields, MAX_EXPANDED_BYTES, MAX_STEPS, Value, Variable};
+use super::{
+    ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
+};
 use crate::render::{StyleWord, parse_style_words};
 
 /// What a format is expanded against.
 pub(crate) struct Context<'a> {
     /// The row that answers the format's variables.
     pub(crate) row: &'a dyn Fields,
+    /// The user options `#{@name}` and `#{E:@name}` read.
+    pub(crate) user: &'a UserOptions,
 }
 
 /// What an expansion may still spend.
@@ -84,7 +88,12 @@ pub(super) fn expand(
     limits: Limits,
     sink: &mut dyn Sink,
 ) -> Result<(), ExpandError> {
-    Evaluator { ctx, left: limits }.run(nodes, sink)
+    Evaluator {
+        ctx,
+        left: limits,
+        depth: 0,
+    }
+    .run(nodes, sink)
 }
 
 /// One expansion in progress.
@@ -93,6 +102,8 @@ struct Evaluator<'c> {
     ctx: &'c Context<'c>,
     /// What the expansion may still spend.
     left: Limits,
+    /// How many `E:` expansions the nodes being expanded sit inside.
+    depth: usize,
 }
 
 impl Evaluator<'_> {
@@ -114,9 +125,33 @@ impl Evaluator<'_> {
                 Node::Compare { op, left, right } => self.compare(*op, left, right, sink)?,
                 Node::Logic { op, operands } => self.logic(*op, operands, sink)?,
                 Node::Style(run) => self.style(run, sink)?,
+                Node::User(name) => {
+                    let written = self.ctx.user.text(name).map_or(0, |text| sink.value(text));
+                    self.spend(written)?;
+                }
+                Node::Expand(name) => self.expand_option(name, sink)?,
             }
         }
         Ok(())
+    }
+
+    /// Expands the value of the user option `name` as a format, one `E:`
+    /// deeper; nothing if it is not set.
+    fn expand_option(&mut self, name: &str, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let Some(format) = self.ctx.user.format(name) else {
+            return Ok(());
+        };
+        let format = format.as_ref().map_err(|reason| ExpandError::NotAFormat {
+            name: name.to_owned(),
+            reason: reason.to_string(),
+        })?;
+        if self.depth == MAX_E_DEPTH {
+            return Err(ExpandError::TooDeep);
+        }
+        self.depth += 1;
+        let expanded = self.run(&format.nodes, sink);
+        self.depth -= 1;
+        expanded
     }
 
     /// Sets the style of what follows. A style with `#` in it is expanded
@@ -160,6 +195,7 @@ impl Evaluator<'_> {
                 Some(Value::Number(number)) => number != 0,
                 None => false,
             },
+            Condition::User(name) => self.ctx.user.text(name).is_some_and(is_true),
             Condition::Format(nodes) => self.truth(nodes)?,
         })
     }
@@ -292,8 +328,8 @@ fn push_escaped(out: &mut String, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::Scope;
     use crate::format::parse::{Rules, parse_nodes};
+    use crate::format::{Scope, UserOptions};
 
     #[test]
     fn every_node_costs_a_step() {
@@ -311,9 +347,9 @@ mod tests {
             out: &mut out,
             escape: true,
         };
-        let row = super::super::tests::sample();
+        let (row, user) = (super::super::tests::sample(), UserOptions::default());
         assert_eq!(
-            expand(&nodes, &Context { row: &row }, limits, sink),
+            expand(&nodes, &Context { row: &row, user: &user }, limits, sink),
             Err(ExpandError::TooManySteps)
         );
     }
@@ -330,12 +366,13 @@ mod tests {
             steps: 4,
             bytes: Limits::DEFAULT.bytes,
         };
-        let row = super::super::tests::sample();
+        let (row, user) = (super::super::tests::sample(), UserOptions::default());
         let sink = &mut TextSink {
             out: &mut out,
             escape: true,
         };
-        assert_eq!(expand(&nodes, &Context { row: &row }, limits, sink), Ok(()));
+        let ctx = Context { row: &row, user: &user };
+        assert_eq!(expand(&nodes, &ctx, limits, sink), Ok(()));
         assert_eq!(out, "x");
     }
 }

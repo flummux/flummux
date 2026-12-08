@@ -39,12 +39,28 @@ pub(super) fn sample() -> PaneRow {
 /// The expansion of `text` against [`sample`], or the text of the error
 /// that parsing or expanding it gives.
 fn expand(text: &str, scope: Scope) -> Result<String, String> {
+    expand_in(text, scope, &sample(), &UserOptions::default())
+}
+
+/// The expansion of `text`, parsed for rows of `scope`, against `row` and
+/// `user`, or the text of the error that parsing or expanding it gives.
+fn expand_in(
+    text: &str,
+    scope: Scope,
+    row: &dyn Fields,
+    user: &UserOptions,
+) -> Result<String, String> {
     let format = Format::parse(text, scope, "list-panes").map_err(|error| error.to_string())?;
     let mut out = String::new();
     format
-        .expand_text(&Context { row: &sample() }, &mut out)
+        .expand_text(&Context { row, user }, &mut out)
         .map_err(|error| error.to_string())?;
     Ok(out)
+}
+
+/// What `text` expands to against `row`, which must succeed.
+fn expanded(text: &str, row: &PaneRow) -> String {
+    expand_in(text, Scope::Pane, row, &UserOptions::default()).unwrap()
 }
 
 #[test]
@@ -165,12 +181,10 @@ fn a_format_is_bounded() {
 fn control_characters_in_values_are_escaped() {
     let mut row = sample();
     row.command = Some("a\x1b[31mb\nc\u{9b}d\\012é".into());
-    let mut out = String::new();
-    Format::parse("#{pane_current_command}", Scope::Pane, "list-panes")
-        .unwrap()
-        .expand_text(&Context { row: &row }, &mut out)
-        .unwrap();
-    assert_eq!(out, "a\\033[31mb\\012c\\302\\233d\\134012é");
+    assert_eq!(
+        expanded("#{pane_current_command}", &row),
+        "a\\033[31mb\\012c\\302\\233d\\134012é"
+    );
 }
 
 #[test]
@@ -182,40 +196,34 @@ fn literal_text_is_not_escaped() {
 fn values_a_pane_cannot_give_are_empty() {
     let mut row = sample();
     (row.command, row.pid) = (None, None);
-    let mut out = String::new();
-    Format::parse(
-        "[#{pane_current_command}][#{pane_pid}]",
-        Scope::Pane,
-        "list-panes",
-    )
-    .unwrap()
-    .expand_text(&Context { row: &row }, &mut out)
-        .unwrap();
-    assert_eq!(out, "[][]");
+    assert_eq!(
+        expanded("[#{pane_current_command}][#{pane_pid}]", &row),
+        "[][]"
+    );
 }
 
 #[test]
 fn a_window_that_is_last_and_not_active_is_flagged() {
     let mut row = sample();
     (row.window.active, row.window.last, row.window.zoomed) = (false, true, false);
-    let mut out = String::new();
-    Format::parse("#{window_flags}", Scope::Pane, "list-panes")
-        .unwrap()
-        .expand_text(&Context { row: &row }, &mut out)
-        .unwrap();
-    assert_eq!(out, "-");
+    assert_eq!(expanded("#{window_flags}", &row), "-");
 }
 
 #[test]
-fn no_short_string_panics_the_parser() {
-    const ALPHABET: [char; 11] = ['#', '{', '}', '?', '=', '(', ')', ':', ',', 'a', '_'];
-    const LONGEST: usize = 5;
+fn no_short_string_panics_the_parser_or_the_expander() {
+    const ALPHABET: [char; 18] = [
+        '#', '{', '}', '[', ']', '?', ',', ':', '=', '!', '<', '|', '&', '@', 'E', 'S', 'a', 'é',
+    ];
+    const LONGEST: usize = 4;
+    let (row, user) = (sample(), options());
     let mut count = 0;
     let mut level = vec![String::new()];
     for length in 0..=LONGEST {
         for text in &level {
             count += 1;
-            let _ = Format::parse(text, Scope::Pane, "list-panes");
+            if let Ok(format) = Format::parse(text, Scope::Pane, "list-panes") {
+                let _ = format.expand_text(&Context { row: &row, user: &user }, &mut String::new());
+            }
         }
         if length < LONGEST {
             level = level
@@ -224,7 +232,7 @@ fn no_short_string_panics_the_parser() {
                 .collect();
         }
     }
-    assert_eq!(count, 1 + 11 + 121 + 1331 + 14641 + 161_051);
+    assert_eq!(count, 1 + 18 + 18 * 18 + 18 * 18 * 18 + 18 * 18 * 18 * 18);
 }
 
 #[test]
@@ -263,10 +271,12 @@ fn an_expansion_past_its_bytes_fails_whole() {
     row.title = "x".repeat(1024);
     let format = Format::parse(&"#T".repeat(512), Scope::Pane, "list-panes").unwrap();
     let mut out = String::new();
+    let user = UserOptions::default();
     let error = format
-        .expand_text(&Context { row: &row }, &mut out)
+        .expand_text(&Context { row: &row, user: &user }, &mut out)
         .unwrap_err();
     assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
+    assert_eq!(out, "");
 }
 
 #[test]
@@ -289,12 +299,7 @@ fn conditionals_choose_their_branch() {
     let mut row = sample();
     row.pid = None;
     for (text, expected) in cases {
-        let format = Format::parse(text, Scope::Pane, "list-panes").unwrap();
-        let mut out = String::new();
-        format
-            .expand_text(&Context { row: &row }, &mut out)
-            .unwrap();
-        assert_eq!(out, expected, "{text}");
+        assert_eq!(expanded(text, &row), expected, "{text}");
     }
 }
 
@@ -375,31 +380,96 @@ fn bad_styles_are_named() {
 fn a_value_is_never_read_as_a_format() {
     let mut row = sample();
     row.title = "#[fg=red]#{pane_id}#(id)".into();
-    let mut out = String::new();
-    Format::parse("#T", Scope::Pane, "x")
-        .unwrap()
-        .expand_text(&Context { row: &row }, &mut out)
-        .unwrap();
-    assert_eq!(out, "#[fg=red]#{pane_id}#(id)");
+    assert_eq!(expanded("#T", &row), "#[fg=red]#{pane_id}#(id)");
 }
 
 #[test]
 fn a_style_expanded_from_a_value_is_escaped_in_text() {
     let mut row = sample();
     row.title = "red\nbold".into();
-    let mut out = String::new();
-    Format::parse("#[fg=#T]x", Scope::Pane, "x")
-        .unwrap()
-        .expand_text(&Context { row: &row }, &mut out)
-        .unwrap();
-    assert_eq!(out, "#[fg=red\\012bold]x");
+    assert_eq!(expanded("#[fg=#T]x", &row), "#[fg=red\\012bold]x");
     row.title = "\x1b".into();
-    let error = Format::parse("#[fg=#T]x", Scope::Pane, "x")
-        .unwrap()
-        .expand_text(&Context { row: &row }, &mut out)
-        .unwrap_err();
+    let error = expand_in("#[fg=#T]x", Scope::Pane, &row, &UserOptions::default());
     assert_eq!(
-        error.to_string(),
+        error.unwrap_err(),
         "invalid style #[fg=\\033]: unknown colour \"\\033\""
     );
+}
+
+/// The user options of the tests of `@` and `E:`.
+fn options() -> UserOptions {
+    let table = [
+        ("accent", "#1e1e2e"),
+        ("fmt", "#[fg=#{@accent}]#S"),
+        ("flag", "0"),
+        ("p", "#{pane_id}"),
+        ("loop", "#{E:@loop}"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    UserOptions::resolve(&table.into_iter().collect()).unwrap()
+}
+
+#[test]
+fn user_options_and_e_expand() {
+    let cases = [
+        ("#{@accent}", "#1e1e2e"),
+        ("#{@nope}|", "|"),
+        ("#{E:@fmt}", "#[fg=#1e1e2e]work"),
+        ("#{?@flag,y,n}", "n"),
+        ("#{?@accent,y,n}", "y"),
+        ("#{E:@nope}|", "|"),
+    ];
+    for (text, expected) in cases {
+        let expansion = expand_in(text, Scope::Pane, &sample(), &options());
+        assert_eq!(expansion.as_deref(), Ok(expected), "{text}");
+    }
+}
+
+#[test]
+fn e_errors_are_named() {
+    let error = |text: &str| expand_in(text, Scope::Pane, &sample(), &options()).unwrap_err();
+    assert_eq!(
+        error("#{E:@accent}"),
+        "user option @accent is not a format: unknown format sequence #1: write ## for a #"
+    );
+    assert_eq!(error("#{E:@loop}"), "E: expansions nested more than 8 deep");
+    assert_eq!(
+        error("#{E:pane_title}"),
+        "E: expands only user options, such as #{E:@name}: #{E:pane_title}"
+    );
+    assert_eq!(error("#{@a.b}"), "invalid user option name: @a.b");
+    assert_eq!(error("#{E:@a.b}"), "invalid user option name: @a.b");
+}
+
+#[test]
+fn a_fan_of_e_references_runs_out_of_steps() {
+    let table = [
+        ("a", "#{E:@b}".repeat(100)),
+        ("b", "#{E:@c}".repeat(100)),
+        ("c", "#{E:@d}".repeat(100)),
+        ("d", "x".to_owned()),
+    ]
+    .map(|(name, value)| (name.to_owned(), value));
+    let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+    assert_eq!(
+        expand_in("#{E:@a}", Scope::Pane, &sample(), &user),
+        Err("format takes more than 16384 steps to expand".into())
+    );
+}
+
+#[test]
+fn an_e_expansion_in_a_narrower_row_leaves_what_it_cannot_answer_empty() {
+    let row = sample().window.session;
+    assert_eq!(
+        expand_in("[#{E:@p}]", Scope::Session, &row, &options()),
+        Ok("[]".into())
+    );
+}
+
+#[test]
+fn e_counts_as_using_every_variable() {
+    let format = Format::parse("#{E:@p}", Scope::Pane, "x").unwrap();
+    assert!(format.uses(Variable::PaneCurrentCommand));
+    let format = Format::parse("#{@p}#{?@p,a,b}", Scope::Pane, "x").unwrap();
+    assert!(!format.uses(Variable::PaneCurrentCommand));
 }

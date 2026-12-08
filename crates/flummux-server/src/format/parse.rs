@@ -1,5 +1,6 @@
 //! The parser: format text into a tree of [`Node`]s.
 
+use super::user::is_user_option_name;
 use super::{FormatError, MAX_NESTING, Scope, Variable};
 use crate::render::{StyleWord, parse_style_words};
 
@@ -36,6 +37,11 @@ pub(super) enum Node {
     },
     /// `#[STYLE]`: the style of what follows.
     Style(StyleRun),
+    /// `#{@name}`: the value of the user option `name`, inserted as a value.
+    User(String),
+    /// `#{E:@name}`: the value of the user option `name`, expanded as a
+    /// format.
+    Expand(String),
 }
 
 /// The style of a `#[STYLE]`.
@@ -57,6 +63,8 @@ pub(super) enum StyleRun {
 pub(super) enum Condition {
     /// A variable, true when it has a value that is true.
     Variable(Variable),
+    /// A user option, true when it is set to a value that is true.
+    User(String),
     /// A format, true when its expansion is.
     Format(Vec<Node>),
 }
@@ -181,6 +189,12 @@ fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatEr
     if let Some(arms) = body.strip_prefix('?') {
         return parse_conditional(arms, rules, depth);
     }
+    if let Some(name) = body.strip_prefix('@') {
+        return user_option_named(name).map(Node::User);
+    }
+    if let Some(target) = body.strip_prefix("E:") {
+        return parse_expand(target);
+    }
     let operator = OPERATORS
         .into_iter()
         .find_map(|(prefix, operator)| Some((operator, body.strip_prefix(prefix)?)));
@@ -188,6 +202,22 @@ fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatEr
         return parse_operator(operator, operands, rules, depth);
     }
     variable_named(body, rules).map(Node::Variable)
+}
+
+/// Parses the `target` of a `#{E:target}`, which only a user option can be.
+fn parse_expand(target: &str) -> Result<Node, FormatError> {
+    let name = target
+        .strip_prefix('@')
+        .ok_or_else(|| FormatError::NotUserOption(target.into()))?;
+    user_option_named(name).map(Node::Expand)
+}
+
+/// The user option a `@name` names, given the text after its `@`.
+fn user_option_named(name: &str) -> Result<String, FormatError> {
+    if !is_user_option_name(name) {
+        return Err(FormatError::BadUserName(name.into()));
+    }
+    Ok(name.to_owned())
 }
 
 /// Parses the `body` of a `#[body]`.
@@ -224,14 +254,17 @@ fn parse_conditional(text: &str, rules: Rules, depth: usize) -> Result<Node, For
     Ok(Node::Choose { arms, otherwise })
 }
 
-/// Parses a conditional's condition: a format if it holds a `#`, else the
-/// name of a variable.
+/// Parses a conditional's condition: a format if it holds a `#`, else a
+/// user option's `@name` or the name of a variable.
 fn parse_condition(text: &str, rules: Rules, depth: usize) -> Result<Condition, FormatError> {
     if text.is_empty() {
         return Err(FormatError::EmptyCondition);
     }
     if text.contains('#') {
         return parse_nodes(text, rules, depth + 1).map(Condition::Format);
+    }
+    if let Some(name) = text.strip_prefix('@') {
+        return user_option_named(name).map(Condition::User);
     }
     let variable = Variable::from_name(text).ok_or_else(|| FormatError::Unknown(text.into()))?;
     in_scope(variable, rules).map(Condition::Variable)
@@ -411,16 +444,19 @@ impl Iterator for TopLevel<'_> {
     }
 }
 
-/// Whether `nodes` name `variable` anywhere, in every branch.
+/// Whether `nodes` name `variable` anywhere, in every branch, counting an
+/// `E:` as naming every variable.
 pub(super) fn uses(nodes: &[Node], variable: Variable) -> bool {
     nodes.iter().any(|node| node.uses(variable))
 }
 
 impl Node {
-    /// Whether the node names `variable` anywhere.
+    /// Whether the node names `variable` anywhere, counting an `E:` as
+    /// naming every variable.
     fn uses(&self, variable: Variable) -> bool {
         match self {
-            Node::Literal(_) | Node::Style(StyleRun::Fixed { .. }) => false,
+            Node::Literal(_) | Node::Style(StyleRun::Fixed { .. }) | Node::User(_) => false,
+            Node::Expand(_) => true,
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {
                 arms.iter()
@@ -439,6 +475,7 @@ impl Condition {
     fn uses(&self, variable: Variable) -> bool {
         match self {
             Condition::Variable(named) => *named == variable,
+            Condition::User(_) => false,
             Condition::Format(nodes) => uses(nodes, variable),
         }
     }

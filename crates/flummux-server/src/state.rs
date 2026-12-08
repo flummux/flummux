@@ -9,6 +9,7 @@ use flummux_protocol::Size;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
+use crate::format::UserOptions;
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
@@ -239,6 +240,11 @@ impl State {
     /// The most bytes of text one read may print.
     pub(crate) fn output_bytes(&self) -> usize {
         self.output_bytes
+    }
+
+    /// The user options formats read.
+    pub(crate) fn user_options(&self) -> &UserOptions {
+        &self.config.user_options
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it

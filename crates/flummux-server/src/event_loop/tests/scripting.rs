@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::command::{Actor, Axis, Command};
-use crate::testing::fake_state_running;
+use crate::testing::{config_from, fake_state_running};
 
 /// A state with no session and command-line client 2 connected.
 fn empty_state(limits: Limits) -> State {
@@ -13,8 +13,13 @@ fn empty_state(limits: Limits) -> State {
 /// Like [`empty_state`], with every pane's foreground process named, and
 /// counted, by `foreground`.
 fn probed_state(limits: Limits, foreground: Foreground) -> State {
+    configured_state(test_config(), limits, foreground)
+}
+
+/// Like [`probed_state`], run by `config`.
+fn configured_state(config: ServerConfig, limits: Limits, foreground: Foreground) -> State {
     let (state, _spawned, _receivers, _clock) =
-        fake_state_running(test_config(), INPUT_BACKLOG, foreground);
+        fake_state_running(config, INPUT_BACKLOG, foreground);
     let mut state = state.with_limits(limits);
     let (tx, _outbox) = outbox::recording(OUTBOX);
     state.handle(StateMsg::ClientConnected {
@@ -188,6 +193,18 @@ fn split(state: &mut State, pane: u32) {
     };
     state.dispatch(&human, split).expect("the pane splits");
     state.start_queued_panes();
+}
+
+#[test]
+fn user_options_reach_formats_and_follow_a_reload() {
+    let config = config_from("[user-options]\nx = \"1\"");
+    let mut state = configured_state(config, Limits::default(), Foreground::default());
+    new_session(&mut state, "w");
+    new_session(&mut state, "v");
+    let line = ["list-sessions", "-F", "#{@x}"];
+    assert_eq!(printed(&mut state, &line, None), "1\n1\n");
+    state.apply_config(config_from("[user-options]\nx = \"2\""));
+    assert_eq!(printed(&mut state, &line, None), "2\n2\n");
 }
 
 #[test]

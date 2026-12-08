@@ -1,5 +1,7 @@
 //! The shape of the configuration file and its defaults.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 /// A parsed configuration file laid over the defaults.
@@ -10,6 +12,9 @@ pub struct Config {
     pub options: Options,
     /// The `[agents]` table.
     pub agents: Agents,
+    /// The `[user-options]` table: named strings formats read as `#{@name}`.
+    #[serde(rename = "user-options")]
+    pub user_options: BTreeMap<String, String>,
     pub(crate) actions: toml::Table,
     pub(crate) bindings: toml::Table,
     #[serde(rename = "root-bindings")]

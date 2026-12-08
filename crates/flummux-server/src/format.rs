@@ -7,10 +7,13 @@
 //! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
 //! it is empty or `0`. `#[STYLE]` sets the style of what follows, and text
-//! output writes it back as `#[STYLE]`. Everything else is literal and
-//! written as it is. Modifiers, `#(command)` and other `#` sequences are
-//! errors that name what is not supported, never silently empty. A value is
-//! only ever text: it is never read as a format or a style.
+//! output writes it back as `#[STYLE]`. `#{@name}` is the value of a user
+//! option ([`UserOptions`]) and `#{E:@name}` that value expanded as a
+//! format, at most [`MAX_E_DEPTH`] deep. Everything else is literal and
+//! written as it is. Other modifiers, `#(command)` and other `#` sequences
+//! are errors that name what is not supported, never silently empty. A value
+//! is only ever text: it is never read as a format or a style, except a user
+//! option's under `E:`, which the user wrote.
 //!
 //! A format is parsed once, with [`Format::parse`], into a tree, and
 //! expanded as often as needed against a [`Context`]. An expansion is
@@ -39,11 +42,13 @@ use std::borrow::Cow;
 mod expand;
 mod fields;
 mod parse;
+mod user;
 mod variables;
 
 pub(crate) use expand::Context;
 use expand::{Limits, TextSink};
 use parse::{Node, Rules};
+pub(crate) use user::UserOptions;
 pub(crate) use variables::{Scope, Variable};
 
 /// The longest format, in bytes.
@@ -58,6 +63,9 @@ pub(crate) const MAX_STEPS: usize = 16_384;
 
 /// The most bytes one expansion writes.
 pub(crate) const MAX_EXPANDED_BYTES: usize = 65_536;
+
+/// The deepest an `E:` may sit inside the expansions of others.
+pub(crate) const MAX_E_DEPTH: usize = 8;
 
 /// A variable's value for one row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +135,12 @@ pub(crate) enum FormatError {
         /// The command whose rows cannot answer it.
         command: &'static str,
     },
+    /// A `#{@name}` whose name cannot name a user option.
+    #[error("invalid user option name: @{0}")]
+    BadUserName(String),
+    /// An `E:` on something other than a user option; what it was on.
+    #[error("E: expands only user options, such as #{{E:@name}}: #{{E:{0}}}")]
+    NotUserOption(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -147,6 +161,18 @@ pub enum ExpandError {
         /// The style it expanded to.
         style: String,
         /// Why that does not parse.
+        reason: String,
+    },
+    /// An `E:` sits more than [`MAX_E_DEPTH`] deep in the expansions of
+    /// others, as a user option that expands itself does.
+    #[error("E: expansions nested more than {MAX_E_DEPTH} deep")]
+    TooDeep,
+    /// An `E:` names a user option whose value is not a format.
+    #[error("user option @{name} is not a format: {reason}")]
+    NotAFormat {
+        /// The option's name.
+        name: String,
+        /// Why its value does not parse.
         reason: String,
     },
 }
@@ -172,7 +198,9 @@ impl Format {
         Ok(Format { nodes })
     }
 
-    /// Whether the format names `variable`.
+    /// Whether the format names `variable`, in any branch. A format with an
+    /// `E:` counts as naming every variable: the user option it expands can
+    /// name any, and can change on a reload.
     pub(crate) fn uses(&self, variable: Variable) -> bool {
         parse::uses(&self.nodes, variable)
     }

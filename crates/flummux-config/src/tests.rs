@@ -92,6 +92,19 @@ fn confirm_timeout_parses_in_milliseconds() {
 }
 
 #[test]
+fn user_options_are_a_table_of_strings() {
+    let config = parse("[user-options]\naccent = \"#1e1e2e\"").expect("parses");
+    assert_eq!(config.user_options["accent"], "#1e1e2e");
+    assert!(parse("").expect("parses").user_options.is_empty());
+}
+
+#[test]
+fn a_user_option_must_be_a_string() {
+    let err = parse("[user-options]\nx = 1").expect_err("rejected");
+    assert!(err.to_string().contains("invalid type"), "{err}");
+}
+
+#[test]
 fn old_dangerous_tables_are_rejected() {
     assert!(parse("[dangerous]\nallow = []").is_err());
     assert!(parse("[agents.danger]\nx = true").is_err());
