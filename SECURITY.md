@@ -32,7 +32,7 @@ The `[agents]` table governs commands that arrive through the agent interface,
 the MCP bridge (`flummux mcp`). An agent connects through that bridge, and the
 `[agents]` table governs every command it sends. The policy is enforced in the
 server's single command dispatch, which every command passes through, and it
-is tested there.
+is tested there. [docs/mcp.md](docs/mcp.md) says how to set an agent host up.
 
 By default:
 

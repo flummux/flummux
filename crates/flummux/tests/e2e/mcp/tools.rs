@@ -1,6 +1,6 @@
 //! The tools end to end: an agent drives a pane it made, is refused what the
 //! default policy keeps for people, lists what exists, and acts where a
-//! person sees it.
+//! person sees it, and the guide has a row for every tool it lists.
 
 use tokio::time::timeout;
 
@@ -190,29 +190,58 @@ async fn the_listings_show_what_was_made_and_which_agent_made_it() {
     assert_row(agents, &[r#""agent":0"#, r#""agent_label":"e2e-agent""#]);
 }
 
-#[tokio::test]
-async fn the_bridge_offers_exactly_its_tools_each_described_and_annotated() {
-    let h = Harness::new("mcp-tools");
+/// What `tools/list` answers a fresh bridge on a server of its own, `socket`.
+async fn tools_listing(socket: &str) -> String {
+    let h = Harness::new(socket);
     let mut bridge = h.bridge();
     bridge.initialize().await;
-    let listing = bridge.request("tools/list", "{}").await;
-    let tools: Vec<&str> = listing.split(r#"{"name":""#).skip(1).collect();
-    let mut names: Vec<&str> = tools
-        .iter()
-        .map(|tool| tool.split('"').next().unwrap_or_default())
-        .collect();
+    bridge.request("tools/list", "{}").await
+}
+
+/// Each tool in a `tools/list` response: its name, and the rest of its
+/// fields after the name's closing quote.
+fn listed_tools(listing: &str) -> Vec<(&str, &str)> {
+    listing
+        .split(r#"{"name":""#)
+        .skip(1)
+        .map(|tool| tool.split_once('"').unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_bridge_offers_exactly_its_tools_each_described_and_annotated() {
+    let listing = tools_listing("mcp-tools").await;
+    let tools = listed_tools(&listing);
+    let mut names: Vec<&str> = tools.iter().map(|(name, _)| *name).collect();
     names.sort_unstable();
     assert_eq!(names, TOOLS, "{listing}");
     // A tool's fields, and its schema's, come in key order, so a schema's
     // own type is its last field and the annotations follow it.
-    for tool in tools {
-        let (_, fields) = tool.split_once('"').unwrap_or_default();
-        assert!(fields.starts_with(r#","description":""#), "{tool}");
-        assert!(!fields.starts_with(r#","description":"""#), "{tool}");
-        assert!(fields.contains(r#""inputSchema":{"#), "{tool}");
+    for (name, fields) in tools {
+        assert!(fields.starts_with(r#","description":""#), "{name}");
+        assert!(!fields.starts_with(r#","description":"""#), "{name}");
+        assert!(fields.contains(r#""inputSchema":{"#), "{name}");
         let typed = r#""type":"object"},"annotations":{"readOnlyHint":"#;
-        assert!(fields.contains(typed), "{tool}");
+        assert!(fields.contains(typed), "{name}");
     }
+}
+
+#[tokio::test]
+async fn the_guide_names_every_tool_the_bridge_offers() {
+    let listing = tools_listing("mcp-guide").await;
+    let guide_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/mcp.md");
+    let guide = std::fs::read_to_string(guide_path).expect("docs/mcp.md");
+    let tools = listed_tools(&listing);
+    assert!(!tools.is_empty(), "{listing}");
+    let missing: Vec<&str> = tools
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| {
+            let row = format!("| `{name}` |");
+            !guide.lines().any(|line| line.starts_with(&row))
+        })
+        .collect();
+    assert!(missing.is_empty(), "docs/mcp.md has no row for {missing:?}");
 }
 
 #[tokio::test]

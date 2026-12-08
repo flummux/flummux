@@ -1,6 +1,8 @@
 //! The config examples in `docs/*.md` must stay valid: every `toml` block
 //! parses and resolves, and every `toml-invalid` block is refused. The kinds
-//! table in `docs/configuration.md` must name every command kind.
+//! table in `docs/configuration.md` must name every command kind. The MCP
+//! guide's tool tables name real kinds and its defaults example is the
+//! defaults.
 #![cfg(test)]
 
 use std::fs;
@@ -127,26 +129,96 @@ fn the_extractor_reads_fences() {
     );
 }
 
-/// The first cell of every body row of the table under `### Kinds and their
-/// defaults`, without its backticks.
-fn kinds_table_first_cells(text: &str) -> Vec<String> {
+/// The path of `docs/<name>`.
+fn doc_path(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs")
+        .join(name)
+}
+
+/// The path of the guide to running flummux as an MCP server.
+fn guide_path() -> PathBuf {
+    doc_path("mcp.md")
+}
+
+/// The text of the guide to running flummux as an MCP server.
+fn guide_text() -> String {
+    fs::read_to_string(guide_path()).expect("docs/mcp.md")
+}
+
+/// The cells, trimmed, of every table row under `heading` whose first cell
+/// is in backticks, up to the next heading of the same or a higher level.
+fn table_rows(text: &str, heading: &str) -> Vec<Vec<String>> {
+    let level = heading.chars().take_while(|c| *c == '#').count();
     text.lines()
-        .skip_while(|line| *line != "### Kinds and their defaults")
+        .skip_while(|line| *line != heading)
         .skip(1)
-        .skip_while(|line| !line.starts_with('|'))
-        .take_while(|line| line.starts_with('|'))
-        .skip(2)
-        .map(|row| {
-            let cell = row.trim_start_matches('|').split('|').next().unwrap_or("");
-            cell.trim().trim_matches('`').to_string()
+        .take_while(|line| {
+            let depth = line.chars().take_while(|c| *c == '#').count();
+            !(depth > 0 && depth <= level && line[depth..].starts_with(' '))
         })
+        .filter(|line| line.starts_with('|'))
+        .map(|line| {
+            let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
+            inner
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .filter(|cells: &Vec<String>| cells[0].starts_with('`'))
         .collect()
+}
+
+/// The first block of kind `info` in `file` that opens after the line of
+/// `heading`. Panics naming the file and heading when there is none.
+fn first_block_under(file: &Path, heading: &str, info: &str) -> Block {
+    let text = fs::read_to_string(file).expect("readable markdown file");
+    let heading_line = text
+        .lines()
+        .position(|line| line == heading)
+        .unwrap_or_else(|| panic!("{}: no heading {heading:?}", file.display()));
+    fenced_blocks(file, &text)
+        .into_iter()
+        .find(|block| block.info == info && block.line > heading_line + 1)
+        .unwrap_or_else(|| panic!("{}: no `{info}` block under {heading:?}", file.display()))
 }
 
 #[test]
 fn kinds_table_names_every_kind() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/configuration.md");
-    let text = fs::read_to_string(path).expect("docs/configuration.md");
+    let text = fs::read_to_string(doc_path("configuration.md")).expect("docs/configuration.md");
+    let names: Vec<String> = table_rows(&text, "### Kinds and their defaults")
+        .iter()
+        .map(|row| row[0].trim_matches('`').to_string())
+        .collect();
     let expected: Vec<String> = CommandKind::ALL.iter().map(ToString::to_string).collect();
-    assert_eq!(kinds_table_first_cells(&text), expected);
+    assert_eq!(names, expected);
+}
+
+#[test]
+fn the_guides_tools_name_real_kinds() {
+    let rows = table_rows(&guide_text(), "## Tools");
+    assert!(
+        !rows.is_empty(),
+        "no tool rows under ## Tools in docs/mcp.md"
+    );
+    for row in &rows {
+        let kind = row.get(1).map_or("", |cell| cell.trim_matches('`'));
+        assert!(
+            CommandKind::from_name(kind).is_some(),
+            "docs/mcp.md: {} names {kind:?}, which is not a kind",
+            row[0]
+        );
+    }
+}
+
+#[test]
+fn the_guides_defaults_are_the_defaults() {
+    let block = first_block_under(&guide_path(), "### The defaults", "toml");
+    let config = flummux_config::parse(&block.text).expect("the defaults parse");
+    assert_eq!(
+        config.agents,
+        flummux_config::Agents::default(),
+        "{}",
+        block.at()
+    );
 }

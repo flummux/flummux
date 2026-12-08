@@ -332,6 +332,9 @@ for at least 1 ms so that reports split across two reads stay whole.
 
 ## Letting agents do more
 
+[mcp.md](mcp.md) says how to set an agent host up. This section is about the
+policy.
+
 AI agents are subject to a policy that is safe by default. They may create
 sessions, windows and panes, and type into, read, resize, scroll, break out and
 close panes they created. They may zoom a window when they created every pane
@@ -517,3 +520,4 @@ These are deliberately not built yet.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.
+- The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

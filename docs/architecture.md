@@ -161,8 +161,8 @@ for one, writes about two screens of cells. ED 3 and RIS, which drop the
 history, cost O(history). The server
 wraps it in an internal `Screen` trait: **no `vte` type appears outside
 `flummux-term`, and no `flummux-term` type outside the server's `screen`
-module**. The renderer, copy mode and the MCP "read pane" tool all go through
-`Screen`.
+module**. The renderer and `capture-pane` (from the command line or an agent)
+go through `Screen`, and copy mode will.
 
 `flummux-term` replaced `alacritty_terminal`. Golden files, written from
 alacritty before it was removed, pin the behaviour they shared; the places
@@ -260,7 +260,8 @@ reflowed, so a program told a size its screen lacks would be drawn wrong. This
 departs from tmux, which resizes hidden windows at once. The cost: a program
 in a hidden window keeps its old size until the window is shown, and is then
 told the final size once. A command that reads a pane's content or size
-(`capture-pane`, the MCP read tools of milestone 4) sees the applied size,
+(`capture-pane` and the listings, from the command line or an agent) sees the
+applied size,
 which for a pane in a hidden window is the size it was last given: at spawn,
 or when its window was last on show.
 
@@ -611,8 +612,9 @@ This rules out a whole class of deadlock and race bugs.
 
 Agent hosts launch `flummux mcp` as a subprocess
 (`{"command": "flummux", "args": ["mcp"]}`). The bridge connects to the server
-over the Unix socket. A build without the `mcp` feature has no bridge (see [The
-`mcp` feature](#the-mcp-feature)).
+over the Unix socket. [mcp.md](mcp.md) says how to set up a host. A build
+without the `mcp` feature has no bridge (see [The `mcp`
+feature](#the-mcp-feature)).
 
 - Supported by every MCP client.
 - No network port. The socket's file permissions are the access control.
@@ -774,11 +776,11 @@ warning = true                     # warn when agents are granted dangerous acti
      Concurrency), rendering coalesced when a backlog spans turns (a flood the
      state task keeps up with is still rendered once per read), and each client
      frame painted as one synchronized update.
-4. **CLI commands and the MCP bridge**, with policy enforcement and attribution
-   of MCP agents. The CLI already runs any parseable command line except
-   `detach-client` and `send-prefix` as the human who owns the socket
-   (milestone 3.2); this milestone adds scripting-oriented commands and the
-   agent path.
+4. **CLI commands and the MCP bridge (done):** the scripting commands, the
+   bridge and a tool for each command an agent can run, the `[agents]` policy
+   and attribution of agents, waiting on a pane's output, the confirmation
+   prompt and the floating boxes it is drawn in. Its known limitations are in
+   [mcp.md](mcp.md#known-limitations).
 5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,
    polish.**
 
