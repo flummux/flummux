@@ -4,9 +4,11 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
+mod buffers;
+
 use super::scan::Scanned;
 use super::target::TargetError;
-use super::{Binding, PanePattern, SendKey, lex};
+use super::{Binding, BufferBinding, PanePattern, SendKey, lex};
 use crate::command::{Axis, CaptureRange, Direction, LineBound, PaneTarget, WindowTarget};
 use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
@@ -107,9 +109,12 @@ pub(crate) enum CommandLineError {
     /// A `-F` value is not a format the command's rows can answer.
     #[error(transparent)]
     Format(#[from] FormatError),
-    /// `capture-pane` without `-p`, which would capture into a paste buffer.
-    #[error("capture-pane needs -p: flummux has no paste buffers, so it can only print")]
-    NoBuffers,
+    /// `capture-pane` without `-p`, which would capture into a paste buffer,
+    /// which flummux does not do.
+    #[error(
+        "capture-pane needs -p: flummux does not capture into a paste buffer, so it can only print"
+    )]
+    CaptureNeedsPrint,
 }
 
 /// What a command accepts and how its arguments become a binding.
@@ -196,7 +201,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 28] = [
+const SPECS: [Spec; 32] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -391,6 +396,34 @@ const SPECS: [Spec; 28] = [
         Spec {
             valued: &["-T"],
             ..plain("switch-client", Build::Fallible(build_switch_client))
+        },
+    ),
+    aliased(
+        "setb",
+        Spec {
+            switches: &["-a", "-w"],
+            valued: &["-b", "-n"],
+            positionals: 1,
+            ..plain("set-buffer", Build::Fallible(buffers::build_set_buffer))
+        },
+    ),
+    aliased(
+        "deleteb",
+        Spec {
+            valued: &["-b"],
+            ..fixed("delete-buffer", buffers::build_delete_buffer)
+        },
+    ),
+    aliased(
+        "lsb",
+        fixed("list-buffers", |_| Binding::Buffer(BufferBinding::List)),
+    ),
+    aliased(
+        "pasteb",
+        Spec {
+            switches: &["-d", "-p", "-r"],
+            valued: &["-b", "-s", "-t"],
+            ..plain("paste-buffer", Build::Fallible(buffers::build_paste_buffer))
         },
     ),
 ];
@@ -603,7 +636,7 @@ fn build_has_session(_: &Spec, scanned: &Scanned) -> Result<Binding, CommandLine
 /// `capture-pane -p [-e] [-S START] [-E END] [-t PANE]`.
 fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if !scanned.has("-p") {
-        return Err(CommandLineError::NoBuffers);
+        return Err(CommandLineError::CaptureNeedsPrint);
     }
     let bound = |flag, default| {
         scanned
@@ -1129,7 +1162,7 @@ mod tests {
         let error = |line: &str| parse_command(line).unwrap_err().to_string();
         assert_eq!(
             error("capture-pane"),
-            "capture-pane needs -p: flummux has no paste buffers, so it can only print"
+            "capture-pane needs -p: flummux does not capture into a paste buffer, so it can only print"
         );
         for bound in ["x", "+5", "--1", "1.5", "", "2147483648"] {
             assert_eq!(

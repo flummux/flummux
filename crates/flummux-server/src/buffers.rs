@@ -16,6 +16,10 @@ pub(crate) const MAX_BUFFER_BYTES: usize = 1_048_576;
 /// The most explicitly named buffers the store keeps.
 pub(crate) const MAX_NAMED_BUFFERS: usize = 256;
 
+/// What a paste types for each linefeed unless told otherwise: a carriage
+/// return, the Enter key, as tmux does.
+pub(crate) const PASTE_SEPARATOR: &str = "\r";
+
 /// What a terminal in bracketed paste mode expects before a paste.
 const PASTE_START: &[u8] = b"\x1b[200~";
 

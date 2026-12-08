@@ -400,7 +400,7 @@ fn push_octal(out: &mut String, byte: u8) {
 
 /// Writes `text` with each control character and backslash as the octal of
 /// its bytes.
-fn push_escaped(out: &mut String, text: &str) {
+pub(crate) fn push_escaped(out: &mut String, text: &str) {
     let mut buffer = [0; 4];
     for ch in text.chars() {
         if ch == '\\' || ch.is_control() {

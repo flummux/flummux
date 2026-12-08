@@ -11,7 +11,7 @@ mod output;
 
 use self::output::output;
 use super::request::human;
-use crate::bindings::{Binding, CommandLineError, parse_args};
+use crate::bindings::{Binding, BufferBinding, CommandLineError, parse_args};
 use crate::command::{
     Command, CommandError, Outcome, PaneFields, PaneScope, Requester, WindowScope,
 };
@@ -97,6 +97,11 @@ impl State {
                 let shown_on = self.latest_client_of(session);
                 Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)
             }
+            Binding::Buffer(BufferBinding::Set {
+                clipboard: true, ..
+            }) => self
+                .latest_client_of(focus.session)
+                .map_or(Requester::Cli(client), Requester::Attached),
             _ => Requester::Cli(client),
         };
         let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
@@ -120,7 +125,9 @@ impl State {
 /// The command `binding` stands for when it needs no focus, so it runs
 /// even with no session or with `$FLUMMUX_PANE` naming a pane that has gone.
 /// The lists of the whole server are among them, so a server with no
-/// sessions answers them with nothing rather than with `no sessions`.
+/// sessions answers them with nothing rather than with `no sessions`, and
+/// so are the paste buffer commands, which are server-wide, except a paste
+/// and a `set-buffer -w`, which need a pane and a session.
 fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
     match binding {
         Binding::SourceFile(path) => Some(Command::SourceFile {
@@ -138,6 +145,9 @@ fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
             scope: PaneScope::All,
             fields: PaneFields::written_by(format.as_ref()),
         }),
+        Binding::Buffer(buffer) if buffer.is_unaimed() => {
+            buffer.command(Requester::Cli(client), None)
+        }
         _ => None,
     }
 }
@@ -197,6 +207,59 @@ mod tests {
         ];
         for (binding, command) in table {
             assert_eq!(unaimed(&binding, client), command, "{binding:?}");
+        }
+    }
+
+    #[test]
+    fn buffer_commands_need_no_focus_but_a_paste_and_a_clipboard() {
+        let set = |clipboard| {
+            Binding::Buffer(BufferBinding::Set {
+                name: None,
+                text: "x".into(),
+                append: false,
+                clipboard,
+            })
+        };
+        let sets = Command::SetBuffer {
+            name: None,
+            text: "x".into(),
+            append: false,
+            clipboard: None,
+        };
+        let table = [
+            (set(false), Some(sets)),
+            (set(true), None),
+            (
+                Binding::Buffer(BufferBinding::Rename {
+                    name: None,
+                    new_name: "n".into(),
+                }),
+                Some(Command::RenameBuffer {
+                    name: None,
+                    new_name: "n".into(),
+                }),
+            ),
+            (
+                Binding::Buffer(BufferBinding::Delete(None)),
+                Some(Command::DeleteBuffer { name: None }),
+            ),
+            (
+                Binding::Buffer(BufferBinding::List),
+                Some(Command::ListBuffers),
+            ),
+            (
+                Binding::Buffer(BufferBinding::Paste {
+                    name: None,
+                    delete: false,
+                    bracket: true,
+                    separator: None,
+                    target: None,
+                }),
+                None,
+            ),
+        ];
+        for (binding, command) in table {
+            assert_eq!(unaimed(&binding, ClientId(1)), command, "{binding:?}");
         }
     }
 }

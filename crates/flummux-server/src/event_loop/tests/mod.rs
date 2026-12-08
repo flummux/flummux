@@ -722,6 +722,7 @@ mod agent;
 mod agent_actions;
 mod agent_input;
 mod agent_read;
+mod buffers;
 mod cli;
 mod clients;
 mod confirm;

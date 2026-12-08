@@ -62,7 +62,7 @@ async fn a_script_lists_and_captures_what_it_created_then_stops_the_server() {
     let no_p = h.script(&["capture-pane", "-t", "work"]).await;
     assert_eq!(no_p.status.code(), Some(1), "{}", stderr(&no_p));
     assert!(
-        stderr(&no_p).contains("flummux has no paste buffers"),
+        stderr(&no_p).contains("flummux does not capture into a paste buffer"),
         "{}",
         stderr(&no_p)
     );
