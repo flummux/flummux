@@ -665,9 +665,11 @@ command line: see
   kind in more than one list is an error naming both lists.
 - `request` means the user must confirm. The agent's action puts a prompt on the
   client you used last (any input, or attaching), on any session. The prompt
-  names the agent and the action. `y` allows that action once. `n` or Escape
-  refuses it, and so does no answer within `confirm-timeout`. With no client
-  attached the action is refused at once. Prompts come one at a time, in the
+  names the agent and the whole action, never cut. `y` allows that action
+  once. An action too long to show in full in a prompt, or a prompt that does
+  not fit your screen, is refused without asking. `n` or Escape refuses it,
+  and so does no answer within `confirm-timeout`. With no client attached the
+  action is refused at once. Prompts come one at a time, in the
   order the agents asked. The action is checked again when it runs, so a reload
   that now denies the kind, or a pane that has closed, refuses it. The agent is
   told only that you refused, did not answer, or could not be asked. A paste
@@ -685,8 +687,8 @@ command line: see
 - `config.reload` is denied by default and can only be put in `request`, never
   in `allow`: reloading can change the policy, so agents must never run it
   unconfirmed. Listing it in `allow` is an error. In `request` it is
-  confirmed by the user each time, and the prompt shows the end of the
-  file's path. Listing it in `deny` is accepted. It never produces a warning.
+  confirmed by the user each time, and the prompt shows the file's full
+  path. Listing it in `deny` is accepted. It never produces a warning.
 - `pane-limit` (default 32) is the most panes one agent may have created and
   still open at once. At the limit `session.new`, `window.new` and
   `pane.split` are denied with `agents may not own more panes at once than
@@ -698,9 +700,9 @@ command line: see
   agents create none. The lists do not lift it, and no value means unlimited:
   to lift it in practice, set a large number such as `pane-limit = 1000`.
 - `confirm-timeout` (default 30000) is how many milliseconds you have to answer
-  a confirmation prompt. The time starts when the prompt is put on your client,
-  not when the agent asks, so a prompt waiting its turn behind another is not
-  timed until then. No answer in time refuses the action. It must be from 5000
+  a confirmation prompt. The time starts when the prompt shows on your client,
+  not when the agent asks, so a prompt waiting its turn behind another prompt
+  or a message box is not timed until then. No answer in time refuses the action. It must be from 5000
   to 600000 (5 seconds to 10 minutes).
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous

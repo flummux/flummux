@@ -86,13 +86,17 @@ By default:
   (`input = "own-panes"`). A refusal names the `input` setting that made it.
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, puts a prompt on the client you used last. It names the
-  agent and the action. `y` allows that action once. `n` or Escape refuses it,
-  and so does no answer within `[agents] confirm-timeout`. With no client
-  attached it is refused at once. A paste never answers a prompt.
+  agent and the whole action, never cut: what it types, the command it runs
+  and any name or text it carries. `y` allows that action once. An action too
+  long to show in full in a prompt, or a prompt that does not fit your
+  screen, is refused without asking. `n` or Escape refuses it, and so does no
+  answer within `[agents] confirm-timeout`, timed from when the prompt shows.
+  With no client attached it is refused at once. A paste never answers a
+  prompt.
 - `config.reload` (the `source-file` command) can never be allowed
   unconfirmed, because a reload can change the policy. Listing it in `allow`
   is a config error. In `request` it is confirmed each time, and the prompt
-  shows the end of the file's path.
+  shows the file's full path.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,

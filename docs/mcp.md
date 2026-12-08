@@ -208,7 +208,10 @@ is a rounded box over the panes of one client:
 ╰─ y allow once · n or Esc deny ─╯
 ```
 
-One line names each action, then who asked. The prompt goes to the attached
+One line names each action, then who asked. An action is shown whole, never
+cut: the text it types, the command it runs, a name or a path. One too long to
+show in full in a prompt is denied without asking, and so is one whose prompt
+does not fit the asked client's screen. The prompt goes to the attached
 client that sent input or attached most recently, of any session. Any input
 counts, a click or a focus report included. Prompts come one at a time, in the
 order the agents asked. A key answers only after 0.5 seconds, so one you were
@@ -222,10 +225,12 @@ already typing does not, and a paste never answers.
 The agent is told which. Its error reads `pane.kill denied: ` and then one of
 `the user refused it`, `the user did not answer within [agents]
 confirm-timeout`, `needs the user's confirmation, and no client is attached
-to ask` or `the prompt closed before the user answered`. An agent should not
-ask again after a refusal unless you ask it to. `confirm-timeout` is in
-milliseconds, from 5000 to 600000, and runs from when the prompt is put on
-your screen, not from when the agent asked.
+to ask`, `too long to show the user in a prompt`, `the prompt does not fit
+the user's screen` or `the prompt closed before the user answered`. An agent
+should not ask again after a refusal unless you ask it to. `confirm-timeout`
+is in milliseconds, from 5000 to 600000, and runs from when the prompt is
+shown on your screen, not from when the agent asked: a prompt waiting behind
+another prompt or a message box is not timed until it shows.
 
 ### A locked-down agent
 
@@ -251,8 +256,8 @@ or `"any"`. `pane.input` is not in the lists: naming it there is an error.
 
 `source-file` reloads the config, which can change the very policy that
 governs the agent, so it is never allowed outright. It can be put in
-`request` and then needs your `y` each time, and the prompt shows the end of
-the file's path. The call returns once the file has been read and applied,
+`request` and then needs your `y` each time, and the prompt shows the file's
+full path. The call returns once the file has been read and applied,
 or with why it was not, so the agent's next call runs under the new policy.
 This is refused when the config loads:
 
@@ -341,6 +346,9 @@ a sandbox keeps a shell off the socket. See
   can delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
 - A prompt is asked on one client and is not moved when that client leaves.
+- A prompt waiting behind a message box that stays until a key
+  (`display-time = 0`) is not timed until the message closes, so a capture
+  or a listing it asks about holds the agent's connection until then.
 - A reload to `request = ["pane.read"]` ends running waits, an agent's own
   panes included.
 - A paste that begins while the client has no focus can, once the client

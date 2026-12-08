@@ -155,7 +155,7 @@ with is held for `escape-time`.
 | `deny` | array of kind names | `[]` | agents are refused these |
 | `input` | string | `"own-panes"` | `"own-panes"`, `"confirm"` or `"any"` |
 | `pane-limit` | integer | `32` | the most panes you may have created and still open at once, counted per bridge connection (see [the policy, from your side](#the-policy-from-your-side)). 0: you may create none |
-| `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it is put on their client; no answer refuses it. 5000 to 600000 |
+| `confirm-timeout` | integer | `30000` | milliseconds the person has to answer a prompt about your request, counted from when it shows on their client; no answer refuses it. 5000 to 600000 |
 | `warning` | boolean | `true` | warn when the config grants dangerous actions |
 
 ## Grammars
@@ -287,10 +287,12 @@ several bridges. Do not reconnect or start more bridges to get round it.
 What the lists mean for you:
 
 - `allow`: you may run the kind.
-- `request`: the user must confirm. A prompt naming you and the action is put
-  on the client they used last. `y` allows that action once. `n`, Escape or no
-  answer within `confirm-timeout` refuses it, and with no client attached it is
-  refused at once. You are told only that the user refused, did not answer, or
+- `request`: the user must confirm. A prompt naming you and the whole action
+  is put on the client they used last. `y` allows that action once. `n`,
+  Escape or no answer within `confirm-timeout` refuses it, and with no client
+  attached it is refused at once. An action too long to show in full in a
+  prompt, which holds 1024 characters with its heading and your name, is
+  refused without asking: send less in one call. You are told only that the user refused, did not answer, or
   could not be asked. Do not retry a refused action unasked. A
   `wait-for-output` the user confirms starts only after their `y`. If a
   reload means a running wait would need confirming, it ends with
