@@ -400,8 +400,7 @@ async fn a_refused_keystroke_before_the_last_pane_exits_reports_no_error() {
     let mut rx = rig.create(1).await;
     rig.input(1, b"x").await;
     rig.input(1, b"y").await;
-    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
-        .await;
+    rig.send(process_exit(PANE)).await;
     loop {
         match recv(&mut rx).await {
             ServerMessage::Detached { reason } => {

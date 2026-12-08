@@ -98,8 +98,8 @@ impl State {
                 self.pane_read(pane, bytes, next);
                 Flow::Continue
             }
-            StateMsg::Pane(PaneEvent::Exited { pane }) => {
-                removed_if(self.tracking_focus(|state| state.process_exited(pane)))
+            StateMsg::Pane(PaneEvent::Exited { pane, exit }) => {
+                removed_if(self.tracking_focus(|state| state.process_exited(pane, exit)))
             }
             StateMsg::PaneStarted { pane, result } => {
                 removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))

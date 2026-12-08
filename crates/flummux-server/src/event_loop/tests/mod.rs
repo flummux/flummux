@@ -11,7 +11,7 @@ use flummux_config::Table;
 use super::*;
 use crate::bindings::KeyTable;
 use crate::clock::Clock;
-use crate::model::PaneId;
+use crate::model::{PaneExit, PaneId};
 use crate::outbox::{self, OutboxReceiver};
 use crate::pty::{INPUT_BACKLOG, NextRead, SpawnSpec};
 use crate::render::PULSE_TICKS;
@@ -371,6 +371,14 @@ async fn first_frame(rx: &mut OutboxReceiver) -> FrameUpdate {
     let first = frame(rx).await;
     assert!(first.full, "the first frame after attaching is full");
     first
+}
+
+/// `pane`'s process exited with status 0.
+pub(super) fn process_exit(pane: PaneId) -> StateMsg {
+    StateMsg::Pane(PaneEvent::Exited {
+        pane,
+        exit: PaneExit::Status(0),
+    })
 }
 
 fn new_session(attach: bool) -> ClientMessage {

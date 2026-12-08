@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use flummux_protocol::{Cell, Size};
@@ -113,6 +115,36 @@ id_type!(
     AgentId(u64),
     "agent "
 );
+
+/// How a pane's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PaneExit {
+    /// It exited with this status.
+    Status(i32),
+    /// This signal killed it.
+    Signal(i32),
+    /// Its status could not be read.
+    Unknown,
+}
+
+impl PaneExit {
+    /// How the process whose wait gave `wait` ended.
+    pub(crate) fn of(wait: std::io::Result<ExitStatus>) -> PaneExit {
+        let Ok(status) = wait else {
+            return PaneExit::Unknown;
+        };
+        status
+            .code()
+            .map(PaneExit::Status)
+            .or_else(|| status.signal().map(PaneExit::Signal))
+            .unwrap_or(PaneExit::Unknown)
+    }
+
+    /// Whether the process failed: anything but an exit with status 0.
+    pub(crate) fn failed(self) -> bool {
+        self != PaneExit::Status(0)
+    }
+}
 
 /// A pane: a process on a PTY and the screen its output builds.
 pub(crate) struct Pane {
@@ -499,6 +531,14 @@ mod tests {
             dropped.record(6, t0 + REPLY_DROP_LOG_EVERY + Duration::from_secs(1)),
             None
         );
+    }
+
+    #[test]
+    fn only_a_zero_status_is_not_a_failure() {
+        assert!(!PaneExit::Status(0).failed());
+        for exit in [PaneExit::Status(1), PaneExit::Signal(9), PaneExit::Unknown] {
+            assert!(exit.failed(), "{exit:?}");
+        }
     }
 
     #[test]

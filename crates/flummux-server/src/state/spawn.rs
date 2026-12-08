@@ -9,7 +9,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{DroppedReplies, Highlight, Pane, PaneId, SessionId, visible_label};
+use crate::model::{DroppedReplies, Highlight, Pane, PaneExit, PaneId, SessionId, visible_label};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -169,11 +169,12 @@ impl State {
         ended
     }
 
-    /// Closes `pane`, whose process exited. A client owed a reply for its
-    /// start is answered with success first: the exit can arrive before the
-    /// start's result, and only a process that started can exit. Returns
-    /// whether its session ended.
-    pub(crate) fn process_exited(&mut self, pane: PaneId) -> bool {
+    /// Closes `pane`, whose process exited as `exit` says. A client owed a
+    /// reply for its start is answered with success first: the exit can
+    /// arrive before the start's result, and only a process that started
+    /// can exit. Returns whether its session ended.
+    pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
+        tracing::debug!(%pane, ?exit, "pane's process exited");
         self.answer_start(pane, Ok(()));
         self.pane_exited(pane)
     }
@@ -468,7 +469,7 @@ mod tests {
     #[test]
     fn a_start_for_a_pane_that_exited_first_is_dropped() {
         let (mut h, _rx) = viewing_a_held_split(false);
-        assert!(!h.state.process_exited(P1));
+        assert!(!h.state.process_exited(P1, PaneExit::Status(0)));
         assert!(!h.start(P1));
         assert!(h.state.locate(P1).is_none());
     }
