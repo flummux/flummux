@@ -1,7 +1,8 @@
 //! `split-window`: splits a pane and starts a command in the new pane.
 
+use super::params::SplitDirection;
 use crate::tools::ReplyKind;
-use flummux_protocol::{AgentRequest, SplitAxis};
+use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ pub(crate) struct Params {
     /// `split-window -v`), "horizontal" to its right (tmux `split-window -h`).
     /// Defaults to "vertical".
     #[serde(default)]
-    direction: Direction,
+    direction: SplitDirection,
     /// The program to run in the new pane and its arguments, like
     /// `["vim", "notes.txt"]`. It is run directly, not through a shell, as the
     /// user who owns the flummux server, and must not be empty. Defaults to
@@ -35,18 +36,6 @@ pub(crate) struct Params {
     focus: bool,
 }
 
-/// Where the new pane goes.
-#[derive(Default, Deserialize, JsonSchema)]
-#[schemars(crate = "rmcp::schemars")]
-#[serde(rename_all = "lowercase")]
-enum Direction {
-    /// Below the pane being split.
-    #[default]
-    Vertical,
-    /// To the right of the pane being split.
-    Horizontal,
-}
-
 target_params!(Params => Pane);
 
 spawn_tool!(
@@ -60,10 +49,7 @@ spawn_tool!(
     |target, params, command, cwd| {
         Ok(AgentRequest::SplitPane {
             pane: target,
-            axis: match params.direction {
-                Direction::Vertical => SplitAxis::TopBottom,
-                Direction::Horizontal => SplitAxis::LeftRight,
-            },
+            axis: params.direction.axis(),
             command,
             cwd,
             focus: params.focus,

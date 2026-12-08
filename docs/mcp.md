@@ -101,6 +101,7 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `zoom-pane` | `pane.zoom` | `target` (a window) | Allowed when the agent created every pane the zoom hides, or the zoomed pane when zooming out |
 | `scroll-pane` | `pane.scroll` | `target`, `lines` | Allowed on panes the agent created |
 | `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus` |
+| `join-pane` | `pane.join` | `target`, `beside`, `direction`, `focus` | Allowed on panes the agent created, beside any pane. `focus` also needs `pane.focus` and `window.focus` |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window |
 
