@@ -632,8 +632,9 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 
 ## Agent policy
 
-`[agents]` decides what AI agents may do through the agent interface. It does
-not cover the command line: see
+`[agents]` decides what AI agents may do through the agent interface, the MCP
+bridge, `flummux mcp` ([how to set it up](mcp.md)). It does not cover the
+command line: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,

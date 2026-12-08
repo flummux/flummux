@@ -1,0 +1,335 @@
+# flummux as an MCP server
+
+This guide is for a person who wants an AI agent to work in flummux. The
+agent's host (an editor, a chat client or a coding agent that speaks the
+Model Context Protocol) starts `flummux mcp`, and the agent gets tools to
+create sessions, windows and panes, type into them, read what they show, wait
+for what they print, and close them. You, at the keyboard, see the same panes
+and keep control: a policy in your config says what the agent may do, and
+asks you first when you want it to.
+
+The policy is the `[agents]` table. This guide shows how to use it. The
+reference, with every kind and its default, is in
+[configuration.md](configuration.md#agent-policy). If you are an AI agent
+asked to edit a config, read [config-for-agents.md](config-for-agents.md).
+
+## Setting it up
+
+Add flummux to the host's list of MCP servers as a command that talks over
+standard input and output:
+
+```json
+{"command": "flummux", "args": ["mcp"]}
+```
+
+Use a full path for `command` if `flummux` is not on the host's `PATH`. Where
+the entry goes, and what the file around it looks like, is the host's own
+business: see its documentation.
+
+What the bridge connects to depends on where the host runs it.
+
+- Outside a flummux pane, it connects to the default server, and starts one if
+  none runs. A server with no session stays up while the bridge is connected.
+- Inside a pane, it connects to that pane's own server (`$FLUMMUX` names it)
+  and never starts one.
+
+`-L NAME` picks a server of its own: `["-L", "agent", "mcp"]` talks to the
+server called `agent`, and starts it if needed. This is the way to pin a
+policy, because that server reads the config you give it and nothing else
+shares it. `-f FILE` names the config file, but it is read only when the
+bridge starts the server. A server that is already running keeps the policy it
+loaded, so `-f` alone does not pin the policy: pair it with a `-L` name that
+nothing else has started.
+
+The bridge writes its logs to stderr, at `warn` unless `FLUMMUX_LOG` says
+otherwise. Standard output carries only MCP.
+
+To see what the agent does, attach to the same server: `flummux attach`, with
+the same `-L` name if you gave one. A pane an agent created has a highlight
+border, and a pane an agent types into pulses for 3 seconds. The server logs
+one line in its log file for every command an agent runs, with the agent, its
+label, the kind, the target and whether it was allowed, denied or failed.
+
+## Targets and FLUMMUX_PANE
+
+Tools name what they act on by id, in the form the listings show: `%3` for a
+pane, `@2` for a window, `$0` for a session. Find them with `list-panes`,
+`list-windows` and `list-sessions`. A tool's result is structured content,
+and the same JSON as text.
+
+A missing `target` is the pane the agent itself runs in, or the window or
+session that holds it. The agent did not create that pane, so the tools that
+only work on an agent's own panes refuse it by default. Name a pane the agent
+created instead.
+
+The agent's pane is the one `$FLUMMUX_PANE` names, and only when `$FLUMMUX`
+names the same server as the bridge connects to (so `-L other` inside a pane
+has none). The bridge keeps it if that pane exists at its first tool call.
+With none, a call without a target fails with
+`no target pane: this agent was not started inside a pane`.
+
+## Tools
+
+A refusal is a tool error reading `<kind> denied: <reason>`. Tools that only
+read are annotated as read-only for the host. The tables give each tool's
+kind (the name `[agents]` uses), what it takes in brief, and what the default
+policy does with it. A tool that takes a `target` also works without one: see
+the section above.
+
+### Create
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `new-session` | `session.new` | `name`, `command`, `cwd` | Allowed. Starts a detached session of 80 by 24 and returns its ids |
+| `new-window` | `window.new` | `target` (a session), `command`, `cwd`, `focus` | Allowed. `focus` also needs `window.focus`, denied by default |
+| `split-window` | `pane.split` | `target`, `direction` (`vertical` or `horizontal`), `command`, `cwd`, `focus` | Allowed. `focus` also needs `pane.focus`, denied by default |
+
+`command` is a program and its arguments, run directly (not through a shell)
+as you. It defaults to your default command. `cwd` is an absolute path.
+
+### Arrange
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `select-pane` | `pane.focus` | `target`, `step` (`up`, `down`, `left`, `right`, `next`, `previous`, `last`) | Denied: it moves what you see |
+| `select-window` | `window.focus` | `target` | Denied: it moves what you see |
+| `resize-pane` | `pane.resize` | `target`, `direction`, `cells` | Allowed on panes the agent created |
+| `zoom-pane` | `pane.zoom` | `target` (a window) | Allowed when the agent created every pane the zoom hides, or the zoomed pane when zooming out |
+| `scroll-pane` | `pane.scroll` | `target`, `lines` | Allowed on panes the agent created |
+| `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus` |
+| `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
+| `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window |
+
+### Type
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `send-keys` | `pane.input` | `target`, `keys` (a list of `{"text": ...}` or `{"key": ...}`) | Governed by `input`, not the lists: allowed on panes the agent created |
+
+`text` is typed exactly as given. `key` is one key by its tmux name, such as
+`Enter`, `C-c` or `Up`. The list is typed whole or not at all.
+
+### Read and wait
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `capture-pane` | `pane.read` | `target`, `start`, `end`, `styles` | Allowed on panes the agent created |
+| `wait-for-output` | `pane.read` | `target`, `pattern`, `quiet`, `until_exit`, `timeout` | Allowed on panes the agent created |
+| `list-sessions` | `server.list` | none | Allowed |
+| `list-windows` | `server.list` | `target` (a session), `all` | Allowed |
+| `list-panes` | `server.list` | `target` (a window or session), `all` | Allowed |
+
+The listings show every session, window and pane, a person's included: ids,
+names, sizes, titles, how many clients are attached to each session,
+foreground command names, process ids, history sizes and the agent that
+created each pane. They do not show what a pane displays.
+`capture-pane` takes lines as tmux does: 0 is the screen's first row, a
+negative number counts into history, and `"-"` is the oldest history line for
+`start` or the last row for `end`.
+
+### Manage
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `kill-pane` | `pane.kill` | `target` | Allowed on panes the agent created |
+| `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
+| `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
+| `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |
+| `detach-client` | `client.detach` | `target` (a session) | Denied |
+| `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
+| `kill-server` | `server.kill` | none | Denied |
+
+`display-message` shows on the bottom row of every client attached to the
+session, or in a box over the panes when the text is too long for the row. It
+and `detach-client` are errors when no client is attached.
+
+## The [agents] policy
+
+The policy has three lists of kinds, `allow`, `request` and `deny`, and a few
+settings. A kind in `allow` is allowed on every pane, `deny` refuses it on
+every pane, and `request` asks you first. A kind in none of them gets its
+default, which the tables above and the
+[kinds table](configuration.md#kinds-and-their-defaults) give. `[agents]`
+restricts agents only: your keys and the command line are never checked.
+
+### The defaults
+
+```toml
+[agents]
+allow = []
+request = []
+deny = []
+input = "own-panes"
+pane-limit = 32
+confirm-timeout = 30000
+warning = true
+```
+
+This lets an agent create sessions, windows and panes, list everything the
+server has, and type into, read, resize, scroll, break out, zoom and close the
+panes it created. It may rename or close a session or window only when it
+created every pane in it. It may not touch a pane it did not create, move
+your focus, show text on your screen, detach you, reload the config or stop
+the server. It may own 32 panes at once.
+
+### An agent that may read every pane
+
+```toml
+[agents]
+allow = ["pane.read"]
+```
+
+Now `capture-pane` and `wait-for-output` work on any pane, yours included.
+Panes can show secrets, so the server warns when it loads this:
+`agents may run dangerous actions: pane.read (set warning = false in [agents]
+to hide this)`, all on one line. `warning = false` hides it.
+
+### An agent that must ask before closing anything
+
+```toml
+[agents]
+request = ["pane.kill", "window.kill", "session.kill"]
+confirm-timeout = 60000
+```
+
+A kind in `request` asks on every pane, the agent's own included. The prompt
+is a rounded box over the panes of one client:
+
+```text
+╭─ Confirm ──────────────────────╮
+│ An agent asks to run:          │
+│ kill-pane %3 (zsh)             │
+│ Asked by agent 0 claude        │
+╰─ y allow once · n or Esc deny ─╯
+```
+
+One line names each action, then who asked. The prompt goes to the attached
+client that sent input or attached most recently, of any session. Any input
+counts, a click or a focus report included. Prompts come one at a time, in the
+order the agents asked. A key answers only after 0.5 seconds, so one you were
+already typing does not, and a paste never answers.
+
+- `y` allows the action once. It is checked again when it runs, so a reload
+  that now denies it, or a pane that has closed, refuses it.
+- `n`, Escape, no answer within `confirm-timeout`, or the asked client
+  leaving denies it. With no client attached, it is denied at once.
+
+The agent is told which. Its error reads `pane.kill denied: ` and then one of
+`the user refused it`, `the user did not answer within [agents]
+confirm-timeout`, `needs the user's confirmation, and no client is attached
+to ask` or `the prompt closed before the user answered`. An agent should not
+ask again after a refusal unless you ask it to. `confirm-timeout` is in
+milliseconds, from 5000 to 600000, and runs from when the prompt is put on
+your screen, not from when the agent asked.
+
+### A locked-down agent
+
+```toml
+[agents]
+deny = [
+  "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
+  "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill",
+  "window.kill", "session.rename", "window.rename",
+]
+pane-limit = 0
+```
+
+This agent may list and nothing more. It owns no pane, so `send-keys` types
+nowhere under `input = "own-panes"`. A listing still shows names, titles and
+command names, so a person's work is visible to it.
+
+### Typing and reloading
+
+`input` decides which panes `send-keys` types into: `"own-panes"` (the
+default), `"confirm"` (own panes allowed, others ask you, as `request` does)
+or `"any"`. `pane.input` is not in the lists: naming it there is an error.
+
+`source-file` reloads the config, which can change the very policy that
+governs the agent, so it is never allowed outright. It can be put in
+`request` and then needs your `y` each time, and the prompt shows the end of
+the file's path. This is refused when the config loads:
+
+```toml-invalid
+[agents]
+allow = ["config.reload"]
+```
+
+## Ownership
+
+An agent owns the panes it created, also after `break-pane` moves one and
+after a reload. A session or window is judged by every pane in it: one pane
+the agent did not create makes it someone else's. `pane-limit` counts a pane
+from its creation, per agent.
+
+One bridge connection is one agent. A restarted bridge is a new agent: it no
+longer owns its predecessor's panes, which keep running. The label shown in
+`list-panes` is the MCP client's own name, cut to 32 characters.
+
+## Cancelling and waiting
+
+Calls overlap. A capture or a listing holds the connection until its reply is
+written, even while a prompt asks to confirm it (under
+`request = ["pane.read"]`), so a cancel sent behind it is not read until the
+prompt ends: answer it, or wait for `confirm-timeout`. Other replies that wait
+(a pane's start, a wait, a confirmation of another kind) do not hold it.
+
+When a host cancels a call (MCP `notifications/cancelled`), the waiting request
+is answered `request cancelled`, and its prompt, if it had one, is taken down
+(except a capture's prompt, which cannot be cancelled).
+Nothing is undone: a pane that was starting still starts. Each agent may have
+at most 32 requests waiting. The 33rd fails with `too many requests waiting
+for a reply, at most 32 at once: cancel one or wait for one to be answered`.
+
+`wait-for-output` takes a `pattern` (a regular expression of at most 1,024
+bytes), `quiet` (seconds with nothing printed), `until_exit` (the command in
+the foreground exits), and a `timeout` in seconds (default 30, at most 600).
+Give at least one of the first three. It returns `{ended, text, cut}`. `ended`
+is one of `pattern`, `quiet`, `exit`, `timeout` and `pane-closed`, and a
+timeout is an answer, not an error. `text` is what the program printed after
+the call, at most 64 KiB, and `cut` says the start was dropped. Under
+`request = ["pane.read"]` a wait asks first and starts after your `y`. A
+reload keeps a running wait only if the new policy allows it outright.
+
+If the server goes away while a call waits, the agent is told `the flummux
+server went away before answering: the call may or may not have taken effect`.
+
+## Without the mcp feature
+
+The bridge is a default feature. A build without it does not include the MCP
+SDK:
+
+```sh
+cargo build --release --locked -p flummux --no-default-features
+```
+
+`flummux mcp` then fails with `flummux: this build has no MCP support; rebuild
+flummux with its default features (or --features mcp) to get it`. The
+`[agents]` table and the server are the same, and such a server serves a
+bridge from a full build.
+
+## What the policy does not cover
+
+The policy governs what an agent does through its tools. It does not govern
+the `flummux` command line, `$FLUMMUX_PANE` in every pane's environment, or
+what a program in a pane does, so an agent with a shell can run commands as
+you. Deny `flummux` in the agent's own permission system, and know that only
+a sandbox keeps a shell off the socket. See
+[what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
+
+## Known limitations
+
+- An agent has no identity across a bridge restart.
+- `pane-limit` counts per connection, not per host.
+- Only stdio is served, not HTTP.
+- Tools take ids, not names or tmux targets.
+- No tool attaches a person's client. There are no paste buffers, no copy mode
+  and no status bar yet.
+- A wait reads what was printed, not the screen, so a full-screen program
+  comes as fragments: use `quiet`, then `capture-pane`.
+- A match longer than 4 KiB across turns may be missed, and text that scrolls
+  out of the kept 64 KiB in a flood may never be searched.
+- `until_exit` misses a command shorter than its 100 ms check.
+- A prompt is asked on one client and is not moved when that client leaves.
+- A reload to `request = ["pane.read"]` ends running waits, an agent's own
+  panes included.
+- The policy is not a sandbox.

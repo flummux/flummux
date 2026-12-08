@@ -4,7 +4,8 @@ You are an AI agent. A user asked you to read, write or fix their flummux
 config. This page is what you need, in the order you need it. Facts here are
 checked against the code. The long-form reference is
 [configuration.md](configuration.md); the task-based guide for people is
-[config-guide.md](config-guide.md).
+[config-guide.md](config-guide.md). How an agent host runs flummux's tools is
+in [mcp.md](mcp.md).
 
 ## Rules you must follow
 

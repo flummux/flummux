@@ -15,8 +15,9 @@ tmux-style default keys, the TOML config with reload, mouse, scrollback, and
 it), with commands for scripts that list, rename and kill sessions and windows,
 list panes, capture a pane's text and stop the server, and the MCP bridge
 (`flummux mcp`), through which an agent host drives flummux under the `[agents]`
-policy, with tools for the multiplexer's actions, for typing into panes and for
-reading them.
+policy, with tools for the multiplexer's actions, for typing into panes, for
+reading them and for waiting on a pane's output, and with a prompt that asks
+you before an action the policy lists in `request`.
 
 Not built yet: copy mode, the status bar, `choose-tree` and `join-pane`
 (milestone 5). See the [milestones](docs/architecture.md#milestones).
@@ -89,12 +90,24 @@ translates common `.tmux.conf` lines. The [reference](docs/configuration.md)
 lists every option. If you want an AI agent to edit your config, point it at
 [docs/config-for-agents.md](docs/config-for-agents.md).
 
+## Agents
+
+Add flummux to your agent host's MCP servers:
+
+```json
+{"command": "flummux", "args": ["mcp"]}
+```
+
+What the agent may do is the `[agents]` table in your config, safe by default.
+[docs/mcp.md](docs/mcp.md) has the tools, the policy and examples.
+
 ## Documentation
 
 - [docs/config-guide.md](docs/config-guide.md): configure flummux by task.
 - [docs/configuration.md](docs/configuration.md): every option, key and default.
 - [docs/config-for-agents.md](docs/config-for-agents.md): for an AI agent
   editing a config.
+- [docs/mcp.md](docs/mcp.md): flummux as an MCP server for an agent host.
 - [docs/architecture.md](docs/architecture.md): design and milestones.
 - [contrib/nvim/README.md](contrib/nvim/README.md): the Neovim plugin.
 
