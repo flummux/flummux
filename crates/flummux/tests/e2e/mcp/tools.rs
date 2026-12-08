@@ -4,7 +4,7 @@
 
 use tokio::time::timeout;
 
-use super::{SPLIT_FIRST, assert_made, assert_tool_error, start_session};
+use super::{SPLIT_FIRST, assert_made, assert_ok, assert_tool_error, start_session};
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
@@ -44,11 +44,6 @@ const KILL_SERVER_DENIED: &str =
     "server.kill denied: agents may not stop the server unless allowed in [agents] allow";
 /// A tool result that succeeded with nothing to say.
 const DONE: &str = r#""structuredContent":{}"#;
-
-/// Asserts that `response` is a tool result that succeeded.
-fn assert_ok(response: &str) {
-    assert!(response.contains(r#""isError":false"#), "{response}");
-}
 
 /// The structured content of a tool result.
 fn structured(response: &str) -> &str {
