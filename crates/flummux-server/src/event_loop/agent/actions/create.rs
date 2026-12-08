@@ -28,7 +28,7 @@ pub(super) fn split(
 }
 
 /// The axis `axis` names.
-fn along(axis: SplitAxis) -> Axis {
+pub(super) fn along(axis: SplitAxis) -> Axis {
     match axis {
         SplitAxis::LeftRight => Axis::LeftRight,
         SplitAxis::TopBottom => Axis::TopBottom,

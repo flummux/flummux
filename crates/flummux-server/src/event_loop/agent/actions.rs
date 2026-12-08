@@ -1,10 +1,10 @@
 //! The action requests an agent sends (issue #16): splitting, creating,
-//! selecting, resizing, zooming, scrolling, breaking, killing and renaming
-//! panes, windows and sessions, showing a message, detaching clients,
+//! selecting, resizing, zooming, scrolling, breaking, joining, killing and
+//! renaming panes, windows and sessions, showing a message, detaching clients,
 //! stopping the server and sourcing a file. Each maps to the [`Command`] it
 //! stands for, and its outcome to the reply the agent gets.
 
-use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep};
+use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
 use super::{Reply, unmapped};
 use crate::command::{
@@ -98,6 +98,12 @@ pub(super) fn answer(
                 direction,
                 cells,
             } => pane_id(pane).map(|pane| resize(pane, direction, cells)),
+            AgentRequest::JoinPane {
+                pane,
+                beside,
+                axis,
+                focus,
+            } => pane_id(pane).map(|pane| join(pane, beside, axis, focus)),
             AgentRequest::KillServer => Ok(Command::KillServer),
             AgentRequest::SourceFile { path } => Ok(Command::SourceFile {
                 path,
@@ -151,6 +157,17 @@ fn resize(pane: PaneId, direction: PaneDirection, cells: u16) -> Command {
         pane,
         direction: towards(direction),
         cells,
+    }
+}
+
+/// The command that moves `pane` beside the pane with id `beside`, right of
+/// it or below it as `axis` says.
+fn join(pane: PaneId, beside: u32, axis: SplitAxis, focus: bool) -> Command {
+    Command::JoinPane {
+        pane,
+        beside: PaneId(beside),
+        axis: create::along(axis),
+        focus,
     }
 }
 
@@ -265,7 +282,8 @@ fn reply_to(
             | CommandKind::KillWindow
             | CommandKind::RenameSession
             | CommandKind::RenameWindow
-            | CommandKind::KillServer,
+            | CommandKind::KillServer
+            | CommandKind::JoinPane,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
         (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
