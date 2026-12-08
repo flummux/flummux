@@ -145,6 +145,11 @@ command_kinds! {
     BufferRead(ListBuffers) => "buffer.read", OwnPanes;
     /// [`Command::JoinPane`].
     JoinPane => "pane.join", OwnPanes;
+    /// Rearranging every pane of a window: [`Command::SelectLayout`] and
+    /// [`Command::RotateWindow`].
+    WindowLayout(SelectLayout, RotateWindow) => "window.layout", OwnPanes;
+    /// [`Command::SwapPane`].
+    SwapPane => "pane.swap", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -191,8 +196,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope,
-        WindowTarget,
+        Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
+        WindowScope, WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -313,6 +318,37 @@ mod tests {
                     table: "t".into(),
                 },
                 CommandKind::SwitchClient,
+            ),
+        ];
+        for (command, kind) in cases {
+            assert_eq!(command.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn kind_of_arrange_commands() {
+        let cases = [
+            (
+                Command::SelectLayout {
+                    window: WindowId(0),
+                    choice: LayoutChoice::Next,
+                },
+                CommandKind::WindowLayout,
+            ),
+            (
+                Command::SwapPane {
+                    pane: PaneId(0),
+                    with: PaneId(1),
+                    focus: true,
+                },
+                CommandKind::SwapPane,
+            ),
+            (
+                Command::RotateWindow {
+                    window: WindowId(0),
+                    down: false,
+                },
+                CommandKind::WindowLayout,
             ),
         ];
         for (command, kind) in cases {

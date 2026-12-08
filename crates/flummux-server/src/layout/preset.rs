@@ -38,16 +38,12 @@ impl Layout {
     /// Applies the preset `choice` names. With none to apply (a re-apply
     /// before any preset), nothing changes.
     pub(crate) fn select(&mut self, choice: LayoutChoice, main: MainPane) {
+        let last = self.last_preset();
         let preset = match choice {
             LayoutChoice::Preset(preset) => Some(preset),
-            LayoutChoice::Next => Some(
-                self.last_preset
-                    .map_or(Preset::EvenHorizontal, Preset::next),
-            ),
-            LayoutChoice::Previous => {
-                Some(self.last_preset.map_or(Preset::Tiled, Preset::previous))
-            }
-            LayoutChoice::Reapply => self.last_preset,
+            LayoutChoice::Next => Some(last.map_or(Preset::EvenHorizontal, Preset::next)),
+            LayoutChoice::Previous => Some(last.map_or(Preset::Tiled, Preset::previous)),
+            LayoutChoice::Reapply => last,
         };
         if let Some(preset) = preset {
             self.arrange(preset, main);

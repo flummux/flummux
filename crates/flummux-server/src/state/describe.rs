@@ -438,6 +438,11 @@ fn tool(cmd: &Command) -> String {
         CommandKind::RenameWindow => "rename-window",
         CommandKind::KillServer => "kill-server",
         CommandKind::SwitchClient => "switch-client",
+        CommandKind::WindowLayout => match cmd {
+            Command::RotateWindow { .. } => "rotate-window",
+            _ => "select-layout",
+        },
+        CommandKind::SwapPane => "swap-pane",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

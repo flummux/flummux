@@ -52,6 +52,7 @@ pub(super) fn output(
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
+        | Outcome::PanesArranged
         | Outcome::WaitStarted { .. }
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed
@@ -148,6 +149,7 @@ mod tests {
             },
             Outcome::BufferRenamed,
             Outcome::BufferDeleted,
+            Outcome::PanesArranged,
         ];
         for outcome in outcomes {
             let printed = output(&outcome, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
