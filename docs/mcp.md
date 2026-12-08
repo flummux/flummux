@@ -283,8 +283,8 @@ another prompt or a message box is not timed until it shows.
 [agents]
 deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
-  "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill",
-  "window.kill", "session.rename", "window.rename",
+  "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read",
+  "session.kill", "window.kill", "session.rename", "window.rename",
   "buffer.write",
 ]
 pane-limit = 0
@@ -314,8 +314,8 @@ allow = ["config.reload"]
 
 ## Ownership
 
-An agent owns the panes it created, also after `break-pane` moves one and
-after a reload. A session or window is judged by every pane in it: one pane
+An agent owns the panes it created, also after `break-pane` or `join-pane`
+moves one and after a reload. A session or window is judged by every pane in it: one pane
 the agent did not create makes it someone else's. `pane-limit` counts a pane
 from its creation, per agent.
 

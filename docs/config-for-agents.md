@@ -256,6 +256,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
+| `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Moves `-s` (default the active pane) beside `-t` (default the active pane); `-d` keeps the selection; unbound by default. Kind `pane.join` |
 | `display-message [-p] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-p` prints it to the command line; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
@@ -278,7 +279,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
 `last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`,
-`capturep`, `switchc`, `setb`, `deleteb`, `lsb` and `pasteb`.
+`capturep`, `switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp` and `movep`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -316,7 +317,7 @@ else its default.
 | Kind | Default for agents |
 |---|---|
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
-| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
+| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
 | `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
@@ -332,11 +333,12 @@ needs the user's confirmation.
 it zooms: to zoom in you need to have created every pane the zoom hides (in a
 one-pane window, that pane); to zoom out, the zoomed pane.
 
-A split, resize, kill or break that would unzoom a pane you did not create is
-denied as `pane.zoom`. A program exiting in a hidden pane unzooms its window,
-as in tmux, and the policy does not govern a program exiting. Selecting another
-pane of a zoomed window unzooms it too, as in tmux, but is checked only as
-`pane.focus`: if you may focus a pane, you may unzoom any window.
+A split, resize, kill, break or join that would unzoom a pane you did not
+create is denied as `pane.zoom`. A program exiting in a hidden pane unzooms
+its window, as in tmux, and the policy does not govern a program exiting.
+Selecting another pane of a zoomed window unzooms it too, as in tmux, but is
+checked only as `pane.focus`: if you may focus a pane, you may unzoom any
+window.
 
 `pane-limit` caps the panes you own. You are one agent for as long as your
 bridge connection (`flummux mcp`) lasts. A new connection is a new agent with
@@ -370,9 +372,9 @@ What `input` means for you:
 
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
-`pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
-`window.kill`, `session.rename` and `window.rename`, and the own-buffer kinds
-`buffer.write` and `buffer.read`), and `input = "any"`. The
+`pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
+`session.kill`, `window.kill`, `session.rename` and `window.rename`, and the
+own-buffer kinds `buffer.write` and `buffer.read`), and `input = "any"`. The
 warning is `warning = true` by default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
@@ -528,4 +530,4 @@ The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 <command line>`, and all but `has-session` and `display-message -p` as agent
 tools, but cannot be bound. Do not bind them to a key, in an
 `if-pane-command` branch either: the config fails to load. `choose-tree`,
-`join-pane`, the status bar and copy mode are milestone 5.
+the status bar and copy mode are milestone 5.

@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -775,7 +775,8 @@ killing a session.
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
-  `pane.kill` and `pane.read` are allowed on a pane the agent created and are
+  `pane.join`, `pane.kill` and `pane.read` are allowed on a pane the agent
+  created and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `session.rename`
   and `window.rename` are judged by every pane inside: allowed when the agent
@@ -791,8 +792,9 @@ killing a session.
   beyond the panes the agent created) are denied until the user lists them in
   `[agents] allow`. Moving focus redirects a human's keystrokes, so it is
   treated like controlling a client.
-- An agent's `split-window`, `resize-pane`, `kill-pane` or `break-pane` that
-  would unzoom a window is checked as `pane.zoom` on the zoomed pane.
+- An agent's `split-window`, `resize-pane`, `kill-pane`, `break-pane` or
+  `join-pane` that would unzoom a window is checked as `pane.zoom` on the
+  zoomed pane, for each window it unzooms.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
@@ -803,20 +805,24 @@ killing a session.
   `config.reload`), separate from command names because several sources share
   one kind: `select-pane`, `last-pane`, a click and a focusing split all need
   `pane.focus`. An MCP tool maps to a `Command`, and so to its kind and its
-  side-effect kinds (`Command::kind`, `Command::focus_kind`, the unzoom check).
+  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check).
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
   `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
   `has-session`). Safe on panes the agent created, dangerous on others:
-  `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` (the
+  `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`,
+  `pane.read` (the
   `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
   `window.kill`, `session.rename` and `window.rename` on every pane inside (as
   above). Safe on paste buffers the agent wrote, dangerous on others:
   `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
   `window.focus`, `client.message`, `server.kill` and `client.clipboard`. A
-  `break-pane` that moves focus also needs `window.focus`. Text on a human's
+  `break-pane` that moves focus also needs `window.focus`. A `join-pane` that
+  moves focus needs `pane.focus` and `window.focus`. `pane.join` is judged by
+  the pane it moves, not the pane it goes beside, since splitting any pane is
+  safe. Text on a human's
   screen could pass for flummux's own, so `client.message` is dangerous.
   `if-pane-command` has no kind: the branch that runs is checked.
 - **Paste buffers are owned like panes.** A buffer carries the agent that
