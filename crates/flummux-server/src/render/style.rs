@@ -106,29 +106,89 @@ const ATTRIBUTE_WORDS: [(&str, Attrs); 8] = [
     ("strikethrough", Attrs::STRIKE),
 ];
 
+/// One word of a style string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StyleWord {
+    /// `fg=COLOUR`: the foreground colour.
+    Fg(Color),
+    /// `bg=COLOUR`: the background colour.
+    Bg(Color),
+    /// `default`: back to the base style.
+    Default,
+    /// `none`: no attributes.
+    None,
+    /// An attribute word such as `bold`: sets the attribute.
+    Set(Attrs),
+    /// `no` and an attribute word, such as `noreverse`: clears the attribute.
+    Clear(Attrs),
+}
+
 /// Parses a tmux style string such as `fg=colour238,bg=#1e1e2e,bold`.
 ///
 /// Words are separated by commas or spaces. `default` resets everything
 /// before it and `none` clears the attributes. The error has no location.
 pub(crate) fn parse_style(s: &str) -> Result<BorderStyle, String> {
-    let mut style = BorderStyle::PLAIN;
+    Ok(apply_style(
+        BorderStyle::PLAIN,
+        &parse_style_words(s)?,
+        BorderStyle::PLAIN,
+    ))
+}
+
+/// Parses the words of a tmux style string, separated by commas or spaces:
+/// `fg=COLOUR`, `bg=COLOUR`, `default`, `none`, an attribute word, or `no`
+/// and an attribute word. The error names the first word that is none of
+/// these and has no location.
+pub(crate) fn parse_style_words(s: &str) -> Result<Vec<StyleWord>, String> {
     let words = s.split(|c: char| c == ',' || c.is_whitespace());
-    for word in words.filter(|w| !w.is_empty()) {
-        if let Some(colour) = word.strip_prefix("fg=") {
-            style.fg = parse_colour(colour)?;
-        } else if let Some(colour) = word.strip_prefix("bg=") {
-            style.bg = parse_colour(colour)?;
-        } else if word == "default" {
-            style = BorderStyle::PLAIN;
-        } else if word == "none" {
-            style.attrs = Attrs::EMPTY;
-        } else if let Some((_, attr)) = ATTRIBUTE_WORDS.iter().find(|(name, _)| *name == word) {
-            style.attrs.insert(*attr);
-        } else {
-            return Err(format!("unknown style \"{word}\""));
+    words
+        .filter(|w| !w.is_empty())
+        .map(parse_style_word)
+        .collect()
+}
+
+/// One word of a style string.
+fn parse_style_word(word: &str) -> Result<StyleWord, String> {
+    let attribute = |name: &str| {
+        ATTRIBUTE_WORDS
+            .iter()
+            .find(|(candidate, _)| *candidate == name)
+            .map(|(_, attr)| *attr)
+    };
+    if let Some(colour) = word.strip_prefix("fg=") {
+        parse_colour(colour).map(StyleWord::Fg)
+    } else if let Some(colour) = word.strip_prefix("bg=") {
+        parse_colour(colour).map(StyleWord::Bg)
+    } else if word == "default" {
+        Ok(StyleWord::Default)
+    } else if word == "none" {
+        Ok(StyleWord::None)
+    } else if let Some(attr) = attribute(word) {
+        Ok(StyleWord::Set(attr))
+    } else if let Some(attr) = word.strip_prefix("no").and_then(attribute) {
+        Ok(StyleWord::Clear(attr))
+    } else {
+        Err(format!("unknown style \"{word}\""))
+    }
+}
+
+/// `style` with `words` applied in order, where `default` returns to `base`.
+pub(crate) fn apply_style(
+    mut style: BorderStyle,
+    words: &[StyleWord],
+    base: BorderStyle,
+) -> BorderStyle {
+    for word in words {
+        match *word {
+            StyleWord::Fg(colour) => style.fg = colour,
+            StyleWord::Bg(colour) => style.bg = colour,
+            StyleWord::Default => style = base,
+            StyleWord::None => style.attrs = Attrs::EMPTY,
+            StyleWord::Set(attr) => style.attrs.insert(attr),
+            StyleWord::Clear(attr) => style.attrs = style.attrs.without(attr),
         }
     }
-    Ok(style)
+    style
 }
 
 /// Parses a colour: `default`, a base name, `bright<name>`, `colourN` or
@@ -236,6 +296,36 @@ mod tests {
         assert!(parse_colour("#12345g").is_err());
         assert!(parse_colour("#é23456").is_err());
         assert!(parse_colour("colour").is_err());
+    }
+
+    #[test]
+    fn no_before_an_attribute_clears_it() {
+        assert_eq!(
+            parse_style("bold,reverse,noreverse"),
+            Ok(style(Color::Default, Color::Default, Attrs::BOLD))
+        );
+        assert_eq!(parse_style("nobold"), Ok(BorderStyle::PLAIN));
+        assert_eq!(
+            parse_style("noblod"),
+            Err("unknown style \"noblod\"".into())
+        );
+    }
+
+    #[test]
+    fn default_returns_to_the_base() {
+        let base = BorderStyle {
+            attrs: Attrs::REVERSE,
+            ..BorderStyle::PLAIN
+        };
+        let red_bold = style(Color::Indexed(1), Color::Default, Attrs::BOLD);
+        let words = parse_style_words("default dim").unwrap();
+        let mut expected = base;
+        expected.attrs.insert(Attrs::DIM);
+        assert_eq!(apply_style(red_bold, &words, base), expected);
+        assert_eq!(
+            apply_style(red_bold, &parse_style_words("fg=green").unwrap(), base).fg,
+            Color::Indexed(2)
+        );
     }
 
     #[test]
