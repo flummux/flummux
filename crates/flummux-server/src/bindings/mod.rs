@@ -86,12 +86,15 @@ pub(crate) enum Binding {
         second: bool,
     },
     /// Show a message on the client's bottom row, or in a box over its
-    /// panes when too wide.
+    /// panes when too wide; or, with `print`, print it to the command line.
     DisplayMessage {
         /// The pane the message describes; the focused pane when `None`.
         target: Option<PaneRef>,
         /// The message, a format of the pane it describes.
         message: Format,
+        /// Whether it is printed to the command line (`-p`), as a one-pane
+        /// `list-panes` with the message as its format.
+        print: bool,
     },
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
@@ -156,6 +159,11 @@ impl Binding {
             Binding::ListSessions(format)
             | Binding::ListWindows { format, .. }
             | Binding::ListPanes { format, .. } => format.as_ref(),
+            Binding::DisplayMessage {
+                message,
+                print: true,
+                ..
+            } => Some(message),
             _ => None,
         }
     }
@@ -169,6 +177,7 @@ impl Binding {
             Binding::ListPanes { .. } => Some("list-panes"),
             Binding::HasSession(_) => Some("has-session"),
             Binding::CapturePane { .. } => Some("capture-pane"),
+            Binding::DisplayMessage { print: true, .. } => Some("display-message -p"),
             _ => None,
         }
     }
@@ -531,7 +540,11 @@ pub(crate) fn command_for(
             pane: focus.pane,
             focus: select,
         },
-        Binding::DisplayMessage { ref message, .. } => Command::DisplayMessage {
+        Binding::DisplayMessage {
+            ref message,
+            print: false,
+            ..
+        } => Command::DisplayMessage {
             client,
             text: DisplayText::format(message.clone(), focus.pane),
         },
@@ -550,7 +563,8 @@ pub(crate) fn command_for(
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }
         | Binding::HasSession(_)
-        | Binding::CapturePane { .. } => return read_command(binding, focus),
+        | Binding::CapturePane { .. }
+        | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
     };
     Some(command)
 }
@@ -588,6 +602,14 @@ fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
             range,
             escapes,
         },
+        Binding::DisplayMessage {
+            ref message,
+            print: true,
+            ..
+        } => Command::ListPanes {
+            scope: PaneScope::Pane(focus.pane),
+            fields: PaneFields::written_by(Some(message)),
+        },
         _ => return None,
     };
     Some(command)
@@ -600,6 +622,7 @@ pub(crate) fn display(text: &str) -> Binding {
         target: None,
         message: Format::parse(text, crate::format::Scope::Pane, "display-message")
             .expect("a message that parses"),
+        print: false,
     }
 }
 

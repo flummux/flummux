@@ -208,6 +208,35 @@ fn user_options_reach_formats_and_follow_a_reload() {
 }
 
 #[test]
+fn display_p_prints_the_expansion() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    split(&mut state, 0);
+    let line = ["display-message", "-p", "#S:#I.#P #{pane_id}"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "w:0.1 %1\n");
+    let line = ["display-message", "-p", "-t", "%0", "#S:#I.#P #{pane_id}"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "w:0.0 %0\n");
+    let missing = run(&mut state, &["display", "-p", "-t", "%9", "x"], None);
+    assert_eq!(missing, (Some("can't find pane: %9".into()), String::new()));
+    let line = ["display", "-p", "#{?pane_active,a,b}#[bold]"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "a#[bold]\n");
+    assert_eq!(printed(&mut state, &line, Some(0)), "b#[bold]\n");
+}
+
+#[test]
+fn display_p_probes_the_command_only_when_shown() {
+    let foreground = Foreground::default();
+    *foreground.lock().unwrap() = Some("a\nb".into());
+    let mut state = probed_state(Limits::default(), foreground.clone());
+    new_session(&mut state, "w");
+    split(&mut state, 0);
+    printed(&mut state, &["display-message", "-p", "#{pane_id}"], None);
+    assert_eq!(foreground.lookups(), 0);
+    let line = ["display-message", "-p", "#{pane_current_command}"];
+    assert_eq!(printed(&mut state, &line, None), "a\\012b\n");
+    assert_eq!(foreground.lookups(), 1, "only the pane it prints");
+}
+
+#[test]
 fn a_listing_asks_panes_for_their_command_only_when_its_format_shows_it() {
     let foreground = Foreground::default();
     *foreground.lock().unwrap() = Some("vim".into());

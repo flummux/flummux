@@ -331,6 +331,7 @@ const SPECS: [Spec; 28] = [
     aliased(
         "display",
         Spec {
+            switches: &["-p"],
             valued: &["-t"],
             positionals: usize::MAX,
             ..plain("display-message", Build::Fallible(build_display))
@@ -500,7 +501,7 @@ fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
     Ok(Binding::SendKeys(keys))
 }
 
-/// `display-message [-t PANE] TEXT...`: the words are joined by single
+/// `display-message [-p] [-t PANE] TEXT...`: the words are joined by single
 /// spaces and parsed as a format of the pane.
 fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if scanned.positional.is_empty() {
@@ -510,6 +511,7 @@ fn build_display(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineE
     Ok(Binding::DisplayMessage {
         target: target(scanned)?,
         message: Format::parse(&text, Scope::Pane, spec.name)?,
+        print: scanned.has("-p"),
     })
 }
 
@@ -941,8 +943,11 @@ mod tests {
 
     #[test]
     fn display_message_takes_a_pane_and_a_format() {
-        let Ok(Binding::DisplayMessage { target, message }) =
-            parse_command("display-message -t %1 'a #S'")
+        let Ok(Binding::DisplayMessage {
+            target,
+            message,
+            print: false,
+        }) = parse_command("display-message -t %1 'a #S'")
         else {
             panic!("display-message parses");
         };

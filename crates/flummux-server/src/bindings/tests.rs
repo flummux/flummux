@@ -571,6 +571,7 @@ fn a_read_cannot_be_bound_to_a_key() {
         ("list-panes -s", "list-panes"),
         ("has-session -t x", "has-session"),
         ("capture-pane -p", "capture-pane"),
+        ("display-message -p '#S'", "display-message -p"),
     ];
     for (line, name) in reads {
         let message = format!("{name} prints to the command line, so it cannot be bound to a key");
@@ -584,6 +585,14 @@ fn a_read_cannot_be_bound_to_a_key() {
     assert_eq!(
         then.message,
         "capture-pane prints to the command line, so it cannot be bound to a key"
+    );
+    let then = refused(user(
+        "l",
+        Some("if-pane-command vim 'display -p x' 'display x'"),
+    ));
+    assert_eq!(
+        then.message,
+        "display-message -p prints to the command line, so it cannot be bound to a key"
     );
     let otherwise = "if-pane-command vim 'send-keys x' 'list-panes'";
     let err = refused(user("l", Some(otherwise)));
@@ -698,6 +707,32 @@ fn only_a_listing_has_a_format() {
     assert_eq!(Binding::HasSession(None).format(), None);
     assert_eq!(Binding::ZoomPane.format(), None);
     assert_eq!(Binding::ZoomPane.prints(), None);
+    assert_eq!(display("#S").format(), None);
+    assert_eq!(display("#S").prints(), None);
+}
+
+#[test]
+fn a_printing_message_lists_its_pane() {
+    let message = Format::parse("#{pane_current_command}", Scope::Pane, "x").unwrap();
+    let printing = Binding::DisplayMessage {
+        target: None,
+        message: message.clone(),
+        print: true,
+    };
+    assert_eq!(printing.prints(), Some("display-message -p"));
+    assert_eq!(printing.format(), Some(&message));
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    assert_eq!(
+        command_for(&printing, Requester::Cli(ClientId(9)), focus),
+        Some(Command::ListPanes {
+            scope: PaneScope::Pane(PaneId(3)),
+            fields: PaneFields::ALL,
+        })
+    );
 }
 
 /// The table `toml` declares, built as the server builds it.
