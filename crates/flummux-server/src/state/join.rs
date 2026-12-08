@@ -134,13 +134,15 @@ fn vanished(pane: PaneId) -> CommandError {
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::InputMode;
     use flummux_protocol::{DetachReason, ServerMessage, Size};
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, agent, denied_kind, drain, human,
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, Policy, agent, denied_kind, drain, human,
     };
     use crate::command::{Axis, CommandError, CommandKind, Outcome, WindowTarget};
     use crate::model::{PaneId, SessionId, WindowId};
+    use crate::outbox::OutboxReceiver;
 
     const W0: WindowId = WindowId(0);
     const W1: WindowId = WindowId(1);
@@ -345,5 +347,71 @@ mod tests {
         assert_eq!(denied_kind(&stolen), Some(CommandKind::KillPane));
         let scroll = Command::ScrollPane { pane: P1, lines: 0 };
         assert_eq!(h.run(agent(7), scroll).ok(), Some(Outcome::PaneScrolled));
+    }
+
+    /// Agent 7's `%1` beside the person's `%0`, and the person's `%2` alone
+    /// in window `@1`.
+    fn agent_pane_and_a_persons_window() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_agent_split();
+        h.new_window(0, false);
+        (h, rx)
+    }
+
+    fn allowing(kinds: impl IntoIterator<Item = CommandKind>) -> Policy {
+        Policy::with_dangerous(kinds, InputMode::OwnPanes)
+    }
+
+    #[test]
+    fn agent_join_pane_of_its_own_pane_is_allowed_of_a_persons_denied_until_listed() {
+        let (mut h, _rx) = agent_pane_and_a_persons_window();
+        let beside_a_persons = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
+        assert_eq!(beside_a_persons.ok(), Some(Outcome::PaneJoined));
+        assert_eq!(h.window_of(2).layout.panes(), [P2, P1]);
+        let denied = h.run(agent(7), join(0, 1, Axis::LeftRight, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::JoinPane));
+        assert_eq!(h.window_of(0).layout.panes(), [P0]);
+        assert_eq!(h.window_of(1).layout.panes(), [P2, P1]);
+        h.state.config.policy = allowing([CommandKind::JoinPane]);
+        let allowed = h.run(agent(7), join(0, 1, Axis::LeftRight, false));
+        assert_eq!(allowed.ok(), Some(Outcome::PaneJoined));
+        assert_eq!(h.window_of(1).layout.panes(), [P2, P1, P0]);
+    }
+
+    #[test]
+    fn agent_join_pane_that_focuses_needs_pane_focus_and_window_focus() {
+        let (mut h, _rx) = agent_pane_and_a_persons_window();
+        let focusing = || join(1, 2, Axis::LeftRight, true);
+        let denied = h.run(agent(7), focusing());
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
+        h.state.config.policy = allowing([CommandKind::SelectPane]);
+        let denied = h.run(agent(7), focusing());
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectWindow));
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_eq!(h.window_of(2).layout.panes(), [P2]);
+        h.state.config.policy = allowing([CommandKind::SelectPane, CommandKind::SelectWindow]);
+        assert_eq!(h.run(agent(7), focusing()).ok(), Some(Outcome::PaneJoined));
+        assert_eq!(h.focus_of(2), (P1, Some(P2)));
+        assert_eq!(h.session(0).active, h.window_of(2).id);
+    }
+
+    #[test]
+    fn agent_join_pane_that_unzooms_a_persons_zoomed_window_needs_pane_zoom() {
+        let (mut h, _rx) = agent_pane_and_a_persons_window();
+        h.split(2, Axis::LeftRight, false);
+        h.run(human(1), zoom(W1)).unwrap();
+        let denied = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert!(h.window_of(2).zoomed);
+        h.run(human(1), zoom(W1)).unwrap();
+        h.run(human(1), zoom(W0)).unwrap();
+        let denied = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert!(h.window_of(0).zoomed);
+        h.state.config.policy = allowing([CommandKind::ZoomPane]);
+        let allowed = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
+        assert_eq!(allowed.ok(), Some(Outcome::PaneJoined));
+        assert!(!h.window_of(0).zoomed);
     }
 }

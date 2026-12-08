@@ -153,6 +153,9 @@ impl State {
                     quoted(&format!("{held}{text}"))
                 )
             }
+            Command::JoinPane { beside, axis, .. } => {
+                format!(" {} {}", side_of(*axis), self.pane_text(*beside))
+            }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
     }
@@ -307,6 +310,7 @@ fn focuses(cmd: &Command) -> bool {
         Command::SplitPane { focus: true, .. }
             | Command::NewWindow { focus: true, .. }
             | Command::BreakPane { focus: true, .. }
+            | Command::JoinPane { focus: true, .. }
     )
 }
 
@@ -319,6 +323,15 @@ fn dimensions(size: Size) -> String {
 fn new_pane_side(axis: Axis) -> &'static str {
     match axis {
         Axis::LeftRight => "to the right",
+        Axis::TopBottom => "below",
+    }
+}
+
+/// Where a pane moved beside another along `axis` lies, as a phrase that
+/// goes before the other pane.
+fn side_of(axis: Axis) -> &'static str {
+    match axis {
+        Axis::LeftRight => "to the right of",
         Axis::TopBottom => "below",
     }
 }

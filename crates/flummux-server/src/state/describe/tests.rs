@@ -263,6 +263,30 @@ fn rows_moving() -> Vec<Row> {
             "break-pane %1 (vim), and moves your focus",
         ),
         (
+            Command::JoinPane {
+                pane: P1,
+                beside: P0,
+                axis: Axis::TopBottom,
+                focus: false,
+            },
+            vec![],
+            "join-pane %1 (vim) below %0 (vim)",
+        ),
+        (
+            Command::JoinPane {
+                pane: P1,
+                beside: P0,
+                axis: Axis::LeftRight,
+                focus: true,
+            },
+            vec![
+                CommandKind::JoinPane,
+                CommandKind::SelectPane,
+                CommandKind::SelectWindow,
+            ],
+            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus",
+        ),
+        (
             Command::ScrollPane { pane: P0, lines: 3 },
             vec![],
             "scroll-pane %0 (zsh): 3 lines up",
