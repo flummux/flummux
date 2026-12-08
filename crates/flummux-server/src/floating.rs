@@ -112,7 +112,8 @@ pub(crate) enum Ending {
     Dismissed,
     /// Its time ran out.
     TimedOut,
-    /// Its client detached, left, lost its session, or the server stopped.
+    /// Its client detached, left, lost its session, or the server stopped; or
+    /// the client is unknown or attached to nothing, so it was never shown.
     Gone,
     /// The client's queue was full.
     Displaced,

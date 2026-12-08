@@ -69,14 +69,14 @@ impl State {
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
+        let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
+            return false;
+        };
         let modes = self
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
         let now = self.clock.now();
-        let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
-            return false;
-        };
         let take = match shown.takes(action, modes, now) {
             Take::Pass => Take::Pass,
             _ if pasted => Take::Swallow,
@@ -164,12 +164,7 @@ impl State {
     /// Takes down every message whose time is up.
     pub(crate) fn expire_messages(&mut self) {
         let now = self.clock.now();
-        let due: Vec<ClientId> = self
-            .clients
-            .iter()
-            .filter(|(_, entry)| matches!(&entry.message, Some(Message { expiry: Some(at), .. }) if *at <= now))
-            .map(|(&id, _)| id)
-            .collect();
+        let due = self.clients_due(now, |entry| entry.message.as_ref()?.expiry);
         for id in due {
             self.clear_message(id);
         }

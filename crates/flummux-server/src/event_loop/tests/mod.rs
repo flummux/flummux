@@ -79,7 +79,7 @@ impl Rig {
         Rig::run(KeyTable::defaults(), Vec::new(), backlog_bytes, FEED_BUDGET)
     }
 
-    /// Starts run by `config`.
+    /// Starts a server configured by `config`.
     fn start_configured(config: ServerConfig) -> Rig {
         Rig::run_configured(config, Vec::new(), INPUT_BACKLOG, FEED_BUDGET)
     }

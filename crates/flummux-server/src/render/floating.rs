@@ -87,11 +87,13 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
 /// Draws `panel` over `grid`, a grid of the client's size, and hides the
 /// cursor and asks the host to bracket pastes, so a paste cannot pass for a
 /// key while the box is up. A wide character cut by the box's left or right
-/// edge is blanked, so no half is left beneath it.
+/// edge is blanked, so no half is left beneath it. A panel that does not fit
+/// the grid, as when the client has shrunk since it was laid out, is not
+/// drawn, yet the cursor is still hidden and pastes are still bracketed.
 pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     let rect = panel.rect;
-    let fits = usize::from(rect.col + rect.cols) <= usize::from(grid.size.cols)
-        && usize::from(rect.row + rect.rows) <= usize::from(grid.size.rows);
+    let fits = usize::from(rect.col) + usize::from(rect.cols) <= usize::from(grid.size.cols)
+        && usize::from(rect.row) + usize::from(rect.rows) <= usize::from(grid.size.rows);
     if fits {
         clear_edges(grid, rect);
         draw_frame(grid, rect, look);
@@ -121,7 +123,7 @@ fn index(grid: &Grid, row: usize, col: usize) -> usize {
 fn clear_edges(grid: &mut Grid, rect: Rect) {
     let left = usize::from(rect.col);
     let right = left + usize::from(rect.cols);
-    for row in usize::from(rect.row)..usize::from(rect.row + rect.rows) {
+    for row in usize::from(rect.row)..usize::from(rect.row) + usize::from(rect.rows) {
         if let Some(col) = left.checked_sub(1) {
             let i = index(grid, row, col);
             if grid.cells[i].width == CellWidth::Wide {
@@ -251,6 +253,15 @@ mod tests {
         }
     }
 
+    /// How many wide characters row `row` of `g` holds.
+    fn wide_cells(g: &Grid, row: usize) -> usize {
+        let cols = usize::from(g.size.cols);
+        g.cells[row * cols..(row + 1) * cols]
+            .iter()
+            .filter(|c| c.width == CellWidth::Wide)
+            .count()
+    }
+
     #[test]
     fn a_box_is_centred_with_its_title_body_and_footer() {
         let content = Content::new("Note", "hello world", Some("any key"));
@@ -273,6 +284,9 @@ mod tests {
         assert_eq!(at(&g, 1, 2).fg, Color::Indexed(2));
         assert!(at(&g, 1, 5).attrs.contains(Attrs::BOLD));
         assert_eq!(at(&g, 2, 4).fg, Color::Default);
+        assert_eq!(at(&g, 3, 5).ch, 'a');
+        assert_eq!(at(&g, 3, 5).fg, Color::Indexed(2));
+        assert!(!at(&g, 3, 5).attrs.contains(Attrs::BOLD));
     }
 
     #[test]
@@ -317,6 +331,31 @@ mod tests {
             assert_pairs_intact(&g);
             overlay_float(&mut g, &panel, &Look::default());
             assert_pairs_intact(&g);
+        }
+    }
+
+    #[test]
+    fn a_title_or_footer_cut_through_a_wide_character_leaves_no_half() {
+        let content = Content::new("世世世", "hi", Some("世世世"));
+        let size = Size::new(13, 4);
+        let panel = lay_out(&content, size).unwrap();
+        assert_eq!(panel.rect.cols, 11);
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_pairs_intact(&g);
+        let wide = |row| wide_cells(&g, row);
+        assert_eq!((wide(0), wide(2)), (2, 2), "the third character is cut");
+    }
+
+    #[test]
+    fn a_wide_body_wrapped_at_a_row_boundary_keeps_each_pair_whole() {
+        let content = Content::new("", "世世世世", None);
+        let size = Size::new(11, 6);
+        let panel = lay_out(&content, size).unwrap();
+        assert_eq!(panel.rect.rows, 4);
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_pairs_intact(&g);
+        for row in [2, 3] {
+            assert_eq!(wide_cells(&g, row), 2, "row {row}");
         }
     }
 
