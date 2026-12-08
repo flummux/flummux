@@ -200,8 +200,21 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
     }
 }
 
+/// A command that moves a pane beside another, which tmux names `join-pane`
+/// and `move-pane` for one and the same command.
+const fn joining(name: &'static str, alias: &'static str) -> Spec {
+    aliased(
+        alias,
+        Spec {
+            switches: &["-d", "-h", "-v"],
+            valued: &["-s", "-t"],
+            ..plain(name, Build::Fallible(build_join))
+        },
+    )
+}
+
 /// Every command a binding may name.
-const SPECS: [Spec; 32] = [
+const SPECS: [Spec; 34] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -325,6 +338,8 @@ const SPECS: [Spec; 32] = [
             ..fixed("break-pane", build_break)
         },
     ),
+    joining("join-pane", "joinp"),
+    joining("move-pane", "movep"),
     aliased(
         "send",
         Spec {
@@ -442,13 +457,28 @@ fn build_send_prefix(scanned: &Scanned) -> Binding {
     }
 }
 
-/// `split-window [-h|-v]`.
-fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let axis = match scanned.one_of(spec.name, &["-h", "-v"])? {
+/// The axis the `-h` or `-v` flag names, which is `-v`'s when neither is
+/// given.
+fn axis_of(spec: &Spec, scanned: &Scanned) -> Result<Axis, CommandLineError> {
+    Ok(match scanned.one_of(spec.name, &["-h", "-v"])? {
         Some("-h") => Axis::LeftRight,
         _ => Axis::TopBottom,
-    };
-    Ok(Binding::SplitPane(axis))
+    })
+}
+
+/// `split-window [-h|-v]`.
+fn build_split(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    Ok(Binding::SplitPane(axis_of(spec, scanned)?))
+}
+
+/// `join-pane` or `move-pane [-d] [-h|-v] [-s PANE] [-t PANE]`.
+fn build_join(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    Ok(Binding::JoinPane {
+        source: scanned.value("-s").map(str::parse).transpose()?,
+        target: target(scanned)?,
+        axis: axis_of(spec, scanned)?,
+        focus: !scanned.has("-d"),
+    })
 }
 
 /// `break-pane [-d]`.
@@ -829,6 +859,59 @@ mod tests {
     }
 
     #[test]
+    fn parses_join_and_move_pane() {
+        let join = |source, target, axis, focus| Binding::JoinPane {
+            source,
+            target,
+            axis,
+            focus,
+        };
+        let by_id = |id| Some(PaneRef::Id(PaneId(id)));
+        let table = [
+            ("join-pane", join(None, None, Axis::TopBottom, true)),
+            (
+                "joinp -dh -s :2 -t %1",
+                join(
+                    Some(PaneRef::Window(current_index(2))),
+                    by_id(1),
+                    Axis::LeftRight,
+                    false,
+                ),
+            ),
+            (
+                "move-pane -v -s %3",
+                join(by_id(3), None, Axis::TopBottom, true),
+            ),
+            ("movep -s %3", join(by_id(3), None, Axis::TopBottom, true)),
+        ];
+        for (line, binding) in table {
+            assert_eq!(parse_command(line), Ok(binding), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn join_and_move_pane_refuse_what_they_do_not_take() {
+        let message = |line: &str| parse_command(line).unwrap_err().to_string();
+        let cases = [
+            (
+                "join-pane -h -v",
+                "-v cannot be combined with -h for join-pane",
+            ),
+            ("join-pane -b", "unknown flag -b for join-pane"),
+            ("join-pane -f", "unknown flag -f for join-pane"),
+            ("move-pane -l 10", "unknown flag -l for move-pane"),
+            ("movep -p 50", "unknown flag -p for move-pane"),
+            ("join-pane x", "invalid argument \"x\" for join-pane"),
+            ("join-pane -s %x", "invalid id in target \"%x\""),
+            ("join-pane -t %x", "invalid id in target \"%x\""),
+            ("join-pane -s", "join-pane needs -s"),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(message(line), expected, "{line:?}");
+        }
+    }
+
+    #[test]
     fn errors_read_like_tmux() {
         let message = |line: &str| parse_command(line).unwrap_err().to_string();
         assert_eq!(message("split-windw"), "unknown command: split-windw");
@@ -929,6 +1012,8 @@ mod tests {
             ("renamew x", "rename-window x"),
             ("breakp", "break-pane"),
             ("breakp -d", "break-pane -d"),
+            ("joinp -d -s %1", "join-pane -d -s %1"),
+            ("movep -h -t %2", "move-pane -h -t %2"),
             ("last", "last-window"),
             ("lastp", "last-pane"),
             ("next", "next-window"),

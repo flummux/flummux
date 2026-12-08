@@ -2,9 +2,9 @@
 //! the human's behalf before the binding becomes a command.
 
 use super::State;
-use crate::bindings::{Binding, BindingTarget};
+use crate::bindings::{Binding, BindingTarget, PaneRef};
 use crate::command::CommandError;
-use crate::model::Focus;
+use crate::model::{Focus, PaneId};
 
 impl State {
     /// Where `binding` acts when it is run from `current`: the focus its
@@ -22,15 +22,33 @@ impl State {
             None => Ok(current),
         }
     }
+
+    /// The pane `source` names when a command is run from `current`, or the
+    /// pane `current` is on when there is no `source`.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] naming the session, window or pane `source`
+    /// names that does not exist.
+    pub(crate) fn source_pane(
+        &self,
+        source: Option<&PaneRef>,
+        current: Focus,
+    ) -> Result<PaneId, CommandError> {
+        match source {
+            Some(pane) => Ok(pane.resolve(&self.sessions, current.session)?.pane),
+            None => Ok(current.pane),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
-    use crate::bindings::{BufferBinding, PaneRef, SessionRef, WindowRef};
+    use crate::bindings::{BufferBinding, SessionRef, WindowRef};
     use crate::command::{Axis, CaptureRange};
-    use crate::model::{PaneId, SessionId, WindowId};
+    use crate::model::{SessionId, WindowId};
 
     /// Sessions `a` (`$0`: window index 0 holding `%0`, window index 1
     /// holding `%1` and the active `%2`), `1` (`$1`, `%3`), `$0` (`$2`,
@@ -235,6 +253,29 @@ mod tests {
         };
         let aimed = aim_read(&h, current, &panes).map(|focus| focus.window);
         assert_eq!(aimed, Ok(second));
+    }
+
+    #[test]
+    fn join_pane_aims_at_its_target_and_resolves_its_source() {
+        let (h, current, _) = targets();
+        let join = |target: Option<&str>| Binding::JoinPane {
+            source: None,
+            target: target.map(|text| text.parse().unwrap()),
+            axis: Axis::LeftRight,
+            focus: true,
+        };
+        let aimed = h.state.aim(&join(Some(":1")), current);
+        assert_eq!(aimed.ok().map(|focus| focus.pane), Some(P2));
+        assert_eq!(h.state.aim(&join(None), current).ok(), Some(current));
+        let source = |text: Option<&str>| {
+            let pane: Option<PaneRef> = text.map(|text| text.parse().unwrap());
+            h.state
+                .source_pane(pane.as_ref(), current)
+                .map_err(|e| e.to_string())
+        };
+        assert_eq!(source(Some("1:")), Ok(P3));
+        assert_eq!(source(None), Ok(P0));
+        assert_eq!(source(Some("%9")), Err("can't find pane: %9".to_owned()));
     }
 
     #[test]

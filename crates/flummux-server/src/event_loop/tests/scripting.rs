@@ -1,5 +1,5 @@
-//! The read commands from a shell: what they print, what they refuse, and
-//! what an empty server answers.
+//! Commands from a shell: what the reads print, what they refuse, what an
+//! empty server answers, and what a change prints and refuses.
 
 use super::*;
 use crate::command::{Actor, Axis, Command};
@@ -168,6 +168,26 @@ fn reads_past_their_limits_fail_and_print_nothing() {
         "{error}"
     );
     assert_eq!(output, "");
+}
+
+#[test]
+fn join_pane_from_a_shell_moves_a_pane_and_folds_a_session() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    new_session(&mut state, "x");
+    let join = ["join-pane", "-h", "-s", "x:", "-t", "%0"];
+    assert_eq!(printed(&mut state, &join, None), "");
+    let ids = ["list-panes", "-a", "-F", "#{session_name} #{pane_id}"];
+    assert_eq!(printed(&mut state, &ids, None), "w %0\nw %1\n");
+    let same = run(&mut state, &["join-pane"], Some(0));
+    assert_eq!(
+        same,
+        (
+            Some("source and target panes must be different".into()),
+            String::new()
+        )
+    );
+    let again = ["move-pane", "-d", "-s", "%1", "-t", "%0"];
+    assert_eq!(run(&mut state, &again, Some(0)), (None, String::new()));
 }
 
 /// Creates the detached session `name` and starts its pane.
