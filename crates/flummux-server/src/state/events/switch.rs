@@ -49,10 +49,27 @@ mod tests {
 
     /// Table `t` has `h` and Escape, which open a window; `r` repeats `h`.
     const T: &str = "[key-tables.t]\nh = \"new-window\"\nEscape = \"new-window\"\n[key-tables.r]\nh = { command = \"new-window\", repeat = true }\n";
+    /// `C-b r` switches to `t`.
+    const R_SWITCHES: &str = "[bindings]\nr = \"switch-client -T t\"\n";
+    /// `F5`, then `b`, then `c` opens a window, through `t1` and `t2`.
+    const CHAIN: &str = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
+
+    /// How a read of client `n` reaches the state: [`Harness::press`] or
+    /// [`Harness::input`].
+    type Feed = fn(&mut Harness, u64, &[u8]);
+
+    /// A read of client 1, then how many windows the session has and what
+    /// the pane with the number was typed.
+    type Step<'a> = (&'a [u8], usize, u32, &'a [&'a [u8]]);
 
     /// Client 1 viewing session `a`, run by the configuration `toml`.
     fn in_table(toml: &str) -> (Harness, OutboxReceiver) {
         Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    /// [`in_table`] with `head` before [`T`].
+    fn in_table_after(head: &str) -> (Harness, OutboxReceiver) {
+        in_table(&format!("{head}{T}"))
     }
 
     fn switch(h: &mut Harness, table: &str) -> Result<Outcome, CommandError> {
@@ -63,67 +80,74 @@ mod tests {
         h.run(human(1), command)
     }
 
-    fn windows(h: &Harness) -> usize {
-        h.state.sessions[&SessionId(0)].windows.len()
+    /// Asserts the session's windows and what `pane` was typed.
+    fn assert_state(h: &Harness, windows: usize, pane: u32, typed: &[&[u8]]) {
+        assert_eq!(h.state.sessions[&SessionId(0)].windows.len(), windows);
+        let typed: Vec<Vec<u8>> = typed.iter().map(|bytes| bytes.to_vec()).collect();
+        assert_eq!(h.typed(pane), typed, "typed into %{pane}");
+    }
+
+    /// Feeds the reads of `steps` as client 1, asserting after each.
+    fn walk(h: &mut Harness, feed: Feed, steps: &[Step<'_>]) {
+        for &(read, windows, pane, typed) in steps {
+            feed(h, 1, read);
+            assert_state(h, windows, pane, typed);
+        }
+    }
+
+    /// Switches client 1 to `table`, then walks `steps` as separate presses.
+    fn enter(h: &mut Harness, table: &str, steps: &[Step<'_>]) {
+        switch(h, table).unwrap();
+        walk(h, Harness::press, steps);
+    }
+
+    /// Walks the chord that `r` switches with, and the chain of three keys,
+    /// each in its own session.
+    fn chords(feed: Feed, via_r: &[Step<'_>], via_chain: &[Step<'_>]) {
+        let (mut h, _rx) = in_table_after(R_SWITCHES);
+        walk(&mut h, feed, via_r);
+        let (mut h, _rx) = in_table(CHAIN);
+        walk(&mut h, feed, via_chain);
     }
 
     #[test]
     fn the_next_key_is_looked_up_in_the_table_switched_to() {
         let (mut h, _rx) = in_table(T);
         assert_eq!(switch(&mut h, "t").unwrap(), Outcome::KeyTableSwitched);
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2);
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2);
-        assert_eq!(h.typed(1), [b"h".to_vec()]);
+        walk(
+            &mut h,
+            Harness::press,
+            &[(b"h", 2, 0, &[]), (b"h", 2, 1, &[b"h"])],
+        );
     }
 
     #[test]
     fn an_unbound_key_in_a_table_is_swallowed_and_ends_it() {
         let (mut h, _rx) = in_table(T);
-        switch(&mut h, "t").unwrap();
-        h.press(1, b"x");
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
-        assert_eq!(windows(&h), 1);
-        h.press(1, b"x");
-        assert_eq!(h.typed(0), [b"x".to_vec()]);
+        enter(&mut h, "t", &[(b"x", 1, 0, &[]), (b"x", 1, 0, &[b"x"])]);
     }
 
     #[test]
     fn a_repeatable_binding_keeps_the_table_for_repeat_time() {
         let (mut h, _rx) = in_table(T);
-        switch(&mut h, "r").unwrap();
-        h.press(1, b"h");
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 3);
-        h.press(1, b"x");
-        assert_eq!(h.typed(2), [b"x".to_vec()]);
-        assert_eq!(windows(&h), 3);
+        let steps: &[Step<'_>] = &[(b"h", 2, 0, &[]), (b"h", 3, 0, &[]), (b"x", 3, 2, &[b"x"])];
+        enter(&mut h, "r", steps);
 
-        switch(&mut h, "r").unwrap();
-        h.press(1, b"h");
+        enter(&mut h, "r", &[(b"h", 4, 2, &[])]);
         h.clock.advance(Duration::from_millis(501));
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 4);
-        assert_eq!(h.typed(3), [b"h".to_vec()]);
+        walk(&mut h, Harness::press, &[(b"h", 4, 3, &[b"h"])]);
     }
 
     #[test]
     fn repeat_time_zero_fires_a_repeatable_binding_once() {
-        let (mut h, _rx) = in_table(&format!("[options]\nrepeat-time = 0\n{T}"));
-        switch(&mut h, "r").unwrap();
-        h.press(1, b"h");
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2);
-        assert_eq!(h.typed(1), [b"h".to_vec()]);
+        let (mut h, _rx) = in_table_after("[options]\nrepeat-time = 0\n");
+        enter(&mut h, "r", &[(b"h", 2, 0, &[]), (b"h", 2, 1, &[b"h"])]);
     }
 
     #[test]
     fn the_prefix_in_a_table_goes_to_the_prefix_table() {
         let (mut h, _rx) = in_table(T);
-        switch(&mut h, "t").unwrap();
-        h.press(1, b"\x02c");
-        assert_eq!(windows(&h), 2);
+        enter(&mut h, "t", &[(b"\x02c", 2, 0, &[])]);
     }
 
     #[test]
@@ -135,33 +159,26 @@ mod tests {
         for (client, actions) in h.state.expire_keys() {
             h.state.act_on(client, actions).unwrap();
         }
-        assert_eq!(windows(&h), 2);
+        assert_state(&h, 2, 0, &[]);
     }
 
     #[test]
     fn a_paste_in_a_table_ends_it_and_reaches_the_pane_whole() {
         let (mut h, _rx) = in_table(T);
-        switch(&mut h, "t").unwrap();
-        h.press(1, b"\x1b[200~hi\x1b[201~");
-        assert_eq!(h.typed(0), [b"\x1b[200~hi\x1b[201~".to_vec()]);
-        h.press(1, b"h");
-        assert_eq!(h.typed(0), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 1);
+        let paste: &[u8] = b"\x1b[200~hi\x1b[201~";
+        enter(
+            &mut h,
+            "t",
+            &[(paste, 1, 0, &[paste]), (b"h", 1, 0, &[b"h"])],
+        );
     }
 
     #[test]
     fn prefix_and_root_are_tables_too() {
         let (mut h, _rx) = in_table(T);
-        switch(&mut h, "prefix").unwrap();
-        h.press(1, b"c");
-        assert_eq!(windows(&h), 2);
-        switch(&mut h, "r").unwrap();
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 3);
-        switch(&mut h, "root").unwrap();
-        h.press(1, b"h");
-        assert_eq!(h.typed(2), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 3);
+        enter(&mut h, "prefix", &[(b"c", 2, 0, &[])]);
+        enter(&mut h, "r", &[(b"h", 3, 0, &[])]);
+        enter(&mut h, "root", &[(b"h", 3, 2, &[b"h"])]);
     }
 
     #[test]
@@ -169,9 +186,7 @@ mod tests {
         let (mut h, _rx) = in_table(T);
         switch(&mut h, "t").unwrap();
         h.state.apply_config(config_from(T));
-        h.press(1, b"h");
-        assert_eq!(h.typed(0), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 1);
+        walk(&mut h, Harness::press, &[(b"h", 1, 0, &[b"h"])]);
     }
 
     #[test]
@@ -192,92 +207,73 @@ mod tests {
         let (mut h, _rxs) = Harness::viewed_twice_configured(config_from(T), Size::new(80, 24));
         switch(&mut h, "t").unwrap();
         h.press(2, b"h");
-        assert_eq!(h.typed(0), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 1);
+        assert_state(&h, 1, 0, &[b"h"]);
     }
 
     #[test]
     fn a_bound_switch_runs_across_reads() {
-        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
-        h.press(1, b"\x02r");
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2);
-
-        let chain = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
-        let (mut h, _rx) = in_table(chain);
-        h.press(1, b"\x1b[15~");
-        h.press(1, b"b");
-        h.press(1, b"c");
-        assert_eq!(windows(&h), 2);
+        chords(
+            Harness::press,
+            &[(b"\x02r", 1, 0, &[]), (b"h", 2, 0, &[])],
+            &[
+                (b"\x1b[15~", 1, 0, &[]),
+                (b"b", 1, 0, &[]),
+                (b"c", 2, 0, &[]),
+            ],
+        );
     }
 
     #[test]
     fn a_repeat_binding_that_switches_ends_the_repeat() {
-        let toml = format!("{T}u = {{ command = \"switch-client -T t\", repeat = true }}\n");
-        let (mut h, _rx) = in_table(&toml);
-        switch(&mut h, "r").unwrap();
-        h.press(1, b"u");
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2, "h ran in t");
-        h.press(1, b"h");
-        assert_eq!(h.typed(1), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 2);
+        let switching = "u = { command = \"switch-client -T t\", repeat = true }\n";
+        let (mut h, _rx) = in_table(&format!("{T}{switching}"));
+        let steps: &[Step<'_>] = &[(b"u", 1, 0, &[]), (b"h", 2, 0, &[]), (b"h", 2, 1, &[b"h"])];
+        enter(&mut h, "r", steps);
     }
 
     #[test]
     fn a_chord_in_one_read_is_decoded_in_the_table_it_switches_to() {
-        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
-        h.input(1, b"\x02rh");
-        assert_eq!(windows(&h), 2);
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
-
-        let chain = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
-        let (mut h, _rx) = in_table(chain);
-        h.input(1, b"\x1b[15~bc");
-        assert_eq!(windows(&h), 2);
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        chords(
+            Harness::input,
+            &[(b"\x02rh", 2, 0, &[])],
+            &[(b"\x1b[15~bc", 2, 0, &[])],
+        );
     }
 
     #[test]
     fn a_switching_key_that_does_not_switch_leaves_the_rest_at_the_root() {
-        let toml =
-            format!("[bindings]\nr = \"if-pane-command '^nomatch$' 'switch-client -T t'\"\n{T}");
-        let (mut h, _rx) = in_table(&toml);
-        h.input(1, b"\x02rh");
-        assert_eq!(h.typed(0), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 1);
+        let head = "[bindings]\nr = \"if-pane-command '^nomatch$' 'switch-client -T t'\"\n";
+        let (mut h, _rx) = in_table_after(head);
+        walk(&mut h, Harness::input, &[(b"\x02rh", 1, 0, &[b"h"])]);
     }
 
     #[test]
     fn a_detach_before_a_switch_in_one_read_types_nothing() {
-        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
+        let (mut h, _rx) = in_table_after(R_SWITCHES);
         h.input(1, b"\x02d\x02rh");
         assert!(h.state.clients[&ClientId(1)].attached.is_none());
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_state(&h, 1, 0, &[]);
     }
 
     #[test]
     fn a_paste_later_in_the_read_still_keeps_a_switching_root_key_from_answering() {
-        let (mut h, _rx) = in_table(&format!("[root-bindings]\ny = \"switch-client -T t\"\n{T}"));
+        let (mut h, _rx) = in_table_after("[root-bindings]\ny = \"switch-client -T t\"\n");
         h.state.open_float(ClientId(1), float("q", &[Y], None));
         h.clock.advance(ANSWER_GUARD);
         h.input(1, b"y\x1b[200~x\x1b[201~");
         assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_state(&h, 1, 0, &[]);
     }
 
     #[test]
     fn a_click_ends_a_table_and_motion_does_not() {
-        let (mut h, _rx) = in_table(&format!("[options]\nmouse = true\n{T}"));
-        switch(&mut h, "t").unwrap();
-        h.press(1, b"\x1b[<35;5;5M");
-        h.press(1, b"h");
-        assert_eq!(windows(&h), 2);
-
-        switch(&mut h, "t").unwrap();
-        h.press(1, b"\x1b[<0;5;5M\x1b[<0;5;5m");
-        h.press(1, b"h");
-        assert_eq!(h.typed(1), [b"h".to_vec()]);
-        assert_eq!(windows(&h), 2);
+        let (mut h, _rx) = in_table_after("[options]\nmouse = true\n");
+        enter(
+            &mut h,
+            "t",
+            &[(b"\x1b[<35;5;5M", 1, 0, &[]), (b"h", 2, 0, &[])],
+        );
+        let click: &[u8] = b"\x1b[<0;5;5M\x1b[<0;5;5m";
+        enter(&mut h, "t", &[(click, 2, 0, &[]), (b"h", 2, 1, &[b"h"])]);
     }
 }
