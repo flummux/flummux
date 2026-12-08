@@ -470,6 +470,73 @@ mod tests {
     }
 
     #[test]
+    fn key_tables_are_named_tables() {
+        let text = "[key-tables.resize]\nh = { command = \"resize-pane -L 5\", repeat = true }\nz = \"resize-pane -Z\"\nx = \"none\"\n[key-tables.empty]\n";
+        let config = parse(text).expect("parses");
+        assert_eq!(config.key_tables().unwrap(), ["empty", "resize"]);
+        let named: Vec<_> = config
+            .bindings()
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.table == Table::Named("resize".into()))
+            .map(|s| (s.key, s.command, s.repeat, s.origin.to_string()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (
+                    "h".into(),
+                    Some("resize-pane -L 5".into()),
+                    true,
+                    "[key-tables.resize] \"h\"".into()
+                ),
+                ("x".into(), None, false, "[key-tables.resize] \"x\"".into()),
+                (
+                    "z".into(),
+                    Some("resize-pane -Z".into()),
+                    false,
+                    "[key-tables.resize] \"z\"".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn key_table_names_are_checked() {
+        let err = |text: &str| parse(text).unwrap().key_tables().unwrap_err().to_string();
+        let long = "a".repeat(33);
+        assert_eq!(
+            err(&format!("[key-tables.{long}]")),
+            format!(
+                "[key-tables]: invalid key table name \"{long}\": use 1 to 32 letters, digits, - or _"
+            )
+        );
+        assert_eq!(
+            err("[key-tables.\"a b\"]"),
+            "[key-tables]: invalid key table name \"a b\": use 1 to 32 letters, digits, - or _"
+        );
+        assert_eq!(
+            err("[key-tables.\"\"]"),
+            "[key-tables]: invalid key table name \"\": use 1 to 32 letters, digits, - or _"
+        );
+        assert_eq!(
+            err("[key-tables.prefix]"),
+            "[key-tables.prefix]: the prefix table is [bindings]"
+        );
+        assert_eq!(
+            err("[key-tables.root]"),
+            "[key-tables.root]: the root table is [root-bindings]"
+        );
+        assert_eq!(
+            err("[key-tables]\nx = \"y\""),
+            "[key-tables.x]: expected a table of keys and command lines"
+        );
+        let ok = format!("[key-tables.{}]\n[key-tables.copy-mode_2]", "b".repeat(32));
+        assert!(parse(&ok).unwrap().key_tables().is_ok());
+        assert!(parse("[key-tables.\"a b\"]").unwrap().bindings().is_err());
+    }
+
+    #[test]
     fn origin_display() {
         let all = parse("[actions.split-window]\nvertical = \"-\"")
             .expect("parses")

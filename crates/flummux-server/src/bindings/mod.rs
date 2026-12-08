@@ -210,6 +210,8 @@ pub(crate) struct KeyTable {
     /// What each key is bound to, one map per key table, by
     /// [`TableId::index`]: the prefix table, the root table, then the rest.
     tables: Vec<HashMap<Key, Bound>>,
+    /// The tables declared under `[key-tables]`, by name.
+    names: HashMap<String, TableId>,
     /// How long after a repeatable key the next one needs no prefix.
     repeat_time: Duration,
     /// How long a lone Escape is held to tell it from the start of a sequence.
@@ -254,23 +256,28 @@ impl KeyTable {
             &config.options.prefix2,
             config.options.repeat_time,
             config.options.escape_time,
+            &[],
             &specs,
         )
         .expect("the built-in defaults are valid: pinned by defaults_match_m2")
     }
 
     /// Builds the table from the prefix options and `specs`, applied in order
-    /// so that later ones replace earlier ones on the same key.
+    /// so that later ones replace earlier ones on the same key. `tables` names
+    /// the tables declared under `[key-tables]`; the specs may bind keys in
+    /// those, the prefix table and the root table only.
     ///
     /// # Errors
     ///
-    /// [`SettingsError`] naming the option or binding that is invalid, or the
-    /// second of two user bindings on one key.
+    /// [`SettingsError`] naming the option or binding that is invalid, a
+    /// binding of a table that is not declared, or the second of two user
+    /// bindings on one key.
     pub(crate) fn from_specs(
         prefix: &str,
         prefix2: &str,
         repeat_time_ms: u32,
         escape_time_ms: u32,
+        tables: &[String],
         specs: &[BindingSpec],
     ) -> Result<KeyTable, SettingsError> {
         let prefix = parse_prefix(prefix, "prefix")?;
@@ -279,7 +286,8 @@ impl KeyTable {
         } else {
             Some(parse_prefix(prefix2, "prefix2")?)
         };
-        let mut builder = tables::Builder::new();
+        let names = tables::named_ids(tables);
+        let mut builder = tables::Builder::new(&names);
         for spec in specs {
             builder.add(spec, prefix2)?;
         }
@@ -288,6 +296,7 @@ impl KeyTable {
             prefix,
             prefix2,
             tables,
+            names,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
             escape_time: Duration::from_millis(u64::from(escape_time_ms)),
             mouse: false,
@@ -321,6 +330,17 @@ impl KeyTable {
     /// What `key` does in `table`, if it is bound there.
     pub(crate) fn get(&self, table: TableId, key: &Key) -> Option<&Bound> {
         self.tables.get(table.index())?.get(key)
+    }
+
+    /// The table named `name`: `prefix`, `root` or one declared under
+    /// `[key-tables]`.
+    #[cfg(test)]
+    pub(crate) fn table_named(&self, name: &str) -> Option<TableId> {
+        match name {
+            "prefix" => Some(TableId::PREFIX),
+            "root" => Some(TableId::ROOT),
+            _ => self.names.get(name).copied(),
+        }
     }
 
     /// What `key`, typed without the prefix, is bound to.

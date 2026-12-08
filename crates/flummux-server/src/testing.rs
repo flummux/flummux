@@ -291,7 +291,8 @@ pub(crate) fn load_error(path: &str) -> LoadError {
 }
 
 /// A key table under `prefix` and `prefix2` with the default bindings and the
-/// user's `extra` entries, `(table, key, command, repeat)`, over them.
+/// user's `extra` entries, `(table, key, command, repeat)`, over them. The
+/// tables the entries name beyond the prefix and root tables are declared.
 pub(crate) fn key_table(
     prefix: &str,
     prefix2: &str,
@@ -301,21 +302,32 @@ pub(crate) fn key_table(
     let mut config = Config::default();
     config.options.prefix = prefix.into();
     let mut specs = config.bindings().expect("the defaults flatten");
-    for &(table, key, command, repeat) in extra {
+    let mut tables: Vec<String> = Vec::new();
+    for (table, key, command, repeat) in extra {
         let key = key.to_string();
         let origin = match table {
             Table::Prefix => Origin::Binding { key: key.clone() },
             Table::Root => Origin::RootBinding { key: key.clone() },
+            Table::Named(name) => {
+                if !tables.contains(name) {
+                    tables.push(name.clone());
+                }
+                Origin::KeyTable {
+                    table: name.clone(),
+                    key: key.clone(),
+                }
+            }
         };
         specs.push(BindingSpec {
-            table,
+            table: table.clone(),
             key,
-            command: Some(command.into()),
-            repeat,
+            command: Some((*command).into()),
+            repeat: *repeat,
             origin,
         });
     }
-    KeyTable::from_specs(prefix, prefix2, 500, escape_time_ms, &specs).expect("valid configuration")
+    KeyTable::from_specs(prefix, prefix2, 500, escape_time_ms, &tables, &specs)
+        .expect("valid configuration")
 }
 
 /// Runs `f` and returns its result with every INFO event it logged, one line

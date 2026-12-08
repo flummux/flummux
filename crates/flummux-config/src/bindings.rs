@@ -35,6 +35,13 @@ pub enum Origin {
         /// The key as written.
         key: String,
     },
+    /// A table the user declared as `[key-tables.NAME]`.
+    KeyTable {
+        /// The table's name.
+        table: String,
+        /// The key as written.
+        key: String,
+    },
 }
 
 impl Origin {
@@ -62,18 +69,24 @@ impl fmt::Display for Origin {
             } => write!(f, "[actions] {action}"),
             Self::Binding { key } => write!(f, "[bindings] {key:?}"),
             Self::RootBinding { key } => write!(f, "[root-bindings] {key:?}"),
+            Self::KeyTable { table, key } => write!(f, "[key-tables.{table}] {key:?}"),
         }
     }
 }
 
+/// Most bytes the name of a table declared under `[key-tables]` may have.
+pub const MAX_TABLE_NAME: usize = 32;
+
 /// The key table a binding lives in.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub enum Table {
     /// Keys typed after the prefix.
     #[default]
     Prefix,
     /// Keys typed without the prefix.
     Root,
+    /// A table declared as `[key-tables.NAME]`, by its name.
+    Named(String),
 }
 
 /// One key bound to one command line. The names are not yet checked.
@@ -126,9 +139,13 @@ fn entry_specs(entry: &Entry, user: bool) -> impl Iterator<Item = BindingSpec> +
 }
 
 fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec, ConfigError> {
-    let origin = match table {
+    let origin = match &table {
         Table::Prefix => Origin::Binding { key: key.into() },
         Table::Root => Origin::RootBinding { key: key.into() },
+        Table::Named(name) => Origin::KeyTable {
+            table: name.clone(),
+            key: key.into(),
+        },
     };
     let at = || origin.to_string();
     let (command, repeat) = match value {
@@ -160,14 +177,76 @@ fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec,
     })
 }
 
+/// `name` as the name of a table declared under `[key-tables]`, or the error
+/// that says why it cannot be.
+fn check_table_name(name: &str) -> Result<(), ConfigError> {
+    let valid = (1..=MAX_TABLE_NAME).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    let (at, message) = match name {
+        _ if !valid => (
+            "[key-tables]".to_string(),
+            format!(
+                "invalid key table name {name:?}: use 1 to {MAX_TABLE_NAME} letters, digits, - or _"
+            ),
+        ),
+        "prefix" => (
+            "[key-tables.prefix]".to_string(),
+            "the prefix table is [bindings]".to_string(),
+        ),
+        "root" => (
+            "[key-tables.root]".to_string(),
+            "the root table is [root-bindings]".to_string(),
+        ),
+        _ => return Ok(()),
+    };
+    Err(ConfigError::Invalid { at, message })
+}
+
 impl Config {
-    /// Both binding layers as one list: defaults not replaced by the user,
-    /// then the user's `[actions]`, then `[bindings]`, then `[root-bindings]`.
+    /// The tables declared under `[key-tables]`, each with its keys, in name
+    /// order.
+    fn declared_tables(&self) -> Result<Vec<(&str, &toml::Table)>, ConfigError> {
+        self.key_tables
+            .iter()
+            .map(|(name, value)| {
+                check_table_name(name)?;
+                value
+                    .as_table()
+                    .map(|keys| (name.as_str(), keys))
+                    .ok_or_else(|| ConfigError::Invalid {
+                        at: format!("[key-tables.{name}]"),
+                        message: "expected a table of keys and command lines".into(),
+                    })
+            })
+            .collect()
+    }
+
+    /// The names of the tables declared under `[key-tables]`, in name order.
     ///
     /// # Errors
     ///
-    /// [`ConfigError::Invalid`] for an unknown action or variant, or a value
-    /// of the wrong shape.
+    /// [`ConfigError::Invalid`] for a name that is not 1 to
+    /// [`MAX_TABLE_NAME`] ASCII letters, digits, `-` or `_`, for `prefix` or
+    /// `root`, which have tables of their own, or for a table that is not a
+    /// table.
+    pub fn key_tables(&self) -> Result<Vec<String>, ConfigError> {
+        Ok(self
+            .declared_tables()?
+            .into_iter()
+            .map(|(name, _)| name.to_string())
+            .collect())
+    }
+
+    /// Every binding layer as one list: defaults not replaced by the user,
+    /// then the user's `[actions]`, then `[bindings]`, then `[root-bindings]`,
+    /// then each table of `[key-tables]`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError::Invalid`] for an unknown action or variant, a value of
+    /// the wrong shape, or a key table that [`Config::key_tables`] refuses.
     pub fn bindings(&self) -> Result<Vec<BindingSpec>, ConfigError> {
         let table = actions::table(&self.options.prefix);
         let user = actions::user_entries(&self.actions, &table)?;
@@ -182,6 +261,11 @@ impl Config {
         }
         for (key, value) in &self.root_bindings {
             specs.push(raw_spec(key, value, Table::Root)?);
+        }
+        for (name, keys) in self.declared_tables()? {
+            for (key, value) in keys {
+                specs.push(raw_spec(key, value, Table::Named(name.into()))?);
+            }
         }
         Ok(specs)
     }

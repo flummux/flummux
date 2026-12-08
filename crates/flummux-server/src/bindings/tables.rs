@@ -28,12 +28,14 @@ impl TableId {
     }
 }
 
-/// The table a spec's key is bound in.
-fn table_of(table: Table) -> TableId {
-    match table {
-        Table::Prefix => TableId::PREFIX,
-        Table::Root => TableId::ROOT,
-    }
+/// The ids of the tables declared under `[key-tables]`, which follow the
+/// prefix and root tables in the order of `names`.
+pub(super) fn named_ids(names: &[String]) -> HashMap<String, TableId> {
+    names
+        .iter()
+        .enumerate()
+        .map(|(position, name)| (name.clone(), TableId(position + TableId::ROOT.0 + 1)))
+        .collect()
 }
 
 /// The key and binding `spec` stands for, or `None` for an unbind.
@@ -93,6 +95,8 @@ fn clash_warning(key: &str, taken: &Origin) -> Option<String> {
 /// spec replaces an earlier one on the same key, except that two user specs on
 /// one key are an error.
 pub(super) struct Builder<'a> {
+    /// The tables declared under `[key-tables]`.
+    names: &'a HashMap<String, TableId>,
     /// What each key is bound to, by [`TableId::index`].
     tables: Vec<HashMap<Key, Bound>>,
     /// Where each key of the prefix table was last set.
@@ -104,10 +108,13 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    /// A builder of the prefix and root tables, both empty.
-    pub(super) fn new() -> Self {
+    /// A builder of the prefix and root tables and the `names` declared
+    /// under `[key-tables]` (see [`named_ids`]), all empty.
+    pub(super) fn new(names: &'a HashMap<String, TableId>) -> Self {
+        let count = names.len() + TableId::ROOT.0 + 1;
         Builder {
-            tables: vec![HashMap::new(), HashMap::new()],
+            names,
+            tables: vec![HashMap::new(); count],
             set_by: HashMap::new(),
             written_by: HashMap::new(),
             clashes: Vec::new(),
@@ -118,16 +125,16 @@ impl<'a> Builder<'a> {
     ///
     /// # Errors
     ///
-    /// [`SettingsError`] naming `spec` when its key or command is invalid, it
-    /// binds a key the user bound already in the same table, or it sends
-    /// `prefix2` when there is none.
+    /// [`SettingsError`] naming `spec` when its table is not declared, its key
+    /// or command is invalid, it binds a key the user bound already in the
+    /// same table, or it sends `prefix2` when there is none.
     pub(super) fn add(
         &mut self,
         spec: &'a BindingSpec,
         prefix2: Option<u8>,
     ) -> Result<(), SettingsError> {
+        let table = self.table_of(spec)?;
         let (key, binding) = resolve(spec)?;
-        let table = table_of(spec.table);
         if spec.origin.is_user()
             && let Some(first) = self.written_by.insert((table, key), &spec.origin)
         {
@@ -151,6 +158,18 @@ impl<'a> Builder<'a> {
         }
         self.bind(table, key, binding, spec.repeat);
         Ok(())
+    }
+
+    /// The table `spec` binds a key in.
+    fn table_of(&self, spec: &BindingSpec) -> Result<TableId, SettingsError> {
+        match &spec.table {
+            Table::Prefix => Ok(TableId::PREFIX),
+            Table::Root => Ok(TableId::ROOT),
+            Table::Named(name) => self.names.get(name).copied().ok_or_else(|| SettingsError {
+                at: spec.origin.to_string(),
+                message: format!("can't find key table: {name}"),
+            }),
+        }
     }
 
     /// Notes where `key` of the prefix table was set, and whether a default

@@ -117,11 +117,14 @@ fn default_command_lines_keep_their_meaning() {
         let Some(command) = &spec.command else {
             continue;
         };
-        let bound = match spec.table {
-            Table::Prefix => defaults.get(TableId::PREFIX, &key(&spec.key)),
-            Table::Root => defaults.root(&key(&spec.key)),
-        }
-        .expect("a default binding is in the table");
+        let table = match &spec.table {
+            Table::Prefix => TableId::PREFIX,
+            Table::Root => TableId::ROOT,
+            Table::Named(name) => defaults.table_named(name).expect("a default table"),
+        };
+        let bound = defaults
+            .get(table, &key(&spec.key))
+            .expect("a default binding is in the table");
         assert_eq!(
             parse_command(command).as_ref(),
             Ok(&bound.binding),
