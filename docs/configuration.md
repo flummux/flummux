@@ -101,6 +101,9 @@ zoom = "z"                           # resize-pane -Z
 [root-bindings]                      # like [bindings], but typed without the prefix
 # "C-\\" = "select-pane -l"
 
+# [key-tables.NAME]                  # more key tables; switch-client -T NAME enters one
+# h = "select-pane -L"
+
 [agents]
 allow = []
 request = []
@@ -127,7 +130,8 @@ There are two layers, and both end up as a key bound to a command line.
 prefix key. `[root-bindings]` is the root table, tmux's `bind -n`: its keys
 fire without the prefix. It takes the same values as `[bindings]`. `repeat` is
 accepted and changes nothing, because the root table is always active. A key
-may be in both tables.
+may be in both tables. A key table of your own is a third place keys live: see
+[Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
 `mouse` or `focus-events` is on. With none of these, every byte goes to the
@@ -165,6 +169,92 @@ A key bound twice by you is an error naming both places. That includes two
 spellings of one key: `"C-i"` and `"Tab"` are the same key, as are `"C-m"` and
 `"Enter"`. The defaults do not conflict with each other while `prefix` is
 `C-b`. A prefix that is also a default key changes that: see "The prefix".
+
+### Key tables
+
+`[key-tables.NAME]` declares a key table of your own, tmux's `bind-key -T
+NAME`. It takes the same values as `[bindings]`: a command line, `{ command =
+"...", repeat = true }` and `"none"`. Nothing enters it by itself. A key bound
+to `switch-client -T NAME` makes the next key typed be looked up in `NAME`.
+The tables `prefix` and `root` always exist and are written `[bindings]` and
+`[root-bindings]`.
+
+```toml
+[bindings]
+r = "switch-client -T resize"
+
+[key-tables.resize]
+h = { command = "resize-pane -L 5", repeat = true }
+l = { command = "resize-pane -R 5", repeat = true }
+z = "resize-pane -Z"
+```
+
+Here `C-b r` enters the table. `h` and `l` then resize and keep the table open
+for `repeat-time`, and `z` zooms once and leaves.
+
+A table is declared by these rules:
+
+- `NAME` is 1 to 32 bytes of ASCII letters, digits, `-` and `_`. Any other
+  name is an error: `invalid key table name "a b": use 1 to 32 letters,
+  digits, - or _`. `[key-tables.prefix]` and `[key-tables.root]` are errors
+  that point at `[bindings]` and `[root-bindings]`, so each table has one
+  spelling. A value of `[key-tables]` that is not a table is an error.
+- A table may be empty. It exists, so `switch-client -T NAME` is valid, and
+  the next key typed there does nothing.
+- `"none"` unbinds a key. A table of your own has no default keys, so it binds
+  nothing there; it is for tables that come with keys of their own.
+- Every command line is checked as a `[bindings]` one is, including the
+  branches of an `if-pane-command`: an unknown command, a read such as
+  `list-panes` and a relative `source-file` path are errors.
+- A key bound twice in one table is an error naming both places, and two
+  spellings of one key count as twice: `[key-tables.resize] "Tab": key "Tab"
+  is already bound by [key-tables.resize] "C-i"`. The same key in different
+  tables is fine.
+- A `switch-client -T` that names a table that is not `prefix`, `root` or
+  declared is an error when the config loads, in an `if-pane-command` branch
+  too: `can't find key table: NAME`.
+
+While a client is in a table `T` of your own, the next key it types is read
+by these rules, which are tmux's, except that an unbound key does not fall
+back to the root table:
+
+1. The prefix key, or `prefix2`, switches the client to the prefix table, as
+   in tmux. A binding of the prefix key in `T` therefore never fires; that is
+   not an error, as it is not one in `[root-bindings]`.
+2. A key bound in `T` runs its binding. The client then returns to the root
+   table, unless the binding has `repeat = true` and `repeat-time` is not 0:
+   then further keys are looked up in `T` without switching again, until
+   `repeat-time` after the last repeat key.
+3. A key that is not bound in `T` does nothing and returns the client to the
+   root table. It is swallowed and never typed into the pane, as an unbound
+   key after the prefix is. tmux falls back to its root table for it;
+   flummux does not.
+4. In a repeat window of `T`, a key that is not a repeatable binding of `T`
+   ends the window and is treated as typed at the root: a root binding runs,
+   otherwise its bytes reach the pane.
+5. A lone Escape is held for `escape-time`, then is the key `Escape`, which
+   `T` can bind, as after the prefix.
+6. A paste ends the table, and reaches the pane whole.
+7. A mouse button press or a wheel turn ends the table. Motion, a drag, a
+   release and a focus report leave it pending.
+8. A binding in `T` that runs `switch-client -T U` moves the client to `U`
+   for the next key, and ends a repeat window in progress. That is tmux's
+   chaining: `a`, then `b`, then `c`.
+9. A reload returns every client to the root table.
+
+For a box over the panes, a key typed in a table is like one typed after the
+prefix: it closes a box that only shows, without running its binding, and
+never answers a box that asks. Such a box swallows it, and the client returns
+to the root table.
+
+Keys that arrive in one read are read in order. A chord such as `C-b r h`
+that arrives whole (over SSH, or from a fast typist) reads `h` in the table
+`r` entered, as tmux does. So the server decodes a read only up to a key whose
+binding can switch the key table, a `switch-client` or an `if-pane-command`
+with one in a branch, acts on it, then decodes the rest under the table the
+client is then in. Splitting a read this way does not change what a paste does:
+in a read that holds a paste, or that begins inside one, no key answers or
+closes a box, however the read is split.
 
 ### Command lines
 
@@ -277,6 +367,7 @@ a command line:
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Print a line for each pane of `WINDOW`, or of the current window, in layout order. `-s` lists every pane of the window's session, `-a` every pane. `-a` cannot be combined with `-s` or `-t` |
 | `has-session [-t SESSION]` (`has`) | Succeed if `SESSION`, or the current session, exists; else fail with `can't find session: SESSION`. Prints nothing |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required, since flummux has no paste buffers to capture into |
+| `switch-client -T TABLE` (`switchc`) | Look up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). `-T` is required. Only for keys: it is refused from the command line. Unbound by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The last five are reads. They answer to the
@@ -287,7 +378,8 @@ branch of an `if-pane-command` too, is an error and the config does not load
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
-`lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has` and `capturep`.
+`lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep` and
+`switchc`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -746,9 +838,9 @@ command line: see
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
 the name of the command, plus `zoom-pane`, `scroll-pane` and `wait-for-output`;
-`client.attach` and `client.resize` have no tool. The `display-message` and
-`detach-client` tools reach every client attached to a session, and the policy
-judges each one. The `source-file` tool always needs your confirmation. The
+`client.attach`, `client.resize` and `client.switch` have no tool. The
+`display-message` and `detach-client` tools reach every client attached to a
+session, and the policy judges each one. The `source-file` tool always needs your confirmation. The
 session and window kinds are judged by every pane inside, as `pane.zoom` is
 judged by the panes it hides or reveals: one pane the agent did not create makes
 them dangerous.
@@ -830,7 +922,7 @@ cover](#what-the-policy-does-not-cover)). It writes the command's output, if
 any, to stdout, then exits 0 or 1 with any error on stderr. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
-`detach-client` and `send-prefix` are refused. `display-message` shows on the
+`detach-client`, `send-prefix` and `switch-client` are refused. `display-message` shows on the
 attached client of the target session with the highest id, and is an error if
 none is attached. `flummux kill-server` stops the server even when it has no
 session, and exits 0 once the server has answered.
@@ -848,7 +940,6 @@ fail with `no sessions`.
 
 ## Not supported yet
 
-- Key tables other than the prefix and root tables
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
 - `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
