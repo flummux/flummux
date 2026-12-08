@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, load, locate,
-    parse,
+    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, SetClipboard,
+    load, locate, parse,
 };
 
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -102,6 +102,29 @@ fn user_options_are_a_table_of_strings() {
 fn a_user_option_must_be_a_string() {
     let err = parse("[user-options]\nx = 1").expect_err("rejected");
     assert!(err.to_string().contains("invalid type"), "{err}");
+}
+
+#[test]
+fn buffer_options_default_to_tmux_and_parse() {
+    let options = parse("").expect("parses").options;
+    assert_eq!(options.set_clipboard, SetClipboard::External);
+    assert_eq!(options.buffer_limit, 50);
+    let options = parse("[options]\nset-clipboard = \"off\"\nbuffer-limit = 7")
+        .expect("parses")
+        .options;
+    assert_eq!(options.set_clipboard, SetClipboard::Off);
+    assert_eq!(options.buffer_limit, 7);
+    let on = parse("[options]\nset-clipboard = \"on\"").expect("parses");
+    assert_eq!(on.options.set_clipboard, SetClipboard::On);
+}
+
+#[test]
+fn set_clipboard_names_its_values() {
+    let err = parse("[options]\nset-clipboard = \"always\"").expect_err("rejected");
+    let message = err.to_string();
+    for value in ["`on`", "`external`", "`off`"] {
+        assert!(message.contains(value), "{message}");
+    }
 }
 
 #[test]
