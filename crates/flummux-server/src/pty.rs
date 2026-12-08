@@ -590,7 +590,7 @@ async fn read_task<R: PaneReader>(
     if let Err(err) = &reaped {
         tracing::warn!(%pane, %err, "waiting for the pane's process failed");
     }
-    let exit = PaneExit::of(reaped);
+    let exit = PaneExit::of(&reaped);
     // The receiver being gone means the server is shutting down.
     let _ = events.send(PaneEvent::Exited { pane, exit }).await;
 }

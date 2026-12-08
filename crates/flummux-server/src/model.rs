@@ -129,7 +129,7 @@ pub(crate) enum PaneExit {
 
 impl PaneExit {
     /// How the process whose wait gave `wait` ended.
-    pub(crate) fn of(wait: std::io::Result<ExitStatus>) -> PaneExit {
+    pub(crate) fn of(wait: &std::io::Result<ExitStatus>) -> PaneExit {
         let Ok(status) = wait else {
             return PaneExit::Unknown;
         };
@@ -175,6 +175,26 @@ pub(crate) struct Pane {
     /// The name of the program the pane was started with, as [`Window::new`]
     /// names a window.
     pub(crate) program: String,
+    /// Whether its process runs or has exited.
+    pub(crate) life: Life,
+}
+
+/// Whether a pane's process runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Life {
+    /// It runs, or is starting.
+    Live,
+    /// It exited and `remain-on-exit` kept the pane.
+    Dead(Dead),
+}
+
+/// A pane kept after its process exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dead {
+    /// How the process ended.
+    pub(crate) exit: PaneExit,
+    /// Whether a person typing into the pane closes it.
+    pub(crate) closes_on_key: bool,
 }
 
 /// The shortest time between two log lines about one pane's dropped replies.
@@ -231,6 +251,11 @@ impl Drop for DroppedReplies {
 }
 
 impl Pane {
+    /// Whether its process exited and the pane was kept.
+    pub(crate) fn is_dead(&self) -> bool {
+        matches!(self.life, Life::Dead(_))
+    }
+
     /// The age of the highlight on show at state tick `tick`: `Some` while
     /// the pane is highlighted and either an agent owns it or its pulse
     /// still runs, `None` otherwise.

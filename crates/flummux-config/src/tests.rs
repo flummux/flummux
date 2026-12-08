@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, SetClipboard,
-    load, locate, parse,
+    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, Options, PulseEffect,
+    RemainOnExit, SetClipboard, load, locate, parse,
 };
 
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -60,6 +60,26 @@ fn set_option_overrides_only_itself() {
     let config = parse("[options]\nrepeat-time = 0").expect("parses");
     assert_eq!(config.options.repeat_time, 0);
     assert_eq!(config.options.prefix, "C-b");
+}
+
+#[test]
+fn remain_on_exit_parses_its_words() {
+    assert_eq!(Options::default().remain_on_exit, RemainOnExit::Off);
+    let words = [
+        ("off", RemainOnExit::Off),
+        ("on", RemainOnExit::On),
+        ("failed", RemainOnExit::Failed),
+        ("key", RemainOnExit::Key),
+        ("failed-key", RemainOnExit::FailedKey),
+    ];
+    for (word, mode) in words {
+        let config = parse(&format!("[options]\nremain-on-exit = \"{word}\""));
+        assert_eq!(config.expect(word).options.remain_on_exit, mode);
+    }
+    for value in ["\"yes\"", "true"] {
+        let err = parse(&format!("[options]\nremain-on-exit = {value}")).expect_err(value);
+        assert!(err.to_string().contains("remain-on-exit"), "{err}");
+    }
 }
 
 #[test]

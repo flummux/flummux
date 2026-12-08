@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{Config, ConfigError, ConfigSource, SetClipboard};
+use flummux_config::{Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard};
 
 use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
@@ -74,6 +74,8 @@ pub(crate) struct PaneDefaults {
     pub(crate) term: String,
     /// Lines of scrollback a new pane keeps.
     pub(crate) history: usize,
+    /// Whether a pane stays once its process exits.
+    pub(crate) remain: RemainOnExit,
 }
 
 /// How windows get their names and what a client's terminal title says.
@@ -287,7 +289,8 @@ fn naming_options(options: &flummux_config::Options) -> Result<NamingOptions, Se
     })
 }
 
-/// The command and `TERM` new panes get.
+/// The command and `TERM` new panes get, and whether they stay once their
+/// process exits.
 fn pane_defaults(
     options: &flummux_config::Options,
     shell_env: Option<&str>,
@@ -315,6 +318,7 @@ fn pane_defaults(
         command,
         term: options.default_terminal.clone(),
         history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
+        remain: options.remain_on_exit,
     })
 }
 

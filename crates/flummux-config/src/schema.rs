@@ -91,6 +91,9 @@ pub struct Options {
     /// The format of the terminal title while `set-titles` is on, for the
     /// client's current pane.
     pub set_titles_string: String,
+    /// What happens to a pane whose process exits: it closes, or it stays,
+    /// showing how the process ended.
+    pub remain_on_exit: RemainOnExit,
 }
 
 impl Default for Options {
@@ -123,6 +126,7 @@ impl Default for Options {
             set_titles: false,
             set_titles_string: "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
                 .into(),
+            remain_on_exit: RemainOnExit::Off,
         }
     }
 }
@@ -139,6 +143,22 @@ pub enum BorderLines {
     Heavy,
     /// ASCII `|-+`.
     Simple,
+}
+
+/// Whether a pane stays once its process exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemainOnExit {
+    /// The pane closes.
+    Off,
+    /// The pane stays.
+    On,
+    /// The pane stays unless the process exited with status 0.
+    Failed,
+    /// The pane stays, and a key typed into it closes it.
+    Key,
+    /// As `Failed`, and a key typed into the pane closes it.
+    FailedKey,
 }
 
 /// One effect of the pane highlight pulse.

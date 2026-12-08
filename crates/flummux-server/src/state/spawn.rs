@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 
 use flummux_protocol::{ServerMessage, Size};
 
+use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{DroppedReplies, Highlight, Pane, PaneExit, PaneId, SessionId, visible_label};
+use crate::model::{
+    DroppedReplies, Highlight, Life, Pane, PaneExit, PaneId, SessionId, visible_label,
+};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -99,16 +102,18 @@ impl State {
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
             program,
+            life: Life::Live,
         })
     }
 
     /// Handles how `pane`'s start went. A started process gets its probe
     /// installed, unless its pane closed meanwhile: dropping the probe then
-    /// lets the process end, since the pane's handle is already gone. A
-    /// start that ran nothing because its pane had closed needs nothing. A
-    /// failed start closes the pane as if its process had exited and tells
-    /// the clients attached to its session why. Returns whether a session
-    /// ended.
+    /// lets the process end, since the pane's handle is already gone. Nor
+    /// does a pane kept dead because the process exited first: its pid may
+    /// already name another process. A start that ran nothing because its
+    /// pane had closed needs nothing. A failed start closes the pane as if
+    /// its process had exited and tells the clients attached to its session
+    /// why. Returns whether a session ended.
     pub(crate) fn pane_started(
         &mut self,
         pane: PaneId,
@@ -120,6 +125,10 @@ impl State {
                     tracing::debug!(%pane, "pane closed before its process started");
                     return false;
                 };
+                if found.is_dead() {
+                    tracing::debug!(%pane, "pane's process exited before its start was reported");
+                    return false;
+                }
                 found.handle.probe = Some(probe);
                 self.answer_start(pane, Ok(()));
                 false
@@ -169,14 +178,21 @@ impl State {
         ended
     }
 
-    /// Closes `pane`, whose process exited as `exit` says. A client owed a
-    /// reply for its start is answered with success first: the exit can
-    /// arrive before the start's result, and only a process that started
-    /// can exit. Returns whether its session ended.
+    /// Closes `pane`, whose process exited as `exit` says, unless
+    /// `remain-on-exit` keeps it dead. A client owed a reply for its start
+    /// is answered with success first: the exit can arrive before the
+    /// start's result, and only a process that started can exit. Returns
+    /// whether its session ended.
     pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
         tracing::debug!(%pane, ?exit, "pane's process exited");
         self.answer_start(pane, Ok(()));
-        self.pane_exited(pane)
+        match stays(self.config.panes.remain, exit) {
+            Some(dead) => {
+                self.keep_dead(pane, dead);
+                false
+            }
+            None => self.pane_exited(pane),
+        }
     }
 
     /// Takes the queued starts of the panes `wanted` picks, in order,
