@@ -6,11 +6,13 @@ use std::time::{Duration, Instant};
 
 use super::mouse::decode_sgr;
 use super::paste::{Bracket, PASTE_END, PASTE_IDLE, PASTE_START};
-use super::{InputAction, Key, KeyCode, Mods, MouseEvent};
+use super::{InputAction, Key, KeyCode, Mods};
 use crate::bindings::{KeyTable, TableId};
 
+mod output;
 mod sequence;
 
+use output::Output;
 pub(super) use sequence::{ESC, FINAL_KEYS, TILDE_KEYS};
 use sequence::{char_key, csi_key, lookup, utf8_need, with_meta};
 
@@ -73,75 +75,6 @@ enum Pending {
     /// A repeatable key was typed in `table`; keys typed until `until` are
     /// looked up in it again.
     Repeat { until: Instant, table: TableId },
-}
-
-/// Decoded output of one `feed`, with adjacent forwarded bytes, and adjacent
-/// pasted bytes, coalesced.
-#[derive(Debug)]
-struct Output<'a> {
-    keys: &'a KeyTable,
-    now: Instant,
-    actions: Vec<InputAction>,
-    forward: Vec<u8>,
-    /// Bytes of a paste, held only while `forward` is empty, so that
-    /// flushing one after the other keeps the input's order.
-    paste: Vec<u8>,
-    /// Whether `paste` holds the paste's start bracket.
-    starts: bool,
-}
-
-impl<'a> Output<'a> {
-    fn new(keys: &'a KeyTable, now: Instant) -> Self {
-        Output {
-            keys,
-            now,
-            actions: Vec::new(),
-            forward: Vec::new(),
-            paste: Vec::new(),
-            starts: false,
-        }
-    }
-
-    /// Starts a paste with `bracket`, the bytes of its start bracket the
-    /// pane has not had, after the bytes forwarded so far.
-    fn start_paste(&mut self, bracket: Vec<u8>) {
-        self.flush();
-        self.paste = bracket;
-        self.starts = true;
-    }
-
-    fn key(&mut self, key: Key, table: TableId) {
-        self.flush();
-        self.actions.push(InputAction::Key { key, table });
-    }
-
-    fn mouse(&mut self, event: MouseEvent) {
-        self.flush();
-        self.actions.push(InputAction::Mouse(event));
-    }
-
-    fn focus(&mut self, gained: bool) {
-        self.flush();
-        self.actions.push(InputAction::Focus(gained));
-    }
-
-    fn flush(&mut self) {
-        if !self.forward.is_empty() {
-            self.actions
-                .push(InputAction::Forward(std::mem::take(&mut self.forward)));
-        }
-        if !self.paste.is_empty() {
-            self.actions.push(InputAction::Paste {
-                bytes: std::mem::take(&mut self.paste),
-                starts: std::mem::take(&mut self.starts),
-            });
-        }
-    }
-
-    fn finish(mut self) -> Vec<InputAction> {
-        self.flush();
-        self.actions
-    }
 }
 
 /// Decodes one client's input. Terminals deliver keys in arbitrary chunks, so
