@@ -10,7 +10,7 @@ use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{ClientId, Session, SessionId, Window, is_hidden};
 
 /// The longest session or window name a person may give, in bytes.
-const MAX_NAME_BYTES: usize = 64;
+pub(super) const MAX_NAME_BYTES: usize = 64;
 
 /// Whether `name` follows the rules every name a person gives a session or
 /// window follows: not empty, at most [`MAX_NAME_BYTES`] bytes, and no

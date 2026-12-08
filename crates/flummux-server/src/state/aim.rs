@@ -138,7 +138,7 @@ mod tests {
         let window = |text: &str| text.parse::<WindowRef>().unwrap();
         let rename = |target| Binding::RenameSession {
             target: Some(target),
-            name: "x".into(),
+            name: Some("x".into()),
         };
         let aimed = |binding: Binding| {
             h.state
@@ -164,7 +164,7 @@ mod tests {
         );
         let rename_window = |text: &str| Binding::RenameWindow {
             target: Some(window(text)),
-            name: "x".into(),
+            name: Some("x".into()),
         };
         assert_eq!(
             aimed(rename_window("@9")),
@@ -178,7 +178,7 @@ mod tests {
             Binding::KillSession(None),
             Binding::RenameWindow {
                 target: None,
-                name: "x".into(),
+                name: Some("x".into()),
             },
         ] {
             assert_eq!(aimed(binding), Ok((SessionId(0), WindowId(0), P0)));

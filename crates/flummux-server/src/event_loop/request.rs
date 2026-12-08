@@ -6,8 +6,9 @@ use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
 use super::agent::AGENT_ONLY;
 use super::{Flow, StateMsg, UNATTACHED_SIZE};
-use crate::bindings::{Binding, command_for, send_keys_command};
+use crate::bindings::{Binding, command_for, rename_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
+use crate::floating::Renaming;
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::outbox;
@@ -29,6 +30,16 @@ fn holds_paste_action(actions: &[InputAction]) -> bool {
     actions
         .iter()
         .any(|action| matches!(action, InputAction::Paste { .. }))
+}
+
+/// What a key press does.
+enum KeyAction {
+    /// Runs a command as the person who pressed it.
+    Run(Command),
+    /// Asks the person for a new name, which only a key can do.
+    Prompt(Renaming),
+    /// Does nothing: the key is unbound or has nothing to run.
+    Nothing,
 }
 
 /// The reply a client gets for a successful command, if any: only creating
@@ -326,11 +337,9 @@ impl State {
                 continue;
             }
             let is_key = matches!(action, InputAction::Key { .. });
-            let result = match self.command_for_action(client, focus, action) {
-                Ok(None) => continue,
-                Ok(Some(cmd)) => self.dispatch(&human(client), cmd),
-                Err(err) => Err(err),
-            };
+            let result = self
+                .command_for_action(client, focus, action)
+                .and_then(|key_action| self.run_key_action(client, key_action));
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
             let Err(err) = result else {
@@ -360,8 +369,21 @@ impl State {
         lost.map_or(Ok(()), Err)
     }
 
-    /// The command `action` stands for when `client` is looking at `focus`,
-    /// or `None` for a key that is unbound or has nothing to run.
+    /// Does `action` for `client`: runs the command or opens the prompt.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of the command, or of a prompt for a window or
+    /// session that is gone.
+    fn run_key_action(&mut self, client: ClientId, action: KeyAction) -> Result<(), CommandError> {
+        match action {
+            KeyAction::Nothing => Ok(()),
+            KeyAction::Run(cmd) => self.dispatch(&human(client), cmd).map(|_| ()),
+            KeyAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
+        }
+    }
+
+    /// What `action` does when `client` is looking at `focus`.
     ///
     /// # Errors
     ///
@@ -372,11 +394,11 @@ impl State {
         client: ClientId,
         focus: Focus,
         action: InputAction,
-    ) -> Result<Option<Command>, CommandError> {
+    ) -> Result<KeyAction, CommandError> {
         match action {
-            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(None),
+            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(KeyAction::Nothing),
             InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
-                Ok(Some(Command::SendInput {
+                Ok(KeyAction::Run(Command::SendInput {
                     pane: focus.pane,
                     bytes,
                     typed: true,
@@ -385,12 +407,17 @@ impl State {
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
                     tracing::trace!(?key, ?table, "key is not bound");
-                    return Ok(None);
+                    return Ok(KeyAction::Nothing);
                 };
                 let Some(binding) = self.resolve_binding(&bound.binding, focus) else {
-                    return Ok(None);
+                    return Ok(KeyAction::Nothing);
                 };
-                self.command_for_binding(binding, Requester::Attached(client), focus)
+                if let Some(renaming) = rename_prompt(binding, self.aim(binding, focus)?) {
+                    return Ok(KeyAction::Prompt(renaming));
+                }
+                let requester = Requester::Attached(client);
+                let command = self.command_for_binding(binding, requester, focus)?;
+                Ok(command.map_or(KeyAction::Nothing, KeyAction::Run))
             }
         }
     }

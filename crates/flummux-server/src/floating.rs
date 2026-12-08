@@ -9,7 +9,7 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::keys::{InputAction, Key, encode_key};
-use crate::model::is_hidden;
+use crate::model::{SessionId, WindowId, is_hidden};
 use crate::render::{Panel, lay_out};
 use crate::screen::Wrap;
 
@@ -125,6 +125,18 @@ pub(crate) enum Opener {
     /// The confirmation prompt with this number, which settles the
     /// confirmation waiting for it.
     Confirm(u64),
+    /// The prompt for a new name, which renames what it names when Enter
+    /// answers it.
+    Rename(Renaming),
+}
+
+/// What a rename prompt renames, fixed when the prompt opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Renaming {
+    /// This window.
+    Window(WindowId),
+    /// This session.
+    Session(SessionId),
 }
 
 /// A box to show one client: what it says and what ends it.
@@ -295,8 +307,9 @@ impl Floats {
     /// of text, which it does at once. `None` when no box is on screen or the
     /// one that is takes no text.
     ///
-    /// The mouse and host focus reports and pastes pass. The key after the
-    /// prefix is swallowed. Other keys are typed as the bytes the pane's
+    /// The mouse and host focus reports and pastes pass. A key of any table
+    /// but the root one (after the prefix or a switch to a named table) is
+    /// swallowed. Other keys are typed as the bytes the pane's
     /// modes give them: Enter answers, Escape, `C-c` and `C-g` cancel. The
     /// box is laid out again for the new text, and ends when it no longer
     /// fits `size`.
@@ -314,16 +327,13 @@ impl Floats {
                 return Some(Take::Pass);
             }
             InputAction::Key {
-                table: Table::Prefix,
-                ..
-            } => return Some(Take::Swallow),
-            InputAction::Key {
                 key,
-                table: Table::Root,
+                table: TableId::ROOT,
             } => {
                 encoded = encode_key(*key, modes);
                 encoded.as_slice()
             }
+            InputAction::Key { .. } => return Some(Take::Swallow),
             InputAction::Forward(bytes) => bytes.as_slice(),
         };
         Some(match entry.type_bytes(bytes) {

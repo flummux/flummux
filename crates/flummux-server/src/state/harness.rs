@@ -583,6 +583,12 @@ pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
     assert!(h.state.sessions.is_empty());
 }
 
+/// The text on client 1's message row, if it shows one.
+pub(super) fn row_message(h: &Harness) -> Option<String> {
+    let message = h.state.clients[&ClientId(1)].message.as_ref();
+    message.map(crate::model::Message::text)
+}
+
 /// Every message queued for a client so far.
 pub(super) fn drain(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()

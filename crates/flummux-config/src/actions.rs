@@ -214,6 +214,8 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         Entry::new("resize-pane", Some("zoom"), "resize-pane -Z", false, &["z"]),
         Entry::new("paste-buffer", None, "paste-buffer -p", false, &["]"]),
         Entry::new("delete-buffer", None, "delete-buffer", false, &["-"]),
+        Entry::new("rename-window", None, "rename-window", false, &[","]),
+        Entry::new("rename-session", None, "rename-session", false, &["$"]),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
@@ -383,7 +385,7 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 47);
+        assert_eq!(all.len(), 49);
         assert!(
             all.iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
@@ -431,9 +433,25 @@ mod tests {
             row("z", "resize-pane -Z", false),
             row("]", "paste-buffer -p", false),
             row("-", "delete-buffer", false),
+            row(",", "rename-window", false),
+            row("$", "rename-session", false),
             row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);
+    }
+
+    #[test]
+    fn rename_actions_take_keys_like_any_action() {
+        assert!(!has_command(
+            &specs("[actions]\nrename-window = []"),
+            "rename-window"
+        ));
+        assert!(has(
+            &specs("[actions]\nrename-session = \"S\""),
+            "S",
+            "rename-session",
+            false
+        ));
     }
 
     #[test]

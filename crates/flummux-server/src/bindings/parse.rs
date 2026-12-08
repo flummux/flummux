@@ -307,10 +307,10 @@ const SPECS: [Spec; 34] = [
             positionals: 1,
             ..plain(
                 "rename-session",
-                Build::Fallible(|spec, s| {
+                Build::Fallible(|_, s| {
                     Ok(Binding::RenameSession {
                         target: optional_target(s)?,
-                        name: name_argument(spec, s)?,
+                        name: s.positional.first().cloned(),
                     })
                 }),
             )
@@ -323,10 +323,10 @@ const SPECS: [Spec; 34] = [
             positionals: 1,
             ..plain(
                 "rename-window",
-                Build::Fallible(|spec, s| {
+                Build::Fallible(|_, s| {
                     Ok(Binding::RenameWindow {
                         target: optional_target(s)?,
-                        name: name_argument(spec, s)?,
+                        name: s.positional.first().cloned(),
                     })
                 }),
             )
@@ -501,15 +501,6 @@ fn optional_target<T: FromStr<Err = TargetError>>(
     scanned: &Scanned,
 ) -> Result<Option<T>, CommandLineError> {
     Ok(scanned.value("-t").map(str::parse).transpose()?)
-}
-
-/// The name a rename command's one positional argument gives.
-fn name_argument(spec: &Spec, scanned: &Scanned) -> Result<String, CommandLineError> {
-    scanned
-        .positional
-        .first()
-        .cloned()
-        .ok_or_else(|| spec.needs("NAME"))
 }
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
@@ -838,21 +829,21 @@ mod tests {
                 "rename-session x",
                 Binding::RenameSession {
                     target: None,
-                    name: "x".into(),
+                    name: Some("x".into()),
                 },
             ),
             (
                 "rename-session -t $1 'a b'",
                 Binding::RenameSession {
                     target: Some(SessionRef::Id(SessionId(1))),
-                    name: "a b".into(),
+                    name: Some("a b".into()),
                 },
             ),
             (
                 "rename-window -t @2 -- -n",
                 Binding::RenameWindow {
                     target: Some(WindowRef::Id(WindowId(2))),
-                    name: "-n".into(),
+                    name: Some("-n".into()),
                 },
             ),
         ];
@@ -915,6 +906,24 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_without_a_name_parses_and_asks_for_one() {
+        assert_eq!(
+            parse_command("rename-session"),
+            Ok(Binding::RenameSession {
+                target: None,
+                name: None
+            })
+        );
+        assert!(matches!(
+            parse_command("renamew -t @2"),
+            Ok(Binding::RenameWindow {
+                target: Some(_),
+                name: None
+            })
+        ));
+    }
+
+    #[test]
     fn errors_read_like_tmux() {
         let message = |line: &str| parse_command(line).unwrap_err().to_string();
         assert_eq!(message("split-windw"), "unknown command: split-windw");
@@ -954,7 +963,6 @@ mod tests {
             parse_command("select-pane -t :.x"),
             Err(bad("select-pane", ":.x"))
         );
-        assert_eq!(message("rename-session"), "rename-session needs NAME");
         assert_eq!(
             parse_command("rename-window a b"),
             Err(bad("rename-window", "b"))

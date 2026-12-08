@@ -102,6 +102,11 @@ impl State {
             match float.opener {
                 Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
                 Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
+                Opener::Rename(renaming) => {
+                    if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
+                        self.rename_entered(client, renaming, entry.text());
+                    }
+                }
             }
         }
     }
@@ -128,7 +133,7 @@ mod tests {
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, drain, human};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, drain, human, row_message};
 
     const ONE_SECOND: Duration = Duration::from_secs(1);
 
@@ -197,11 +202,6 @@ mod tests {
 
     fn shows_a_box(h: &Harness, client: u64) -> bool {
         h.state.clients[&ClientId(client)].floats.shown().is_some()
-    }
-
-    fn row_message(h: &Harness) -> Option<String> {
-        let message = h.state.clients[&ClientId(1)].message.as_ref();
-        message.map(crate::model::Message::text)
     }
 
     /// Opens one asking and two showing boxes on client 1, each with a time.

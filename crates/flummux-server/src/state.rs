@@ -70,6 +70,7 @@ mod naming;
 mod output;
 mod panes;
 mod pending;
+mod prompt;
 mod reads;
 mod reload;
 mod rename;
