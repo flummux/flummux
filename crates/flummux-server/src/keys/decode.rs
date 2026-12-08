@@ -115,7 +115,9 @@ impl PrefixDecoder {
     /// coalescing adjacent forwarded bytes into one action. A repeat that ran
     /// out before `now` is over, and so are a held Escape that was due and a
     /// paste that went quiet for [`PASTE_IDLE`], so the result does not depend
-    /// on whether a deadline was handled first.
+    /// on whether a deadline was handled first. No key is acted on in
+    /// between, so a key that switches the table is not honoured by the rest.
+    #[cfg(test)]
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         let (mut actions, mut used) = self.feed_until_switch(bytes, now, keys);
         while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
