@@ -86,8 +86,13 @@ mod tests {
     use flummux_config::Options;
     use flummux_protocol::Size;
 
-    use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, P2, WindowId, human};
-    use crate::command::{Axis, CommandError, LayoutChoice, Outcome, Preset};
+    use flummux_config::InputMode;
+
+    use super::super::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
+        new_window,
+    };
+    use crate::command::{Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
     use crate::layout::Rect;
     use crate::model::PaneId;
     use crate::settings::ServerConfig;
@@ -361,5 +366,128 @@ mod tests {
         h.run(human(1), rotate(false)).unwrap();
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         assert_eq!(h.typed(1), [IN.to_vec()]);
+    }
+
+    const UNZOOM_DENIED: &str = "pane.zoom denied: this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
+
+    fn allow(h: &mut Harness, kinds: impl IntoIterator<Item = CommandKind>) {
+        h.state.config.policy = Policy::with_dangerous(kinds, InputMode::OwnPanes);
+    }
+
+    /// A window `@1` of agent 7's, with two of its panes, as `(window, pane)`
+    /// of the window and its first pane.
+    fn agents_window(h: &mut Harness) -> (WindowId, PaneId) {
+        let Ok(Outcome::WindowCreated { window, pane }) = h.run(agent(7), new_window(0, false))
+        else {
+            panic!("agent 7 could not open a window");
+        };
+        h.agent_split(7, pane.0);
+        (window, pane)
+    }
+
+    #[test]
+    fn an_agent_arranges_only_windows_it_made() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let mixed = h.run(agent(7), layout(LayoutChoice::Next));
+        assert_eq!(denied_kind(&mixed), Some(CommandKind::WindowLayout));
+        assert_eq!(h.window_of(0).layout.last_preset(), None);
+
+        let (window, _) = agents_window(&mut h);
+        let own = Command::SelectLayout {
+            window,
+            choice: LayoutChoice::Next,
+        };
+        assert_eq!(h.run(agent(7), own).ok(), Some(Outcome::PanesArranged));
+
+        allow(&mut h, [CommandKind::WindowLayout]);
+        let allowed = h.run(agent(7), layout(LayoutChoice::Next));
+        assert_eq!(allowed.ok(), Some(Outcome::PanesArranged));
+        assert_eq!(
+            h.window_of(0).layout.last_preset(),
+            Some(Preset::EvenHorizontal)
+        );
+    }
+
+    #[test]
+    fn an_agent_swaps_only_its_own_panes() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        assert_eq!(h.agent_split(7, 1), P2);
+        let own = h.run(agent(7), swap(P2, P1, false));
+        assert_eq!(own.ok(), Some(Outcome::PanesArranged));
+        assert_eq!(order(&h), [P0, P2, P1]);
+
+        let persons = h.run(agent(7), swap(P2, P0, false));
+        assert_eq!(denied_kind(&persons), Some(CommandKind::SwapPane));
+        assert_eq!(order(&h), [P0, P2, P1]);
+
+        let focusing = h.run(agent(7), swap(P2, P1, true));
+        assert_eq!(denied_kind(&focusing), Some(CommandKind::SelectPane));
+        assert_eq!(h.focus_of(0), (P0, None));
+
+        allow(&mut h, [CommandKind::SwapPane, CommandKind::SelectPane]);
+        assert!(h.run(agent(7), swap(P2, P0, true)).is_ok());
+        assert_eq!(order(&h), [P2, P0, P1]);
+        assert_eq!(h.focus_of(0), (P2, Some(P0)));
+    }
+
+    #[test]
+    fn an_agents_rotation_needs_focus() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let (window, pane) = agents_window(&mut h);
+        let before = h.window_of(pane.0).layout.clone();
+        let turn = Command::RotateWindow {
+            window,
+            down: false,
+        };
+        let denied = h.run(agent(7), turn.clone());
+        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
+        assert_eq!(h.window_of(pane.0).layout, before);
+        allow(&mut h, [CommandKind::SelectPane]);
+        assert_eq!(h.run(agent(7), turn).ok(), Some(Outcome::PanesArranged));
+        assert_ne!(h.window_of(pane.0).layout, before);
+    }
+
+    #[test]
+    fn an_agents_rearrangement_of_a_zoomed_persons_pane_is_checked_as_a_zoom() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        zoom(&mut h);
+        allow(
+            &mut h,
+            [
+                CommandKind::WindowLayout,
+                CommandKind::SwapPane,
+                CommandKind::SelectPane,
+            ],
+        );
+        let before = h.window_of(0).layout.clone();
+        for command in [
+            layout(LayoutChoice::Preset(Preset::Tiled)),
+            rotate(false),
+            swap(P1, P0, false),
+        ] {
+            let result = h.run(agent(7), command.clone());
+            assert_eq!(
+                denied_kind(&result),
+                Some(CommandKind::ZoomPane),
+                "{command:?}"
+            );
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                UNZOOM_DENIED,
+                "{command:?}"
+            );
+            assert!(h.window_of(0).zoomed, "{command:?}");
+            assert_eq!(h.window_of(0).layout, before, "{command:?}");
+        }
+        allow(
+            &mut h,
+            [
+                CommandKind::WindowLayout,
+                CommandKind::SwapPane,
+                CommandKind::ZoomPane,
+            ],
+        );
+        assert!(h.run(agent(7), layout(LayoutChoice::Reapply)).is_ok());
+        assert!(!h.window_of(0).zoomed);
     }
 }

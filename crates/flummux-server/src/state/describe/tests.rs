@@ -7,8 +7,8 @@ use flummux_protocol::Size;
 
 use super::*;
 use crate::command::{
-    Axis, CaptureRange, Direction, DisplayText, LineBound, PaneFields, PaneScope, PaneTarget,
-    WaitFor, WaitPattern, WindowScope, WindowTarget,
+    Axis, CaptureRange, Direction, DisplayText, LayoutChoice, LineBound, PaneFields, PaneScope,
+    PaneTarget, Preset, WaitFor, WaitPattern, WindowScope, WindowTarget,
 };
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
@@ -581,6 +581,75 @@ fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
     );
 }
 
+fn rows_arranging() -> Vec<Row> {
+    let window = WindowId(0);
+    vec![
+        (
+            Command::SelectLayout {
+                window,
+                choice: LayoutChoice::Preset(Preset::Tiled),
+            },
+            vec![],
+            "select-layout @0 \"w\": tiled",
+        ),
+        (
+            Command::SelectLayout {
+                window,
+                choice: LayoutChoice::Next,
+            },
+            vec![],
+            "select-layout @0 \"w\": the next layout",
+        ),
+        (
+            Command::SelectLayout {
+                window,
+                choice: LayoutChoice::Previous,
+            },
+            vec![],
+            "select-layout @0 \"w\": the previous layout",
+        ),
+        (
+            Command::SelectLayout {
+                window,
+                choice: LayoutChoice::Reapply,
+            },
+            vec![],
+            "select-layout @0 \"w\": its last layout again",
+        ),
+        (
+            Command::SwapPane {
+                pane: P0,
+                with: P1,
+                focus: true,
+            },
+            vec![CommandKind::SwapPane, CommandKind::SelectPane],
+            "swap-pane %0 (zsh) with %1 (zsh), and moves your focus",
+        ),
+        (
+            Command::SwapPane {
+                pane: P0,
+                with: P1,
+                focus: false,
+            },
+            vec![],
+            "swap-pane %0 (zsh) with %1 (zsh)",
+        ),
+        (
+            Command::RotateWindow {
+                window,
+                down: false,
+            },
+            vec![CommandKind::WindowLayout, CommandKind::SelectPane],
+            "rotate-window @0 \"w\": each pane one place up, and moves your focus",
+        ),
+        (
+            Command::RotateWindow { window, down: true },
+            vec![],
+            "rotate-window @0 \"w\": each pane one place down, and moves your focus",
+        ),
+    ]
+}
+
 #[test]
 fn each_kind_is_described_in_one_shape() {
     let h = setup();
@@ -596,6 +665,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_waiting(),
         rows_setting_buffers(),
         rows_using_buffers(),
+        rows_arranging(),
     ]
     .concat();
     for (cmd, asks, line) in all {

@@ -95,8 +95,9 @@ command_kinds! {
     SplitPane => "pane.split", Safe;
     /// [`Command::NewWindow`].
     NewWindow => "window.new", Safe;
-    /// Moving a window's focus to another pane: [`Command::SelectPane`], or
-    /// a focusing [`Command::SplitPane`] or [`Command::JoinPane`].
+    /// Moving a window's focus to another pane: [`Command::SelectPane`], a
+    /// focusing [`Command::SplitPane`], [`Command::JoinPane`] or
+    /// [`Command::SwapPane`], or [`Command::RotateWindow`].
     SelectPane => "pane.focus", Dangerous;
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
     /// or a focusing [`Command::NewWindow`], [`Command::BreakPane`] or
@@ -104,8 +105,8 @@ command_kinds! {
     SelectWindow => "window.focus", Dangerous;
     /// [`Command::ResizePane`].
     ResizePane => "pane.resize", OwnPanes;
-    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill, break or
-    /// join does in a zoomed window.
+    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill, break,
+    /// join, layout, swap or rotation does in a zoomed window.
     ZoomPane => "pane.zoom", OwnPanes;
     /// [`Command::KillPane`].
     KillPane => "pane.kill", OwnPanes;
@@ -178,7 +179,9 @@ impl Command {
     #[must_use]
     pub fn focus_kinds(&self) -> &'static [CommandKind] {
         match self {
-            Command::SplitPane { focus: true, .. } => &[CommandKind::SelectPane],
+            Command::SplitPane { focus: true, .. }
+            | Command::SwapPane { focus: true, .. }
+            | Command::RotateWindow { .. } => &[CommandKind::SelectPane],
             Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
                 &[CommandKind::SelectWindow]
             }
@@ -323,6 +326,27 @@ mod tests {
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);
         }
+    }
+
+    #[test]
+    fn rotating_and_swapping_to_the_target_move_focus() {
+        let swap = |focus| Command::SwapPane {
+            pane: PaneId(0),
+            with: PaneId(1),
+            focus,
+        };
+        let rotate = Command::RotateWindow {
+            window: WindowId(0),
+            down: true,
+        };
+        let layout = Command::SelectLayout {
+            window: WindowId(0),
+            choice: LayoutChoice::Reapply,
+        };
+        assert_eq!(swap(true).focus_kind(), Some(CommandKind::SelectPane));
+        assert_eq!(swap(false).focus_kind(), None);
+        assert_eq!(rotate.focus_kind(), Some(CommandKind::SelectPane));
+        assert_eq!(layout.focus_kind(), None);
     }
 
     #[test]
