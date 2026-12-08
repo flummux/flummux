@@ -83,6 +83,11 @@ const FOCUS_ON: &str = "\x1b[?1004h";
 /// Undoes [`FOCUS_ON`].
 const FOCUS_OFF: &str = "\x1b[?1004l";
 
+/// Pushes the host terminal's title on the terminal's own stack of titles.
+const SAVE_TITLE: &str = "\x1b[22;0t";
+/// Pops the title [`SAVE_TITLE`] pushed and sets it again.
+const RESTORE_TITLE: &str = "\x1b[23;0t";
+
 /// Starts a synchronized update: the host holds its display until [`END_SYNC`].
 const BEGIN_SYNC: &str = "\x1b[?2026h";
 /// Ends a synchronized update. Hosts without the mode ignore both sequences.
@@ -91,6 +96,17 @@ const END_SYNC: &str = "\x1b[?2026l";
 /// Queues the sequence for one mode, `on` or off.
 fn queue_mode<W: Write>(out: &mut W, on: bool, enable: &str, disable: &str) -> io::Result<()> {
     queue!(out, Print(if on { enable } else { disable }))
+}
+
+/// What became of the host terminal's own title.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum HostTitle {
+    /// None was set: the terminal's own is showing.
+    #[default]
+    Untouched,
+    /// The terminal's own was saved before the first was set, and is to be
+    /// restored.
+    Saved,
 }
 
 /// Paints frames and remembers which terminal modes are currently on, so each
@@ -105,6 +121,8 @@ pub(crate) struct Painter {
     motion: bool,
     /// Whether the host terminal is reporting its focus.
     focus_events: bool,
+    /// What became of the host terminal's own title.
+    title: HostTitle,
 }
 
 impl Painter {
@@ -142,8 +160,9 @@ impl Painter {
         Ok(())
     }
 
-    /// Turns every mirrored mode off, and ends any synchronized update a
-    /// paint cut short left open; used when the client exits.
+    /// Turns every mirrored mode off, ends any synchronized update a paint
+    /// cut short left open, and restores the host terminal's title if one
+    /// was set; used when the client exits.
     pub(crate) fn reset_modes<W: Write>(&mut self, out: &mut W) -> io::Result<()> {
         // Unconditional: on exit the terminal must be clean even if our
         // mirror of its state has drifted.
@@ -157,6 +176,21 @@ impl Painter {
         queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
         self.focus_events = false;
         queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
+        if std::mem::take(&mut self.title) == HostTitle::Saved {
+            queue!(out, Print(RESTORE_TITLE))?;
+        }
+        out.flush()
+    }
+
+    /// Sets the host terminal's title to `title`, less every control
+    /// character, saving the terminal's own title first if this is the first.
+    pub(crate) fn set_title<W: Write>(&mut self, out: &mut W, title: &str) -> io::Result<()> {
+        if self.title == HostTitle::Untouched {
+            self.title = HostTitle::Saved;
+            queue!(out, Print(SAVE_TITLE))?;
+        }
+        let text: String = title.chars().filter(|ch| !ch.is_control()).collect();
+        write!(out, "\x1b]0;{text}\x07")?;
         out.flush()
     }
 
@@ -478,6 +512,43 @@ mod tests {
         let out = render(&frame(false, vec![(0, 0, text("a"))]));
         assert!(out.contains("\x1b[?25l"));
         assert!(!out.contains("\x1b[?25h"), "{out:?}");
+    }
+
+    #[test]
+    fn the_first_title_saves_the_hosts_and_teardown_restores_it() {
+        let mut p = Painter::new();
+        let mut out = Vec::new();
+        p.set_title(&mut out, "a:0:vim").unwrap();
+        p.set_title(&mut out, "b").unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\x1b[22;0t\x1b]0;a:0:vim\x07\x1b]0;b\x07"
+        );
+        let mut torn = Vec::new();
+        p.reset_modes(&mut torn).unwrap();
+        assert!(String::from_utf8(torn).unwrap().ends_with("\x1b[23;0t"));
+        let mut again = Vec::new();
+        p.reset_modes(&mut again).unwrap();
+        assert!(!String::from_utf8(again).unwrap().contains("\x1b[23;0t"));
+    }
+
+    #[test]
+    fn a_title_never_writes_a_control_character() {
+        let mut out = Vec::new();
+        Painter::new()
+            .set_title(&mut out, "a\x07b\x1b]c\u{9b}d")
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "\x1b[22;0t\x1b]0;ab]cd\x07"
+        );
+    }
+
+    #[test]
+    fn no_title_means_no_restore() {
+        let mut out = Vec::new();
+        Painter::new().reset_modes(&mut out).unwrap();
+        assert!(!String::from_utf8(out).unwrap().contains("\x1b[23;0t"));
     }
 
     #[test]

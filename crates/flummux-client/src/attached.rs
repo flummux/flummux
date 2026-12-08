@@ -257,6 +257,7 @@ fn handle_server(
             motion,
         } => renderer.host_modes(mouse, focus_events, motion),
         ServerMessage::SetClipboard { text } => renderer.clipboard(text),
+        ServerMessage::Title { title } => renderer.title(title),
         // After attaching, an error does not end the attachment by itself;
         // it is kept only to explain a session that ends right after it (a
         // first pane that failed to start). Key-press failures, refused
@@ -1183,6 +1184,20 @@ mod tests {
         let written = run.out.find("\x1b]52;c;aGk=\x07");
         assert!(written.is_some(), "{:?}", run.out);
         assert!(written < run.out.find("hi"), "{:?}", run.out);
+    }
+
+    #[tokio::test]
+    async fn a_title_is_written_and_the_hosts_is_restored_on_exit() {
+        let title = ServerMessage::Title { title: "t".into() };
+        let run = drive_painted(vec![title, hi_frame()], vec![detach()]).await;
+        let saved = run.out.find("\x1b[22;0t");
+        let set = run.out.find("\x1b]0;t\x07");
+        let restored = run.out.rfind("\x1b[23;0t");
+        assert!(saved.is_some() && set > saved, "{:?}", run.out);
+        assert!(restored > set, "{:?}", run.out);
+        let never = drive_painted(vec![hi_frame()], vec![detach()]).await;
+        assert!(!never.out.contains("\x1b[22;0t"), "{:?}", never.out);
+        assert!(!never.out.contains("\x1b[23;0t"), "{:?}", never.out);
     }
 
     #[test]

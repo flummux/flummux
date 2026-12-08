@@ -2,12 +2,12 @@
 //!
 //! Writes to a terminal block while it is not reading, so they happen on their
 //! own OS thread and the async loop only ever takes a lock that the thread
-//! never holds while writing. The loop's pending work is three slots, never a
+//! never holds while writing. The loop's pending work is four slots, never a
 //! queue: the unpainted frame, into which newer frames are folded, the latest
-//! host modes and the latest clipboard text. Each is a state the terminal
-//! only needs the latest of, so however long the terminal stalls, the client
-//! holds at most two screens of cells, one mode value and one clipboard
-//! text.
+//! host modes, the latest title and the latest clipboard text. Each is a
+//! state the terminal only needs the latest of, so however long the terminal
+//! stalls, the client holds at most two screens of cells, one mode value, one
+//! title and one clipboard text.
 
 use crate::AttachOutcome;
 use crate::clipboard::osc52;
@@ -43,6 +43,8 @@ struct HostModes {
 struct Slots {
     /// Host modes not yet written; only the latest.
     host_modes: Option<HostModes>,
+    /// The terminal title not yet written; only the latest.
+    title: Option<String>,
     /// The frame not yet painted, with every later frame folded in.
     frame: Option<FrameUpdate>,
     /// Clipboard text not yet written; only the latest.
@@ -65,6 +67,7 @@ impl Slots {
     fn has_work(&self) -> bool {
         self.closing.is_some()
             || self.host_modes.is_some()
+            || self.title.is_some()
             || self.frame.is_some()
             || self.clipboard.is_some()
     }
@@ -110,6 +113,7 @@ impl Shared {
             None => Work::Paint {
                 clipboard: slots.clipboard.take(),
                 host_modes: slots.host_modes.take(),
+                title: slots.title.take(),
                 frame: slots.frame.take(),
             },
         }
@@ -119,10 +123,11 @@ impl Shared {
 /// One wake's work for the paint thread.
 enum Work {
     /// Write the clipboard text, if any, then the host modes, if any, then
-    /// paint the frame, if any.
+    /// the title, if any, then paint the frame, if any.
     Paint {
         clipboard: Option<String>,
         host_modes: Option<HostModes>,
+        title: Option<String>,
         frame: Option<FrameUpdate>,
     },
     /// Write the teardown and end.
@@ -207,13 +212,26 @@ impl Renderer {
     /// Puts the host modes in their slot, replacing a value not yet written.
     /// Does nothing once closed.
     pub(crate) fn host_modes(&self, mouse: bool, focus_events: bool, motion: bool) {
+        self.put(|slots| {
+            slots.host_modes = Some(HostModes {
+                mouse,
+                focus_events,
+                motion,
+            });
+        });
+    }
+
+    /// Puts the terminal title in its slot, replacing a title not yet
+    /// written. Does nothing once closed.
+    pub(crate) fn title(&self, title: String) {
+        self.put(|slots| slots.title = Some(title));
+    }
+
+    /// Changes the slots if they still take work.
+    fn put(&self, change: impl FnOnce(&mut Slots)) {
         self.shared.update(|slots| {
             if slots.open() {
-                slots.host_modes = Some(HostModes {
-                    mouse,
-                    focus_events,
-                    motion,
-                });
+                change(slots);
             }
         });
     }
@@ -222,17 +240,13 @@ impl Renderer {
     /// the thread to write to the host terminal's clipboard before the next
     /// frame. Does nothing once closed.
     pub(crate) fn clipboard(&self, text: String) {
-        self.shared.update(|slots| {
-            if slots.open() {
-                slots.clipboard = Some(text);
-            }
-        });
+        self.put(|slots| slots.clipboard = Some(text));
     }
 
-    /// Drops the frame, host modes and clipboard text not yet written and has
-    /// the thread write the teardown, after any write it has already started:
-    /// every mode off, leave the alternate screen, show the cursor, then
-    /// `exit_line` if given. A second call does nothing.
+    /// Drops the frame, host modes, title and clipboard text not yet written
+    /// and has the thread write the teardown, after any write it has already
+    /// started: every mode off, leave the alternate screen, show the cursor,
+    /// then `exit_line` if given. A second call does nothing.
     pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
             if slots.open() {
@@ -240,6 +254,7 @@ impl Renderer {
                     exit_line: exit_line.cloned(),
                 });
                 slots.host_modes = None;
+                slots.title = None;
                 slots.frame = None;
                 slots.clipboard = None;
             }
@@ -290,6 +305,12 @@ impl Renderer {
     #[cfg(test)]
     fn pending_host_modes(&self) -> Option<HostModes> {
         self.shared.lock().host_modes
+    }
+
+    /// The title not yet written.
+    #[cfg(test)]
+    fn pending_title(&self) -> Option<String> {
+        self.shared.lock().title.clone()
     }
 }
 
@@ -401,6 +422,7 @@ fn serve<W: Write>(
             Work::Paint {
                 clipboard,
                 host_modes,
+                title,
                 frame,
             } => {
                 if let Some(text) = clipboard {
@@ -408,6 +430,9 @@ fn serve<W: Write>(
                 }
                 if let Some(modes) = host_modes {
                     painter.set_host_modes(buf, modes.mouse, modes.focus_events, modes.motion)?;
+                }
+                if let Some(title) = title {
+                    painter.set_title(buf, &title)?;
                 }
                 if let Some(frame) = frame {
                     painter.paint(buf, &frame)?;
@@ -795,6 +820,32 @@ mod tests {
         assert_eq!(r.pending_host_modes(), Some(last));
         let modes = format!("{MOUSE_ON}\x1b[?1003h");
         assert_one_wake_writes(&mut r, &mut probe, &modes).await;
+    }
+
+    #[tokio::test]
+    async fn titles_sent_while_the_writer_is_blocked_collapse_to_the_latest() {
+        let (mut r, mut probe) = blocked().await;
+        r.title("one".into());
+        r.title("two".into());
+        r.frame(full_frame("a"));
+        release_one_wake(&mut probe).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert!(!out.contains("one"), "{out:?}");
+        let title = out.find("\x1b]0;two\x07").expect("title lost");
+        assert!(title < out.find("\x1b[?2026h").unwrap(), "{out:?}");
+        assert_eq!(out.matches("\x1b[22;0t").count(), 1, "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_title_not_yet_written_when_the_client_closes_is_dropped() {
+        let (mut r, mut probe) = blocked().await;
+        r.title("late".into());
+        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        assert!(!out.contains("late"), "{out:?}");
+        assert!(!out.contains("\x1b[22;0t"), "{out:?}");
+        assert!(!out.contains("\x1b[23;0t"), "{out:?}");
+        r.title("after".into());
+        assert_eq!(r.pending_title(), None, "nothing is taken once closed");
     }
 
     #[tokio::test]
