@@ -470,6 +470,7 @@ impl State {
                 focus: *select,
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
+            Binding::RespawnPane { .. } => self.respawn_command(binding, focus),
             binding => command_for(binding, requester, focus),
         })
     }

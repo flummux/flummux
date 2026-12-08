@@ -577,6 +577,20 @@ fn source_file_binding_runs_source_file() {
 }
 
 #[test]
+fn respawn_pane_can_be_bound() {
+    let keys = with(vec![user("R", Some("respawn-pane -k"))]);
+    assert_eq!(
+        bound(&keys, "R"),
+        Some(Binding::RespawnPane {
+            target: None,
+            kill: true,
+            cwd: None,
+            words: Vec::new(),
+        })
+    );
+}
+
+#[test]
 fn source_file_binding_needs_an_absolute_path() {
     let err = build("C-b", vec![user("r", Some("source-file x.toml"))]).expect_err("relative");
     assert_eq!(err.at, "[bindings] \"r\"");

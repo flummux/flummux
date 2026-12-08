@@ -70,6 +70,9 @@ pub(crate) struct BufferOptions {
 pub(crate) struct PaneDefaults {
     /// The program and arguments of a pane that names no command.
     pub(crate) command: Vec<String>,
+    /// The shell that runs a command given as one line (`default-shell`,
+    /// else `$SHELL`, else `/bin/sh`).
+    pub(crate) shell: String,
     /// `TERM` in every pane.
     pub(crate) term: String,
     /// Lines of scrollback a new pane keeps.
@@ -310,12 +313,17 @@ fn pane_defaults(
     .unwrap_or(FALLBACK_SHELL)
     .to_owned();
     let command = if options.default_command.is_empty() {
-        vec![shell]
+        vec![shell.clone()]
     } else {
-        vec![shell, "-c".to_owned(), options.default_command.clone()]
+        vec![
+            shell.clone(),
+            "-c".to_owned(),
+            options.default_command.clone(),
+        ]
     };
     Ok(PaneDefaults {
         command,
+        shell,
         term: options.default_terminal.clone(),
         history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
         remain: options.remain_on_exit,
@@ -379,6 +387,16 @@ mod tests {
             command(Some("/bin/zsh"), only_command),
             ["/bin/zsh", "-c", "htop"]
         );
+    }
+
+    #[test]
+    fn the_shell_is_the_default_commands_shell() {
+        let bash = resolve_with(|o| o.default_shell = "/bin/bash".into()).unwrap();
+        assert_eq!(bash.panes.shell, "/bin/bash");
+        let env = ServerConfig::resolve(&Config::default(), Some("/bin/zsh")).unwrap();
+        assert_eq!(env.panes.shell, "/bin/zsh");
+        let fallback = ServerConfig::resolve(&Config::default(), None).unwrap();
+        assert_eq!(fallback.panes.shell, "/bin/sh");
     }
 
     #[test]

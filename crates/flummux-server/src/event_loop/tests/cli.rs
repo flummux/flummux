@@ -6,6 +6,7 @@ use super::*;
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind};
 use crate::model::AgentId;
 use crate::policy::Denied;
+use crate::testing::config_from;
 
 /// What the CLI refuses to run, and why.
 const NOT_AVAILABLE: &str = "is not available from the command line";
@@ -391,4 +392,38 @@ async fn cli_kill_pane_takes_a_target() {
     assert_eq!(next_write(&mut f.third).await, b"x");
     let missing = f.run(&["select-window", "-t", "9"], None).await;
     assert_eq!(missing.as_deref(), Some("can't find window: 9"));
+}
+
+/// Checks that nothing has reached `cli` once the state has handled
+/// everything sent so far.
+async fn unanswered(rig: &Rig, cli: &mut OutboxReceiver, why: &str) {
+    rig.settle().await;
+    let answer = cli.try_recv();
+    assert!(answer.is_err(), "{why}: {answer:?}");
+}
+
+#[tokio::test]
+async fn respawn_from_the_command_line_answers_after_the_new_start() {
+    let rig = Rig::start_configured(config_from("[options]\nremain-on-exit = \"on\"\n"));
+    let (_viewer, _first) = rig.create_with_pane().await;
+    rig.send(process_exit(PANE)).await;
+    let mut cli = rig.connect(2, OUTBOX).await;
+    let release = rig.hold_next_spawn();
+    let respawn = |kill: &[&'static str]| {
+        let line = [&["respawn-pane"], kill, &["-t", "%0"]].concat();
+        command(&line, None)
+    };
+    rig.request(2, respawn(&[])).await;
+    unanswered(&rig, &mut cli, "answered before the new start").await;
+    release.send(()).expect("the start is waiting");
+    assert_eq!(result(&mut cli).await, None);
+
+    rig.request(2, respawn(&["-k"])).await;
+    unanswered(&rig, &mut cli, "answered while the old process runs").await;
+    let release = rig.hold_next_spawn();
+    rig.send(process_exit(PANE)).await;
+    unanswered(&rig, &mut cli, "answered at the old process's exit").await;
+    release.send(()).expect("the start is waiting");
+    assert_eq!(result(&mut cli).await, None);
+    assert_eq!(rig.spawns(3).await.len(), 3);
 }

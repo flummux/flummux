@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use super::spawn::program_name;
 use super::{Effect, State};
-use crate::command::{CommandError, Outcome};
-use crate::model::{Launched, Life, PaneId};
+use crate::bindings::Binding;
+use crate::command::{Command, CommandError, Outcome};
+use crate::model::{Focus, Launched, Life, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
 
@@ -89,6 +90,34 @@ impl State {
             .push(Effect::StartPane(PaneStart { pane, spec, io }));
         self.mark_dirty(session);
     }
+
+    /// The command a `respawn-pane` binding stands for when aimed at
+    /// `focus`, or `None` for any other binding. As in tmux, no words run
+    /// the pane's last command, one word is a command line for the shell,
+    /// and more are a program and its arguments.
+    pub(crate) fn respawn_command(&self, binding: &Binding, focus: Focus) -> Option<Command> {
+        let Binding::RespawnPane {
+            kill, cwd, words, ..
+        } = binding
+        else {
+            return None;
+        };
+        let command = match words.as_slice() {
+            [] => None,
+            [line] => Some(vec![
+                self.config.panes.shell.clone(),
+                "-c".to_owned(),
+                line.clone(),
+            ]),
+            _ => Some(words.clone()),
+        };
+        Some(Command::RespawnPane {
+            pane: focus.pane,
+            kill: *kill,
+            command,
+            cwd: cwd.clone(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -101,8 +130,9 @@ mod tests {
         CWD, Command, Harness, P0, P1, agent, dead_before_its_start, dead_split, denied_kind,
         drain, failure, held_split, human, type_into, viewing_remaining, wait_exited,
     };
+    use crate::bindings::Binding;
     use crate::command::{Axis, CommandKind, Outcome};
-    use crate::model::{AgentId, ClientId, Life, PaneExit, PaneId};
+    use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
     use crate::pty::NextRead;
     use crate::state::{Limits, StartReply};
 
@@ -325,5 +355,38 @@ mod tests {
         let allowed = h.run(agent(1), respawn(P0, true));
         assert_eq!(allowed.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
         assert_eq!(h.pane(0).owner, None, "still the person's");
+    }
+
+    #[test]
+    fn respawn_words_follow_tmux() {
+        let h = Harness::safe();
+        let focus = Focus {
+            session: SessionId(0),
+            window: WindowId(0),
+            pane: P1,
+        };
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        let run = |given: &[&str]| {
+            let binding = Binding::RespawnPane {
+                target: None,
+                kill: true,
+                cwd: Some(PathBuf::from("/srv")),
+                words: words(given),
+            };
+            h.state.respawn_command(&binding, focus)
+        };
+        let respawn = |command: Option<&[&str]>| {
+            Some(Command::RespawnPane {
+                pane: P1,
+                kill: true,
+                command: command.map(words),
+                cwd: Some(PathBuf::from("/srv")),
+            })
+        };
+        assert_eq!(run(&[]), respawn(None), "the pane's last command");
+        let one = run(&["make test"]);
+        assert_eq!(one, respawn(Some(&["/bin/sh", "-c", "make test"])));
+        assert_eq!(run(&["make", "test"]), respawn(Some(&["make", "test"])));
+        assert_eq!(h.state.respawn_command(&Binding::ZoomPane, focus), None);
     }
 }

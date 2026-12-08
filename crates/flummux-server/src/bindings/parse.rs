@@ -233,7 +233,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 34] = [
+const SPECS: [Spec; 35] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -434,6 +434,15 @@ const SPECS: [Spec; 34] = [
             switches: &["-d", "-p", "-r"],
             valued: &["-b", "-s", "-t"],
             ..plain("paste-buffer", Build::Fallible(buffers::build_paste_buffer))
+        },
+    ),
+    aliased(
+        "respawnp",
+        Spec {
+            switches: &["-k"],
+            valued: &["-c", "-t"],
+            positionals: usize::MAX,
+            ..plain("respawn-pane", Build::Fallible(build_respawn))
         },
     ),
 ];
@@ -677,6 +686,22 @@ fn build_capture_pane(spec: &Spec, scanned: &Scanned) -> Result<Binding, Command
             end: bound("-E", defaults.end)?,
         },
         escapes: scanned.has("-e"),
+    })
+}
+
+/// `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]`: `DIR` must be
+/// absolute, as the server has no directory of the caller's to resolve it
+/// against.
+fn build_respawn(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let cwd = scanned.value("-c").map(PathBuf::from);
+    if let Some(dir) = cwd.as_deref().filter(|dir| !dir.is_absolute()) {
+        return Err(spec.bad(&dir.to_string_lossy()));
+    }
+    Ok(Binding::RespawnPane {
+        target: target(scanned)?,
+        kill: scanned.has("-k"),
+        cwd,
+        words: scanned.positional.clone(),
     })
 }
 
@@ -1008,6 +1033,15 @@ mod tests {
         assert_eq!(lex::words("'' x"), Ok(vec![String::new(), "x".into()]));
     }
 
+    /// Checks that each `(alias, full)` line parses, and that the alias
+    /// parses as the full line does.
+    fn assert_aliases(pairs: &[(&str, &str)]) {
+        for (alias, full) in pairs {
+            assert!(parse_command(full).is_ok(), "{full:?}");
+            assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
+        }
+    }
+
     #[test]
     fn aliases_parse_as_their_command() {
         let pairs = [
@@ -1034,10 +1068,7 @@ mod tests {
             ("prev", "previous-window"),
             ("detach", "detach-client"),
         ];
-        for (alias, full) in pairs {
-            assert!(parse_command(full).is_ok(), "{full:?}");
-            assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
-        }
+        assert_aliases(&pairs);
     }
 
     #[test]
@@ -1321,9 +1352,35 @@ mod tests {
             ("has -t a", "has-session -t a"),
             ("capturep -p -t %1", "capture-pane -p -t %1"),
         ];
-        for (alias, full) in pairs {
-            assert!(parse_command(full).is_ok(), "{full:?}");
-            assert_eq!(parse_command(alias), parse_command(full), "{alias:?}");
-        }
+        assert_aliases(&pairs);
+    }
+
+    #[test]
+    fn respawn_pane_takes_a_command_and_where_to_run_it() {
+        assert_eq!(
+            parse_command("respawn-pane"),
+            Ok(Binding::RespawnPane {
+                target: None,
+                kill: false,
+                cwd: None,
+                words: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse_command("respawnp -k -c /srv -t %2 make test"),
+            Ok(Binding::RespawnPane {
+                target: Some(PaneRef::Id(PaneId(2))),
+                kill: true,
+                cwd: Some(path("/srv")),
+                words: vec!["make".to_owned(), "test".to_owned()],
+            })
+        );
+        assert_eq!(
+            parse_command("respawn-pane -c srv"),
+            Err(CommandLineError::BadArgument {
+                command: "respawn-pane",
+                argument: "srv".to_owned(),
+            })
+        );
     }
 }
