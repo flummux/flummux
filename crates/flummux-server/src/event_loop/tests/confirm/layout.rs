@@ -1,6 +1,7 @@
 //! The confirmation prompt as a person sees it: its lines wrap so that no
 //! character is lost and a space at a break shows, and a prompt that needs
-//! more rows than the screen has is denied rather than cut.
+//! more rows than the screen has, or that a row cannot show whole, is
+//! denied rather than cut or marked.
 
 use flummux_protocol::SplitAxis;
 
@@ -93,4 +94,39 @@ fn a_prompt_one_row_too_tall_for_the_screen_is_denied_not_cut() {
     assert_eq!(s.replies(AGENT), [denied(1, SPLIT_NO_ROOM)]);
     s.assert_no_prompt();
     assert!(!s.alive(1), "nothing ran");
+}
+
+/// How the agent hears that its split's prompt could not show it whole on
+/// any screen.
+const SPLIT_TOO_LONG: &str = "pane.split denied: too long to show the user in a prompt";
+
+#[test]
+fn a_prompt_too_narrow_for_a_wide_character_is_denied_not_marked() {
+    let narrow = Size { cols: 7, rows: 256 };
+    let mut s = asking_to_split(narrow, "/\u{4e2d}.toml");
+    assert_eq!(s.replies(AGENT), [denied(1, SPLIT_NO_ROOM)]);
+    s.assert_no_prompt();
+    assert!(!s.alive(1), "nothing ran");
+}
+
+#[test]
+fn a_prompt_narrowed_past_a_wide_character_is_denied() {
+    let mut s = asking_to_split(SNUG, "/\u{4e2d}.toml");
+    assert_eq!(s.replies(AGENT), [], "it shows whole at first");
+    let narrow = Size { cols: 7, rows: 256 };
+    s.wire.request(PERSON, ClientMessage::Resize(narrow));
+    assert_eq!(s.replies(AGENT), [denied(1, SPLIT_NO_ROOM)]);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn more_combining_marks_than_a_cell_holds_are_too_long_to_show() {
+    let script = format!("a{};id\r", "\u{301}".repeat(600));
+    let wide = Size {
+        cols: 200,
+        rows: 60,
+    };
+    let mut s = asking_to_split(wide, &script);
+    assert_eq!(s.replies(AGENT), [denied(1, SPLIT_TOO_LONG)]);
+    s.assert_no_prompt();
 }

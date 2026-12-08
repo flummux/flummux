@@ -218,7 +218,9 @@ drops no character. Spaces that fall at a break start the next row, so they
 show as an indent: `/` at the end of a row followed by ` tmp` is `/ tmp`, and
 followed by `tmp` is `/tmp`. One too long to show in full in a prompt is
 denied without asking, and so is one whose prompt does not fit the asked
-client's screen. The prompt goes to the attached
+client's screen. A prompt fits only if every character shows: a wide
+character on a screen with room for one column does not, and neither do more
+combining marks on one character than a cell holds (16), on any screen. The prompt goes to the attached
 client that sent input or attached most recently, of any session. Any input
 counts, a click or a focus report included. Prompts come one at a time, in the
 order the agents asked. A key answers only after 0.5 seconds, so one you were
