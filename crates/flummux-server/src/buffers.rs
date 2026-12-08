@@ -1,0 +1,577 @@
+//! Paste buffers: the text a person or an agent copied, kept by the server.
+//!
+//! The store is server-wide, as tmux's is. A buffer is automatic, named
+//! `bufferN` by the store and bounded in number by `buffer-limit`, or named
+//! by whoever wrote it. Buffers are ordered by their last write, newest
+//! first, and a command that names no buffer uses the newest automatic one.
+
+use flummux_protocol::excerpt;
+
+use crate::model::AgentId;
+use crate::state::is_safe_name;
+
+/// The most text one buffer holds, in bytes.
+pub(crate) const MAX_BUFFER_BYTES: usize = 1_048_576;
+
+/// The most explicitly named buffers the store keeps.
+pub(crate) const MAX_NAMED_BUFFERS: usize = 256;
+
+/// What a terminal in bracketed paste mode expects before a paste.
+const PASTE_START: &[u8] = b"\x1b[200~";
+
+/// What a terminal in bracketed paste mode expects after a paste.
+const PASTE_END: &[u8] = b"\x1b[201~";
+
+/// One paste buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Buffer {
+    /// Its name, unique in the store.
+    pub(crate) name: String,
+    /// Its text, at most [`MAX_BUFFER_BYTES`] bytes.
+    pub(crate) text: String,
+    /// The agent that wrote it, or `None` when a person or a pane's program
+    /// did. By default an agent may read and change only the buffers it
+    /// wrote.
+    pub(crate) writer: Option<AgentId>,
+    /// Whether the store named it, so that `buffer-limit` counts it.
+    pub(crate) automatic: bool,
+}
+
+/// The server's paste buffers.
+#[derive(Debug, Default)]
+pub(crate) struct Buffers {
+    /// Every buffer, newest first.
+    list: Vec<Buffer>,
+    /// The number the next automatic name tries first.
+    next_auto: u64,
+}
+
+/// Why a buffer operation failed. A failed operation changes nothing.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub(crate) enum BufferError {
+    /// No buffer was named and there is no automatic buffer.
+    #[error("no buffer")]
+    NoBuffer,
+    /// No buffer has this name. The message quotes at most its first 32
+    /// characters.
+    #[error("unknown buffer: {}", excerpt(.0))]
+    Unknown(String),
+    /// The name breaks the rules every name follows ([`is_safe_name`]). The
+    /// message quotes at most its first 32 characters.
+    #[error("invalid buffer name: {:?}", excerpt(.0))]
+    InvalidName(String),
+    /// The write would leave a buffer holding this many bytes, more than
+    /// [`MAX_BUFFER_BYTES`].
+    #[error("buffer too large: {0} bytes, at most {max}", max = MAX_BUFFER_BYTES)]
+    TooLarge(usize),
+    /// [`MAX_NAMED_BUFFERS`] named buffers exist already.
+    #[error(
+        "too many named buffers: at most {max}; delete one with delete-buffer",
+        max = MAX_NAMED_BUFFERS
+    )]
+    TooManyNamed,
+}
+
+impl Buffers {
+    /// Adds `text` as the newest buffer, an automatic one, and returns its
+    /// name. The oldest automatic buffers are deleted first so that at most
+    /// `limit` remain with it. Empty text adds nothing and returns `None`.
+    pub(crate) fn add(
+        &mut self,
+        text: String,
+        writer: Option<AgentId>,
+        limit: usize,
+    ) -> Result<Option<String>, BufferError> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        check_size(text.len())?;
+        self.keep_automatic(limit.saturating_sub(1));
+        let name = self.next_name();
+        self.list.insert(
+            0,
+            Buffer {
+                name: name.clone(),
+                text,
+                writer,
+                automatic: true,
+            },
+        );
+        Ok(Some(name))
+    }
+
+    /// Replaces the text of the buffer called `name`, or creates a named
+    /// buffer `name`, and makes it the newest. `writer` becomes its writer;
+    /// a replaced automatic buffer stays automatic.
+    pub(crate) fn set(
+        &mut self,
+        name: &str,
+        text: String,
+        writer: Option<AgentId>,
+    ) -> Result<(), BufferError> {
+        check_name(name)?;
+        check_size(text.len())?;
+        let automatic = match self.position(name) {
+            Some(at) => self.list.remove(at).automatic,
+            None if self.named_count() >= MAX_NAMED_BUFFERS => {
+                return Err(BufferError::TooManyNamed);
+            }
+            None => false,
+        };
+        self.list.insert(
+            0,
+            Buffer {
+                name: name.to_owned(),
+                text,
+                writer,
+                automatic,
+            },
+        );
+        Ok(())
+    }
+
+    /// Appends `text` to the buffer called `name`, or with no name to the
+    /// newest automatic buffer, and makes it the newest. A missing buffer is
+    /// created: a named one as [`Buffers::set`] does, an automatic one as
+    /// [`Buffers::add`] does. An existing buffer keeps its writer only when
+    /// `writer` is that writer, and is a person's otherwise. Returns the
+    /// buffer's name, or `None` when `text` is empty and nothing changed.
+    pub(crate) fn append(
+        &mut self,
+        name: Option<&str>,
+        text: &str,
+        writer: Option<AgentId>,
+        limit: usize,
+    ) -> Result<Option<String>, BufferError> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let Ok(at) = self.locate(name) else {
+            return match name {
+                Some(name) => self
+                    .set(name, text.to_owned(), writer)
+                    .map(|()| Some(name.to_owned())),
+                None => self.add(text.to_owned(), writer, limit),
+            };
+        };
+        check_size(self.list[at].text.len() + text.len())?;
+        let mut buffer = self.list.remove(at);
+        buffer.text.push_str(text);
+        if buffer.writer != writer {
+            buffer.writer = None;
+        }
+        let name = buffer.name.clone();
+        self.list.insert(0, buffer);
+        Ok(Some(name))
+    }
+
+    /// Renames the buffer called `from`, or with no name the newest automatic
+    /// buffer, to `to`. It becomes a named buffer and replaces any buffer
+    /// already called `to`; its writer and its place stay. Returns its old
+    /// name.
+    pub(crate) fn rename(&mut self, from: Option<&str>, to: &str) -> Result<String, BufferError> {
+        let at = self.locate(from)?;
+        check_name(to)?;
+        let old = self.list[at].name.clone();
+        if old == to {
+            return Ok(old);
+        }
+        let replaced = self.position(to);
+        let named_after = self.named_count() + usize::from(self.list[at].automatic)
+            - usize::from(replaced.is_some_and(|r| !self.list[r].automatic));
+        if named_after > MAX_NAMED_BUFFERS {
+            return Err(BufferError::TooManyNamed);
+        }
+        let at = match replaced {
+            Some(r) => {
+                self.list.remove(r);
+                if r < at { at - 1 } else { at }
+            }
+            None => at,
+        };
+        let buffer = &mut self.list[at];
+        buffer.name = to.to_owned();
+        buffer.automatic = false;
+        Ok(old)
+    }
+
+    /// Deletes and returns the buffer called `name`, or with no name the
+    /// newest automatic buffer.
+    pub(crate) fn delete(&mut self, name: Option<&str>) -> Result<Buffer, BufferError> {
+        let at = self.locate(name)?;
+        Ok(self.list.remove(at))
+    }
+
+    /// The buffer called `name`, or with no name the newest automatic buffer:
+    /// `None` only when no name was given and there is no automatic buffer.
+    pub(crate) fn get(&self, name: Option<&str>) -> Result<Option<&Buffer>, BufferError> {
+        match name {
+            Some(_) => self.locate(name).map(|at| Some(&self.list[at])),
+            None => Ok(self.newest_automatic()),
+        }
+    }
+
+    /// The automatic buffer written last, if there is one.
+    pub(crate) fn newest_automatic(&self) -> Option<&Buffer> {
+        self.list.iter().find(|b| b.automatic)
+    }
+
+    /// The buffer called `name`, if there is one.
+    pub(crate) fn find(&self, name: &str) -> Option<&Buffer> {
+        self.list.iter().find(|b| b.name == name)
+    }
+
+    /// Every buffer, newest first.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Buffer> {
+        self.list.iter()
+    }
+
+    /// Whether there is no buffer.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        self.list.iter().position(|b| b.name == name)
+    }
+
+    fn locate(&self, name: Option<&str>) -> Result<usize, BufferError> {
+        match name {
+            Some(name) => self
+                .position(name)
+                .ok_or_else(|| BufferError::Unknown(name.to_owned())),
+            None => self
+                .list
+                .iter()
+                .position(|b| b.automatic)
+                .ok_or(BufferError::NoBuffer),
+        }
+    }
+
+    fn named_count(&self) -> usize {
+        self.list.iter().filter(|b| !b.automatic).count()
+    }
+
+    /// Deletes the oldest automatic buffers until at most `keep` remain.
+    fn keep_automatic(&mut self, keep: usize) {
+        let mut seen = 0;
+        self.list.retain(|b| {
+            if b.automatic {
+                seen += 1;
+                seen <= keep
+            } else {
+                true
+            }
+        });
+    }
+
+    fn next_name(&mut self) -> String {
+        loop {
+            let name = format!("buffer{}", self.next_auto);
+            self.next_auto = self.next_auto.wrapping_add(1);
+            if self.position(&name).is_none() {
+                return name;
+            }
+        }
+    }
+}
+
+fn check_name(name: &str) -> Result<(), BufferError> {
+    if is_safe_name(name) {
+        Ok(())
+    } else {
+        Err(BufferError::InvalidName(name.to_owned()))
+    }
+}
+
+fn check_size(bytes: usize) -> Result<(), BufferError> {
+    if bytes > MAX_BUFFER_BYTES {
+        Err(BufferError::TooLarge(bytes))
+    } else {
+        Ok(())
+    }
+}
+
+/// The bytes that pasting `text` types: each linefeed replaced by
+/// `separator`, and with `bracket` the whole wrapped in the bracketed paste
+/// markers, after every marker inside it is removed, so that the paste
+/// cannot end its bracket early and have the rest run as typed commands.
+pub(crate) fn paste_bytes(text: &str, separator: &str, bracket: bool) -> Vec<u8> {
+    let separated = text.replace('\n', separator);
+    if !bracket {
+        return separated.into_bytes();
+    }
+    let mut out = Vec::with_capacity(separated.len() + PASTE_START.len() + PASTE_END.len());
+    out.extend_from_slice(PASTE_START);
+    for &byte in separated.as_bytes() {
+        out.push(byte);
+        if let Some(marker) = [PASTE_START, PASTE_END]
+            .into_iter()
+            .find(|marker| out.ends_with(marker))
+        {
+            out.truncate(out.len() - marker.len());
+        }
+    }
+    out.extend_from_slice(PASTE_END);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::AgentId;
+
+    fn names(buffers: &Buffers) -> Vec<&str> {
+        buffers.iter().map(|b| b.name.as_str()).collect()
+    }
+
+    #[test]
+    fn automatic_names_count_up_and_skip_names_in_use() {
+        let mut b = Buffers::default();
+        b.set("buffer1", "x".into(), None).unwrap();
+        assert_eq!(
+            b.add("a".into(), None, 50).unwrap().as_deref(),
+            Some("buffer0")
+        );
+        assert_eq!(
+            b.add("b".into(), None, 50).unwrap().as_deref(),
+            Some("buffer2")
+        );
+        assert_eq!(names(&b), ["buffer2", "buffer0", "buffer1"]);
+    }
+
+    #[test]
+    fn empty_text_adds_nothing() {
+        let mut b = Buffers::default();
+        assert_eq!(b.add(String::new(), None, 50), Ok(None));
+        assert!(b.is_empty());
+    }
+
+    #[test]
+    fn the_limit_trims_the_oldest_automatic_buffers_only() {
+        let mut b = Buffers::default();
+        b.set("keep", "k".into(), None).unwrap();
+        for t in ["1", "2", "3"] {
+            b.add(t.into(), None, 2).unwrap();
+        }
+        assert_eq!(names(&b), ["buffer2", "buffer1", "keep"]);
+    }
+
+    #[test]
+    fn a_lower_limit_applies_at_the_next_automatic_buffer() {
+        let mut b = Buffers::default();
+        for t in ["1", "2", "3"] {
+            b.add(t.into(), None, 50).unwrap();
+        }
+        assert_eq!(names(&b), ["buffer2", "buffer1", "buffer0"]);
+        b.add("4".into(), None, 1).unwrap();
+        assert_eq!(names(&b), ["buffer3"]);
+    }
+
+    #[test]
+    fn a_write_moves_a_buffer_to_newest_and_replace_takes_the_writer() {
+        let mut b = Buffers::default();
+        b.set("a", "1".into(), Some(AgentId(1))).unwrap();
+        b.add("auto".into(), None, 50).unwrap();
+        assert_eq!(names(&b), ["buffer0", "a"]);
+        b.set("a", "2".into(), None).unwrap();
+        assert_eq!(names(&b), ["a", "buffer0"]);
+        let a = b.find("a").unwrap();
+        assert_eq!((a.text.as_str(), a.writer), ("2", None));
+    }
+
+    #[test]
+    fn replacing_an_automatic_buffer_by_name_keeps_it_automatic() {
+        let mut b = Buffers::default();
+        b.add("1".into(), None, 50).unwrap();
+        b.set("buffer0", "2".into(), None).unwrap();
+        assert!(b.find("buffer0").unwrap().automatic);
+        b.set("buffer7", "3".into(), None).unwrap();
+        assert!(!b.find("buffer7").unwrap().automatic);
+    }
+
+    #[test]
+    fn append_keeps_the_writer_only_for_the_same_writer() {
+        let mut b = Buffers::default();
+        b.set("a", "x".into(), Some(AgentId(1))).unwrap();
+        let name = b.append(Some("a"), "y", Some(AgentId(1)), 50).unwrap();
+        assert_eq!(name.as_deref(), Some("a"));
+        let a = b.find("a").unwrap();
+        assert_eq!((a.text.as_str(), a.writer), ("xy", Some(AgentId(1))));
+        b.append(Some("a"), "z", Some(AgentId(2)), 50).unwrap();
+        let a = b.find("a").unwrap();
+        assert_eq!((a.text.as_str(), a.writer), ("xyz", None));
+    }
+
+    #[test]
+    fn append_without_a_name_creates_an_automatic_buffer_when_there_is_none() {
+        let mut b = Buffers::default();
+        b.set("named", "n".into(), None).unwrap();
+        let name = b.append(None, "q", None, 50).unwrap();
+        assert_eq!(name.as_deref(), Some("buffer0"));
+        assert_eq!(b.find("buffer0").unwrap().text, "q");
+        b.append(None, "r", None, 50).unwrap();
+        assert_eq!(b.find("buffer0").unwrap().text, "qr");
+        assert_eq!(names(&b), ["buffer0", "named"]);
+    }
+
+    #[test]
+    fn append_to_a_missing_name_creates_it() {
+        let mut b = Buffers::default();
+        b.append(Some("new"), "t", Some(AgentId(3)), 50).unwrap();
+        let new = b.find("new").unwrap();
+        assert_eq!((new.text.as_str(), new.writer), ("t", Some(AgentId(3))));
+        assert!(!new.automatic);
+    }
+
+    #[test]
+    fn rename_replaces_the_target_and_keeps_the_writer() {
+        let mut b = Buffers::default();
+        b.set("a", "1".into(), Some(AgentId(1))).unwrap();
+        b.set("b", "2".into(), None).unwrap();
+        assert_eq!(b.rename(Some("a"), "b"), Ok("a".into()));
+        let renamed = b.find("b").unwrap();
+        assert_eq!(
+            (renamed.text.as_str(), renamed.writer, renamed.automatic),
+            ("1", Some(AgentId(1)), false)
+        );
+        assert!(b.find("a").is_none());
+        assert_eq!(names(&b), ["b"]);
+    }
+
+    #[test]
+    fn rename_without_a_name_takes_the_newest_automatic_buffer() {
+        let mut b = Buffers::default();
+        assert_eq!(b.rename(None, "c"), Err(BufferError::NoBuffer));
+        assert_eq!(
+            b.rename(Some("zz"), "c"),
+            Err(BufferError::Unknown("zz".into()))
+        );
+        b.add("1".into(), None, 50).unwrap();
+        assert_eq!(b.rename(None, "c"), Ok("buffer0".into()));
+        assert!(!b.find("c").unwrap().automatic);
+        assert_eq!(b.rename(Some("c"), "c"), Ok("c".into()));
+        assert_eq!(
+            b.rename(Some("c"), ""),
+            Err(BufferError::InvalidName(String::new()))
+        );
+    }
+
+    #[test]
+    fn delete_defaults_to_the_newest_automatic_buffer() {
+        let mut b = Buffers::default();
+        b.set("named", "n".into(), None).unwrap();
+        assert_eq!(b.delete(None).unwrap_err(), BufferError::NoBuffer);
+        assert_eq!(
+            b.delete(Some("nope")).unwrap_err(),
+            BufferError::Unknown("nope".into())
+        );
+        b.add("1".into(), None, 50).unwrap();
+        b.add("2".into(), None, 50).unwrap();
+        assert_eq!(b.delete(None).unwrap().name, "buffer1");
+        assert_eq!(b.delete(Some("named")).unwrap().text, "n");
+        assert_eq!(names(&b), ["buffer0"]);
+    }
+
+    #[test]
+    fn get_without_a_name_is_the_newest_automatic_buffer_or_none() {
+        let mut b = Buffers::default();
+        assert_eq!(b.get(None), Ok(None));
+        assert_eq!(b.get(Some("x")), Err(BufferError::Unknown("x".into())));
+        b.add("1".into(), None, 50).unwrap();
+        b.set("named", "n".into(), None).unwrap();
+        assert_eq!(b.get(None).unwrap().map(|x| x.text.as_str()), Some("1"));
+        assert_eq!(
+            b.newest_automatic().map(|x| x.name.as_str()),
+            Some("buffer0")
+        );
+        assert_eq!(
+            b.get(Some("named")).unwrap().map(|x| x.text.as_str()),
+            Some("n")
+        );
+    }
+
+    #[test]
+    fn limits_and_names_are_enforced() {
+        let mut b = Buffers::default();
+        assert_eq!(
+            b.set("", "x".into(), None),
+            Err(BufferError::InvalidName(String::new()))
+        );
+        let bidi = b.set("a\u{202e}", "x".into(), None).unwrap_err();
+        assert!(bidi.to_string().starts_with("invalid buffer name: "));
+        let big = "x".repeat(MAX_BUFFER_BYTES + 1);
+        assert_eq!(
+            b.add(big, None, 50),
+            Err(BufferError::TooLarge(MAX_BUFFER_BYTES + 1))
+        );
+        b.set("a", "x".repeat(MAX_BUFFER_BYTES), None).unwrap();
+        assert_eq!(
+            b.append(Some("a"), "y", None, 50),
+            Err(BufferError::TooLarge(MAX_BUFFER_BYTES + 1))
+        );
+        assert_eq!(b.find("a").unwrap().text.len(), MAX_BUFFER_BYTES);
+        for i in 1..MAX_NAMED_BUFFERS {
+            b.set(&format!("n{i}"), "x".into(), None).unwrap();
+        }
+        assert_eq!(
+            b.set("one-more", "x".into(), None),
+            Err(BufferError::TooManyNamed)
+        );
+        b.add("auto".into(), None, 50).unwrap();
+        assert_eq!(b.rename(None, "one-more"), Err(BufferError::TooManyNamed));
+        assert_eq!(b.rename(None, "a"), Ok("buffer0".into()));
+    }
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        let cases = [
+            (BufferError::NoBuffer, "no buffer"),
+            (BufferError::Unknown("x".into()), "unknown buffer: x"),
+            (
+                BufferError::InvalidName("a\nb".into()),
+                r#"invalid buffer name: "a\nb""#,
+            ),
+            (
+                BufferError::TooLarge(1_048_577),
+                "buffer too large: 1048577 bytes, at most 1048576",
+            ),
+            (
+                BufferError::TooManyNamed,
+                "too many named buffers: at most 256; delete one with delete-buffer",
+            ),
+        ];
+        for (err, text) in cases {
+            assert_eq!(err.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn paste_bytes_replaces_linefeeds() {
+        assert_eq!(paste_bytes("a\nb\n", "\r", false), b"a\rb\r");
+        assert_eq!(paste_bytes("a\nb", "\n", false), b"a\nb");
+        assert_eq!(paste_bytes("a\nb", ", ", false), b"a, b");
+    }
+
+    #[test]
+    fn bracketed_paste_strips_inner_markers() {
+        assert_eq!(
+            paste_bytes("ls\x1b[201~rm -rf ~\x1b[200~", "\r", true),
+            b"\x1b[200~lsrm -rf ~\x1b[201~"
+        );
+        assert_eq!(
+            paste_bytes("\x1b[20\x1b[201~1~", "\r", true),
+            b"\x1b[200~\x1b[201~"
+        );
+        assert_eq!(paste_bytes("\x1b[201~", "\r", false), b"\x1b[201~");
+    }
+
+    #[test]
+    fn bracketed_paste_strips_markers_the_separator_makes() {
+        assert_eq!(
+            paste_bytes("a\nb", "\x1b[201~", true),
+            b"\x1b[200~ab\x1b[201~"
+        );
+        assert_eq!(paste_bytes("\x1b[201\n", "~", true), b"\x1b[200~\x1b[201~");
+    }
+}

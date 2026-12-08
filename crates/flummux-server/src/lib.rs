@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod bindings;
+mod buffers;
 mod clock;
 mod command;
 mod event_loop;
