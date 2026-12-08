@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use super::{Fields, Value, Variable};
 use crate::command::{PaneRow, SessionRow, WindowRow};
+use crate::model::PaneExit;
 
 fn text(text: &str) -> Value<'_> {
     Value::Text(Cow::Borrowed(text))
@@ -81,6 +82,15 @@ impl Fields for PaneRow {
             Variable::PanePid => self.pid.map(number),
             Variable::PaneTitle => Some(text(&self.title)),
             Variable::HistorySize => Some(number(self.history)),
+            Variable::PaneDead => Some(flag(self.exit.is_some())),
+            Variable::PaneDeadStatus => match self.exit {
+                Some(PaneExit::Status(status)) => Some(number(status)),
+                _ => None,
+            },
+            Variable::PaneDeadSignal => match self.exit {
+                Some(PaneExit::Signal(signal)) => Some(number(signal)),
+                _ => None,
+            },
             _ => self.window.value(var),
         }
     }

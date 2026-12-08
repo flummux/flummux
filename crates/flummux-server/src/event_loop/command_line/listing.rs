@@ -192,6 +192,7 @@ mod tests {
             history: 3,
             title: String::new(),
             owner: None,
+            exit: None,
         }
     }
 

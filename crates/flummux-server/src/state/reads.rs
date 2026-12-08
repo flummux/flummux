@@ -303,6 +303,7 @@ fn pane_rows(
                 history: pane.screen.scroll_position().1,
                 title: pane.screen.title().to_owned(),
                 owner: pane.owner,
+                exit: pane.exit(),
             }
         })
         .collect()
@@ -310,7 +311,7 @@ fn pane_rows(
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::Agents;
+    use flummux_config::{Agents, RemainOnExit};
     use flummux_protocol::Size;
 
     use super::super::harness::{
@@ -320,7 +321,7 @@ mod tests {
         Axis, CommandKind, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow,
         WindowScope,
     };
-    use crate::model::{PaneId, SessionId};
+    use crate::model::{PaneExit, PaneId, SessionId};
     use crate::testing::FIXED_PID;
 
     /// The rows a person's `$cmd` lists, out of its `Outcome::$variant`.
@@ -521,6 +522,17 @@ mod tests {
         let rows = panes(&mut h, PaneScope::All);
         assert_eq!(rows[0].command.as_deref(), Some("vim"));
         assert_eq!(h.foreground.lookups(), 1);
+    }
+
+    #[test]
+    fn a_dead_pane_lists_how_its_process_ended() {
+        let mut h = Harness::with_options(|o| o.remain_on_exit = RemainOnExit::On);
+        h.create(None);
+        h.split(0, Axis::LeftRight, false);
+        h.state.process_exited(P0, PaneExit::Status(1));
+        let rows = panes(&mut h, PaneScope::All);
+        let exits: Vec<_> = rows.iter().map(|row| (row.id, row.exit)).collect();
+        assert_eq!(exits, [(P0, Some(PaneExit::Status(1))), (P1, None)]);
     }
 
     #[test]

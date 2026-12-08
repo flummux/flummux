@@ -118,7 +118,7 @@ id_type!(
 
 /// How a pane's process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PaneExit {
+pub enum PaneExit {
     /// It exited with this status.
     Status(i32),
     /// This signal killed it.
@@ -253,7 +253,15 @@ impl Drop for DroppedReplies {
 impl Pane {
     /// Whether its process exited and the pane was kept.
     pub(crate) fn is_dead(&self) -> bool {
-        matches!(self.life, Life::Dead(_))
+        self.exit().is_some()
+    }
+
+    /// How its process ended, if it has and the pane was kept.
+    pub(crate) fn exit(&self) -> Option<PaneExit> {
+        match &self.life {
+            Life::Dead(dead) => Some(dead.exit),
+            Life::Live => None,
+        }
     }
 
     /// The age of the highlight on show at state tick `tick`: `Some` while

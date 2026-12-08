@@ -4,7 +4,7 @@ use flummux_protocol::{Attrs, Color, Size};
 
 use super::*;
 use crate::command::{PaneRow, SessionRow, WindowRow};
-use crate::model::{PaneId, SessionId, WindowId};
+use crate::model::{PaneExit, PaneId, SessionId, WindowId};
 use crate::render::{BorderStyle, MESSAGE_STYLE};
 
 pub(super) fn sample() -> PaneRow {
@@ -34,6 +34,7 @@ pub(super) fn sample() -> PaneRow {
         history: 7,
         title: "t\x1b".into(),
         owner: None,
+        exit: None,
     }
 }
 
@@ -117,6 +118,9 @@ fn every_variable_has_its_value() {
         ("pane_pid", "4242"),
         ("pane_title", "t\\033"),
         ("history_size", "7"),
+        ("pane_dead", "0"),
+        ("pane_dead_status", ""),
+        ("pane_dead_signal", ""),
     ];
     assert_eq!(expected.len(), Variable::ALL.len());
     for (name, value) in expected {
@@ -125,6 +129,22 @@ fn every_variable_has_its_value() {
             Ok(value.into()),
             "{name}"
         );
+    }
+}
+
+#[test]
+fn the_dead_variables_say_how_a_pane_s_process_ended() {
+    let cases = [
+        (None, "0::"),
+        (Some(PaneExit::Status(3)), "1:3:"),
+        (Some(PaneExit::Signal(9)), "1::9"),
+        (Some(PaneExit::Unknown), "1::"),
+    ];
+    let format = "#{pane_dead}:#{pane_dead_status}:#{pane_dead_signal}";
+    for (exit, expected) in cases {
+        let row = PaneRow { exit, ..sample() };
+        let out = expand_in(format, Scope::Pane, &row, &UserOptions::default());
+        assert_eq!(out, Ok(expected.into()), "{exit:?}");
     }
 }
 

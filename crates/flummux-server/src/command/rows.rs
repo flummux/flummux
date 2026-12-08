@@ -4,7 +4,7 @@
 use flummux_protocol::Size;
 
 use crate::format::{Format, Variable};
-use crate::model::{AgentId, PaneId, SessionId, WindowId};
+use crate::model::{AgentId, PaneExit, PaneId, SessionId, WindowId};
 
 /// The fields of a [`PaneRow`] that cost a system call per pane, which a
 /// pane listing fills in only when asked. Every other field is read from
@@ -96,6 +96,9 @@ pub struct PaneRow {
     pub title: String,
     /// The agent that created the pane; `None` for a person's pane.
     pub owner: Option<AgentId>,
+    /// How the pane's process ended, once it has and `remain-on-exit` kept
+    /// the pane; `None` while it runs or starts.
+    pub exit: Option<PaneExit>,
 }
 
 /// One paste buffer, as a listing describes it.
