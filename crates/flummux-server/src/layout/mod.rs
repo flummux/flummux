@@ -1,8 +1,10 @@
 //! The pane layout of a window: a binary tree of splits and its geometry.
 
 mod navigate;
+mod preset;
 
 pub(crate) use navigate::cycle;
+pub(crate) use preset::MainPane;
 
 use std::mem;
 
@@ -119,6 +121,7 @@ enum Node {
 pub(crate) struct Layout {
     requested: Size,
     root: Node,
+    last_preset: Option<crate::command::Preset>,
 }
 
 fn extent(size: Size, axis: Axis) -> u16 {
@@ -289,6 +292,7 @@ impl Layout {
         Self {
             requested: size,
             root: Node::Pane(pane),
+            last_preset: None,
         }
     }
 

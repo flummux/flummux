@@ -8,6 +8,7 @@ use flummux_protocol::Size;
 
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
+pub use arrange::{LayoutChoice, Preset};
 pub use display::DisplayText;
 pub(crate) use display::Shown;
 pub use kind::CommandKind;
@@ -17,6 +18,7 @@ pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
+mod arrange;
 mod display;
 mod kind;
 mod outcome;
