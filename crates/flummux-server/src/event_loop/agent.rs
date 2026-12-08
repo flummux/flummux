@@ -115,7 +115,7 @@ impl State {
     ///
     /// A request whose id is still waiting for its reply is refused, and so
     /// is every request but `Cancel` while the agent has the most replies
-    /// waiting it may have (32, `MAX_PENDING`), before it runs. `Cancel`
+    /// waiting it may have (`MAX_PENDING`), before it runs. `Cancel`
     /// ends the waiting reply it names, if there is one, and is answered
     /// `Done`. Every other request is [`route`](Self::route)d.
     fn admit(
@@ -170,8 +170,8 @@ impl State {
     /// and its reply, whatever it is, is queued as its answer: the
     /// connection reads the agent's next request only once it is settled.
     /// Such a reply may wait only for the user's answer, which settles it
-    /// whichever way the prompt ends, so the connection's reader is held
-    /// until then. One that would wait for anything else is a server bug,
+    /// whichever way the prompt ends (a connection that is gone has no reader
+    /// left to hold), so the connection's reader is held until then. One that would wait for anything else is a server bug,
     /// logged and answered at once with an internal error.
     fn deliver_agent_reply(&mut self, client: ClientId, id: u64, reply: Reply, answered: bool) {
         match reply {

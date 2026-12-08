@@ -29,7 +29,7 @@ pub(crate) use confirm::Then;
 pub(crate) use start::{Start, StartReply};
 pub(crate) use wait::{Matcher, WaitReport};
 
-/// The most entries one agent connection may hold (ruling Q1).
+/// The most entries one agent connection may hold.
 pub(crate) const MAX_PENDING: usize = 32;
 
 /// Why an agent's request is refused before it runs.
@@ -296,7 +296,12 @@ impl State {
     /// an entry's [`Awaiting::end`] may hold new entries or read the
     /// registry.
     fn settle(&mut self, ends: impl Fn(&State, Ticket, &dyn Awaiting) -> Option<End>) {
-        if self.pending.is_empty() {
+        let any_ends = self
+            .pending
+            .entries
+            .iter()
+            .any(|(ticket, entry)| ends(self, *ticket, entry.as_ref()).is_some());
+        if !any_ends {
             return;
         }
         let mut ended = Vec::new();

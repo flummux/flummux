@@ -1,6 +1,6 @@
 //! Typing into panes, splitting them, and closing them when they exit.
 
-use super::spawn::Start;
+use super::spawn::Launch;
 use super::{State, move_focus};
 use crate::command::{Actor, Axis, CommandError, Outcome};
 use crate::layout::{LayoutError, Removal};
@@ -71,7 +71,7 @@ impl State {
         actor: &Actor,
         pane: PaneId,
         axis: Axis,
-        start: Start,
+        launch: Launch,
         focus: bool,
     ) -> Result<Outcome, CommandError> {
         let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
@@ -80,7 +80,7 @@ impl State {
         let mut layout = window.layout.clone();
         layout.split(pane, new, axis).map_err(layout_error)?;
         let rect = layout.rect_of(new).ok_or(CommandError::PaneNotFound(new))?;
-        let spawned = self.spawn_in(actor, loc.session, start, rect.size())?;
+        let spawned = self.spawn_in(actor, loc.session, launch, rect.size())?;
         let window = self
             .window_mut(loc)
             .ok_or(CommandError::PaneNotFound(pane))?;

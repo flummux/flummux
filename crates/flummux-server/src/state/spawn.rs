@@ -14,7 +14,7 @@ use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
 /// What a pane added to an existing session runs, and where.
-pub(super) struct Start {
+pub(super) struct Launch {
     /// The program and arguments; the default command when `None`.
     pub(super) command: Option<Vec<String>>,
     /// The working directory; the session's when `None`.
@@ -46,16 +46,16 @@ impl State {
     }
 
     /// Makes a pane for `session` at `size`, whose process starts in the
-    /// session's working directory unless `start` names one.
+    /// session's working directory unless `launch` names one.
     pub(super) fn spawn_in(
         &mut self,
         actor: &Actor,
         session: SessionId,
-        start: Start,
+        launch: Launch,
         size: Size,
     ) -> Result<Pane, CommandError> {
         let session_cwd = self.session(session)?.cwd.clone();
-        self.spawn_pane(actor, start.command, start.cwd.or(session_cwd), size)
+        self.spawn_pane(actor, launch.command, launch.cwd.or(session_cwd), size)
     }
 
     /// Makes a pane that runs `command` (the default command when `None`) in

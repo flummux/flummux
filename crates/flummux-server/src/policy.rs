@@ -109,8 +109,9 @@ impl Policy {
     ///
     /// # Errors
     /// A `confirm-timeout` outside `MIN_CONFIRM_TIMEOUT` to
-    /// `MAX_CONFIRM_TIMEOUT`, an unknown kind, a kind in two lists, `pane.input` in a list, or a kind
-    /// that can only be requested (`config.reload`) in `allow`.
+    /// `MAX_CONFIRM_TIMEOUT`, an unknown kind, a kind in two lists,
+    /// `pane.input` in a list, or a kind that can only be requested
+    /// (`config.reload`) in `allow`.
     pub(crate) fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
         if !(MIN_CONFIRM_TIMEOUT..=MAX_CONFIRM_TIMEOUT).contains(&agents.confirm_timeout) {
             return Err(SettingsError {

@@ -310,13 +310,13 @@ impl State {
                 command,
                 cwd,
                 focus,
-            } => self.split_pane(actor, pane, axis, spawn::Start { command, cwd }, focus),
+            } => self.split_pane(actor, pane, axis, spawn::Launch { command, cwd }, focus),
             Command::NewWindow {
                 session,
                 command,
                 cwd,
                 focus,
-            } => self.new_window(actor, session, spawn::Start { command, cwd }, focus),
+            } => self.new_window(actor, session, spawn::Launch { command, cwd }, focus),
             Command::SelectWindow { session, target } => self.select_window(session, target),
             Command::SelectPane {
                 window,

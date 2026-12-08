@@ -223,7 +223,8 @@ pub enum AgentRequest {
     /// it started carries on (a new pane still starts). This request is then
     /// answered `Done`. A cancel of an id with no waiting reply (unknown,
     /// already answered, or this request's own) changes nothing and is
-    /// answered `Done`.
+    /// answered `Done`. A `Cancel` whose own id is that of a request still
+    /// waiting is refused as a reused id, like any other request.
     Cancel {
         /// The id of the request to cancel.
         id: u64,

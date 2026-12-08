@@ -153,7 +153,11 @@ fn at_the_bound_requests_are_refused_and_a_cancel_frees_room() {
                 id: 35,
                 result: Ok(AgentReply::Sessions { sessions }),
             },
-        ] => assert_eq!(sessions.len(), 33, "the refused one made no session"),
+        ] => assert_eq!(
+            sessions.len(),
+            33,
+            "the session already there and the 32 started, not the refused one"
+        ),
         told => panic!("a listing of sessions: {told:?}"),
     }
 }
