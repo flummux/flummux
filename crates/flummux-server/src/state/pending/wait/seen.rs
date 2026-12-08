@@ -5,7 +5,7 @@
 //! A matcher searches each piece of text it is handed once: the piece and
 //! [`MATCH_OVERLAP`] bytes before it, so a match that a turn's end cut in
 //! two is found once its last byte arrives, as long as it is at most that
-//! long. The search starts on a character boundary and sees the text before
+//! long and the piece is at most [`MAX_WAIT_TEXT`] bytes. The search starts on a character boundary and sees the text before
 //! it, so `^` and `\b` are judged in their true context while that text is
 //! kept. Once older text is dropped, or the matcher is handed the kept text
 //! afresh, the search treats where the kept text begins as the start: `^`
@@ -52,14 +52,9 @@ impl Kept {
         (self.text, self.dropped)
     }
 
-    /// Where the latest at most [`MAX_WAIT_TEXT`] bytes begin, at the
-    /// first character boundary that leaves no more than that.
+    /// Where the latest at most [`MAX_WAIT_TEXT`] bytes begin.
     fn start(&self) -> usize {
-        let mut start = self.text.len().saturating_sub(MAX_WAIT_TEXT);
-        while !self.text.is_char_boundary(start) {
-            start += 1;
-        }
-        start
+        latest(&self.text)
     }
 
     /// Drops the text before [`Kept::start`].
@@ -72,33 +67,57 @@ impl Kept {
     }
 }
 
+/// Where the latest at most [`MAX_WAIT_TEXT`] bytes of `text` begin, at the
+/// first character boundary that leaves no more than that.
+fn latest(text: &str) -> usize {
+    let mut start = text.len().saturating_sub(MAX_WAIT_TEXT);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    start
+}
+
 /// The latest text a matcher has been handed, and how much of it its
 /// pattern has not searched yet.
 #[derive(Debug, Default)]
 pub(super) struct Seen {
-    kept: Kept,
+    /// The text, of which at most the latest [`MAX_WAIT_TEXT`] bytes are
+    /// searched afresh. Text already searched is dropped only after a
+    /// search, and only once there is twice that, so the text before a new
+    /// piece is still there when the piece is searched, however long it is.
+    text: String,
     /// Bytes appended since the last search.
     added: usize,
 }
 
 impl Seen {
-    /// Appends `text`, as [`Kept::add`] does.
+    /// Appends `text`.
     pub(super) fn add(&mut self, text: &str) {
         self.added += text.len();
-        self.kept.add(text);
+        self.text.push_str(text);
     }
 
     /// Whether `pattern` matches in what was added since the last search,
     /// or in the [`MATCH_OVERLAP`] bytes before it, from the character
-    /// boundary at or before where that begins.
+    /// boundary at or before where that begins. When more than
+    /// [`MAX_WAIT_TEXT`] bytes were added, only the latest that many are
+    /// searched, and the search starts where they begin.
     pub(super) fn found(&mut self, pattern: &WaitPattern) -> bool {
-        let text = self.kept.text();
-        let reach = std::mem::take(&mut self.added) + MATCH_OVERLAP;
-        let mut start = text.len().saturating_sub(reach);
-        while !text.is_char_boundary(start) {
-            start -= 1;
+        let added = std::mem::take(&mut self.added);
+        let found = if added > MAX_WAIT_TEXT {
+            self.text.drain(..latest(&self.text));
+            pattern.is_match_at(&self.text, 0)
+        } else {
+            let mut start = self.text.len().saturating_sub(added + MATCH_OVERLAP);
+            while !self.text.is_char_boundary(start) {
+                start -= 1;
+            }
+            pattern.is_match_at(&self.text, start)
+        };
+        if self.text.len() > 2 * MAX_WAIT_TEXT {
+            self.text.drain(..latest(&self.text));
         }
-        pattern.is_match_at(text, start)
+        found
     }
 }
 
@@ -167,6 +186,26 @@ mod tests {
         assert!(!seen.found(&ok));
         seen.add("LD OK");
         assert!(seen.found(&ok));
+    }
+
+    #[test]
+    fn a_match_split_before_a_piece_of_64_kib_is_found() {
+        let ready = pattern("READY");
+        let mut seen = Seen::default();
+        seen.add("RE");
+        assert!(!seen.found(&ready));
+        seen.add(&format!("ADY{}", "x".repeat(MAX_WAIT_TEXT - 3)));
+        assert!(seen.found(&ready), "the RE searched before is the overlap");
+    }
+
+    #[test]
+    fn a_match_split_before_a_piece_past_the_bound_is_not_found() {
+        let ready = pattern("READY");
+        let mut seen = Seen::default();
+        seen.add("RE");
+        assert!(!seen.found(&ready));
+        seen.add(&format!("ADY{}", "x".repeat(MAX_WAIT_TEXT)));
+        assert!(!seen.found(&ready), "the ADY left the kept text unsearched");
     }
 
     #[test]
