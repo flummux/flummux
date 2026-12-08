@@ -383,8 +383,10 @@ fn text_that_left_the_kept_text_while_the_matcher_was_behind_is_not_searched() {
     w.ends(&[waited(1, WaitEnd::Timeout, &kept, true)]);
 }
 
-#[tokio::test]
-async fn a_matcher_started_in_a_turn_of_a_batch_runs_at_once() {
+/// The standard scene fed one cell a turn, with a read of `%1`'s output,
+/// `x`, a cancel of an escape sequence and `ok`, read before wait 1 for
+/// `ok` is held and left in the backlog behind its first turn.
+fn waiting_behind_a_read() -> Watch {
     let one_cell = Limits {
         feed_budget: 1,
         ..Limits::default()
@@ -395,6 +397,40 @@ async fn a_matcher_started_in_a_turn_of_a_batch_runs_at_once() {
     w.wire.state.pane_read(PaneId(P1), read, next);
     assert!(w.wire.state.has_backlog(), "the read takes three turns");
     w.hold(wait_ok(1, P1));
+    w
+}
+
+#[test]
+fn output_read_before_the_call_is_not_what_a_wait_sees() {
+    let mut w = waiting_behind_a_read();
+    while w.wire.state.has_backlog() {
+        w.wire.state.take_turn();
+    }
+    w.wire.search();
+    w.still_held("the ok was printed before the call");
+    w.due(LONG.into());
+    w.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
+}
+
+#[test]
+fn output_read_after_the_call_behind_a_backlog_is_seen() {
+    let mut w = waiting_behind_a_read();
+    w.wire
+        .state
+        .pane_read(PaneId(P1), b"\x1b[1mok".to_vec(), NextRead::new().0);
+    while w.wire.state.has_backlog() {
+        w.wire.state.take_turn();
+    }
+    w.wire.search();
+    w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
+}
+
+#[tokio::test]
+async fn a_matcher_started_in_a_turn_of_a_batch_runs_at_once() {
+    let mut w = waiting_behind_a_read();
+    w.wire
+        .state
+        .pane_read(PaneId(P1), b"ok".to_vec(), NextRead::new().0);
     let (tx, mut rx) = mpsc::channel(INBOX);
     let started = w.wire.clock.now();
     drain_queued(&mut w.wire.state, &mut rx, &tx.downgrade(), started);
