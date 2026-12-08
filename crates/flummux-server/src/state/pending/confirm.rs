@@ -2,9 +2,11 @@
 //! held until the person answers. Each is asked as a floating box on the
 //! attached client used most recently, one at a time and in arrival order,
 //! and is timed from when that client shows its box. A prompt shows every
-//! command whole: one too long for a box is denied without being asked. Its
-//! lines wrap by width alone ([`Wrap::Width`](crate::screen::Wrap::Width)),
-//! so no character is dropped and a space at a break starts the next row.
+//! command whole: one too long for a box, or that no screen could show
+//! whole, is denied without being asked, and one that does not fit the
+//! asked client's screen is denied when it would be shown. Its lines wrap
+//! by width alone ([`Wrap::Width`](crate::screen::Wrap::Width)), so no
+//! character is dropped and a space at a break starts the next row.
 
 use std::fmt;
 
@@ -120,6 +122,11 @@ impl Awaiting for Confirmation {
         };
         then(state, Err(text));
     }
+}
+
+/// What the prompt with `body` says.
+fn prompt_content(body: &str) -> Content {
+    Content::new(TITLE, body, Some(FOOTER)).wrapped_by_width()
 }
 
 /// The text of a denial of `kinds` for `reason`, naming the first kind.
@@ -284,7 +291,7 @@ impl State {
             "confirmation prompt put up"
         );
         let float = Float {
-            content: Content::new(TITLE, &body, Some(FOOTER)).wrapped_by_width(),
+            content: prompt_content(&body),
             keys: vec![ALLOW, DENY, ESCAPE],
             lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),
@@ -325,8 +332,9 @@ impl State {
     /// The prompt's body: one line per distinct description of `commands`,
     /// in order, under the heading, and last who asked, so that nothing of
     /// flummux's follows the agent's own label. `None` when it is longer
-    /// than a box keeps: `y` grants every command, so a prompt shows them
-    /// all whole or is not put up.
+    /// than a box keeps, or no screen could show every character of it (more
+    /// combining marks on one character than a cell holds): `y` grants
+    /// every command, so a prompt shows them all whole or is not put up.
     fn prompt_body(
         &self,
         commands: &[Command],
@@ -342,7 +350,8 @@ impl State {
         }
         lines.push(format!("Asked by {asked_by}"));
         let body = lines.join("\n");
-        (body.chars().count() <= MAX_BODY_CHARS).then_some(body)
+        (body.chars().count() <= MAX_BODY_CHARS && prompt_content(&body).shows_whole())
+            .then_some(body)
     }
 
     /// Who `actor` is to a person: an agent's id and its label.

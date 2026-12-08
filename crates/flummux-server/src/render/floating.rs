@@ -8,7 +8,7 @@ use super::glyphs::{Neighbours, float_glyph};
 use super::style::{BorderStyle, Look};
 use crate::floating::Content;
 use crate::layout::Rect;
-use crate::screen::{line_cells, text_width, wrap};
+use crate::screen::{Wrap, line_cells, text_width, wrap};
 
 /// Columns a box takes beyond its text: a frame and a blank on each side.
 const SIDES: u16 = 4;
@@ -34,7 +34,10 @@ pub(crate) struct Panel {
 }
 
 /// Lays `content` out for a client of `size`, centred. `None` when the box
-/// cannot fit: no room for any text, or more rows than the client has.
+/// cannot fit: no room for any text, more rows than the client has, or, for
+/// a body wrapped by width, rows that would not show every character of it
+/// (a wide character in one column, or more combining marks on one
+/// character than a cell holds).
 pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
     let avail = usize::from(client.cols.saturating_sub(SIDES + MARGIN));
     if avail == 0 {
@@ -60,6 +63,10 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
     if rows > client.rows {
         return None;
     }
+    let body: Vec<Vec<Cell>> = lines.iter().map(|l| line_cells(l, text_cols)).collect();
+    if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
+        return None;
+    }
     let cols = text_cols + SIDES;
     let label_cols = text_cols.saturating_sub(2);
     Some(Panel {
@@ -70,9 +77,22 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
             rows,
         },
         title: label(&content.title, label_cols),
-        body: lines.iter().map(|l| line_cells(l, text_cols)).collect(),
+        body,
         footer: label(footer, label_cols),
     })
+}
+
+/// Whether `rows`, the cells laid out for `lines`, which wrapping `body`
+/// gave, show every character of `body` in order, but for its line breaks.
+fn shows_whole(body: &str, lines: &[String], rows: &[Vec<Cell>]) -> bool {
+    let shown: String = lines
+        .iter()
+        .zip(rows)
+        .flat_map(|(line, cells)| cells.iter().take(text_width(line)))
+        .filter(|cell| cell.width != CellWidth::WideSpacer)
+        .flat_map(|cell| std::iter::once(cell.ch).chain(cell.zerowidth.iter().copied()))
+        .collect();
+    shown.chars().eq(body.chars().filter(|&c| c != '\n'))
 }
 
 /// The cells of `text` cut to `cols` columns, without trailing blanks.
@@ -222,7 +242,7 @@ fn draw_body(grid: &mut Grid, rect: Rect, body: &[Vec<Cell>]) {
 #[cfg(test)]
 mod tests {
     use flummux_config::BorderLines;
-    use flummux_protocol::Color;
+    use flummux_protocol::{Color, MAX_ZEROWIDTH};
 
     use super::super::tests::{at, snapshot, text};
     use super::super::{View, compose};
@@ -356,6 +376,54 @@ mod tests {
         assert_pairs_intact(&g);
         for row in [2, 3] {
             assert_eq!(wide_cells(&g, row), 2, "row {row}");
+        }
+    }
+
+    /// The text a panel's body rows show, row by row joined, without the
+    /// blanks that pad each row.
+    fn body_shown(panel: &Panel) -> String {
+        panel
+            .body
+            .iter()
+            .map(|row| {
+                let text: String = row
+                    .iter()
+                    .filter(|c| c.width != CellWidth::WideSpacer)
+                    .flat_map(|c| std::iter::once(c.ch).chain(c.zerowidth.iter().copied()))
+                    .collect();
+                text.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_body_wrapped_by_width_is_not_laid_out_where_it_would_lose_a_character() {
+        let path = Content::new("", "/\u{4e2d}.toml", None).wrapped_by_width();
+        assert!(lay_out(&path, Size::new(7, 256)).is_none(), "one column");
+        let fits = lay_out(&path, Size::new(8, 256)).expect("two columns");
+        assert_eq!(body_shown(&fits), "/\u{4e2d}.toml");
+        let marks = format!("a{};id^M", "\u{301}".repeat(600));
+        let piled = Content::new("", &marks, None).wrapped_by_width();
+        for cols in [12, 80, u16::MAX] {
+            assert!(lay_out(&piled, Size::new(cols, 256)).is_none(), "{cols}");
+        }
+        let prose = Content::new("", "/\u{4e2d}.toml", None);
+        assert!(
+            lay_out(&prose, Size::new(7, 256)).is_some(),
+            "prose may mark it"
+        );
+    }
+
+    #[test]
+    fn combining_marks_a_cell_holds_are_drawn_with_the_rest_of_the_line() {
+        let marked = format!("a{};id^M", "\u{301}".repeat(MAX_ZEROWIDTH));
+        let content = Content::new("", &marked, None).wrapped_by_width();
+        for cols in [8, 12, 80] {
+            let panel = lay_out(&content, Size::new(cols, 24)).expect("fits");
+            assert_eq!(body_shown(&panel), marked, "{cols}");
+            let g = drawn(Size::new(cols, 24), &[], &panel, &Look::default());
+            let rows: String = (0..24).map(|row| text(&g, row)).collect();
+            assert!(rows.contains('M'), "{cols}: {rows}");
         }
     }
 

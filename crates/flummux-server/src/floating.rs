@@ -62,6 +62,12 @@ impl Content {
             ..self
         }
     }
+
+    /// Whether a screen wide and tall enough lays it out, which for a body
+    /// wrapped by width means showing every character of it.
+    pub(crate) fn shows_whole(&self) -> bool {
+        lay_out(self, Size::new(u16::MAX, u16::MAX)).is_some()
+    }
 }
 
 /// `text` with hidden characters marked (but `\n` kept when `lines`), cut to
