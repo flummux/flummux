@@ -393,9 +393,16 @@ pub(crate) struct ClientEntry {
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
+    /// Whether the paste in progress began while a floating box was on its
+    /// screen, so that all of it is swallowed.
+    pub(crate) swallow_paste: bool,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
+    /// When it was last used, by typing or attaching, in the state's count
+    /// of uses: the attached client with the highest is the one a
+    /// confirmation prompt asks.
+    pub(crate) touched: u64,
 }
 
 /// What the server knows of the agent behind a connection.

@@ -13,6 +13,8 @@ pub(crate) use decode::{MAX_PENDING, PrefixDecoder};
 pub(crate) use encode::encode_key;
 pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
+#[cfg(test)]
+pub(crate) use paste::PASTE_IDLE;
 
 use flummux_config::Table;
 
@@ -117,6 +119,14 @@ impl Key {
 pub(crate) enum InputAction {
     /// Bytes to type into the attached pane.
     Forward(Vec<u8>),
+    /// Bytes of a bracketed paste, brackets included, to give the attached
+    /// pane as they are.
+    Paste {
+        /// The bytes, as the pane receives them.
+        bytes: Vec<u8>,
+        /// Whether they hold the paste's start bracket.
+        starts: bool,
+    },
     /// A key that is bound in `table`.
     Key {
         /// The key.

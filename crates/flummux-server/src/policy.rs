@@ -5,6 +5,7 @@
 //! command line dispatch as `Actor::Human`, which it never restricts.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use flummux_config::{Agents, InputMode};
 
@@ -12,16 +13,17 @@ use crate::command::{Actor, CommandKind};
 use crate::model::AgentId;
 use crate::settings::SettingsError;
 
-const NEEDS_CONFIRMATION: &str = "needs the user's confirmation, which flummux cannot ask for yet";
-
 /// The reason an agent is refused typing into a pane it did not create under
 /// `[agents] input = "own-panes"`.
 pub(crate) const OWN_PANES_INPUT: &str =
     "agents may only type into panes they created ([agents] input = \"own-panes\")";
 
-/// The reason an agent is refused typing into a pane it did not create under
-/// `[agents] input = "confirm"`.
-pub(crate) const CONFIRM_INPUT: &str = "typing into a pane the agent did not create needs the user's confirmation ([agents] input = \"confirm\"), which flummux cannot ask for yet";
+/// The shortest `[agents] confirm-timeout` in milliseconds, which leaves time
+/// to read a prompt after its answer guard.
+pub(crate) const MIN_CONFIRM_TIMEOUT: u32 = 5_000;
+/// The longest `[agents] confirm-timeout` in milliseconds, the longest wait an
+/// agent may ask for.
+pub(crate) const MAX_CONFIRM_TIMEOUT: u32 = 600_000;
 
 /// What an agent may do with a kind when the config says nothing about it.
 /// [`CommandKind::access`] gives each kind's class.
@@ -60,6 +62,8 @@ pub(crate) struct Policy {
     input: InputMode,
     /// The most panes one agent may own at once.
     pane_limit: u32,
+    /// How many milliseconds the user has to answer a confirmation prompt.
+    confirm_timeout: u32,
     /// What the config grants that the user should be told about.
     warnings: Vec<String>,
 }
@@ -79,6 +83,7 @@ impl Policy {
             rules: BTreeMap::new(),
             input: InputMode::OwnPanes,
             pane_limit: Agents::default().pane_limit,
+            confirm_timeout: Agents::default().confirm_timeout,
             warnings: Vec::new(),
         }
     }
@@ -95,6 +100,7 @@ impl Policy {
             rules: kinds.into_iter().map(|kind| (kind, Rule::Allow)).collect(),
             input,
             pane_limit: Agents::default().pane_limit,
+            confirm_timeout: Agents::default().confirm_timeout,
             warnings: Vec::new(),
         }
     }
@@ -102,9 +108,16 @@ impl Policy {
     /// Builds the policy from the `[agents]` table.
     ///
     /// # Errors
-    /// An unknown kind, a kind in two lists, `pane.input` in a list, or a kind
+    /// A `confirm-timeout` outside `MIN_CONFIRM_TIMEOUT` to
+    /// `MAX_CONFIRM_TIMEOUT`, an unknown kind, a kind in two lists, `pane.input` in a list, or a kind
     /// that can only be requested (`config.reload`) in `allow`.
     pub(crate) fn from_config(agents: &Agents) -> Result<Policy, SettingsError> {
+        if !(MIN_CONFIRM_TIMEOUT..=MAX_CONFIRM_TIMEOUT).contains(&agents.confirm_timeout) {
+            return Err(SettingsError {
+                at: "[agents] confirm-timeout".to_owned(),
+                message: format!("must be from {MIN_CONFIRM_TIMEOUT} to {MAX_CONFIRM_TIMEOUT}"),
+            });
+        }
         let lists = [
             ("allow", Rule::Allow, &agents.allow),
             ("request", Rule::Request, &agents.request),
@@ -149,6 +162,7 @@ impl Policy {
                 .collect(),
             input: agents.input,
             pane_limit: agents.pane_limit,
+            confirm_timeout: agents.confirm_timeout,
             warnings: if agents.warning {
                 warnings
                     .into_iter()
@@ -158,6 +172,12 @@ impl Policy {
                 Vec::new()
             },
         })
+    }
+
+    /// How long the user has to answer a confirmation prompt.
+    #[must_use]
+    pub(crate) fn confirm_timeout(&self) -> Duration {
+        Duration::from_millis(u64::from(self.confirm_timeout))
     }
 
     /// What the config grants that the user should be told about.
@@ -225,7 +245,18 @@ pub(crate) struct PaneOwner(pub(crate) Option<AgentId>);
 const UNZOOM: &str =
     "this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
 
-/// Decides whether `actor` may run a command of `kind`.
+/// What the policy answers when it does not refuse a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// The actor may run it.
+    Allow,
+    /// The actor may run it only once the user confirms it.
+    Ask,
+}
+
+/// Decides whether `actor` may run a command of `kind`, or must first ask the
+/// user: a kind in `[agents] request`, or typing into a pane the agent did
+/// not create under `[agents] input = "confirm"`, asks.
 ///
 /// `pane_owner` is `Some` for `SendInput` and every [`Access::OwnPanes`]
 /// kind, naming who created the panes the command is about.
@@ -234,39 +265,39 @@ pub(crate) fn check(
     actor: &Actor,
     kind: CommandKind,
     pane_owner: Option<PaneOwner>,
-) -> Result<(), Denied> {
+) -> Result<Verdict, Denied> {
     let Actor::Agent { id, .. } = actor else {
-        return Ok(());
+        return Ok(Verdict::Allow);
     };
     let denied = |reason| Err(Denied { kind, reason });
     let own = pane_owner == Some(PaneOwner(Some(*id)));
     match (kind.access(), policy.rules.get(&kind)) {
         (Access::Input, _) => match policy.input {
-            InputMode::Any => Ok(()),
-            _ if own => Ok(()),
-            InputMode::Confirm => denied(CONFIRM_INPUT),
+            InputMode::Any => Ok(Verdict::Allow),
+            _ if own => Ok(Verdict::Allow),
+            InputMode::Confirm => Ok(Verdict::Ask),
             InputMode::OwnPanes => denied(OWN_PANES_INPUT),
         },
         (Access::ConfirmOnly, Some(Rule::Allow) | None) => denied(
             "agents may not run this command: it needs the user's confirmation, so it can only be put in [agents] request",
         ),
-        (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(()),
-        (Access::OwnPanes, None) if own => Ok(()),
-        (_, Some(Rule::Request)) => denied(NEEDS_CONFIRMATION),
+        (_, Some(Rule::Allow)) | (Access::Safe, None) => Ok(Verdict::Allow),
+        (Access::OwnPanes, None) if own => Ok(Verdict::Allow),
+        (_, Some(Rule::Request)) => Ok(Verdict::Ask),
         (_, Some(Rule::Deny)) => denied("agents may not run this command: denied in [agents] deny"),
         (_, None) => denied(dangerous_reason(kind)),
     }
 }
 
-/// Decides whether `actor` may run a command that unzooms a window: checked
-/// as `pane.zoom` on `zoomed`, the zoomed pane. A refusal that no list in
-/// `[agents]` caused names the unzoom, since the command's own kind was
-/// allowed.
+/// Decides whether `actor` may run a command that unzooms a window, or must
+/// first ask the user: checked as `pane.zoom` on `zoomed`, the zoomed pane.
+/// A refusal that no list in `[agents]` caused names the unzoom, since the
+/// command's own kind was allowed.
 pub(crate) fn check_unzoom(
     policy: &Policy,
     actor: &Actor,
     zoomed: PaneOwner,
-) -> Result<(), Denied> {
+) -> Result<Verdict, Denied> {
     check(policy, actor, CommandKind::ZoomPane, Some(zoomed)).map_err(|denied| {
         if policy.rules.contains_key(&CommandKind::ZoomPane) {
             denied
@@ -291,8 +322,8 @@ pub(crate) fn creates_pane(kind: CommandKind) -> bool {
 }
 
 /// Decides whether `actor` may create another pane when it already owns
-/// `owned`. Humans and kinds that create no pane are never limited, and no
-/// list lifts the limit.
+/// `owned`. Humans and kinds that create no pane are never limited, no list
+/// lifts the limit, and it never asks the user.
 pub(crate) fn check_pane_limit(
     policy: &Policy,
     actor: &Actor,
@@ -406,11 +437,18 @@ mod tests {
         Policy::with_dangerous([kind], InputMode::OwnPanes)
     }
 
+    /// Asserts agent 1 is refused `kind` on panes `owner` created by
+    /// default, and allowed it once `[agents] allow` lists it.
+    fn assert_denied_until_listed(kind: CommandKind, owner: Option<PaneOwner>) {
+        let denied = check(&Policy::safe(), &agent(1), kind, owner);
+        assert_eq!(denied.map_err(|d| d.kind), Err(kind));
+        let listed = check(&dangerous(kind), &agent(1), kind, owner);
+        assert_eq!(listed, Ok(Verdict::Allow));
+    }
+
     /// A dangerous-only command is denied when safe and allowed once listed.
     fn assert_dangerous_only(kind: CommandKind) {
-        let denied = check(&Policy::safe(), &agent(1), kind, None);
-        assert_eq!(denied.map_err(|d| d.kind), Err(kind));
-        assert_eq!(check(&dangerous(kind), &agent(1), kind, None), Ok(()));
+        assert_denied_until_listed(kind, None);
         // Listing is per kind: other kinds, listed or not, must not leak
         // through.
         for other in DANGEROUS_ONLY.into_iter().filter(|other| *other != kind) {
@@ -432,12 +470,13 @@ mod tests {
     /// agent 2's, allowed everywhere once listed, and listing it leaks to no
     /// other kind.
     fn assert_own_panes_only(kind: CommandKind) {
-        assert_eq!(check(&Policy::safe(), &agent(1), kind, OWN), Ok(()));
+        assert_eq!(
+            check(&Policy::safe(), &agent(1), kind, OWN),
+            Ok(Verdict::Allow)
+        );
         for other in [None, Some(AgentId(2))] {
             let other = Some(PaneOwner(other));
-            let denied = check(&Policy::safe(), &agent(1), kind, other);
-            assert_eq!(denied.map_err(|d| d.kind), Err(kind));
-            assert_eq!(check(&dangerous(kind), &agent(1), kind, other), Ok(()));
+            assert_denied_until_listed(kind, other);
             for unrelated in OWN_PANES.into_iter().filter(|k| *k != kind) {
                 let result = check(&dangerous(kind), &agent(1), unrelated, other);
                 assert_eq!(result.map_err(|d| d.kind), Err(unrelated));
@@ -462,19 +501,25 @@ mod tests {
     fn humans_may_do_everything() {
         let all = kinds_with_owners().chain([(CommandKind::SendInput, A_PERSONS)]);
         for (kind, owner) in all {
-            assert_eq!(check(&Policy::safe(), &human(), kind, owner), Ok(()));
+            assert_eq!(
+                check(&Policy::safe(), &human(), kind, owner),
+                Ok(Verdict::Allow)
+            );
         }
     }
 
     #[test]
     fn agent_new_session_allowed_in_safe_mode() {
         let result = check(&Policy::safe(), &agent(1), CommandKind::NewSession, None);
-        assert_eq!(result, Ok(()));
+        assert_eq!(result, Ok(Verdict::Allow));
     }
 
     fn assert_safe(kinds: &[CommandKind]) {
         for &kind in kinds {
-            assert_eq!(check(&Policy::safe(), &agent(1), kind, None), Ok(()));
+            assert_eq!(
+                check(&Policy::safe(), &agent(1), kind, None),
+                Ok(Verdict::Allow)
+            );
         }
     }
 
@@ -610,7 +655,7 @@ mod tests {
         );
         let requested = from_lists(&[], &["pane.kill"], &[]).unwrap();
         let result = check(&requested, &agent(1), CommandKind::KillPane, OWN);
-        assert_eq!(result.map_err(|d| d.reason), Err(NEEDS_CONFIRMATION));
+        assert_eq!(result, Ok(Verdict::Ask));
     }
 
     #[test]
@@ -621,7 +666,7 @@ mod tests {
             CommandKind::SendInput,
             Some(PaneOwner(Some(AgentId(1)))),
         );
-        assert_eq!(result, Ok(()));
+        assert_eq!(result, Ok(Verdict::Allow));
     }
 
     #[test]
@@ -655,7 +700,7 @@ mod tests {
                 CommandKind::SendInput,
                 Some(PaneOwner(owner)),
             );
-            assert_eq!(result, Ok(()));
+            assert_eq!(result, Ok(Verdict::Allow));
         }
     }
 
@@ -724,6 +769,36 @@ mod tests {
     }
 
     #[test]
+    fn confirm_timeout_defaults_to_thirty_seconds() {
+        assert_eq!(Policy::safe().confirm_timeout(), Duration::from_secs(30));
+        let policy = Policy::from_config(&Agents::default()).expect("default config");
+        assert_eq!(policy.confirm_timeout(), Duration::from_secs(30));
+        let dangerous = Policy::with_dangerous([], InputMode::OwnPanes);
+        assert_eq!(dangerous.confirm_timeout(), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn confirm_timeout_outside_its_bounds_is_an_error() {
+        let with = |confirm_timeout| {
+            Policy::from_config(&Agents {
+                confirm_timeout,
+                ..Agents::default()
+            })
+        };
+        for bad in [0, 4_999, 600_001] {
+            let error = with(bad).expect_err("out of bounds");
+            assert_eq!(
+                error.to_string(),
+                "[agents] confirm-timeout: must be from 5000 to 600000"
+            );
+        }
+        let low = with(5_000).expect("lowest");
+        assert_eq!(low.confirm_timeout(), Duration::from_secs(5));
+        let high = with(600_000).expect("highest");
+        assert_eq!(high.confirm_timeout(), Duration::from_secs(600));
+    }
+
+    #[test]
     fn pane_limit_bounds_what_an_agent_creates() {
         const REASON: &str =
             "agents may not own more panes at once than [agents] pane-limit allows";
@@ -776,7 +851,7 @@ mod tests {
 
     fn reason(policy: &Policy, kind: CommandKind) -> Result<&'static str, ()> {
         match check(policy, &agent(1), kind, None) {
-            Ok(()) => Err(()),
+            Ok(_) => Err(()),
             Err(denied) => Ok(denied.reason),
         }
     }
@@ -791,9 +866,12 @@ mod tests {
                 reason: "this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow",
             })
         );
-        assert_eq!(zoomed(&Policy::safe(), Some(AgentId(1))), Ok(()));
+        assert_eq!(
+            zoomed(&Policy::safe(), Some(AgentId(1))),
+            Ok(Verdict::Allow)
+        );
         let allowed = dangerous(CommandKind::ZoomPane);
-        assert_eq!(zoomed(&allowed, None), Ok(()));
+        assert_eq!(zoomed(&allowed, None), Ok(Verdict::Allow));
         let denying = from_lists(&[], &[], &["pane.zoom"]).unwrap();
         for owner in [None, Some(AgentId(1))] {
             let denied = zoomed(&denying, owner).unwrap_err();
@@ -839,7 +917,7 @@ mod tests {
         let policy = from_lists(&["pane.focus", "client.detach"], &[], &[]).unwrap();
         assert_eq!(
             check(&policy, &agent(1), CommandKind::SelectPane, None),
-            Ok(())
+            Ok(Verdict::Allow)
         );
         assert_eq!(
             policy.warnings(),
@@ -883,19 +961,25 @@ mod tests {
         );
         assert_eq!(
             check(&policy, &human(), CommandKind::SplitPane, None),
-            Ok(())
+            Ok(Verdict::Allow)
         );
     }
 
     #[test]
-    fn request_is_denied_until_prompt_exists() {
+    fn a_requested_kind_asks() {
+        let policy = from_lists(&[], &["pane.kill"], &[]).unwrap();
+        for owner in [OWN, A_PERSONS, Some(PaneOwner(Some(AgentId(2))))] {
+            let result = check(&policy, &agent(1), CommandKind::KillPane, owner);
+            assert_eq!(result, Ok(Verdict::Ask), "{owner:?}");
+        }
+        assert_eq!(
+            check(&policy, &human(), CommandKind::KillPane, A_PERSONS),
+            Ok(Verdict::Allow)
+        );
         for name in ["pane.focus", "pane.split"] {
             let policy = from_lists(&[], &[name], &[]).unwrap();
             let kind = CommandKind::from_name(name).unwrap();
-            assert_eq!(
-                reason(&policy, kind),
-                Ok("needs the user's confirmation, which flummux cannot ask for yet")
-            );
+            assert_eq!(check(&policy, &agent(1), kind, None), Ok(Verdict::Ask));
             assert_eq!(policy.warnings(), [] as [String; 0]);
         }
     }
@@ -946,7 +1030,7 @@ mod tests {
         let any = with_input(InputMode::Any);
         assert_eq!(
             check(&any, &agent(1), CommandKind::SendInput, unowned),
-            Ok(())
+            Ok(Verdict::Allow)
         );
         assert_eq!(
             any.warnings(),
@@ -956,15 +1040,12 @@ mod tests {
         let confirm = with_input(InputMode::Confirm);
         assert_eq!(
             check(&confirm, &agent(1), CommandKind::SendInput, own),
-            Ok(())
+            Ok(Verdict::Allow)
         );
-        let denied = check(&confirm, &agent(1), CommandKind::SendInput, unowned);
-        assert_eq!(
-            denied.map_err(|d| d.reason),
-            Err(
-                "typing into a pane the agent did not create needs the user's confirmation ([agents] input = \"confirm\"), which flummux cannot ask for yet"
-            )
-        );
+        for other in [unowned, Some(PaneOwner(Some(AgentId(2))))] {
+            let asked = check(&confirm, &agent(1), CommandKind::SendInput, other);
+            assert_eq!(asked, Ok(Verdict::Ask), "{other:?}");
+        }
         assert_eq!(confirm.warnings(), [] as [String; 0]);
     }
 
@@ -987,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn source_file_is_denied_by_default_and_needs_a_request() {
+    fn source_file_is_denied_by_default_and_when_denied() {
         let default = from_lists(&[], &[], &[]).unwrap();
         assert_eq!(
             reason(&default, CommandKind::SourceFile),
@@ -996,13 +1077,6 @@ mod tests {
             )
         );
         assert_eq!(default.warnings(), [] as [String; 0]);
-
-        let requested = from_lists(&[], &["config.reload"], &[]).unwrap();
-        assert_eq!(
-            reason(&requested, CommandKind::SourceFile),
-            Ok("needs the user's confirmation, which flummux cannot ask for yet")
-        );
-        assert_eq!(requested.warnings(), [] as [String; 0]);
 
         let denied = from_lists(&[], &[], &["config.reload"]).unwrap();
         assert_eq!(
@@ -1019,5 +1093,24 @@ mod tests {
             reason(&from_lists(&[], &[], &[]).unwrap(), CommandKind::SourceFile)
         );
         assert!(reason(&policy, CommandKind::SourceFile).is_ok());
+    }
+
+    #[test]
+    fn source_file_is_never_allowed_without_the_prompt() {
+        let policies = [
+            (from_lists(&[], &[], &[]).unwrap(), false),
+            (from_lists(&[], &["config.reload"], &[]).unwrap(), true),
+            (from_lists(&[], &[], &["config.reload"]).unwrap(), false),
+            (
+                Policy::with_dangerous([CommandKind::SourceFile], InputMode::OwnPanes),
+                false,
+            ),
+        ];
+        for (policy, asks) in policies {
+            let result = check(&policy, &agent(1), CommandKind::SourceFile, None);
+            assert_ne!(result, Ok(Verdict::Allow), "{policy:?}");
+            assert_eq!(result == Ok(Verdict::Ask), asks, "{policy:?}");
+            assert_eq!(policy.warnings(), [] as [String; 0]);
+        }
     }
 }

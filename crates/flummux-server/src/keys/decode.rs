@@ -74,13 +74,19 @@ enum Pending {
     Repeat { until: Instant },
 }
 
-/// Decoded output of one `feed`, with adjacent forwarded bytes coalesced.
+/// Decoded output of one `feed`, with adjacent forwarded bytes, and adjacent
+/// pasted bytes, coalesced.
 #[derive(Debug)]
 struct Output<'a> {
     keys: &'a KeyTable,
     now: Instant,
     actions: Vec<InputAction>,
     forward: Vec<u8>,
+    /// Bytes of a paste, held only while `forward` is empty, so that
+    /// flushing one after the other keeps the input's order.
+    paste: Vec<u8>,
+    /// Whether `paste` holds the paste's start bracket.
+    starts: bool,
 }
 
 impl<'a> Output<'a> {
@@ -90,7 +96,17 @@ impl<'a> Output<'a> {
             now,
             actions: Vec::new(),
             forward: Vec::new(),
+            paste: Vec::new(),
+            starts: false,
         }
+    }
+
+    /// Starts a paste with `bracket`, the bytes of its start bracket the
+    /// pane has not had, after the bytes forwarded so far.
+    fn start_paste(&mut self, bracket: Vec<u8>) {
+        self.flush();
+        self.paste = bracket;
+        self.starts = true;
     }
 
     fn key(&mut self, key: Key, table: Table) {
@@ -112,6 +128,12 @@ impl<'a> Output<'a> {
         if !self.forward.is_empty() {
             self.actions
                 .push(InputAction::Forward(std::mem::take(&mut self.forward)));
+        }
+        if !self.paste.is_empty() {
+            self.actions.push(InputAction::Paste {
+                bytes: std::mem::take(&mut self.paste),
+                starts: std::mem::take(&mut self.starts),
+            });
         }
     }
 
@@ -335,7 +357,7 @@ impl PrefixDecoder {
         let seen = self.paste_start.seen();
         let continues = self.paste_start.extends(PASTE_START, byte);
         if self.paste_start.advance(PASTE_START, byte) {
-            self.begin_paste(state, byte, out);
+            self.begin_paste(state, seen, byte, out);
             true
         } else if continues && matches!(state, State::Normal) {
             if !self.start_held {
@@ -375,44 +397,66 @@ impl PrefixDecoder {
         }
     }
 
-    /// A byte of a paste, which goes to the pane. The end bracket's last byte
-    /// ends the paste.
+    /// A byte of a paste, which goes to the pane as pasted. The end
+    /// bracket's last byte ends the paste.
     fn paste(&mut self, mut end: Bracket, byte: u8, out: &mut Output<'_>) {
-        out.forward.push(byte);
-        if !end.advance(PASTE_END, byte) {
+        out.paste.push(byte);
+        if end.advance(PASTE_END, byte) {
+            out.flush();
+        } else {
             self.state = State::Paste { end };
         }
     }
 
     /// `byte` completed a paste's start bracket while the decoder was in
     /// `interrupted`. The pane is given what it has not had of the bracket,
-    /// and every byte from here to the end bracket goes to it. A whole bracket
-    /// completes inside `ESC [`, because its `ESC` cuts short any key in
-    /// progress: the bytes typed of that key reach the pane, or the bracket
-    /// itself when none were kept, after the prefix. A bracket split by an
-    /// `escape-time` flush completes between keys, its earlier bytes already
-    /// forwarded or read as keys, unless a reset left them held.
-    fn begin_paste(&mut self, interrupted: &State, byte: u8, out: &mut Output<'_>) {
-        self.start_owed = false;
-        if std::mem::take(&mut self.start_held) {
-            out.forward.extend_from_slice(PASTE_START);
-        } else if let State::Csi { .. } = interrupted {
-            match self.typed.take() {
-                Some(typed) => {
-                    out.forward.extend(typed);
-                    out.forward.push(byte);
-                }
-                None => out.forward.extend_from_slice(PASTE_START),
-            }
-        } else {
-            out.forward.push(byte);
-        }
+    /// and every byte from here to the end bracket goes to it, all of it as
+    /// pasted.
+    fn begin_paste(&mut self, interrupted: &State, seen: usize, byte: u8, out: &mut Output<'_>) {
+        let bracket = self.start_bracket(interrupted, seen, byte, out);
+        out.start_paste(bracket);
         self.table = Table::Root;
         self.end_key();
         self.paste_start = Bracket::default();
         self.state = State::Paste {
             end: Bracket::default(),
         };
+    }
+
+    /// The bytes of the start bracket that `byte` completed, `seen` bytes
+    /// into it, in `interrupted`, that the pane has not had as pasted. A
+    /// whole bracket completes inside `ESC [`, because its `ESC` cuts short
+    /// any key in progress: the bytes typed of that key go to the pane as
+    /// typed, ahead of the bracket, or the bracket is held whole when none
+    /// were kept, after the prefix. A bracket split by an `escape-time` flush
+    /// completes between keys, its earlier bytes already forwarded or read
+    /// as keys, unless a reset left them held. Those forwarded in this read
+    /// end the bytes forwarded so far, and are taken back to be pasted.
+    fn start_bracket(
+        &mut self,
+        interrupted: &State,
+        seen: usize,
+        byte: u8,
+        out: &mut Output<'_>,
+    ) -> Vec<u8> {
+        self.start_owed = false;
+        let typed = self.typed.take();
+        if std::mem::take(&mut self.start_held) {
+            return PASTE_START.to_vec();
+        }
+        let mut bracket = match (interrupted, typed) {
+            (State::Csi { .. }, None) => return PASTE_START.to_vec(),
+            (State::Csi { .. }, Some(mut typed)) => {
+                let bracket = typed.split_off(typed.len().saturating_sub(seen));
+                out.forward.extend(typed);
+                bracket
+            }
+            _ => out
+                .forward
+                .split_off(out.forward.len().saturating_sub(seen)),
+        };
+        bracket.push(byte);
+        bracket
     }
 
     /// A finished key: a command key, or the bytes typed if the key is not

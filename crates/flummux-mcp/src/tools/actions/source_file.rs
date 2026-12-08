@@ -1,4 +1,4 @@
-//! `source-file`: reloads the configuration, which an agent cannot yet do.
+//! `source-file`: reloads the configuration, with the person's confirmation.
 
 use super::params::check_absolute;
 use crate::tools::{Hints, InvalidParams, ReplyKind, Tool};
@@ -23,8 +23,9 @@ pub(crate) struct Params {
 impl Tool for SourceFile {
     const NAME: &'static str = "source-file";
     const DESCRIPTION: &'static str = "Reloads flummux's configuration from a file. Kind \
-        config.reload: always refused for now, since a reload can change the policy that governs \
-        this agent, so it needs the person's confirmation, and flummux cannot ask for that yet.";
+        config.reload: always needs the person's confirmation, since a reload can change the \
+        policy that governs this agent. It is refused unless [agents] request lists it and the \
+        person answers y at the prompt.";
     const REPLY: ReplyKind = ReplyKind::Done;
     const HINTS: Hints = Hints::SETS;
     type Params = Params;

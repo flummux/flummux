@@ -360,20 +360,24 @@ refused, and whoever opened it is told. A box either shows or asks. One that
 shows closes on any key, or on the key after the prefix (the prefix alone
 leaves it up), or when its time runs out, and that key does nothing else. One
 that asks is answered only by one decoded key that is one of its keys: a run
-of typed bytes that is exactly that key, or a bound root key that is one. It
-is judged key by key, not read by read, so in one read of `y` followed by a
-prefix chord the `y` answers the box and the chord then runs. The answer must
+of typed bytes that is exactly that key, or a bound root key that is one. In a
+read without a paste it is judged key by key, not read by read, so in one read
+of `y` followed by a prefix chord the `y` answers the box and the chord then
+runs. The answer must
 come at least 0.5 s after the box appears. A key inside that half second is
 swallowed and forgotten. Every other key is swallowed too, the prefix and the
 key after it included, so nothing reaches the pane beneath. While a box is up
-the host is asked to bracket pastes, so a paste that arrives in one read never
-answers. A paste the host delivers over several reads reaches the box one read
-at a time without its brackets, so a read in its middle that is exactly one of
-the keys answers it. The mouse is
-not taken, as it cannot type an answer. A box that does not fit the client
-falls back to the message row if it only shows, and ends as "cannot show" if
-it asks. Its text has control, bidi and zero-width characters replaced, and
-its length is bounded. Opening a box is not a `Command`: it is how a
+the host is asked to bracket pastes, and the decoder marks every byte of a
+bracketed paste as pasted, however many reads it comes in. Pasted bytes never
+answer or close a box, and nor does a key in a read that holds a paste, as
+pasted text can carry its own end and start brackets around a `y`: a box
+swallows it. A paste is judged by where it began. One begun while a box is up
+is swallowed to its end bracket, or until it goes quiet for 5 s, even if the
+box closes first. One begun before the box appeared reaches the pane whole.
+The mouse is not taken, as it cannot type an answer. A box that does not fit
+the client falls back to the message row if it only shows, and ends as "cannot
+show" if it asks. Its text has control, bidi and zero-width characters
+replaced, and its length is bounded. Opening a box is not a `Command`: it is how a
 command's effect, or a question from the policy, reaches a person. Closing
 one is a client's key, decided where its input is acted on.
 
@@ -715,18 +719,21 @@ killing a session.
   what an agent's shell may run is the agent's own permission system's job.
   See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action produces a warning whenever the config is
-  loaded, unless `warning = false`. `request` asks for the user's confirmation,
-  which is denied until the prompt exists. `deny` refuses a kind outright.
+  loaded, unless `warning = false`. `request` asks for the user's confirmation:
+  a floating box on the client used last names the agent and the action, `y`
+  allows it once, and `n`, Escape, `confirm-timeout` or no attached client
+  refuses it. The action is checked again when it runs. `deny` refuses a kind outright.
 - Agents may never run `config.reload` (`source-file`) unconfirmed, because a
   reload can change this policy. It is denied by default, `request` is
-  accepted and `allow` is a config error.
+  accepted (the prompt shows the end of the file's path) and `allow` is a
+  config error.
 
 ### 2. Typing into panes
 
 This is a separate permission, `input` in `[agents]`:
 
 - `"own-panes"`: only into panes the agent created itself (the default)
-- `"confirm"`: own panes, and others after the user confirms
+- `"confirm"`: own panes, and others after the user confirms at the prompt
 - `"any"`: unrestricted (produces the warning)
 
 flummux does **not** try to filter the *shell commands* an agent types.
@@ -744,6 +751,7 @@ request = []                       # needs the user's confirmation
 deny = []                          # refused, even kinds agents have by default
 input = "own-panes"                # "own-panes" | "confirm" | "any"
 pane-limit = 32                    # panes one agent may own at once
+confirm-timeout = 30000            # ms to answer a confirmation prompt
 warning = true                     # warn when agents are granted dangerous actions
 ```
 

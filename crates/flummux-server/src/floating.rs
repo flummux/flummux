@@ -77,6 +77,9 @@ fn safe(text: &str, max: usize, lines: bool) -> String {
 pub(crate) enum Opener {
     /// A message too long for the message row.
     Message,
+    /// The confirmation prompt with this number, which settles the
+    /// confirmation waiting for it.
+    Confirm(u64),
 }
 
 /// A box to show one client: what it says and what ends it.
@@ -115,6 +118,8 @@ pub(crate) enum Ending {
     Displaced,
     /// It does not fit the client's screen.
     CannotShow,
+    /// Its opener took it back.
+    Withdrawn,
 }
 
 impl fmt::Display for Ending {
@@ -126,6 +131,7 @@ impl fmt::Display for Ending {
             Ending::Gone => f.write_str("client gone"),
             Ending::Displaced => f.write_str("displaced"),
             Ending::CannotShow => f.write_str("cannot show"),
+            Ending::Withdrawn => f.write_str("withdrawn"),
         }
     }
 }
@@ -157,16 +163,20 @@ pub(crate) enum Take {
 impl Shown {
     /// What `action`, typed at `now` into a pane in `modes`, does to this box.
     ///
-    /// The mouse and host focus reports pass. Any key ends a box that only
-    /// shows. A box that asks is answered only by an action that is exactly
-    /// one of its keys, a root key or the bytes the pane's modes give it,
-    /// typed at least [`ANSWER_GUARD`] after it was shown; it swallows every
-    /// other key, the key after the prefix included, so a paste or a burst
-    /// of typing that arrives in one read cannot answer it. A paste split
-    /// over several reads comes one read at a time without its brackets, and
-    /// a read in its middle that is exactly one of the keys answers.
+    /// The mouse and host focus reports pass. So does a paste: it never
+    /// answers or closes a box, and is judged by where it began, in
+    /// [`State::float_takes`](crate::state::State::float_takes). Any key
+    /// ends a box that only shows. A box that asks is answered only by an
+    /// action that is exactly one of its keys, a root key or the bytes the
+    /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
+    /// shown; it swallows every other key, the key after the prefix
+    /// included, so a burst of typing that arrives in one read cannot answer
+    /// it.
     pub(crate) fn takes(&self, action: &InputAction, modes: TermModes, now: Instant) -> Take {
-        if matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)) {
+        if matches!(
+            action,
+            InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. }
+        ) {
             return Take::Pass;
         }
         if !self.float.asks() {
@@ -264,6 +274,29 @@ impl Floats {
         }
     }
 
+    /// Ends the first box `wanted` picks, the one on screen before those
+    /// waiting, as [`Ending::Withdrawn`]. When it was on screen the next is
+    /// shown.
+    pub(crate) fn withdraw(
+        &mut self,
+        wanted: impl Fn(&Float) -> bool,
+        size: Size,
+        now: Instant,
+    ) -> Ended {
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| wanted(&shown.float))
+        {
+            return self.end_shown(Ending::Withdrawn, size, now);
+        }
+        let at = self.waiting.iter().position(wanted);
+        at.and_then(|at| self.waiting.remove(at))
+            .map(|float| (float, Ending::Withdrawn))
+            .into_iter()
+            .collect()
+    }
+
     /// Ends every box, the one on screen first, as [`Ending::Gone`].
     pub(crate) fn close_all(&mut self) -> Ended {
         self.shown
@@ -278,6 +311,15 @@ impl Floats {
     /// The box on screen.
     pub(crate) fn shown(&self) -> Option<&Shown> {
         self.shown.as_ref()
+    }
+
+    /// Every box, the one on screen first, then those waiting, oldest first.
+    #[cfg(test)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Float> {
+        self.shown
+            .iter()
+            .map(|shown| &shown.float)
+            .chain(&self.waiting)
     }
 
     /// When the box on screen's time runs out, if it has a time.
@@ -485,6 +527,50 @@ pub(crate) mod tests {
         assert_eq!((shown.since, shown.due), (t0, Some(t0 + FIVE_SECONDS)));
     }
 
+    fn titled(title: &str) -> impl Fn(&Float) -> bool + use<'_> {
+        move |f| f.content.body == title
+    }
+
+    /// A queue holding `shown` with `waiting` behind it, after withdrawing
+    /// the box whose body is `title`, and what that ended.
+    fn withdrawn(
+        shown: Float,
+        waiting: impl IntoIterator<Item = Float>,
+        title: &str,
+    ) -> (Floats, Ended) {
+        let t0 = Instant::now();
+        let mut f = queued(shown, waiting, t0);
+        let ended = f.withdraw(titled(title), SIZE, t0);
+        (f, ended)
+    }
+
+    #[test]
+    fn withdrawing_the_shown_box_shows_the_next() {
+        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[], None)], "a");
+        assert_eq!(
+            ended.as_slice(),
+            [(float("a", &[], None), Ending::Withdrawn)]
+        );
+        assert_eq!(body(&f), Some("b"));
+    }
+
+    #[test]
+    fn withdrawing_a_waiting_box_leaves_the_shown_one() {
+        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[Y], None)], "b");
+        assert_eq!(
+            ended.as_slice(),
+            [(float("b", &[Y], None), Ending::Withdrawn)]
+        );
+        assert_eq!((body(&f), f.len()), (Some("a"), 1));
+    }
+
+    #[test]
+    fn withdrawing_what_is_not_there_ends_nothing() {
+        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[], None)], "c");
+        assert_eq!(ended.as_slice(), NOTHING);
+        assert_eq!((body(&f), f.len()), (Some("a"), 2));
+    }
+
     #[test]
     fn close_all_ends_every_box_as_gone() {
         let t0 = Instant::now();
@@ -535,6 +621,7 @@ pub(crate) mod tests {
             (Ending::Gone, "client gone"),
             (Ending::Displaced, "displaced"),
             (Ending::CannotShow, "cannot show"),
+            (Ending::Withdrawn, "withdrawn"),
         ];
         for (ending, text) in read {
             assert_eq!(ending.to_string(), text);
@@ -630,6 +717,22 @@ pub(crate) mod tests {
         }
         assert_eq!(s.takes(&InputAction::Focus(false), MODES, late), Take::Pass);
         assert_eq!(s.takes(&mouse_press(), MODES, late), Take::Pass);
+    }
+
+    #[test]
+    fn a_paste_passes_every_box() {
+        let t0 = Instant::now();
+        let late = t0 + ANSWER_GUARD;
+        for keys in [&[][..], &[Y]] {
+            let s = shown(keys, t0);
+            for starts in [true, false] {
+                let paste = InputAction::Paste {
+                    bytes: b"y".to_vec(),
+                    starts,
+                };
+                assert_eq!(s.takes(&paste, MODES, late), Take::Pass, "{keys:?}");
+            }
+        }
     }
 
     #[test]

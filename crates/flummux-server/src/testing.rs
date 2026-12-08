@@ -54,6 +54,19 @@ impl FakePane {
         requests
     }
 
+    /// Every byte written since the last look, in order, as one run; a
+    /// resize is left out.
+    pub(crate) fn take_written(&mut self) -> Vec<u8> {
+        self.take()
+            .into_iter()
+            .filter_map(|request| match request {
+                PaneRequest::Write(bytes) => Some(bytes),
+                PaneRequest::Resize(_) => None,
+            })
+            .flatten()
+            .collect()
+    }
+
     /// The next write, waiting for one; `None` once the pane's handle is
     /// gone, which frees whatever was still queued.
     pub(crate) async fn next_write(&mut self) -> Option<Vec<u8>> {

@@ -52,7 +52,20 @@ impl State {
     /// longer fits.
     pub(in crate::state) fn resize_floats(&mut self, client: ClientId) {
         let now = self.clock.now();
-        self.with_floats(client, |floats, size| floats.resize(size, now));
+        let Some(entry) = self.clients.get_mut(&client) else {
+            return;
+        };
+        let ended = entry.floats.resize(entry.size, now);
+        let shows = entry.floats.shown().is_some();
+        self.floats_changed(client, ended, shows);
+    }
+
+    /// Takes back the first of `client`'s boxes `wanted` picks, shown or
+    /// waiting, telling its opener it ended [`Ending::Withdrawn`]. Nothing
+    /// for an unknown client.
+    pub(crate) fn withdraw_float(&mut self, client: ClientId, wanted: impl Fn(&Float) -> bool) {
+        let now = self.clock.now();
+        self.with_floats(client, |floats, size| floats.withdraw(wanted, size, now));
     }
 
     /// Runs `change` on `client`'s boxes and its size, then hands back what
@@ -66,7 +79,7 @@ impl State {
     }
 
     /// Hands `ended` back and has `client`'s session redrawn when a box
-    /// ended or `shown` says one appeared.
+    /// ended or `shown` says one was drawn or moved.
     fn floats_changed(&mut self, client: ClientId, ended: Ended, shown: bool) {
         let redraw = shown || !ended.is_empty();
         self.float_ended(client, ended);
@@ -88,8 +101,19 @@ impl State {
             }
             match float.opener {
                 Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
+                Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
             }
         }
+    }
+
+    /// `client`'s boxes, the one on screen first; none for an unknown
+    /// client.
+    #[cfg(test)]
+    pub(crate) fn floats_on(&self, client: ClientId) -> Vec<&Float> {
+        self.clients
+            .get(&client)
+            .map(|entry| entry.floats.iter().collect())
+            .unwrap_or_default()
     }
 }
 
@@ -285,11 +309,22 @@ mod tests {
         assert_eq!(h.state.next_deadline(), None);
     }
 
+    /// A harness whose client views a session, with the screen it paints.
+    fn viewing_painted() -> (Harness, OutboxReceiver, Painted) {
+        let (h, rx) = Harness::viewing(INPUT_BACKLOG);
+        (h, rx, Painted::new(Size::new(80, 24)))
+    }
+
+    /// Opens the boxes `a` and `b` on the client, `b` waiting behind `a`.
+    fn open_a_then_b(h: &mut Harness) {
+        h.state.open_float(ClientId(1), float("a", &[], None));
+        h.state.open_float(ClientId(1), float("b", &[], None));
+    }
+
     #[test]
     fn ending_the_shown_box_shows_the_next() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.state.open_float(ClientId(1), float("a", &[], None));
-        h.state.open_float(ClientId(1), float("b", &[], None));
+        open_a_then_b(&mut h);
         h.state.end_shown_float(ClientId(1), Ending::Dismissed);
         assert_eq!(shown(&h).float.content.body, "b");
         h.state.end_shown_float(ClientId(9), Ending::Dismissed);
@@ -297,8 +332,7 @@ mod tests {
 
     #[test]
     fn an_asking_box_draws_its_footer_at_once() {
-        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
-        let mut screen = Painted::new(Size::new(80, 24));
+        let (mut h, mut rx, mut screen) = viewing_painted();
         let asking = Float {
             content: Content::new("Confirm", "Kill the pane?", Some("y yes, n no")),
             keys: vec![Y, N],
@@ -314,6 +348,67 @@ mod tests {
         let rect = shown(&h).panel.rect;
         let bottom = screen.row_text(rect.row + rect.rows - 1);
         assert!(bottom.contains(" y yes, n no "), "{bottom:?}");
+    }
+
+    #[test]
+    fn a_resize_that_moves_a_shown_box_redraws_it() {
+        let (mut h, [mut rx, _small]) = Harness::viewed_twice(Size::new(40, 10));
+        let mut screen = Painted::new(Size::new(80, 24));
+        h.state.open_float(ClientId(1), float("hello", &[], None));
+        screen.take(&mut rx, &mut h);
+        let old = shown(&h).panel.rect;
+        h.resize(1, Size::new(100, 30)).unwrap();
+        screen.take(&mut rx, &mut h);
+        let new = shown(&h).panel.rect;
+        assert_ne!((old.col, old.row), (new.col, new.row));
+        assert_eq!(screen.size, Size::new(100, 30));
+        let top = screen.row(new.row);
+        assert_ne!(
+            top[usize::from(new.col)],
+            Cell::blank(),
+            "border at new top"
+        );
+        let outside = |row: u16, col: u16| {
+            row < new.row || row >= new.row + new.rows || col < new.col || col >= new.col + new.cols
+        };
+        assert!(outside(old.row, old.col));
+        assert_eq!(
+            screen.row(old.row)[usize::from(old.col)],
+            Cell::blank(),
+            "nothing left at the old place"
+        );
+    }
+
+    #[test]
+    fn laying_a_shown_box_out_again_marks_its_session_for_a_redraw() {
+        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.open_float(ClientId(1), float("hello", &[], None));
+        h.state.render_dirty();
+        drain(&mut rx);
+        let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
+        entry.size = Size::new(100, 30);
+        assert!(!entry.needs_full);
+        assert!(!h.state.sessions[&SessionId(0)].dirty);
+        h.state.resize_floats(ClientId(1));
+        assert!(h.state.sessions[&SessionId(0)].dirty);
+    }
+
+    #[test]
+    fn withdrawing_a_box_ends_it_and_redraws_the_client() {
+        let (mut h, mut rx, mut screen) = viewing_painted();
+        screen.take(&mut rx, &mut h);
+        let plain = screen.clone();
+        open_a_then_b(&mut h);
+        screen.take(&mut rx, &mut h);
+        h.state
+            .withdraw_float(ClientId(1), |f| f.content.body == "a");
+        assert_eq!(shown(&h).float.content.body, "b");
+        h.state
+            .withdraw_float(ClientId(1), |f| f.content.body == "b");
+        h.state.withdraw_float(ClientId(9), |_| true);
+        screen.take(&mut rx, &mut h);
+        assert_eq!(screen, plain);
+        assert_eq!(floats_of(&h, 1), 0);
     }
 
     #[test]

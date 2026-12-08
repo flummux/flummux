@@ -141,6 +141,9 @@ pub struct Agents {
     /// The most panes one agent may have created and still open at once; 0
     /// lets agents create none.
     pub pane_limit: u32,
+    /// Milliseconds the user has to answer a confirmation prompt, counted
+    /// from when it is put on a client. From 5000 to 600000.
+    pub confirm_timeout: u32,
     /// Warn when the file grants agents dangerous actions or `input = "any"`.
     pub warning: bool,
 }
@@ -153,6 +156,7 @@ impl Default for Agents {
             deny: Vec::new(),
             input: InputMode::OwnPanes,
             pane_limit: 32,
+            confirm_timeout: 30_000,
             warning: true,
         }
     }

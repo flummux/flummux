@@ -34,12 +34,13 @@ impl State {
     /// panes' processes, and every reply still pending is answered.
     ///
     /// The order matters. The state is marked first, so a pending reply
-    /// ended below can tell its pane closed because the server is stopping.
-    /// Clients are told next, because removing a session forgets who was
-    /// attached to it. Pending replies are ended after the sessions have
-    /// gone: each whose pane has closed as a closed pane ends it (a start is
-    /// told its pane was closed before its process started, a wait that the
-    /// server exited), and every other with `server exited`.
+    /// ended below can tell its pane closed because the server is stopping,
+    /// and a confirmation prompt that removing a session closes answers
+    /// `server exited`. Clients are told next, because removing a session
+    /// forgets who was attached to it. Pending replies are ended after the
+    /// sessions have gone: each whose pane has closed as a closed pane ends
+    /// it (a start is told its pane was closed before its process started, a
+    /// wait that the server exited), and every other with `server exited`.
     pub(crate) fn stop_server(&mut self) {
         self.stopping = true;
         self.notify_shutdown();

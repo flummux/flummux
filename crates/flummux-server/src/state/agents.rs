@@ -119,12 +119,20 @@ pub(super) struct AgentAudit {
     label: String,
     kind: CommandKind,
     target: Option<CommandTarget>,
+    /// The client whose person confirmed the command, if one did.
+    confirmed_by: Option<ClientId>,
 }
 
 impl State {
     /// What to log about `cmd` if `actor` is an agent, taken before the
-    /// command runs, because running it consumes the command.
-    pub(super) fn audit(&self, actor: &Actor, cmd: &Command) -> Option<AgentAudit> {
+    /// command runs, because running it consumes the command. `confirmed_by`
+    /// is the client that confirmed it, for a command a person confirmed.
+    pub(super) fn audit(
+        &self,
+        actor: &Actor,
+        cmd: &Command,
+        confirmed_by: Option<ClientId>,
+    ) -> Option<AgentAudit> {
         let Actor::Agent { id, .. } = *actor else {
             return None;
         };
@@ -133,12 +141,15 @@ impl State {
             label: self.agent_label(id).unwrap_or_default().to_owned(),
             kind: cmd.kind(),
             target: cmd.target(),
+            confirmed_by,
         })
     }
 }
 
 impl AgentAudit {
-    /// Logs the command and how it went: allowed, denied (and why) or failed.
+    /// Logs the command and how it went: allowed (and who confirmed it, if
+    /// anyone did), waiting for the user's confirmation, denied (and why) or
+    /// failed.
     pub(super) fn log(&self, result: &Result<Outcome, CommandError>) {
         let target = self
             .target
@@ -147,7 +158,13 @@ impl AgentAudit {
         match result {
             Ok(_) => tracing::info!(
                 agent = %self.agent, label = %self.label, kind = %self.kind,
-                target = %target, "agent command allowed"
+                target = %target,
+                confirmed_by = self.confirmed_by.map(tracing::field::display),
+                "agent command allowed"
+            ),
+            Err(CommandError::NeedsConfirmation(_)) => tracing::info!(
+                agent = %self.agent, label = %self.label, kind = %self.kind,
+                target = %target, "agent command needs confirmation"
             ),
             Err(CommandError::Denied(denied)) => tracing::info!(
                 agent = %self.agent, label = %self.label, kind = %self.kind,
@@ -164,11 +181,14 @@ impl AgentAudit {
 
 #[cfg(test)]
 mod tests {
+    use flummux_protocol::Size;
+
+    use super::super::authorize::Confirmed;
     use super::super::harness::{Harness, P0, agent, human, split};
     use super::*;
     use crate::command::Axis;
     use crate::pty::INPUT_BACKLOG;
-    use crate::testing::capture_info;
+    use crate::testing::{capture_info, config_from};
 
     #[test]
     fn origin_is_kept_only_if_the_pane_exists() {
@@ -285,5 +305,42 @@ mod tests {
             Vec::<String>::new()
         );
         assert_logged(&mut h, agent(9), split_p0(), &["label= "]);
+    }
+
+    #[test]
+    fn the_audit_of_a_confirmed_command_names_who_confirmed() {
+        let config = config_from("[agents]\nrequest = [\"pane.kill\"]\n");
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        let kill = Command::KillPane { pane: P0 };
+        let plain = h.state.audit(&agent(1), &kill, None).unwrap();
+        assert_eq!(plain.confirmed_by, None);
+        let confirmed = h.state.audit(&agent(1), &kill, Some(ClientId(1))).unwrap();
+        assert_eq!(confirmed.confirmed_by, Some(ClientId(1)));
+        assert_logged(
+            &mut h,
+            agent(1),
+            kill.clone(),
+            &["agent command needs confirmation", "kind=pane.kill"],
+        );
+
+        let grant = Confirmed::new(
+            agent(1),
+            vec![kill],
+            vec![CommandKind::KillPane],
+            ClientId(1),
+        );
+        let (_, lines) = capture_info(|| h.state.dispatch_confirmed(grant));
+        let allowed: Vec<_> = lines
+            .into_iter()
+            .filter(|line| line.contains("agent command"))
+            .collect();
+        assert_eq!(allowed.len(), 1, "{allowed:?}");
+        for part in [
+            "agent command allowed",
+            "agent=agent 1",
+            "confirmed_by=client 1",
+        ] {
+            assert!(allowed[0].contains(part), "{part} in {allowed:?}");
+        }
     }
 }

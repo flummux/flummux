@@ -20,9 +20,10 @@ const MESSAGE_TITLE: &str = "Message";
 const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
-    /// Runs `bytes` through `client`'s prefix decoder. Empty for unknown
-    /// clients.
+    /// Runs `bytes` through `client`'s prefix decoder, marking it the client
+    /// used most recently. Empty for unknown clients.
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
+        self.touch_client(client);
         let now = self.clock.now();
         let actions = self
             .clients
@@ -34,8 +35,8 @@ impl State {
     }
 
     /// Takes `client`'s message down if the decoder just reported a key typed:
-    /// the prefix, or an action that is a key or the bytes of one. Host focus
-    /// reports and mouse events are not keys.
+    /// the prefix, or an action that is a key, the bytes of one or a paste.
+    /// Host focus reports and mouse events are not keys.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
@@ -47,14 +48,27 @@ impl State {
             .is_some_and(|entry| entry.keys.take_prefix_press());
         let typed = actions
             .iter()
-            .any(|action| matches!(action, InputAction::Key { .. } | InputAction::Forward(_)));
+            .any(|action| !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)));
         if prefix_pressed || typed {
             self.clear_message(client);
         }
     }
 
-    /// Whether a box on `client`'s screen took `action`, ending it if it should.
-    pub(crate) fn float_takes(&mut self, client: ClientId, action: &InputAction) -> bool {
+    /// Whether a box on `client`'s screen took `action`, one of the actions
+    /// of a read that held a paste when `pasted`, ending the box if it
+    /// should. A paste is judged by where it began instead, as
+    /// [`State::paste_swallowed`] does. A key in a read that held a paste
+    /// never answers or closes a box, which swallows it: pasted text can
+    /// hold its own end and start brackets around a `y`.
+    pub(crate) fn float_takes(
+        &mut self,
+        client: ClientId,
+        action: &InputAction,
+        pasted: bool,
+    ) -> bool {
+        if let InputAction::Paste { starts, .. } = action {
+            return self.paste_swallowed(client, *starts);
+        }
         let modes = self
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
@@ -63,7 +77,12 @@ impl State {
         let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
             return false;
         };
-        match shown.takes(action, modes, now) {
+        let take = match shown.takes(action, modes, now) {
+            Take::Pass => Take::Pass,
+            _ if pasted => Take::Swallow,
+            take => take,
+        };
+        match take {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
@@ -71,6 +90,21 @@ impl State {
                 true
             }
         }
+    }
+
+    /// Whether bytes of `client`'s paste are swallowed: all of a paste that
+    /// began, at the bytes that hold its start bracket (`starts`), while a
+    /// box was on the client's screen, even once the box has gone; none of
+    /// one that began without a box, even once one is up. A paste never
+    /// answers or closes a box.
+    fn paste_swallowed(&mut self, client: ClientId, starts: bool) -> bool {
+        let Some(entry) = self.clients.get_mut(&client) else {
+            return false;
+        };
+        if starts {
+            entry.swallow_paste = entry.floats.shown().is_some();
+        }
+        entry.swallow_paste
     }
 
     /// Shows `text` to `client`: on its bottom row, as

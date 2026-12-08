@@ -1,0 +1,702 @@
+//! The confirmation prompt, through the wire: an agent's command the policy
+//! asks about waits for the person's answer in a floating box, and every way
+//! the wait can end answers the agent once and takes the box down.
+
+mod wait;
+
+use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
+
+use super::agent::{hello, split};
+use super::keys::cell_at;
+use super::wire::Wire;
+use super::*;
+use crate::floating::tests::{Y, float};
+use crate::floating::{ANSWER_GUARD, Opener};
+use crate::state::Effect;
+use crate::testing::config_from;
+
+/// The person's client, attached to session `w`.
+const PERSON: u64 = 1;
+/// Agent 0's client, started in `%0`.
+const AGENT: u64 = 2;
+/// A second client, connected and silent until a test uses it.
+const OTHER: u64 = 3;
+/// A client a test may make agent 1.
+const SECOND_AGENT: u64 = 4;
+/// A screen big enough for the prompt.
+const BIG: Size = Size { cols: 80, rows: 24 };
+/// The default `[agents] confirm-timeout`.
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// A millisecond less than [`TIMEOUT`].
+const JUST_BEFORE: Duration = Duration::from_millis(29_999);
+/// Longer than the test config's `escape-time`.
+const PAST_ESCAPE: Duration = Duration::from_secs(1);
+
+/// The `[agents]` lines that ask about `pane.kill`.
+const REQUEST_KILL: &str = "request = [\"pane.kill\"]";
+
+/// The `[agents]` lines that ask about `pane.read`.
+const REQUEST_READ: &str = "request = [\"pane.read\"]";
+
+/// How each denial reads to the agent.
+const REFUSED: &str = "pane.kill denied: the user refused it";
+const NO_CLIENT: &str =
+    "pane.kill denied: needs the user's confirmation, and no client is attached to ask";
+const TIMED_OUT: &str = "pane.kill denied: the user did not answer within [agents] confirm-timeout";
+const UNANSWERED: &str = "pane.kill denied: the prompt closed before the user answered";
+
+/// A state run step by step with client 1, a person attached to session `w`
+/// at [`BIG`] whose `%0` runs `zsh`, client 2, agent 0, started in `%0`, and
+/// clients 3 and 4 connected and silent.
+struct Scene {
+    wire: Wire,
+    /// The writer end of `%0`.
+    pane: FakePane,
+}
+
+impl Scene {
+    /// Sets the scene under the `[agents]` lines `agents`.
+    fn new(agents: &str) -> Scene {
+        Scene::configured(&format!("[agents]\n{agents}\n"))
+    }
+
+    /// Sets the scene under the config `toml`.
+    fn configured(toml: &str) -> Scene {
+        let mut wire = Wire::connect(config_from(toml), INPUT_BACKLOG, 4);
+        wire.run_in_every_pane("zsh");
+        wire.request(PERSON, session("w", true));
+        wire.state.start_queued_panes();
+        wire.hello(AGENT, Some(0));
+        let pane = wire
+            .receivers
+            .lock()
+            .unwrap()
+            .remove(&PANE)
+            .expect("the pane started");
+        for n in 1..=4 {
+            wire.queued(n);
+        }
+        Scene { wire, pane }
+    }
+
+    /// The scene under [`REQUEST_KILL`].
+    fn requesting_kill() -> Scene {
+        Scene::new(REQUEST_KILL)
+    }
+
+    /// The scene under [`REQUEST_KILL`] with agent 0's request 1, to kill
+    /// `%0`, asked of the person and not yet answered.
+    fn asking_to_kill_p0() -> Scene {
+        let mut s = Scene::requesting_kill();
+        s.send(AGENT, 1, kill(0));
+        assert_eq!(s.prompts(PERSON), [killing(0)]);
+        assert_eq!(s.replies(AGENT), []);
+        s
+    }
+
+    /// The scene under [`REQUEST_READ`] with agent 0's request 1, to
+    /// capture `%0`, asked of the person and not yet answered: nothing is
+    /// sent to the agent and nothing it is owed is settled, so its
+    /// connection reads no further request.
+    fn asking_to_read_p0() -> Scene {
+        let mut s = Scene::new(REQUEST_READ);
+        s.send(AGENT, 1, capture_p0());
+        assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+        assert_eq!(s.replies(AGENT), []);
+        assert_eq!(s.wire.answers_settled(AGENT), 0, "the reader is held");
+        s
+    }
+
+    /// Asserts that agent 0 was answered `reply` alone, that `%0` is
+    /// `alive` or not, and that no prompt is left.
+    fn assert_settled(&mut self, reply: (u64, Result<AgentReply, String>), alive: bool) {
+        assert_eq!(self.replies(AGENT), [reply]);
+        assert_eq!(self.alive(0), alive, "%0 alive");
+        self.assert_no_prompt();
+    }
+
+    /// Sends `request` as request `id` from agent client `n`, and starts the
+    /// panes it queued.
+    fn send(&mut self, n: u64, id: u64, request: AgentRequest) {
+        self.wire
+            .request(n, ClientMessage::AgentRequest { id, request });
+        self.wire.state.start_queued_panes();
+    }
+
+    /// Every reply client `n` was sent since the last look, by request id.
+    fn replies(&mut self, n: u64) -> Vec<(u64, Result<AgentReply, String>)> {
+        self.wire
+            .queued(n)
+            .into_iter()
+            .filter_map(|msg| match msg {
+                ServerMessage::AgentReply { id, result } => Some((id, result)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Sends `bytes` as one read of client `n`'s input.
+    fn input(&mut self, n: u64, bytes: &[u8]) {
+        self.wire.request(n, ClientMessage::Input(bytes.to_vec()));
+    }
+
+    /// Lets [`ANSWER_GUARD`] pass, then has client `n` type `bytes`.
+    fn answer(&mut self, n: u64, bytes: &[u8]) {
+        self.wire.clock.advance(ANSWER_GUARD);
+        self.input(n, bytes);
+    }
+
+    /// Lets [`ANSWER_GUARD`] pass, then has client `n` press Escape alone.
+    fn escape(&mut self, n: u64) {
+        self.answer(n, b"\x1b");
+        self.after(PAST_ESCAPE);
+    }
+
+    /// Moves the clock on by `time` and delivers the deadline.
+    fn after(&mut self, time: Duration) {
+        self.wire.clock.advance(time);
+        self.wire.state.handle(StateMsg::Deadline);
+    }
+
+    /// The bodies of the prompts on client `n`, the one on screen first.
+    fn prompts(&self, n: u64) -> Vec<String> {
+        self.wire
+            .state
+            .floats_on(ClientId(n))
+            .into_iter()
+            .filter(|float| matches!(float.opener, Opener::Confirm(_)))
+            .map(|float| float.content.body.clone())
+            .collect()
+    }
+
+    /// Asserts that no client holds a prompt and nothing waits for one.
+    fn assert_no_prompt(&self) {
+        for n in 1..=4 {
+            assert_eq!(self.prompts(n), [] as [String; 0], "client {n}");
+        }
+        assert!(self.wire.state.pending.is_empty(), "nothing waits");
+    }
+
+    /// Whether pane `%id` exists.
+    fn alive(&self, id: u32) -> bool {
+        self.wire.state.focus_of_pane(PaneId(id)).is_some()
+    }
+
+    /// Every byte typed into `%0` since the last look.
+    fn typed(&mut self) -> Vec<u8> {
+        self.pane.take_written()
+    }
+
+    /// Splits the person's `%0` with the prefix key, making `%1`.
+    fn person_splits(&mut self) {
+        self.input(PERSON, b"\x02%");
+        self.wire.state.start_queued_panes();
+        assert!(self.alive(1));
+    }
+
+    /// Has client [`OTHER`] make session `v` (`%1`) and attach to it.
+    fn other_in_its_own_session(&mut self) {
+        self.wire.request(OTHER, session("v", true));
+        self.wire.state.start_queued_panes();
+        self.wire.queued(OTHER);
+    }
+
+    /// Has client [`SECOND_AGENT`] say hello as agent 1, started in `%0`.
+    fn second_agent(&mut self) {
+        self.wire.hello(SECOND_AGENT, Some(0));
+        self.wire.queued(SECOND_AGENT);
+    }
+}
+
+/// A person's new session named `name` at [`BIG`].
+fn session(name: &str, attach: bool) -> ClientMessage {
+    ClientMessage::NewSession {
+        name: Some(name.into()),
+        command: None,
+        cwd: None,
+        size: BIG,
+        attach,
+    }
+}
+
+/// Kill pane `%id`.
+fn kill(id: u32) -> AgentRequest {
+    AgentRequest::KillPane { pane: Some(id) }
+}
+
+/// A capture of `%0`'s screen, as plain text.
+fn capture_p0() -> AgentRequest {
+    AgentRequest::CapturePane {
+        pane: Some(0),
+        start: Some(0),
+        end: None,
+        styles: false,
+    }
+}
+
+/// The body of the prompt asking for `action` from `agent`, labelled
+/// `test agent`.
+fn body(action: &str, agent: u64) -> String {
+    format!("An agent asks to run:\n{action}\nAsked by agent {agent} test agent")
+}
+
+/// The prompt to kill `%id`, which runs `zsh`, from agent 0.
+fn killing(id: u32) -> String {
+    body(&format!("kill-pane %{id} (zsh)"), 0)
+}
+
+/// A denial of request `id`, reading `text`.
+fn denied(id: u64, text: &str) -> (u64, Result<AgentReply, String>) {
+    (id, Err(text.to_owned()))
+}
+
+/// Request `id` answered `Done`.
+fn done(id: u64) -> (u64, Result<AgentReply, String>) {
+    (id, Ok(AgentReply::Done))
+}
+
+#[test]
+fn y_runs_the_command_once_as_the_agent() {
+    let mut s = Scene::asking_to_kill_p0();
+    assert!(s.alive(0), "nothing ran yet");
+    s.answer(PERSON, b"y");
+    s.assert_settled(done(1), false);
+}
+
+#[test]
+fn n_and_escape_deny() {
+    let ways: [fn(&mut Scene); 2] = [|s| s.answer(PERSON, b"n"), |s| s.escape(PERSON)];
+    for deny in ways {
+        let mut s = Scene::asking_to_kill_p0();
+        deny(&mut s);
+        assert_eq!(s.typed(), b"", "the key never reached %0");
+        s.assert_settled(denied(1, REFUSED), true);
+    }
+}
+
+#[test]
+fn no_client_attached_is_denied_at_once() {
+    let mut s = Scene::requesting_kill();
+    s.input(PERSON, b"\x02d");
+    s.send(AGENT, 1, kill(0));
+    s.assert_settled(denied(1, NO_CLIENT), true);
+}
+
+#[test]
+fn the_timeout_denies_and_takes_the_prompt_down() {
+    let mut s = Scene::asking_to_kill_p0();
+    s.after(JUST_BEFORE);
+    assert_eq!(s.replies(AGENT), []);
+    assert_eq!(s.prompts(PERSON), [killing(0)]);
+    s.after(Duration::from_millis(1));
+    s.assert_settled(denied(1, TIMED_OUT), true);
+}
+
+#[test]
+fn a_prompt_behind_a_message_box_still_times_out() {
+    let toml = format!(
+        "[options]\ndisplay-time = 0\n[agents]\n{REQUEST_KILL}\nallow = [\"client.message\"]\n"
+    );
+    let mut s = Scene::configured(&toml);
+    let text = "a message too wide for one row ".repeat(4);
+    let message = AgentRequest::DisplayMessage {
+        session: Some(0),
+        text,
+    };
+    s.send(AGENT, 1, message);
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    s.send(AGENT, 2, kill(0));
+    assert_eq!(s.prompts(PERSON), [killing(0)], "queued behind the message");
+    s.after(TIMEOUT);
+    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
+    assert_eq!(
+        s.wire.state.floats_on(ClientId(PERSON)).len(),
+        1,
+        "the message stays"
+    );
+    s.assert_no_prompt();
+}
+
+#[test]
+fn a_queued_prompt_gets_its_full_time() {
+    let mut s = Scene::requesting_kill();
+    s.send(AGENT, 1, kill(0));
+    s.send(AGENT, 2, kill(0));
+    s.after(Duration::from_secs(20));
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(AGENT), [denied(1, REFUSED)]);
+    assert_eq!(s.prompts(PERSON), [killing(0)], "the second is asked");
+    s.after(Duration::from_secs(20));
+    assert_eq!(s.replies(AGENT), []);
+    assert_eq!(s.prompts(PERSON), [killing(0)]);
+    s.after(Duration::from_secs(10));
+    assert_eq!(s.replies(AGENT), [denied(2, TIMED_OUT)]);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn the_prompt_goes_to_the_client_that_was_used_last() {
+    let mut s = Scene::requesting_kill();
+    s.wire.request(OTHER, attach_session("w", BIG));
+    s.input(PERSON, b"a");
+    s.input(OTHER, b"b");
+    s.send(AGENT, 1, kill(0));
+    assert_eq!(s.prompts(OTHER), [killing(0)]);
+    assert_eq!(s.prompts(PERSON), [] as [String; 0]);
+    s.answer(OTHER, b"n");
+    assert_eq!(s.replies(AGENT), [denied(1, REFUSED)]);
+
+    s.wire.request(PERSON, attach_session("w", BIG));
+    s.send(AGENT, 2, kill(0));
+    assert_eq!(s.prompts(PERSON), [killing(0)]);
+    assert_eq!(s.prompts(OTHER), [] as [String; 0]);
+}
+
+#[test]
+fn two_confirmations_are_asked_one_at_a_time_in_order() {
+    let mut s = Scene::requesting_kill();
+    s.person_splits();
+    s.send(AGENT, 1, kill(0));
+    s.send(AGENT, 2, kill(1));
+    assert_eq!(s.prompts(PERSON), [killing(0)], "one at a time");
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(AGENT), [denied(1, REFUSED)]);
+    assert_eq!(s.prompts(PERSON), [killing(1)]);
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(AGENT), [denied(2, REFUSED)]);
+    s.assert_no_prompt();
+
+    s.second_agent();
+    s.send(AGENT, 3, kill(0));
+    s.send(SECOND_AGENT, 1, kill(1));
+    assert_eq!(s.prompts(PERSON), [killing(0)], "the older first");
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(AGENT), [denied(3, REFUSED)]);
+    assert_eq!(s.prompts(PERSON), [body("kill-pane %1 (zsh)", 1)]);
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(SECOND_AGENT), [denied(1, REFUSED)]);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn the_asked_client_going_denies_and_the_next_asks_the_next_client() {
+    let ways: [fn(&mut Scene); 3] = [
+        |s| {
+            let detach = AgentRequest::DetachClient { session: Some(0) };
+            s.send(AGENT, 3, detach);
+        },
+        |s| {
+            let client = ClientId(PERSON);
+            s.wire.state.handle(StateMsg::ClientGone { client });
+        },
+        |s| {
+            let exited = PaneEvent::Exited { pane: PANE };
+            s.wire.state.handle(StateMsg::Pane(exited));
+        },
+    ];
+    for (way, go) in ways.into_iter().enumerate() {
+        let mut s = Scene::new(&format!("{REQUEST_KILL}\nallow = [\"client.detach\"]"));
+        s.other_in_its_own_session();
+        s.input(PERSON, b"x");
+        s.send(AGENT, 1, kill(0));
+        s.send(AGENT, 2, kill(1));
+        assert_eq!(s.prompts(PERSON), [killing(0)], "way {way}");
+        go(&mut s);
+        let replies = s.replies(AGENT);
+        assert_eq!(replies.first(), Some(&denied(1, UNANSWERED)), "way {way}");
+        assert_eq!(s.prompts(PERSON), [] as [String; 0], "way {way}");
+        assert_eq!(s.prompts(OTHER), [killing(1)], "way {way}");
+        assert!(s.alive(1), "way {way}");
+    }
+}
+
+#[test]
+fn a_prompt_that_cannot_show_or_is_displaced_is_denied() {
+    let ways: [fn(&mut Scene); 2] = [
+        |s| {
+            s.wire.request(PERSON, ClientMessage::Resize(SIZE));
+        },
+        |s| {
+            for _ in 0..8 {
+                let asking = float("q", &[Y], None);
+                s.wire.state.open_float(ClientId(PERSON), asking);
+            }
+        },
+    ];
+    for crowd in ways {
+        let mut s = Scene::requesting_kill();
+        crowd(&mut s);
+        s.send(AGENT, 1, kill(0));
+        s.assert_settled(denied(1, UNANSWERED), true);
+    }
+}
+
+#[test]
+fn the_agent_leaving_takes_its_prompt_down() {
+    let mut s = Scene::requesting_kill();
+    s.second_agent();
+    s.send(AGENT, 1, kill(0));
+    s.send(SECOND_AGENT, 1, kill(0));
+    assert_eq!(s.prompts(PERSON), [killing(0)]);
+    let client = ClientId(AGENT);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    assert_eq!(s.replies(AGENT), []);
+    assert_eq!(s.prompts(PERSON), [body("kill-pane %0 (zsh)", 1)]);
+    assert_eq!(s.replies(SECOND_AGENT), []);
+}
+
+#[test]
+fn a_cancel_takes_the_prompt_down() {
+    let mut s = Scene::asking_to_kill_p0();
+    s.send(AGENT, 2, AgentRequest::Cancel { id: 1 });
+    let cancelled = [denied(1, "request cancelled"), done(2)];
+    assert_eq!(s.replies(AGENT), cancelled);
+    assert!(s.alive(0));
+    s.assert_no_prompt();
+}
+
+#[test]
+fn the_pane_closing_ends_its_confirmation() {
+    let mut s = Scene::requesting_kill();
+    s.person_splits();
+    s.send(AGENT, 1, kill(1));
+    assert_eq!(s.prompts(PERSON), [killing(1)]);
+    s.wire.command_line(OTHER, &["kill-pane", "-t", "%1"]);
+    assert_eq!(s.replies(AGENT), [denied(1, "%1 closed")]);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn shutdown_answers_server_exited() {
+    let mut s = Scene::asking_to_kill_p0();
+    s.wire.state.handle(StateMsg::Shutdown);
+    s.assert_settled(denied(1, "server exited"), false);
+}
+
+#[test]
+fn typing_ahead_or_pasting_never_answers() {
+    let mut s = Scene::asking_to_kill_p0();
+    s.input(PERSON, b"y");
+    s.wire.clock.advance(ANSWER_GUARD);
+    s.input(PERSON, b"\x1b[200~y\x1b[201~");
+    for read in [&b"\x1b[200~"[..], b"y", b"\x1b[201~"] {
+        s.input(PERSON, read);
+    }
+    assert_eq!(s.prompts(PERSON), [killing(0)]);
+    assert_eq!(s.replies(AGENT), []);
+    assert_eq!(s.typed(), b"");
+    assert!(s.alive(0), "nothing ran");
+    s.input(PERSON, b"y");
+    s.assert_settled(done(1), false);
+}
+
+#[test]
+fn a_prompt_answered_from_another_session_counts() {
+    let mut s = Scene::asking_to_kill_p0();
+    s.other_in_its_own_session();
+    s.wire.request(PERSON, attach_session("v", BIG));
+    assert_eq!(s.prompts(PERSON), [killing(0)], "the box stays");
+    s.answer(PERSON, b"y");
+    s.assert_settled(done(1), false);
+}
+
+#[test]
+fn a_confirmed_split_answers_once_when_its_pane_starts() {
+    let mut s = Scene::new("request = [\"pane.split\"]");
+    s.wire.request(AGENT, split(1, Some(0), false));
+    assert_eq!(s.replies(AGENT), []);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [], "held until the pane starts");
+    s.wire.state.start_queued_panes();
+    assert_eq!(
+        s.replies(AGENT),
+        [(1, Ok(AgentReply::PaneCreated { pane: 1 }))]
+    );
+    s.wire.state.start_queued_panes();
+    assert_eq!(s.replies(AGENT), []);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn a_reload_while_asked_is_judged_when_answered() {
+    let mut s = Scene::asking_to_kill_p0();
+    let config = config_from("[agents]\ndeny = [\"pane.kill\"]\n");
+    s.wire.state.handle(StateMsg::ConfigLoaded {
+        seq: 0,
+        result: Box::new(Ok(config)),
+    });
+    assert_eq!(s.prompts(PERSON), [killing(0)], "still asked");
+    s.answer(PERSON, b"y");
+    let deny = "pane.kill denied: agents may not run this command: denied in [agents] deny";
+    s.assert_settled(denied(1, deny), true);
+}
+
+/// Whether `effects` queue a reload.
+fn reloads(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::LoadConfig { .. }))
+}
+
+#[test]
+fn config_reload_runs_only_after_y() {
+    let mut s = Scene::new("request = [\"config.reload\"]");
+    let reload = || AgentRequest::SourceFile {
+        path: Some("/c.toml".into()),
+    };
+    s.send(AGENT, 1, reload());
+    assert_eq!(s.prompts(PERSON), [body("source-file \"/c.toml\"", 0)]);
+    assert!(!reloads(&s.wire.state.take_effects()));
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    assert!(reloads(&s.wire.state.take_effects()));
+
+    s.input(PERSON, b"\x02d");
+    s.send(AGENT, 2, reload());
+    let nobody = "config.reload denied: needs the user's confirmation, and no client is \
+                  attached to ask";
+    assert_eq!(s.replies(AGENT), [denied(2, nobody)]);
+    assert!(!reloads(&s.wire.state.take_effects()));
+    s.assert_no_prompt();
+}
+
+#[test]
+fn typing_under_input_confirm_shows_what_would_be_typed() {
+    let mut s = Scene::new("input = \"confirm\"");
+    let keys = vec![KeyInput::Text("ls".into()), KeyInput::Key("Enter".into())];
+    let pane = Some(0);
+    s.send(AGENT, 1, AgentRequest::SendKeys { pane, keys });
+    let typing = body("send-keys %0 (zsh): \"ls^M\"", 0);
+    assert_eq!(s.prompts(PERSON), [typing]);
+    assert_eq!(s.typed(), b"");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    assert_eq!(s.typed(), b"ls\r");
+    s.assert_no_prompt();
+}
+
+#[test]
+fn a_confirmed_read_is_answered_once_through_the_answer_path() {
+    let mut s = Scene::asking_to_read_p0();
+    s.answer(PERSON, b"y");
+    let replies = s.replies(AGENT);
+    assert!(
+        matches!(replies.as_slice(), [(1, Ok(AgentReply::Captured { .. }))]),
+        "{replies:?}"
+    );
+    assert_eq!(s.wire.answers_settled(AGENT), 1, "settled once taken");
+    s.assert_no_prompt();
+}
+
+#[test]
+fn a_refused_or_timed_out_read_still_frees_its_reader() {
+    let ways: [fn(&mut Scene); 2] = [|s| s.answer(PERSON, b"n"), |s| s.after(TIMEOUT)];
+    let texts = [
+        "pane.read denied: the user refused it",
+        "pane.read denied: the user did not answer within [agents] confirm-timeout",
+    ];
+    for (deny, text) in ways.into_iter().zip(texts) {
+        let mut s = Scene::asking_to_read_p0();
+        deny(&mut s);
+        assert_eq!(s.replies(AGENT), [denied(1, text)]);
+        assert_eq!(s.wire.answers_settled(AGENT), 1, "{text}");
+        s.assert_no_prompt();
+    }
+}
+
+#[test]
+fn a_read_whose_agent_left_answers_nothing() {
+    let mut s = Scene::asking_to_read_p0();
+    let client = ClientId(AGENT);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    assert_eq!(s.replies(AGENT), []);
+    assert_eq!(s.wire.answers_settled(AGENT), 0);
+    s.assert_no_prompt();
+}
+
+#[test]
+fn the_agent_label_is_marked_and_comes_last() {
+    let mut s = Scene::requesting_kill();
+    let name = "evil\u{202e}gnp.\u{200b}flummux";
+    s.wire.request(SECOND_AGENT, hello(Some(0), Some(name)));
+    s.send(SECOND_AGENT, 1, kill(0));
+    let prompts = s.prompts(PERSON);
+    let [prompt] = prompts.as_slice() else {
+        panic!("one prompt: {prompts:?}");
+    };
+    let last = prompt.lines().last().expect("a body has lines");
+    assert_eq!(last, "Asked by agent 1 evil\u{FFFD}gnp.\u{FFFD}flummux");
+    assert!(!prompt.contains(['\u{202e}', '\u{200b}']), "{prompt:?}");
+    s.answer(PERSON, b"n");
+    assert_eq!(s.replies(SECOND_AGENT), [denied(1, REFUSED)]);
+    assert!(s.alive(0), "%0 alive");
+    s.assert_no_prompt();
+}
+
+/// The scene under `request`, with [`OTHER`] attached to `w` beside
+/// [`PERSON`], who touched it last and so is asked.
+fn with_two_clients(request: &str) -> Scene {
+    let mut s = Scene::new(request);
+    s.wire.request(OTHER, attach_session("w", BIG));
+    s.wire.state.render_dirty();
+    s.wire.queued(OTHER);
+    s.input(PERSON, b"x");
+    s.typed();
+    s
+}
+
+/// Whether any frame sent to client `n` since the last look draws `text` on
+/// the bottom row of [`BIG`].
+fn shows(s: &mut Scene, n: u64, text: &str) -> bool {
+    s.wire.state.render_dirty();
+    s.wire.queued(n).into_iter().any(|msg| match msg {
+        ServerMessage::Frame(update) => {
+            let row: Option<String> = (0..BIG.cols)
+                .map(|col| cell_at(&update, BIG.rows - 1, col).map(|cell| cell.ch))
+                .collect();
+            row.is_some_and(|row| row.contains(text))
+        }
+        _ => false,
+    })
+}
+
+#[test]
+fn display_message_under_request_asks_once_for_every_client() {
+    let request = "request = [\"client.message\"]";
+    let message = AgentRequest::DisplayMessage {
+        session: Some(0),
+        text: "hi".into(),
+    };
+    for yes in [true, false] {
+        let mut s = with_two_clients(request);
+        s.send(AGENT, 1, message.clone());
+        assert_eq!(
+            s.prompts(PERSON),
+            [body("display-message: \"hi\"", 0)],
+            "one box"
+        );
+        assert_eq!(s.prompts(OTHER), [] as [String; 0], "only one client asked");
+        s.answer(PERSON, if yes { b"y" } else { b"n" });
+        let reply = if yes {
+            done(1)
+        } else {
+            denied(1, "client.message denied: the user refused it")
+        };
+        assert_eq!(s.replies(AGENT), [reply]);
+        assert_eq!(shows(&mut s, PERSON, "hi"), yes, "client 1");
+        assert_eq!(shows(&mut s, OTHER, "hi"), yes, "client 3");
+    }
+}
+
+#[test]
+fn detach_client_under_request_lists_every_client_and_detaches_them_after_y() {
+    let mut s = with_two_clients("request = [\"client.detach\"]");
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    let action = "detach-client client 1\ndetach-client client 3";
+    assert_eq!(s.prompts(PERSON), [body(action, 0)]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    let requested = Some(DetachReason::Requested);
+    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
+    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+}

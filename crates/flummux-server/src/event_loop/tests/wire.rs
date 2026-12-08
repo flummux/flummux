@@ -91,6 +91,12 @@ impl Wire {
         queued(self.outbox(n))
     }
 
+    /// How many answers to counted requests client `n`'s outbox has settled
+    /// ([`OutboxReceiver::answers_settled`]).
+    pub(super) fn answers_settled(&self, n: u64) -> u64 {
+        self.outboxes[index_of(n)].answers_settled()
+    }
+
     /// Has client `n` run the command line `line` in no pane and returns
     /// what it printed, checking it succeeded.
     pub(super) fn command_line(&mut self, n: u64, line: &[&str]) -> String {

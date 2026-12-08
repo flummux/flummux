@@ -7,7 +7,7 @@ use flummux_config::ConfigSource;
 use flummux_protocol::Size;
 
 use crate::clock::Clock;
-use crate::command::{Actor, Command, CommandError, MAX_OUTPUT_BYTES, Outcome};
+use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
 use crate::keys::PrefixDecoder;
 use crate::model::{
@@ -52,6 +52,7 @@ mod aim;
 mod arrange;
 mod authorize;
 mod capture;
+mod describe;
 mod events;
 mod floating;
 mod focus;
@@ -75,7 +76,7 @@ use output::Backlog;
 #[cfg(test)]
 pub(crate) use pending::Probe;
 pub(crate) use pending::{
-    Awaiting, Matcher, PendingReplies, Start, StartReply, Ticket, WaitReport,
+    Awaiting, Matcher, PendingReplies, Start, StartReply, Then, Ticket, WaitReport,
 };
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
@@ -99,6 +100,16 @@ pub(crate) enum Effect {
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
     Match(Matcher),
+}
+
+/// What a person's yes lets through when a command runs: the kinds they were
+/// asked about, and which client answered.
+#[derive(Debug, Clone, Copy)]
+struct Grant<'a> {
+    /// The kinds the person confirmed.
+    kinds: &'a [CommandKind],
+    /// The client that confirmed them.
+    by: ClientId,
 }
 
 /// Where a pane lives.
@@ -152,6 +163,12 @@ pub(crate) struct State {
     pub(crate) pending: PendingReplies,
     /// How many waits' matchers have been started: the last one's number.
     matchers_started: u64,
+    /// How many times a client has been used, by typing or attaching: each
+    /// use stamps the client with the count, so the highest stamp is the
+    /// client used most recently.
+    touches: u64,
+    /// The number the next confirmation prompt is given.
+    next_prompt: u64,
     /// Set by [`State::stop_server`]: the event loop stops after the message
     /// that set it.
     stopping: bool,
@@ -196,6 +213,8 @@ impl State {
             input_backlog: INPUT_BACKLOG,
             pending: PendingReplies::default(),
             matchers_started: 0,
+            touches: 0,
+            next_prompt: 0,
             stopping: false,
             output_bytes: MAX_OUTPUT_BYTES,
             capture_cells: CAPTURE_CELLS,
@@ -231,14 +250,26 @@ impl State {
     /// # Errors
     ///
     /// [`CommandError`] if policy refuses the actor or the command cannot be
-    /// carried out. Unknown ids are errors, never panics.
+    /// carried out. Unknown ids are errors, never panics. A command the
+    /// policy asks the user about is handed back, unrun, as
+    /// [`CommandError::NeedsConfirmation`].
     pub(crate) fn dispatch(
         &mut self,
         actor: &Actor,
         cmd: Command,
     ) -> Result<Outcome, CommandError> {
-        let audit = self.audit(actor, &cmd);
-        let result = self.tracking_focus(|state| state.execute(actor, cmd));
+        self.dispatch_granted(actor, cmd, None)
+    }
+
+    /// [`Self::dispatch`], with the asks `grant` covers let through.
+    fn dispatch_granted(
+        &mut self,
+        actor: &Actor,
+        cmd: Command,
+        grant: Option<Grant<'_>>,
+    ) -> Result<Outcome, CommandError> {
+        let audit = self.audit(actor, &cmd, grant.map(|grant| grant.by));
+        let result = self.tracking_focus(|state| state.execute(actor, cmd, grant));
         if let Some(audit) = audit {
             audit.log(&result);
         }
@@ -246,8 +277,13 @@ impl State {
         result
     }
 
-    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
-        self.authorize(actor, &cmd)?;
+    fn execute(
+        &mut self,
+        actor: &Actor,
+        cmd: Command,
+        grant: Option<Grant<'_>>,
+    ) -> Result<Outcome, CommandError> {
+        self.permit(actor, &cmd, grant)?;
         match cmd {
             Command::NewSession {
                 name,
@@ -335,7 +371,9 @@ impl State {
                 floats: Floats::default(),
                 grab: None,
                 host_focused: true,
+                swallow_paste: false,
                 agent: None,
+                touched: 0,
             },
         );
     }
@@ -385,6 +423,14 @@ impl State {
             self.close_floats(client);
         }
         self.usage.retain(|used| *used != id);
+    }
+
+    /// Marks `client` as the client used most recently.
+    fn touch_client(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            self.touches += 1;
+            entry.touched = self.touches;
+        }
     }
 
     /// Marks `id` as the most recently used session.

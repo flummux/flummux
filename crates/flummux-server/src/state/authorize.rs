@@ -1,30 +1,146 @@
 //! Asking the policy whether an actor may run a command: what the command
-//! touches, whose panes those are, and which side effects it has.
+//! touches, whose panes those are, and which side effects it has. Also the
+//! grant a person's yes becomes, and running what it covers.
 
-use super::State;
-use crate::command::{Actor, Command, CommandError, CommandTarget};
-use crate::model::{AgentId, Pane, PaneId, SessionId, Window, WindowId};
-use crate::policy::{self, PaneOwner};
+use super::{Grant, State};
+use crate::command::{Actor, Ask, Command, CommandError, CommandKind, CommandTarget, Outcome};
+use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
+use crate::policy::{self, Denied, PaneOwner, Verdict};
+
+/// Why a confirmed command is refused when running it would ask about a kind
+/// the person was not asked about.
+const CHANGED: &str = "the action changed while it waited for the user's confirmation";
+
+/// A person's yes to an agent's commands: run them once, as that agent,
+/// letting through only the kinds the person was asked about. Only the state
+/// builds one, and running it consumes it, so it cannot be reused or applied
+/// to another command.
+#[derive(Debug)]
+pub(crate) struct Confirmed {
+    /// The agent the commands run as.
+    actor: Actor,
+    /// The commands the person was shown, in the order they run.
+    commands: Vec<Command>,
+    /// The kinds the person was asked about.
+    kinds: Vec<CommandKind>,
+    /// The client that confirmed them.
+    by: ClientId,
+}
+
+impl Confirmed {
+    /// The person at `by` confirmed `kinds` for `actor` to run `commands`.
+    pub(in crate::state) fn new(
+        actor: Actor,
+        commands: Vec<Command>,
+        kinds: Vec<CommandKind>,
+        by: ClientId,
+    ) -> Confirmed {
+        Confirmed {
+            actor,
+            commands,
+            kinds,
+            by,
+        }
+    }
+}
 
 impl State {
-    /// Refuses `cmd` unless `actor` may run it: its own kind on the panes it
-    /// alters (every pane inside a session or window it kills or renames),
-    /// then the focus move it makes, then the unzoom that splitting,
-    /// resizing, killing or breaking out a pane causes, then the panes it
-    /// adds. The only place the server asks `policy`.
+    /// Runs each of `confirmed`'s commands in order, as its agent, through
+    /// the same path as [`Self::dispatch`]. Every check is made again: an ask
+    /// is let through only for a kind the person was asked about.
     ///
     /// # Errors
     ///
-    /// [`CommandError::Denied`] with the first refusal.
-    pub(super) fn authorize(&self, actor: &Actor, cmd: &Command) -> Result<(), CommandError> {
-        let policy = &self.config.policy;
-        policy::check(policy, actor, cmd.kind(), self.target_owner(cmd))
-            .map_err(CommandError::Denied)?;
-        if let Some(kind) = cmd.focus_kind() {
-            policy::check(policy, actor, kind, None).map_err(CommandError::Denied)?;
+    /// The first command's error, which stops the rest:
+    /// [`CommandError::Denied`] if the policy now refuses it, or if it asks
+    /// about a kind the person was not asked about, and any error
+    /// [`Self::dispatch`] gives.
+    pub(crate) fn dispatch_confirmed(
+        &mut self,
+        confirmed: Confirmed,
+    ) -> Result<Vec<Outcome>, CommandError> {
+        let Confirmed {
+            actor,
+            commands,
+            kinds,
+            by,
+        } = confirmed;
+        let grant = Grant { kinds: &kinds, by };
+        commands
+            .into_iter()
+            .map(|cmd| self.dispatch_granted(&actor, cmd, Some(grant)))
+            .collect()
+    }
+
+    /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
+    /// every ask let through only if `grant` names its kind.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::authorize`]'s denial; with no grant,
+    /// [`CommandError::NeedsConfirmation`] if any check asked; with one,
+    /// [`CommandError::Denied`] for the first kind that asked and the grant
+    /// does not name.
+    pub(super) fn permit(
+        &self,
+        actor: &Actor,
+        cmd: &Command,
+        grant: Option<Grant<'_>>,
+    ) -> Result<(), CommandError> {
+        let asked = self.authorize(actor, cmd)?;
+        if asked.is_empty() {
+            return Ok(());
         }
-        if let Some(zoomed) = self.unzoom_owner(cmd) {
-            policy::check_unzoom(policy, actor, zoomed).map_err(CommandError::Denied)?;
+        let Some(grant) = grant else {
+            return Err(CommandError::NeedsConfirmation(Box::new(Ask {
+                command: cmd.clone(),
+                kinds: asked,
+            })));
+        };
+        match asked.into_iter().find(|kind| !grant.kinds.contains(kind)) {
+            Some(kind) => Err(CommandError::Denied(Denied {
+                kind,
+                reason: CHANGED,
+            })),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks the policy about `cmd` for `actor`: its own kind on the panes it
+    /// alters (every pane inside a session or window it kills or renames),
+    /// then the focus move it makes, then the unzoom that splitting,
+    /// resizing, killing or breaking out a pane causes, then the panes it
+    /// adds. Returns the kinds whose check asks the user, in that order and
+    /// without repeats; empty when every check allows. The only place the
+    /// server asks `policy`.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::Denied`] with the first refusal, which wins over any
+    /// ask, whichever check made it.
+    pub(super) fn authorize(
+        &self,
+        actor: &Actor,
+        cmd: &Command,
+    ) -> Result<Vec<CommandKind>, CommandError> {
+        let policy = &self.config.policy;
+        let checks = [
+            Some((
+                cmd.kind(),
+                policy::check(policy, actor, cmd.kind(), self.target_owner(cmd)),
+            )),
+            cmd.focus_kind()
+                .map(|kind| (kind, policy::check(policy, actor, kind, None))),
+            self.unzoom_owner(cmd).map(|zoomed| {
+                let verdict = policy::check_unzoom(policy, actor, zoomed);
+                (CommandKind::ZoomPane, verdict)
+            }),
+        ];
+        let mut asked = Vec::new();
+        for (kind, verdict) in checks.into_iter().flatten() {
+            if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
+                asked.push(kind);
+            }
         }
         if let Actor::Agent { id, .. } = actor
             && policy::creates_pane(cmd.kind())
@@ -32,7 +148,7 @@ impl State {
             policy::check_pane_limit(policy, actor, cmd.kind(), self.panes_owned_by(*id))
                 .map_err(CommandError::Denied)?;
         }
-        Ok(())
+        Ok(asked)
     }
 
     /// Who created the zoomed pane `cmd` would unzoom: the commands that
@@ -134,4 +250,163 @@ impl State {
 fn sole_owner<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> PaneOwner {
     let first = panes.next().and_then(|pane| pane.owner);
     PaneOwner(first.filter(|agent| panes.all(|pane| pane.owner == Some(*agent))))
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_protocol::Size;
+
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, WindowId, agent, human};
+    use super::*;
+    use crate::command::{Axis, CommandKind, Outcome};
+    use crate::model::ClientId;
+    use crate::outbox::OutboxReceiver;
+    use crate::testing::config_from;
+
+    /// Client 1 viewing session `a`, whose `%0` a person created, with
+    /// `[agents] request` holding `requested`.
+    fn requesting(requested: &str) -> (Harness, OutboxReceiver) {
+        let config = config_from(&format!("[agents]\nrequest = [{requested}]\n"));
+        Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    /// Like [`requesting`], with `%1` split off `%0` and `%0` zoomed.
+    fn zoomed(requested: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = requesting(requested);
+        h.split(0, Axis::LeftRight, false);
+        let zoom = Command::ZoomPane {
+            window: WindowId(0),
+        };
+        assert_eq!(
+            h.run(human(1), zoom).ok(),
+            Some(Outcome::ZoomToggled { zoomed: true })
+        );
+        (h, rx)
+    }
+
+    /// Like [`requesting`] with `pane.kill` alone, and `%1` split off `%0`
+    /// so that closing `%0` leaves the session.
+    fn two_panes_requesting_kill() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = requesting("\"pane.kill\"");
+        h.split(0, Axis::LeftRight, false);
+        (h, rx)
+    }
+
+    fn kill_p0() -> Command {
+        Command::KillPane { pane: P0 }
+    }
+
+    /// A grant from client 1 for agent 1 to run `commands`, asked about
+    /// `kinds`.
+    fn grant(commands: Vec<Command>, kinds: Vec<CommandKind>) -> Confirmed {
+        Confirmed::new(agent(1), commands, kinds, ClientId(1))
+    }
+
+    /// The ask `result` must be.
+    fn asked(result: Result<Outcome, CommandError>) -> Ask {
+        match result {
+            Err(CommandError::NeedsConfirmation(ask)) => *ask,
+            other => panic!("expected an ask, got {other:?}"),
+        }
+    }
+
+    /// Asserts `result` asks about `kill_p0` for `pane.kill` alone.
+    fn assert_asks_to_kill_p0(result: Result<Outcome, CommandError>) {
+        let ask = asked(result);
+        assert_eq!(ask.command, kill_p0());
+        assert_eq!(ask.kinds, [CommandKind::KillPane]);
+    }
+
+    /// Asserts `result` refuses `pane.zoom` with `reason`, and `%0` is still
+    /// there.
+    fn assert_zoom_refused<T: std::fmt::Debug>(
+        h: &Harness,
+        result: &Result<T, CommandError>,
+        reason: &str,
+    ) {
+        let Err(CommandError::Denied(denied)) = result else {
+            panic!("expected a denial, got {result:?}");
+        };
+        assert_eq!(
+            (denied.kind, denied.reason),
+            (CommandKind::ZoomPane, reason)
+        );
+        assert!(h.state.locate(P0).is_some());
+    }
+
+    #[test]
+    fn a_requested_kind_asks_and_changes_nothing() {
+        let (mut h, _rx) = requesting("\"pane.kill\"");
+        assert_asks_to_kill_p0(h.run(agent(1), kill_p0()));
+        assert!(h.state.locate(P0).is_some());
+    }
+
+    #[test]
+    fn a_denial_beats_an_ask() {
+        let (mut h, _rx) = zoomed("\"pane.kill\"");
+        let result = h.run(agent(1), kill_p0());
+        let unzoom = "this would unzoom a pane the agent did not create, which needs pane.zoom in [agents] allow";
+        assert_zoom_refused(&h, &result, unzoom);
+    }
+
+    #[test]
+    fn a_confirmed_command_runs_once_as_the_agent() {
+        let (mut h, _rx) = two_panes_requesting_kill();
+        let confirmed = grant(vec![kill_p0()], vec![CommandKind::KillPane]);
+        let outcomes = h.state.dispatch_confirmed(confirmed).unwrap();
+        assert_eq!(outcomes, [Outcome::PaneKilled]);
+        assert!(h.state.locate(P0).is_none());
+        assert_asks_to_kill_p0(h.run(agent(1), kill_p0()));
+    }
+
+    #[test]
+    fn a_confirmed_command_is_judged_again_when_it_runs() {
+        let (mut h, _rx) = two_panes_requesting_kill();
+        let kept = h.state.config.policy.clone();
+        h.state.config.policy = config_from("[agents]\ndeny = [\"pane.kill\"]\n").policy;
+        let confirmed = grant(vec![kill_p0()], vec![CommandKind::KillPane]);
+        let denied = h.state.dispatch_confirmed(confirmed).unwrap_err();
+        assert_eq!(
+            denied.to_string(),
+            "pane.kill denied: agents may not run this command: denied in [agents] deny"
+        );
+        assert!(h.state.locate(P0).is_some());
+
+        h.state.config.policy = kept;
+        h.run(human(1), kill_p0()).unwrap();
+        let confirmed = grant(vec![kill_p0()], vec![CommandKind::KillPane]);
+        let gone = h.state.dispatch_confirmed(confirmed).unwrap_err();
+        assert!(matches!(gone, CommandError::PaneNotFound(P0)), "{gone:?}");
+    }
+
+    #[test]
+    fn a_grant_covers_only_the_kinds_it_names() {
+        let (mut h, _rx) = zoomed("\"pane.kill\", \"pane.zoom\"");
+        let ask = asked(h.run(agent(1), kill_p0()));
+        assert_eq!(ask.kinds, [CommandKind::KillPane, CommandKind::ZoomPane]);
+
+        let confirmed = grant(vec![kill_p0()], vec![CommandKind::KillPane]);
+        let result = h.state.dispatch_confirmed(confirmed);
+        assert_zoom_refused(&h, &result, CHANGED);
+    }
+
+    #[test]
+    fn a_grant_stops_at_its_first_error() {
+        let (mut h, _rx) = two_panes_requesting_kill();
+        let missing = Command::KillPane { pane: PaneId(9) };
+        let confirmed = grant(vec![missing, kill_p0()], vec![CommandKind::KillPane]);
+        let result = h.state.dispatch_confirmed(confirmed);
+        assert!(
+            matches!(result, Err(CommandError::PaneNotFound(_))),
+            "{result:?}"
+        );
+        assert!(h.state.locate(P0).is_some());
+    }
+
+    #[test]
+    fn humans_are_never_asked() {
+        let (mut h, _rx) = two_panes_requesting_kill();
+        assert_eq!(h.run(human(1), kill_p0()).ok(), Some(Outcome::PaneKilled));
+        assert!(h.state.locate(P0).is_none());
+    }
 }

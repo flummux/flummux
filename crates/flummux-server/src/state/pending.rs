@@ -11,6 +11,7 @@
 //! and its deadline and has it answer for itself, so it never matches on
 //! kinds and a new kind changes nothing here.
 
+mod confirm;
 mod start;
 mod wait;
 
@@ -24,6 +25,7 @@ use super::State;
 use super::reload::SERVER_EXITED;
 use crate::model::{ClientId, PaneId};
 
+pub(crate) use confirm::Then;
 pub(crate) use start::{Start, StartReply};
 pub(crate) use wait::{Matcher, WaitReport};
 
@@ -222,6 +224,12 @@ impl PendingReplies {
             let any: &mut dyn Any = entry.as_mut();
             any.downcast_mut::<T>()
         })
+    }
+
+    /// The first entry, in arrival order, of kind `T` that `wanted` picks,
+    /// left in place.
+    pub(crate) fn find_mut<T: Awaiting>(&mut self, wanted: impl Fn(&T) -> bool) -> Option<&mut T> {
+        self.each_mut::<T>().find(|found| wanted(found))
     }
 
     /// The earliest deadline of any entry.

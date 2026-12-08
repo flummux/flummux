@@ -26,7 +26,7 @@ mod testing;
 
 pub use bindings::TargetError;
 pub use command::{
-    Actor, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
+    Actor, Ask, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
     ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget, Requester,
     SessionRow, WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
 };

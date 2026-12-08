@@ -39,12 +39,18 @@ use flummux_protocol::{AgentReply, WaitEnd};
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, ExitWatch, Outcome, WaitFor};
 use crate::model::PaneId;
+use crate::policy::Denied;
 use crate::pty::ProcessProbe;
 use crate::state::{Effect, State};
 use matcher::{Feed, Found, MatcherId};
 pub(crate) use matcher::{Matcher, WaitReport};
 use plain::Plain;
 use seen::Kept;
+
+/// Why a running wait is ended by a reload whose policy would ask the user
+/// about it. It is not asked: the agent calls again to be asked.
+const NOW_ASKS: &str =
+    "the policy changed and now needs the user's confirmation, so call again to ask them";
 
 /// How often a wait that ends on an exit reads the pane's foreground.
 pub(super) const EXIT_CHECK: Duration = Duration::from_millis(100);
@@ -256,8 +262,11 @@ impl State {
     }
 
     /// Judges every running wait again under the policy now in force, as
-    /// the actor that started it, and answers one that is refused with the
-    /// denial a new wait would get, the text it had kept discarded.
+    /// the actor that started it, and keeps only one the policy plainly
+    /// allows. One it refuses is answered with the denial a new wait would
+    /// get; one it would ask the user about is answered with a denial that
+    /// says so ([`NOW_ASKS`]), without asking. Either way the text it had
+    /// kept is discarded.
     pub(in crate::state) fn rejudge_waits(&mut self) {
         let asked: Vec<_> = self
             .pending
@@ -268,9 +277,16 @@ impl State {
             .into_iter()
             .map(|(actor, pane, until)| {
                 let wait = Command::WaitPane { pane, until };
-                self.authorize(&actor, &wait)
-                    .err()
-                    .map(|denial| denial.to_string())
+                let denial = match self.authorize(&actor, &wait) {
+                    Ok(asks) => asks.first().map(|&kind| {
+                        CommandError::Denied(Denied {
+                            kind,
+                            reason: NOW_ASKS,
+                        })
+                    }),
+                    Err(denial) => Some(denial),
+                };
+                denial.map(|denial| denial.to_string())
             })
             .rev()
             .collect();

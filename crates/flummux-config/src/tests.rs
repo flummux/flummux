@@ -83,6 +83,15 @@ fn agents_pane_limit_defaults_to_32_and_parses() {
 }
 
 #[test]
+fn confirm_timeout_parses_in_milliseconds() {
+    assert_eq!(Agents::default().confirm_timeout, 30_000);
+    let agents = parse("[agents]\nconfirm-timeout = 45000")
+        .expect("parses")
+        .agents;
+    assert_eq!(agents.confirm_timeout, 45_000);
+}
+
+#[test]
 fn old_dangerous_tables_are_rejected() {
     assert!(parse("[dangerous]\nallow = []").is_err());
     assert!(parse("[agents.danger]\nx = true").is_err());
