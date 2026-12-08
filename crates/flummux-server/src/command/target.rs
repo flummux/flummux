@@ -49,47 +49,50 @@ impl Command {
             | Self::BreakPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
-            | Self::WaitPane { pane, .. }
-            | Self::ListPanes {
-                scope: PaneScope::Pane(pane),
-                ..
-            } => Some(CommandTarget::Pane(*pane)),
+            | Self::WaitPane { pane, .. } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
             | Self::ZoomPane { window }
             | Self::KillWindow { window }
-            | Self::RenameWindow { window, .. }
-            | Self::ListPanes {
-                scope: PaneScope::Window(window),
-                ..
-            } => Some(CommandTarget::Window(*window)),
+            | Self::RenameWindow { window, .. } => Some(CommandTarget::Window(*window)),
             Self::NewWindow { session, .. }
             | Self::SelectWindow { session, .. }
             | Self::KillSession { session }
             | Self::RenameSession { session, .. }
-            | Self::ListWindows {
-                scope: WindowScope::Session(session),
-            }
-            | Self::ListPanes {
-                scope: PaneScope::Session(session),
-                ..
-            }
             | Self::HasSession { session } => Some(CommandTarget::Session(*session)),
             Self::AttachClient { client, .. }
             | Self::DetachClient { client }
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. }
             | Self::SwitchClient { client, .. } => Some(CommandTarget::Client(*client)),
+            Self::ListWindows { scope } => scope.target(),
+            Self::ListPanes { scope, .. } => scope.target(),
             Self::NewSession { .. }
             | Self::SourceFile { .. }
             | Self::KillServer
-            | Self::ListSessions
-            | Self::ListWindows {
-                scope: WindowScope::All,
-            }
-            | Self::ListPanes {
-                scope: PaneScope::All,
-                ..
-            } => None,
+            | Self::ListSessions => None,
+        }
+    }
+}
+
+impl WindowScope {
+    /// The session a listing of these windows names, if it names one.
+    fn target(self) -> Option<CommandTarget> {
+        match self {
+            WindowScope::Session(session) => Some(CommandTarget::Session(session)),
+            WindowScope::All => None,
+        }
+    }
+}
+
+impl PaneScope {
+    /// The pane, window or session a listing of these panes names, if it
+    /// names one.
+    fn target(self) -> Option<CommandTarget> {
+        match self {
+            PaneScope::Pane(pane) => Some(CommandTarget::Pane(pane)),
+            PaneScope::Window(window) => Some(CommandTarget::Window(window)),
+            PaneScope::Session(session) => Some(CommandTarget::Session(session)),
+            PaneScope::All => None,
         }
     }
 }

@@ -31,7 +31,7 @@ pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
-pub(crate) use target::{PaneRef, SessionRef, WindowRef};
+pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,6 +164,28 @@ impl Binding {
                 print: true,
                 ..
             } => Some(message),
+            _ => None,
+        }
+    }
+
+    /// The `-t` target the binding names, if it names one.
+    pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
+        match self {
+            Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
+            Binding::CapturePane { target, .. } | Binding::DisplayMessage { target, .. } => {
+                target.as_ref().map(BindingTarget::Pane)
+            }
+            Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
+            Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
+            Binding::RenameWindow { target, .. } | Binding::ListPanes { target, .. } => {
+                target.as_ref().map(BindingTarget::Window)
+            }
+            Binding::KillSession(session) | Binding::HasSession(session) => {
+                session.as_ref().map(BindingTarget::Session)
+            }
+            Binding::RenameSession { target, .. } | Binding::ListWindows { target, .. } => {
+                target.as_ref().map(BindingTarget::Session)
+            }
             _ => None,
         }
     }

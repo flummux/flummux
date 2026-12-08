@@ -432,14 +432,21 @@ mod tests {
         assert_eq!(shown, [("0", 0), ("a", 0), ("a", 1)]);
     }
 
-    #[test]
-    fn panes_are_listed_in_layout_order_with_their_process() {
+    /// A session `a` whose window holds `%0`, `%2` and the active `%1`, in
+    /// layout order, each with `vim` in the foreground.
+    fn three_panes_running_vim() -> Harness {
         let mut h = Harness::safe();
         h.create(Some("a"));
         h.split(0, Axis::LeftRight, true);
         h.split(0, Axis::LeftRight, false);
         h.settle();
         *h.foreground.lock().unwrap() = Some("vim".into());
+        h
+    }
+
+    #[test]
+    fn panes_are_listed_in_layout_order_with_their_process() {
+        let mut h = three_panes_running_vim();
         h.print_lines(0, 40);
         h.state.pane_output(P0, b"\x1b]2;build\x07");
         let rows = panes(&mut h, PaneScope::Window(WindowId(0)));
@@ -567,12 +574,7 @@ mod tests {
 
     #[test]
     fn a_one_pane_listing_lists_that_pane() {
-        let mut h = Harness::safe();
-        h.create(Some("a"));
-        h.split(0, Axis::LeftRight, true);
-        h.split(0, Axis::LeftRight, false);
-        h.settle();
-        *h.foreground.lock().unwrap() = Some("vim".into());
+        let mut h = three_panes_running_vim();
         let rows = panes(&mut h, PaneScope::Pane(P2));
         let shown: Vec<_> = rows.iter().map(|r| (r.id, r.index, r.active)).collect();
         assert_eq!(shown, [(P2, 1, false)]);

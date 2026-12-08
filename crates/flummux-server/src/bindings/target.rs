@@ -241,6 +241,17 @@ impl PaneRef {
     }
 }
 
+/// The `-t` target of a binding, by the kind of object it names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BindingTarget<'b> {
+    /// A pane.
+    Pane(&'b PaneRef),
+    /// A window.
+    Window(&'b WindowRef),
+    /// A session.
+    Session(&'b SessionRef),
+}
+
 /// The focus on `window` of `session`: its active pane.
 fn focus(session: &Session, window: &Window) -> Focus {
     Focus {
