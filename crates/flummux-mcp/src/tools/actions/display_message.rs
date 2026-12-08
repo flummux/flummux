@@ -22,8 +22,9 @@ target_tool!(
     DisplayMessage,
     "display-message",
     Params,
-    "Shows a message on the bottom row of every client attached \
-        to a flummux session. It is an error if none is attached. Kind client.message: denied by \
+    "Shows a message to every client attached to a flummux session: on the bottom row, or in \
+        a box over the panes when it is too long for the row. It is an error if none is \
+        attached. Kind client.message: denied by \
         default, since text on a person's screen could pass for flummux's own; the person's \
         [agents] policy must allow it.",
     |target, params| {

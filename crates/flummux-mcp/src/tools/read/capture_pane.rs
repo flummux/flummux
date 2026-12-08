@@ -64,7 +64,8 @@ target_tool!(
     concat!(
         "Reads the text of a flummux pane, by default the screen of the pane this agent runs \
             in. By default an agent may read only panes it created, and other panes are \
-            refused unless the person allows `pane.read`. ",
+            refused unless the person allows `pane.read`, or lists it in `request`, which asks the \
+            person first. ",
         missing_target!(pane),
         "Lines are numbered as tmux `capture-pane -S` and `-E`: 0 is the screen's first row, -1 \
             the line above it, and \"-\" is the oldest history line for `start` or the last \
