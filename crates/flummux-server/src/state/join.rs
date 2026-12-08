@@ -140,7 +140,7 @@ mod tests {
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, Policy, agent, denied_kind, drain, human,
     };
-    use crate::command::{Axis, CommandError, CommandKind, Outcome, WindowTarget};
+    use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, WindowTarget};
     use crate::model::{PaneId, SessionId, WindowId};
     use crate::outbox::OutboxReceiver;
 
@@ -160,41 +160,74 @@ mod tests {
         Command::ZoomPane { window }
     }
 
-    #[test]
-    fn join_pane_moves_a_pane_beside_another_windows_pane() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.new_window(0, false);
-        h.split(1, Axis::LeftRight, false);
-        let outcome = h.run(human(1), join(2, 0, Axis::TopBottom, false));
+    fn assert_joined(h: &mut Harness, actor: Actor, command: Command) {
+        let outcome = h.run(actor, command);
         assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P2]);
-        assert_eq!(h.window_of(1).layout.panes(), [P1]);
-        assert_eq!(h.focus_of(0), (P0, None));
+    }
+
+    fn joins(h: &mut Harness, pane: u32, beside: u32, axis: Axis, focus: bool) {
+        assert_joined(h, human(1), join(pane, beside, axis, focus));
+    }
+
+    fn assert_denied_as(h: &mut Harness, actor: Actor, command: Command, kind: CommandKind) {
+        let outcome = h.run(actor, command);
+        assert_eq!(denied_kind(&outcome), Some(kind));
+    }
+
+    /// `@0` holding `%0`, and `@1` holding `%1` and `%2`, which is the active
+    /// pane of `@1` if `focus_split`; the session shows `@1` if `show_second`.
+    fn two_windows(show_second: bool, focus_split: bool) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, show_second);
+        h.split(1, Axis::LeftRight, focus_split);
+        (h, rx)
+    }
+
+    /// The panes in the layout of the window holding `%pane`.
+    fn assert_panes<const N: usize>(h: &Harness, pane: u32, panes: [PaneId; N]) {
+        assert_eq!(h.window_of(pane).layout.panes(), panes);
+    }
+
+    /// Runs the join as the person, which must fail, and checks it left the
+    /// layout of `@0` as it was.
+    fn failed_join(h: &mut Harness, pane: u32, beside: u32) -> CommandError {
+        let before = h.window_of(0).layout.clone();
+        let outcome = h.run(human(1), join(pane, beside, Axis::LeftRight, true));
+        assert_eq!(h.window_of(0).layout, before);
+        outcome.unwrap_err()
+    }
+
+    fn assert_shows_first_window(h: &Harness, focus: (PaneId, Option<PaneId>)) {
+        assert_eq!(h.focus_of(0), focus);
         assert_eq!(h.session(0).active, W0);
     }
 
     #[test]
+    fn join_pane_moves_a_pane_beside_another_windows_pane() {
+        let (mut h, _rx) = two_windows(false, false);
+        joins(&mut h, 2, 0, Axis::TopBottom, false);
+        assert_panes(&h, 0, [P0, P2]);
+        assert_panes(&h, 1, [P1]);
+        assert_shows_first_window(&h, (P0, None));
+    }
+
+    #[test]
     fn join_pane_focus_makes_the_moved_pane_and_its_window_active() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.new_window(0, true);
-        h.split(1, Axis::LeftRight, false);
-        let outcome = h.run(human(1), join(2, 0, Axis::LeftRight, true));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.focus_of(0), (P2, Some(P0)));
-        assert_eq!(h.session(0).active, W0);
-        assert_eq!(h.window_of(1).layout.panes(), [P1]);
+        let (mut h, _rx) = two_windows(true, false);
+        joins(&mut h, 2, 0, Axis::LeftRight, true);
+        assert_shows_first_window(&h, (P2, Some(P0)));
+        assert_panes(&h, 1, [P1]);
     }
 
     #[test]
     fn join_pane_of_a_windows_only_pane_closes_that_window() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.new_window(0, true);
-        let outcome = h.run(human(1), join(1, 0, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 1, 0, Axis::LeftRight, false);
         assert!(!h.session(0).windows.contains_key(&W1));
         assert_eq!(h.session(0).active, W0);
         assert_eq!(h.session(0).last_window, None);
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_panes(&h, 0, [P0, P1]);
     }
 
     #[test]
@@ -203,23 +236,21 @@ mod tests {
         h.create(Some("b"));
         let mut rx2 = h.client(2, 80, 24);
         h.attach(2, Some("b")).unwrap();
-        let outcome = h.run(human(1), join(1, 0, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 1, 0, Axis::LeftRight, false);
         let detached = ServerMessage::Detached {
             reason: DetachReason::SessionExited,
         };
         assert!(drain(&mut rx2).contains(&detached));
         assert!(!drain(&mut rx1).contains(&detached));
         assert_eq!(h.state.sessions.len(), 1);
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_panes(&h, 0, [P0, P1]);
     }
 
     #[test]
     fn move_pane_within_a_window_takes_the_pane_out_before_splitting() {
         let (mut h, _rx) =
             Harness::viewing_split(&[(0, Axis::LeftRight, false), (1, Axis::TopBottom, false)]);
-        let outcome = h.run(human(1), join(0, 2, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 0, 2, Axis::LeftRight, false);
         let layout = &h.window_of(0).layout;
         assert_eq!(layout.panes(), [P1, P2, P0]);
         let cols = |pane| layout.rect_of(pane).unwrap().cols;
@@ -229,37 +260,29 @@ mod tests {
     #[test]
     fn move_pane_d_of_the_active_pane_keeps_it_active() {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        let outcome = h.run(human(1), join(0, 1, Axis::TopBottom, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.window_of(0).layout.panes(), [P1, P0]);
-        assert_eq!(h.focus_of(0), (P0, None));
-        assert_eq!(h.session(0).active, W0);
+        joins(&mut h, 0, 1, Axis::TopBottom, false);
+        assert_panes(&h, 0, [P1, P0]);
+        assert_shows_first_window(&h, (P0, None));
     }
 
     #[test]
     fn move_pane_focus_within_a_window_makes_it_the_active_pane() {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        let outcome = h.run(human(1), join(1, 0, Axis::TopBottom, true));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 1, 0, Axis::TopBottom, true);
         assert_eq!(h.focus_of(0), (P1, Some(P0)));
     }
 
     #[test]
     fn join_pane_of_the_active_pane_refocuses_its_old_window() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.new_window(0, false);
-        h.split(1, Axis::LeftRight, true);
+        let (mut h, _rx) = two_windows(false, true);
         assert_eq!(h.focus_of(1), (P2, Some(P1)));
-        let outcome = h.run(human(1), join(2, 0, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 2, 0, Axis::LeftRight, false);
         assert_eq!(h.focus_of(1), (P1, None));
     }
 
     #[test]
     fn join_pane_unzooms_both_windows() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.new_window(0, false);
-        h.split(1, Axis::LeftRight, false);
+        let (mut h, _rx) = two_windows(false, false);
         h.split(0, Axis::LeftRight, false);
         h.run(human(1), zoom(W0)).unwrap();
         h.run(
@@ -272,39 +295,29 @@ mod tests {
         .unwrap();
         h.run(human(1), zoom(W1)).unwrap();
         assert!(h.window_of(0).zoomed && h.window_of(1).zoomed);
-        let outcome = h.run(human(1), join(2, 0, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
+        joins(&mut h, 2, 0, Axis::LeftRight, false);
         assert!(!h.window_of(0).zoomed && !h.window_of(1).zoomed);
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P2, P3]);
+        assert_panes(&h, 0, [P0, P2, P3]);
     }
 
     #[test]
     fn join_pane_of_one_pane_beside_itself_changes_nothing() {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        let before = h.window_of(0).layout.clone();
-        let error = h
-            .run(human(1), join(1, 1, Axis::LeftRight, true))
-            .unwrap_err();
+        let error = failed_join(&mut h, 1, 1);
         assert!(matches!(error, CommandError::SamePane));
         assert_eq!(
             error.to_string(),
             "source and target panes must be different"
         );
-        assert_eq!(h.window_of(0).layout, before);
     }
 
     #[test]
     fn join_pane_of_a_missing_pane_changes_nothing() {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        let before = h.window_of(0).layout.clone();
         for (pane, beside) in [(9, 0), (0, 9)] {
-            let outcome = h.run(human(1), join(pane, beside, Axis::LeftRight, true));
-            assert!(
-                matches!(outcome, Err(CommandError::PaneNotFound(PaneId(9)))),
-                "{outcome:?}"
-            );
+            let error = failed_join(&mut h, pane, beside);
+            assert!(matches!(error, CommandError::PaneNotFound(PaneId(9))));
         }
-        assert_eq!(h.window_of(0).layout, before);
     }
 
     #[test]
@@ -315,7 +328,7 @@ mod tests {
         let outcome = h.run(human(1), join(1, 2, Axis::LeftRight, true));
         assert!(matches!(outcome, Err(CommandError::PaneNotFound(P1))));
         assert!(h.window_of(0).panes.contains_key(&P1));
-        assert_eq!(h.window_of(2).layout.panes(), [P2]);
+        assert_panes(&h, 2, [P2]);
     }
 
     #[test]
@@ -340,11 +353,10 @@ mod tests {
     fn a_joined_pane_stays_its_creators() {
         let (mut h, _rx) = Harness::viewing_agent_split();
         h.new_window(0, false);
-        let outcome = h.run(human(1), join(1, 2, Axis::LeftRight, false));
-        assert_eq!(outcome.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.window_of(1).layout.panes(), [P2, P1]);
-        let stolen = h.run(agent(8), Command::KillPane { pane: P1 });
-        assert_eq!(denied_kind(&stolen), Some(CommandKind::KillPane));
+        joins(&mut h, 1, 2, Axis::LeftRight, false);
+        assert_panes(&h, 1, [P2, P1]);
+        let stolen = Command::KillPane { pane: P1 };
+        assert_denied_as(&mut h, agent(8), stolen, CommandKind::KillPane);
         let scroll = Command::ScrollPane { pane: P1, lines: 0 };
         assert_eq!(h.run(agent(7), scroll).ok(), Some(Outcome::PaneScrolled));
     }
@@ -364,32 +376,28 @@ mod tests {
     #[test]
     fn agent_join_pane_of_its_own_pane_is_allowed_of_a_persons_denied_until_listed() {
         let (mut h, _rx) = agent_pane_and_a_persons_window();
-        let beside_a_persons = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
-        assert_eq!(beside_a_persons.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.window_of(2).layout.panes(), [P2, P1]);
-        let denied = h.run(agent(7), join(0, 1, Axis::LeftRight, false));
-        assert_eq!(denied_kind(&denied), Some(CommandKind::JoinPane));
-        assert_eq!(h.window_of(0).layout.panes(), [P0]);
-        assert_eq!(h.window_of(1).layout.panes(), [P2, P1]);
+        assert_joined(&mut h, agent(7), join(1, 2, Axis::LeftRight, false));
+        assert_panes(&h, 2, [P2, P1]);
+        let into_an_agents = join(0, 1, Axis::LeftRight, false);
+        assert_denied_as(&mut h, agent(7), into_an_agents, CommandKind::JoinPane);
+        assert_panes(&h, 0, [P0]);
+        assert_panes(&h, 1, [P2, P1]);
         h.state.config.policy = allowing([CommandKind::JoinPane]);
-        let allowed = h.run(agent(7), join(0, 1, Axis::LeftRight, false));
-        assert_eq!(allowed.ok(), Some(Outcome::PaneJoined));
-        assert_eq!(h.window_of(1).layout.panes(), [P2, P1, P0]);
+        assert_joined(&mut h, agent(7), join(0, 1, Axis::LeftRight, false));
+        assert_panes(&h, 1, [P2, P1, P0]);
     }
 
     #[test]
     fn agent_join_pane_that_focuses_needs_pane_focus_and_window_focus() {
         let (mut h, _rx) = agent_pane_and_a_persons_window();
         let focusing = || join(1, 2, Axis::LeftRight, true);
-        let denied = h.run(agent(7), focusing());
-        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
+        assert_denied_as(&mut h, agent(7), focusing(), CommandKind::SelectPane);
         h.state.config.policy = allowing([CommandKind::SelectPane]);
-        let denied = h.run(agent(7), focusing());
-        assert_eq!(denied_kind(&denied), Some(CommandKind::SelectWindow));
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
-        assert_eq!(h.window_of(2).layout.panes(), [P2]);
+        assert_denied_as(&mut h, agent(7), focusing(), CommandKind::SelectWindow);
+        assert_panes(&h, 0, [P0, P1]);
+        assert_panes(&h, 2, [P2]);
         h.state.config.policy = allowing([CommandKind::SelectPane, CommandKind::SelectWindow]);
-        assert_eq!(h.run(agent(7), focusing()).ok(), Some(Outcome::PaneJoined));
+        assert_joined(&mut h, agent(7), focusing());
         assert_eq!(h.focus_of(2), (P1, Some(P2)));
         assert_eq!(h.session(0).active, h.window_of(2).id);
     }
@@ -399,19 +407,17 @@ mod tests {
         let (mut h, _rx) = agent_pane_and_a_persons_window();
         h.split(2, Axis::LeftRight, false);
         h.run(human(1), zoom(W1)).unwrap();
-        let denied = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
-        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        let unzooming = || join(1, 2, Axis::LeftRight, false);
+        assert_denied_as(&mut h, agent(7), unzooming(), CommandKind::ZoomPane);
+        assert_panes(&h, 0, [P0, P1]);
         assert!(h.window_of(2).zoomed);
         h.run(human(1), zoom(W1)).unwrap();
         h.run(human(1), zoom(W0)).unwrap();
-        let denied = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
-        assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
-        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_denied_as(&mut h, agent(7), unzooming(), CommandKind::ZoomPane);
+        assert_panes(&h, 0, [P0, P1]);
         assert!(h.window_of(0).zoomed);
         h.state.config.policy = allowing([CommandKind::ZoomPane]);
-        let allowed = h.run(agent(7), join(1, 2, Axis::LeftRight, false));
-        assert_eq!(allowed.ok(), Some(Outcome::PaneJoined));
+        assert_joined(&mut h, agent(7), unzooming());
         assert!(!h.window_of(0).zoomed);
     }
 }

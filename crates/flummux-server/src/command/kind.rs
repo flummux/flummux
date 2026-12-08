@@ -495,22 +495,27 @@ mod tests {
 
     #[test]
     fn focus_kinds_only_for_focusing_splits_windows_and_joins() {
-        assert_eq!(split(true).focus_kinds(), [CommandKind::SelectPane]);
-        assert_eq!(new_window(true).focus_kinds(), [CommandKind::SelectWindow]);
-        assert_eq!(break_pane(true).focus_kinds(), [CommandKind::SelectWindow]);
-        assert_eq!(
-            join(true).focus_kinds(),
-            [CommandKind::SelectPane, CommandKind::SelectWindow]
-        );
-        assert_eq!(break_pane(false).focus_kinds(), []);
-        assert_eq!(join(false).focus_kinds(), []);
-        assert_eq!(split(false).focus_kinds(), []);
-        assert_eq!(new_window(false).focus_kinds(), []);
         let input = Command::SendInput {
             pane: PaneId(0),
             bytes: Vec::new(),
             typed: true,
         };
-        assert_eq!(input.focus_kinds(), []);
+        let cases: [(Command, &[CommandKind]); 9] = [
+            (split(true), &[CommandKind::SelectPane]),
+            (new_window(true), &[CommandKind::SelectWindow]),
+            (break_pane(true), &[CommandKind::SelectWindow]),
+            (
+                join(true),
+                &[CommandKind::SelectPane, CommandKind::SelectWindow],
+            ),
+            (break_pane(false), &[]),
+            (join(false), &[]),
+            (split(false), &[]),
+            (new_window(false), &[]),
+            (input, &[]),
+        ];
+        for (command, expected) in cases {
+            assert_eq!(command.focus_kinds(), expected);
+        }
     }
 }

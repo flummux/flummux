@@ -116,7 +116,7 @@ impl State {
                 axis, command, cwd, ..
             } => {
                 let spawned = spawn(command.as_deref(), cwd.as_deref());
-                format!(" with a new pane {}{spawned}", new_pane_side(*axis))
+                format!(" with a new pane {}{spawned}", side(*axis).0)
             }
             Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
             Command::SelectWindow { target, .. } => format!(" to {}", self.window_choice(*target)),
@@ -154,7 +154,7 @@ impl State {
                 )
             }
             Command::JoinPane { beside, axis, .. } => {
-                format!(" {} {}", side_of(*axis), self.pane_text(*beside))
+                format!(" {} {}", side(*axis).1, self.pane_text(*beside))
             }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
@@ -319,20 +319,12 @@ fn dimensions(size: Size) -> String {
     format!("{}x{}", size.cols, size.rows)
 }
 
-/// Where a split along `axis` puts the new pane.
-fn new_pane_side(axis: Axis) -> &'static str {
+/// Where a pane put along `axis` lies: on its own (`below`), and as a phrase
+/// that goes before the pane it lies beside (`to the right of`).
+fn side(axis: Axis) -> (&'static str, &'static str) {
     match axis {
-        Axis::LeftRight => "to the right",
-        Axis::TopBottom => "below",
-    }
-}
-
-/// Where a pane moved beside another along `axis` lies, as a phrase that
-/// goes before the other pane.
-fn side_of(axis: Axis) -> &'static str {
-    match axis {
-        Axis::LeftRight => "to the right of",
-        Axis::TopBottom => "below",
+        Axis::LeftRight => ("to the right", "to the right of"),
+        Axis::TopBottom => ("below", "below"),
     }
 }
 
