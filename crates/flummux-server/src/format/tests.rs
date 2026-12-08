@@ -36,12 +36,14 @@ pub(super) fn sample() -> PaneRow {
     }
 }
 
-fn expand(text: &str, scope: Scope) -> Result<String, FormatError> {
-    let format = Format::parse(text, scope, "list-panes")?;
+/// The expansion of `text` against [`sample`], or the text of the error
+/// that parsing or expanding it gives.
+fn expand(text: &str, scope: Scope) -> Result<String, String> {
+    let format = Format::parse(text, scope, "list-panes").map_err(|error| error.to_string())?;
     let mut out = String::new();
     format
         .expand_text(&Context { row: &sample() }, &mut out)
-        .unwrap();
+        .map_err(|error| error.to_string())?;
     Ok(out)
 }
 
@@ -114,7 +116,7 @@ fn a_double_hash_is_one_hash() {
 
 #[test]
 fn what_is_not_supported_is_named() {
-    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(error("a#{session_name"), "unclosed #{ in format");
     assert_eq!(error("#{nope}"), "unknown format variable: nope");
     assert_eq!(
@@ -246,7 +248,7 @@ fn escapes_and_stray_delimiters() {
 
 #[test]
 fn unknown_sequences_say_how_to_write_a_hash() {
-    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
         error("PR #29"),
         "unknown format sequence #2: write ## for a #"
@@ -298,7 +300,7 @@ fn conditionals_choose_their_branch() {
 
 #[test]
 fn malformed_conditionals_and_comparisons_are_named() {
-    let error = |text: &str| expand(text, Scope::Pane).unwrap_err().to_string();
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(error("#{?,x,y}"), "a conditional #{?...} needs a condition");
     assert_eq!(
         error("#{?pane_active}"),
@@ -337,4 +339,67 @@ fn a_format_uses_what_its_branches_name() {
     )
     .unwrap();
     assert!(format.uses(Variable::PaneCurrentCommand));
+}
+
+#[test]
+fn styles_are_written_back_in_text() {
+    assert_eq!(
+        expand("#[fg=red]#S#[default]", Scope::Pane),
+        Ok("#[fg=red]work#[default]".into())
+    );
+    assert_eq!(
+        expand("#[fg=#{?pane_active,red,blue}]x", Scope::Pane),
+        Ok("#[fg=red]x".into())
+    );
+    assert_eq!(
+        expand("#{?pane_active,#[fg=white#,bg=red],#[fg=red]}x", Scope::Pane),
+        Ok("#[fg=white,bg=red]x".into())
+    );
+}
+
+#[test]
+fn bad_styles_are_named() {
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
+    assert_eq!(
+        error("#[blod]"),
+        "invalid style in format: unknown style \"blod\""
+    );
+    assert_eq!(error("#[fg=red"), "unclosed #[ in format");
+    assert_eq!(
+        error("#[fg=#{?pane_active,nope,red}]x"),
+        "invalid style #[fg=nope]: unknown colour \"nope\""
+    );
+}
+
+#[test]
+fn a_value_is_never_read_as_a_format() {
+    let mut row = sample();
+    row.title = "#[fg=red]#{pane_id}#(id)".into();
+    let mut out = String::new();
+    Format::parse("#T", Scope::Pane, "x")
+        .unwrap()
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap();
+    assert_eq!(out, "#[fg=red]#{pane_id}#(id)");
+}
+
+#[test]
+fn a_style_expanded_from_a_value_is_escaped_in_text() {
+    let mut row = sample();
+    row.title = "red\nbold".into();
+    let mut out = String::new();
+    Format::parse("#[fg=#T]x", Scope::Pane, "x")
+        .unwrap()
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap();
+    assert_eq!(out, "#[fg=red\\012bold]x");
+    row.title = "\x1b".into();
+    let error = Format::parse("#[fg=#T]x", Scope::Pane, "x")
+        .unwrap()
+        .expand_text(&Context { row: &row }, &mut out)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid style #[fg=\\033]: unknown colour \"\\033\""
+    );
 }

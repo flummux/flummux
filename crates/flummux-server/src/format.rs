@@ -6,9 +6,11 @@
 //! `#{?C,A,B}` chooses between values, `#{==:A,B}` and the other
 //! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
-//! it is empty or `0`. Everything else is literal and written as it is.
-//! Modifiers, `#(command)` and other `#` sequences are errors that name what
-//! is not supported, never silently empty.
+//! it is empty or `0`. `#[STYLE]` sets the style of what follows, and text
+//! output writes it back as `#[STYLE]`. Everything else is literal and
+//! written as it is. Modifiers, `#(command)` and other `#` sequences are
+//! errors that name what is not supported, never silently empty. A value is
+//! only ever text: it is never read as a format or a style.
 //!
 //! A format is parsed once, with [`Format::parse`], into a tree, and
 //! expanded as often as needed against a [`Context`]. An expansion is
@@ -21,7 +23,9 @@
 //! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes, and a
 //! backslash is written as `\134`, so that a script can tell an escape from
 //! a value that holds backslash and digits. Nothing else is changed, and the
-//! format's own text is never escaped (the user wrote it). A listing goes to a terminal, where a control character
+//! format's own text is never escaped (the user wrote it), except the text
+//! of a style run, which may hold values: it is escaped as a value is. A
+//! listing goes to a terminal, where a control character
 //! would act as an escape sequence, or to a script, where a newline would
 //! split one row in two. Session names cannot hold control characters and
 //! window names are already cut to visible characters, but a pane's
@@ -81,6 +85,12 @@ pub(crate) enum FormatError {
     /// A `#{` has no closing `}`.
     #[error("unclosed #{{ in format")]
     Unclosed,
+    /// A `#[` has no closing `]`.
+    #[error("unclosed #[ in format")]
+    UnclosedStyle,
+    /// A `#[STYLE]` with no `#` in it does not parse; the reason why.
+    #[error("invalid style in format: {0}")]
+    Style(String),
     /// A `#{name}` names no variable.
     #[error("unknown format variable: {0}")]
     Unknown(String),
@@ -129,6 +139,16 @@ pub enum ExpandError {
     /// The expansion would write more than its bound of bytes.
     #[error("format expands to more than {MAX_EXPANDED_BYTES} bytes")]
     TooLarge,
+    /// A `#[STYLE]` with a `#` in it expanded to a style that does not
+    /// parse. Control characters and backslashes in both texts are written
+    /// as the octal of their bytes.
+    #[error("invalid style #[{style}]: {reason}")]
+    Style {
+        /// The style it expanded to.
+        style: String,
+        /// Why that does not parse.
+        reason: String,
+    },
 }
 
 /// A parsed format.

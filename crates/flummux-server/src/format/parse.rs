@@ -1,6 +1,7 @@
 //! The parser: format text into a tree of [`Node`]s.
 
 use super::{FormatError, MAX_NESTING, Scope, Variable};
+use crate::render::{StyleWord, parse_style_words};
 
 /// One piece of a parsed format.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,22 @@ pub(super) enum Node {
         /// The operands, in the order they are evaluated.
         operands: Vec<Vec<Node>>,
     },
+    /// `#[STYLE]`: the style of what follows.
+    Style(StyleRun),
+}
+
+/// The style of a `#[STYLE]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum StyleRun {
+    /// A style with no `#` in it, checked when the format was parsed.
+    Fixed {
+        /// Its words.
+        words: Vec<StyleWord>,
+        /// Its text, as written between `#[` and `]`.
+        source: String,
+    },
+    /// A style with a `#` in it, expanded and then checked.
+    Dynamic(Vec<Node>),
 }
 
 /// What a conditional tests.
@@ -144,7 +161,12 @@ fn parse_hash<'t>(
             nodes.push(parse_braced(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
-        '(' | '[' | 'H' | 'h' => return Err(FormatError::Unsupported(format!("#{next}"))),
+        '[' => {
+            let end = closing(rest, b']').ok_or(FormatError::UnclosedStyle)?;
+            nodes.push(parse_style_run(&rest[..end], rules, depth)?);
+            return Ok(&rest[end + 1..]);
+        }
+        '(' | 'H' | 'h' => return Err(FormatError::Unsupported(format!("#{next}"))),
         alias => {
             let variable =
                 Variable::from_alias(alias).ok_or(FormatError::UnknownSequence(alias))?;
@@ -166,6 +188,20 @@ fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatEr
         return parse_operator(operator, operands, rules, depth);
     }
     variable_named(body, rules).map(Node::Variable)
+}
+
+/// Parses the `body` of a `#[body]`.
+fn parse_style_run(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
+    let nodes = parse_nodes(body, rules, depth + 1)?;
+    let source = match nodes.as_slice() {
+        [] => "",
+        [Node::Literal(text)] => text,
+        _ => return Ok(Node::Style(StyleRun::Dynamic(nodes))),
+    };
+    Ok(Node::Style(StyleRun::Fixed {
+        words: parse_style_words(source).map_err(FormatError::Style)?,
+        source: source.to_owned(),
+    }))
 }
 
 /// Parses the arms of a `#{?arms}`.
@@ -384,7 +420,7 @@ impl Node {
     /// Whether the node names `variable` anywhere.
     fn uses(&self, variable: Variable) -> bool {
         match self {
-            Node::Literal(_) => false,
+            Node::Literal(_) | Node::Style(StyleRun::Fixed { .. }) => false,
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {
                 arms.iter()
@@ -393,6 +429,7 @@ impl Node {
             }
             Node::Compare { left, right, .. } => uses(left, variable) || uses(right, variable),
             Node::Logic { operands, .. } => operands.iter().any(|operand| uses(operand, variable)),
+            Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable),
         }
     }
 }

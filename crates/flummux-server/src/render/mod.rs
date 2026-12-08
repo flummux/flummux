@@ -26,6 +26,7 @@ pub(crate) use message::overlay_message;
 #[cfg(test)]
 pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
+pub(crate) use style::{StyleWord, parse_style_words};
 
 /// A client-sized picture of what that client's terminal should show.
 ///

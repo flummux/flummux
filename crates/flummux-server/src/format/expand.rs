@@ -1,8 +1,9 @@
 //! The evaluator: a parsed format's [`Node`]s, expanded against a
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
-use super::parse::{Comparison, Condition, Logic, Node};
+use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::{ExpandError, Fields, MAX_EXPANDED_BYTES, MAX_STEPS, Value, Variable};
+use crate::render::{StyleWord, parse_style_words};
 
 /// What a format is expanded against.
 pub(crate) struct Context<'a> {
@@ -35,6 +36,8 @@ pub(super) trait Sink {
     fn literal(&mut self, text: &str) -> usize;
     /// Writes a variable's value.
     fn value(&mut self, text: &str) -> usize;
+    /// Sets the style of what follows to `words`, whose text is `source`.
+    fn style(&mut self, words: &[StyleWord], source: &str) -> usize;
 }
 
 /// A sink that appends to a string, with values escaped when `escape` is
@@ -59,6 +62,13 @@ impl Sink for TextSink<'_> {
         let start = self.out.len();
         push_escaped(self.out, text);
         self.out.len() - start
+    }
+
+    /// Writes the style back as `#[source]`. The source is escaped as a
+    /// value is: a style expanded from values holds their text, and the
+    /// only control characters a style can hold are separators.
+    fn style(&mut self, _words: &[StyleWord], source: &str) -> usize {
+        self.literal("#[") + self.value(source) + self.literal("]")
     }
 }
 
@@ -103,9 +113,27 @@ impl Evaluator<'_> {
                 Node::Choose { arms, otherwise } => self.choose(arms, otherwise, sink)?,
                 Node::Compare { op, left, right } => self.compare(*op, left, right, sink)?,
                 Node::Logic { op, operands } => self.logic(*op, operands, sink)?,
+                Node::Style(run) => self.style(run, sink)?,
             }
         }
         Ok(())
+    }
+
+    /// Sets the style of what follows. A style with `#` in it is expanded
+    /// and checked first.
+    fn style(&mut self, run: &StyleRun, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = match run {
+            StyleRun::Fixed { words, source } => sink.style(words, source),
+            StyleRun::Dynamic(nodes) => {
+                let text = self.raw(nodes)?;
+                let words = parse_style_words(&text).map_err(|reason| ExpandError::Style {
+                    style: escaped(&text),
+                    reason: escaped(&reason),
+                })?;
+                sink.style(&words, &text)
+            }
+        };
+        self.spend(written)
     }
 
     /// Expands the value of the first arm whose condition is true, else
@@ -228,6 +256,14 @@ impl Evaluator<'_> {
 /// Whether a value is true: neither empty nor `0`.
 fn is_true(text: &str) -> bool {
     !text.is_empty() && text != "0"
+}
+
+/// `text` with each control character and backslash as the octal of its
+/// bytes.
+fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    push_escaped(&mut out, text);
+    out
 }
 
 /// Writes `byte` as a backslash and three octal digits.
