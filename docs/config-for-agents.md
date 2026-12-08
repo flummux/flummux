@@ -94,6 +94,8 @@ TOML. Names are exact.
 | `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` keeps the border steady instead of pulsing |
 | `set-clipboard` | string | `"external"` | `"on"`, `"external"`, `"off"`: who may set the host terminal's clipboard with OSC 52. `"external"`: the user's `set-buffer -w`; `"on"`: also any program in a pane, whose OSC 52 becomes a paste buffer; `"off"`: nothing |
 | `buffer-limit` | integer | `50` | automatic paste buffers kept, from 1 to 1000; adding one past it deletes the oldest |
+| `main-pane-width` | integer | `80` | an integer from 1 to 65535: the columns of the main pane of the `main-vertical` layouts, read each time one is applied; a string such as `"60%"` is an error |
+| `main-pane-height` | integer | `24` | an integer from 1 to 65535: the rows of the main pane of the `main-horizontal` layouts, likewise |
 
 ### `[actions]`
 
@@ -120,6 +122,11 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `resize-pane.zoom` | `resize-pane -Z` | `z` |
 | `paste-buffer` | `paste-buffer -p` | `]` |
 | `delete-buffer` | `delete-buffer` | `-` |
+| `select-layout.even-horizontal`, `.even-vertical`, `.main-horizontal`, `.main-horizontal-mirrored`, `.main-vertical`, `.main-vertical-mirrored`, `.tiled` | `select-layout NAME` | `M-1`, `M-2`, `M-3`, `M-6`, `M-4`, `M-7`, `M-5` |
+| `select-layout.next` | `next-layout` | `Space` |
+| `select-layout.previous` | `previous-layout` | none |
+| `swap-pane.up`, `.down` | `swap-pane -U`, `swap-pane -D` | `{`, `}` |
+| `rotate-window.up`, `.down` | `rotate-window`, `rotate-window -D` | `C-o`, `M-o` |
 
 Write the grouped ones as sub-tables:
 
@@ -253,6 +260,10 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `select-pane -t :.+` , `select-pane -t :.-` | next, previous |
 | `resize-pane -U\|-D\|-L\|-R [N]` | `N` from 1 to 1000, default 1 |
 | `resize-pane -Z` | toggle zoom |
+| `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | `LAYOUT` is `even-horizontal`, `even-vertical`, `main-horizontal`, `main-horizontal-mirrored`, `main-vertical`, `main-vertical-mirrored` or `tiled`, written in full. `-n` and `-p` pick the layout after or before the window's last one; with none of the three it applies the last one again. `-t` names a pane, or a window for its active pane. Kind `window.layout` |
+| `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `-p`. Kind `window.layout` |
+| `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchanges the places of the `-t` pane and the `-s` pane (each defaults to the current pane), or of the `-t` pane and the one after (`-D`) or before (`-U`) it, within one window. The `-t` pane becomes active unless `-d`. Kind `pane.swap` |
+| `rotate-window [-D\|-U] [-t WINDOW]` (`rotatew`) | Moves every pane one place back (`-U`, the default) or on in layout order; the pane that arrives in the active place becomes active. Kind `window.layout` |
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
@@ -277,6 +288,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
+`selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
 `last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`,
 `capturep`, `switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp` and `movep`.
@@ -319,6 +331,8 @@ else its default.
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
+| `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
+| `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |
 | `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
@@ -333,12 +347,12 @@ needs the user's confirmation.
 it zooms: to zoom in you need to have created every pane the zoom hides (in a
 one-pane window, that pane); to zoom out, the zoomed pane.
 
-A split, resize, kill, break or join that would unzoom a pane you did not
-create is denied as `pane.zoom`. A program exiting in a hidden pane unzooms
-its window, as in tmux, and the policy does not govern a program exiting.
-Selecting another pane of a zoomed window unzooms it too, as in tmux, but is
-checked only as `pane.focus`: if you may focus a pane, you may unzoom any
-window.
+A split, resize, kill, break, join, layout, swap or rotation that would
+unzoom a pane you did not create is denied as `pane.zoom`. A program exiting
+in a hidden pane unzooms its window, as in tmux, and the policy does not
+govern a program exiting. Selecting another pane of a zoomed window unzooms
+it too, as in tmux, but is checked only as `pane.focus`: if you may focus a
+pane, you may unzoom any window.
 
 `pane-limit` caps the panes you own. You are one agent for as long as your
 bridge connection (`flummux mcp`) lasts. A new connection is a new agent with
@@ -373,9 +387,10 @@ What `input` means for you:
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
 `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
-`session.kill`, `window.kill`, `session.rename` and `window.rename`, and the
-own-buffer kinds `buffer.write` and `buffer.read`), and `input = "any"`. The
-warning is `warning = true` by default.
+`session.kill`, `window.kill`, `session.rename`, `window.rename`,
+`window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
+`buffer.read`), and `input = "any"`. The warning is `warning = true` by
+default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
 Narrowing access, for example adding to `deny`, is safe to do when asked.

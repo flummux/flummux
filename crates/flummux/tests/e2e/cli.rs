@@ -314,3 +314,35 @@ async fn kill_server_stops_the_server_from_the_command_line() {
     term.release_after("[server exited]").await;
     h.server_exits().await;
 }
+
+#[tokio::test]
+async fn a_script_arranges_and_swaps_panes() {
+    let h = Harness::new("arrange");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    for pane in ["%0", "%1"] {
+        run_in_pane(&h, Some(pane), &["split-window", "-h"]).await;
+    }
+    let arranged = h
+        .script_ok(&["select-layout", "-t", "%0", "even-vertical"])
+        .await;
+    assert_eq!(arranged, "");
+    let swapped = h.script_ok(&["swap-pane", "-s", "%0", "-t", "%2"]).await;
+    assert_eq!(swapped, "");
+    let listing = [
+        "list-panes",
+        "-t",
+        "work",
+        "-F",
+        "#{pane_id} #{pane_active}",
+    ];
+    assert_eq!(h.script_ok(&listing).await, "%2 1\n%1 0\n%0 0\n");
+
+    let refused = h.script(&["select-layout", "bogus"]).await;
+    assert_eq!(refused.status.code(), Some(1));
+    assert_eq!(refused.stdout, b"");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("invalid argument \"bogus\" for select-layout"),
+        "{stderr}"
+    );
+}
