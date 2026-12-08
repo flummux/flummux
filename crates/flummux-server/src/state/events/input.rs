@@ -19,17 +19,46 @@ const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently. Empty for unknown clients.
+    /// used most recently, decoding all of them before any key is acted on.
+    /// Empty for unknown clients.
+    #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
+        let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes);
+        while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
+            let (more, count) = self.feed_keys_until_switch(client, rest);
+            actions.extend(more);
+            used += count;
+        }
+        actions
+    }
+
+    /// Whether a read of `bytes` from `client` holds a bracketed paste: the
+    /// client is inside one or the read holds a start bracket.
+    pub(crate) fn read_holds_paste(&self, client: ClientId, bytes: &[u8]) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|entry| entry.keys.holds_paste(bytes))
+    }
+
+    /// Runs `bytes` through `client`'s prefix decoder, marking it the client
+    /// used most recently, but only up to and including the first key whose
+    /// binding can switch the key table. Returns the actions and how many of
+    /// `bytes` they came from; the caller acts on them, then decodes the
+    /// rest, which is read in whatever table the client is then in. An
+    /// unknown client gets no actions and all of `bytes` used.
+    pub(crate) fn feed_keys_until_switch(
+        &mut self,
+        client: ClientId,
+        bytes: &[u8],
+    ) -> (Vec<InputAction>, usize) {
         self.touch_client(client);
         let now = self.clock.now();
-        let actions = self
-            .clients
-            .get_mut(&client)
-            .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
-            .unwrap_or_default();
+        let (actions, used) = self.clients.get_mut(&client).map_or_else(
+            || (Vec::new(), bytes.len()),
+            |entry| entry.keys.feed_until_switch(bytes, now, &self.config.keys),
+        );
         self.clear_message_on_keys(client, &actions);
-        actions
+        (actions, used)
     }
 
     /// Takes `client`'s message down if the decoder just reported a key typed:

@@ -289,6 +289,15 @@ impl Harness {
         }
     }
 
+    /// Delivers `bytes` as client `n`'s input as the event loop does, then
+    /// starts the panes that queued unless the harness is holding starts.
+    pub(super) fn input(&mut self, n: u64, bytes: &[u8]) {
+        self.state.client_input(ClientId(n), bytes);
+        if !self.holding {
+            self.state.start_queued_panes();
+        }
+    }
+
     /// Fits the panes to their layouts as the next render would, without
     /// sending frames.
     pub(super) fn settle(&mut self) {

@@ -24,6 +24,13 @@ pub(super) fn human(client: ClientId) -> Actor {
     Actor::Human { client }
 }
 
+/// Whether `actions` hold a pasted part of a read.
+fn holds_paste_action(actions: &[InputAction]) -> bool {
+    actions
+        .iter()
+        .any(|action| matches!(action, InputAction::Paste { .. }))
+}
+
 /// The reply a client gets for a successful command, if any: only creating
 /// a session and attaching to one are answered.
 fn reply(outcome: Outcome) -> Option<ServerMessage> {
@@ -158,10 +165,7 @@ impl State {
                 self.attach_request(client, target, size)
             }
             ClientMessage::Input(bytes) => {
-                let actions = self.feed_keys(client, &bytes);
-                if let Err(err) = self.act_on(client, actions) {
-                    tracing::debug!(%client, "key press failed: {err}");
-                }
+                self.client_input(client, &bytes);
                 Ok(None)
             }
             ClientMessage::Resize(size) => {
@@ -255,24 +259,56 @@ impl State {
         self.settle_due();
     }
 
-    /// Acts on what `client`'s input decoded to, in order, so bytes typed
-    /// after a detach go nowhere.
-    ///
-    /// Shows one failure per batch on the client's screen: the last bound
-    /// key's failure, else a busy pane's refusal of typing. Returns that
-    /// failure, else the last other failure to forward typing (a pane that
-    /// is gone), for the caller to log, never to send back.
+    /// Decodes and acts on one read of `client`'s input. The read is decoded
+    /// only up to a key whose binding can switch the key table, which is
+    /// acted on before the rest is decoded, so that the rest is read in the
+    /// table the client is then in. A read that held a paste, or began inside
+    /// one, never lets a key in it answer or close a box, however it is
+    /// split.
+    pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
+        let pasted_read = self.read_holds_paste(client, bytes);
+        let mut rest = bytes;
+        loop {
+            let (actions, used) = self.feed_keys_until_switch(client, rest);
+            let pasted = pasted_read || holds_paste_action(&actions);
+            if let Err(err) = self.act_on_read(client, actions, pasted) {
+                tracing::debug!(%client, "key press failed: {err}");
+            }
+            rest = rest.get(used..).unwrap_or_default();
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+
+    /// Acts on what `client`'s input decoded to, in order, as one read.
+    /// See [`State::act_on_read`].
     pub(crate) fn act_on(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
+        let pasted = holds_paste_action(&actions);
+        self.act_on_read(client, actions, pasted)
+    }
+
+    /// Acts on what `client`'s input decoded to, in order, so bytes typed
+    /// after a detach go nowhere. `pasted` says whether the read they came
+    /// from held a paste, whatever part of it `actions` are.
+    ///
+    /// Shows one failure per batch on the client's screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
+    pub(crate) fn act_on_read(
+        &mut self,
+        client: ClientId,
+        actions: Vec<InputAction>,
+        pasted: bool,
+    ) -> Result<(), CommandError> {
         let mut failed_key = None;
         let mut refused = None;
         let mut lost = None;
-        let pasted = actions
-            .iter()
-            .any(|action| matches!(action, InputAction::Paste { .. }));
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;

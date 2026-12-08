@@ -21,6 +21,9 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
+    /// Whether a key was decoded whose binding can switch the key table, so
+    /// that what follows it must be decoded after it has run.
+    stop: bool,
 }
 
 impl<'a> Output<'a> {
@@ -32,6 +35,7 @@ impl<'a> Output<'a> {
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
+            stop: false,
         }
     }
 
@@ -45,7 +49,13 @@ impl<'a> Output<'a> {
 
     pub(super) fn key(&mut self, key: Key, table: TableId) {
         self.flush();
+        self.stop |= self.keys.changes_table(table, &key);
         self.actions.push(InputAction::Key { key, table });
+    }
+
+    /// Whether a key was decoded that can switch the key table.
+    pub(super) fn stopped(&self) -> bool {
+        self.stop
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) {

@@ -168,6 +168,22 @@ impl Binding {
         }
     }
 
+    /// Whether running this binding can change the key table its client's
+    /// next key is looked up in: a `switch-client`, or an `if-pane-command`
+    /// with one in a branch. The key that enters copy mode will join them.
+    pub(crate) fn changes_key_table(&self) -> bool {
+        match self {
+            Binding::SwitchClient(_) => true,
+            Binding::IfPaneCommand {
+                then, otherwise, ..
+            } => {
+                then.changes_key_table()
+                    || otherwise.as_deref().is_some_and(Binding::changes_key_table)
+            }
+            _ => false,
+        }
+    }
+
     /// Every binding that can run: this one, or the branches of an
     /// `if-pane-command`, however deeply nested.
     fn leaves(&self) -> Vec<&Binding> {
@@ -387,6 +403,13 @@ impl KeyTable {
     /// configured. The decoder holds it at least 1 ms.
     pub(crate) fn escape_time(&self) -> Duration {
         self.escape_time
+    }
+
+    /// Whether `key`, typed for `table`, is bound to a binding that can change
+    /// the key table the client's next key is looked up in.
+    pub(crate) fn changes_table(&self, table: TableId, key: &Key) -> bool {
+        self.get(table, key)
+            .is_some_and(|bound| bound.binding.changes_key_table())
     }
 
     /// Whether `key` is bound in `table` to a binding that repeats without

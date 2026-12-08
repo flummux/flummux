@@ -117,16 +117,56 @@ impl PrefixDecoder {
     /// paste that went quiet for [`PASTE_IDLE`], so the result does not depend
     /// on whether a deadline was handled first.
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
-        let mut actions = self.expire(now, keys);
+        let (mut actions, mut used) = self.feed_until_switch(bytes, now, keys);
+        while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
+            let (more, count) = self.feed_until_switch(rest, now, keys);
+            actions.extend(more);
+            used += count;
+        }
+        actions
+    }
+
+    /// Decodes `bytes` as [`PrefixDecoder::feed`] does, but only up to and
+    /// including the first key whose binding can switch the key table (see
+    /// [`KeyTable::changes_table`]), returning the actions so far and how
+    /// many of `bytes` they came from. The caller acts on them, which may
+    /// switch the table with [`PrefixDecoder::switch_table`], then decodes
+    /// the rest. A key that was due when `now` came and can switch the table
+    /// stops the pass before any of `bytes`, so the count is 0; the next call
+    /// cannot stop that way again.
+    pub(crate) fn feed_until_switch(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        keys: &KeyTable,
+    ) -> (Vec<InputAction>, usize) {
+        let (mut actions, expired_switch) = self.expire_checked(now, keys);
+        if expired_switch {
+            return (actions, 0);
+        }
         let mut out = Output::new(keys, now);
+        let mut used = 0;
         for &byte in bytes {
             self.step(byte, &mut out);
+            used += 1;
+            if out.stopped() {
+                break;
+            }
         }
-        if !bytes.is_empty() {
+        if used > 0 {
             self.settle(&mut out);
         }
         actions.extend(out.finish());
-        actions
+        (actions, used)
+    }
+
+    /// Whether `bytes`, about to be decoded, hold or continue a bracketed
+    /// paste: the decoder is inside one, or `bytes` hold a start bracket.
+    pub(crate) fn holds_paste(&self, bytes: &[u8]) -> bool {
+        matches!(self.state, State::Paste { .. })
+            || bytes
+                .windows(PASTE_START.len())
+                .any(|window| window == PASTE_START)
     }
 
     /// What to do with a key left part way at the end of a read. A root key,
@@ -201,8 +241,14 @@ impl PrefixDecoder {
     /// of a start bracket held after its `ESC` ended as a key. A paste that
     /// went quiet that long is over, and input after it is decoded again.
     pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
+        self.expire_checked(now, keys).0
+    }
+
+    /// [`PrefixDecoder::expire`], and whether a key it ended can switch the
+    /// key table.
+    fn expire_checked(&mut self, now: Instant, keys: &KeyTable) -> (Vec<InputAction>, bool) {
         if self.deadline().is_none_or(|due| now < due) {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let mut out = Output::new(keys, now);
         match std::mem::take(&mut self.state) {
@@ -225,7 +271,8 @@ impl PrefixDecoder {
             }
             _ => self.dropped(&mut out),
         }
-        out.finish()
+        let switches = out.stopped();
+        (out.finish(), switches)
     }
 
     /// Forgets a half-typed key and any repeat in progress, returning the

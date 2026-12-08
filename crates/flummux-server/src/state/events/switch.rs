@@ -40,6 +40,8 @@ mod tests {
     use flummux_protocol::Size;
 
     use crate::command::{CommandError, Outcome};
+    use crate::floating::ANSWER_GUARD;
+    use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
@@ -220,6 +222,48 @@ mod tests {
         h.press(1, b"h");
         assert_eq!(h.typed(1), [b"h".to_vec()]);
         assert_eq!(windows(&h), 2);
+    }
+
+    #[test]
+    fn a_chord_in_one_read_is_decoded_in_the_table_it_switches_to() {
+        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
+        h.input(1, b"\x02rh");
+        assert_eq!(windows(&h), 2);
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+
+        let chain = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
+        let (mut h, _rx) = in_table(chain);
+        h.input(1, b"\x1b[15~bc");
+        assert_eq!(windows(&h), 2);
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_switching_key_that_does_not_switch_leaves_the_rest_at_the_root() {
+        let toml =
+            format!("[bindings]\nr = \"if-pane-command '^nomatch$' 'switch-client -T t'\"\n{T}");
+        let (mut h, _rx) = in_table(&toml);
+        h.input(1, b"\x02rh");
+        assert_eq!(h.typed(0), [b"h".to_vec()]);
+        assert_eq!(windows(&h), 1);
+    }
+
+    #[test]
+    fn a_detach_before_a_switch_in_one_read_types_nothing() {
+        let (mut h, _rx) = in_table(&format!("[bindings]\nr = \"switch-client -T t\"\n{T}"));
+        h.input(1, b"\x02d\x02rh");
+        assert!(h.state.clients[&ClientId(1)].attached.is_none());
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_paste_later_in_the_read_still_keeps_a_switching_root_key_from_answering() {
+        let (mut h, _rx) = in_table(&format!("[root-bindings]\ny = \"switch-client -T t\"\n{T}"));
+        h.state.open_float(ClientId(1), float("q", &[Y], None));
+        h.clock.advance(ANSWER_GUARD);
+        h.input(1, b"y\x1b[200~x\x1b[201~");
+        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
 
     #[test]
