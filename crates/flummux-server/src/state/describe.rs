@@ -11,6 +11,11 @@ use crate::model::{PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
 
+/// What a zoom is said to do. It names no direction: the window may be
+/// zoomed or unzoomed by someone else before the person answers, and the
+/// command toggles whatever it finds.
+const TOGGLES_ZOOM: &str = ": zooms its active pane, or unzooms it if it is zoomed";
+
 impl State {
     /// `cmd` in one line of one shape, `{tool} {target}{detail}{also}`, for
     /// a person to judge: every argument the command carries that changes
@@ -115,7 +120,7 @@ impl State {
             Command::SelectPane { origin, target, .. } => {
                 format!(" to {}", self.pane_choice(*origin, *target))
             }
-            Command::ZoomPane { window } => self.zoom_text(*window),
+            Command::ZoomPane { .. } => TOGGLES_ZOOM.to_owned(),
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
     }
@@ -156,17 +161,6 @@ impl State {
             PaneTarget::Previous => format!("the pane before {}", from()),
             PaneTarget::Last => "the last pane used".to_owned(),
         }
-    }
-
-    /// `: zooms {pane}` or `: unzooms {pane}` for a zoom of `window` as it
-    /// stands, naming its active pane; empty for a window not found.
-    fn zoom_text(&self, window: WindowId) -> String {
-        self.window_in_session(window)
-            .map(|(_, window)| {
-                let verb = if window.zoomed { "unzooms" } else { "zooms" };
-                format!(": {verb} {}", self.pane_text(window.active))
-            })
-            .unwrap_or_default()
     }
 
     /// ` "{path}"`, the file a reload of `path` would read, in full. A path
