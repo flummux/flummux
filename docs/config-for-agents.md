@@ -96,6 +96,10 @@ TOML. Names are exact.
 | `buffer-limit` | integer | `50` | automatic paste buffers kept, from 1 to 1000; adding one past it deletes the oldest |
 | `main-pane-width` | integer | `80` | an integer from 1 to 65535: the columns of the main pane of the `main-vertical` layouts, read each time one is applied; a string such as `"60%"` is an error |
 | `main-pane-height` | integer | `24` | an integer from 1 to 65535: the rows of the main pane of the `main-horizontal` layouts, likewise |
+| `automatic-rename` | boolean | `true` | a window nobody named takes its active pane's foreground command as its name; `rename-window` or a program's `ESC k` stops it for that window |
+| `allow-rename` | boolean | `false` | programs may name their window with `ESC k name ESC \`; any program in a pane can, and `[agents]` does not govern it |
+| `set-titles` | boolean | `false` | set each client's terminal title from `set-titles-string` |
+| `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, because `#{window_name}` already follows the active pane's command |
 
 ### `[actions]`
 
@@ -107,6 +111,8 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `detach-client` | `detach-client` | `d` |
 | `send-prefix` | `send-prefix` | the value of `prefix` |
 | `source-file` | `source-file` | none |
+| `rename-window` | `rename-window` | `,` |
+| `rename-session` | `rename-session` | `$` |
 | `split-window.horizontal` | `split-window -h` | `%` |
 | `split-window.vertical` | `split-window -v` | `"` |
 | `select-window.next` | `next-window` | `n` |
@@ -273,8 +279,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 | `kill-session [-t SESSION]` | Closes `SESSION` or the current session; unbound by default |
 | `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
-| `rename-session [-t SESSION] NAME` (`rename`) | Renames a session by the rules of `new -s` |
-| `rename-window [-t WINDOW] NAME` (`renamew`) | Renames a window; it may hold `:` and `.`, and need not be unique |
+| `rename-session [-t SESSION] [NAME]` (`rename`) | Renames a session by the rules of `new -s`. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
+| `rename-window [-t WINDOW] [NAME]` (`renamew`) | Renames a window and stops `automatic-rename` for it; it may hold `:` and `.`, and need not be unique. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
 | `kill-server` | Stops the server; unbound by default. Kind `server.kill`, denied to agents unless `[agents]` allows it |
 | `list-sessions [-F FORMAT]` (`ls`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Prints to the command line; cannot be bound. Kind `server.list` |
@@ -534,7 +540,7 @@ deny = ["pane.zoom"]
 Do not write these. They are errors or do nothing.
 
 - `default-size`, `window-size`, `aggressive-resize`,
-  `remain-on-exit`, `bell-action`, `set-titles`,
+  `remain-on-exit`, `bell-action`,
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
