@@ -80,9 +80,11 @@ async fn off_the_state_task<T: Send + 'static>(
 /// to hold up the other tasks of an async worker. Searches are bounded
 /// work that ends on its own, which is what tokio's blocking pool is for,
 /// and between them the matcher is an idle task that holds no thread. One
-/// search runs at a time for each wait, so an agent, with at most 32 waits,
-/// runs at most 32 at once. A search still running when its wait ends
-/// finishes, and the state ignores its report.
+/// search runs at a time for each wait. A search still running when its
+/// wait ends, by a cancel among other things, finishes, and the state
+/// ignores its report; the wait's place among an agent's 32 is free at
+/// once, so a new wait's searches can run beside it. The count of waits
+/// therefore does not bound how many searches run at once.
 async fn search_off_the_state_task(mut matcher: Matcher, inbox: mpsc::WeakSender<StateMsg>) {
     while let Some(chunk) = matcher.next().await {
         let searched = tokio::task::spawn_blocking(move || {

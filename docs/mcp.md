@@ -349,10 +349,12 @@ a sandbox keeps a shell off the socket. See
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls
   out of the kept 64 KiB in a flood may never be searched.
-- Searches of waits run at most 32 at once for one connection, and the server
-  does not bound them across connections: they share tokio's blocking pool
-  with pane starts and config loads, so many connections with costly patterns
-  can delay those for about a second at a time.
+- The server does not bound how many searches of waits run at once. A
+  connection has at most 32 waits, but a search that was running when its
+  wait was cancelled finishes beside the searches of the waits that took its
+  place, and there is no bound across connections. Searches share tokio's
+  blocking pool with pane starts and config loads, so many costly patterns can
+  delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
 - A prompt is asked on one client and is not moved when that client leaves.
 - A prompt waiting behind a message box that stays until a key
