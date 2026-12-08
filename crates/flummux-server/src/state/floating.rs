@@ -338,6 +338,7 @@ mod tests {
             keys: vec![Y, N],
             lasts: None,
             opener: Opener::Message,
+            entry: None,
         };
         h.state.open_float(ClientId(1), asking);
         screen.take(&mut rx, &mut h);

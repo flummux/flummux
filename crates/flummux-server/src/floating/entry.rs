@@ -1,0 +1,183 @@
+//! The line of text a floating box takes, and the keys that edit it.
+//!
+//! Only what renaming needs: a character is appended, Backspace removes the
+//! last one, `C-u` clears the line, Enter answers and Escape, `C-c` and `C-g`
+//! cancel. There is no cursor to move and no history; a general prompt would
+//! add them. Whatever a terminal sends that is not text (escape sequences,
+//! control characters, invalid UTF-8) is ignored.
+
+use crate::model::is_hidden;
+
+const ESC: char = '\x1b';
+const BACKSPACE: char = '\x08';
+const DELETE: char = '\x7f';
+const CLEAR_LINE: char = '\x15';
+const INTERRUPT: char = '\x03';
+const BELL: char = '\x07';
+
+/// What typing did to a line of text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Typed {
+    /// The text changed.
+    Changed,
+    /// The text is as it was.
+    Unchanged,
+    /// Enter answered; what was typed after it was ignored.
+    Entered,
+    /// Escape, `C-c` or `C-g` cancelled; what was typed after it was
+    /// ignored.
+    Cancelled,
+}
+
+/// The line of text a box takes, at most `max_bytes` bytes, with no hidden
+/// character.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LineEntry {
+    text: String,
+    max_bytes: usize,
+}
+
+/// One unit of typed bytes: a character, or bytes that are not UTF-8.
+#[derive(Clone, Copy)]
+enum Piece {
+    Char(char),
+    Invalid,
+}
+
+fn pieces(bytes: &[u8]) -> impl Iterator<Item = Piece> {
+    bytes.utf8_chunks().flat_map(|chunk| {
+        let valid = chunk.valid().chars().map(Piece::Char);
+        valid.chain((!chunk.invalid().is_empty()).then_some(Piece::Invalid))
+    })
+}
+
+impl LineEntry {
+    /// `text`'s characters that are not hidden, while they fit `max_bytes`.
+    pub(crate) fn new(text: &str, max_bytes: usize) -> LineEntry {
+        let mut entry = LineEntry {
+            text: String::new(),
+            max_bytes,
+        };
+        for c in text.chars().filter(|&c| !is_hidden(c)) {
+            if !entry.append(c) {
+                break;
+            }
+        }
+        entry
+    }
+
+    /// The text so far.
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Applies `bytes` as typed keys, stopping at an Enter or a cancel.
+    pub(crate) fn type_bytes(&mut self, bytes: &[u8]) -> Typed {
+        let before = self.text.clone();
+        let mut pieces = pieces(bytes);
+        while let Some(piece) = pieces.next() {
+            let Piece::Char(c) = piece else {
+                continue;
+            };
+            match c {
+                '\r' | '\n' => return Typed::Entered,
+                INTERRUPT | BELL => return Typed::Cancelled,
+                ESC => match pieces.next() {
+                    None => return Typed::Cancelled,
+                    Some(Piece::Char('[')) => skip_control_sequence(&mut pieces),
+                    Some(Piece::Char('O')) => {
+                        pieces.next();
+                    }
+                    Some(_) => {}
+                },
+                BACKSPACE | DELETE => {
+                    self.text.pop();
+                }
+                CLEAR_LINE => self.text.clear(),
+                c if !is_hidden(c) => {
+                    self.append(c);
+                }
+                _ => {}
+            }
+        }
+        if self.text == before {
+            Typed::Unchanged
+        } else {
+            Typed::Changed
+        }
+    }
+
+    /// Adds `c` if the text stays within its bound.
+    fn append(&mut self, c: char) -> bool {
+        let fits = self.text.len() + c.len_utf8() <= self.max_bytes;
+        if fits {
+            self.text.push(c);
+        }
+        fits
+    }
+}
+
+/// Skips what follows `ESC [`: up to and including its final character.
+fn skip_control_sequence(pieces: &mut impl Iterator<Item = Piece>) {
+    for piece in pieces {
+        if matches!(piece, Piece::Char('@'..='~')) {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_edits_the_line() {
+        let mut e = LineEntry::new("sh", 64);
+        assert_eq!(e.type_bytes(b"ell"), Typed::Changed);
+        assert_eq!(e.text(), "shell");
+        assert_eq!(e.type_bytes(b"\x7f\x08"), Typed::Changed);
+        assert_eq!(e.text(), "she");
+        assert_eq!(e.type_bytes(b"\x15"), Typed::Changed);
+        assert_eq!(e.text(), "");
+        assert_eq!(e.type_bytes(b"\x7f"), Typed::Unchanged);
+        assert_eq!(e.type_bytes("é🙂".as_bytes()), Typed::Changed);
+        assert_eq!(e.text(), "é🙂");
+    }
+
+    #[test]
+    fn typing_handles_bursts_sequences_and_bad_bytes() {
+        let mut e = LineEntry::new("", 64);
+        assert_eq!(e.type_bytes(b"ab\x1b[A\x1bOP\x1bxc\r junk"), Typed::Entered);
+        assert_eq!(e.text(), "abc");
+        let mut e = LineEntry::new("", 64);
+        assert_eq!(e.type_bytes(b"a\xffb\xc3"), Typed::Changed);
+        assert_eq!(e.text(), "ab");
+        assert_eq!(e.type_bytes(b"\t\x01\x00\xe2\x80\xae"), Typed::Unchanged);
+        for cancel in [&b"\x1b"[..], b"\x03", b"\x07"] {
+            assert_eq!(
+                LineEntry::new("x", 64).type_bytes(cancel),
+                Typed::Cancelled,
+                "{cancel:?}"
+            );
+        }
+        assert_eq!(LineEntry::new("x", 64).type_bytes(b"\n"), Typed::Entered);
+    }
+
+    #[test]
+    fn the_line_never_passes_its_bound_or_holds_a_hidden_character() {
+        let mut e = LineEntry::new(&"x".repeat(70), 64);
+        assert_eq!(e.text(), "x".repeat(64));
+        assert_eq!(e.type_bytes(b"y"), Typed::Unchanged);
+        let mut e = LineEntry::new(&"x".repeat(63), 64);
+        assert_eq!(e.type_bytes("é".as_bytes()), Typed::Unchanged);
+        assert_eq!(LineEntry::new("a\u{200b}b\x1bc", 64).text(), "abc");
+    }
+
+    #[test]
+    fn a_sequence_cut_short_or_broken_ends_the_read_without_a_cancel() {
+        let mut e = LineEntry::new("", 64);
+        assert_eq!(e.type_bytes(b"a\x1b[1;"), Typed::Changed);
+        assert_eq!(e.type_bytes(b"b\x1b\xffc"), Typed::Changed);
+        assert_eq!(e.text(), "abc");
+    }
+}

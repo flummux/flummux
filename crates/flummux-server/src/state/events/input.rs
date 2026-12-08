@@ -4,6 +4,8 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
+use flummux_protocol::TermModes;
+
 use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Float, Opener, Take};
@@ -98,18 +100,17 @@ impl State {
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
-        let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
-            return false;
-        };
         let modes = self
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let now = self.clock.now();
-        let take = match shown.takes(action, modes, now) {
-            Take::Pass => Take::Pass,
-            _ if pasted => Take::Swallow,
-            take => take,
+        let typed = if pasted {
+            None
+        } else {
+            self.type_into_float(client, action, modes)
+        };
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, pasted)) else {
+            return false;
         };
         match take {
             Take::Pass => false,
@@ -119,6 +120,41 @@ impl State {
                 true
             }
         }
+    }
+
+    /// What the box on `client`'s screen does with `action` by its keys, for
+    /// a box that is not typed into. `None` when no box is up. A key in a
+    /// read that held a paste (`pasted`) is swallowed.
+    fn judge_float(
+        &self,
+        client: ClientId,
+        action: &InputAction,
+        modes: TermModes,
+        pasted: bool,
+    ) -> Option<Take> {
+        let shown = self.clients.get(&client)?.floats.shown()?;
+        Some(match shown.takes(action, modes, self.clock.now()) {
+            Take::Pass => Take::Pass,
+            _ if pasted => Take::Swallow,
+            take => take,
+        })
+    }
+
+    /// Types `action` into the box on `client`'s screen if it takes a line of
+    /// text, and has the client redrawn when the box swallowed it. `None`
+    /// when no such box is up.
+    fn type_into_float(
+        &mut self,
+        client: ClientId,
+        action: &InputAction,
+        modes: TermModes,
+    ) -> Option<Take> {
+        let entry = self.clients.get_mut(&client)?;
+        let take = entry.floats.type_into(action, modes, entry.size)?;
+        if take == Take::Swallow {
+            self.redraw_client(client);
+        }
+        Some(take)
     }
 
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
@@ -197,6 +233,7 @@ impl State {
             keys: Vec::new(),
             lasts: self.config.display_time,
             opener: Opener::Message,
+            entry: None,
         };
         self.open_float(client, float);
         Ok(Outcome::MessageShown)
@@ -340,11 +377,53 @@ mod tests {
 
     use super::*;
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Shown};
+    use crate::floating::{ANSWER_GUARD, LineEntry, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
+
+    /// Opens a box taking a line of text, which starts as `prefill`, on
+    /// client 1.
+    fn open_line_box(h: &mut Harness, prefill: &str) {
+        let float = Float {
+            content: Content::new("Rename", prefill, None)
+                .wrapped_by_width()
+                .with_caret(),
+            keys: Vec::new(),
+            lasts: None,
+            opener: Opener::Message,
+            entry: Some(LineEntry::new(prefill, 64)),
+        };
+        h.state.open_float(ClientId(1), float);
+    }
+
+    /// Has client 1 type `bytes`, as the event loop acts on them.
+    fn type_keys(h: &mut Harness, bytes: &[u8]) {
+        let actions = h.state.feed_keys(ClientId(1), bytes);
+        h.state.act_on(ClientId(1), actions).unwrap();
+    }
+
+    fn line_box_body(h: &Harness) -> Option<String> {
+        let shown = h.state.clients[&ClientId(1)].floats.shown()?;
+        Some(shown.float.content.body.clone())
+    }
+
+    #[test]
+    fn a_box_with_a_line_takes_typing_but_not_a_paste_and_nothing_reaches_the_pane() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        open_line_box(&mut h, "sh");
+        type_keys(&mut h, b"ell");
+        assert_eq!(line_box_body(&h).as_deref(), Some("shell"));
+        type_keys(&mut h, b"\x02d");
+        type_keys(&mut h, b"\x1b[200~xyz\x1b[201~");
+        type_keys(&mut h, b"!\x1b[200~xyz\x1b[201~");
+        assert_eq!(line_box_body(&h).as_deref(), Some("shell"));
+        assert!(h.state.clients[&ClientId(1)].attached.is_some());
+        type_keys(&mut h, b"\x15ok\r");
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        assert!(h.typed(0).is_empty(), "nothing reached the pane");
+    }
 
     #[test]
     fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
