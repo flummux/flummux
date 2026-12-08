@@ -347,8 +347,19 @@ pub(crate) struct Terminal {
 impl Terminal {
     /// Reads until the output so far contains `needle`.
     pub(crate) async fn read_until(&mut self, needle: &str) {
+        self.read_until_from(0, needle).await;
+    }
+
+    /// Reads until what is written from now on contains `needle`.
+    #[cfg(feature = "mcp")]
+    pub(crate) async fn read_until_next(&mut self, needle: &str) {
+        self.read_until_from(self.seen.len(), needle).await;
+    }
+
+    /// Reads until the output from byte `from` on contains `needle`.
+    async fn read_until_from(&mut self, from: usize, needle: &str) {
         let read = async {
-            while !self.output().contains(needle) {
+            while !String::from_utf8_lossy(&self.seen[from..]).contains(needle) {
                 let mut chunk = [0; 4096];
                 let n = self.reader.read(&mut chunk).await.expect("read the pty");
                 assert_ne!(n, 0, "EOF before {needle:?}: {:?}", self.output());

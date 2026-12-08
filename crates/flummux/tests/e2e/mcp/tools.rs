@@ -4,7 +4,9 @@
 
 use tokio::time::timeout;
 
-use super::{SPLIT_FIRST, assert_made, assert_ok, assert_tool_error, start_session};
+use super::{
+    SPLIT_FIRST, assert_made, assert_ok, assert_tool_error, capture_showing, start_session,
+};
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
@@ -133,17 +135,7 @@ async fn typing_into_a_persons_pane_is_refused_and_types_nothing() {
         .run_in_pane_env(&["send-keys", "person-typed", "Enter"], Some("%0"))
         .await;
     assert!(status.success(), "{stderr}");
-    let reading = async {
-        loop {
-            let capture = h.script_ok(&["capture-pane", "-p", "-t", "work"]).await;
-            if capture.contains("person-typed") {
-                return capture;
-            }
-        }
-    };
-    let capture = timeout(GUARD, reading)
-        .await
-        .expect("the pane shows what the person typed in time");
+    let capture = capture_showing(&h, "person-typed").await;
     assert!(!capture.contains("agent-typed"), "{capture}");
 }
 
