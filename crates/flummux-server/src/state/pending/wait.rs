@@ -112,14 +112,14 @@ impl Wait {
     /// the command watched has left it. Reads the group from `pane` once,
     /// and schedules the next check if not.
     fn exit_due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> bool {
-        let Some(at) = self.next_check.filter(|at| *at <= now) else {
+        if self.next_check.is_none_or(|at| at > now) {
             return false;
-        };
+        }
         let group = pane.and_then(ProcessProbe::group);
         if self.exited(group) {
             return true;
         }
-        self.next_check = Some(at + EXIT_CHECK);
+        self.next_check = Some(now + EXIT_CHECK);
         false
     }
 

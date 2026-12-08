@@ -249,4 +249,36 @@ mod tests {
         assert_eq!(plain(&[b"\x1b[12\x18x", b"\x1b[3\x1ay"]), "xy");
         assert_eq!(plain(&[b"\x1b[1\x1b[2mz"]), "z");
     }
+
+    #[test]
+    fn an_escape_inside_a_string_that_does_not_end_it_starts_a_sequence() {
+        assert_eq!(plain(&[b"\x1b]0;a\x1b[1;2mz"]), "z");
+        assert_eq!(plain(&[b"\x1b]0;a\x1b[bz"]), "z");
+        assert_eq!(plain(&[b"\x1bPq\x1bcz"]), "z");
+        assert_eq!(plain(&[b"\x1b]0;a\x1b", b"\\z"]), "z");
+    }
+
+    #[test]
+    fn a_byte_past_0x7f_in_a_control_sequence_ends_it_and_is_text() {
+        assert_eq!(plain(&[b"\x1b[1\xc3\xa9x"]), "\u{e9}x");
+        assert_eq!(plain(&[b"\x1b[1\xc3", b"\xa9x"]), "\u{e9}x");
+        assert_eq!(plain(&[b"\x1b[1\xffx"]), "\u{fffd}x");
+    }
+
+    #[test]
+    fn a_four_byte_character_split_across_reads_is_whole() {
+        let smile = "\u{1f600}".as_bytes();
+        for first in 1..smile.len() {
+            for second in first..smile.len() {
+                let chunks = [&smile[..first], &smile[first..second], &smile[second..]];
+                assert_eq!(plain(&chunks), "\u{1f600}", "split at {first}, {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_carriage_return_ends_the_line_even_when_a_read_ends_after_it() {
+        assert_eq!(plain(&[b"a\r", b"b"]), "a\nb");
+        assert_eq!(plain(&[b"a\r", b"\x1b[0mb"]), "a\nb");
+    }
 }

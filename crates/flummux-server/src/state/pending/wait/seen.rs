@@ -149,12 +149,14 @@ mod tests {
     #[test]
     fn a_search_after_the_bound_sees_only_the_latest_64_kib() {
         let p = pattern("^a");
-        let mut seen = Seen::default();
-        seen.add("a");
-        seen.add(&"x".repeat(MAX_WAIT_TEXT - 1));
-        assert!(seen.found(&p));
-        seen.add("y");
-        assert!(!seen.found(&p), "the a left the kept text");
+        let mut whole = Seen::default();
+        whole.add("a");
+        whole.add(&"x".repeat(MAX_WAIT_TEXT - 1));
+        assert!(whole.found(&p), "the a is the first of the latest 64 KiB");
+        let mut past = Seen::default();
+        past.add("a");
+        past.add(&"x".repeat(MAX_WAIT_TEXT));
+        assert!(!past.found(&p), "the a left the kept text");
     }
 
     #[test]
