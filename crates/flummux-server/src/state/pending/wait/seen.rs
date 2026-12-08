@@ -188,24 +188,25 @@ mod tests {
         assert!(seen.found(&ok));
     }
 
-    #[test]
-    fn a_match_split_before_a_piece_of_64_kib_is_found() {
+    /// Whether `READY` is found once a search has seen `RE` and the next
+    /// piece is `ADY` and `filler` bytes.
+    fn ready_split_before(filler: usize) -> bool {
         let ready = pattern("READY");
         let mut seen = Seen::default();
         seen.add("RE");
         assert!(!seen.found(&ready));
-        seen.add(&format!("ADY{}", "x".repeat(MAX_WAIT_TEXT - 3)));
-        assert!(seen.found(&ready), "the RE searched before is the overlap");
+        seen.add(&format!("ADY{}", "x".repeat(filler)));
+        seen.found(&ready)
+    }
+
+    #[test]
+    fn a_match_split_before_a_piece_of_64_kib_is_found() {
+        assert!(ready_split_before(MAX_WAIT_TEXT - 3), "RE is the overlap");
     }
 
     #[test]
     fn a_match_split_before_a_piece_past_the_bound_is_not_found() {
-        let ready = pattern("READY");
-        let mut seen = Seen::default();
-        seen.add("RE");
-        assert!(!seen.found(&ready));
-        seen.add(&format!("ADY{}", "x".repeat(MAX_WAIT_TEXT)));
-        assert!(!seen.found(&ready), "the ADY left the kept text unsearched");
+        assert!(!ready_split_before(MAX_WAIT_TEXT), "ADY left unsearched");
     }
 
     #[test]
