@@ -2,7 +2,9 @@
 //! held until the person answers. Each is asked as a floating box on the
 //! attached client used most recently, one at a time and in arrival order,
 //! and is timed from when that client shows its box. A prompt shows every
-//! command whole: one too long for a box is denied without being asked.
+//! command whole: one too long for a box is denied without being asked. Its
+//! lines wrap by width alone ([`Wrap::Width`](crate::screen::Wrap::Width)),
+//! so no character is dropped and a space at a break starts the next row.
 
 use std::fmt;
 
@@ -282,7 +284,7 @@ impl State {
             "confirmation prompt put up"
         );
         let float = Float {
-            content: Content::new(TITLE, &body, Some(FOOTER)),
+            content: Content::new(TITLE, &body, Some(FOOTER)).wrapped_by_width(),
             keys: vec![ALLOW, DENY, ESCAPE],
             lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),

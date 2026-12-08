@@ -245,15 +245,46 @@ impl Line {
         self.text.truncate(at);
         std::mem::replace(self, rest).text
     }
+
+    /// Ends the line where it is, but for the spaces it ends with, which
+    /// stay as the start of the next line; a line of nothing but spaces
+    /// ends whole. Returns the finished line.
+    fn break_before_spaces(&mut self) -> String {
+        let kept = self.text.trim_end_matches(' ').len();
+        if kept == 0 {
+            return std::mem::take(self).text;
+        }
+        let spaces = self.text.split_off(kept);
+        let rest = Line {
+            width: spaces.len(),
+            text: spaces,
+            last_space: None,
+        };
+        std::mem::replace(self, rest).text
+    }
 }
 
-/// Breaks `text` into lines of at most `cols` columns. Each `\n` starts a
-/// line. Inside a paragraph a line breaks at its last space that keeps it
-/// within `cols`, and that space is dropped; a word longer than a line is
-/// broken at `cols`. A wide character is never split, and one wider than
+/// How [`wrap`] breaks a line too long for its columns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Wrap {
+    /// At the line's last space that keeps it within the columns, and that
+    /// space is dropped; a word longer than a line is broken where it
+    /// reaches the edge. For prose, where a break reads as a space.
+    #[default]
+    Words,
+    /// Where it reaches the edge, words or not, and no character is
+    /// dropped. The spaces at a break start the next row, so they show as
+    /// an indent: a row ends in a space only when it is all spaces. For
+    /// text whose every character counts, where a reader must tell
+    /// `/ tmp` from `/tmp` across a break.
+    Width,
+}
+
+/// Breaks `text` into lines of at most `cols` columns, as `how` says. Each
+/// `\n` starts a line. A wide character is never split, and one wider than
 /// `cols` becomes U+FFFD. With no columns there are no lines. An empty
 /// paragraph is an empty line.
-pub(crate) fn wrap(text: &str, cols: u16) -> Vec<String> {
+pub(crate) fn wrap(text: &str, cols: u16, how: Wrap) -> Vec<String> {
     let cols = usize::from(cols);
     let mut lines = Vec::new();
     if cols == 0 {
@@ -266,12 +297,15 @@ pub(crate) fn wrap(text: &str, cols: u16) -> Vec<String> {
                 w if w > cols => ('\u{FFFD}', 1),
                 w => (c, w),
             };
-            if c == ' ' && line.width + width > cols {
+            if how == Wrap::Words && c == ' ' && line.width + width > cols {
                 lines.push(std::mem::take(&mut line).text);
                 continue;
             }
             while line.width + width > cols {
-                lines.push(line.break_line());
+                lines.push(match how {
+                    Wrap::Words => line.break_line(),
+                    Wrap::Width => line.break_before_spaces(),
+                });
             }
             line.push(c, width);
         }

@@ -52,7 +52,7 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
     .max()
     .unwrap_or(1);
     let text_cols = u16::try_from(avail.min(wanted)).ok()?;
-    let mut lines = wrap(&content.body, text_cols);
+    let mut lines = wrap(&content.body, text_cols, content.wrap);
     if lines.is_empty() {
         lines.push(String::new());
     }

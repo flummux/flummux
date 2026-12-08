@@ -11,6 +11,7 @@ use flummux_protocol::{Size, TermModes};
 use crate::keys::{InputAction, Key, encode_key};
 use crate::model::is_hidden;
 use crate::render::{Panel, lay_out};
+use crate::screen::Wrap;
 
 /// The most boxes one client holds, counting the one on screen.
 pub(crate) const MAX_FLOATS: usize = 8;
@@ -36,6 +37,8 @@ pub(crate) struct Content {
     pub(crate) body: String,
     /// The text on the bottom edge, such as the keys that answer.
     pub(crate) footer: Option<String>,
+    /// How the body breaks a line too long for the box.
+    pub(crate) wrap: Wrap,
 }
 
 impl Content {
@@ -47,6 +50,16 @@ impl Content {
             title: safe(title, MAX_TITLE_CHARS, false),
             body: safe(body, MAX_BODY_CHARS, true),
             footer: footer.map(|f| safe(f, MAX_FOOTER_CHARS, false)),
+            wrap: Wrap::Words,
+        }
+    }
+
+    /// This content with its body wrapped by width alone, every character
+    /// kept ([`Wrap::Width`]), for a body whose every character counts.
+    pub(crate) fn wrapped_by_width(self) -> Content {
+        Content {
+            wrap: Wrap::Width,
+            ..self
         }
     }
 }
