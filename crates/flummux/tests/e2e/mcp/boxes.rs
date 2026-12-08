@@ -23,7 +23,8 @@ const PRESS_AGAIN: Duration = Duration::from_millis(100);
 const REQUEST_KILL: &str = "[agents]\nrequest = [\"pane.kill\"]\n";
 /// `[agents]` that asks the person before an agent types into their pane.
 const CONFIRM_INPUT: &str = "[agents]\ninput = \"confirm\"\n";
-/// Text an agent types into a person's pane: longer than the prompt quotes.
+/// Text an agent types into a person's pane: longer than an error quotes,
+/// yet shown whole by a prompt.
 const TYPED: &str = "agent-typed-0123456789-abcdefghij-klmnop";
 
 /// Reads until `term` shows a prompt holding each of `parts`, then waits
@@ -132,16 +133,25 @@ fn typing_into_p0() -> String {
 }
 
 #[tokio::test]
-async fn typing_into_a_persons_pane_asks_with_an_excerpt_and_y_types_it() {
+async fn typing_into_a_persons_pane_asks_with_the_whole_text_and_y_types_it() {
     let h = Harness::new("mcp-ask-type");
     let (mut term, mut bridge) = asked_agent(&h, CONFIRM_INPUT).await;
     let typing = bridge.start_call("send-keys", &typing_into_p0()).await;
-    let excerpt = format!("\"{}…\"", &TYPED[..32]);
-    prompt_shows(&mut term, &["send-keys", "%0", &excerpt]).await;
-    assert!(!term.output().contains(TYPED), "{:?}", term.output());
+    let whole = format!("\"{TYPED}\"");
+    prompt_shows(&mut term, &["send-keys", "%0", &whole]).await;
     term.write(b"y").await;
     assert_ok(&bridge.response(typing).await);
     capture_showing(&h, TYPED).await;
+}
+
+#[tokio::test]
+async fn typing_too_long_to_show_is_denied_without_a_prompt() {
+    let h = Harness::new("mcp-ask-long");
+    let (_term, mut bridge) = asked_agent(&h, CONFIRM_INPUT).await;
+    let long = "x".repeat(1024);
+    let typing = format!(r#"{{"target":"%0","keys":[{{"text":"{long}"}}]}}"#);
+    let too_long = "pane.input denied: too long to show the user in a prompt";
+    assert_tool_error(&bridge.call("send-keys", &typing).await, too_long);
 }
 
 #[tokio::test]

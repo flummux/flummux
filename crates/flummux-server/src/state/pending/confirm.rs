@@ -1,10 +1,10 @@
 //! Confirmations: an agent's commands that the policy asks the person about,
 //! held until the person answers. Each is asked as a floating box on the
 //! attached client used most recently, one at a time and in arrival order,
-//! and is timed from when its box is put on that client.
+//! and is timed from when that client shows its box. A prompt shows every
+//! command whole: one too long for a box is denied without being asked.
 
 use std::fmt;
-use std::time::Instant;
 
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget};
@@ -24,13 +24,17 @@ const REFUSED: &str = "the user refused it";
 const TIMED_OUT: &str = "the user did not answer within [agents] confirm-timeout";
 /// Why a confirmation is denied when its box closes unanswered.
 const UNANSWERED: &str = "the prompt closed before the user answered";
+/// Why a confirmation is denied when its prompt would not hold the whole of
+/// what it asks.
+const TOO_LONG: &str = "too long to show the user in a prompt";
+/// Why a confirmation is denied when its prompt does not fit the asked
+/// client's screen.
+const NO_ROOM: &str = "the prompt does not fit the user's screen";
 
 /// The title of the prompt.
 const TITLE: &str = "Confirm";
 /// The first line of the prompt's body.
 const HEADING: &str = "An agent asks to run:";
-/// Characters of the prompt's body kept free for its "…and N more" line.
-const MORE_ROOM: usize = 24;
 /// The keys the prompt names on its bottom edge.
 const FOOTER: &str = "y allow once · n or Esc deny";
 
@@ -68,18 +72,11 @@ struct Confirmation {
     kinds: Vec<CommandKind>,
     /// The number of its prompt, which the prompt's box carries.
     prompt: u64,
-    /// Where and until when its prompt is up; `None` while it waits its turn.
-    asked: Option<Asked>,
+    /// The client whose screen holds its prompt; `None` while it waits its
+    /// turn.
+    asked: Option<ClientId>,
     /// How its request is answered.
     then: Then,
-}
-
-/// A confirmation's prompt, put on a client.
-struct Asked {
-    /// The client whose screen holds the prompt.
-    client: ClientId,
-    /// When the person's time to answer runs out.
-    due: Instant,
 }
 
 impl fmt::Debug for Confirmation {
@@ -89,7 +86,7 @@ impl fmt::Debug for Confirmation {
             .field("commands", &self.commands)
             .field("kinds", &self.kinds)
             .field("prompt", &self.prompt)
-            .field("asked", &self.asked.as_ref().map(|asked| asked.client))
+            .field("asked", &self.asked)
             .finish_non_exhaustive()
     }
 }
@@ -102,10 +99,6 @@ impl Awaiting for Confirmation {
         }
     }
 
-    fn deadline(&self) -> Option<Instant> {
-        self.asked.as_ref().map(|asked| asked.due)
-    }
-
     fn end(self: Box<Self>, state: &mut State, _: Ticket, why: End) {
         let Confirmation {
             actor,
@@ -115,14 +108,12 @@ impl Awaiting for Confirmation {
             then,
             ..
         } = *self;
-        let client = asked.map(|asked| asked.client);
-        if let Some(client) = client {
+        if let Some(client) = asked {
             state.withdraw_float(client, |float| float.opener == Opener::Confirm(prompt));
         }
-        log_ended(&actor, &kinds, client, &why);
+        log_ended(&actor, &kinds, asked, &why);
         let text = match why {
             End::Gone => return,
-            End::Due => denial(&kinds, TIMED_OUT),
             other => other.to_string(),
         };
         then(state, Err(text));
@@ -172,7 +163,8 @@ impl State {
     /// Holds `commands`, which `actor` asked for as request `ticket` and
     /// the policy asked the person about for `kinds`, until the person
     /// answers; `then` answers the request. With no client attached to ask,
-    /// it is denied at once.
+    /// or when its prompt would not hold all of `commands`, it is denied at
+    /// once.
     pub(crate) fn confirm_later(
         &mut self,
         ticket: Ticket,
@@ -181,9 +173,18 @@ impl State {
         kinds: Vec<CommandKind>,
         then: Then,
     ) {
-        if self.most_recent_client().is_none() {
-            log_ended(&actor, &kinds, None, &NO_CLIENT);
-            then(self, Err(denial(&kinds, NO_CLIENT)));
+        let unasked = if self.most_recent_client().is_none() {
+            Some(NO_CLIENT)
+        } else if self
+            .prompt_body(&commands, &kinds, &self.asked_by(&actor))
+            .is_none()
+        {
+            Some(TOO_LONG)
+        } else {
+            None
+        };
+        if let Some(reason) = unasked {
+            self.deny_unasked(&actor, &kinds, then, reason);
             return;
         }
         let prompt = self.next_prompt;
@@ -202,8 +203,9 @@ impl State {
 
     /// Puts up the prompt of the oldest confirmation waiting its turn, when
     /// none is up, on the attached client used most recently. With no client
-    /// attached it is denied, and the next is tried; so is the next when a
-    /// prompt ends as it is put up, because it cannot show or is displaced.
+    /// attached, or when its prompt has grown too long since it was asked,
+    /// it is denied and the next is tried; so is the next when a prompt ends
+    /// as it is put up, because it cannot show or is displaced.
     /// It does nothing while the server is stopping.
     pub(crate) fn ask_next_confirmation(&mut self) {
         while !self.stopping
@@ -214,7 +216,7 @@ impl State {
         {
             let asked = match self.most_recent_client() {
                 Some(client) => self.put_up(client),
-                None => self.deny_waiting(),
+                None => self.deny_waiting(NO_CLIENT),
             };
             if !asked {
                 return;
@@ -224,8 +226,9 @@ impl State {
 
     /// Settles the confirmation whose prompt `prompt`, asked of `client`,
     /// ended as `ending`: `y` grants it, `n` or Escape refuses it, and any
-    /// other ending denies it, or answers `server exited` while the server
-    /// stops. Nothing for a prompt whose confirmation has already ended.
+    /// other ending denies it, saying why, or answers `server exited` while
+    /// the server stops. Nothing for a prompt whose confirmation has already
+    /// ended.
     pub(crate) fn prompt_ended(&mut self, prompt: u64, client: ClientId, ending: Ending) {
         let Some((_, confirmation)) = self
             .pending
@@ -247,21 +250,29 @@ impl State {
             }
             Ending::Answered(_) => Err(denial(&kinds, REFUSED)),
             _ if self.stopping => Err(SERVER_EXITED.to_owned()),
+            Ending::TimedOut => Err(denial(&kinds, TIMED_OUT)),
+            Ending::CannotShow => Err(denial(&kinds, NO_ROOM)),
             _ => Err(denial(&kinds, UNANSWERED)),
         };
         then(self, result);
     }
 
     /// Puts the oldest waiting confirmation's prompt on `client`, timed from
-    /// now. False when none waits.
+    /// when `client` shows it, which may be after a box already up there;
+    /// or denies it when its prompt would not hold all it asks. False when
+    /// none waits.
     fn put_up(&mut self, client: ClientId) -> bool {
-        let due = self.clock.now() + self.config.policy.confirm_timeout();
         let Some(waiting) = self.pending.find_mut(|c: &Confirmation| c.asked.is_none()) else {
             return false;
         };
-        waiting.asked = Some(Asked { client, due });
         let (actor, prompt) = (waiting.actor, waiting.prompt);
         let (commands, kinds) = (waiting.commands.clone(), waiting.kinds.clone());
+        let Some(body) = self.prompt_body(&commands, &kinds, &self.asked_by(&actor)) else {
+            return self.deny_waiting(TOO_LONG);
+        };
+        if let Some(waiting) = self.pending.find_mut(|c: &Confirmation| c.prompt == prompt) {
+            waiting.asked = Some(client);
+        }
         let agent = agent_of(&actor);
         tracing::info!(
             agent = agent.map(tracing::field::display),
@@ -270,64 +281,66 @@ impl State {
             %client,
             "confirmation prompt put up"
         );
-        let label = self.asked_by(&actor);
         let float = Float {
-            content: Content::new(
-                TITLE,
-                &self.prompt_body(&commands, &kinds, &label),
-                Some(FOOTER),
-            ),
+            content: Content::new(TITLE, &body, Some(FOOTER)),
             keys: vec![ALLOW, DENY, ESCAPE],
-            lasts: None,
+            lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),
         };
         self.open_float(client, float);
         true
     }
 
-    /// Denies the oldest waiting confirmation because no client is attached
-    /// to ask. False when none waits.
-    fn deny_waiting(&mut self) -> bool {
+    /// Denies the oldest waiting confirmation, unasked, for `reason`. False
+    /// when none waits.
+    fn deny_waiting(&mut self, reason: &'static str) -> bool {
         let Some((_, waiting)) = self
             .pending
             .take_first(|c: &Confirmation| c.asked.is_none())
         else {
             return false;
         };
-        log_ended(&waiting.actor, &waiting.kinds, None, &NO_CLIENT);
-        let text = denial(&waiting.kinds, NO_CLIENT);
-        (waiting.then)(self, Err(text));
+        let Confirmation {
+            actor, kinds, then, ..
+        } = *waiting;
+        self.deny_unasked(&actor, &kinds, then, reason);
         true
+    }
+
+    /// Denies the confirmation of `kinds` for `actor` for `reason`, without
+    /// asking: `then` answers its request.
+    fn deny_unasked(
+        &mut self,
+        actor: &Actor,
+        kinds: &[CommandKind],
+        then: Then,
+        reason: &'static str,
+    ) {
+        log_ended(actor, kinds, None, &reason);
+        then(self, Err(denial(kinds, reason)));
     }
 
     /// The prompt's body: one line per distinct description of `commands`,
     /// in order, under the heading, and last who asked, so that nothing of
-    /// flummux's follows the agent's own label. Lines that would not leave
-    /// room for who asked, within what a box keeps, are replaced by a count.
-    fn prompt_body(&self, commands: &[Command], kinds: &[CommandKind], asked_by: &str) -> String {
-        let asked = format!("Asked by {asked_by}");
-        let mut room = MAX_BODY_CHARS
-            .saturating_sub(HEADING.chars().count() + asked.chars().count() + MORE_ROOM + 3);
+    /// flummux's follows the agent's own label. `None` when it is longer
+    /// than a box keeps: `y` grants every command, so a prompt shows them
+    /// all whole or is not put up.
+    fn prompt_body(
+        &self,
+        commands: &[Command],
+        kinds: &[CommandKind],
+        asked_by: &str,
+    ) -> Option<String> {
         let mut lines = vec![HEADING.to_owned()];
-        let mut left_out = 0;
         for cmd in commands {
             let line = self.describe(cmd, kinds);
-            if lines[1..].contains(&line) {
-                continue;
-            }
-            match room.checked_sub(line.chars().count() + 1) {
-                Some(left) if left_out == 0 => {
-                    room = left;
-                    lines.push(line);
-                }
-                _ => left_out += 1,
+            if !lines[1..].contains(&line) {
+                lines.push(line);
             }
         }
-        if left_out > 0 {
-            lines.push(format!("…and {left_out} more"));
-        }
-        lines.push(asked);
-        lines.join("\n")
+        lines.push(format!("Asked by {asked_by}"));
+        let body = lines.join("\n");
+        (body.chars().count() <= MAX_BODY_CHARS).then_some(body)
     }
 
     /// Who `actor` is to a person: an agent's id and its label.
@@ -353,24 +366,112 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::{TOO_LONG, Then};
     use crate::command::{Command, CommandKind};
-    use crate::floating::{Content, MAX_BODY_CHARS};
-    use crate::model::PaneId;
-    use crate::state::harness::Harness;
+    use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
+    use crate::model::{ClientId, PaneId};
+    use crate::state::harness::{Harness, INPUT_BACKLOG, P0, agent};
+    use crate::state::pending::Ticket;
+
+    /// A message whose prompt body, asked by `7 agent`, is `chars` long.
+    fn message_of_body(h: &Harness, chars: usize) -> Command {
+        let shown = |text: String| Command::DisplayMessage {
+            client: ClientId(1),
+            text,
+        };
+        let kinds = [CommandKind::DisplayMessage];
+        let empty = h
+            .state
+            .prompt_body(&[shown(String::new())], &kinds, "7 agent");
+        let room = chars - empty.expect("an empty message fits").chars().count();
+        shown("x".repeat(room))
+    }
 
     #[test]
-    fn a_long_prompt_keeps_who_asked_and_counts_the_lines_it_left_out() {
+    fn a_prompt_holds_every_command_whole_or_is_not_made() {
         let h = Harness::safe();
-        let commands: Vec<Command> = (0..200)
+        let kinds = [CommandKind::DisplayMessage];
+        let full = message_of_body(&h, MAX_BODY_CHARS);
+        let body = h.state.prompt_body(&[full], &kinds, "7 agent");
+        let body = body.expect("a body as long as a box keeps is made");
+        assert_eq!(body.chars().count(), MAX_BODY_CHARS);
+        assert_eq!(Content::new("", &body, None).body, body, "nothing is cut");
+        assert_eq!(body.lines().last(), Some("Asked by 7 agent"));
+        let over = message_of_body(&h, MAX_BODY_CHARS + 1);
+        assert_eq!(h.state.prompt_body(&[over], &kinds, "7 agent"), None);
+
+        let kills: Vec<Command> = (0..200)
             .map(|n| Command::KillPane { pane: PaneId(n) })
             .collect();
-        let body = h
-            .state
-            .prompt_body(&commands, &[CommandKind::KillPane], "7 agent");
-        assert!(body.chars().count() <= MAX_BODY_CHARS, "{}", body.len());
-        assert_eq!(Content::new("", &body, None).body, body, "nothing is cut");
-        let lines: Vec<&str> = body.lines().collect();
-        assert_eq!(lines.last(), Some(&"Asked by 7 agent"));
-        assert!(lines[lines.len() - 2].starts_with("…and "), "{lines:?}");
+        let kill = [CommandKind::KillPane];
+        assert_eq!(h.state.prompt_body(&kills, &kill, "7 agent"), None);
+    }
+
+    /// How each confirmation held by [`confirm`] was answered: `Ok` for a
+    /// grant, else the denial's text.
+    type Answers = Arc<Mutex<Vec<Result<(), String>>>>;
+
+    /// Holds agent 7's `cmd` as request `id` for the person's answer.
+    fn confirm(h: &mut Harness, answers: &Answers, id: u64, cmd: Command, kind: CommandKind) {
+        let answers = Arc::clone(answers);
+        let then: Then = Box::new(move |_, result| {
+            answers.lock().unwrap().push(result.map(|_| ()));
+        });
+        let ticket = Ticket::agent(ClientId(9), id);
+        h.state
+            .confirm_later(ticket, agent(7), vec![cmd], vec![kind], then);
+    }
+
+    /// Typing `text` into `%0`.
+    fn typing(text: &str) -> Command {
+        Command::SendInput {
+            pane: P0,
+            bytes: text.as_bytes().to_vec(),
+            typed: true,
+        }
+    }
+
+    #[test]
+    fn a_prompt_grown_too_long_while_it_waited_is_denied_unasked() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some("zsh".to_owned());
+        let answers = Answers::default();
+        let kill = Command::KillPane { pane: P0 };
+        confirm(&mut h, &answers, 1, kill, CommandKind::KillPane);
+        let typed = typing("");
+        let label = h.state.asked_by(&agent(7));
+        let kinds = [CommandKind::SendInput];
+        let empty = h.state.prompt_body(&[typed], &kinds, &label).unwrap();
+        let filling = "x".repeat(MAX_BODY_CHARS - empty.chars().count());
+        confirm(
+            &mut h,
+            &answers,
+            2,
+            typing(&filling),
+            CommandKind::SendInput,
+        );
+        assert_eq!(h.state.floats_on(ClientId(1)).len(), 1, "the kill is asked");
+        assert!(
+            answers.lock().unwrap().is_empty(),
+            "the typing fits, so waits"
+        );
+
+        *h.foreground.lock().unwrap() = Some("zsh-but-longer".to_owned());
+        h.state
+            .end_shown_float(ClientId(1), Ending::Answered(super::DENY));
+        h.state.ask_next_confirmation();
+        let denied = |reason: &str| Err(format!("pane.input denied: {reason}"));
+        let answered = answers.lock().unwrap().clone();
+        assert_eq!(answered.get(1), Some(&denied(TOO_LONG)));
+        let prompts = h.state.floats_on(ClientId(1));
+        assert!(
+            !prompts
+                .iter()
+                .any(|float| matches!(float.opener, Opener::Confirm(_))),
+            "never asked"
+        );
+        assert!(h.state.pending.is_empty());
     }
 }

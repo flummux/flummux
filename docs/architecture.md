@@ -722,13 +722,14 @@ killing a session.
   See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action produces a warning whenever the config is loaded,
   unless `warning = false`. `request` asks for the user's confirmation: a
-  floating box on the client used last names the agent and the action, `y`
-  allows it once, and `n`, Escape, `confirm-timeout` or no attached client
-  refuses it. The action is checked again when it runs. `deny` refuses a kind
+  floating box on the client used last names the agent and the whole action,
+  never cut, `y` allows it once, and `n`, Escape, `confirm-timeout` (timed
+  from when the box shows) or no attached client refuses it. An action too
+  long to show in full in a box is refused without asking. The action is checked again when it runs. `deny` refuses a kind
   outright.
 - Agents may never run `config.reload` (`source-file`) unconfirmed, because a
   reload can change this policy. It is denied by default, `request` is
-  accepted (the prompt shows the end of the file's path) and `allow` is a
+  accepted (the prompt shows the file's full path) and `allow` is a
   config error.
 
 ### 2. Typing into panes
