@@ -7,7 +7,9 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use flummux_protocol::Size;
-use flummux_pty::{ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter};
+use flummux_pty::{
+    ForegroundProbe, PtyCommand, PtyReader, PtySize, PtyWriter, process_group_exists,
+};
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
@@ -89,6 +91,14 @@ pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// one `TIOCGPGRP` ioctl, which does not wait.
     fn group(&self) -> Option<u32>;
 
+    /// Whether the process group `group` still has a process in it, whether
+    /// or not it holds the foreground.
+    ///
+    /// Runs on the state task, so it must not wait. [`process_group_exists`]
+    /// makes one `kill` system call that sends no signal, which does not
+    /// wait.
+    fn group_exists(&self, group: u32) -> bool;
+
     /// The id of the process the pane started, or `None` when it is not
     /// known.
     fn pid(&self) -> Option<u32>;
@@ -111,6 +121,10 @@ impl ProcessProbe for PaneProcess {
 
     fn group(&self) -> Option<u32> {
         self.foreground.group()
+    }
+
+    fn group_exists(&self, group: u32) -> bool {
+        process_group_exists(group)
     }
 
     fn pid(&self) -> Option<u32> {

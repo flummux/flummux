@@ -11,8 +11,11 @@
 //! every [`EXIT_CHECK`] on the clock, one `TIOCGPGRP` ioctl a check, and
 //! never per turn of output. It watches the group in the foreground at the
 //! call. When that is the pane's own process, its shell, it watches the
-//! next group to take the foreground instead. A command that starts and
-//! ends between two checks is not seen.
+//! next group to take the foreground instead. Once the group watched has
+//! left the foreground, each check also asks whether it still exists, with
+//! one `kill` call that sends no signal, so a command suspended or sent to
+//! the background is not taken for one that exited. A command that starts
+//! and ends between two checks is not seen.
 //!
 //! The state task's work per wait per turn is in proportion to the bytes
 //! the turn fed: it never runs a pattern. With 32 waits on one pane, each
@@ -120,7 +123,8 @@ impl Wait {
             return false;
         }
         let group = pane.and_then(ProcessProbe::group);
-        if self.exited(group) {
+        let exists = |group| pane.is_some_and(|pane| pane.group_exists(group));
+        if self.exited(group, exists) {
             return true;
         }
         self.next_check = Some(now + EXIT_CHECK);
@@ -128,20 +132,24 @@ impl Wait {
     }
 
     /// Whether `group`, now in the foreground, means the command watched has
-    /// left it. A wait begun at the pane's own process first waits for
-    /// another group to take the foreground, then for that one to leave it.
-    fn exited(&mut self, group: Option<u32>) -> bool {
+    /// exited: it has left the foreground and its process group no longer
+    /// `exists`, so a command suspended or sent to the background is still
+    /// waited for. A wait begun at the pane's own process first waits for
+    /// another group to take the foreground, then for that one to exit.
+    fn exited(&mut self, group: Option<u32>, exists: impl Fn(u32) -> bool) -> bool {
         let Some(exit) = self.exit else {
             return false;
         };
-        if !exit.shell {
-            return group != Some(exit.group);
-        }
-        if let Some(command) = self.next_command {
-            return group != Some(command);
-        }
-        self.next_command = group.filter(|&group| group != exit.group);
-        false
+        let watched = if exit.shell {
+            let Some(command) = self.next_command else {
+                self.next_command = group.filter(|&group| group != exit.group);
+                return false;
+            };
+            command
+        } else {
+            exit.group
+        };
+        group != Some(watched) && !exists(watched)
     }
 
     /// Takes `bytes`, which one turn fed the pane at `now`, and returns the

@@ -83,6 +83,7 @@ pub(crate) struct Foreground {
     lookups: Arc<AtomicUsize>,
     group: Arc<Mutex<Option<u32>>>,
     group_lookups: Arc<AtomicUsize>,
+    alive: Arc<Mutex<Option<u32>>>,
 }
 
 impl Foreground {
@@ -101,6 +102,12 @@ impl Foreground {
         *self.group.lock().unwrap() = group;
     }
 
+    /// Has `group` be the one process group that exists, or none: every
+    /// other group is gone.
+    pub(crate) fn set_alive(&self, group: Option<u32>) {
+        *self.alive.lock().unwrap() = group;
+    }
+
     /// How many times any pane has been asked for its foreground process
     /// group.
     pub(crate) fn group_lookups(&self) -> usize {
@@ -111,8 +118,8 @@ impl Foreground {
 /// The process id every fake pane reports once it has started.
 pub(crate) const FIXED_PID: u32 = 4242;
 
-/// A probe that reports the name and group its test last set, and
-/// [`FIXED_PID`].
+/// A probe that reports the name, group and living group its test last
+/// set, and [`FIXED_PID`].
 #[derive(Debug, Default)]
 pub(crate) struct FixedProbe(pub(crate) Foreground);
 
@@ -125,6 +132,10 @@ impl ProcessProbe for FixedProbe {
     fn group(&self) -> Option<u32> {
         self.0.group_lookups.fetch_add(1, Ordering::Relaxed);
         *self.0.group.lock().unwrap()
+    }
+
+    fn group_exists(&self, group: u32) -> bool {
+        *self.0.alive.lock().unwrap() == Some(group)
     }
 
     fn pid(&self) -> Option<u32> {

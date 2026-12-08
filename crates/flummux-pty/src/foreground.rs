@@ -1,5 +1,6 @@
 //! Naming the process in a PTY's foreground.
 
+use rustix::io::Errno;
 use rustix::process::Pid;
 
 use crate::io::Master;
@@ -42,6 +43,18 @@ impl ForegroundProbe {
     }
 }
 
+/// Whether the process group `group` still has a process in it, as
+/// `kill(-group, 0)` says, which sends no signal: only "no such process"
+/// means it is gone, so a group whose processes this process may not signal
+/// still exists. A stopped job's group exists,
+/// and so does one whose last process has exited until its parent reaps it.
+pub fn process_group_exists(group: u32) -> bool {
+    let Some(pid) = i32::try_from(group).ok().and_then(Pid::from_raw) else {
+        return false;
+    };
+    rustix::process::test_kill_process_group(pid) != Err(Errno::SRCH)
+}
+
 #[cfg(target_os = "linux")]
 fn process_name(pid: i32) -> Option<String> {
     let comm = std::fs::read(format!("/proc/{pid}/comm")).ok()?;
@@ -72,4 +85,25 @@ fn name_from(bytes: &[u8]) -> Option<String> {
     let name = String::from_utf8_lossy(bytes);
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::CommandExt;
+
+    use super::*;
+
+    #[test]
+    fn a_living_group_exists_and_a_reaped_one_does_not() {
+        let own = rustix::process::getpgrp().as_raw_nonzero().get();
+        assert!(process_group_exists(u32::try_from(own).expect("positive")));
+        let mut child = std::process::Command::new("true")
+            .process_group(0)
+            .spawn()
+            .expect("spawns true");
+        let group = child.id();
+        child.wait().expect("reaped");
+        assert!(!process_group_exists(group));
+        assert!(!process_group_exists(0));
+    }
 }
