@@ -111,6 +111,7 @@ mod tests {
 
     use super::RENAME_DELAY;
     use crate::command::Axis;
+    use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, agent, human};
 
@@ -119,10 +120,25 @@ mod tests {
         h.state.render_dirty();
     }
 
+    /// A harness whose client views a session whose panes report `program`
+    /// as their foreground process.
+    fn viewing_running(program: &str) -> (Harness, OutboxReceiver) {
+        let (h, rx) = Harness::viewing(INPUT_BACKLOG);
+        *h.foreground.lock().unwrap() = Some(program.into());
+        (h, rx)
+    }
+
+    /// Like [`viewing_running`], once the active pane has printed, so a check
+    /// of the window's name is scheduled.
+    fn printed_while_running(program: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_running(program);
+        names_after(&mut h, b"x");
+        (h, rx)
+    }
+
     #[test]
     fn a_window_takes_its_active_pane_s_command_a_delay_after_output() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        *h.foreground.lock().unwrap() = Some("vim".into());
+        let (mut h, _rx) = viewing_running("vim");
         assert_eq!(h.state.next_deadline(), None, "no output, no check");
         names_after(&mut h, b"x");
         let due = h.state.now() + RENAME_DELAY;
@@ -192,9 +208,7 @@ mod tests {
 
     #[test]
     fn a_rename_while_a_check_is_due_wins() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        *h.foreground.lock().unwrap() = Some("vim".into());
-        names_after(&mut h, b"x");
+        let (mut h, _rx) = printed_while_running("vim");
         assert!(h.state.next_deadline().is_some());
         let rename = Command::RenameWindow {
             window: WindowId(0),
@@ -308,9 +322,7 @@ mod tests {
 
     #[test]
     fn a_reload_turns_automatic_renaming_off_and_on() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        *h.foreground.lock().unwrap() = Some("vim".into());
-        names_after(&mut h, b"x");
+        let (mut h, _rx) = printed_while_running("vim");
         h.state.apply_config(
             ServerConfig::resolve(
                 &flummux_config::parse("[options]\nautomatic-rename = false").unwrap(),

@@ -514,41 +514,35 @@ mod tests {
         assert!(!out.contains("\x1b[?25h"), "{out:?}");
     }
 
+    /// What `write` puts in a new buffer, as text.
+    fn written(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> String {
+        let mut out = Vec::new();
+        write(&mut out).expect("vec write cannot fail");
+        String::from_utf8(out).expect("painter emits utf-8")
+    }
+
     #[test]
     fn the_first_title_saves_the_hosts_and_teardown_restores_it() {
         let mut p = Painter::new();
-        let mut out = Vec::new();
-        p.set_title(&mut out, "a:0:vim").unwrap();
-        p.set_title(&mut out, "b").unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "\x1b[22;0t\x1b]0;a:0:vim\x07\x1b]0;b\x07"
-        );
-        let mut torn = Vec::new();
-        p.reset_modes(&mut torn).unwrap();
-        assert!(String::from_utf8(torn).unwrap().ends_with("\x1b[23;0t"));
-        let mut again = Vec::new();
-        p.reset_modes(&mut again).unwrap();
-        assert!(!String::from_utf8(again).unwrap().contains("\x1b[23;0t"));
+        let set = written(|out| {
+            p.set_title(out, "a:0:vim")?;
+            p.set_title(out, "b")
+        });
+        assert_eq!(set, "\x1b[22;0t\x1b]0;a:0:vim\x07\x1b]0;b\x07");
+        assert!(written(|out| p.reset_modes(out)).ends_with("\x1b[23;0t"));
+        assert!(!written(|out| p.reset_modes(out)).contains("\x1b[23;0t"));
     }
 
     #[test]
     fn a_title_never_writes_a_control_character() {
-        let mut out = Vec::new();
-        Painter::new()
-            .set_title(&mut out, "a\x07b\x1b]c\u{9b}d")
-            .unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "\x1b[22;0t\x1b]0;ab]cd\x07"
-        );
+        let out = written(|out| Painter::new().set_title(out, "a\x07b\x1b]c\u{9b}d"));
+        assert_eq!(out, "\x1b[22;0t\x1b]0;ab]cd\x07");
     }
 
     #[test]
     fn no_title_means_no_restore() {
-        let mut out = Vec::new();
-        Painter::new().reset_modes(&mut out).unwrap();
-        assert!(!String::from_utf8(out).unwrap().contains("\x1b[23;0t"));
+        let out = written(|out| Painter::new().reset_modes(out));
+        assert!(!out.contains("\x1b[23;0t"));
     }
 
     #[test]

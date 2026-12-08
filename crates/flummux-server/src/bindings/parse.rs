@@ -215,6 +215,23 @@ const fn joining(name: &'static str, alias: &'static str) -> Spec {
     )
 }
 
+/// A rename command known by the tmux word `alias`: a `-t` target and an
+/// optional `NAME`, which only a key can ask the person for.
+const fn renaming(
+    alias: &'static str,
+    name: &'static str,
+    build: fn(&Spec, &Scanned) -> Result<Binding, CommandLineError>,
+) -> Spec {
+    aliased(
+        alias,
+        Spec {
+            valued: &["-t"],
+            positionals: 1,
+            ..plain(name, Build::Fallible(build))
+        },
+    )
+}
+
 /// Every command a binding may name.
 const SPECS: [Spec; 34] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
@@ -300,38 +317,14 @@ const SPECS: [Spec; 34] = [
             )
         },
     ),
-    aliased(
-        "rename",
-        Spec {
-            valued: &["-t"],
-            positionals: 1,
-            ..plain(
-                "rename-session",
-                Build::Fallible(|_, s| {
-                    Ok(Binding::RenameSession {
-                        target: optional_target(s)?,
-                        name: s.positional.first().cloned(),
-                    })
-                }),
-            )
-        },
-    ),
-    aliased(
-        "renamew",
-        Spec {
-            valued: &["-t"],
-            positionals: 1,
-            ..plain(
-                "rename-window",
-                Build::Fallible(|_, s| {
-                    Ok(Binding::RenameWindow {
-                        target: optional_target(s)?,
-                        name: s.positional.first().cloned(),
-                    })
-                }),
-            )
-        },
-    ),
+    renaming("rename", "rename-session", |_, s| {
+        let (target, name) = rename_arguments(s)?;
+        Ok(Binding::RenameSession { target, name })
+    }),
+    renaming("renamew", "rename-window", |_, s| {
+        let (target, name) = rename_arguments(s)?;
+        Ok(Binding::RenameWindow { target, name })
+    }),
     fixed("kill-server", |_| Binding::KillServer),
     aliased(
         "breakp",
@@ -501,6 +494,16 @@ fn optional_target<T: FromStr<Err = TargetError>>(
     scanned: &Scanned,
 ) -> Result<Option<T>, CommandLineError> {
     Ok(scanned.value("-t").map(str::parse).transpose()?)
+}
+
+/// The `-t` target and the `NAME`, each if given, of a rename command.
+fn rename_arguments<T: FromStr<Err = TargetError>>(
+    scanned: &Scanned,
+) -> Result<(Option<T>, Option<String>), CommandLineError> {
+    Ok((
+        optional_target(scanned)?,
+        scanned.positional.first().cloned(),
+    ))
 }
 
 /// `select-pane -U|-D|-L|-R|-l` or `select-pane -t :.+|:.-`.
