@@ -390,6 +390,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
+                title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
                 floats: Floats::default(),

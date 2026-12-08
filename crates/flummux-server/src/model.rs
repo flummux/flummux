@@ -399,6 +399,8 @@ pub(crate) struct ClientEntry {
     /// The last frame handed to its outbox, which the next one is diffed
     /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
+    /// The last terminal title queued for it; `None` until one is.
+    pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
     /// The message on its bottom row.

@@ -7,7 +7,7 @@ use super::State;
 use crate::command::{
     CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
 };
-use crate::model::{PaneId, Session, SessionId, Window, WindowId};
+use crate::model::{Focus, PaneId, Session, SessionId, Window, WindowId};
 use crate::pty::ProcessProbe;
 
 /// The most rows one listing may have. It bounds how long a listing holds
@@ -203,6 +203,21 @@ impl State {
     pub(super) fn has_session(&self, session: SessionId) -> Result<Outcome, CommandError> {
         self.session(session)?;
         Ok(Outcome::SessionFound { session })
+    }
+
+    /// The row `list-panes` would give the pane `focus` names, with none of
+    /// the costly fields; `None` when it has gone.
+    pub(in crate::state) fn pane_row_of(&self, focus: Focus) -> Option<PaneRow> {
+        let session = self.sessions.get(&focus.session)?;
+        let window = session.windows.get(&focus.window)?;
+        let row = window_row(
+            &session_row(session, &self.attached_counts()),
+            session,
+            window,
+        );
+        pane_rows(&row, window, PaneFields::NONE, Some(focus.pane))
+            .into_iter()
+            .next()
     }
 
     /// Every session, ordered by name.

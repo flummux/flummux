@@ -98,6 +98,7 @@ impl State {
         for id in owed {
             self.send_host_modes(id);
         }
+        self.send_titles();
         let wanted: Vec<(ClientId, SessionId)> = self
             .clients
             .iter()
