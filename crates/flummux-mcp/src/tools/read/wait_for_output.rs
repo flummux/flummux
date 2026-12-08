@@ -13,8 +13,12 @@ pub(crate) struct Params {
     /// The pane to wait on, by its id, like "%3". Defaults to the pane this
     /// agent runs in.
     target: Option<String>,
-    /// A regular expression (Rust `regex` syntax, ASCII classes, at most 1,024
-    /// bytes) matched against what the pane prints from the call on.
+    /// A regular expression in `regex-lite` syntax, at most 1,024 bytes,
+    /// matched against what the pane prints from the call on. It is the Rust
+    /// `regex` crate's syntax with ASCII-only `\d`, `\s` and `\w`, no
+    /// `\p{...}` classes, case-insensitive matching for ASCII only, and no
+    /// class intersection (`&&`), difference (`--`) or symmetric difference
+    /// (`~~`).
     pattern: Option<String>,
     /// Seconds with nothing printed, from the call or the last output.
     /// Fractions are allowed: 0.001 to 600.
@@ -213,6 +217,7 @@ mod tests {
             .replace("\\n", " ");
         assert_eq!(MAX_WAIT_PATTERN, 1_024);
         assert!(schema.contains("at most 1,024 bytes"), "{schema}");
+        assert!(schema.contains("`regex-lite` syntax"), "{schema}");
         assert_eq!(MAX_WAIT_TEXT, 64 * 1024);
         assert!(WaitForOutput::DESCRIPTION.contains("64 KiB"));
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);

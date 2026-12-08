@@ -298,8 +298,8 @@ Nothing is undone: a pane that was starting still starts. Each agent may have
 at most 32 requests waiting. The 33rd fails with `too many requests waiting
 for a reply, at most 32 at once: cancel one or wait for one to be answered`.
 
-`wait-for-output` takes a `pattern` (a regular expression of at most 1,024
-bytes), `quiet` (seconds with nothing printed), `until_exit` (the command in
+`wait-for-output` takes a `pattern` (a regular expression in
+[`regex-lite`](https://docs.rs/regex-lite) syntax, at most 1,024 bytes), `quiet` (seconds with nothing printed), `until_exit` (the command in
 the foreground exits), and a `timeout` in seconds (default 30, at most 600).
 Give at least one of the first three. It returns `{ended, text, cut}`. `ended`
 is one of `pattern`, `quiet`, `exit`, `timeout` and `pane-closed`, and a
