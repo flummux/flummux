@@ -383,12 +383,6 @@ mod tests {
         assert_eq!(cells(&h), 5);
     }
 
-    /// Types `bytes` as client 1 and acts on what they decode to.
-    fn press(h: &mut Harness, bytes: &[u8]) {
-        let actions = h.state.feed_keys(ClientId(1), bytes);
-        drop(h.state.act_on(ClientId(1), actions));
-    }
-
     /// The box on client 1's screen.
     fn shown(h: &Harness) -> Option<&Shown> {
         h.state.clients[&ClientId(1)].floats.shown()
@@ -402,7 +396,7 @@ mod tests {
     /// 1's screen stays up and that nothing reached `%0`.
     fn assert_swallowed(h: &mut Harness, reads: &[&[u8]]) {
         for read in reads {
-            press(h, read);
+            h.press(1, read);
             assert!(shown(h).is_some(), "{read:?}");
         }
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
@@ -411,7 +405,7 @@ mod tests {
     /// Presses `read`, and asserts that it closed the box on client 1's
     /// screen and did not reach `%0`.
     fn assert_closes(h: &mut Harness, read: &[u8]) {
-        press(h, read);
+        h.press(1, read);
         assert!(shown(h).is_none(), "{read:?}");
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
@@ -429,11 +423,11 @@ mod tests {
     fn a_showing_box_swallows_the_key_that_closes_it() {
         let (mut h, _rx) = boxed(&[]);
         assert_closes(&mut h, b"x");
-        press(&mut h, b"y");
+        h.press(1, b"y");
         assert_eq!(h.typed(0), [b"y".to_vec()]);
 
         h.state.open_float(ClientId(1), float("q", &[], None));
-        press(&mut h, b"\x02c");
+        h.press(1, b"\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
     }
@@ -475,7 +469,7 @@ mod tests {
     fn a_burst_is_judged_key_by_key() {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
-        press(&mut h, b"y\x02c");
+        h.press(1, b"y\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
         assert_eq!(windows(&h), 2, "the chord after the answer ran");

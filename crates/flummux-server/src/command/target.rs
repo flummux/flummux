@@ -73,7 +73,8 @@ impl Command {
             Self::AttachClient { client, .. }
             | Self::DetachClient { client }
             | Self::ResizeClient { client, .. }
-            | Self::DisplayMessage { client, .. } => Some(CommandTarget::Client(*client)),
+            | Self::DisplayMessage { client, .. }
+            | Self::SwitchClient { client, .. } => Some(CommandTarget::Client(*client)),
             Self::NewSession { .. }
             | Self::SourceFile { .. }
             | Self::KillServer
@@ -125,6 +126,13 @@ mod tests {
                 Command::ResizeClient {
                     client,
                     size: Size::new(80, 24),
+                },
+                Some("client 3"),
+            ),
+            (
+                Command::SwitchClient {
+                    client,
+                    table: "t".into(),
                 },
                 Some("client 3"),
             ),
@@ -270,7 +278,7 @@ mod tests {
             read_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 30, "one case per command and scope");
+        assert_eq!(cases.len(), 31, "one case per command and scope");
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");

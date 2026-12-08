@@ -741,6 +741,7 @@ command line: see
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
+| `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has

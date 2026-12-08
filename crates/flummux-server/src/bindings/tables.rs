@@ -167,7 +167,7 @@ impl<'a> Builder<'a> {
             Table::Root => Ok(TableId::ROOT),
             Table::Named(name) => self.names.get(name).copied().ok_or_else(|| SettingsError {
                 at: spec.origin.to_string(),
-                message: format!("can't find key table: {name}"),
+                message: CommandError::KeyTableNotFound(name.clone()).to_string(),
             }),
         }
     }

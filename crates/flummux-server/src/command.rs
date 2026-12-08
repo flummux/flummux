@@ -345,6 +345,14 @@ pub enum Command {
     /// Stop the server: detach every attached client, hang up every pane's
     /// process and answer every reply still owed, as a SIGTERM does.
     KillServer,
+    /// Look up the next key a client types in a key table: `prefix`, `root`
+    /// or one declared under `[key-tables]`.
+    SwitchClient {
+        /// The client whose next key is looked up in `table`.
+        client: ClientId,
+        /// The name of the key table.
+        table: String,
+    },
 
     /// List every session, by name.
     ListSessions,

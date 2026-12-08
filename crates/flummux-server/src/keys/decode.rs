@@ -325,6 +325,23 @@ impl PrefixDecoder {
         typed.map(InputAction::Forward).into_iter().collect()
     }
 
+    /// Makes the next key typed be looked up in `table`, as after the prefix
+    /// for the prefix table, until it is typed or, for a table whose key
+    /// repeats, `repeat-time` after the last of them. The root table is where
+    /// keys are looked up between keys. A paste in progress is left alone.
+    /// The key that asked for the switch has ended by now, so no half-typed
+    /// key is lost with the repeat window dropped.
+    pub(crate) fn switch_table(&mut self, table: TableId) {
+        if matches!(self.state, State::Paste { .. }) {
+            return;
+        }
+        drop(self.reset());
+        if table != TableId::ROOT {
+            self.table = table;
+            self.state = State::AwaitKey;
+        }
+    }
+
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
         let state = std::mem::take(&mut self.state);
         if !matches!(state, State::Paste { .. }) && self.watch_paste_start(&state, byte, out) {
@@ -534,8 +551,13 @@ impl PrefixDecoder {
         }
     }
 
-    /// A byte typed straight after the prefix.
+    /// A byte typed where a key of `self.table` is due. The prefix always
+    /// wins in a key table other than the prefix table, as in tmux.
     fn after_prefix(&mut self, byte: u8, out: &mut Output<'_>) {
+        if self.table != TableId::PREFIX && out.keys.is_prefix(byte) {
+            self.press_prefix();
+            return;
+        }
         if byte == ESC {
             self.pending = Some(Pending::Key(self.table));
         }

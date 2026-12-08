@@ -11,6 +11,7 @@ mod focus;
 mod mouse;
 mod paste;
 mod root;
+mod tables;
 
 fn table() -> KeyTable {
     KeyTable::defaults()

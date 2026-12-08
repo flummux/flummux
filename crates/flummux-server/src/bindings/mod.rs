@@ -334,7 +334,6 @@ impl KeyTable {
 
     /// The table named `name`: `prefix`, `root` or one declared under
     /// `[key-tables]`.
-    #[cfg(test)]
     pub(crate) fn table_named(&self, name: &str) -> Option<TableId> {
         match name {
             "prefix" => Some(TableId::PREFIX),
