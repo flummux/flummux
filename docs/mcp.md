@@ -47,8 +47,11 @@ otherwise. Standard output carries only MCP.
 To see what the agent does, attach to the same server: `flummux attach`, with
 the same `-L` name if you gave one. A pane an agent created has a highlight
 border, and a pane an agent types into pulses for 3 seconds. The server logs
-one line in its log file for every command an agent runs, with the agent, its
-label, the kind, the target and whether it was allowed, denied or failed.
+at least one line in its log file for every command an agent runs, with the
+agent, its label, the kind, the target and whether it was allowed, denied or
+failed. A command that needs your confirmation logs "needs confirmation" when
+it asks, a "confirmation ended" line saying how it was answered and, if you
+allowed it, "allowed" when it runs.
 
 ## Targets and FLUMMUX_PANE
 
@@ -140,8 +143,10 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `kill-server` | `server.kill` | none | Denied |
 
 `display-message` shows on the bottom row of every client attached to the
-session, or in a box over the panes when the text is too long for the row. It
-and `detach-client` are errors when no client is attached.
+session, or in a box over the panes when the text is too long for the row.
+Control characters show as spaces, and bidirectional formatting and zero-width
+characters as U+FFFD, so the text cannot hide what it says. It and
+`detach-client` are errors when no client is attached.
 
 ## The [agents] policy
 
@@ -328,8 +333,18 @@ a sandbox keeps a shell off the socket. See
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls
   out of the kept 64 KiB in a flood may never be searched.
+- Searches of waits run at most 32 at once for one connection, and the server
+  does not bound them across connections: they share tokio's blocking pool
+  with pane starts and config loads, so many connections with costly patterns
+  can delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
 - A prompt is asked on one client and is not moved when that client leaves.
 - A reload to `request = ["pane.read"]` ends running waits, an agent's own
   panes included.
+- A paste that begins while the client has no focus can, once the client
+  attaches, be judged by where an earlier paste began. A start bracket split by `escape-time`
+  across reads can close a box that only shows and leave part of the bracket
+  in the pane; a box that asks is safe. A host that splits a paste so that `y`
+  is a read of its own between an injected end bracket and the next start
+  bracket answers the box.
 - The policy is not a sandbox.

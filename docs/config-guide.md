@@ -410,7 +410,7 @@ setting hides the message and not the risk.
 
 `request` and `"confirm"` mean "ask the user". When an agent runs a requested
 kind, or types into another's pane under `input = "confirm"`, flummux puts a
-prompt on the client you used last (typed on, or attached). It names the agent
+prompt on the client you used last (any input, or attaching). It names the agent
 and the action. Press `y` to allow that action once. Press `n` or Escape to
 refuse it. If you do not answer within `confirm-timeout` (30 seconds by
 default, counted from when the prompt is put on your client), it is refused.
