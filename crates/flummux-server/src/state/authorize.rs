@@ -106,13 +106,14 @@ impl State {
         }
     }
 
-    /// Asks the policy about `cmd` for `actor`: its own kind on the panes it
-    /// alters (every pane inside a session or window it kills or renames),
-    /// then the focus move it makes, then the unzoom that splitting,
-    /// resizing, killing or breaking out a pane causes, then the panes it
-    /// adds. Returns the kinds whose check asks the user, in that order and
-    /// without repeats; empty when every check allows. The only place the
-    /// server asks `policy`.
+    /// Asks the policy about `cmd` for `actor`: its own kind on the panes or
+    /// paste buffers it alters (every pane inside a session or window it
+    /// kills or renames), then the focus move it makes, then the unzoom that
+    /// splitting, resizing, killing or breaking out a pane causes, then what
+    /// it does with paste buffers and the clipboard besides, then the panes
+    /// it adds. Returns the kinds whose check asks the user, in that order
+    /// and without repeats; empty when every check allows. The only place
+    /// the server asks `policy`.
     ///
     /// # Errors
     ///
@@ -127,7 +128,7 @@ impl State {
         let checks = [
             Some((
                 cmd.kind(),
-                policy::check(policy, actor, cmd.kind(), self.target_owner(cmd)),
+                policy::check(policy, actor, cmd.kind(), self.target_owner(actor, cmd)),
             )),
             cmd.focus_kind()
                 .map(|kind| (kind, policy::check(policy, actor, kind, None))),
@@ -136,8 +137,12 @@ impl State {
                 (CommandKind::ZoomPane, verdict)
             }),
         ];
+        let side = self
+            .buffer_side_checks(cmd)
+            .into_iter()
+            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
         let mut asked = Vec::new();
-        for (kind, verdict) in checks.into_iter().flatten() {
+        for (kind, verdict) in checks.into_iter().flatten().chain(side) {
             if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
                 asked.push(kind);
             }
@@ -165,15 +170,16 @@ impl State {
         window.zoomed.then(|| self.owner_of(window.active))
     }
 
-    /// Who created every pane `cmd` alters, for the kinds whose policy
-    /// depends on it. There are three paths: a command whose
-    /// [`Command::target`] is a pane is judged by that pane's owner,
-    /// `ZoomPane`, whose target is a window, by [`Self::zoom_owner`] of the
-    /// panes the zoom changes, and the session and window kills and renames
-    /// by [`Self::session_owner`] or [`Self::window_owner`] of every pane
-    /// inside. A split has no owner here, because the pane it splits is not
-    /// altered.
-    fn target_owner(&self, cmd: &Command) -> Option<PaneOwner> {
+    /// Who created every pane `cmd` alters, or wrote every paste buffer it
+    /// reads or changes, for the kinds whose policy depends on it. There are
+    /// four paths: a command whose [`Command::target`] is a pane is judged
+    /// by that pane's owner, `ZoomPane`, whose target is a window, by
+    /// [`Self::zoom_owner`] of the panes the zoom changes, the session and
+    /// window kills and renames by [`Self::session_owner`] or
+    /// [`Self::window_owner`] of every pane inside, and the commands on paste
+    /// buffers alone by [`Self::buffer_owner`]. A split has no owner here,
+    /// because the pane it splits is not altered.
+    fn target_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
         match (cmd, cmd.target()) {
             (Command::SplitPane { .. }, _) => None,
             (Command::ZoomPane { window }, _) => Some(self.zoom_owner(*window)),
@@ -184,8 +190,80 @@ impl State {
                 Some(self.window_owner(*window))
             }
             (_, Some(CommandTarget::Pane(pane))) => Some(self.owner_of(pane)),
-            _ => None,
+            _ => self.buffer_owner(actor, cmd),
         }
+    }
+
+    /// Who wrote every paste buffer `cmd` reads or changes, for the commands
+    /// on paste buffers alone; `None` for any other command. A write to a
+    /// named buffer that does not exist is `actor`'s own, since it only adds,
+    /// but a new automatic buffer is a person's, since it becomes what a
+    /// person's `prefix ]` pastes next. A rename is `actor`'s own only when
+    /// the buffer it would replace is too, and a listing only when every
+    /// buffer is (or there is none). Any other buffer that does not exist
+    /// is a person's, so an agent probing names is refused by policy rather
+    /// than told what exists.
+    fn buffer_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
+        let owner = match cmd {
+            Command::SetBuffer {
+                name: Some(name), ..
+            } => self
+                .buffers
+                .find(name)
+                .map_or(actor.agent(), |buffer| buffer.writer),
+            Command::SetBuffer {
+                name: None, append, ..
+            } => self.writer_of(None).filter(|_| *append),
+            Command::RenameBuffer { name, new_name } => {
+                let renamed = self.writer_of(name.as_deref());
+                let replaced = self.buffers.find(new_name).map_or(renamed, |b| b.writer);
+                renamed.filter(|_| replaced == renamed)
+            }
+            Command::DeleteBuffer { name } => self.writer_of(name.as_deref()),
+            Command::ListBuffers => actor
+                .agent()
+                .filter(|agent| self.buffers.iter().all(|b| b.writer == Some(*agent))),
+            _ => return None,
+        };
+        Some(PaneOwner(owner))
+    }
+
+    /// The checks `cmd` needs besides its own kind: `client.clipboard` for a
+    /// [`Command::SetBuffer`] that sets a clipboard, and for a
+    /// [`Command::PasteBuffer`] `buffer.read` on the buffer it types, and
+    /// `buffer.write` on it too when it deletes it. A paste with no buffer
+    /// named and none to paste types nothing, so needs neither; a named
+    /// buffer that does not exist is a person's.
+    fn buffer_side_checks(&self, cmd: &Command) -> Vec<(CommandKind, Option<PaneOwner>)> {
+        match cmd {
+            Command::SetBuffer {
+                clipboard: Some(_), ..
+            } => vec![(CommandKind::ClientClipboard, None)],
+            Command::PasteBuffer { name, delete, .. } => {
+                let owner = match self.buffers.get(name.as_deref()) {
+                    Ok(None) => return Vec::new(),
+                    Ok(Some(buffer)) => Some(PaneOwner(buffer.writer)),
+                    Err(_) => Some(PaneOwner(None)),
+                };
+                let mut checks = vec![(CommandKind::BufferRead, owner)];
+                if *delete {
+                    checks.push((CommandKind::BufferWrite, owner));
+                }
+                checks
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Who wrote the paste buffer `name`, or with no name the newest
+    /// automatic one; `None` when a person or a pane's program did, or it
+    /// does not exist.
+    fn writer_of(&self, name: Option<&str>) -> Option<AgentId> {
+        self.buffers
+            .get(name)
+            .ok()
+            .flatten()
+            .and_then(|buffer| buffer.writer)
     }
 
     /// Who created every pane that zooming `window` changes. Zooming out

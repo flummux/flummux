@@ -33,8 +33,8 @@ pub(crate) enum Access {
     Safe,
     /// Denied unless the config allows it.
     Dangerous,
-    /// Allowed on panes the agent created, denied on others unless the config
-    /// allows it.
+    /// Allowed on panes the agent created (for the paste buffer kinds, on
+    /// buffers it wrote), denied on others unless the config allows it.
     OwnPanes,
     /// Governed by `[agents] input`, not by the lists.
     Input,
@@ -233,8 +233,9 @@ pub struct Denied {
     pub reason: &'static str,
 }
 
-/// The agent that created every pane a check is about. `None` when a person
-/// created one, two agents did, or the pane, window or session does not
+/// The agent that created every pane, or wrote every paste buffer, a check
+/// is about. `None` when a person (or, for a buffer, a pane's program) made
+/// one, two agents did, or the pane, window, session or buffer does not
 /// exist.
 ///
 /// A named type because `Option<Option<AgentId>>` trips
@@ -260,7 +261,8 @@ pub(crate) enum Verdict {
 /// not create under `[agents] input = "confirm"`, asks.
 ///
 /// `pane_owner` is `Some` for `SendInput` and every [`Access::OwnPanes`]
-/// kind, naming who created the panes the command is about.
+/// kind, naming who created the panes, or wrote the paste buffers, the
+/// command is about.
 pub(crate) fn check(
     policy: &Policy,
     actor: &Actor,

@@ -34,11 +34,13 @@ impl Command {
     /// The object this command acts on; `None` for a command that makes a
     /// new session, reloads the configuration, stops the server, lists
     /// everything or acts on paste buffers alone. A listing names the session
-    /// or window whose contents it lists, and a paste the pane it types into. `State::authorize` checks the owner of a
+    /// or window whose contents it lists, and a paste the pane it types into.
+    /// `State::authorize` checks the owner of a
     /// [`CommandTarget::Pane`] target, except for a split, judges
     /// `ZoomPane`, whose target is a window, by the owners of the panes the
-    /// zoom changes, and judges the session and window kills and renames by
-    /// the owners of every pane inside.
+    /// zoom changes, judges the session and window kills and renames by
+    /// the owners of every pane inside, and judges the commands on paste
+    /// buffers by who wrote the buffers they use.
     #[must_use]
     pub fn target(&self) -> Option<CommandTarget> {
         match self {

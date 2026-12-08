@@ -132,6 +132,9 @@ impl State {
 }
 
 #[cfg(test)]
+mod policy_tests;
+
+#[cfg(test)]
 mod tests {
     use flummux_config::{InputMode, SetClipboard};
     use flummux_protocol::{ServerMessage, Size};
@@ -143,7 +146,12 @@ mod tests {
 
     /// `set-buffer`, appending when `append`, and with `-w` from client
     /// `copy_to` when it is given.
-    fn writing(name: Option<&str>, text: &str, append: bool, copy_to: Option<u64>) -> Command {
+    pub(super) fn writing(
+        name: Option<&str>,
+        text: &str,
+        append: bool,
+        copy_to: Option<u64>,
+    ) -> Command {
         Command::SetBuffer {
             name: name.map(str::to_owned),
             text: text.to_owned(),
@@ -152,16 +160,16 @@ mod tests {
         }
     }
 
-    fn set(name: Option<&str>, text: &str) -> Command {
+    pub(super) fn set(name: Option<&str>, text: &str) -> Command {
         writing(name, text, false, None)
     }
 
-    fn copied(name: Option<&str>, text: &str, client: u64) -> Command {
+    pub(super) fn copied(name: Option<&str>, text: &str, client: u64) -> Command {
         writing(name, text, false, Some(client))
     }
 
     /// `paste-buffer` into `%pane`, each linefeed typed as a carriage return.
-    fn pasting(pane: u32, name: Option<&str>, delete: bool, bracket: bool) -> Command {
+    pub(super) fn pasting(pane: u32, name: Option<&str>, delete: bool, bracket: bool) -> Command {
         Command::PasteBuffer {
             pane: PaneId(pane),
             name: name.map(str::to_owned),
@@ -171,26 +179,26 @@ mod tests {
         }
     }
 
-    fn paste(pane: u32, name: Option<&str>, delete: bool) -> Command {
+    pub(super) fn paste(pane: u32, name: Option<&str>, delete: bool) -> Command {
         pasting(pane, name, delete, false)
     }
 
-    fn bracketed(pane: u32, name: Option<&str>) -> Command {
+    pub(super) fn bracketed(pane: u32, name: Option<&str>) -> Command {
         pasting(pane, name, false, true)
     }
 
-    fn list(h: &mut Harness) -> Vec<BufferRow> {
+    pub(super) fn list(h: &mut Harness) -> Vec<BufferRow> {
         match h.run(human(1), Command::ListBuffers) {
             Ok(Outcome::BuffersListed { rows }) => rows,
             other => panic!("not a listing: {other:?}"),
         }
     }
 
-    fn names(h: &mut Harness) -> Vec<String> {
+    pub(super) fn names(h: &mut Harness) -> Vec<String> {
         list(h).into_iter().map(|row| row.name).collect()
     }
 
-    fn clipboards(messages: Vec<ServerMessage>) -> Vec<String> {
+    pub(super) fn clipboards(messages: Vec<ServerMessage>) -> Vec<String> {
         messages
             .into_iter()
             .filter_map(|msg| match msg {
