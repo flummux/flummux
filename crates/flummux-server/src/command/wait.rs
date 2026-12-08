@@ -187,6 +187,17 @@ mod tests {
     }
 
     #[test]
+    fn the_syntax_is_regex_lites_as_the_tool_says() {
+        for refused in [r"[a-z&&[^aeiou]]", r"[a-z--b]", r"\p{L}"] {
+            let told = err(WaitPattern::new(refused));
+            assert!(told.starts_with("invalid pattern: "), "{refused}: {told}");
+        }
+        let ascii = WaitPattern::new(r"^\w+$").expect("compiles");
+        assert!(ascii.is_match_at("ok_1", 0));
+        assert!(!ascii.is_match_at("é", 0), "\\w is ASCII only");
+    }
+
+    #[test]
     fn patterns_are_equal_when_written_alike() {
         let ok = || WaitPattern::new("ok").expect("compiles");
         assert_eq!(ok(), ok());
