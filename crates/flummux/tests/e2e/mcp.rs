@@ -7,6 +7,7 @@ use tokio::time::timeout;
 
 use crate::harness::{GUARD, Harness, NEW_DETACHED, Terminal};
 
+mod boxes;
 mod tools;
 mod wait;
 
@@ -40,6 +41,22 @@ async fn attached_session(h: &Harness) -> Terminal {
     let mut term = h.run(&["attach"], &[]);
     term.read_until("READY").await;
     term
+}
+
+/// Captures `%0`, as a person would, until it shows `shown`, and returns
+/// the capture.
+async fn capture_showing(h: &Harness, shown: &str) -> String {
+    let reading = async {
+        loop {
+            let capture = h.script_ok(&["capture-pane", "-p", "-t", "%0"]).await;
+            if capture.contains(shown) {
+                return capture;
+            }
+        }
+    };
+    timeout(GUARD, reading)
+        .await
+        .unwrap_or_else(|_| panic!("%0 never showed {shown:?}"))
 }
 
 /// Asserts that `initialize`'s `response` names the server `flummux`.
