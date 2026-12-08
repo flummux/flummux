@@ -17,13 +17,15 @@ use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::settings::{LoadError, ServerConfig};
-use crate::state::State;
+use crate::state::{State, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
-/// `read_task`), so a flood fills the inbox only when more than `INBOX` panes
-/// print at once: a keystroke waits behind at most one read per pane with
-/// output.
+/// `read_task`), and a wait's search reports take at most one, because its
+/// matcher sends the next only after the last was taken. So a flood fills
+/// the inbox only when more than `INBOX` panes and waits report at once: a
+/// keystroke waits behind at most one read per pane with output and one
+/// search report per wait.
 pub(crate) const INBOX: usize = 1024;
 /// How many messages other than frames may queue for one client before more
 /// are refused; a client's frames take one slot (see `outbox`).
@@ -97,6 +99,9 @@ pub(crate) enum StateMsg {
         /// What names its foreground process, or why it did not start.
         result: Result<Box<dyn ProcessProbe>, SpawnError>,
     },
+    /// A wait's matcher found its pattern, or caught up after falling
+    /// behind.
+    WaitSearched(WaitReport),
     /// The server is stopping.
     Shutdown,
 }
@@ -343,6 +348,7 @@ fn drain_queued(
         let turned = state.has_backlog();
         if turned {
             state.take_turn();
+            run_effects(state, inbox);
             if state.deadline_due() {
                 continue;
             }

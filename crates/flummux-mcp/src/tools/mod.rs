@@ -410,6 +410,7 @@ mod tests {
     fn every_tool_declares_what_it_does() {
         let table = [
             ("capture-pane", Hints::READS),
+            ("wait-for-output", Hints::READS),
             ("list-sessions", Hints::READS),
             ("list-windows", Hints::READS),
             ("list-panes", Hints::READS),

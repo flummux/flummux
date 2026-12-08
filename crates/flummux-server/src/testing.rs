@@ -61,12 +61,15 @@ impl FakePane {
     }
 }
 
-/// What every fake pane reports as its foreground process, which the test
-/// may change at any time, and how many times a pane was asked.
+/// What every fake pane reports as its foreground process and process
+/// group, which the test may change at any time, and how many times a pane
+/// was asked for each.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Foreground {
     name: Arc<Mutex<Option<String>>>,
     lookups: Arc<AtomicUsize>,
+    group: Arc<Mutex<Option<u32>>>,
+    group_lookups: Arc<AtomicUsize>,
 }
 
 impl Foreground {
@@ -79,12 +82,24 @@ impl Foreground {
     pub(crate) fn lookups(&self) -> usize {
         self.lookups.load(Ordering::Relaxed)
     }
+
+    /// Has every pane report `group` as its foreground process group.
+    pub(crate) fn set_group(&self, group: Option<u32>) {
+        *self.group.lock().unwrap() = group;
+    }
+
+    /// How many times any pane has been asked for its foreground process
+    /// group.
+    pub(crate) fn group_lookups(&self) -> usize {
+        self.group_lookups.load(Ordering::Relaxed)
+    }
 }
 
 /// The process id every fake pane reports once it has started.
 pub(crate) const FIXED_PID: u32 = 4242;
 
-/// A probe that reports the name its test last set, and [`FIXED_PID`].
+/// A probe that reports the name and group its test last set, and
+/// [`FIXED_PID`].
 #[derive(Debug, Default)]
 pub(crate) struct FixedProbe(pub(crate) Foreground);
 
@@ -92,6 +107,11 @@ impl ProcessProbe for FixedProbe {
     fn command(&self) -> Option<String> {
         self.0.lookups.fetch_add(1, Ordering::Relaxed);
         self.0.lock().unwrap().clone()
+    }
+
+    fn group(&self) -> Option<u32> {
+        self.0.group_lookups.fetch_add(1, Ordering::Relaxed);
+        *self.0.group.lock().unwrap()
     }
 
     fn pid(&self) -> Option<u32> {

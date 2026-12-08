@@ -736,4 +736,5 @@ mod scripting;
 mod session;
 mod spawn;
 mod sync;
+mod wait;
 mod wire;

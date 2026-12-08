@@ -262,8 +262,8 @@ else its default.
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
-Each of your tools is named after its command, plus `zoom-pane` and
-`scroll-pane`. `source-file` is denied until the confirmation prompt exists.
+Each of your tools is named after its command, plus `zoom-pane`,
+`scroll-pane` and `wait-for-output` (a `pane.read`). `source-file` is denied until the confirmation prompt exists.
 
 `pane.zoom` is judged by the panes the zoom hides or reveals, not by the pane
 it zooms: to zoom in you need to have created every pane the zoom hides (in a

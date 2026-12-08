@@ -166,6 +166,7 @@ async fn tools_list_shows_every_tool_with_its_schema() {
         "kill-server",
         "capture-pane",
         "list-panes",
+        "wait-for-output",
     ] {
         assert!(
             tools.iter().any(|tool| tool.name == name),

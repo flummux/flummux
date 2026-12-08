@@ -71,8 +71,8 @@ impl SpawnSpec {
     }
 }
 
-/// Names the process in a pane's foreground, and the process the pane
-/// started. A trait so state tests can say what a pane is running.
+/// Names the process in a pane's foreground and its process group, and the
+/// process the pane started. A trait so state tests can say what a pane is running.
 pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// The name of the foreground process group's leader, or `None` when it
     /// cannot be read.
@@ -81,6 +81,13 @@ pub(crate) trait ProcessProbe: Send + fmt::Debug {
     /// a `TIOCGPGRP` ioctl and reads the name from procfs (Linux) or
     /// `proc_name(3)` (macOS), none of which waits on I/O.
     fn command(&self) -> Option<String>;
+
+    /// The id of the foreground process group, or `None` when it cannot be
+    /// read.
+    ///
+    /// Runs on the state task, so it must not wait. [`ForegroundProbe`] makes
+    /// one `TIOCGPGRP` ioctl, which does not wait.
+    fn group(&self) -> Option<u32>;
 
     /// The id of the process the pane started, or `None` when it is not
     /// known.
@@ -100,6 +107,10 @@ struct PaneProcess {
 impl ProcessProbe for PaneProcess {
     fn command(&self) -> Option<String> {
         self.foreground.command()
+    }
+
+    fn group(&self) -> Option<u32> {
+        self.foreground.group()
     }
 
     fn pid(&self) -> Option<u32> {

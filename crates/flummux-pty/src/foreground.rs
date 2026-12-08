@@ -1,8 +1,10 @@
 //! Naming the process in a PTY's foreground.
 
+use rustix::process::Pid;
+
 use crate::io::Master;
 
-/// Reads the name of the process group that is in the foreground of a PTY,
+/// Reads which process group is in the foreground of a PTY, and its name,
 /// as tmux's `#{pane_current_command}` does.
 #[derive(Debug)]
 pub struct ForegroundProbe {
@@ -23,8 +25,20 @@ impl ForegroundProbe {
     /// to UTF-8 (a character the cut split becomes `\u{FFFD}`, which can make
     /// the string longer than the cut) and stripped of surrounding whitespace.
     pub fn command(&self) -> Option<String> {
-        let group = rustix::termios::tcgetpgrp(self.master.get_ref()).ok()?;
-        process_name(group.as_raw_nonzero().get())
+        process_name(self.leader()?.as_raw_nonzero().get())
+    }
+
+    /// The id of the foreground process group, or `None` when the terminal
+    /// has none or it cannot be read. It is the id of the group's leader:
+    /// the PTY's child leads its own group, so while it holds the
+    /// foreground this is its pid.
+    pub fn group(&self) -> Option<u32> {
+        u32::try_from(self.leader()?.as_raw_nonzero().get()).ok()
+    }
+
+    /// The foreground process group's id, which is its leader's pid.
+    fn leader(&self) -> Option<Pid> {
+        rustix::termios::tcgetpgrp(self.master.get_ref()).ok()
     }
 }
 

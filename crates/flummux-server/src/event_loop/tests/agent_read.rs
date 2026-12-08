@@ -8,7 +8,6 @@ use flummux_protocol::{
 use super::agent::split;
 use super::wire::Wire;
 use super::*;
-use crate::command::{Actor, Command};
 
 /// What a capture of a pane the agent may not read is refused with.
 const NOT_YOURS: &str = "pane.read denied: agents may not read a pane they did not create \
@@ -101,11 +100,7 @@ impl Shelf {
 
     /// Has the person close `pane`.
     fn kill(&mut self, pane: u32) {
-        let person = Actor::Human {
-            client: ClientId(PERSON),
-        };
-        let kill = Command::KillPane { pane: PaneId(pane) };
-        assert!(self.wire.state.dispatch(&person, kill).is_ok());
+        self.wire.close(PERSON, pane);
     }
 }
 

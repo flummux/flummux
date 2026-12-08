@@ -60,6 +60,20 @@ By default:
   panes still starting, waits, confirmations). Past that its requests are
   refused until it cancels one or one is answered, so one agent cannot make
   the server hold replies without bound.
+- Agents may wait on what their own panes print (the `wait-for-output` tool),
+  and with `allow = ["pane.read"]` on any pane. A wait reads the pane, so it
+  is judged as `pane.read`, like a capture. It reads everything the pane
+  prints for up to ten minutes. Its reply holds at most the latest 64 KiB of
+  what the pane printed after the call, as plain text. Its pattern is at most
+  1,024 bytes, compiled once within a bounded size, and searched on
+  background threads, one search at a time for each wait. A costly pattern
+  never holds up the state task, but its searches use CPU: an agent's waits
+  can run up to 32 at once, each taking up to about a second, and they share
+  the blocking thread pool with pane starts and config loads. When a pane prints faster than a pattern is searched, text that
+  leaves the kept 64 KiB may never be searched; once output pauses, the
+  latest 64 KiB always has been. A reload that no longer allows a running
+  wait ends it with the denial a new wait would get, and discards what it
+  had read.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, or kill or rename a
   session or window holding one, they did not create, show messages on a

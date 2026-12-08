@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 
-use super::{PaneRow, PaneScope, SessionRow, WindowRow, WindowScope};
+use super::{ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow, WindowScope};
 use crate::bindings::TargetError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
-use flummux_protocol::excerpt;
+use flummux_protocol::{MAX_WAIT_PATTERN, WAIT_MS_RANGE, excerpt};
 
 /// The most bytes of text one read may print: a quarter of
 /// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
@@ -124,6 +124,15 @@ pub enum Outcome {
     PaneCaptured {
         /// One string per line, without its line ending.
         lines: Vec<String>,
+    },
+    /// A wait on a pane's output began; its reply comes once it ends.
+    WaitStarted {
+        /// The pane it watches.
+        pane: PaneId,
+        /// What ends it.
+        until: WaitFor,
+        /// The foreground it watches for an exit, when it ends on one.
+        exit: Option<ExitWatch>,
     },
 }
 
@@ -241,6 +250,32 @@ pub enum CommandError {
         /// How to choose fewer lines.
         narrow: &'static str,
     },
+
+    /// A wait's timeout or quiet time is outside
+    /// [`WAIT_MS_RANGE`](flummux_protocol::WAIT_MS_RANGE).
+    #[error("{what} must be {} to {} ms, not {ms}", WAIT_MS_RANGE.start(), WAIT_MS_RANGE.end())]
+    WaitTimeOutOfRange {
+        /// Which time: `timeout` or `quiet`.
+        what: &'static str,
+        /// The milliseconds asked for.
+        ms: u32,
+    },
+    /// A wait's pattern is over
+    /// [`MAX_WAIT_PATTERN`](flummux_protocol::MAX_WAIT_PATTERN) bytes.
+    #[error("pattern too long: {bytes} bytes, at most {MAX_WAIT_PATTERN}")]
+    WaitPatternTooLong {
+        /// The pattern's length.
+        bytes: usize,
+    },
+    /// A wait's pattern is not a regular expression, or compiles too large.
+    /// The message is the compiler's, which quotes none of the pattern.
+    #[error("invalid pattern: {0}")]
+    InvalidWaitPattern(String),
+    /// A wait that ends on an exit could not read which process group is in
+    /// the pane's foreground: its process has not started, or the read
+    /// failed.
+    #[error("can't tell what runs in {0}'s foreground")]
+    ForegroundUnknown(PaneId),
 }
 
 #[cfg(test)]

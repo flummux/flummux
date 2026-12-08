@@ -177,9 +177,7 @@ impl State {
 
     /// The name of the process in `pane`'s foreground, if it can be read.
     pub(crate) fn pane_command(&self, pane: PaneId) -> Option<String> {
-        let loc = self.locate(pane)?;
-        let window = self.sessions.get(&loc.session)?.windows.get(&loc.window)?;
-        window.panes.get(&pane)?.handle.probe.as_ref()?.command()
+        self.probe(pane)?.command()
     }
 
     /// The binding that runs for `binding` when a client is looking at

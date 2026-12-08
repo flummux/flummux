@@ -13,11 +13,13 @@ pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{CommandError, Outcome};
 pub use rows::{PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
+pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
 mod kind;
 mod outcome;
 mod rows;
 mod target;
+mod wait;
 
 /// How a split arranges its two panes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -373,5 +375,12 @@ pub enum Command {
         range: CaptureRange,
         /// Whether to write colours and attributes as escape sequences.
         escapes: bool,
+    },
+    /// Wait for a pane's output; judged as reading it.
+    WaitPane {
+        /// The pane to watch.
+        pane: PaneId,
+        /// What ends the wait.
+        until: WaitFor,
     },
 }

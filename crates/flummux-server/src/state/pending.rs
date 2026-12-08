@@ -12,6 +12,7 @@
 //! kinds and a new kind changes nothing here.
 
 mod start;
+mod wait;
 
 use std::any::Any;
 use std::fmt;
@@ -24,6 +25,7 @@ use super::reload::SERVER_EXITED;
 use crate::model::{ClientId, PaneId};
 
 pub(crate) use start::{Start, StartReply};
+pub(crate) use wait::{Matcher, WaitReport};
 
 /// The most entries one agent connection may hold (ruling Q1).
 pub(crate) const MAX_PENDING: usize = 32;
@@ -189,6 +191,37 @@ impl PendingReplies {
             return None;
         };
         Some((ticket, found))
+    }
+
+    /// Takes every entry of kind `T` that `wanted` picks, in arrival order.
+    /// `wanted` is asked once of each entry of kind `T`, in that order.
+    pub(crate) fn take_each<T: Awaiting>(
+        &mut self,
+        mut wanted: impl FnMut(&T) -> bool,
+    ) -> Vec<(Ticket, Box<T>)> {
+        let mut taken = Vec::new();
+        for (ticket, entry) in std::mem::take(&mut self.entries) {
+            let any: &dyn Any = entry.as_ref();
+            if any.downcast_ref::<T>().is_some_and(&mut wanted) {
+                let any: Box<dyn Any> = entry;
+                if let Ok(found) = any.downcast::<T>() {
+                    taken.push((ticket, found));
+                } else {
+                    tracing::warn!(?ticket, "a pending reply changed kind while taken");
+                }
+            } else {
+                self.entries.push((ticket, entry));
+            }
+        }
+        taken
+    }
+
+    /// Every entry of kind `T`, in arrival order, for changing.
+    pub(crate) fn each_mut<T: Awaiting>(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.iter_mut().filter_map(|(_, entry)| {
+            let any: &mut dyn Any = entry.as_mut();
+            any.downcast_mut::<T>()
+        })
     }
 
     /// The earliest deadline of any entry.

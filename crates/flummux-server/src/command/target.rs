@@ -48,7 +48,8 @@ impl Command {
             | Self::KillPane { pane }
             | Self::BreakPane { pane, .. }
             | Self::ScrollPane { pane, .. }
-            | Self::CapturePane { pane, .. } => Some(CommandTarget::Pane(*pane)),
+            | Self::CapturePane { pane, .. }
+            | Self::WaitPane { pane, .. } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
             | Self::ZoomPane { window }
             | Self::KillWindow { window }
@@ -94,7 +95,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope,
+        WindowTarget,
     };
 
     type Cases = Vec<(Command, Option<&'static str>)>;
@@ -249,6 +251,13 @@ mod tests {
                 },
                 Some("%2"),
             ),
+            (
+                Command::WaitPane {
+                    pane: PaneId(2),
+                    until: WaitFor::from_wire(None, None, true, 1_000).expect("in bounds"),
+                },
+                Some("%2"),
+            ),
         ]
     }
 
@@ -261,7 +270,7 @@ mod tests {
             read_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 29, "one case per command and scope");
+        assert_eq!(cases.len(), 30, "one case per command and scope");
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");

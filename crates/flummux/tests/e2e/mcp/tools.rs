@@ -8,7 +8,7 @@ use super::{SPLIT_FIRST, assert_made, assert_tool_error, start_session};
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 23] = [
+const TOOLS: [&str; 24] = [
     "break-pane",
     "capture-pane",
     "detach-client",
@@ -31,6 +31,7 @@ const TOOLS: [&str; 23] = [
     "send-keys",
     "source-file",
     "split-window",
+    "wait-for-output",
     "zoom-pane",
 ];
 /// What the default `[agents] input` tells an agent typing into a pane it

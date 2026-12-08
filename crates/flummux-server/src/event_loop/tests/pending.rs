@@ -1,7 +1,6 @@
 //! Replies the state answers later than their request arrived, through the
-//! wire path: an entry its pane's closing ends, the wait, which the server
-//! does not answer yet, an agent's `Cancel`, and the bound on how many
-//! replies one agent may have waiting.
+//! wire path: an entry its pane's closing ends, an agent's `Cancel`, and
+//! the bound on how many replies one agent may have waiting.
 
 use flummux_protocol::{AgentReply, AgentRequest, PanesOf};
 
@@ -76,21 +75,7 @@ fn an_entry_whose_pane_exits_is_ended() {
         result: Err("probe: %0 closed".to_owned()),
     };
     assert_eq!(wire.queued(AGENT), [ended]);
-    assert!(wire.state.pending.is_empty());
-}
-
-#[test]
-fn a_wait_is_not_supported_yet() {
-    let mut wire = scene();
-    let wait = AgentRequest::WaitPane {
-        pane: None,
-        pattern: None,
-        quiet_ms: None,
-        until_exit: false,
-        timeout_ms: 1000,
-    };
-    let unsupported = "this flummux server does not support this request yet";
-    assert_eq!(wire.ask(AGENT, 1, wait), Err(unsupported.to_owned()));
+    wire.settled();
 }
 
 #[test]
@@ -105,7 +90,7 @@ fn cancelling_a_start_answers_it_at_once_and_the_pane_still_starts() {
     assert_eq!(wire.queued(AGENT), [], "nothing more for the split");
     assert_eq!(wire.started(), 2, "%1 started");
     assert_eq!(pane_ids(&mut wire, 3), [0, 1], "%1 is still there");
-    assert!(wire.state.pending.is_empty());
+    wire.settled();
 }
 
 #[test]
@@ -124,7 +109,7 @@ fn cancelling_what_is_not_waiting_only_answers_done() {
     wire.request(OUTSIDER, cancel(1, 1));
     let not_an_agent = reply(1, Err("not an agent: send AgentHello first".to_owned()));
     assert_eq!(wire.queued(OUTSIDER), [not_an_agent]);
-    assert!(wire.state.pending.is_empty());
+    wire.settled();
 }
 
 #[test]
@@ -138,7 +123,7 @@ fn a_request_reusing_a_waiting_id_is_refused_before_it_runs() {
     assert_eq!(wire.started(), 2, "the second split made no pane");
     let once = [created(1, 1)];
     assert_eq!(wire.queued(AGENT), once, "the waiting one is answered once");
-    assert!(wire.state.pending.is_empty());
+    wire.settled();
 }
 
 #[test]

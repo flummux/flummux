@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane` and the three listings. Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output` and the three listings. Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -467,6 +467,31 @@ state and exits, and the thread ends with the process.
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
   stops. When its connection goes it is dropped.
+- An agent's wait is matched off the state task. A search can cost far
+  more than the text it reads, and the agent chooses both the pattern and,
+  in a pane of its own, the text. So each turn the state task only strips
+  what the pane printed to plain text, keeps the latest 64 KiB for the
+  reply and hands the turn's text to the wait's matcher without waiting.
+  The matcher searches each piece it is handed together with the 4 KiB
+  before it, so a match that a turn's end cut in two is found if it is at
+  most that long, and a longer one that spans turns is not. The matcher
+  runs each search on tokio's blocking pool, one at a time, and sends a match to the state task as a message. When
+  it falls behind, the state task stops handing it text until it catches up, and then hands it
+  the kept text to search afresh. So once output pauses the pattern has
+  been searched against the latest 64 KiB, but text that left them during a
+  flood may never be searched. A match that arrives after quiet, the
+  timeout or the pane closing has ended the wait is ignored. The state task
+  does bounded work per turn for each wait: in proportion to the bytes the
+  turn fed, never a search. With 32 waits on one pane, each with a
+  1,024-byte pattern and 64 KiB already kept, a turn of 4 KiB costs about
+  0.6 ms more than with no wait and one of 64 KiB about 9 ms more (about
+  4.5 ns a byte for each wait, on an Apple M2 in a release build). One
+  search of such a pattern over 1 KiB of text built to defeat it takes
+  about 13 ms, which is why searches never run on the state task. Quiet and
+  the timeout are deadlines on the server's clock, and a wait that ends on
+  an exit reads its pane's foreground process group every 100 ms on the
+  same clock, never per turn of output. A command that starts and ends
+  between two checks is missed.
 - Pane input. What is typed into a pane (keys, pastes, `send-keys`, an agent's
   input) waits in the pane's input queue for its writer task, up to 16 MiB
   (`INPUT_BACKLOG`, the largest message); a write that would not fit is refused
@@ -603,8 +628,9 @@ over the Unix socket. A build without the `mcp` feature has no bridge (see [The
 - Calls overlap: each reply carries its request's id. Only a capture or a
   listing holds the connection, until its reply is written, even while a
   prompt asks to confirm it. Any other request whose reply waits (a new
-  pane's start, a wait, a confirmation) does not, so other calls and cancels
-  get through.
+  pane's start, a wait for a pane's output, a confirmation) does not, so
+  other calls and cancels get through, and a wait of minutes holds neither
+  the connection nor the reader.
 - When the agent host cancels a call, the bridge sends `Cancel` with its id.
   A reply still waiting is answered `request cancelled` at once. What the
   request started carries on: a new pane still starts. A cancel of a request
@@ -673,7 +699,7 @@ killing a session.
   `session.new`, `pane.split`, `window.new` and `server.list` (the lists and
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` (the
-  `capture-pane` read) and `pane.zoom`, and `session.kill`, `window.kill`,
+  `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`, `window.kill`,
   `session.rename` and `window.rename` on every pane inside (as above).
   Dangerous: `client.attach`, `client.detach`, `client.resize`, `pane.focus`,
   `window.focus`, `client.message` and `server.kill`. A `break-pane` that moves

@@ -60,15 +60,17 @@ impl State {
         !self.backlogs.is_empty()
     }
 
-    /// Feeds one turn of `backlog`, and queues it for another turn if it
-    /// has output left.
+    /// Feeds one turn of `backlog`, tells the waits on its pane what the turn
+    /// fed, and queues it for another turn if it has output left.
     fn feed_backlog(&mut self, mut backlog: Backlog) {
         let Some(consumed) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
             // Output can race the pane's removal; there is nothing to draw.
             tracing::debug!(pane = %backlog.pane, "output from an unknown pane dropped");
             return;
         };
-        backlog.fed += consumed;
+        let fed = backlog.fed + consumed;
+        self.waits_saw(backlog.pane, &backlog.bytes[backlog.fed..fed]);
+        backlog.fed = fed;
         if backlog.fed < backlog.bytes.len() {
             self.backlogs.push_back(backlog);
         }

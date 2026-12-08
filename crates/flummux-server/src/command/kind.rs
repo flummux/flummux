@@ -121,8 +121,9 @@ command_kinds! {
     /// [`Command::ListWindows`], [`Command::ListPanes`] and
     /// [`Command::HasSession`].
     ServerList(ListSessions, ListWindows, ListPanes, HasSession) => "server.list", Safe;
-    /// [`Command::CapturePane`].
-    CapturePane => "pane.read", OwnPanes;
+    /// Reading a pane's output: [`Command::CapturePane`] and
+    /// [`Command::WaitPane`].
+    CapturePane(CapturePane, WaitPane) => "pane.read", OwnPanes;
 }
 
 impl CommandKind {
@@ -162,7 +163,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WindowScope, WindowTarget,
+        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope,
+        WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -336,6 +338,17 @@ mod tests {
         };
         assert_eq!(capture.kind(), CommandKind::CapturePane);
         assert_eq!(capture.focus_kind(), None);
+    }
+
+    #[test]
+    fn wait_is_pane_read() {
+        let until = WaitFor::from_wire(None, None, true, 1_000).expect("in bounds");
+        let wait = Command::WaitPane {
+            pane: PaneId(0),
+            until,
+        };
+        assert_eq!(wait.kind(), CommandKind::CapturePane);
+        assert_eq!(wait.focus_kind(), None);
     }
 
     fn break_pane(focus: bool) -> Command {

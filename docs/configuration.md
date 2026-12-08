@@ -725,12 +725,12 @@ not cover the command line: see
 | `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
-| `pane.read` | `capture-pane` (`capturep`), the `capture-pane` agent tool | safe: allowed | dangerous: denied (a pane can show secrets) |
+| `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
-the name of the command, plus `zoom-pane` and `scroll-pane`; `client.attach` and
-`client.resize` have no tool. The `display-message` and `detach-client` tools
+the name of the command, plus `zoom-pane`, `scroll-pane` and
+`wait-for-output`; `client.attach` and `client.resize` have no tool. The `display-message` and `detach-client` tools
 reach every client attached to a session, and the policy judges each one. The
 `source-file` tool is refused until the confirmation prompt exists. The session
 and window kinds are judged by every pane inside, as `pane.zoom` is judged by
@@ -748,7 +748,10 @@ A kind that is safe on an agent's own panes is dangerous on others: listing it
 in `allow` grants it on every pane and warns; `deny` and `request` refuse it on
 every pane. `allow = ["pane.kill"]` lets agents close any pane, yours included,
 and `allow = ["pane.read"]` lets them read what any pane shows and keeps in its
-history.
+history. It also lets them wait on what any pane prints, as the
+`wait-for-output` tool does. A reload judges the waits already running again,
+and one the new policy refuses is answered with the denial a new wait would
+get.
 
 ### What the policy does not cover
 
