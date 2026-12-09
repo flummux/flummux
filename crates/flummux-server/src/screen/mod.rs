@@ -100,6 +100,9 @@ pub(crate) trait Screen: Send {
     /// means one began in it: the view is a whole frame, and any update
     /// held before has ended.
     fn sync_epoch(&self) -> u64;
+    /// How many bells the pane's program rang, wrapping. A change across a
+    /// feed means bells rang in it.
+    fn bells(&self) -> u64;
     /// The text of `lines`, one string per line, numbered from the oldest
     /// line of history: lines `0..h` are history, `h` being the second
     /// number of [`Screen::scroll_position`], and the screen's rows follow.

@@ -219,6 +219,7 @@ fn kind(message: &ServerMessage) -> &'static str {
         ServerMessage::AgentReply { .. } => "agent reply",
         ServerMessage::SetClipboard { .. } => "set clipboard",
         ServerMessage::Title { .. } => "title",
+        ServerMessage::Bell => "bell",
     }
 }
 

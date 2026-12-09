@@ -94,6 +94,11 @@ pub struct Options {
     /// What happens to a pane whose process exits: it closes, or it stays,
     /// showing how the process ended.
     pub remain_on_exit: RemainOnExit,
+    /// Which windows' bells alert the clients viewing their session.
+    pub bell_action: BellAction,
+    /// How a bell alerts a client: a bell on the host terminal, a message,
+    /// or both.
+    pub visual_bell: VisualBell,
 }
 
 impl Default for Options {
@@ -127,6 +132,8 @@ impl Default for Options {
             set_titles_string: "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
                 .into(),
             remain_on_exit: RemainOnExit::Off,
+            bell_action: BellAction::Any,
+            visual_bell: VisualBell::Off,
         }
     }
 }
@@ -159,6 +166,34 @@ pub enum RemainOnExit {
     Key,
     /// As `Failed`, and a key typed into the pane closes it.
     FailedKey,
+}
+
+/// Which windows' bells alert the clients viewing their session, judged
+/// against the session's active window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BellAction {
+    /// Every window's.
+    Any,
+    /// No window's: bells are dropped.
+    #[serde(rename = "none")]
+    Ignored,
+    /// The active window's only.
+    Current,
+    /// Every window's but the active one's.
+    Other,
+}
+
+/// How a bell alerts a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VisualBell {
+    /// A bell on the host terminal.
+    Off,
+    /// A message on the client's bottom row instead.
+    On,
+    /// Both.
+    Both,
 }
 
 /// One effect of the pane highlight pulse.

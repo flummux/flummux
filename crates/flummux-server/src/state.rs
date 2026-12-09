@@ -54,6 +54,7 @@ mod aim;
 mod arrange;
 mod authorize;
 mod buffers;
+mod bells;
 mod capture;
 mod clipboard;
 mod dead;
@@ -191,6 +192,9 @@ pub(crate) struct State {
     listing_rows: usize,
     /// The paste buffers, which outlive every session and client.
     buffers: Buffers,
+    /// The windows whose panes rang a bell since the last render, each once,
+    /// with their sessions.
+    rung: Vec<(SessionId, WindowId)>,
 }
 
 impl State {
@@ -233,6 +237,7 @@ impl State {
             capture_cells: CAPTURE_CELLS,
             listing_rows: MAX_LISTING_ROWS,
             buffers: Buffers::default(),
+            rung: Vec::new(),
         }
     }
 

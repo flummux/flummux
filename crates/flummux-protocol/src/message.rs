@@ -151,6 +151,8 @@ pub enum ServerMessage {
         /// The title, with no control character.
         title: String,
     },
+    /// A pane of the client's session rang its bell: ring the host terminal.
+    Bell,
 }
 
 /// Why a client was detached.
@@ -320,6 +322,11 @@ mod tests {
             postcard::to_stdvec(&title).unwrap(),
             [0x0c, 0x02, b'h', b'i']
         );
+    }
+
+    #[test]
+    fn bell_encoding_is_frozen() {
+        assert_eq!(postcard::to_stdvec(&ServerMessage::Bell).unwrap(), [0x0d]);
     }
 
     #[test]

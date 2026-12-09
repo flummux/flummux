@@ -135,6 +135,10 @@ impl Screen for TermScreen {
         self.term.sync_epoch()
     }
 
+    fn bells(&self) -> u64 {
+        self.term.bells()
+    }
+
     fn capture(
         &self,
         lines: Range<usize>,

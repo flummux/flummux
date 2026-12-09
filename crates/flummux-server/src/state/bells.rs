@@ -1,0 +1,198 @@
+//! Bells: the panes that rang since the last render, and the alert each
+//! client viewing their session gets, as `bell-action` and `visual-bell` say.
+
+use std::collections::BTreeSet;
+
+use flummux_config::{BellAction, VisualBell};
+use flummux_protocol::ServerMessage;
+
+use super::{PaneLoc, State};
+use crate::model::{SessionId, WindowId};
+
+impl State {
+    /// Records that a pane at `at` rang its bell: its window rings at the
+    /// next render, once however many bells it rang.
+    pub(super) fn rang(&mut self, at: PaneLoc) {
+        let window = (at.session, at.window);
+        if !self.rung.contains(&window) {
+            self.rung.push(window);
+        }
+    }
+
+    /// Alerts the clients viewing each session whose windows rang since the
+    /// last render, once per client, and forgets the rings: a session no
+    /// client views drops them. `bell-action` picks the windows that alert,
+    /// judged against the session's active window now; `visual-bell` makes
+    /// the alert a bell on the host terminal, a message on the bottom row, or
+    /// both.
+    pub(super) fn deliver_bells(&mut self) {
+        let rung = std::mem::take(&mut self.rung);
+        let sessions: BTreeSet<SessionId> = rung.iter().map(|&(session, _)| session).collect();
+        let visual = self.config.bells.visual;
+        for session in sessions {
+            let Some(text) = self.alert_text_of(session, &rung) else {
+                continue;
+            };
+            for client in self.clients_attached_to(session) {
+                if matches!(visual, VisualBell::Off | VisualBell::Both) {
+                    self.send_to(client, ServerMessage::Bell);
+                }
+                if matches!(visual, VisualBell::On | VisualBell::Both)
+                    && let Err(err) = self.show_on_row(client, text.clone())
+                {
+                    tracing::debug!(%client, %err, "bell message not shown");
+                }
+            }
+        }
+    }
+
+    /// What the clients of `session` are told of the windows of it in
+    /// `rung` that `bell-action` lets alert, or `None` when none does.
+    fn alert_text_of(&self, session: SessionId, rung: &[(SessionId, WindowId)]) -> Option<String> {
+        let entry = self.sessions.get(&session)?;
+        let action = self.config.bells.action;
+        let alerting: Vec<(bool, u32)> = rung
+            .iter()
+            .filter(|&&(of, _)| of == session)
+            .filter_map(|(_, window)| entry.windows.get(window))
+            .map(|window| (window.id == entry.active, window.index))
+            .filter(|&(active, _)| alerts(action, active))
+            .collect();
+        let current = alerting.iter().any(|&(active, _)| active);
+        let lowest = alerting.iter().map(|&(_, index)| index).min()?;
+        Some(alert_text(current, lowest))
+    }
+}
+
+/// Whether a bell in a window that is its session's active one, if
+/// `active`, alerts under `action`.
+fn alerts(action: BellAction, active: bool) -> bool {
+    match action {
+        BellAction::Any => true,
+        BellAction::Ignored => false,
+        BellAction::Current => active,
+        BellAction::Other => !active,
+    }
+}
+
+/// The message a visual bell shows: the current window when the active
+/// window rang, else the window at `index`, the lowest of those that rang.
+fn alert_text(active: bool, index: u32) -> String {
+    if active {
+        "Bell in current window".to_owned()
+    } else {
+        format!("Bell in window {index}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_protocol::{ServerMessage, Size};
+
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, P2, drain};
+    use crate::model::PaneId;
+    use crate::outbox::OutboxReceiver;
+    use crate::testing::config_from;
+
+    /// Clients 1 and 2 (80x24) viewing session `a` (`$0`), whose active
+    /// window (index 0) holds `%0` and whose hidden window (index 1) holds
+    /// `%1`, under the `[options]` lines `options`, with every message so
+    /// far taken. The receivers are the clients' outboxes.
+    fn ringing(options: &str) -> (Harness, [OutboxReceiver; 2]) {
+        let config = config_from(&format!("[options]\n{options}\n"));
+        let size = Size::new(80, 24);
+        let (mut h, first) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
+        let second = h.client(2, size.cols, size.rows);
+        h.attach(2, Some("a")).unwrap();
+        h.new_window(0, false);
+        let mut rxs = [first, second];
+        h.state.render_dirty();
+        bells(&mut rxs);
+        (h, rxs)
+    }
+
+    /// How many bells each client was sent since the last look.
+    fn bells(rxs: &mut [OutboxReceiver; 2]) -> [usize; 2] {
+        rxs.each_mut().map(|rx| {
+            let sent = drain(rx);
+            sent.iter().filter(|m| **m == ServerMessage::Bell).count()
+        })
+    }
+
+    /// Has `pane` ring `count` bells in one read, then renders once.
+    fn ring(h: &mut Harness, pane: PaneId, count: usize) {
+        h.state.pane_output(pane, &vec![0x07; count]);
+        h.state.render_dirty();
+    }
+
+    #[test]
+    fn a_bell_rings_each_attached_client_once_per_render() {
+        let (mut h, mut rxs) = ringing("");
+        ring(&mut h, P0, 2);
+        assert_eq!(bells(&mut rxs), [1, 1]);
+        h.state.render_dirty();
+        assert_eq!(bells(&mut rxs), [0, 0], "rung once");
+        assert_eq!(h.shown(1), None, "visual-bell is off");
+    }
+
+    #[test]
+    fn a_thousand_bells_are_one_bell_per_client_per_render() {
+        let (mut h, mut rxs) = ringing("");
+        for _ in 0..10 {
+            h.state.pane_output(P0, &[0x07; 100]);
+            h.state.pane_output(P1, &[0x07; 100]);
+        }
+        h.state.render_dirty();
+        assert_eq!(bells(&mut rxs), [1, 1]);
+    }
+
+    #[test]
+    fn visual_bell_on_shows_a_message_instead() {
+        let (mut h, mut rxs) = ringing("visual-bell = \"on\"");
+        ring(&mut h, P0, 1);
+        assert_eq!(bells(&mut rxs), [0, 0]);
+        assert_eq!(h.shown(1), Some("Bell in current window"));
+        assert_eq!(h.shown(2), Some("Bell in current window"));
+        ring(&mut h, P1, 1);
+        assert_eq!(h.shown(1), Some("Bell in window 1"));
+        h.state.pane_output(P1, b"\x07");
+        ring(&mut h, P0, 1);
+        assert_eq!(h.shown(1), Some("Bell in current window"));
+        let (mut h, mut rxs) = ringing("visual-bell = \"both\"");
+        ring(&mut h, P1, 1);
+        assert_eq!(bells(&mut rxs), [1, 1]);
+        assert_eq!(h.shown(2), Some("Bell in window 1"));
+    }
+
+    #[test]
+    fn bell_action_filters_by_the_active_window() {
+        let table = [
+            ("any", [1, 1]),
+            ("none", [0, 0]),
+            ("current", [1, 0]),
+            ("other", [0, 1]),
+        ];
+        for (action, rings) in table {
+            let (mut h, mut rxs) = ringing(&format!("bell-action = \"{action}\""));
+            let rang = [P0, P1].map(|pane| {
+                ring(&mut h, pane, 1);
+                bells(&mut rxs)[0]
+            });
+            assert_eq!(
+                rang, rings,
+                "{action}: the active window, then the hidden one"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bell_in_a_session_nobody_views_is_dropped() {
+        let (mut h, mut rxs) = ringing("");
+        h.create(Some("b"));
+        ring(&mut h, P2, 1);
+        assert_eq!(bells(&mut rxs), [0, 0]);
+        h.attach(2, Some("b")).unwrap();
+        h.state.render_dirty();
+        assert_eq!(bells(&mut rxs), [0, 0], "not kept for a later viewer");
+    }
+}

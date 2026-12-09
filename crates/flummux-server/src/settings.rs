@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard};
+use flummux_config::{
+    BellAction, Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard, VisualBell,
+};
 
 use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
@@ -93,6 +95,15 @@ pub(crate) struct NamingOptions {
     pub(crate) titles: Option<Format>,
 }
 
+/// How the bells panes ring alert the clients viewing them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bells {
+    /// Which windows' bells alert their session's clients.
+    pub(crate) action: BellAction,
+    /// Whether an alert rings the host terminal, shows a message, or both.
+    pub(crate) visual: VisualBell,
+}
+
 /// Everything the server takes from the configuration, resolved and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -117,6 +128,8 @@ pub struct ServerConfig {
     pub(crate) buffers: BufferOptions,
     /// How windows are named and titles are set.
     pub(crate) naming: NamingOptions,
+    /// How bells alert clients.
+    pub(crate) bells: Bells,
 }
 
 impl ServerConfig {
@@ -174,6 +187,10 @@ impl ServerConfig {
             user_options: UserOptions::resolve(&config.user_options)?,
             buffers: buffer_options(options)?,
             naming: naming_options(options)?,
+            bells: Bells {
+                action: options.bell_action,
+                visual: options.visual_bell,
+            },
         })
     }
 

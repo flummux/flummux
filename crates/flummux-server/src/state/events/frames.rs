@@ -77,11 +77,13 @@ impl State {
         })
     }
 
-    /// Fits every pane on show to its layout, then sends one round of frames
-    /// to every client that needs one, after the host modes of every client
-    /// that is owed them or that is attached and whose panes on show changed
-    /// whether they want all pointer motion.
+    /// Alerts the clients of each session a bell rang in since the last
+    /// pass, fits every pane on show to its layout, then sends one round of
+    /// frames to every client that needs one, after the host modes of every
+    /// client that is owed them or that is attached and whose panes on show
+    /// changed whether they want all pointer motion.
     fn render_pass(&mut self) {
+        self.deliver_bells();
         self.settle_sizes();
         self.schedule_names();
         let owed: Vec<ClientId> = self

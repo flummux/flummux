@@ -6,6 +6,7 @@ use crate::{
     Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, Options, PulseEffect,
     RemainOnExit, SetClipboard, load, locate, parse,
 };
+use crate::{BellAction, VisualBell};
 
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| {
@@ -62,6 +63,24 @@ fn set_option_overrides_only_itself() {
     assert_eq!(config.options.prefix, "C-b");
 }
 
+/// Asserts that `[options] option` parses each of `words` into the value
+/// `read` takes from the options, and that another word or a boolean is an
+/// error naming the option.
+fn assert_parses_words<T: PartialEq + std::fmt::Debug>(
+    option: &str,
+    words: &[(&str, T)],
+    read: fn(&Options) -> T,
+) {
+    for (word, value) in words {
+        let config = parse(&format!("[options]\n{option} = \"{word}\""));
+        assert_eq!(read(&config.expect(word).options), *value, "{word}");
+    }
+    for bad in ["\"never\"", "true"] {
+        let err = parse(&format!("[options]\n{option} = {bad}")).expect_err(bad);
+        assert!(err.to_string().contains(option), "{err}");
+    }
+}
+
 #[test]
 fn remain_on_exit_parses_its_words() {
     assert_eq!(Options::default().remain_on_exit, RemainOnExit::Off);
@@ -72,14 +91,27 @@ fn remain_on_exit_parses_its_words() {
         ("key", RemainOnExit::Key),
         ("failed-key", RemainOnExit::FailedKey),
     ];
-    for (word, mode) in words {
-        let config = parse(&format!("[options]\nremain-on-exit = \"{word}\""));
-        assert_eq!(config.expect(word).options.remain_on_exit, mode);
-    }
-    for value in ["\"yes\"", "true"] {
-        let err = parse(&format!("[options]\nremain-on-exit = {value}")).expect_err(value);
-        assert!(err.to_string().contains("remain-on-exit"), "{err}");
-    }
+    assert_parses_words("remain-on-exit", &words, |options| options.remain_on_exit);
+}
+
+#[test]
+fn bell_options_parse_their_words() {
+    let defaults = Options::default();
+    assert_eq!(defaults.bell_action, BellAction::Any);
+    assert_eq!(defaults.visual_bell, VisualBell::Off);
+    let actions = [
+        ("any", BellAction::Any),
+        ("none", BellAction::Ignored),
+        ("current", BellAction::Current),
+        ("other", BellAction::Other),
+    ];
+    assert_parses_words("bell-action", &actions, |options| options.bell_action);
+    let visuals = [
+        ("off", VisualBell::Off),
+        ("on", VisualBell::On),
+        ("both", VisualBell::Both),
+    ];
+    assert_parses_words("visual-bell", &visuals, |options| options.visual_bell);
 }
 
 #[test]
