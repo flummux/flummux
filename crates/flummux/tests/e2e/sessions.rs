@@ -92,14 +92,23 @@ async fn the_status_bar_shows_the_session() {
     detach_and_stop(&h, term, "work").await;
 }
 
+/// Starts a session on a server whose `status-right` is `status_right`,
+/// with `env` added to the client's environment, and waits for `needle` on
+/// the terminal.
+async fn bar_shows(socket: &str, status_right: &str, env: &[(&str, &str)], needle: &str) {
+    let h = Harness::new(socket);
+    h.write_default_config(&format!("[options]\nstatus-right = \"{status_right}\"\n"));
+    let mut term = h.run(&["new"], env);
+    term.read_until(needle).await;
+    detach_and_stop(&h, term, "0").await;
+}
+
 #[tokio::test]
 async fn a_status_command_runs_off_the_server() {
-    let h = Harness::new("sj");
-    h.write_default_config("[options]\nstatus-right = \"#(echo from-a-job)\"\n");
-    let mut term = h.run(&["new"], &[]);
-    term.read_until("from-a-job").await;
-    term.write(DETACH).await;
-    assert!(term.finish().await.success());
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    bar_shows("sj", "#(echo from-a-job)", &[], "from-a-job").await;
+}
+
+#[tokio::test]
+async fn the_bar_shows_the_local_time_it_reads() {
+    bar_shows("sc", "[%Z%z]", &[("TZ", "FLX-3")], "FLX+0300").await;
 }
