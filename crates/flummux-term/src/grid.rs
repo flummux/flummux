@@ -61,6 +61,7 @@ impl Row {
     }
 
     /// Whether the row continues on the next: its last cell wrapped.
+    #[cfg(test)]
     pub(crate) fn wraps(&self) -> bool {
         self.last_has(End::Wrap)
     }
