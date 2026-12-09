@@ -1,15 +1,19 @@
 //! Tests of `choose-tree` on a client.
 
+use std::time::Duration;
+
 use flummux_protocol::Size;
 
-use crate::command::{Actor, Command, CommandError, CommandKind, Outcome, TreeOptions};
+use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
 use crate::floating::tests::float;
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
-use crate::model::ClientId;
+use crate::model::{ClientId, PaneId, WindowId};
+use crate::outbox::OutboxReceiver;
+use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human};
-use crate::testing::config_from;
+use crate::testing::{config_from, test_config};
 
 /// The options of a tree with nothing folded, a plain line format and no
 /// template.
@@ -119,7 +123,7 @@ fn detaching_closes_the_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     choose(&mut h, human(1)).unwrap();
     h.detach(1);
-    assert!(h.state.floats_on(ClientId(1)).is_empty());
+    assert_eq!(h.state.floats_on(ClientId(1)).len(), 0);
     assert_eq!(row_message(&h), None);
 }
 
@@ -171,8 +175,122 @@ fn prefix_s_opens_a_tree() {
 #[test]
 fn keys_after_prefix_s_in_one_read_reach_the_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.create(Some("b"));
     h.typed(0);
     h.input(1, b"\x02sj");
     assert_eq!(trees(&h), 1);
     assert!(h.typed(0).is_empty(), "j did not reach the pane");
+    assert_eq!(selected(&mut h), 1, "j moved the new tree from a to b");
+}
+
+/// Client 1 viewing `a`: `@0` split into `%0` and `%1`, and `@1` with
+/// `%2`, under a tree with nothing folded, drawn once, so its selection is
+/// on `%0`, line 2 of 6.
+fn under_a_tree(config: ServerConfig) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.split(0, Axis::LeftRight, false);
+    h.new_window(0, false);
+    choose(&mut h, human(1)).unwrap();
+    assert_eq!(selected(&mut h), 2);
+    (h, rx)
+}
+
+/// The line client 1's tree has its selection on, once drawn.
+fn selected(h: &mut Harness) -> usize {
+    h.state.render_dirty();
+    let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
+    shown.float.tree.as_ref().unwrap().view.selected_at()
+}
+
+/// The window client 1 is looking at.
+fn active_window(h: &Harness) -> WindowId {
+    h.state.focus(ClientId(1)).unwrap().window
+}
+
+#[test]
+fn arrow_and_vi_keys_move_the_selection() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.input(1, b"j");
+    assert_eq!(selected(&mut h), 3);
+    h.input(1, b"\x1b[A");
+    assert_eq!(selected(&mut h), 2);
+    h.input(1, b"\x0e");
+    assert_eq!(selected(&mut h), 3, "C-n");
+}
+
+#[test]
+fn a_held_arrow_moves_twice() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.input(1, b"\x1b[B\x1b[B");
+    assert_eq!(selected(&mut h), 4);
+}
+
+#[test]
+fn keys_under_the_tree_never_reach_the_pane() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.typed(0);
+    h.input(1, b"jkx\x1b[C");
+    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+    assert_eq!(trees(&h), 1);
+}
+
+#[test]
+fn root_bindings_do_not_run_under_the_tree() {
+    let config = config_from("[root-bindings]\n\"M-x\" = \"next-window\"\n");
+    let (mut h, _rx) = under_a_tree(config);
+    h.input(1, b"\x1bx");
+    assert_eq!(active_window(&h), WindowId(0));
+    assert_eq!(trees(&h), 1);
+}
+
+#[test]
+fn the_prefix_still_works_under_the_tree() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.input(1, b"\x02c");
+    assert_eq!(active_window(&h), WindowId(2), "C-b c opened a window");
+    assert_eq!(trees(&h), 1);
+}
+
+#[test]
+fn q_escape_and_c_g_close_the_tree() {
+    for read in [&b"q"[..], b"\x07", b"\x1b"] {
+        let (mut h, _rx) = under_a_tree(test_config());
+        h.input(1, read);
+        h.clock.advance(Duration::from_secs(1));
+        for (client, actions) in h.state.expire_keys() {
+            h.state.act_on(client, actions).unwrap();
+        }
+        assert_eq!(trees(&h), 0, "{read:?}");
+        assert!(h.typed(0).iter().all(Vec::is_empty), "{read:?}");
+    }
+}
+
+#[test]
+fn a_paste_under_the_tree_is_swallowed_whole() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.typed(0);
+    h.input(1, b"\x1b[200~j\r\x1b[201~");
+    assert_eq!(trees(&h), 1);
+    assert_eq!(selected(&mut h), 2);
+    assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    h.input(1, b"j\x1b[200~x\x1b[201~");
+    assert_eq!(selected(&mut h), 2, "a key in a read that held a paste");
+}
+
+#[test]
+fn mouse_under_the_tree_is_swallowed() {
+    let (mut h, _rx) = under_a_tree(config_from("[options]\nmouse = true\n"));
+    h.input(1, b"\x1b[<0;70;5M\x1b[<0;70;5m");
+    assert_eq!(h.state.focus(ClientId(1)).unwrap().pane, PaneId(0));
+    assert_eq!(trees(&h), 1);
+    assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn keys_after_enter_in_one_read_are_dropped() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.typed(0);
+    h.input(1, b"\rjj");
+    assert_eq!(trees(&h), 0);
+    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
 }

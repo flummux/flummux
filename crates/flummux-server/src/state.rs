@@ -96,6 +96,7 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
+pub(crate) use tree::{Choice, TreeTake};
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits: not on the disk, not on a process starting, and not on a search.

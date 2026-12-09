@@ -676,7 +676,7 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
     let mut budget = one();
     let spans = format.expand_styled_within(&ctx, BorderStyle::default(), &mut budget);
     assert_eq!(spans, format.expand_styled(&ctx, BorderStyle::default()));
-    assert!(budget != one());
+    assert_ne!(budget, one());
     let mut empty = Budget::new(0);
     assert_eq!(
         format.expand_styled_within(&ctx, BorderStyle::default(), &mut empty),

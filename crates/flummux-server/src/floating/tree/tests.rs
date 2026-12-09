@@ -254,7 +254,7 @@ fn nodes_of(kept: &[Node]) -> Vec<Node> {
 #[test]
 fn selection_with_nothing_left_does_not_panic() {
     let mut view = TreeView::new(Collapsed::Nothing, p(1));
-    assert!(view.settle(&[], 10).is_empty());
+    assert_eq!(view.settle(&[], 10), []);
     assert_eq!(view.press(key("j"), &[], 10), Press::Ignored);
     assert_eq!(view.press(key("Enter"), &[], 10), Press::Ignored);
     assert_eq!(view.press(key("q"), &[], 10), Press::Quit);
