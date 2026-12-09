@@ -4,7 +4,17 @@ use flummux_protocol::{Cell, CellWidth};
 
 use crate::render::BorderStyle;
 
-/// The window list: `entries` joined by `separator`, in at most `cols`
+/// What goes between two entries of the window list.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Separators<'a> {
+    /// The cells of a separator left of the current entry.
+    pub(super) before: &'a [Cell],
+    /// The cells of a separator right of it, or of every separator when no
+    /// entry is current.
+    pub(super) after: &'a [Cell],
+}
+
+/// The window list: `entries` joined by `separators`, in at most `cols`
 /// cells. When it is wider, it is shifted left just far enough that the
 /// `current` entry ends at the last column (or starts at the first, when it
 /// is wider than the list), and a `<` in `style` takes the first cell when
@@ -13,7 +23,7 @@ use crate::render::BorderStyle;
 /// `style`.
 pub(super) fn list_cells(
     entries: &[Vec<Cell>],
-    separator: &[Cell],
+    separators: Separators<'_>,
     current: Option<usize>,
     cols: u16,
     style: BorderStyle,
@@ -26,7 +36,12 @@ pub(super) fn list_cells(
     let mut shown = 0..0;
     for (index, entry) in entries.iter().enumerate() {
         if index > 0 {
-            all.extend_from_slice(separator);
+            let before = current.is_some_and(|current| index <= current);
+            all.extend_from_slice(if before {
+                separators.before
+            } else {
+                separators.after
+            });
         }
         if current == Some(index) {
             shown = all.len()..all.len() + entry.len();
@@ -95,6 +110,13 @@ mod tests {
             .collect()
     }
 
+    fn both(cells: &[Cell]) -> Separators<'_> {
+        Separators {
+            before: cells,
+            after: cells,
+        }
+    }
+
     fn chars(cells: &[Cell]) -> String {
         cells.iter().map(|c| c.ch).collect()
     }
@@ -106,45 +128,45 @@ mod tests {
     #[test]
     fn a_list_that_fits_is_whole() {
         let entries = [entry("0:sh*"), entry("1:vi-")];
-        let cells = list_cells(&entries, &entry(" "), Some(0), 20, STYLE);
+        let cells = list_cells(&entries, both(&entry(" ")), Some(0), 20, STYLE);
         assert_eq!(chars(&cells), "0:sh* 1:vi-");
     }
 
     #[test]
     fn a_long_list_keeps_the_current_window_in_view() {
-        let cells = list_cells(&ten_windows(), &[], Some(8), 20, STYLE);
+        let cells = list_cells(&ten_windows(), both(&[]), Some(8), 20, STYLE);
         assert_eq!(cells.len(), 20);
         assert_eq!(chars(&cells), "< 6:win 7:win 8:win>");
         assert_eq!(cells[0].bg, STYLE.bg);
         assert_eq!(cells[19].bg, STYLE.bg);
 
-        let last = list_cells(&ten_windows(), &[], Some(9), 20, STYLE);
+        let last = list_cells(&ten_windows(), both(&[]), Some(9), 20, STYLE);
         assert_eq!(chars(&last), "< 7:win 8:win 9:win ");
     }
 
     #[test]
     fn nothing_hidden_on_the_left_has_no_marker() {
-        let cells = list_cells(&ten_windows(), &[], Some(1), 20, STYLE);
+        let cells = list_cells(&ten_windows(), both(&[]), Some(1), 20, STYLE);
         assert_eq!(chars(&cells), "0:win 1:win 2:win 3>");
     }
 
     #[test]
     fn a_current_entry_wider_than_the_list_starts_it() {
         let entries = [entry("0:a"), entry("1:abcdefghij"), entry("2:b")];
-        let cells = list_cells(&entries, &[], Some(1), 6, STYLE);
+        let cells = list_cells(&entries, both(&[]), Some(1), 6, STYLE);
         assert_eq!(chars(&cells), "<:abc>");
     }
 
     #[test]
     fn a_wide_character_cut_at_the_list_edge_is_a_space() {
         let entries = [entry("世世世世"), entry("1:x")];
-        let cells = list_cells(&entries, &[], Some(1), 7, STYLE);
+        let cells = list_cells(&entries, both(&[]), Some(1), 7, STYLE);
         assert_eq!(chars(&cells), "< 世 1:x");
         assert_eq!(cells[1].width, CellWidth::Normal);
         assert_eq!(cells[1].bg, STYLE.bg);
 
         let entries = [entry("0:a"), entry("世世")];
-        let cells = list_cells(&entries, &[], Some(0), 5, STYLE);
+        let cells = list_cells(&entries, both(&[]), Some(0), 5, STYLE);
         assert_eq!(chars(&cells), "0:a >");
         assert_eq!(cells[3].width, CellWidth::Normal);
         assert_eq!(cells[3].bg, STYLE.bg);
@@ -152,6 +174,6 @@ mod tests {
 
     #[test]
     fn no_columns_is_no_cells() {
-        assert_eq!(list_cells(&ten_windows(), &[], Some(3), 0, STYLE), []);
+        assert_eq!(list_cells(&ten_windows(), both(&[]), Some(3), 0, STYLE), []);
     }
 }

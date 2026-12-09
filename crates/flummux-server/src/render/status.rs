@@ -54,11 +54,22 @@ pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
     let rest = cols - width(&row);
     let right = styled_cells(&line.right, bar.right_length.min(rest));
     let list_cols = rest - width(&right);
-    let entries: Vec<Vec<Cell>> = line.windows.iter().map(|e| unbounded(e)).collect();
-    let separator = unbounded(&line.separator);
+    let reach = usize::from(list_cols) + 2;
+    let before_current = |index: usize| line.current.is_some_and(|current| index < current);
+    let entries: Vec<Vec<Cell>> = line
+        .windows
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| reachable_cells(entry, reach, before_current(index)))
+        .collect();
+    let before = reachable_cells(&line.separator, reach, true);
+    let after = reachable_cells(&line.separator, reach, false);
     row.extend(list::list_cells(
         &entries,
-        &separator,
+        list::Separators {
+            before: &before,
+            after: &after,
+        },
         line.current,
         list_cols,
         bar.style,
@@ -74,10 +85,58 @@ pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
     row
 }
 
-/// The cells of `spans` as wide as their text, up to `u16::MAX`.
-fn unbounded(spans: &[Span]) -> Vec<Cell> {
-    let wide: usize = spans.iter().map(|span| text_width(&span.text)).sum();
-    styled_cells(spans, u16::try_from(wide).unwrap_or(u16::MAX))
+/// The cells of a part of the window list that the list, `reach - 2`
+/// columns wide, can show: its first `reach` cells, or its last when it is
+/// `before_current`, as the list only ever shows the end of what is left
+/// of the current window. The two cells past the list's width keep the
+/// list's `<` and `>` markers where the whole part would put them.
+fn reachable_cells(spans: &[Span], reach: usize, before_current: bool) -> Vec<Cell> {
+    let reach16 = u16::try_from(reach).unwrap_or(u16::MAX);
+    if !before_current {
+        return styled_cells(spans, reach16);
+    }
+    let end = spans_end(spans, reach);
+    let wide: usize = end.iter().map(|span| text_width(&span.text)).sum();
+    styled_cells(&end, u16::try_from(wide).unwrap_or(reach16))
+}
+
+/// The end of `spans` that is at most `cells` wide: their last `cells`
+/// cells, or a cell less where a wide character crosses the cut. A
+/// character left out takes its combining marks with it.
+fn spans_end(spans: &[Span], cells: usize) -> Vec<Span> {
+    let mut left = cells;
+    let mut kept = Vec::new();
+    for span in spans.iter().rev() {
+        let wide = text_width(&span.text);
+        if wide <= left {
+            kept.push(span.clone());
+            left -= wide;
+            continue;
+        }
+        let excess = wide - left;
+        let mut skipped = 0;
+        let start = span
+            .text
+            .char_indices()
+            .find(|&(_, c)| {
+                let width = text_width(c.encode_utf8(&mut [0; 4]));
+                if skipped >= excess && width > 0 {
+                    return true;
+                }
+                skipped += width;
+                false
+            })
+            .map_or(span.text.len(), |(at, _)| at);
+        if start < span.text.len() {
+            kept.push(Span {
+                style: span.style,
+                text: span.text[start..].to_owned(),
+            });
+        }
+        break;
+    }
+    kept.reverse();
+    kept
 }
 
 /// The columns `cells` take, which are never more than a row's.
@@ -254,6 +313,39 @@ mod tests {
         };
         let cells = status_cells(&bar(&last, 0, 0), 10);
         assert_eq!(chars(&cells), "<xxxxx]1:b");
+    }
+
+    #[test]
+    fn only_the_cells_a_list_can_show_are_made() {
+        let long = spans(&"x".repeat(60_000));
+        assert_eq!(reachable_cells(&long, 12, false).len(), 12);
+        assert_eq!(reachable_cells(&long, 12, true).len(), 12);
+        let line = StatusLine {
+            windows: vec![spans("0:a"), spans("1:b"), spans("2:c")],
+            current: Some(1),
+            separator: spans(&format!("({})", "-".repeat(60_000))),
+            ..StatusLine::default()
+        };
+        let cells = status_cells(&bar(&line, 0, 0), 10);
+        assert_eq!(chars(&cells), "<-----)1:>");
+    }
+
+    #[test]
+    fn the_end_of_spans_drops_what_a_cut_splits() {
+        let parts = [span("ae\u{301}", STYLE), span("世b", BorderStyle::PLAIN)];
+        let texts = |cells| -> Vec<String> {
+            spans_end(&parts, cells)
+                .into_iter()
+                .map(|s| s.text)
+                .collect()
+        };
+        assert_eq!(texts(1), ["b"]);
+        assert_eq!(texts(2), ["b"], "the wide character crosses the cut");
+        assert_eq!(texts(3), ["世b"]);
+        assert_eq!(texts(4), ["e\u{301}", "世b"]);
+        assert_eq!(texts(9), ["ae\u{301}", "世b"]);
+        assert_eq!(spans_end(&parts, 1)[0].style, BorderStyle::PLAIN);
+        assert_eq!(spans_end(&spans("ae\u{301}b"), 1)[0].text, "b");
     }
 
     #[test]
