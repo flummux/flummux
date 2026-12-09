@@ -147,7 +147,7 @@ pub enum Outcome {
         /// The buffer's name; `None` when the text was empty and nothing
         /// changed.
         name: Option<String>,
-        /// Whether its text was sent to a client's host clipboard.
+        /// Whether its text was queued for a client's host clipboard.
         clipboard: bool,
     },
     /// A paste buffer was renamed.
@@ -162,8 +162,10 @@ pub enum Outcome {
     /// A paste buffer command for a pane ran.
     Pasted {
         /// Whether anything was queued for the pane: `false` when there was
-        /// no buffer to paste or its text with its separators was empty, and
-        /// then the buffer was kept, even with `-d`.
+        /// no buffer to paste, or nothing was left of its text once its
+        /// linefeeds were replaced and, in a bracketed paste, its paste
+        /// markers removed. Then nothing was queued, no bracket markers
+        /// either, and the buffer was kept, even with `-d`.
         typed: bool,
     },
 }

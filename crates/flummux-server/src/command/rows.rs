@@ -107,8 +107,8 @@ pub struct BufferRow {
     pub bytes: usize,
     /// Whether the server named it, so that `buffer-limit` counts it.
     pub automatic: bool,
-    /// The agent that wrote it, or `None` when a person or a pane's program
-    /// did.
+    /// The agent that holds it as its writer, or `None` when none does, as
+    /// when a person or a pane's program wrote it.
     pub writer: Option<AgentId>,
     /// Its first 50 characters, as they are.
     pub sample: String,

@@ -26,8 +26,9 @@ pub(crate) struct Params {
     #[serde(default)]
     append: bool,
     /// Whether to also send the buffer's whole text to the system clipboard
-    /// of the person's terminal: the attached client used most recently. It
-    /// is an error if none is attached. Defaults to false.
+    /// of the person's terminal: the attached client used most recently, or
+    /// the one the person confirms it on when asked. It is an error if none
+    /// is attached. Defaults to false.
     #[serde(default)]
     clipboard: bool,
     /// Renames the buffer to this name instead of writing it, replacing any

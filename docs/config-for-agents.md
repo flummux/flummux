@@ -273,7 +273,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Writes a paste buffer: `NAME`, or a new automatic one; `-a` appends; `-w` also sets the host clipboard. `set-buffer -n NEW [-b NAME]` renames, and takes neither `DATA`, `-a` nor `-w`. Kind `buffer.write`; `-w` also `client.clipboard` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Deletes `NAME` or the newest automatic buffer. Kind `buffer.write` |
 | `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
-| `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it after. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
+| `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,

@@ -241,7 +241,8 @@ pub enum AgentRequest {
         /// Whether to append to the buffer instead of replacing its text.
         append: bool,
         /// Whether to send the buffer's text to the host clipboard of the
-        /// attached client used most recently (`set-buffer -w`).
+        /// attached client used most recently, or, when a person is asked
+        /// to confirm it, of the client that confirms it (`set-buffer -w`).
         clipboard: bool,
     },
     /// Renames a paste buffer, as `set-buffer -n` does, replacing any buffer
@@ -438,7 +439,7 @@ pub enum AgentReply {
         /// The buffer written or renamed, by its name now; `None` when the
         /// text was empty and nothing changed.
         name: Option<String>,
-        /// Whether its text was sent to a client's host clipboard.
+        /// Whether its text was queued for a client's host clipboard.
         clipboard: bool,
     },
     /// An [`AgentRequest::ListBuffers`] answer, newest first.
@@ -449,8 +450,11 @@ pub enum AgentReply {
     /// An [`AgentRequest::PasteBuffer`] answer.
     Pasted {
         /// Whether anything was typed into the pane: `false` when there was
-        /// no buffer to paste or its text with its separators was empty, and
-        /// then the buffer was kept, even with `delete`.
+        /// no buffer to paste, or nothing was left of its text once its
+        /// linefeeds were replaced by the separator and, in a bracketed
+        /// paste, its paste markers removed. Then nothing was sent, no
+        /// bracket markers either, and the buffer was kept, even with
+        /// `delete`.
         typed: bool,
     },
 }
@@ -465,8 +469,10 @@ pub struct BufferInfo {
     /// Whether the server named it (`bufferN`), so that `buffer-limit`
     /// counts it.
     pub automatic: bool,
-    /// The id of the agent that wrote it (`AgentWelcome.agent`); `None` when
-    /// a person or a pane's program did.
+    /// The id of the agent that holds it as its writer
+    /// (`AgentWelcome.agent`); `None` when none does: a person or a pane's
+    /// program wrote it, or someone other than its writer appended to it,
+    /// or a person renamed it.
     pub agent: Option<u64>,
     /// Its first 50 characters. The server sends each control, bidi
     /// formatting or zero-width character in them as U+FFFD.

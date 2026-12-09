@@ -830,8 +830,9 @@ killing a session.
   agent, so agents together, connected or not, may hold at most three
   quarters, counted by whether an agent wrote a buffer last: an agent that
   reconnects still leaves people a quarter of the names. A buffer belongs
-  to whoever last acted to keep it: a person's write, append or rename
-  makes it the person's, clearing both the writer the policy reads and the
+  to whoever last acted to keep it: a person's write or append of text, or
+  rename, makes it the person's (empty text is no write and changes
+  nothing), clearing both the writer the policy reads and the
   mark the agents' count reads, so the agent loses it as its own and a
   person's command never raises a count agents are held to. Every write
   that changes who holds a named buffer is checked against both bounds in

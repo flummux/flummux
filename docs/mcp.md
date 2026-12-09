@@ -133,9 +133,10 @@ acknowledge a clipboard write, and a newer one sent before the client writes
 it replaces it. `paste-buffer` types each linefeed as `separator`, a carriage
 return by default, and with `bracket` (the default) wraps the text as a
 bracketed paste when the pane's program asked for one. It returns whether
-anything was typed (`typed`): `false` when there was no buffer to paste or
-the text with its separators was empty, and then the buffer is kept even
-with `delete`. A listing's samples
+anything was typed (`typed`): `false` when there was no buffer to paste, or
+nothing was left of the text once its linefeeds were replaced and, in a
+bracketed paste, its paste markers removed. Then nothing is typed, no
+bracket markers either, and the buffer is kept even with `delete`. A listing's samples
 show each control, bidirectional formatting and zero-width character as
 U+FFFD.
 
@@ -321,8 +322,8 @@ A paste buffer belongs to the agent that wrote it. Replacing its text gives
 it to whoever replaced it, and an append by anyone else makes it no
 agent's. An agent's rename keeps its writer, and your rename makes the
 buffer yours, as your write does: the agent that wrote it can no longer read
-or change it as its own. A buffer you or a pane's program wrote is never an
-agent's.
+or change it as its own. Empty `text` changes nothing, the writer included.
+A buffer you or a pane's program wrote is never an agent's.
 
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in

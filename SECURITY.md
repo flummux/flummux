@@ -99,10 +99,10 @@ By default:
   one whether or not it is still connected, may hold at most 192 named
   buffers written by an agent, so that an agent that reconnects under new
   identities still leaves you 64 names. A buffer stays an agent's for this
-  count until you write its text, append to it or rename it: a buffer you
-  write or rename becomes yours, so the agent that wrote it can no longer
-  read or change it as its own, and your commands never add to what agents
-  hold. Your own commands keep the full 256.
+  count until you write text to it, set or appended, or rename it: it then
+  becomes yours, so the agent that wrote it can no longer read or change it
+  as its own, and your commands never add to what agents hold. Empty text
+  changes nothing, the owner included. Your own commands keep the full 256.
   A lower limit after a reload takes effect when the
   next automatic buffer is added, so until then a higher earlier limit
   (up to 1000) bounds them.

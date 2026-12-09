@@ -52,8 +52,10 @@ target_tool!(
             buffer.write: both allowed on buffers this agent wrote, denied on others by default. \
             The paste is typed whole or not at all: a pane whose input is backed up is busy and \
             nothing is typed. Returns {\"typed\": true} once the paste is queued for the pane, \
-            and {\"typed\": false} when there was no buffer to paste or its text with its \
-            separators was empty: nothing was typed, and the buffer is kept even with delete.",
+            and {\"typed\": false} when there was no buffer to paste, or nothing was left of its \
+            text once its linefeeds were replaced and, in a bracketed paste, its paste markers \
+            removed: nothing was typed, no bracket markers either, and the buffer is kept even \
+            with delete.",
     ),
     reply: ReplyKind::Pasted,
     hints: Hints::DESTROYS,

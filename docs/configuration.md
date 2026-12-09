@@ -898,7 +898,7 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
   write past it fails with `too many named buffers written by agents: agents
   may hold at most 192, the other 64 are kept for people; delete one with
   delete-buffer`. A buffer counts as written by an agent until a person
-  writes its text, appends to it or renames it, and then it is the
+  writes text to it, set or appended, or renames it, and then it is the
   person's (see [Policy](#kinds-and-their-defaults)), so a person's command
   never adds to what agents hold. A write that raises neither count, such as an agent
   rewriting its own buffer, never fails on them. A person's commands keep
@@ -911,9 +911,10 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
 pane's input queue, so a pane whose queue cannot take all of it refuses it
 whole with `pane %N is busy`, keeping the buffer even with `-d`, and a pane
 scrolled back into its history returns to live output. A paste that would
-type nothing, a buffer of linefeeds pasted with an empty separator into a
-pane that has not asked for bracketed paste, does nothing and keeps the buffer even with
-`-d`: `-d` deletes only a buffer whose text was queued. Each linefeed is typed
+type nothing, such as a buffer of linefeeds pasted with an empty separator,
+or a bracketed paste of nothing but bracket markers, does nothing, sending
+no bracket markers either, and keeps the buffer even with `-d`: `-d`
+deletes only a buffer whose text was queued. Each linefeed is typed
 as a carriage return, the Enter key, unless `-s` or `-r` says otherwise. With
 `-p`, when the pane's program has turned on bracketed paste (mode 2004), the
 text is sent between `ESC [200~` and `ESC [201~`, so the program can tell a
@@ -966,6 +967,9 @@ a remote host's output. See
   not ignored.
 - A bracketed paste removes the bracket markers inside the text; tmux leaves
   them in.
+- A paste that would type nothing sends nothing, not even bracket markers,
+  and `-d` keeps its buffer; tmux sends the markers around nothing and
+  deletes the buffer.
 - OSC 52 is always sent to the host: flummux reads no terminfo, so there is no
   `Ms` capability to look up.
 - A program's OSC 52 query is never answered, and its selection parameter is
@@ -1125,11 +1129,12 @@ prompt, with `pane.read denied:` and a reason telling the agent to call
 again.
 
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
-writer is the agent that created it, or nobody when you or a pane's program
+writer is the agent that wrote it, or nobody when you or a pane's program
 did. Replacing a buffer's text makes it the replacer's, appending keeps it the
 agent's only when the same agent appends. An agent's rename keeps its
 writer, and your rename, like your write, makes the buffer yours: the agent
-that wrote it can no longer read or change it as its own. A
+that wrote it can no longer read or change it as its own. Empty text is no
+write: setting or appending it changes nothing, the writer included. A
 new automatic buffer counts as not the agent's, because it is what your
 `prefix ]` pastes next, while a new buffer the agent names with `-b` only adds
 one. So by default an agent can write a buffer it names and paste it into its
