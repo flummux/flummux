@@ -41,6 +41,7 @@ mod tests {
 
     use crate::command::{CommandError, Outcome};
     use crate::floating::ANSWER_GUARD;
+    use crate::floating::Renaming;
     use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
@@ -277,6 +278,19 @@ mod tests {
         let (mut h, _rx) = in_table_after("[key-tables.a]\ny = \"new-window\"\n");
         switch(&mut h, "a").unwrap();
         assert_box_unanswered(&mut h, Harness::press, b"y");
+    }
+
+    #[test]
+    fn a_key_of_a_named_table_is_not_typed_into_a_rename_prompt() {
+        let (mut h, _rx) = in_table_after("[key-tables.a]\ny = \"new-window\"\n");
+        switch(&mut h, "a").unwrap();
+        let window = h.window_of(0).id;
+        let renaming = Renaming::Window(window);
+        h.state.open_rename_prompt(ClientId(1), renaming).unwrap();
+        h.press(1, b"y");
+        let floats = h.state.floats_on(ClientId(1));
+        assert_eq!(floats[0].content.body, "sh", "the prompt is up as it was");
+        assert_state(&h, 1, 0, &[]);
     }
 
     #[test]

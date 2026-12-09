@@ -405,10 +405,11 @@ run from a key). It is typed into at once: it has no answer guard, since it
 takes no key a person was already typing, and what reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
-same read after the Enter or the cancel are swallowed too, so a burst of typing
+same read after the Enter or the cancel are swallowed too, in every part of a
+read split at a key that switches the key table, so a burst of typing
 cannot run a binding or reach the pane once the prompt has gone. While the
 prompt is up the decoder decodes every byte, whatever the bindings, mouse and
-focus settings (`PrefixDecoder::feed_decoding`), so the prompt is given only
+focus settings (`PrefixDecoder::feed_until_switch_decoding`), so the prompt is given only
 whole keys, whole characters and whole pastes however the input is split
 across reads, and a lone Escape cancels it once `escape-time` has passed, as
 in tmux. A key the read
@@ -417,10 +418,10 @@ decoder (`PrefixDecoder::discard`) keeps where it is within the key,
 and its rest, in a later read, ends it
 without an action, as giving up on it after `escape-time` does, even for a key
 typed after the prefix; a mouse or
-focus report cut off there still passes. A prefix or
+focus report cut off there still passes. A key table or
 repeat mode in the read is forgotten, and a paste that the key's rest turns out
 to begin reaches the pane whole, even when it completes after `escape-time`. The prefix and the
-key after it are swallowed, a paste is swallowed whole and the mouse passes, as
+key after it, or a key of any table a `switch-client -T` entered, are swallowed, a paste is swallowed whole and the mouse passes, as
 for every box. The prompt remembers the id of the window or session it was
 opened for. Its answer is dispatched as `Command::RenameWindow` or
 `Command::RenameSession` as the person at that client, as a bound

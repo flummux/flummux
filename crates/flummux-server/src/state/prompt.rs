@@ -232,6 +232,20 @@ mod tests {
     }
 
     #[test]
+    fn keys_after_enter_stay_swallowed_past_a_key_that_switches_the_table() {
+        let config = config_from(
+            "[bindings]\nr = \"switch-client -T t\"\n[key-tables.t]\nc = \"new-window\"",
+        );
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        press(&mut h, b"\x02,");
+        h.state.client_input(ClientId(1), b"\x15x\r\x02rcls\r");
+        h.state.start_queued_panes();
+        assert_eq!(h.window_of(0).name, "x");
+        assert_eq!(windows(&h), 1, "no binding ran");
+        assert!(h.typed(0).is_empty(), "nothing reached the pane");
+    }
+
+    #[test]
     fn keys_after_a_cancel_in_the_same_read_are_swallowed() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         for read in [&b"\x03\x02c"[..], b"\x07\x02cls\r"] {
