@@ -225,6 +225,7 @@ mod tests {
             text: "x".into(),
             append: false,
             clipboard: None,
+            shown: None,
         };
         let table = [
             (set(false), Some(sets)),

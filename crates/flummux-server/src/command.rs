@@ -421,6 +421,12 @@ pub enum Command {
         /// The client whose host clipboard is also given the buffer's text,
         /// unless `set-clipboard` is `off`.
         clipboard: Option<ClientId>,
+        /// For an append to a clipboard that a person is asked to confirm,
+        /// the buffer's text before the append as the person is shown it,
+        /// empty when there is no such buffer: the append is refused if the
+        /// buffer holds anything else when it runs. `None` for any other
+        /// write.
+        shown: Option<String>,
     },
     /// Give a paste buffer a new name, replacing any buffer that has it.
     RenameBuffer {
@@ -469,6 +475,7 @@ impl Command {
             text,
             append: false,
             clipboard: Some(client),
+            shown: None,
         }
     }
 }

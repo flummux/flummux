@@ -291,6 +291,7 @@ mod tests {
                     text: "x".into(),
                     append: false,
                     clipboard: Some(ClientId(3)),
+                    shown: None,
                 },
                 None,
             ),

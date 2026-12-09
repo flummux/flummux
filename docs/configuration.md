@@ -997,7 +997,8 @@ command line: see
   action is refused at once. Prompts come one at a time, in the
   order the agents asked. The action is checked again when it runs, so a reload
   that now denies the kind, or a pane that has closed, refuses it, and so does
-  a paste whose buffer no longer holds the text its prompt showed. The agent is
+  a paste, or an append that sets your clipboard, whose buffer no longer holds
+  the text its prompt showed. The agent is
   told only that you refused, did not answer, or could not be asked. A paste
   never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an

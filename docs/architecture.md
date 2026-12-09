@@ -832,7 +832,13 @@ killing a session.
   holds anything else when it runs, so an agent cannot get a yes for one
   text and type another. `set-buffer -w`
   also needs `client.clipboard`, since the system clipboard reaches every
-  program on the person's machine. A program in a pane sets the clipboard
+  program on the person's machine. With `-a` the clipboard gets the whole
+  buffer, so an append the person is asked about carries the buffer's text
+  too: its prompt shows everything the clipboard gets, and it is refused,
+  like a paste, if the buffer changed. Any buffer command asked about with
+  no name is pinned to the newest automatic buffer of that moment, so a
+  person who copies something before answering does not have the new copy
+  renamed, deleted or appended to. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,
   as the program could run `flummux set-buffer -w` as the person anyway.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the

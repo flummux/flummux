@@ -39,6 +39,7 @@ pub(super) fn answer(
             text,
             append,
             clipboard,
+            shown: None,
         }),
         AgentRequest::RenameBuffer { name, new_name } => {
             Ok(Command::RenameBuffer { name, new_name })

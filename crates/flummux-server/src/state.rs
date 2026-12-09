@@ -362,6 +362,7 @@ impl State {
                 text,
                 append,
                 clipboard,
+                ..
             } => self.set_buffer(actor, name, text, append, clipboard),
             Command::RenameBuffer { name, new_name } => {
                 self.rename_buffer(name.as_deref(), &new_name)

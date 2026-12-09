@@ -393,6 +393,7 @@ mod tests {
                     text: "x".into(),
                     append: false,
                     clipboard: None,
+                    shown: None,
                 },
                 CommandKind::BufferWrite,
             ),
@@ -439,6 +440,7 @@ mod tests {
                 text: "yank".into(),
                 append: false,
                 clipboard: Some(ClientId(4)),
+                shown: None,
             }
         );
     }

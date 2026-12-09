@@ -69,6 +69,7 @@ impl BufferBinding {
                     Requester::Attached(client) if *clipboard => Some(client),
                     _ => None,
                 },
+                shown: None,
             },
             BufferBinding::Rename { name, new_name } => Command::RenameBuffer {
                 name: name.clone(),

@@ -413,6 +413,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
         text: "x".into(),
         append: true,
         clipboard,
+        shown: None,
     };
     let paste = |separator: Option<&str>| {
         Binding::Buffer(BufferBinding::Paste {

@@ -133,8 +133,24 @@ impl State {
                 ..
             } => {
                 let name = name.as_deref();
-                let text = shown.as_deref().unwrap_or_else(|| self.pasted_text(name));
+                let text = shown.as_deref().unwrap_or_else(|| self.held_text(name));
                 pasting(name, text, *delete, *bracket, separator)
+            }
+            Command::SetBuffer {
+                name,
+                text,
+                append: true,
+                clipboard: Some(_),
+                shown,
+            } => {
+                let name = name.as_deref();
+                let held = shown.as_deref().unwrap_or_else(|| self.held_text(name));
+                format!(
+                    " {}: appends {}, and sets the clipboard to {}",
+                    which_buffer(name),
+                    quoted(text),
+                    quoted(&format!("{held}{text}"))
+                )
             }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
@@ -233,6 +249,7 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
             text,
             append,
             clipboard,
+            ..
         } => {
             let set = match (name, append) {
                 (_, true) => format!(" {}: appends {}", which(name), quoted(text)),

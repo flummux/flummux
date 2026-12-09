@@ -107,8 +107,11 @@ By default:
   `input = "confirm"`, puts a prompt on the client you used last. It names the
   agent and the whole action, never cut: what it types, the command it runs
   and any name or text it carries. A `paste-buffer` prompt shows the text it
-  types, and the paste is refused if its buffer holds anything else by the
-  time you answer. `y` allows that action once. An action too
+  types, and a `set-buffer` prompt that appends and sets your clipboard shows
+  the whole text your clipboard gets. Either is refused if its buffer holds
+  anything else by the time you answer. A prompt about the newest automatic
+  buffer names the buffer that is newest then, and `y` acts on that one even
+  if you copy something newer before answering. `y` allows that action once. An action too
   long to show in full in a prompt, or a prompt that does not fit your
   screen, is refused without asking. `n` or Escape refuses it, and so does no
   answer within `[agents] confirm-timeout`, timed from when the prompt shows.

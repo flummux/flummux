@@ -82,9 +82,10 @@ impl State {
         Outcome::BuffersListed { rows }
     }
 
-    /// The text a paste of the buffer `name`, or with no name the newest
-    /// automatic one, types: empty when there is no such buffer.
-    pub(super) fn pasted_text(&self, name: Option<&str>) -> &str {
+    /// The text the buffer `name`, or with no name the newest automatic one,
+    /// holds: what a paste of it types, and what an append adds to. Empty
+    /// when there is no such buffer.
+    pub(super) fn held_text(&self, name: Option<&str>) -> &str {
         self.buffers
             .get(name)
             .ok()
@@ -180,7 +181,7 @@ pub(super) mod tests {
 
     /// `set-buffer`, appending when `append`, and with `-w` from client
     /// `copy_to` when it is given.
-    pub(super) fn writing(
+    pub(in crate::state) fn writing(
         name: Option<&str>,
         text: &str,
         append: bool,
@@ -191,6 +192,7 @@ pub(super) mod tests {
             text: text.to_owned(),
             append,
             clipboard: copy_to.map(ClientId),
+            shown: None,
         }
     }
 

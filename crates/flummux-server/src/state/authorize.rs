@@ -48,14 +48,16 @@ impl State {
     /// Runs each of `confirmed`'s commands in order, as its agent, through
     /// the same path as [`Self::dispatch`]. Every check is made again: an ask
     /// is let through only for a kind the person was asked about, and a paste
-    /// only while its buffer holds the text the person was shown.
+    /// or an append that sets a clipboard only while its buffer holds the
+    /// text the person was shown.
     ///
     /// # Errors
     ///
     /// The first command's error, which stops the rest:
     /// [`CommandError::Denied`] if the policy now refuses it, if it asks
-    /// about a kind the person was not asked about, or if it is a paste
-    /// whose buffer changed since the person was asked, and any error
+    /// about a kind the person was not asked about, or if it is a paste or
+    /// an append that sets a clipboard whose buffer changed since the person
+    /// was asked, and any error
     /// [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
@@ -75,14 +77,15 @@ impl State {
     }
 
     /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
-    /// every ask let through only if `grant` names its kind, and a paste a
-    /// person was asked about only while its buffer holds what they were
-    /// shown.
+    /// every ask let through only if `grant` names its kind, and a paste or
+    /// an append that sets a clipboard a person was asked about only while
+    /// its buffer holds what they were shown.
     ///
     /// # Errors
     ///
     /// [`Self::authorize`]'s denial; then [`CommandError::Denied`] for a
-    /// paste whose buffer changed since the person was asked; with no grant,
+    /// paste or an append that sets a clipboard whose buffer changed since
+    /// the person was asked; with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
     /// if any check asked; with one, [`CommandError::Denied`] for the first
     /// kind that asked and the grant does not name.
@@ -109,31 +112,58 @@ impl State {
         }
     }
 
-    /// `cmd` as a person is asked about it. A paste names the buffer it
-    /// would type now and carries that buffer's text in `shown`, so that
-    /// the prompt shows what is typed and the paste is refused if the buffer
-    /// changes before the person answers. Any other command is as it is.
+    /// `cmd` as a person is asked about it. A command on the newest
+    /// automatic buffer names the buffer that is now, so that it acts on the
+    /// buffer the person was asked about. A paste, and an append that sets
+    /// a clipboard, carry that buffer's text in `shown`, so that the prompt
+    /// shows what is typed or what the clipboard gets, and the command is
+    /// refused if the buffer changes before the person answers. Any other
+    /// command is as it is.
     fn as_asked(&self, cmd: &Command) -> Command {
         let mut asked = cmd.clone();
-        if let Command::PasteBuffer { name, shown, .. } = &mut asked {
-            let buffer = self.buffers.get(name.as_deref()).ok().flatten();
-            if let Some(buffer) = buffer {
-                *name = Some(buffer.name.clone());
+        match &mut asked {
+            Command::PasteBuffer { name, shown, .. }
+            | Command::SetBuffer {
+                name,
+                append: true,
+                clipboard: Some(_),
+                shown,
+                ..
+            } => *shown = Some(self.pin_buffer(name).map_or_else(String::new, Clone::clone)),
+            Command::SetBuffer {
+                name, append: true, ..
             }
-            *shown = Some(buffer.map_or_else(String::new, |buffer| buffer.text.clone()));
+            | Command::RenameBuffer { name, .. }
+            | Command::DeleteBuffer { name } => {
+                self.pin_buffer(name);
+            }
+            _ => {}
         }
         asked
     }
 
-    /// Refuses a paste a person was asked about when its buffer no longer
-    /// holds the text they were shown.
+    /// Names the buffer `name` uses now, when it names none and there is
+    /// an automatic buffer, and returns that buffer's text.
+    fn pin_buffer(&self, name: &mut Option<String>) -> Option<&String> {
+        let buffer = self.buffers.get(name.as_deref()).ok().flatten()?;
+        *name = Some(buffer.name.clone());
+        Some(&buffer.text)
+    }
+
+    /// Refuses a paste, or an append that sets a clipboard, a person was
+    /// asked about when its buffer no longer holds the text they were shown.
     fn check_shown(&self, cmd: &Command) -> Result<(), CommandError> {
         match cmd {
             Command::PasteBuffer {
                 name,
                 shown: Some(shown),
                 ..
-            } if self.pasted_text(name.as_deref()) != shown => Err(changed(cmd.kind())),
+            }
+            | Command::SetBuffer {
+                name,
+                shown: Some(shown),
+                ..
+            } if self.held_text(name.as_deref()) != shown => Err(changed(cmd.kind())),
             _ => Ok(()),
         }
     }

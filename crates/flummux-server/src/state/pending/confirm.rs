@@ -377,7 +377,7 @@ mod tests {
     use crate::command::{Command, CommandKind};
     use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
     use crate::model::{ClientId, PaneId};
-    use crate::state::buffers::tests::{paste, set};
+    use crate::state::buffers::tests::{paste, set, writing};
     use crate::state::harness::{Harness, INPUT_BACKLOG, P0, agent, asked};
     use crate::state::pending::Ticket;
     use crate::testing::config_from;
@@ -442,15 +442,30 @@ mod tests {
 
     #[test]
     fn a_paste_too_long_to_show_is_denied_unasked() {
-        let config = config_from("[agents]\ninput = \"confirm\"\n");
+        let typed = paste(0, Some("n"), false);
+        let config = "[agents]\ninput = \"confirm\"\n";
+        assert_denied_unasked_with_a_long_buffer(config, typed, CommandKind::SendInput);
+    }
+
+    #[test]
+    fn an_append_whose_clipboard_is_too_long_to_show_is_denied_unasked() {
+        let copied = writing(Some("n"), "y", true, Some(1));
+        let config = "[agents]\nrequest = [\"client.clipboard\"]\n";
+        assert_denied_unasked_with_a_long_buffer(config, copied, CommandKind::ClientClipboard);
+    }
+
+    /// Under `config`, agent 7 writes a buffer `n` too long for a prompt to
+    /// show, then runs `cmd`, which asks about `kind`; checks that the
+    /// person is not asked and the agent is told why.
+    fn assert_denied_unasked_with_a_long_buffer(config: &str, cmd: Command, kind: CommandKind) {
         let size = Size::new(80, 24);
-        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
+        let (mut h, _rx) = Harness::viewing_configured(config_from(config), INPUT_BACKLOG, size);
         let text = "x".repeat(MAX_BODY_CHARS);
         h.run(agent(7), set(Some("n"), &text)).unwrap();
-        let ask = asked(h.run(agent(7), paste(0, Some("n"), false)));
+        let ask = asked(h.run(agent(7), cmd));
         let answers = Answers::default();
-        confirm(&mut h, &answers, 1, ask.command, CommandKind::SendInput);
-        let denied = Err(format!("pane.input denied: {TOO_LONG}"));
+        confirm(&mut h, &answers, 1, ask.command, kind);
+        let denied = Err(format!("{kind} denied: {TOO_LONG}"));
         assert_eq!(*answers.lock().unwrap(), [denied]);
     }
 

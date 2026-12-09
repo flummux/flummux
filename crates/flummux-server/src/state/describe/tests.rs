@@ -433,6 +433,7 @@ fn rows_setting_buffers() -> Vec<Row> {
         text: text.to_owned(),
         append,
         clipboard,
+        shown: None,
     };
     let rename = |name: Option<&str>| Command::RenameBuffer {
         name: name.map(str::to_owned),
@@ -532,6 +533,7 @@ fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
         text: "ls\n".into(),
         append: false,
         clipboard: None,
+        shown: None,
     };
     h.run(human(0), set).unwrap();
     let pasted = paste(P0, Some("n"), (false, false), "\r", None);

