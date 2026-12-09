@@ -289,7 +289,7 @@ fn rows_joining() -> Vec<Row> {
         (
             join(Axis::TopBottom, false),
             vec![],
-            "join-pane %1 (vim) below %0 (vim)",
+            "join-pane %1 (vim) below %0 (vim); if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
         ),
         (
             join(Axis::LeftRight, true),
@@ -298,12 +298,12 @@ fn rows_joining() -> Vec<Row> {
                 CommandKind::SelectPane,
                 CommandKind::SelectWindow,
             ],
-            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus",
+            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
         ),
         (
             join(Axis::TopBottom, false),
             vec![CommandKind::JoinPane, CommandKind::ZoomPane],
-            "join-pane %1 (vim) below %0 (vim), and unzooms the window of each pane",
+            "join-pane %1 (vim) below %0 (vim), and unzooms the window of each pane; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
         ),
     ]
 }

@@ -44,6 +44,9 @@ impl State {
             }
         }
         line.extend(extras);
+        if let Command::JoinPane { pane, .. } = cmd {
+            line.push_str(&empties(*pane));
+        }
         line
     }
 
@@ -311,6 +314,17 @@ fn focuses(cmd: &Command) -> bool {
             | Command::NewWindow { focus: true, .. }
             | Command::BreakPane { focus: true, .. }
             | Command::JoinPane { focus: true, .. }
+    )
+}
+
+/// What moving `pane` out of its window ends when it is the last pane
+/// there. It is said as a condition, not as what the layout shows now: a
+/// pane may close, or be moved, before the person answers.
+fn empties(pane: PaneId) -> String {
+    format!(
+        "; if {} is its window's only pane, that window closes, and if that was \
+         its session's last window, the session ends and its clients are detached",
+        CommandTarget::Pane(pane)
     )
 }
 
