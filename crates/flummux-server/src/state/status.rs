@@ -12,7 +12,7 @@ use crate::format::{
 use crate::job::JobStart;
 use crate::model::SessionId;
 use crate::render::{Bar, BorderStyle, StatusLine};
-use crate::settings::StatusOptions;
+use crate::settings::{MAX_STATUS_COMMANDS, StatusOptions};
 
 /// The steps the expansions of one status line share: both sides, every
 /// window's entry and the separator.
@@ -32,15 +32,16 @@ pub(super) struct StatusState {
     pub(super) outputs: HashMap<String, String>,
     /// When the bar next ticks.
     pub(super) timer: Timer,
-    /// The `#(command)`s with a run started and not yet reported.
+    /// The `#(command)`s with a run started and not yet reported, those a
+    /// reload dropped included.
     pub(super) running: HashSet<String>,
 }
 
 impl StatusState {
-    /// Forgets the outputs and runs of every command not in `commands`.
+    /// Forgets the outputs of every command not in `commands`. Their runs
+    /// still going stay counted until they end.
     pub(super) fn keep_only(&mut self, commands: &[String]) {
         self.outputs.retain(|command, _| commands.contains(command));
-        self.running.retain(|command| commands.contains(command));
     }
 }
 
@@ -179,9 +180,9 @@ impl State {
     }
 
     /// Ticks the status bar if its tick is due: reads the local time,
-    /// starts a run of each `#(command)` that is not running, and sets the
-    /// next tick `status-interval` from now, or none when the interval is
-    /// 0.
+    /// starts a run of each `#(command)` that is not running while fewer
+    /// than [`MAX_STATUS_COMMANDS`] runs go on, and sets the next tick
+    /// `status-interval` from now, or none when the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
         if self.status_due(now).is_none_or(|due| due > now) {
@@ -193,6 +194,9 @@ impl State {
         };
         self.effects.push(Effect::Status(StatusWork::ReadClock));
         for command in &self.config.status.commands {
+            if self.status.running.len() >= MAX_STATUS_COMMANDS {
+                break;
+            }
             if self.status.running.insert(command.clone()) {
                 let start = JobStart {
                     command: command.clone(),
@@ -204,8 +208,8 @@ impl State {
     }
 
     /// Takes in what status work reports. A reading of the clock, and a
-    /// run's line if it printed one, are shown from the next render; a run
-    /// of a command no format names any more is ignored.
+    /// run's line if it printed one, are shown from the next render; the
+    /// line of a command no format names any more is ignored.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
             StatusReport::Clock(time) => {
@@ -213,7 +217,8 @@ impl State {
                 self.status.stale = true;
             }
             StatusReport::Job { command, output } => {
-                if !self.status.running.remove(&command) {
+                let named = self.config.status.commands.contains(&command);
+                if !self.status.running.remove(&command) || !named {
                     return;
                 }
                 if let Some(output) = output {

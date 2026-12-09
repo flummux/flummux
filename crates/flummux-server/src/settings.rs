@@ -20,7 +20,7 @@ pub(crate) use size::Sizing;
 
 mod status;
 
-pub(crate) use status::StatusOptions;
+pub(crate) use status::{MAX_STATUS_COMMANDS, StatusOptions};
 
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";

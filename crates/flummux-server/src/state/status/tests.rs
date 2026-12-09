@@ -553,3 +553,36 @@ fn a_report_for_a_command_no_longer_configured_is_ignored() {
     assert!(h.state.status.outputs.is_empty());
     assert!(h.state.status.running.is_empty());
 }
+
+#[test]
+fn a_run_a_reload_dropped_holds_its_command_until_it_ends() {
+    let mut h = ticked("#(a)");
+    h.state
+        .apply_config(resolved(|o| o.status_right = "#(b)".into()));
+    runs(&mut h);
+    h.state
+        .apply_config(resolved(|o| o.status_right = "#(a)".into()));
+    h.state.status_tick();
+    assert_eq!(runs(&mut h), [] as [String; 0], "the first run of a goes on");
+    h.state.status_report(job("a", Some("up")));
+    assert_eq!(text(&line_of(&h).right), "up");
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["a"]);
+}
+
+#[test]
+fn runs_a_reload_dropped_count_toward_the_limit() {
+    let all = |prefix: char| {
+        let commands: Vec<String> = (0..16).map(|n| format!("#({prefix}{n})")).collect();
+        commands.concat()
+    };
+    let mut h = ticked(&all('c'));
+    h.state
+        .apply_config(resolved(|o| o.status_right = all('d')));
+    h.state.status_tick();
+    assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
+    h.state.status_report(job("c0", Some("late")));
+    assert!(h.state.status.outputs.is_empty(), "c0 is not shown any more");
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["d0"]);
+}

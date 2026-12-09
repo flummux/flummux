@@ -779,8 +779,9 @@ the cost of not rewriting the tree.
   and the shell has not exited by the deadline, or at once when the bound or
   the deadline, 10 s after the start, ends the read. A grandchild that left the
   group survives, as a pane's would. The line comes back to the state task as
-  a message; a run of a command that a reload took out of the formats is
-  ignored. The output is a value, never parsed as a format or a style. Each
+  a message; the line of a command that a reload took out of the formats is
+  ignored, but its run counts as running until it ends, so neither limit is
+  lost across reloads. The output is a value, never parsed as a format or a style. Each
   tick also reads the local time on the blocking pool, because a time zone
   lookup can read files; a reading that does not finish is logged and changes
   nothing.
