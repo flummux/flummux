@@ -97,16 +97,32 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_client_is_sent_its_title_once_and_again_when_it_changes() {
+    /// A harness whose client 1 views session `a` with `set-titles` on, and
+    /// has been sent its first title.
+    fn sent_its_first_title() -> (Harness, OutboxReceiver) {
         let (mut h, mut rx) = viewing_titled("[options]\nset-titles = true");
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), [r#"a:0:sh - """#]);
-        h.state.render_dirty();
-        assert!(titles(&mut rx).is_empty(), "unchanged");
+        (h, rx)
+    }
+
+    /// Has `%0` set its title to `edit`, draws, and returns the titles the
+    /// client was sent.
+    fn titles_after_retitling(h: &mut Harness, rx: &mut OutboxReceiver) -> Vec<String> {
         h.state.pane_output(P0, b"\x1b]2;edit\x07");
         h.state.render_dirty();
-        assert_eq!(titles(&mut rx), [r#"a:0:sh - "edit""#]);
+        titles(rx)
+    }
+
+    #[test]
+    fn a_client_is_sent_its_title_once_and_again_when_it_changes() {
+        let (mut h, mut rx) = sent_its_first_title();
+        h.state.render_dirty();
+        assert!(titles(&mut rx).is_empty(), "unchanged");
+        assert_eq!(
+            titles_after_retitling(&mut h, &mut rx),
+            [r#"a:0:sh - "edit""#]
+        );
         let rename = Command::RenameWindow {
             window: WindowId(0),
             name: "w".into(),
@@ -125,14 +141,13 @@ mod tests {
 
     #[test]
     fn a_reload_that_turns_set_titles_off_stops_the_titles() {
-        let (mut h, mut rx) = viewing_titled("[options]\nset-titles = true");
-        h.state.render_dirty();
-        assert_eq!(titles(&mut rx), [r#"a:0:sh - """#]);
+        let (mut h, mut rx) = sent_its_first_title();
         h.state
             .apply_config(ServerConfig::defaults(Some("/bin/sh")));
-        h.state.pane_output(P0, b"\x1b]2;edit\x07");
-        h.state.render_dirty();
-        assert_eq!(titles(&mut rx), Vec::<String>::new());
+        assert_eq!(
+            titles_after_retitling(&mut h, &mut rx),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

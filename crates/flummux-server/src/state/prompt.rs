@@ -202,15 +202,26 @@ mod tests {
         h.session(0).windows.len()
     }
 
+    /// Opens the window's rename prompt on client 1 and presses `read` as one
+    /// read. Asserts that the read closed the prompt, and that the keys after
+    /// the one that closed it opened no window and typed nothing into `%0`.
+    fn assert_closed_by_a_read_whose_rest_is_swallowed(h: &mut Harness, read: &[u8]) {
+        press(h, b"\x02,");
+        press(h, read);
+        assert_eq!(titles(h), NO_TITLES, "{read:?} closed the prompt");
+        assert_eq!(windows(h), 1, "{read:?} ran no binding");
+        assert!(
+            h.typed(0).is_empty(),
+            "{read:?} typed nothing into the pane"
+        );
+    }
+
     #[test]
     fn keys_after_enter_in_the_same_read_are_swallowed_but_reports_pass() {
         let config = config_from("[options]\nfocus-events = true");
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-        press(&mut h, b"\x02,");
-        press(&mut h, b"\x15x\r\x02cls\r\x1b[O");
+        assert_closed_by_a_read_whose_rest_is_swallowed(&mut h, b"\x15x\r\x02cls\r\x1b[O");
         assert_eq!(h.window_of(0).name, "x");
-        assert_eq!(windows(&h), 1, "the chord after Enter did not run");
-        assert!(h.typed(0).is_empty(), "nothing reached the pane");
         assert!(
             !h.state.clients[&ClientId(1)].host_focused,
             "a focus report still passes"
@@ -223,13 +234,9 @@ mod tests {
     fn keys_after_a_cancel_in_the_same_read_are_swallowed() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         for read in [&b"\x03\x02c"[..], b"\x07\x02cls\r"] {
-            press(&mut h, b"\x02,");
-            press(&mut h, read);
-            assert_eq!(titles(&h), NO_TITLES, "{read:?} cancelled it");
-            assert_eq!(windows(&h), 1, "{read:?}");
+            assert_closed_by_a_read_whose_rest_is_swallowed(&mut h, read);
         }
-        assert_eq!(h.window_of(0).name, "sh");
-        assert!(h.typed(0).is_empty(), "nothing reached the pane");
+        assert_eq!(h.window_of(0).name, "sh", "a cancel renames nothing");
     }
 
     #[test]
