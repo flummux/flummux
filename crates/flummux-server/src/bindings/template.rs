@@ -1,6 +1,7 @@
 //! `choose-tree`'s command template: a command line run with the chosen
 //! item's id in place of `%%` and `%1`.
 
+use super::Binding;
 use super::parse::{CommandLineError, parse_command};
 use crate::floating::tree::Item;
 use crate::model::{PaneId, SessionId, WindowId};
@@ -68,6 +69,16 @@ impl Template {
         }
         line.push_str(rest);
         line
+    }
+
+    /// The binding the command line for `item` stands for.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandLineError`] if it does not parse, which the check
+    /// [`Template::parse`] made rules out for every id.
+    pub(crate) fn binding_for(&self, item: Item) -> Result<Binding, CommandLineError> {
+        parse_command(&self.line_for(item))
     }
 
     /// The template as written.

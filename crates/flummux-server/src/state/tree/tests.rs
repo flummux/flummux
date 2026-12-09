@@ -31,6 +31,8 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
     h.run(actor, cmd)
 }
 
+mod choice;
+
 /// How many of client 1's boxes are trees.
 fn trees(h: &Harness) -> usize {
     let floats = h.state.floats_on(ClientId(1));

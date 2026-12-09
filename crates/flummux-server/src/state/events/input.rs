@@ -251,7 +251,7 @@ impl State {
     /// is attached to nothing; otherwise in a box over its panes, which lasts
     /// `display-time` from when it is shown, or until a key when that is
     /// zero.
-    pub(in crate::state) fn display_message(
+    pub(crate) fn display_message(
         &mut self,
         client: ClientId,
         text: String,

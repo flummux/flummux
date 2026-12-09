@@ -394,7 +394,7 @@ impl State {
             };
             let result = match self.box_takes(client, &action, read) {
                 Boxed::Taken => continue,
-                Boxed::Chose(choice) => Some((true, self.run_choice(client, choice))),
+                Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
                 Boxed::Pass => self.run_action(client, focus, action),
             };
             // A failure must not stop later actions, such as a detach, so
@@ -421,16 +421,6 @@ impl State {
             TreeTake::Taken => Boxed::Taken,
             TreeTake::Chose(choice) => Boxed::Chose(choice),
         }
-    }
-
-    /// Runs `choice`, made in a tree on `client`'s screen.
-    ///
-    /// # Errors
-    ///
-    /// None yet.
-    fn run_choice(&mut self, client: ClientId, choice: Choice) -> Result<(), CommandError> {
-        tracing::debug!(%client, ?choice, "tree choice");
-        Ok(())
     }
 
     /// Runs `action` of `client`, who is looking at `focus`: the pane

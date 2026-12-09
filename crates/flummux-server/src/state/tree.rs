@@ -2,11 +2,11 @@
 //! closing it.
 
 use crate::bindings::TableId;
-use crate::command::{Actor, CommandError, Outcome, TreeOptions};
+use crate::command::{Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget};
 use crate::floating::tree::{Item, Press, Tree, TreeView};
 use crate::floating::{Content, Ending, Float, Opener};
 use crate::keys::{InputAction, Key};
-use crate::model::ClientId;
+use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
 
 mod rows;
@@ -143,6 +143,64 @@ impl State {
                 self.end_shown_float(client, Ending::Answered(key));
                 TreeTake::Chose(choice)
             }
+        }
+    }
+
+    /// The commands that take `client` to `item`, in order: to its
+    /// session, then to its window, then to its pane, each left out where
+    /// the client already is.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnknownSession`], [`CommandError::WindowNotFound`] or
+    /// [`CommandError::PaneNotFound`] if `item` does not exist.
+    pub(crate) fn steps_to(&self, client: ClientId, item: Item) -> Result<Vec<Command>, CommandError> {
+        let (session, window, pane) = self.place_of(item)?;
+        let mut steps = Vec::new();
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        if attached != Some(session) {
+            steps.push(Command::AttachClient {
+                client,
+                target: Some(session.to_string()),
+            });
+        }
+        let Some(window) = window else {
+            return Ok(steps);
+        };
+        let found = self.session(session)?;
+        if found.active != window {
+            steps.push(Command::SelectWindow {
+                session,
+                target: WindowTarget::Id(window),
+            });
+        }
+        let active = found.windows.get(&window).map(|w| w.active);
+        if let Some(pane) = pane.filter(|&pane| active != Some(pane)) {
+            steps.push(Command::SelectPane {
+                window,
+                origin: None,
+                target: PaneTarget::Id(pane),
+            });
+        }
+        Ok(steps)
+    }
+
+    /// The session `item` is in, and the window and pane it names, if it
+    /// names one.
+    fn place_of(
+        &self,
+        item: Item,
+    ) -> Result<(SessionId, Option<WindowId>, Option<PaneId>), CommandError> {
+        match item {
+            Item::Session(session) => Ok((self.session(session)?.id, None, None)),
+            Item::Window(window) => self
+                .window_in_session(window)
+                .map(|(session, _)| (session.id, Some(window), None))
+                .ok_or(CommandError::WindowNotFound(window)),
+            Item::Pane(pane) => self
+                .locate(pane)
+                .map(|loc| (loc.session, Some(loc.window), Some(pane)))
+                .ok_or(CommandError::PaneNotFound(pane)),
         }
     }
 
