@@ -441,7 +441,9 @@ fn serve<W: Write>(
             }
             Work::Close(closing) => {
                 queue_teardown(painter, buf, closing.exit_line.as_ref())?;
-                return write_out(out, buf);
+                write_out(out, buf)?;
+                painter.reset_written();
+                return Ok(());
             }
         }
     }
@@ -846,6 +848,21 @@ mod tests {
         assert!(!out.contains("\x1b[23;0t"), "{out:?}");
         r.title("after".into());
         assert_eq!(r.pending_title(), None, "nothing is taken once closed");
+    }
+
+    #[tokio::test]
+    async fn a_teardown_whose_write_failed_still_restores_the_title() {
+        let (mut r, mut probe) = spawn(TestTerminal::failing_at_then_gated(2));
+        r.title("t".into());
+        probe.written(2).await;
+        r.close(Some(&detached()));
+        probe.blocked().await;
+        probe.release();
+        r.ended().await;
+        assert_eq!(r.take_failure().kind(), io::ErrorKind::BrokenPipe);
+        let out = probe.output();
+        assert!(out.contains("\x1b]0;t\x07"), "{out:?}");
+        assert_eq!(out.matches("\x1b[23;0t").count(), 1, "{out:?}");
     }
 
     #[tokio::test]

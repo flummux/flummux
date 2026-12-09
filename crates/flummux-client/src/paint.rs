@@ -176,10 +176,18 @@ impl Painter {
         queue_mode(out, false, MOUSE_ON, MOUSE_OFF)?;
         self.focus_events = false;
         queue_mode(out, false, FOCUS_ON, FOCUS_OFF)?;
-        if std::mem::take(&mut self.title) == HostTitle::Saved {
+        if self.title == HostTitle::Saved {
             queue!(out, Print(RESTORE_TITLE))?;
         }
         out.flush()
+    }
+
+    /// Records that what [`Painter::reset_modes`] queued reached the
+    /// terminal, so the host's title is no longer saved. Until then every
+    /// reset restores it, so a teardown whose write failed and the one tried
+    /// after it both do.
+    pub(crate) fn reset_written(&mut self) {
+        self.title = HostTitle::Untouched;
     }
 
     /// Sets the host terminal's title to `title`, less every control
@@ -530,6 +538,11 @@ mod tests {
         });
         assert_eq!(set, "\x1b[22;0t\x1b]0;a:0:vim\x07\x1b]0;b\x07");
         assert!(written(|out| p.reset_modes(out)).ends_with("\x1b[23;0t"));
+        assert!(
+            written(|out| p.reset_modes(out)).ends_with("\x1b[23;0t"),
+            "a reset not known to be written restores again"
+        );
+        p.reset_written();
         assert!(!written(|out| p.reset_modes(out)).contains("\x1b[23;0t"));
     }
 
