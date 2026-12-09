@@ -314,7 +314,7 @@ mod tests {
     };
     use super::*;
     use crate::command::Axis;
-    use crate::model::ClientId;
+    use crate::model::{ClientId, PaneExit};
     use crate::testing::config_from;
 
     const CLIENT: ClientId = ClientId(1);
@@ -485,6 +485,27 @@ mod tests {
         h.mouse(RELEASE, 5, 30);
         assert_eq!(h.typed(1), [b"\x1b[<0;1;24m".to_vec()]);
         assert_eq!(h.typed(0), nothing());
+    }
+
+    #[test]
+    fn a_respawn_ends_the_grab_on_its_pane() {
+        let (mut h, _rx) = side_by_side();
+        h.wants_mouse(P1);
+        h.mouse(PRESS, 50, 5);
+        h.typed(1);
+        let respawn = Command::RespawnPane {
+            pane: P1,
+            kill: true,
+            command: None,
+            cwd: None,
+        };
+        h.run(human(1), respawn).unwrap();
+        h.state.process_exited(P1, PaneExit::Status(0));
+        h.state.start_queued_panes();
+        h.wants_mouse(P1);
+        h.mouse(DRAG, 55, 5);
+        h.mouse(RELEASE, 55, 5);
+        assert_eq!(h.typed(1), nothing(), "the new program pressed nothing");
     }
 
     #[test]

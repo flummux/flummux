@@ -9,7 +9,7 @@ use super::spawn::program_name;
 use super::{Effect, State};
 use crate::bindings::Binding;
 use crate::command::{Command, CommandError, Outcome};
-use crate::model::{Dead, Focus, Launched, Life, PaneExit, PaneId};
+use crate::model::{Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
 
@@ -72,9 +72,16 @@ impl State {
 
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
     /// at the pane's size, with a new handle. Output of the old process not
-    /// yet fed is dropped, so none of it reaches the new screen.
+    /// yet fed is dropped, so none of it reaches the new screen, and a
+    /// button held in the pane is let go, so the new program hears no drag
+    /// or release of a press it never had.
     pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
+        for entry in self.clients.values_mut() {
+            if entry.grab == Some(Grab::Pane(pane)) {
+                entry.grab = None;
+            }
+        }
         let spec = self.spawn_spec(pane, launch.argv.clone(), launch.cwd.clone());
         let (backlog, history) = (self.input_backlog, self.config.panes.history);
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
