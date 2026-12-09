@@ -18,7 +18,7 @@ use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
-    test_config,
+    row_text, test_config,
 };
 use flummux_config::{Config, InputMode, Options, Status, WindowSize};
 
@@ -404,12 +404,7 @@ impl Harness {
             .last_frame
             .as_ref()
             .unwrap();
-        let cols = usize::from(frame.size.cols);
-        let start = usize::from(row) * cols;
-        frame.cells[start..start + cols]
-            .iter()
-            .map(|c| c.ch)
-            .collect()
+        row_text(frame, row)
     }
 
     /// The live pane `%n`.
@@ -652,9 +647,8 @@ pub(super) fn asked(result: Result<Outcome, CommandError>) -> Ask {
 /// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`, with the
 /// status bar off. The receiver is client 1's outbox.
 pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxReceiver) {
-    let toml = format!(
-        "[options]\nstatus = \"off\"\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n"
-    );
+    let toml =
+        format!("[options]\nstatus = \"off\"\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n");
     Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
 }
 

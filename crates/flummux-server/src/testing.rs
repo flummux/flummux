@@ -15,6 +15,7 @@ pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
+use crate::render::Grid;
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{Limits, ReloadEnv, State};
 
@@ -410,4 +411,14 @@ impl tracing::field::Visit for LineVisitor {
             self.fields.push(format!("{}={value}", field.name()));
         }
     }
+}
+
+/// The characters of row `row` of `grid`.
+pub(crate) fn row_text(grid: &Grid, row: u16) -> String {
+    let cols = usize::from(grid.size.cols);
+    let start = usize::from(row) * cols;
+    grid.cells[start..start + cols]
+        .iter()
+        .map(|c| c.ch)
+        .collect()
 }
