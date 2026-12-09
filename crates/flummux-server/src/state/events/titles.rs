@@ -77,6 +77,7 @@ mod tests {
 
     use super::MAX_HOST_TITLE_BYTES;
     use crate::outbox::OutboxReceiver;
+    use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, drain, human};
     use crate::testing::config_from;
 
@@ -118,6 +119,18 @@ mod tests {
     #[test]
     fn no_title_is_sent_while_set_titles_is_off() {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_reload_that_turns_set_titles_off_stops_the_titles() {
+        let (mut h, mut rx) = viewing_titled("[options]\nset-titles = true");
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), [r#"a:0:sh - """#]);
+        h.state
+            .apply_config(ServerConfig::defaults(Some("/bin/sh")));
+        h.state.pane_output(P0, b"\x1b]2;edit\x07");
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), Vec::<String>::new());
     }
