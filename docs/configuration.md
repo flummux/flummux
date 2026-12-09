@@ -877,8 +877,8 @@ takes about 0.4 ms (Apple M2, release build).
   `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`, `q:`, `b:`, `d:`, `n:`, `w:`
   and `;` chains), the marker form `#{=/N/…:…}`, `=N:` and `pN:` on anything
   but a variable's full name or a user option and commands (`#(…)`) outside
-  the [status formats](#status-formats) are not built. Each is an error that names it, such as `not supported in a format:
-  #{t:session_name}`.
+  the [status formats](#status-formats) are not built. Each is an error that
+  names it, such as `not supported in a format: #{t:session_name}`.
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
   and `-F` with `#{pane_active}` marks the active pane.
@@ -911,10 +911,10 @@ written: it is not expanded as a format or converted, and it may not hold a
 `#` (`a #(command) is run as written and cannot hold a #: #(…)`). `#()` is `a
 #() needs a command`, and a `#(` with no `)` is `unclosed #( in format`. The
 five status formats hold at most 16 different commands together (`at most 16
-#() commands in the status formats`, at the option where the 17th appears). A command's output is text, like any value: it
-is never read as a format or a style, and inside a `#[…]` it is an error, `#(…)
-output is text, which a style cannot hold`. In every other format `#(` stays
-`not supported in a format: #(`.
+#() commands in the status formats`, at the option where the 17th appears). A
+command's output is text, like any value: it is never read as a format or a
+style, and inside a `#[…]` it is an error, `#(…) output is text, which a style
+cannot hold`. In every other format `#(` stays `not supported in a format: #(`.
 
 **Status line words.** tmux's status line style words (`align=`, `fill=`,
 `list=`, `range=`, `norange`, `nolist`, `push-default` and `pop-default`) are
@@ -934,10 +934,11 @@ errors on `/dev/null`, in a process group of its own, without holding up the
 server. Its output is read up to 64 KiB. The last line is kept: a final
 newline ends it, and a final line without one counts once the output ends. At
 most 1,024 bytes of it are kept, cut at a character boundary, with invalid
-UTF-8 replaced. A run that has not ended 10 s after it started has its process
-group killed, and the complete lines it printed count; a process that left the
-group is not killed. Until a command's first run ends it inserts nothing, and a
-run that printed no line keeps the output of the run before it.
+UTF-8 replaced. A run that has not ended 10 s after it started, or that has
+printed 64 KiB, has its process group killed at once, and the complete lines it
+printed count; a process that left the group is not killed. Until a command's
+first run ends it inserts nothing, and a run that printed no line keeps the
+output of the run before it.
 
 ```toml
 [options]
@@ -1369,14 +1370,15 @@ one bar share 65,536 steps; past them, the parts left show `format expansions
 take more steps together than their budget`.
 
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
-whenever a command has run, a `#()` command has finished, the config has been
-reloaded, or the session is redrawn anyway (a shown pane prints, a client
-resizes). Besides, while the bar is on and a client is attached, the server
-ticks: at once when the first client attaches or the config is reloaded, then
-every `status-interval` seconds (`0`: the first tick only). Each tick starts
-the [`#()` commands](#commands-in-the-status-bar). A change that redraws
-nothing, such as a pane of a hidden window setting its title, shows at the
-next tick at the latest.
+whenever a command has run, a `#()` command has finished, the local time has
+been read, the config has been reloaded, or the session is redrawn anyway (a
+shown pane prints, a client resizes). Besides, while the bar is on and a client
+is attached, the server ticks: at once when the first client attaches or the
+config is reloaded, then every `status-interval` seconds (`0`: the first tick
+only). Each tick reads the local time and starts the
+[`#()` commands](#commands-in-the-status-bar). A change that redraws nothing,
+such as a pane of a hidden window setting its title, shows at the next tick at
+the latest.
 
 **Messages.** While the bar is on, a message (`display-message`, an error of a
 key binding, a reload's result) shows on the bar's row, over the bar, as in
