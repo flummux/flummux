@@ -437,7 +437,9 @@ modes, a title the client's outbox refuses is offered again on the next pass.
 The server marks hidden characters and cuts the title to 1,024 bytes; the
 client drops every control character again before writing it with `OSC 0`,
 saving the terminal's own title before the first and restoring it when it
-leaves. The client holds only the latest title it has not written.
+leaves, with xterm's title stack (`CSI 22 ; 0 t`, `CSI 23 ; 0 t`), which a
+terminal without one ignores. The client holds only the latest title it has
+not written.
 
 **Skipping unchanged rows: measured 2026-12-05, not needed yet.** The
 profile was taken on a release build on an Apple M2 (8 cores) under macOS,

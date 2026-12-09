@@ -404,7 +404,8 @@ set-titles = true
 set-titles-string = "#{session_name}: #{window_name}"
 ```
 
-The terminal's own title comes back when you detach. The full rules are in
+The terminal's own title comes back when you detach, on terminals that keep a
+title stack, as xterm-like terminals do. The full rules are in
 [configuration.md](configuration.md#window-names-and-titles).
 
 ## Coming from tmux.conf

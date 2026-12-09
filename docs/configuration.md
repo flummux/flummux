@@ -984,8 +984,10 @@ terminal should show: `set-titles-string` for the pane that client is looking
 at, with values escaped as `-F` escapes them, every bidirectional or zero-width
 character made U+FFFD, and at most 1,024 bytes. It is sent when it changes. The
 client saves the terminal's own title (`CSI 22 ; 0 t`) before setting the
-first, sets titles with `OSC 0`, and restores the saved one when it leaves. A
-client that is never sent a title touches none of this.
+first, sets titles with `OSC 0`, and restores the saved one (`CSI 23 ; 0 t`)
+when it leaves. Saving and restoring use xterm's title stack: a terminal that
+keeps none ignores both, and the last title flummux set stays. A client that is
+never sent a title touches none of this.
 
 ### Styles
 
