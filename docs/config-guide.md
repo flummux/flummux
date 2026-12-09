@@ -676,8 +676,9 @@ These are deliberately not built yet.
 - The status bar and copy mode arrive in milestone 5.
 - Keys typed in the same read as the key that closes `choose-tree`'s tree
   (Enter, a shortcut, `q`), after it, are not given to the pane as typed: a
-  key `[root-bindings]` binds runs its binding, and any other is dropped. A
-  read is decoded whole before its keys act (issue #178). Keys after
+  key `[root-bindings]` binds, or a key after the prefix, runs its binding,
+  and any other is dropped. A read is decoded whole before its keys act
+  (issue #178). Keys after
   `C-b s` in one read do reach the new tree.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).

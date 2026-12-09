@@ -478,7 +478,8 @@ for the lines on screen. A choice runs as whoever opened the tree: the person
 on that client, or the agent, through the policy, so a tree never lends an
 agent a person's authority. Keys decoded in the same read after the key that
 closes the tree are not given to the pane as typed: a key `[root-bindings]`
-binds runs its binding, and any other is dropped (issue #178).
+binds, or a key after the prefix, runs its binding, and any other is dropped
+(issue #178).
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`

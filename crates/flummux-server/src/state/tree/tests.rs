@@ -316,3 +316,13 @@ fn a_root_key_after_q_in_one_read_runs_its_binding() {
     assert_eq!(active_window(&h), WindowId(1));
     assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
 }
+
+#[test]
+fn a_prefixed_key_after_q_in_one_read_runs_its_binding() {
+    let (mut h, _rx) = under_a_tree(test_config());
+    h.typed(0);
+    h.input(1, b"q\x02c");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(active_window(&h), WindowId(2));
+    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+}
