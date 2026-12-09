@@ -392,7 +392,8 @@ cancel. A window you rename stays named; until then it follows the command
 running in its active pane, so it reads `vim` while you edit and `zsh` after.
 Turn that off for every window with `automatic-rename = false`. A program can
 name its window itself with `ESC k name ESC \` once you set
-`allow-rename = true`.
+`allow-rename = true`, even one you renamed, and an empty name sets the window
+following its command again.
 
 To have the terminal's own title follow where you are, as tmux's
 `set-titles` does:

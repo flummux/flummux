@@ -400,7 +400,7 @@ a command line:
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
-| `rename-window [-t WINDOW] [NAME]` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows`. Naming a window turns `automatic-rename` off for it for good. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-window needs NAME`. Bound to `,` by default |
+| `rename-window [-t WINDOW] [NAME]` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows`. Naming a window turns `automatic-rename` off for it for good, unless `allow-rename` is on and a program sends an empty `ESC k` name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-window needs NAME`. Bound to `,` by default |
 | `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered. A newer `flummux` whose protocol differs cannot reach an older server, so cannot stop it: see "Upgrading" in the [config guide](config-guide.md#the-basics) |
 | `list-sessions [-F FORMAT]` (`ls`) | Print a line for each session, in name order. See [Formats](#formats) |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
@@ -945,7 +945,8 @@ cannot be read, or is empty, leaves the window's name as it is. The command is
 looked up 500 ms after the window's active pane prints or the active pane
 changes, and again at most every 500 ms while it keeps printing; while nothing
 prints the server does no work for this. `rename-window`, from a key, the
-command line or an agent, turns it off for that window for good, and
+command line or an agent, turns it off for that window for good, unless
+`allow-rename` is on and a program sends an empty `ESC k` name (below), and
 `automatic-rename = false` stops every window changing name by itself. A
 reload that turns it on again resumes it for the windows nobody named.
 
