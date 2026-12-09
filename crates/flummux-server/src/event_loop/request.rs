@@ -266,11 +266,11 @@ impl State {
     /// one, never lets a key in it answer or close a box, however it is
     /// split.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
-        let pasted_read = self.read_holds_paste(client, bytes);
+        let mut pasted = self.read_holds_paste(client, bytes);
         let mut rest = bytes;
         loop {
             let (actions, used) = self.feed_keys_until_switch(client, rest);
-            let pasted = pasted_read || holds_paste_action(&actions);
+            pasted |= holds_paste_action(&actions);
             if let Err(err) = self.act_on_read(client, actions, pasted) {
                 tracing::debug!(%client, "key press failed: {err}");
             }
