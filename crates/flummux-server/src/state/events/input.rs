@@ -132,15 +132,14 @@ impl State {
         }
     }
 
-    /// Forgets the prefix, repeat mode or half-typed key that `client`'s
-    /// decoder holds from the rest of the read whose typing ended a box: that
-    /// rest is swallowed, so it must not shape the next read either. A paste
-    /// in progress is kept, and so is a paste's start bracket begun in that
-    /// rest, as [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard)
-    /// does.
+    /// Swallows, in `client`'s decoder, the rest of the read whose typing
+    /// ended a box: a prefix or repeat mode in it is forgotten, and a key it
+    /// left part way has its rest, in later reads, swallowed too, as
+    /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
     fn forget_typed_rest(&mut self, client: ClientId) {
+        let now = self.clock.now();
         if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.discard();
+            entry.keys.discard(now, &self.config.keys);
         }
     }
 
@@ -466,13 +465,98 @@ mod tests {
         assert_paste_after_enter_reaches_the_pane_whole(h);
     }
 
+    /// Options that forward keys as they are typed, and options under which
+    /// every key is decoded, with `M-h` bound at the root.
+    const DECODING_MODES: [&str; 2] = ["", ROOT_BOUND];
+
+    /// Client 1 viewing a session under `config_text`, with a line box up.
+    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+        let config = flummux_config::parse(config_text).unwrap();
+        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+        let (mut h, rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        open_line_box(&mut h, "sh");
+        (h, rx)
+    }
+
+    /// Under each of [`DECODING_MODES`], Enter ends a line box in a read
+    /// that goes on with `rest`, and `next` follows in a read of its own:
+    /// the pane gets `pane`, and no binding runs.
+    fn assert_rest_after_enter(rest: &[u8], next: &[u8], pane: &[u8]) {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = line_box_under(mode);
+            let mut read = b"\r".to_vec();
+            read.extend_from_slice(rest);
+            type_keys(&mut h, &read);
+            assert_eq!(line_box_body(&h), None, "Enter ends the box");
+            type_keys(&mut h, next);
+            assert_eq!(
+                h.typed(0).concat(),
+                pane,
+                "{mode:?}: {rest:?} then {next:?}"
+            );
+            assert_eq!(windows(&h), 1, "{mode:?}: {rest:?} then {next:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_finished_after_enter_reaches_nothing_and_the_next_one_reaches_the_pane() {
+        assert_rest_after_enter(b"", b"x", b"x");
+        assert_rest_after_enter(b"ab", b"x", b"x");
+        assert_rest_after_enter(b"\x02", b"\x1b[A", b"\x1b[A");
+    }
+
+    #[test]
+    fn the_rest_of_an_escape_sequence_begun_after_enter_is_swallowed() {
+        for (rest, next) in [
+            (&b"\x1b"[..], &b"[Ax"[..]),
+            (b"\x1b", b"hx"),
+            (b"\x1b[1", b";5Ax"),
+            (b"\x1b[1;", b"5~x"),
+            (b"\x1bO", b"Px"),
+            (b"\x02\x1b[1", b";5Ax"),
+        ] {
+            assert_rest_after_enter(rest, next, b"x");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_character_begun_after_enter_is_swallowed() {
+        assert_rest_after_enter(b"\xc3", b"\xa9x", b"x");
+        assert_rest_after_enter(b"\xf0\x9f", b"\x99\x82x", b"x");
+        assert_rest_after_enter(b"\x1b\xc3", b"\xa9x", b"x");
+    }
+
     #[test]
     fn a_start_bracket_that_breaks_off_after_a_line_box_ended_stays_swallowed() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        open_line_box(&mut h, "sh");
-        type_keys(&mut h, b"\r\x1b[20");
-        type_keys(&mut h, b"5x");
-        assert_eq!(h.typed(0).concat(), b"5x");
+        assert_rest_after_enter(b"\x1b[20", b"5~x", b"x");
+        assert_rest_after_enter(b"\x1b[20", b"5x", b"");
+    }
+
+    #[test]
+    fn a_mouse_report_begun_after_enter_reaches_no_pane_as_text() {
+        let mouse = "[options]\nmouse = true\n";
+        let (mut h, _rx) = line_box_under(mouse);
+        type_keys(&mut h, b"\r\x1b[<0;5");
+        type_keys(&mut h, b";5mx");
+        assert_eq!(h.typed(0).concat(), b"x");
+    }
+
+    #[test]
+    fn a_key_begun_after_enter_that_never_finishes_is_given_up_after_escape_time() {
+        for mode in DECODING_MODES {
+            for rest in [&b"\x1b"[..], b"\x1b[1", b"\xc3"] {
+                let (mut h, _rx) = line_box_under(mode);
+                let mut read = b"\r".to_vec();
+                read.extend_from_slice(rest);
+                type_keys(&mut h, &read);
+                h.clock.advance(Duration::from_millis(10));
+                for (client, actions) in h.state.expire_keys() {
+                    h.state.act_on(client, actions).unwrap();
+                }
+                type_keys(&mut h, b"[A");
+                assert_eq!(h.typed(0).concat(), b"[A", "{mode:?}: {rest:?}");
+            }
+        }
     }
 
     #[test]

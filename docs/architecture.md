@@ -406,8 +406,14 @@ takes no key a person was already typing, and what reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
 same read after the Enter or the cancel are swallowed too, so a burst of typing
-cannot run a binding or reach the pane once the prompt has gone; a key the read
-leaves half typed is decoded with the read that finishes it. The prefix and the
+cannot run a binding or reach the pane once the prompt has gone. A key the read
+leaves half typed, decoded or forwarded as it is, is swallowed to its end: the
+decoder (`PrefixDecoder::discard`) keeps where it is within the key, following
+bytes it forwards as they are for that, and its rest, in a later read, ends it
+without an action, as giving up on it after `escape-time` does; a mouse or
+focus report cut off there still passes. A prefix or
+repeat mode in the read is forgotten, and a paste that the key's rest turns out
+to begin reaches the pane whole. The prefix and the
 key after it are swallowed, a paste is swallowed whole and the mouse passes, as
 for every box. The prompt remembers the id of the window or session it was
 opened for. Its answer is dispatched as `Command::RenameWindow` or

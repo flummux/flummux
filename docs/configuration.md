@@ -958,7 +958,8 @@ the current name, with the cursor after it. Type to add characters (at most
 64 bytes; control, bidirectional and zero-width characters are never
 inserted), Backspace removes the last, `C-u` clears the line, Enter renames and
 Escape, `C-c` or `C-g` cancel. Keys that arrive in the same burst after the
-Enter or the cancel are dropped too. Arrow keys and other escape sequences are
+Enter or the cancel are dropped too, the rest of a key cut off at the end of
+that burst included. Arrow keys and other escape sequences are
 ignored. Nothing typed reaches a pane and no binding runs while the prompt is
 up, a paste is swallowed whole, and the mouse and focus reports pass as for
 every box. The prompt has no time limit and ends, renaming nothing, when its
