@@ -947,14 +947,14 @@ command line: see
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
 | `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
-| `client.message` | `display-message` (`display`) | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
+| `client.message` | `display-message` (`display`) without `-p` | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `session.rename` | `rename-session` (`rename`) | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
-| `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
+| `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
 
@@ -1059,8 +1059,8 @@ branch of an `if-pane-command` too, fails the config load with `list-panes
 prints to the command line, so it cannot be bound to a key`. A server with no
 sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 `list-windows -a` and `list-panes -a`, which exit 0. The other reads there,
-`list-windows` and `list-panes` without `-a`, `has-session` and `capture-pane`,
-fail with `no sessions`.
+`list-windows` and `list-panes` without `-a`, `has-session`, `capture-pane` and
+`display-message -p`, fail with `no sessions`.
 
 ## Not supported yet
 
