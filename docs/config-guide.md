@@ -194,9 +194,10 @@ Escape = { command = "switch-client -T root", repeat = true }
 `switch-client -T resize` makes the next key be looked up in the `resize` table,
 and `repeat = true` keeps it there for `repeat-time` after each resize. A key
 that is not bound there leaves the mode: it is swallowed if you have not
-resized yet, and goes on to the pane if you have, as after any repeating
-binding. `Escape` leaves at once, and is bound with `repeat = true` so that it
-works between resizes too. The prefix still works inside the mode: `C-b` starts
+resized yet, and if you have, it goes on as if typed without the prefix (a
+`[root-bindings]` binding of it runs, else the pane gets it), as after any
+repeating binding. `Escape` leaves at once, and is bound with
+`repeat = true` so that it works between resizes too. The prefix still works inside the mode: `C-b` starts
 the prefix table instead.
 
 ### Moving between Vim splits and panes
