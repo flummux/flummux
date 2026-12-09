@@ -752,8 +752,7 @@ These are deliberately not built yet.
   tracks reading one key at a time.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, clicking a window in the bar and the bell and activity flags
-  are not built. The time in the status bar is not read yet, so its `%`
-  conversions show nothing.
+  are not built.
 - Formats have no modifiers but `E:`, `=N:` and `pN:` (`t:`, `m:`, `e|…|:`,
   …), commands (`#()`) only in the status formats, and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and

@@ -37,6 +37,7 @@ vte = { version = "0.15", default-features = false }
 unicode-width = "0.2"
 rmcp = { version = "3.12", default-features = false }
 serde_json = "1"
+jiff = "1"
 
 [workspace.lints.rust]
 # Denied rather than forbidden so that `flummux-pty/src/spawn.rs` and

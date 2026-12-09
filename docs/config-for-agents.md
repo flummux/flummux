@@ -129,8 +129,8 @@ A status format is a format of a pane (see Formats in
 `docs/configuration.md`) in which `%` starts a strftime(3) time conversion
 (`%H`, `%M`, `%d`, `%b`, …; `%%` is a `%`; any other `%x` is an error) and
 `#(command)` inserts the last line printed by a command run on each tick (run
-as written, no `#` in it, at most 16 commands across the five). The local time
-is not read yet, so conversions show nothing. Every format also takes
+as written, no `#` in it, at most 16 commands across the five). Conversions read the local time of
+each tick, in the system's time zone (`TZ` if set). Every format also takes
 `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and `#{pN:NAME}`/`#{p-N:NAME}`
 (pad on the right/left), `N` from 1 to 65535, on a variable's full name or a
 `@name`.

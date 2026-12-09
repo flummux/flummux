@@ -47,6 +47,8 @@ impl StatusState {
 /// Work the status bar has done off the state task.
 #[derive(Debug)]
 pub(crate) enum StatusWork {
+    /// Read the local time, then report it with [`StatusReport::Clock`].
+    ReadClock,
     /// Run a `#(command)`, then report its last line with
     /// [`StatusReport::Job`].
     Run(JobStart),
@@ -55,6 +57,8 @@ pub(crate) enum StatusWork {
 /// What comes back of [`StatusWork`].
 #[derive(Debug)]
 pub(crate) enum StatusReport {
+    /// A reading of the local time.
+    Clock(LocalTime),
     /// A `#(command)`'s run ended.
     Job {
         /// The command, as the formats name it.
@@ -173,9 +177,10 @@ impl State {
         }
     }
 
-    /// Ticks the status bar if its tick is due: starts a run of each
-    /// `#(command)` that is not running, and sets the next tick
-    /// `status-interval` from now, or none when the interval is 0.
+    /// Ticks the status bar if its tick is due: reads the local time,
+    /// starts a run of each `#(command)` that is not running, and sets the
+    /// next tick `status-interval` from now, or none when the interval is
+    /// 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
         if self.status_due(now).is_none_or(|due| due > now) {
@@ -185,6 +190,7 @@ impl State {
             Some(interval) => Timer::At(now + interval),
             None => Timer::Idle,
         };
+        self.effects.push(Effect::Status(StatusWork::ReadClock));
         for command in &self.config.status.commands {
             if self.status.running.insert(command.clone()) {
                 let start = JobStart {
@@ -196,11 +202,15 @@ impl State {
         }
     }
 
-    /// Takes in what status work reports. A run's line, if it printed one,
-    /// is shown from the next render; a run of a command no format names
+    /// Takes in what status work reports. A reading of the clock, and a
+    /// run's line if it printed one, are shown from the next render; a run of a command no format names
     /// any more is ignored.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
+            StatusReport::Clock(time) => {
+                self.status.time = Some(time);
+                self.status.stale = true;
+            }
             StatusReport::Job { command, output } => {
                 if !self.status.running.remove(&command) {
                     return;

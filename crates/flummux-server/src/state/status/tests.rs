@@ -5,7 +5,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
-use crate::format::{MAX_STEPS, Span};
+use crate::format::{MAX_STEPS, Span, sample_time};
 use crate::job::JobStart;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{ClientId, Grab, PaneId, WindowId};
@@ -380,20 +380,42 @@ fn attaching_arms_a_tick_at_once() {
     assert_eq!(h.state.status_deadline(), Some(h.state.now()));
 }
 
+/// How many readings of the clock `h`'s state has queued, which are taken.
+fn clock_reads(h: &mut Harness) -> usize {
+    h.state
+        .take_effects()
+        .into_iter()
+        .filter(|effect| matches!(effect, Effect::Status(StatusWork::ReadClock)))
+        .count()
+}
+
 #[test]
-fn a_tick_rearms_after_the_interval() {
+fn a_tick_reads_the_clock_and_rearms() {
     let (mut h, _rx) = Harness::viewing_options(|_| {});
     let start = h.state.now();
     h.state.status_tick();
+    assert_eq!(clock_reads(&mut h), 1);
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL));
     h.settle();
     assert_eq!(h.state.next_deadline(), Some(start + INTERVAL));
     h.clock.advance(Duration::from_secs(14));
     h.state.status_tick();
+    assert_eq!(clock_reads(&mut h), 0, "not due");
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL), "not due");
     h.clock.advance(Duration::from_secs(1));
     h.state.status_tick();
+    assert_eq!(clock_reads(&mut h), 1);
     assert_eq!(h.state.status_deadline(), Some(start + 2 * INTERVAL));
+}
+
+#[test]
+fn a_reading_redraws_the_time() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = "%H:%M".into());
+    let before = h.frame_row(1, 23);
+    assert!(!before.trim_end().ends_with("14:05"), "{before:?}");
+    h.state.status_report(StatusReport::Clock(sample_time()));
+    let row = h.frame_row(1, 23);
+    assert!(row.trim_end().ends_with("14:05"), "{row:?}");
 }
 
 #[test]

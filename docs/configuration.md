@@ -897,8 +897,9 @@ conversion %x: write %% for a %`, and so is a format that ends in a lone `%`.
 In every other format `%` is plain text, and so is a `%` in a user option
 that a status format expands with `E:`.
 
-Reading the local time is not built yet: until it is, every conversion
-expands to nothing, so the default `status-right` shows no time.
+Conversions read the local time of the bar's latest tick (every
+`status-interval` seconds), in the system's time zone: `TZ` if it is set in
+the server's environment, else the system's own.
 
 **Commands.** `#(command)` inserts the last line printed by the latest run of
 `command` (see [Commands in the status bar](#commands-in-the-status-bar)). The

@@ -552,8 +552,10 @@ every `status-interval` seconds, while the bar is on and a client is attached,
 starts the `#()` commands; it is a deadline of the state task, like a
 message's timer, and neither it nor what it reports is a `Command`, since they
 change nothing a front end asked for and only redraw. Agents see nothing of the
-bar. Reading the local time for the bar's `%` conversions is not built yet: the
-reading stays unset, so the conversions expand to nothing.
+bar. Each tick also reads the local time for the bar's `%` conversions, off the
+state task (a time zone lookup can read files), with `jiff` named only in
+`local_time.rs`; until the first reading arrives the conversions expand to
+nothing.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`

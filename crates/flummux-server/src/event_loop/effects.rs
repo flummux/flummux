@@ -10,6 +10,7 @@ use tokio::task::JoinError;
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
 use crate::job::{JobLimits, run_job};
+use crate::local_time;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
 use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
@@ -50,6 +51,16 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
             Effect::Match(matcher) => {
                 tokio::spawn(search_off_the_state_task(matcher, inbox));
             }
+            Effect::Status(StatusWork::ReadClock) => {
+                let report = |read: Result<_, JoinError>| match read {
+                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock(time))),
+                    Err(err) => {
+                        tracing::warn!(%err, "reading the local time did not finish");
+                        None
+                    }
+                };
+                tokio::spawn(off_the_state_task(local_time::now, report, inbox));
+            }
             Effect::Status(StatusWork::Run(start)) => {
                 tokio::spawn(async move {
                     let command = start.command.clone();
@@ -65,17 +76,20 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
 }
 
 /// Does `work` on a blocking thread and posts what `report` makes of the
-/// result to `inbox`, unless the server has stopped listening. `inbox` stays
-/// weak while `work` runs, so the work cannot keep the channel open. If
-/// `work` panics or is cancelled, `report` gets the [`JoinError`] in place
-/// of its result.
-async fn off_the_state_task<T: Send + 'static>(
+/// result to `inbox`, if it makes a message, unless the server has stopped
+/// listening. `inbox` stays weak while `work` runs, so the work cannot keep
+/// the channel open. If `work` panics or is cancelled, `report` gets the
+/// [`JoinError`] in place of its result.
+async fn off_the_state_task<T: Send + 'static, M: Into<Option<StateMsg>>>(
     work: impl FnOnce() -> T + Send + 'static,
-    report: impl FnOnce(Result<T, JoinError>) -> StateMsg,
+    report: impl FnOnce(Result<T, JoinError>) -> M,
     inbox: mpsc::WeakSender<StateMsg>,
 ) {
     let done = tokio::task::spawn_blocking(work).await;
-    if !post(&inbox, report(done)).await {
+    let Some(msg) = report(done).into() else {
+        return;
+    };
+    if !post(&inbox, msg).await {
         tracing::debug!("the server stopped before work off the state task finished");
     }
 }
