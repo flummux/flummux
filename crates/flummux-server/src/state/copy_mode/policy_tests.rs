@@ -29,7 +29,11 @@ fn selecting_on_p1() -> Harness {
     let mut h = with_agent_pane();
     h.state.pane_output(P1, b"text");
     h.run(human(1), enter(P1)).unwrap();
-    acts(&mut h, P1, &["history-top", "begin-selection", "end-of-line"]);
+    acts(
+        &mut h,
+        P1,
+        &["history-top", "begin-selection", "end-of-line"],
+    );
     h
 }
 

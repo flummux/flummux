@@ -221,7 +221,10 @@ mod tests {
 
     #[test]
     fn emacs_next_word_end_from_a_words_last_character_stops_past_it() {
-        assert_eq!(stops(b"a b", 0, Motion::NextWordEnd, ModeKeys::Emacs, 2), [1, 3]);
+        assert_eq!(
+            stops(b"a b", 0, Motion::NextWordEnd, ModeKeys::Emacs, 2),
+            [1, 3]
+        );
         assert_eq!(stops(b"a bc", 0, Motion::NextWordEnd, ModeKeys::Vi, 1), [3]);
     }
 
