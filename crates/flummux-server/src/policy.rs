@@ -385,7 +385,7 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 7] = [
+    const DANGEROUS_ONLY: [CommandKind; 8] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
@@ -393,6 +393,7 @@ mod tests {
         CommandKind::SelectWindow,
         CommandKind::DisplayMessage,
         CommandKind::KillServer,
+        CommandKind::SwitchClient,
     ];
 
     const SAFE: [CommandKind; 4] = [
@@ -555,6 +556,7 @@ mod tests {
         agent_select_window_denied_in_safe_mode_allowed_when_dangerous: SelectWindow,
         agent_display_message_denied_by_default: DisplayMessage,
         agent_kill_server_denied_by_default_allowed_when_listed: KillServer,
+        agent_switch_client_denied_by_default_allowed_when_listed: SwitchClient,
     });
 
     kind_tests!(assert_own_panes_only {
@@ -623,12 +625,32 @@ mod tests {
         );
     }
 
+    /// Asserts that an agent is refused `kind` by default, for `reason`.
+    fn assert_refused_by_default(kind: CommandKind, reason: &'static str) {
+        let denied = check(&Policy::safe(), &agent(1), kind, None);
+        assert_eq!(denied.map_err(|d| d.reason), Err(reason));
+    }
+
     #[test]
     fn stopping_the_server_is_denied_with_its_own_reason() {
-        let denied = check(&Policy::safe(), &agent(1), CommandKind::KillServer, None);
+        assert_refused_by_default(
+            CommandKind::KillServer,
+            "agents may not stop the server unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
+    fn allowing_client_switch_warns_and_denies_with_the_client_reason() {
+        assert_refused_by_default(
+            CommandKind::SwitchClient,
+            "agents may not control clients unless allowed in [agents] allow",
+        );
+        let policy = Policy::from_config(&agents(&["client.switch"], &[], &[])).unwrap();
         assert_eq!(
-            denied.map_err(|d| d.reason),
-            Err("agents may not stop the server unless allowed in [agents] allow")
+            policy.warnings(),
+            [
+                "agents may run dangerous actions: client.switch (set warning = false in [agents] to hide this)"
+            ]
         );
     }
 
@@ -734,13 +756,14 @@ mod tests {
                 "server.kill",
                 "server.list",
                 "pane.read",
+                "client.switch",
             ]
         );
     }
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
         )
     }
 

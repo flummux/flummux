@@ -14,6 +14,8 @@ pub struct Config {
     pub(crate) bindings: toml::Table,
     #[serde(rename = "root-bindings")]
     pub(crate) root_bindings: toml::Table,
+    #[serde(rename = "key-tables")]
+    pub(crate) key_tables: toml::Table,
 }
 
 /// The `[options]` table.

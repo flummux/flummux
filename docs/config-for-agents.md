@@ -63,6 +63,7 @@ These are the rules agents most often get wrong.
 | Choose a control-key prefix | A printable prefix that occurs inside terminal escape sequences (`[`, `O`, `;`, digits) breaks arrow and function keys in panes. |
 | `send-prefix` can take a default key from another action | Its default key is the `prefix`. It is applied after `new-window` (`c`) and `detach-client` (`d`), so `prefix = "c"` or `"d"` takes that action's default key. For every other default key the action keeps the key and `send-prefix` has none. Keys the user binds always win. |
 | `[actions]` and `[bindings]` are in the prefix table | They fire after the prefix. For keys without the prefix (`bind -n`), use `[root-bindings]`. |
+| `[key-tables.NAME]` declares a key table | `switch-client -T NAME` bound to a key enters it for one key (more with `repeat = true`). `prefix` and `root` are not valid names. |
 | A reload is declarative | After `source-file`, the config is the file over the defaults. |
 
 ## Schema
@@ -146,6 +147,36 @@ accepted and does nothing. Keep the table empty unless needed: while it has an
 entry, every input byte is decoded, and an Escape that a binding could start
 with is held for `escape-time`.
 
+### `[key-tables.NAME]`
+
+A key table of your own (tmux's `bind-key -T NAME`), with the same value forms
+as `[bindings]`. Nothing enters it by itself: bind a key to `switch-client -T
+NAME` in `[bindings]` or `[root-bindings]` (or in another key table), and the
+next key typed is looked up in `NAME`.
+
+```toml
+[bindings]
+r = "switch-client -T resize"
+
+[key-tables.resize]
+h = { command = "resize-pane -L 5", repeat = true }
+l = { command = "resize-pane -R 5", repeat = true }
+Escape = { command = "switch-client -T root", repeat = true }
+```
+
+- `NAME` is 1 to 32 bytes of ASCII letters, digits, `-` and `_`. `prefix` and
+  `root` are errors: write `[bindings]` and `[root-bindings]`.
+- A key bound twice in one table is an error, two spellings of one key
+  included. The same key in two tables is fine.
+- A `switch-client -T` that names a table that is not `prefix`, `root` or
+  declared is an error, in an `if-pane-command` branch too.
+- A key that is not bound in the table is swallowed and ends it. After a
+  `repeat = true` binding it ends the repeat and goes on to the root table, then
+  to the pane.
+- The prefix key always leaves for the prefix table, so binding it in a key
+  table does nothing.
+- `docs/configuration.md` has the full rules.
+
 ### `[agents]`
 
 | Key | Type | Default | Meaning |
@@ -224,11 +255,12 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `has-session [-t SESSION]` (`has`) | Prints nothing: its exit status is the answer; cannot be bound. Kind `server.list` |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Prints to the command line; cannot be bound. Kind `pane.read` |
+| `switch-client -T TABLE` (`switchc`) | Looks up the client's next key in `TABLE` (`prefix`, `root` or a `[key-tables]` table). `-T` is required. Only for keys: refused from the command line. Kind `client.switch`, denied to agents unless `[agents]` allows it |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
-`last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has` and
-`capturep`.
+`last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`,
+`capturep` and `switchc`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -260,7 +292,7 @@ else its default.
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
-| `client.attach`, `client.detach`, `client.resize`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
+| `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
 
@@ -452,7 +484,6 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`,
   `remain-on-exit`, `bell-action`, `set-titles`,
   `pane-base-index`, and status bar and copy-mode options.

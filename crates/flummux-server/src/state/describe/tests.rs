@@ -322,6 +322,14 @@ fn rows_acting() -> Vec<Row> {
             vec![],
             "rename-window @0 \"w\" to \"x\"",
         ),
+        (
+            Command::SwitchClient {
+                client,
+                table: "resize".into(),
+            },
+            vec![],
+            "switch-client client 3 to key table \"resize\"",
+        ),
     ]
 }
 

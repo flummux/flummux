@@ -16,7 +16,29 @@ struct Desk {
 
 impl Desk {
     fn new() -> Desk {
-        let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 1);
+        Desk::configured(test_config())
+    }
+
+    /// Like [`Desk::new`], with F6 bound in the root table to switch to a
+    /// table `t`.
+    fn switching() -> Desk {
+        let keys = key_table(
+            "C-b",
+            "none",
+            10,
+            &[
+                (Table::Root, "F6", "switch-client -T t", false),
+                (Table::Named("t".into()), "h", "split-window -h", false),
+            ],
+        );
+        Desk::configured(ServerConfig {
+            keys,
+            ..test_config()
+        })
+    }
+
+    fn configured(config: ServerConfig) -> Desk {
+        let mut wire = Wire::connect(config, INPUT_BACKLOG, 1);
         wire.request(1, new_session(true));
         wire.state.start_queued_panes();
         let pane = wire
@@ -70,6 +92,16 @@ fn a_paste_split_across_reads_never_answers_or_closes_a_box() {
     for read in [&b"\x1b[200~"[..], b"y", b"\x1b[201~"] {
         d.read(read);
     }
+    assert_eq!(d.typed(), b"");
+    d.assert_still_asked();
+}
+
+#[test]
+fn a_key_after_a_switching_key_in_a_read_whose_paste_began_in_the_last_read_never_answers_a_box() {
+    let mut d = Desk::switching();
+    d.ask();
+    d.read(b"\x1b[20");
+    d.read(b"0~x\x1b[201~\x1b[17~y");
     assert_eq!(d.typed(), b"");
     d.assert_still_asked();
 }

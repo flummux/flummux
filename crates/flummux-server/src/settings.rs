@@ -109,12 +109,14 @@ impl ServerConfig {
             ));
         }
         let specs = config.bindings().map_err(binding_error)?;
+        let tables = config.key_tables().map_err(binding_error)?;
         Ok(ServerConfig {
             keys: KeyTable::from_specs(
                 &options.prefix,
                 &options.prefix2,
                 options.repeat_time,
                 options.escape_time,
+                &tables,
                 &specs,
             )?
             .with_mouse(options.mouse)
@@ -352,6 +354,22 @@ mod tests {
     fn defaults_resolve() {
         let resolved = ServerConfig::resolve(&Config::default(), Some("/bin/sh")).unwrap();
         assert_eq!(resolved, ServerConfig::defaults(Some("/bin/sh")));
+    }
+
+    #[test]
+    fn declared_key_tables_resolve_even_when_empty() {
+        let config =
+            flummux_config::parse("[key-tables.empty]\n[key-tables.t]\nh = \"new-window\"")
+                .unwrap();
+        let keys = ServerConfig::resolve(&config, Some("/bin/sh"))
+            .unwrap()
+            .keys;
+        assert!(keys.table_named("empty").is_some());
+        assert!(keys.table_named("t").is_some());
+        assert_eq!(keys.table_named("u"), None);
+        let config = flummux_config::parse("[key-tables.root]").unwrap();
+        let err = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap_err();
+        assert_eq!(err.at, "[key-tables.root]");
     }
 
     fn load_text(text: &str) -> (String, Result<ServerConfig, LoadError>) {

@@ -13,7 +13,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-pub use bindings::{BindingSpec, Origin, Table};
+pub use bindings::{BindingSpec, MAX_TABLE_NAME, Origin, Table};
 pub use load::{ConfigError, load, parse};
 pub use locate::{ConfigSource, locate};
 pub use schema::{Agents, BorderLines, Config, InputMode, Options, PulseEffect};

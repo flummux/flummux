@@ -124,6 +124,8 @@ command_kinds! {
     /// Reading a pane's output: [`Command::CapturePane`] and
     /// [`Command::WaitPane`].
     CapturePane(CapturePane, WaitPane) => "pane.read", OwnPanes;
+    /// [`Command::SwitchClient`].
+    SwitchClient => "client.switch", Dangerous;
 }
 
 impl CommandKind {
@@ -278,6 +280,13 @@ mod tests {
                 CommandKind::RenameWindow,
             ),
             (Command::KillServer, CommandKind::KillServer),
+            (
+                Command::SwitchClient {
+                    client: ClientId(1),
+                    table: "t".into(),
+                },
+                CommandKind::SwitchClient,
+            ),
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);

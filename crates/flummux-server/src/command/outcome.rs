@@ -96,6 +96,8 @@ pub enum Outcome {
     WindowRenamed,
     /// The server is stopping.
     ServerKilled,
+    /// A client's next key is looked up in another key table.
+    KeyTableSwitched,
 
     /// The sessions, by name.
     SessionsListed {
@@ -188,6 +190,9 @@ pub enum CommandError {
     /// No client has this id.
     #[error("can't find client: {0}")]
     ClientNotFound(ClientId),
+    /// The configuration declares no key table with this name.
+    #[error("can't find key table: {0}")]
+    KeyTableNotFound(String),
     /// No pane has this id.
     #[error("can't find pane: {0}")]
     PaneNotFound(PaneId),

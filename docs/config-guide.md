@@ -55,7 +55,10 @@ windows and panes you create afterwards.
 ## Two ways to bind keys
 
 All bindings fire after the prefix key (`C-b` by default). There are two
-layers, and both end up as a key bound to a command line.
+layers, and both end up as a key bound to a command line. Keys can also live in
+a third place, a key table you declare yourself that a key switches to: see
+[A mode for resizing panes](#a-mode-for-resizing-panes) and
+[Key tables](configuration.md#key-tables) in the reference.
 
 **`[actions]`: an action to keys.** Use this for the normal case. The action
 is named, and you say which keys run it:
@@ -170,6 +173,32 @@ right = "L"
 `l` was bound to `last-window` by default, so the example moves that action to
 `C-l`. The arrow keys no longer move panes. To keep them, write
 `left = ["h", "Left"]`, and so on.
+
+### A mode for resizing panes
+
+`C-b r` enters a resize mode, and then `h j k l` resize the pane, as many times
+as you like, with no prefix. Any other key leaves it.
+
+```toml
+[bindings]
+r = "switch-client -T resize"
+
+[key-tables.resize]
+h = { command = "resize-pane -L 5", repeat = true }
+j = { command = "resize-pane -D 5", repeat = true }
+k = { command = "resize-pane -U 5", repeat = true }
+l = { command = "resize-pane -R 5", repeat = true }
+Escape = { command = "switch-client -T root", repeat = true }
+```
+
+`switch-client -T resize` makes the next key be looked up in the `resize` table,
+and `repeat = true` keeps it there for `repeat-time` after each resize. A key
+that is not bound there leaves the mode: it is swallowed if you have not
+resized yet, and if you have, it goes on as if typed without the prefix (a
+`[root-bindings]` binding of it runs, else the pane gets it), as after any
+repeating binding. `Escape` leaves at once, and is bound with
+`repeat = true` so that it works between resizes too. The prefix still works inside the mode: `C-b` starts
+the prefix table instead.
 
 ### Moving between Vim splits and panes
 
@@ -513,7 +542,6 @@ ignored.
 
 These are deliberately not built yet.
 
-- Key tables other than the prefix and root tables.
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode

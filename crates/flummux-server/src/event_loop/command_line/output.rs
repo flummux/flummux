@@ -42,6 +42,7 @@ pub(super) fn output(
         | Outcome::SessionRenamed
         | Outcome::WindowRenamed
         | Outcome::ServerKilled
+        | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
         | Outcome::WaitStarted { .. } => Ok(String::new()),
 
@@ -93,6 +94,7 @@ mod tests {
             Outcome::SessionRenamed,
             Outcome::WindowRenamed,
             Outcome::ServerKilled,
+            Outcome::KeyTableSwitched,
             Outcome::SessionFound { session },
         ];
         for outcome in outcomes {
