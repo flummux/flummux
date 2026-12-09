@@ -778,8 +778,9 @@ the cost of not rewriting the tree.
   group of its own, its output read to at most 64 KiB, its last line kept to
   at most 1,024 bytes. Its process group is killed when its output has ended
   and the shell has not exited by the deadline, or at once when the bound or
-  the deadline, 10 s after the start, ends the read. A grandchild that left the
-  group survives, as a pane's would. The line comes back to the state task as
+  the deadline, 10 s after the start, ends the read, and when the run is
+  dropped before it has reaped the shell, as when the server stops. A
+  grandchild that left the group survives, as a pane's would. The line comes back to the state task as
   a message; the line of a command that a reload took out of the formats is
   ignored, but its run counts as running until it ends, so neither limit is
   lost across reloads. The output is a value, never parsed as a format or a style. Each

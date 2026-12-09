@@ -44,7 +44,9 @@ impl JobLimits {
 /// Runs `start` within `limits` and gives the last line it printed, or
 /// `None` when it printed none or could not be started. When the read stops
 /// short of end of file, or the shell has not exited by the deadline, its
-/// process group is killed; the shell is always reaped.
+/// process group is killed; the shell is always reaped. A run dropped before
+/// it has reaped its shell, as when the server stops, has its process group
+/// killed too.
 pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String> {
     let deadline = Instant::now() + limits.timeout;
     let spawned = Command::new("/bin/sh")
@@ -64,6 +66,7 @@ pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String
             return None;
         }
     };
+    let mut guard = GroupGuard(leader_of(&child));
     let (read, at_end) = match child.stdout.take() {
         Some(stdout) => read_bounded(stdout, limits.read, deadline).await,
         None => (Vec::new(), false),
@@ -74,6 +77,7 @@ pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String
     if let Err(err) = child.wait().await {
         tracing::warn!(command = %start.command, %err, "cannot reap a status command");
     }
+    guard.0 = None;
     last_line(&read, at_end, limits.kept)
 }
 
@@ -97,24 +101,52 @@ async fn read_bounded(mut stdout: ChildStdout, bound: usize, deadline: Instant) 
     (read, false)
 }
 
+/// The process id of `child`, which leads its process group, while it is
+/// not reaped.
+fn leader_of(child: &Child) -> Option<Pid> {
+    child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(Pid::from_raw)
+}
+
 /// Sends `SIGKILL` to the process group `child` leads. `child` is not reaped
 /// yet, so its pid cannot name anyone else's group; a group with no one
 /// left in it is not an error.
 fn kill_group(child: &mut Child) {
-    let leader = child
-        .id()
-        .and_then(|id| i32::try_from(id).ok())
-        .and_then(Pid::from_raw);
-    let Some(leader) = leader else {
+    let Some(leader) = leader_of(child) else {
         return;
     };
+    if !kill_led_group(leader) {
+        tracing::warn!("killing a status command's leader instead");
+        if let Err(err) = child.start_kill() {
+            tracing::warn!(%err, "cannot kill a status command");
+        }
+    }
+}
+
+/// Sends `SIGKILL` to the process group `leader` leads, and says whether
+/// the group is gone: killed, or empty already.
+fn kill_led_group(leader: Pid) -> bool {
     match kill_process_group(leader, Signal::KILL) {
-        Ok(()) | Err(Errno::SRCH) => {}
+        Ok(()) | Err(Errno::SRCH) => true,
         Err(err) => {
-            tracing::warn!(%err, "cannot kill a status command's group; killing its leader");
-            if let Err(err) = child.start_kill() {
-                tracing::warn!(%err, "cannot kill a status command");
-            }
+            tracing::warn!(%err, "cannot kill a status command's group");
+            false
+        }
+    }
+}
+
+/// The leader of a run's process group until the run has reaped it. A run
+/// dropped before then kills the group on the way out: dropping its
+/// [`Child`] would kill the shell alone, and the rest of the group would
+/// outlive the run.
+struct GroupGuard(Option<Pid>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        if let Some(leader) = self.0 {
+            kill_led_group(leader);
         }
     }
 }
@@ -215,15 +247,21 @@ mod tests {
         assert_eq!(run_with("yes", &[], limits).await.as_deref(), Some("y"));
     }
 
-    /// A fifo in `dir` and its read end, blocking, opened before any
-    /// writer has it.
-    fn fifo_in(dir: &std::path::Path) -> (String, std::fs::File) {
+    /// A new fifo in `dir`.
+    fn make_fifo(dir: &std::path::Path) -> std::path::PathBuf {
         let path = dir.join("held");
         let made = std::process::Command::new("mkfifo")
             .arg(&path)
             .status()
             .unwrap();
         assert!(made.success());
+        path
+    }
+
+    /// A fifo in `dir` and its read end, blocking, opened before any
+    /// writer has it.
+    fn fifo_in(dir: &std::path::Path) -> (String, std::fs::File) {
+        let path = make_fifo(dir);
         let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let fd = open(&path, flags, Mode::empty()).unwrap();
         fcntl_setfl(&fd, OFlags::empty()).unwrap();
@@ -245,6 +283,35 @@ mod tests {
         timeout(GUARD, closed)
             .await
             .expect("every process of the group that held the fifo is gone")
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_run_dropped_midway_has_its_group_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = make_fifo(dir.path());
+        let start = JobStart {
+            command: "exec 3>\"$HELD\"; (echo up >&3; exec sleep 30) & wait".to_owned(),
+            env: vec![("HELD".to_owned(), fifo.to_str().unwrap().to_owned())],
+        };
+        let run = tokio::spawn(run_job(start, JobLimits::DEFAULT));
+        let reader = tokio::task::spawn_blocking(move || {
+            let mut held = std::fs::File::open(&fifo)?;
+            let mut up = [0; 3];
+            held.read_exact(&mut up).map(|()| held)
+        });
+        let mut held = timeout(GUARD, reader)
+            .await
+            .expect("the command started")
+            .unwrap()
+            .unwrap();
+        run.abort();
+        assert!(run.await.unwrap_err().is_cancelled());
+        let closed = tokio::task::spawn_blocking(move || held.read_to_end(&mut Vec::new()));
+        timeout(GUARD, closed)
+            .await
+            .expect("every process of the dropped run's group is gone")
             .unwrap()
             .unwrap();
     }
