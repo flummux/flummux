@@ -1,0 +1,331 @@
+//! The text copy mode copies: of the selection, of a logical line, and from
+//! the cursor to the end of its logical line.
+
+use flummux_config::ModeKeys;
+use flummux_protocol::{Cell, CellWidth};
+
+use super::select::Shape;
+use super::{CopyMode, Pos};
+
+/// Text being built, which stops growing once it is longer than its limit.
+struct Text {
+    out: String,
+    limit: usize,
+}
+
+impl Text {
+    fn new(limit: usize) -> Text {
+        Text {
+            out: String::new(),
+            limit,
+        }
+    }
+
+    /// Whether the text is longer than its limit.
+    fn full(&self) -> bool {
+        self.out.len() > self.limit
+    }
+
+    fn push(&mut self, ch: char) {
+        if !self.full() {
+            self.out.push(ch);
+        }
+    }
+
+    /// Appends the cells from column `from` up to `to`: a wide character
+    /// once, with its combining marks, and a control character as a space.
+    fn push_cells(&mut self, cells: &[Cell], from: u16, to: u16) {
+        let to = usize::from(to).min(cells.len());
+        let from = usize::from(from).min(to);
+        for cell in &cells[from..to] {
+            if self.full() {
+                return;
+            }
+            if cell.width == CellWidth::WideSpacer {
+                continue;
+            }
+            if cell.ch.is_control() {
+                self.out.push(' ');
+            } else {
+                self.out.push(cell.ch);
+                self.out.extend(cell.zerowidth.iter());
+            }
+        }
+    }
+
+    /// Drops the spaces that end the text after byte `from`.
+    fn trim_from(&mut self, from: usize) {
+        let kept = self.out[from..].trim_end_matches(' ').len();
+        self.out.truncate(from + kept);
+    }
+}
+
+impl CopyMode {
+    /// The selected text under `keys`, built only until it is longer than
+    /// `limit` bytes; empty with no selection.
+    pub(crate) fn selection_text(&self, keys: ModeKeys, limit: usize) -> String {
+        let Some(span) = self.span(keys) else {
+            return String::new();
+        };
+        let mut text = Text::new(limit);
+        match span.shape {
+            Shape::Chars => {
+                let end = Pos {
+                    line: span.end.line,
+                    col: span.end_col(),
+                };
+                self.push_range(&mut text, span.start, end);
+            }
+            Shape::Lines => self.push_lines(&mut text, span.start.line, span.end.line),
+            Shape::Rect => {
+                for line in span.start.line..=span.end.line {
+                    if line > span.start.line {
+                        text.push('\n');
+                    }
+                    let at = text.out.len();
+                    text.push_cells(self.lines.cells(line), span.start.col, span.end_col());
+                    text.trim_from(at);
+                }
+            }
+        }
+        text.out
+    }
+
+    /// From the cursor to the end of its logical line, with no newline,
+    /// built only until it is longer than `limit` bytes.
+    pub(crate) fn end_of_line_text(&self, limit: usize) -> String {
+        let mut text = Text::new(limit);
+        let end = Pos {
+            line: self.logical(self.cursor.line).end - 1,
+            col: u16::MAX,
+        };
+        self.push_range(&mut text, self.cursor, end);
+        text.out
+    }
+
+    /// The logical line `line` is on and a newline, built only until it is
+    /// longer than `limit` bytes.
+    pub(crate) fn line_text(&self, line: usize, limit: usize) -> String {
+        let mut text = Text::new(limit);
+        self.push_lines(&mut text, line, line);
+        text.out
+    }
+
+    /// The whole logical lines from `first`'s to `last`'s, each with a
+    /// newline.
+    fn push_lines(&self, text: &mut Text, first: usize, last: usize) {
+        let start = Pos {
+            line: self.logical(first).start,
+            col: 0,
+        };
+        let end = Pos {
+            line: self.logical(last).end - 1,
+            col: u16::MAX,
+        };
+        self.push_range(text, start, end);
+        text.push('\n');
+    }
+
+    /// The text from `from` up to `to`'s column, in reading order. Rows
+    /// joined by wrapping are joined with nothing and lines with a newline.
+    /// A row that wraps counts in full; any other stops at its text's end.
+    fn push_range(&self, text: &mut Text, from: Pos, to: Pos) {
+        for line in from.line..=to.line.min(self.last_line()) {
+            let wraps = self.lines.wraps(line);
+            let cells = self.lines.cells(line);
+            let len = if wraps {
+                u16::try_from(cells.len()).unwrap_or(u16::MAX)
+            } else {
+                self.text_len(line)
+            };
+            let start = if line == from.line { from.col } else { 0 };
+            let end = if line == to.line {
+                to.col.min(len)
+            } else {
+                len
+            };
+            text.push_cells(cells, start, end);
+            if line < to.line && !wraps {
+                text.push('\n');
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_config::ModeKeys;
+
+    use crate::buffers::MAX_BUFFER_BYTES as MAX;
+    use crate::copy::tests::{copy_of, ctx};
+    use crate::copy::{Motion, Pos};
+
+    #[test]
+    fn vi_includes_the_cursor_cell_and_emacs_does_not() {
+        for (keys, want) in [(ModeKeys::Vi, "alpha b"), (ModeKeys::Emacs, "alpha ")] {
+            let mut c = copy_of(20, 3, 0, b"alpha beta gamma");
+            let k = ctx(3, keys);
+            c.motion(Motion::HistoryTop, &k);
+            c.begin_selection();
+            for _ in 0..6 {
+                c.motion(Motion::CursorRight, &k);
+            }
+            assert_eq!(c.selection_text(keys, MAX), want, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_selection_made_backwards_gives_the_same_text() {
+        let mut c = copy_of(20, 3, 0, b"alpha beta");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.move_to(Pos { line: 0, col: 4 }, &vi);
+        c.begin_selection();
+        c.move_to(Pos { line: 0, col: 0 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "alpha");
+    }
+
+    #[test]
+    fn wrapped_rows_join_without_a_newline() {
+        let mut c = copy_of(10, 3, 0, b"aaaaaaaaaabbbbbbbbbbcc");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.motion(Motion::CursorDown, &vi);
+        c.motion(Motion::CursorDown, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "aaaaaaaaaabbbbbbbbbbc");
+    }
+
+    #[test]
+    fn line_selection_ends_with_a_newline() {
+        let mut c = copy_of(10, 3, 0, b"aaaaaaaaaabbbbbbbbbbcc");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.motion(Motion::CursorDown, &vi);
+        c.select_line();
+        assert_eq!(
+            c.selection_text(ModeKeys::Vi, MAX),
+            "aaaaaaaaaabbbbbbbbbbcc\n"
+        );
+    }
+
+    #[test]
+    fn line_selection_takes_every_line_between_and_wins_over_the_rectangle() {
+        let mut c = copy_of(20, 3, 0, b"one\r\ntwo\r\nthree");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.motion(Motion::CursorRight, &vi);
+        c.select_line();
+        c.set_rect(true);
+        c.motion(Motion::CursorDown, &vi);
+        c.motion(Motion::CursorDown, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "one\ntwo\nthree\n");
+    }
+
+    #[test]
+    fn rectangle_takes_columns_on_every_row() {
+        let mut c = copy_of(20, 3, 0, b"alpha\r\nomega\r\nlinen");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        for _ in 0..2 {
+            c.motion(Motion::CursorRight, &vi);
+        }
+        c.begin_selection();
+        c.set_rect(true);
+        for _ in 0..2 {
+            c.motion(Motion::CursorDown, &vi);
+        }
+        c.motion(Motion::CursorRight, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ph\neg\nne");
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "p\ne\nn");
+    }
+
+    #[test]
+    fn a_rectangle_trims_each_row() {
+        let mut c = copy_of(20, 3, 0, b"ab  cd\r\nx\r\nab  cd");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.set_rect(true);
+        c.move_to(Pos { line: 2, col: 3 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ab\nx\nab");
+    }
+
+    #[test]
+    fn blanks_past_the_text_are_dropped_and_inner_spaces_kept() {
+        let mut c = copy_of(20, 3, 0, b"ab   \r\ncd");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.move_to(Pos { line: 1, col: 1 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ab\ncd");
+
+        let mut c = copy_of(20, 3, 0, b"alpha beta");
+        let emacs = ctx(3, ModeKeys::Emacs);
+        c.motion(Motion::HistoryTop, &emacs);
+        c.begin_selection();
+        c.move_to(Pos { line: 0, col: 6 }, &emacs);
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "alpha ");
+    }
+
+    #[test]
+    fn control_cells_become_spaces() {
+        let mut c = copy_of(20, 3, 0, b"a\tb");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.move_to(Pos { line: 0, col: 8 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "a       b");
+    }
+
+    #[test]
+    fn a_wide_character_wrapped_by_padding_is_copied_once() {
+        let mut c = copy_of(4, 3, 0, "abc漢x".as_bytes());
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.move_to(Pos { line: 1, col: 2 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "abc漢x");
+    }
+
+    #[test]
+    fn combining_marks_are_kept() {
+        let mut c = copy_of(20, 3, 0, "e\u{301}".as_bytes());
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "e\u{301}");
+    }
+
+    #[test]
+    fn text_stops_after_the_limit() {
+        let output = vec!["123456789"; 30].join("\r\n");
+        let mut c = copy_of(20, 3, 100, output.as_bytes());
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.motion(Motion::HistoryBottom, &vi);
+        let text = c.selection_text(ModeKeys::Vi, 50);
+        assert!(text.len() > 50 && text.len() <= 51, "{}", text.len());
+        assert!(c.line_text(0, 3).len() <= 4);
+    }
+
+    #[test]
+    fn copying_a_blank_copy_gives_nothing() {
+        let mut c = copy_of(5, 2, 10, b"");
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "");
+        c.begin_selection();
+        assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "");
+        assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "");
+        assert_eq!(c.end_of_line_text(MAX), "");
+    }
+
+    #[test]
+    fn end_of_line_and_line_texts_take_the_logical_line() {
+        let mut c = copy_of(10, 3, 10, b"aaaaaaaaaabbbbbbbbbbcc\r\nnext");
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.move_to(Pos { line: 0, col: 8 }, &vi);
+        assert_eq!(c.end_of_line_text(MAX), "aabbbbbbbbbbcc");
+        assert_eq!(c.line_text(1, MAX), "aaaaaaaaaabbbbbbbbbbcc\n");
+    }
+}

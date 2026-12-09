@@ -5,8 +5,11 @@
 //! character whatever the pane's program writes meanwhile.
 
 mod motion;
+mod select;
 #[cfg(test)]
 mod tests;
+mod text;
+mod words;
 
 use std::ops::Range;
 
@@ -14,7 +17,10 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
 
 pub(crate) use motion::Motion;
+pub(crate) use select::Selection;
 
+use self::select::Span;
+use crate::render::BorderStyle;
 use crate::screen::{FrozenLines, Snapshot};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
@@ -45,6 +51,8 @@ pub(crate) struct CopyMode {
     /// The copy's line on the view's top row.
     top: usize,
     cursor: Pos,
+    selection: Option<Selection>,
+    rect: bool,
     exit_at_bottom: bool,
 }
 
@@ -81,6 +89,8 @@ impl CopyMode {
             lines,
             top,
             cursor,
+            selection: None,
+            rect: false,
             exit_at_bottom,
         };
         copy.cursor = copy.clamped(copy.cursor, None);
@@ -148,18 +158,30 @@ impl CopyMode {
     }
 
     /// The view as a pane of `size` shows it: each row cut or padded to the
-    /// pane's width, and the cursor, drawn only where the pane shows it.
-    pub(crate) fn snapshot(&self, size: Size, modes: TermModes) -> Snapshot {
+    /// pane's width, the selection under `keys` drawn in `style`, and the
+    /// cursor, drawn only where the pane shows it.
+    pub(crate) fn snapshot(
+        &self,
+        size: Size,
+        modes: TermModes,
+        style: &BorderStyle,
+        keys: ModeKeys,
+    ) -> Snapshot {
         let cols = usize::from(size.cols);
+        let span = self.span(keys);
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..usize::from(size.rows) {
-            let line = self.lines.cells(self.top + row);
-            let shown = &line[..line.len().min(cols)];
+            let line = self.top + row;
+            let shown = self.lines.cells(line);
+            let shown = &shown[..shown.len().min(cols)];
             let start = cells.len();
             cells.extend_from_slice(shown);
             cells.resize(start + cols, Cell::blank());
             if let Some(last) = cells.last_mut().filter(|c| c.width == CellWidth::Wide) {
                 *last = Cell::blank();
+            }
+            if let Some(span) = &span {
+                self.paint(&mut cells[start..], line, span, style);
             }
         }
         let row = self.cursor.line.checked_sub(self.top);
@@ -174,6 +196,20 @@ impl CopyMode {
                 visible: row.is_some() && self.cursor.col < size.cols,
             },
             modes,
+        }
+    }
+
+    /// Draws the cells of `row`, line `line` of the copy, that `span`
+    /// selects in `style`. The right half of a wide character goes with its
+    /// left half.
+    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: &BorderStyle) {
+        for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
+            let col = self.off_spacer(line, col);
+            if span.contains(Pos { line, col }) {
+                cell.fg = style.fg;
+                cell.bg = style.bg;
+                cell.attrs = style.attrs;
+            }
         }
     }
 

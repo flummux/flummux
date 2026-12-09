@@ -2,6 +2,7 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{Size, TermModes};
 
 use super::{CopyMode, Ctx, Motion, Pos};
+use crate::render::Look;
 use crate::screen::frozen_lines;
 
 /// The separators `word-separators` has by default.
@@ -234,7 +235,12 @@ fn fit_keeps_the_cursor_on_show_after_a_resize() {
 #[test]
 fn snapshot_draws_the_view_and_the_cursor() {
     let mut c = copy_of(10, 3, 0, b"abcdefgh\r\nxy");
-    let snapshot = c.snapshot(Size::new(10, 3), TermModes::default());
+    let snapshot = c.snapshot(
+        Size::new(10, 3),
+        TermModes::default(),
+        &Look::default().mode,
+        ModeKeys::Vi,
+    );
     assert_eq!(row_text(&snapshot, 0), "abcdefgh");
     assert_eq!(row_text(&snapshot, 1), "xy");
     assert_eq!(snapshot.cells.len(), 30);
@@ -248,7 +254,12 @@ fn snapshot_draws_the_view_and_the_cursor() {
     );
 
     c.move_to(Pos { line: 0, col: 7 }, &ctx(3, ModeKeys::Emacs));
-    let narrow = c.snapshot(Size::new(5, 4), TermModes::default());
+    let narrow = c.snapshot(
+        Size::new(5, 4),
+        TermModes::default(),
+        &Look::default().mode,
+        ModeKeys::Vi,
+    );
     assert_eq!(narrow.cells.len(), 20);
     assert_eq!(row_text(&narrow, 0), "abcde");
     assert_eq!(row_text(&narrow, 3), "");
@@ -258,7 +269,12 @@ fn snapshot_draws_the_view_and_the_cursor() {
 #[test]
 fn a_wide_character_cut_by_a_narrow_pane_is_not_drawn_half() {
     let c = copy_of(10, 2, 0, "abcd漢".as_bytes());
-    let snapshot = c.snapshot(Size::new(5, 2), TermModes::default());
+    let snapshot = c.snapshot(
+        Size::new(5, 2),
+        TermModes::default(),
+        &Look::default().mode,
+        ModeKeys::Vi,
+    );
     assert_eq!(row_text(&snapshot, 0), "abcd");
     assert_eq!(snapshot.cells[4].width, flummux_protocol::CellWidth::Normal);
 }
