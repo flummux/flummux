@@ -6,7 +6,7 @@ use flummux_protocol::Size;
 
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
 use crate::floating::Renaming;
-use crate::floating::tests::float;
+use crate::floating::tests::{Y, float};
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::layout::Rect;
@@ -48,6 +48,7 @@ fn trees(h: &Harness) -> usize {
 }
 
 const TOO_SMALL: &str = "the screen is too small for choose-tree";
+const QUEUE_FULL: &str = "too many boxes are waiting for choose-tree";
 
 #[test]
 fn choose_tree_opens_a_full_screen_tree() {
@@ -88,6 +89,18 @@ fn a_tree_waits_behind_a_box_and_is_never_displaced() {
     assert!(!h.state.clients[&ClientId(1)].floats.shows_tree());
     choose(&mut h, human(1)).unwrap();
     assert_eq!(trees(&h), 1, "a new tree replaces a waiting one");
+}
+
+#[test]
+fn a_tree_refused_by_a_queue_full_of_asking_boxes_says_so() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    for n in 0..8 {
+        h.state
+            .open_float(ClientId(1), float(&n.to_string(), &[Y], None));
+    }
+    choose(&mut h, human(1)).unwrap();
+    assert_eq!(trees(&h), 0);
+    assert_eq!(row_message(&h).as_deref(), Some(QUEUE_FULL));
 }
 
 #[test]
