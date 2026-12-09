@@ -255,6 +255,25 @@ impl Binding {
         }
     }
 
+    /// An error when it is a rename with no `NAME`: only a key can ask the
+    /// person for one.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandLineError::MissingArgument`] for `rename-session` or
+    /// `rename-window` without `NAME`.
+    pub(crate) fn needs_a_name(&self) -> Result<(), CommandLineError> {
+        let command = match self {
+            Binding::RenameSession { name: None, .. } => "rename-session",
+            Binding::RenameWindow { name: None, .. } => "rename-window",
+            _ => return Ok(()),
+        };
+        Err(CommandLineError::MissingArgument {
+            command,
+            flag: "NAME",
+        })
+    }
+
     /// Whether it is a `choose-tree` that runs a template on its choice.
     pub(crate) fn opens_a_tree_with_a_template(&self) -> bool {
         matches!(self, Binding::ChooseTree(options) if options.template().is_some())

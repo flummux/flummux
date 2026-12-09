@@ -15,13 +15,14 @@ pub(crate) struct Template {
 
 impl Template {
     /// Checks `text` as a template: with each kind of id in place of the
-    /// chosen item's, it parses as a command line that does not print to
-    /// the command line and does not open `choose-tree` with a template of
-    /// its own.
+    /// chosen item's, it parses as a command line that names what it
+    /// renames, does not print to the command line and does not open
+    /// `choose-tree` with a template of its own.
     ///
     /// # Errors
     ///
-    /// [`CommandLineError::BadTemplate`] when it does not parse,
+    /// [`CommandLineError::BadTemplate`] when it does not parse or renames
+    /// with no name,
     /// [`CommandLineError::NestedTemplate`] when it opens `choose-tree` with
     /// a template of its own, and [`CommandLineError::TemplatePrints`] when
     /// a command it can run prints.
@@ -42,6 +43,12 @@ impl Template {
                 }
             })?;
             let leaves = binding.leaves();
+            if let Some(reason) = leaves.iter().find_map(|leaf| leaf.needs_a_name().err()) {
+                return Err(CommandLineError::BadTemplate {
+                    template: text.to_owned(),
+                    reason: Box::new(reason),
+                });
+            }
             if leaves
                 .iter()
                 .any(|leaf| leaf.opens_a_tree_with_a_template())
@@ -189,6 +196,19 @@ mod tests {
     fn a_deeply_nested_template_is_refused_without_checking_every_level() {
         let err = parse_command(&nested_tree(16)).unwrap_err();
         assert!(matches!(err, CommandLineError::BadTemplate { .. }), "{err}");
+    }
+
+    #[test]
+    fn a_template_must_name_what_it_renames() {
+        let err = Template::parse("rename-window -t '%%'").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid template \"rename-window -t '%%'\" for choose-tree: rename-window needs NAME"
+        );
+        assert!(Template::parse("rename-session -t '%%'").is_err());
+        let branch = "if-pane-command vim 'rename-window -t %%' kill-pane";
+        assert!(Template::parse(branch).is_err());
+        assert!(Template::parse("rename-window -t '%%' x").is_ok());
     }
 
     #[test]
