@@ -268,8 +268,8 @@ fn a_styled_expansion_takes_its_steps_from_a_budget() {
 /// The expansion of `text`, parsed as `list-sessions -F`'s format, against
 /// [`sample`]'s session, or the text of the error it gives.
 fn session_listed(text: &str) -> Result<String, String> {
-    let format = Format::parse(text, Scope::Session, "list-sessions")
-        .map_err(|error| error.to_string())?;
+    let format =
+        Format::parse(text, Scope::Session, "list-sessions").map_err(|error| error.to_string())?;
     let mut out = String::new();
     format
         .expand_text(

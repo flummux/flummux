@@ -14,14 +14,23 @@ pub(crate) fn now() -> LocalTime {
         .to_offset_info(timestamp)
         .abbreviation()
         .to_owned();
+    let [month, day, hour, minute, second, weekday] = [
+        now.month(),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second(),
+        now.weekday().to_sunday_zero_offset(),
+    ]
+    .map(i8::unsigned_abs);
     LocalTime {
         year: i32::from(now.year()),
-        month: now.month().unsigned_abs(),
-        day: now.day().unsigned_abs(),
-        hour: now.hour().unsigned_abs(),
-        minute: now.minute().unsigned_abs(),
-        second: now.second().unsigned_abs(),
-        weekday: now.weekday().to_sunday_zero_offset().unsigned_abs(),
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        weekday,
         yday: now.day_of_year().unsigned_abs(),
         offset: now.offset().seconds(),
         zone,

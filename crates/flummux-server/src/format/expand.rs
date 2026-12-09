@@ -357,9 +357,9 @@ impl Evaluator<'_> {
     fn value(&self, variable: Variable) -> Option<Value<'_>> {
         match variable {
             Variable::Host => Some(Value::Text(host::host_name().into())),
-            Variable::HostShort => {
-                Some(Value::Text(host::short(&host::host_name()).to_owned().into()))
-            }
+            Variable::HostShort => Some(Value::Text(
+                host::short(&host::host_name()).to_owned().into(),
+            )),
             _ => self.ctx.row.value(variable),
         }
     }
