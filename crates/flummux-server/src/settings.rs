@@ -424,7 +424,10 @@ mod tests {
 
     type Edit = fn(&mut Options);
 
-    fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<ServerConfig, SettingsError> {
+    /// The default config with the options `edit` sets, resolved.
+    pub(super) fn resolve_with(
+        edit: impl FnOnce(&mut Options),
+    ) -> Result<ServerConfig, SettingsError> {
         let mut config = Config::default();
         edit(&mut config.options);
         ServerConfig::resolve(&config, Some("/bin/sh"))

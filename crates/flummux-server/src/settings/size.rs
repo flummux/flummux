@@ -60,16 +60,8 @@ fn dimension(text: &str, max: u16) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::Config;
-
     use super::*;
-    use crate::settings::ServerConfig;
-
-    fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<ServerConfig, SettingsError> {
-        let mut config = Config::default();
-        edit(&mut config.options);
-        ServerConfig::resolve(&config, Some("/bin/sh"))
-    }
+    use crate::settings::tests::resolve_with;
 
     #[test]
     fn a_size_is_decimal_columns_x_rows_within_the_wire_limits() {
