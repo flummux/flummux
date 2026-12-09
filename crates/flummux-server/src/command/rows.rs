@@ -79,8 +79,9 @@ pub struct PaneRow {
     pub window: WindowRow,
     /// The pane's id.
     pub id: PaneId,
-    /// The pane's position in the window's layout order, from 0.
-    pub index: usize,
+    /// The pane's number: its position in the window's layout order, counted
+    /// from `pane-base-index`.
+    pub index: u32,
     /// Whether the pane is its window's active pane.
     pub active: bool,
     /// The size the pane's program and screen last accepted.

@@ -388,6 +388,13 @@ impl Window {
         }
     }
 
+    /// Each pane in layout order with its number: its position in that
+    /// order counted from `base` (`pane-base-index`), held at `u32::MAX`.
+    pub(crate) fn numbered_panes(&self, base: u32) -> Vec<(u32, PaneId)> {
+        let numbers = (0..).map(|position: u32| base.saturating_add(position));
+        numbers.zip(self.layout.panes()).collect()
+    }
+
     /// The size each pane should be: its rectangle, or the whole window for
     /// a zoomed active pane.
     pub(crate) fn pane_sizes(&self) -> Vec<(PaneId, Size)> {

@@ -17,7 +17,7 @@ use crate::render::Look;
 const FALLBACK_SHELL: &str = "/bin/sh";
 
 /// The highest `base-index`, as in tmux, which keeps window indices from
-/// overflowing.
+/// overflowing; also the highest `pane-base-index`.
 const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
 /// The highest `escape-time` in milliseconds, as in tmux.
 const MAX_ESCAPE_TIME: u32 = 10_000;
@@ -49,13 +49,15 @@ impl SettingsError {
     }
 }
 
-/// How windows are numbered.
+/// How windows, and the panes in them, are numbered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WindowOptions {
     /// The index of a session's first window, and the lowest any window takes.
     pub(crate) base_index: u32,
     /// Whether closing a window renumbers the rest from `base_index`.
     pub(crate) renumber: bool,
+    /// The number of a window's first pane in layout order.
+    pub(crate) pane_base_index: u32,
 }
 
 /// How paste buffers are kept and who may set the host clipboard.
@@ -149,6 +151,12 @@ impl ServerConfig {
                 format!("cannot exceed {MAX_BASE_INDEX}"),
             ));
         }
+        if options.pane_base_index > MAX_BASE_INDEX {
+            return Err(SettingsError::option(
+                "pane-base-index",
+                format!("cannot exceed {MAX_BASE_INDEX}"),
+            ));
+        }
         if options.escape_time > MAX_ESCAPE_TIME {
             return Err(SettingsError::option(
                 "escape-time",
@@ -179,6 +187,7 @@ impl ServerConfig {
             windows: WindowOptions {
                 base_index: options.base_index,
                 renumber: options.renumber_windows,
+                pane_base_index: options.pane_base_index,
             },
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
@@ -455,6 +464,7 @@ mod tests {
         let config = resolve_with(|o| {
             o.base_index = 3;
             o.renumber_windows = true;
+            o.pane_base_index = 2;
             o.pane_highlight_pulse = vec![PulseEffect::Brightness];
         })
         .unwrap();
@@ -462,7 +472,8 @@ mod tests {
             config.windows,
             WindowOptions {
                 base_index: 3,
-                renumber: true
+                renumber: true,
+                pane_base_index: 2,
             }
         );
         let pulse = config.look.pulse;
@@ -544,8 +555,9 @@ mod tests {
 
     #[test]
     fn load_server_config_reads_and_resolves() {
-        let (_, loaded) = load_text("[options]\nbase-index = 1\n");
-        assert_eq!(loaded.unwrap().windows.base_index, 1);
+        let (_, loaded) = load_text("[options]\nbase-index = 1\npane-base-index = 2\n");
+        let windows = loaded.unwrap().windows;
+        assert_eq!((windows.base_index, windows.pane_base_index), (1, 2));
     }
 
     #[test]
@@ -573,11 +585,18 @@ mod tests {
     }
 
     #[test]
-    fn base_index_above_i32_max_is_rejected() {
-        let at_limit = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs());
-        assert!(at_limit.is_ok());
-        let err = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs() + 1).unwrap_err();
-        assert_eq!(err.at, "[options] base-index");
+    fn base_index_and_pane_base_index_above_i32_max_are_rejected() {
+        type SetIndex = fn(&mut Options, u32);
+        let cases: [(&str, SetIndex); 2] = [
+            ("[options] base-index", |o, n| o.base_index = n),
+            ("[options] pane-base-index", |o, n| o.pane_base_index = n),
+        ];
+        for (at, set) in cases {
+            let at_limit = resolve_with(|o| set(o, i32::MAX.unsigned_abs()));
+            assert!(at_limit.is_ok(), "{at}");
+            let err = resolve_with(|o| set(o, i32::MAX.unsigned_abs() + 1)).unwrap_err();
+            assert_eq!(err.at, at);
+        }
     }
 
     #[test]

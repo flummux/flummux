@@ -99,6 +99,9 @@ pub struct Options {
     /// How a bell alerts a client: a bell on the host terminal, a message,
     /// or both.
     pub visual_bell: VisualBell,
+    /// The number of a window's first pane in layout order, as `pane_index`
+    /// shows it. At most 2147483647.
+    pub pane_base_index: u32,
 }
 
 impl Default for Options {
@@ -134,6 +137,7 @@ impl Default for Options {
             remain_on_exit: RemainOnExit::Off,
             bell_action: BellAction::Any,
             visual_bell: VisualBell::Off,
+            pane_base_index: 0,
         }
     }
 }

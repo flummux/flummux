@@ -129,12 +129,13 @@ impl State {
             }
         };
         let attached = self.attached_counts();
+        let base = self.config.windows.pane_base_index;
         Ok(sessions
             .into_iter()
             .flat_map(|(session, windows)| {
                 let row = session_row(session, &attached);
                 windows.into_iter().flat_map(move |window| {
-                    pane_rows(&window_row(&row, session, window), window, fields, only)
+                    pane_rows(&window_row(&row, session, window), window, base, fields, only)
                 })
             })
             .collect())
@@ -272,21 +273,20 @@ fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> W
     }
 }
 
-/// The panes of `window`, whose row is `window_row`, in layout order, or
-/// only the pane `only` when there is one, with the costly `fields` filled
-/// in.
+/// The panes of `window`, whose row is `window_row`, in layout order and
+/// numbered from `base`, or only the pane `only` when there is one, with the
+/// costly `fields` filled in.
 fn pane_rows(
     window_row: &WindowRow,
     window: &Window,
+    base: u32,
     fields: PaneFields,
     only: Option<PaneId>,
 ) -> Vec<PaneRow> {
     window
-        .layout
-        .panes()
+        .numbered_panes(base)
         .into_iter()
-        .filter_map(|id| window.panes.get(&id))
-        .enumerate()
+        .filter_map(|(index, id)| Some((index, window.panes.get(&id)?)))
         .filter(|(_, pane)| only.is_none_or(|id| pane.id == id))
         .map(|(index, pane)| {
             let probe = pane.handle.probe.as_deref();
@@ -450,13 +450,19 @@ mod tests {
         assert_eq!(shown, [("0", 0), ("a", 0), ("a", 1)]);
     }
 
-    /// A session `a` whose window holds `%0`, `%2` and the active `%1`, in
-    /// layout order, each with `vim` in the foreground.
-    fn three_panes_running_vim() -> Harness {
-        let mut h = Harness::safe();
+    /// `h` with session `a` of one window whose panes lie across it in the
+    /// layout order `%0`, `%2`, `%1`.
+    fn three_across(mut h: Harness) -> Harness {
         h.create(Some("a"));
         h.split(0, Axis::LeftRight, true);
         h.split(0, Axis::LeftRight, false);
+        h
+    }
+
+    /// A session `a` whose window holds `%0`, `%2` and the active `%1`, in
+    /// layout order, each with `vim` in the foreground.
+    fn three_panes_running_vim() -> Harness {
+        let mut h = three_across(Harness::safe());
         h.settle();
         *h.foreground.lock().unwrap() = Some("vim".into());
         h
@@ -491,6 +497,25 @@ mod tests {
             },
         );
         assert_eq!(outcome.ok(), Some(Outcome::PanesListed { scope, rows }));
+    }
+
+    #[test]
+    fn pane_base_index_numbers_the_listed_panes_in_layout_order() {
+        let mut h = three_across(Harness::with_options(|o| o.pane_base_index = 1));
+        let rows = panes(&mut h, PaneScope::Window(WindowId(0)));
+        let shown: Vec<_> = rows.iter().map(|r| (r.id, r.index)).collect();
+        assert_eq!(shown, [(P0, 1), (P2, 2), (P1, 3)]);
+    }
+
+    #[test]
+    fn numbered_panes_count_from_the_pane_base_in_layout_order() {
+        let h = three_across(Harness::safe());
+        let window = h.window_of(0);
+        assert_eq!(window.numbered_panes(5), [(5, P0), (6, P2), (7, P1)]);
+        assert_eq!(
+            window.numbered_panes(u32::MAX - 1).last(),
+            Some(&(u32::MAX, P1))
+        );
     }
 
     #[test]
