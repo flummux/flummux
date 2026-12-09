@@ -396,6 +396,45 @@ fn bad_styles_are_named() {
 }
 
 #[test]
+fn a_style_never_reads_a_text_value() {
+    let mut row = sample();
+    row.title = "red,bg=blue".into();
+    let table = [("p".to_owned(), "#T".to_owned())].into_iter().collect();
+    let user = UserOptions::resolve(&table).unwrap();
+    let error = |text: &str| expand_in(text, Scope::Pane, &row, &user).unwrap_err();
+    let refused = "#{pane_title} is text, which a style cannot hold";
+    assert_eq!(error("#[fg=#{pane_title}]x"), refused);
+    assert_eq!(error("#[fg=#T]x"), refused);
+    assert_eq!(error("#[fg=#{?pane_active,#T,red}]x"), refused);
+    assert_eq!(error("#[fg=#{E:@p}]x"), refused);
+    assert_eq!(
+        expand_in(
+            "#[fg=#{?#{==:#T,red#,bg=blue},red,blue}]x",
+            Scope::Pane,
+            &row,
+            &user
+        ),
+        Ok("#[fg=red]x".into())
+    );
+    assert_eq!(
+        expand_in("#[fg=colour#{pane_index}]x", Scope::Pane, &row, &user),
+        Ok("#[fg=colour1]x".into())
+    );
+    let format = Format::parse("#[fg=#T]x", Scope::Pane, "x").unwrap();
+    let styled = format.expand_styled(
+        &Context {
+            row: &row,
+            user: &user,
+        },
+        MESSAGE_STYLE,
+    );
+    assert_eq!(
+        styled.map_err(|error| error.to_string()),
+        Err(refused.into())
+    );
+}
+
+#[test]
 fn a_hex_colour_in_a_style_doubles_its_hash() {
     assert_eq!(
         expand("#[fg=##89b4fa]x", Scope::Pane),
@@ -408,7 +447,7 @@ fn a_hex_colour_in_a_style_doubles_its_hash() {
     );
     assert_eq!(
         error("#[bg=#FFFFFF]x"),
-        "invalid style #[bg=*ZFFFFF]: unknown colour \"*ZFFFFF\""
+        "#{window_flags} is text, which a style cannot hold"
     );
 }
 
@@ -420,15 +459,16 @@ fn a_value_is_never_read_as_a_format() {
 }
 
 #[test]
-fn a_style_expanded_from_a_value_is_escaped_in_text() {
-    let mut row = sample();
-    row.title = "red\nbold".into();
-    assert_eq!(expanded("#[fg=#T]x", &row), "#[fg=red\\012bold]x");
-    row.title = "\x1b".into();
-    let error = expand_in("#[fg=#T]x", Scope::Pane, &row, &UserOptions::default());
+fn a_style_expanded_from_a_user_option_is_escaped_in_text() {
+    let expansion = |value: &str| {
+        let table = [("c".to_owned(), value.to_owned())].into_iter().collect();
+        let user = UserOptions::resolve(&table).unwrap();
+        expand_in("#[fg=#{@c}]x", Scope::Pane, &sample(), &user)
+    };
+    assert_eq!(expansion("red\nbold"), Ok("#[fg=red\\012bold]x".into()));
     assert_eq!(
-        error.unwrap_err(),
-        "invalid style #[fg=\\033]: unknown colour \"\\033\""
+        expansion("\x1b"),
+        Err("invalid style #[fg=\\033]: unknown colour \"\\033\"".into())
     );
 }
 

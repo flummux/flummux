@@ -693,7 +693,10 @@ next the status bar and `choose-tree`.
   it is parsed. A pane title that holds `#[fg=red]` or `#{pane_id}` is
   inserted as text. tmux parses expanded output for styles, so a program that
   sets its title can restyle the status line; flummux gives up styling that
-  comes from a value on purpose.
+  comes from a value on purpose. A `#[STYLE]` with a `#` in it is expanded
+  before it is read as a style, so a variable whose value is text (a name, a
+  title, a command, flags) is an error there; a number, a user option and a
+  condition's choice between the format's own words are not.
 - **`E:` expands only user options.** `#{E:@name}` expands the value of a user
   option as a format, in the context of the format that names it. The user
   wrote it in the config, so expanding it is as safe as the format itself.

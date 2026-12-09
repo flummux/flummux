@@ -50,8 +50,11 @@
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
-//! it. Only `E:` reads text as a format, and only a user option's, which the
-//! user wrote.
+//! it. A `#[STYLE]` with a `#` in it is expanded and then read as a style,
+//! so a variable whose value is text is an error inside one
+//! ([`ExpandError::TextInStyle`]); numbers and user options are not. Only
+//! `E:` reads text as a format, and only a user option's, which the user
+//! wrote.
 //!
 //! # Escaping
 //!
@@ -199,6 +202,10 @@ pub enum ExpandError {
         /// Why that does not parse.
         reason: String,
     },
+    /// A variable whose value is text, which may come from outside
+    /// flummux, would be written into a `#[STYLE]`; its name.
+    #[error("#{{{0}}} is text, which a style cannot hold")]
+    TextInStyle(&'static str),
     /// An `E:` sits deeper than its bound in the expansions of others, as
     /// one in a user option that expands itself does.
     #[error("E: expansions nested more than {MAX_E_DEPTH} deep")]

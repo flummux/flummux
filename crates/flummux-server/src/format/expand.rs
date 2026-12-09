@@ -153,6 +153,7 @@ pub(super) fn expand(
         ctx,
         left: *limits,
         depth: 0,
+        in_style: false,
     };
     let expanded = evaluator.run(nodes, sink);
     *limits = evaluator.left;
@@ -167,6 +168,9 @@ struct Evaluator<'c> {
     left: Limits,
     /// How many `E:` expansions the nodes being expanded sit inside.
     depth: usize,
+    /// Whether what is written goes into the text of a style run, which a
+    /// text value must not reach.
+    in_style: bool,
 }
 
 impl Evaluator<'_> {
@@ -213,13 +217,13 @@ impl Evaluator<'_> {
         expanded
     }
 
-    /// Sets the style of what follows. A style with `#` in it is expanded
-    /// and checked first.
+    /// Sets the style of what follows. A style with `#` in it is expanded,
+    /// with no text value in it, and checked first.
     fn style(&mut self, run: &StyleRun, sink: &mut dyn Sink) -> Result<(), ExpandError> {
         let written = match run {
             StyleRun::Fixed { words, source } => sink.style(words, source),
             StyleRun::Dynamic(nodes) => {
-                let text = self.raw(nodes)?;
+                let text = self.raw_as(nodes, true)?;
                 let words = parse_style_words(&text).map_err(|reason| ExpandError::Style {
                     style: escaped(&text),
                     reason: escaped(&reason),
@@ -312,15 +316,24 @@ impl Evaluator<'_> {
         Ok(is_true(&self.raw(nodes)?))
     }
 
-    /// The expansion of `nodes` as unescaped text, under the same bounds.
+    /// The expansion of `nodes` as unescaped text, under the same bounds,
+    /// for an operand: what it gives is judged, never written.
     fn raw(&mut self, nodes: &[Node]) -> Result<String, ExpandError> {
+        self.raw_as(nodes, false)
+    }
+
+    /// The expansion of `nodes` as unescaped text, under the same bounds,
+    /// with `in_style` telling whether it is the text of a style run.
+    fn raw_as(&mut self, nodes: &[Node], in_style: bool) -> Result<String, ExpandError> {
         let mut out = String::new();
         let mut sink = TextSink {
             out: &mut out,
             escape: false,
         };
-        self.run(nodes, &mut sink)?;
-        Ok(out)
+        let outer = std::mem::replace(&mut self.in_style, in_style);
+        let expanded = self.run(nodes, &mut sink);
+        self.in_style = outer;
+        expanded.map(|()| out)
     }
 
     /// Writes `1` for true and `0` for false.
@@ -329,9 +342,13 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
-    /// Writes the value of `variable`, if the row has one.
+    /// Writes the value of `variable`, if the row has one. A text value
+    /// may hold outside text, so it is never written into a style run.
     fn variable(&mut self, variable: Variable, sink: &mut dyn Sink) -> Result<(), ExpandError> {
         let written = match self.ctx.row.value(variable) {
+            Some(Value::Text(_)) if self.in_style => {
+                return Err(ExpandError::TextInStyle(variable.name()));
+            }
             Some(Value::Text(text)) => sink.value(&text),
             Some(Value::Number(number)) => sink.value(&number.to_string()),
             None => 0,

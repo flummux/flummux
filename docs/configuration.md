@@ -524,7 +524,12 @@ listings and `display-message -p`) prints a style back as `#[STYLE]`, as
 `tmux display -p` does, so a script can pass it on. A style is checked when the
 format is read, `invalid style in format: unknown style "blod"`, unless it holds
 a `#`, as `#[fg=#{@accent}]` does: then it is checked once it is expanded,
-`invalid style #[fg=nope]: unknown colour "nope"`. A `#[` with
+`invalid style #[fg=nope]: unknown colour "nope"`. Such a style can hold a
+user option, a number (`#[fg=colour#{pane_index}]`) and a conditional that
+chooses between words of the format, `#[fg=#{?pane_active,red,blue}]`, but no
+variable whose value is text, which could come from a program:
+`#[fg=#{pane_title}]` fails with `#{pane_title} is text, which a style cannot
+hold`. A `#[` with
 no `]` is `unclosed #[ in format`.
 
 **User options.** `#{@name}` is the value of the user option `name` (see
@@ -537,7 +542,8 @@ variables of `where` out. `E:` nests at most 8 deep, so an option that expands
 itself fails with `E: expansions nested more than 8 deep` instead of looping.
 
 A value is never read as a format or a style. A pane's title that holds
-`#[fg=red]` or `#{pane_id}` is printed, or shown, as it is. Only `E:` reads
+`#[fg=red]` or `#{pane_id}` is printed, or shown, as it is, and it cannot
+take part in a style. Only `E:` reads
 text as a format, and only a user option's, which you wrote.
 
 Without `-F`, each listing prints its default line. As formats, they are:
@@ -599,8 +605,7 @@ takes about 0.4 ms (Apple M2, release build).
   `#[fg=##89b4fa]`. tmux's `#[fg=#89b4fa]` fails with `unknown format sequence
   #8`, and a colour that starts with a letter of an alias reads the alias:
   `#[bg=#FFFFFF]` holds `#F`, the window's flags, and fails once it is
-  expanded, with an error such as `invalid style #[bg=*FFFFF]: unknown colour
-  "*FFFFF"`.
+  expanded, with `#{window_flags} is text, which a style cannot hold`.
 - An unknown variable is an error, `unknown format variable: NAME`, not empty
   text.
 - A variable of a narrower object than the listing's rows (a pane variable in
