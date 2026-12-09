@@ -426,7 +426,7 @@ a command line:
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
-| `send-keys -X NAME [-N COUNT]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
+| `send-keys -X [-N COUNT] NAME` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
@@ -539,7 +539,7 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   the pane closing. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
 
-`send-keys -X NAME [-N COUNT]` runs the copy-mode command `NAME` on the active
+`send-keys -X [-N COUNT] NAME` runs the copy-mode command `NAME` on the active
 pane, or fails with `pane %N is not in copy mode`. `-N`, from 1 to 65535,
 repeats a movement; a selection or copy ignores it. The names are tmux's:
 

@@ -607,7 +607,7 @@ where
 }
 
 /// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.
-/// With `-X`, it is `send-keys -X NAME [-N COUNT]`, a copy-mode command.
+/// With `-X`, it is `send-keys -X [-N COUNT] NAME`, a copy-mode command.
 fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     if scanned.has("-X") {
         return copy::build_copy_command(spec, scanned);

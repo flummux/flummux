@@ -15,7 +15,7 @@ pub(super) fn build_copy_mode(_: &Spec, scanned: &Scanned) -> Result<Binding, Co
     }))
 }
 
-/// `send-keys -X NAME [-N COUNT]`, which `send-keys` is when given `-X`:
+/// `send-keys -X [-N COUNT] NAME`, which `send-keys` is when given `-X`:
 /// `NAME` is a copy-mode command and takes no argument of its own.
 pub(super) fn build_copy_command(
     spec: &Spec,

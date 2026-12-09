@@ -21,7 +21,7 @@ pub(crate) enum CopyBinding {
         /// (`-e`).
         exit_at_bottom: bool,
     },
-    /// `send-keys -X NAME [-N COUNT]`.
+    /// `send-keys -X [-N COUNT] NAME`.
     Action {
         /// The copy-mode command `NAME` names.
         action: CopyAction,
