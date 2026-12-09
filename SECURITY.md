@@ -248,8 +248,10 @@ exactly as written: it is not expanded as a format and cannot hold a `#`, so
 no pane title, window name or other value a program controls reaches the
 command. No command or agent tool sets the status options, and an agent's
 reload of the config is always confirmed by a person. Each command runs at
-most once at a time, at most 16 of them, in a process group of its own that is
-killed 10 s after it started; at most 64 KiB of its output is read and 1,024
-bytes of its last line kept. That output is drawn as text, never read as a
-format or a style. See [Commands in the status
+most once at a time, at most 16 of them, in a process group of its own. That
+group is killed if the command has not finished 10 s after it started or
+prints 64 KiB or more; a process the command leaves running in the
+background, its output sent elsewhere, is not killed. At most 64 KiB of the
+output is read and 1,024 bytes of its last line kept. It is drawn as text,
+never read as a format or a style. See [Commands in the status
 bar](docs/configuration.md#commands-in-the-status-bar).
