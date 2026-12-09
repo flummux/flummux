@@ -3,14 +3,14 @@
 
 use std::fmt::Write as _;
 
-use flummux_protocol::{Size, TermModes};
+use flummux_protocol::{Color, Size};
 
 use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human};
 use crate::buffers::{BufferError, MAX_BUFFER_BYTES};
 use crate::command::{Axis, CommandError, Outcome};
 use crate::copy::CopyAction;
-use crate::model::ClientId;
-use crate::render::Look;
+use crate::model::{ClientId, SessionId};
+use crate::render::PaneView;
 use crate::testing::config_from;
 
 /// `copy-mode` on `pane`.
@@ -45,16 +45,9 @@ pub(super) fn acts(h: &mut Harness, pane: PaneId, names: &[&str]) {
     }
 }
 
-/// The rows `%0` shows in copy mode.
+/// The rows `%0` is drawn with.
 fn shown(h: &Harness) -> Vec<String> {
-    let pane = h.pane(0);
-    let copy = pane.copy.as_ref().unwrap();
-    let snapshot = copy.snapshot(
-        pane.size,
-        TermModes::default(),
-        &Look::default().mode,
-        flummux_config::ModeKeys::Emacs,
-    );
+    let snapshot = drawn(h).snapshot;
     let cols = usize::from(snapshot.size.cols);
     snapshot
         .cells
@@ -317,4 +310,88 @@ fn killing_a_pane_in_copy_mode_is_clean() {
         h.run(human(1), act(P1, "cancel")),
         Err(CommandError::PaneNotFound(P1))
     ));
+}
+
+/// How `%0` is drawn in session `$0`'s view.
+fn drawn(h: &Harness) -> PaneView {
+    let view = h.state.view(SessionId(0)).unwrap();
+    view.panes.into_iter().next().unwrap()
+}
+
+#[test]
+fn view_of_a_pane_in_copy_mode_shows_the_copy_marker_and_cursor() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, 30);
+    h.run(human(1), enter(P0)).unwrap();
+    let history = h.pane(0).copy.as_ref().unwrap().position(24).1;
+    assert!(history > 0);
+    let pane = drawn(&h);
+    assert_eq!(pane.scroll, Some((0, history)));
+    assert!(pane.snapshot.cursor.visible);
+    h.state.pane_output(P0, b"\x1b[2Jnew");
+    assert_eq!(drawn(&h).snapshot.cells, pane.snapshot.cells);
+    assert_eq!(shown(&h)[0], "line");
+}
+
+#[test]
+fn the_selection_is_drawn_in_mode_style() {
+    let config = config_from("[options]\nmode-style = \"bg=red\"\n");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.print_lines(0, 30);
+    h.run(human(1), enter(P0)).unwrap();
+    acts(
+        &mut h,
+        P0,
+        &["history-top", "begin-selection", "cursor-right"],
+    );
+    let red = Color::Indexed(1);
+    let cells = drawn(&h).snapshot.cells;
+    assert_eq!(cells[0].bg, red);
+    assert_ne!(cells[1].bg, red);
+}
+
+#[test]
+fn a_cursor_past_a_narrowed_pane_is_not_drawn() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.state.pane_output(P0, "x".repeat(70).as_bytes());
+    h.run(human(1), enter(P0)).unwrap();
+    assert!(drawn(&h).snapshot.cursor.visible);
+    h.resize(1, Size::new(40, 24)).unwrap();
+    h.state.render_dirty();
+    let pane = drawn(&h);
+    assert_eq!(pane.snapshot.size.cols, 40);
+    assert!(!pane.snapshot.cursor.visible);
+}
+
+#[test]
+fn scroll_pane_moves_the_copy_view_not_the_live_one() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, 40);
+    h.run(human(1), enter(P0)).unwrap();
+    assert_eq!(
+        h.run(human(1), Command::ScrollPane { pane: P0, lines: 3 })
+            .ok(),
+        Some(Outcome::PaneScrolled)
+    );
+    let pane = h.pane(0);
+    assert_eq!(pane.copy.as_ref().unwrap().position(pane.size.rows).0, 3);
+    assert_eq!(pane.screen.scroll_position().0, 0);
+}
+
+#[test]
+fn scrolling_down_to_the_bottom_leaves_copy_mode_with_e() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, 100);
+    let enter_e = Command::EnterCopyMode {
+        pane: P0,
+        page_up: true,
+        exit_at_bottom: true,
+    };
+    h.run(human(1), enter_e).unwrap();
+    let down = Command::ScrollPane {
+        pane: P0,
+        lines: -1000,
+    };
+    h.run(human(1), down).unwrap();
+    assert!(h.pane(0).copy.is_none());
 }

@@ -124,6 +124,25 @@ impl State {
         Ok(acted_outcome(buffer, sent, then == AfterCopy::Cancel))
     }
 
+    /// Scrolls `pane`'s copy view `lines` back (negative: forward); `None`
+    /// when the pane is not in copy mode. A copy mode entered with `-e`
+    /// ends when scrolling forward brings its view to the bottom.
+    pub(super) fn scroll_copy_view(
+        &mut self,
+        pane: PaneId,
+        lines: i32,
+    ) -> Option<Result<Outcome, CommandError>> {
+        let (session, target) = self.pane_in_session_mut(pane).ok()?;
+        let rows = target.size.rows;
+        let mut copy = target.copy.take()?;
+        copy.scroll_view(i64::from(lines), &self.copy_ctx(rows));
+        if lines >= 0 || !copy.exit_at_bottom() || !copy.at_bottom(rows) {
+            self.restore_copy(pane, copy);
+        }
+        self.mark_dirty(session);
+        Some(Ok(Outcome::PaneScrolled))
+    }
+
     /// Puts `copy` back as `pane`'s copy mode, if the pane is still there.
     fn restore_copy(&mut self, pane: PaneId, copy: Box<CopyMode>) {
         if let Some(target) = self.pane_mut(pane) {
