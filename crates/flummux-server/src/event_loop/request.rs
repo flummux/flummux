@@ -413,8 +413,13 @@ impl State {
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
     /// the actions of `read`: a tree takes it as [`State::tree_takes`] says,
-    /// any other box as [`State::float_takes`] says.
+    /// any other box as [`State::float_takes`] says. Once typing has ended a
+    /// box, the rest of the read is swallowed as `float_takes` swallows it,
+    /// even under a tree that came forward when the box ended.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: &mut ReadSoFar) -> Boxed {
+        if read.typed_out && self.float_takes(client, action, read) {
+            return Boxed::Taken;
+        }
         match self.tree_takes(client, action, read.pasted) {
             TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
             TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,

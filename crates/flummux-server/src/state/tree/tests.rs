@@ -5,6 +5,7 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind, Outcome, TreeOptions};
+use crate::floating::Renaming;
 use crate::floating::tests::float;
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
@@ -325,4 +326,16 @@ fn a_prefixed_key_after_q_in_one_read_runs_its_binding() {
     assert_eq!(trees(&h), 0);
     assert_eq!(active_window(&h), WindowId(2));
     assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+}
+
+#[test]
+fn keys_after_the_enter_that_ends_a_prompt_are_dropped_under_the_tree_it_uncovers() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.state
+        .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
+        .unwrap();
+    choose(&mut h, human(1)).unwrap();
+    h.input(1, b"\r\x02c");
+    assert_eq!(trees(&h), 1, "the tree shows once the prompt ends");
+    assert_eq!(active_window(&h), WindowId(0), "C-b c did not run");
 }
