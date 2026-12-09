@@ -61,9 +61,6 @@ pub(super) use same_variants;
 
 /// The reply to `request`, an action from `actor`, whose origin pane is
 /// `origin`.
-///
-/// The match names every request, so one added to the wire must be mapped
-/// here to compile. Those that are not actions are answered by [`unmapped`].
 pub(super) fn answer(
     state: &mut State,
     actor: &Actor,
@@ -73,10 +70,32 @@ pub(super) fn answer(
     if let Some(refused) = relative_cwd(&request) {
         return refused;
     }
+    let cmd = match command(state, actor, origin, request) {
+        Ok(cmd) => cmd,
+        Err(answered) => return answered,
+    };
+    let made = cmd.as_ref().ok().map(|cmd| (cmd.kind(), cmd.target()));
+    state.run(actor, cmd, move |state, outcome| {
+        reply(state, made, outcome)
+    })
+}
+
+/// The command `request` stands for, or, as the error, the reply to a
+/// request answered without one: a message shown, clients detached, or a
+/// request that is not an action.
+///
+/// The match names every request, so one added to the wire must be mapped
+/// here to compile. Those that are not actions are answered by [`unmapped`].
+fn command(
+    state: &mut State,
+    actor: &Actor,
+    origin: Option<PaneId>,
+    request: AgentRequest,
+) -> Result<Result<Command, CommandError>, Reply> {
     let pane_id = |id| state.target(id, origin, PaneId, |f| f.pane);
     let window_id = |id| state.target(id, origin, WindowId, |f| f.window);
     let session_id = |id| state.target(id, origin, SessionId, |f| f.session);
-    let cmd = same_named! {
+    Ok(same_named! {
         match request {
             ZoomPane => window_id(window);
             ScrollPane => pane_id(pane), lines;
@@ -135,10 +154,10 @@ pub(super) fn answer(
                 requester: None,
             }),
             AgentRequest::DisplayMessage { session, text } => {
-                return clients::display_message(state, actor, origin, session, &text);
+                return Err(clients::display_message(state, actor, origin, session, &text));
             }
             AgentRequest::DetachClient { session } => {
-                return clients::detach_clients(state, actor, origin, session);
+                return Err(clients::detach_clients(state, actor, origin, session));
             }
             request @ (AgentRequest::SendKeys { .. }
             | AgentRequest::CapturePane { .. }
@@ -146,13 +165,9 @@ pub(super) fn answer(
             | AgentRequest::ListWindows { .. }
             | AgentRequest::ListPanes { .. }
             | AgentRequest::WaitPane { .. }
-            | AgentRequest::Cancel { .. }) => return unmapped(state, actor, origin, request),
-            request @ buffer_request!() => return unmapped(state, actor, origin, request),
+            | AgentRequest::Cancel { .. }) => return Err(unmapped(state, actor, origin, request)),
+            request @ buffer_request!() => return Err(unmapped(state, actor, origin, request)),
         }
-    };
-    let made = cmd.as_ref().ok().map(|cmd| (cmd.kind(), cmd.target()));
-    state.run(actor, cmd, move |state, outcome| {
-        reply(state, made, outcome)
     })
 }
 

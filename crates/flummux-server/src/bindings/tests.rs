@@ -88,35 +88,6 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    check(
-        "Space",
-        Binding::Arrange(Arrange::Layout {
-            target: None,
-            choice: LayoutChoice::Next,
-        }),
-    );
-    check(
-        "M-5",
-        Binding::Arrange(Arrange::Layout {
-            target: None,
-            choice: LayoutChoice::Preset(Preset::Tiled),
-        }),
-    );
-    check(
-        "{",
-        Binding::Arrange(Arrange::Swap {
-            target: None,
-            source: SwapSource::Previous,
-            focus: true,
-        }),
-    );
-    check(
-        "C-o",
-        Binding::Arrange(Arrange::Rotate {
-            target: None,
-            down: false,
-        }),
-    );
     assert_eq!(keys.len(), 47, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
@@ -124,6 +95,47 @@ fn defaults_match_m2() {
     }
     assert_eq!(keys.repeat_time, Duration::from_millis(500));
     assert_eq!(keys.escape_time(), Duration::from_millis(10));
+}
+
+#[test]
+fn defaults_arrange_panes_with_tmuxs_keys() {
+    let keys = KeyTable::defaults();
+    let check = |name: &str, arranged: Arrange| {
+        assert_eq!(
+            bound(&keys, name),
+            Some(Binding::Arrange(arranged)),
+            "{name:?}"
+        );
+    };
+    check(
+        "Space",
+        Arrange::Layout {
+            target: None,
+            choice: LayoutChoice::Next,
+        },
+    );
+    check(
+        "M-5",
+        Arrange::Layout {
+            target: None,
+            choice: LayoutChoice::Preset(Preset::Tiled),
+        },
+    );
+    check(
+        "{",
+        Arrange::Swap {
+            target: None,
+            source: SwapSource::Previous,
+            focus: true,
+        },
+    );
+    check(
+        "C-o",
+        Arrange::Rotate {
+            target: None,
+            down: false,
+        },
+    );
 }
 
 #[test]
