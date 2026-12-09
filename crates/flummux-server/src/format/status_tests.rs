@@ -3,6 +3,7 @@
 
 use super::tests::sample;
 use super::*;
+use crate::command::PaneRow;
 
 /// The expansion of `text`, parsed as a listing's format for panes, against
 /// [`sample`] and `user`, or the text of the error it gives.
@@ -80,4 +81,83 @@ fn a_variable_starting_with_p_is_still_a_variable() {
 fn a_modifier_uses_its_variable() {
     let format = Format::parse("#{=3:pane_current_command}", Scope::Pane, "x").unwrap();
     assert!(format.uses(Variable::PaneCurrentCommand));
+}
+
+/// [`sample`], with a reading of the local time.
+struct Timed(PaneRow);
+
+impl Fields for Timed {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        self.0.value(var)
+    }
+
+    fn local_time(&self) -> Option<&LocalTime> {
+        Some(&TIME)
+    }
+}
+
+static TIME: std::sync::LazyLock<LocalTime> = std::sync::LazyLock::new(sample_time);
+
+/// The expansion of the status format `text` against `row`, or the text of
+/// the error it gives.
+fn status_in(text: &str, row: &dyn Fields) -> Result<String, String> {
+    let format = Format::parse_status(text, "status-right").map_err(|error| error.to_string())?;
+    let mut out = String::new();
+    let user = UserOptions::default();
+    format
+        .expand_text(
+            &Context { row, user: &user },
+            &mut out,
+            &mut Budget::new(MAX_STEPS),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+/// [`status_in`] against [`sample`] with [`sample_time`].
+fn status(text: &str) -> Result<String, String> {
+    status_in(text, &Timed(sample()))
+}
+
+#[test]
+fn a_status_format_converts_the_time() {
+    assert_eq!(status("%H:%M %d-%b-%y"), Ok("14:05 09-Dec-26".into()));
+    assert_eq!(status("#{?pane_active,%H,x}"), Ok("14".into()));
+}
+
+#[test]
+fn a_double_percent_is_one_percent() {
+    assert_eq!(status("100%%"), Ok("100%".into()));
+}
+
+#[test]
+fn a_bad_conversion_is_named() {
+    assert_eq!(
+        status("%Q"),
+        Err("unknown time conversion %Q: write %% for a %".into())
+    );
+    assert_eq!(
+        status("ab%"),
+        Err("format ends with a lone %; write %% for a %".into())
+    );
+    assert_eq!(
+        status("%#S"),
+        Err("unknown time conversion %#: write %% for a %".into())
+    );
+}
+
+#[test]
+fn a_time_before_the_first_reading_is_empty() {
+    assert_eq!(status_in("%H:%M", &sample()), Ok(":".into()));
+}
+
+#[test]
+fn other_formats_keep_percent_as_text() {
+    assert_eq!(plain("50% %H"), Ok("50% %H".into()));
+}
+
+#[test]
+fn a_time_uses_no_variable() {
+    let format = Format::parse_status("%H", "status-right").unwrap();
+    assert!(!Variable::ALL.iter().any(|&variable| format.uses(variable)));
 }

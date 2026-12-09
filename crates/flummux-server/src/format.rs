@@ -14,7 +14,9 @@
 //! value expanded as a format, at most [`MAX_E_DEPTH`] deep. `#{=N:name}`
 //! is the first `N` cells of a variable's or user option's value and
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
-//! `N` cells and `#{p-N:name}` on the left. Everything else
+//! `N` cells and `#{p-N:name}` on the left. In a status format
+//! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
+//! row's [`Fields::local_time`] and `%%` is a `%`. Everything else
 //! is literal and written as it is. Other modifiers, `#(command)` and other
 //! `#` sequences are errors that name what is not supported, never silently
 //! empty.
@@ -85,12 +87,17 @@ mod expand;
 mod fields;
 mod fit;
 mod parse;
+mod time;
 mod user;
 mod variables;
 
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
+use time::Conversion;
+pub(crate) use time::LocalTime;
+#[cfg(test)]
+pub(crate) use time::sample_time;
 pub(crate) use user::UserOptions;
 pub(crate) use variables::{Scope, Variable};
 
@@ -125,6 +132,13 @@ pub(crate) trait Fields {
     /// whose command or process id is unknown, or a variable of a narrower
     /// row than this one). An absent value expands to nothing.
     fn value(&self, var: Variable) -> Option<Value<'_>>;
+
+    /// The latest reading of the local time, which a status format's `%`
+    /// conversions write; `None`, the default, writes nothing. Only the
+    /// status bar's rows answer it.
+    fn local_time(&self) -> Option<&LocalTime> {
+        None
+    }
 }
 
 /// Why a format was refused.
@@ -187,6 +201,12 @@ pub(crate) enum FormatError {
     /// A `=N:` or `pN:` whose width is not 1 to 65535; the whole `#{…}`.
     #[error("a width is 1 to 65535: {0}")]
     Width(String),
+    /// A `%` in a status format followed by a letter that converts nothing.
+    #[error("unknown time conversion %{0}: write %% for a %")]
+    UnknownTime(char),
+    /// A status format ends with a single `%`.
+    #[error("format ends with a lone %; write %% for a %")]
+    LonePercent,
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -284,10 +304,31 @@ impl Format {
         scope: Scope,
         command: &'static str,
     ) -> Result<Format, FormatError> {
+        let rules = Rules {
+            scope,
+            command,
+            status: false,
+        };
+        Format::parse_with(text, rules)
+    }
+
+    /// Parses `text` as the status format of the option `option`: a format
+    /// for panes in which `%` starts a time conversion.
+    pub(crate) fn parse_status(text: &str, option: &'static str) -> Result<Format, FormatError> {
+        let rules = Rules {
+            scope: Scope::Pane,
+            command: option,
+            status: true,
+        };
+        Format::parse_with(text, rules)
+    }
+
+    /// Parses `text` under `rules`.
+    fn parse_with(text: &str, rules: Rules) -> Result<Format, FormatError> {
         if text.len() > MAX_FORMAT_BYTES {
             return Err(FormatError::TooLong(text.len()));
         }
-        let nodes = parse::parse_nodes(text, Rules { scope, command }, 0)?;
+        let nodes = parse::parse_nodes(text, rules, 0)?;
         Ok(Format {
             source: text.to_owned(),
             nodes,

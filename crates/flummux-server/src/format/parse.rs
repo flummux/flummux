@@ -2,7 +2,7 @@
 
 use super::fit::Fit;
 use super::user::is_user_option_name;
-use super::{FormatError, MAX_NESTING, Scope, Variable};
+use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
 use crate::render::{StyleWord, parse_style_words};
 
 /// One piece of a parsed format.
@@ -43,6 +43,9 @@ pub(super) enum Node {
     /// `#{E:@name}`: the value of the user option `name`, expanded as a
     /// format.
     Expand(String),
+    /// A `%` conversion of a status format: the local time, written as it
+    /// says.
+    Time(Conversion),
     /// `#{=N:…}` and `#{pN:…}`: the value of `inner` cut or padded.
     Fit {
         /// How the value is fitted.
@@ -138,6 +141,9 @@ pub(super) struct Rules {
     pub(super) scope: Scope,
     /// The command whose rows they are.
     pub(super) command: &'static str,
+    /// Whether the format is a status format, whose `%` starts a time
+    /// conversion.
+    pub(super) status: bool,
 }
 
 /// Parses `text`, which sits `depth` constructs deep in its format.
@@ -152,11 +158,43 @@ pub(super) fn parse_nodes(
     let mut nodes = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find('#') {
-        push_literal(&mut nodes, &rest[..at]);
+        push_text(&mut nodes, &rest[..at], Some('#'), rules)?;
         rest = parse_hash(&rest[at + 1..], rules, depth, &mut nodes)?;
     }
-    push_literal(&mut nodes, rest);
+    push_text(&mut nodes, rest, None, rules)?;
     Ok(nodes)
+}
+
+/// Appends the format's own `text`, which `next` follows (`None` at the
+/// end), to `nodes`: as a literal, except that in a status format each `%`
+/// starts a time conversion and `%%` is a `%`.
+fn push_text(
+    nodes: &mut Vec<Node>,
+    text: &str,
+    next: Option<char>,
+    rules: Rules,
+) -> Result<(), FormatError> {
+    if !rules.status {
+        push_literal(nodes, text);
+        return Ok(());
+    }
+    let mut rest = text;
+    while let Some(at) = rest.find('%') {
+        push_literal(nodes, &rest[..at]);
+        let mut chars = rest[at + 1..].chars();
+        match chars.next().or(next) {
+            None => return Err(FormatError::LonePercent),
+            Some('%') => push_literal(nodes, "%"),
+            Some(letter) => {
+                let conversion =
+                    Conversion::from_char(letter).ok_or(FormatError::UnknownTime(letter))?;
+                nodes.push(Node::Time(conversion));
+            }
+        }
+        rest = chars.as_str();
+    }
+    push_literal(nodes, rest);
+    Ok(())
 }
 
 /// Parses what follows one `#` in `after` onto `nodes`, and gives the text
@@ -512,7 +550,10 @@ impl Node {
     /// naming every variable.
     fn uses(&self, variable: Variable) -> bool {
         match self {
-            Node::Literal(_) | Node::Style(StyleRun::Fixed { .. }) | Node::User(_) => false,
+            Node::Literal(_)
+            | Node::Time(_)
+            | Node::Style(StyleRun::Fixed { .. })
+            | Node::User(_) => false,
             Node::Expand(_) => true,
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {

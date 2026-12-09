@@ -4,7 +4,8 @@
 use super::fit;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::{
-    ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
+    Conversion, ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions,
+    Value, Variable,
 };
 use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
 
@@ -194,6 +195,7 @@ impl Evaluator<'_> {
                     self.spend(written)?;
                 }
                 Node::Expand(name) => self.expand_option(name, sink)?,
+                Node::Time(conversion) => self.time(*conversion, sink)?,
                 Node::Fit { fit, inner } => {
                     let text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
                     let written = sink.value(&fit::fit(&text, *fit));
@@ -362,6 +364,18 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
+    /// Writes `conversion` of the row's reading of the local time, if it
+    /// has one.
+    fn time(&mut self, conversion: Conversion, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let Some(time) = self.ctx.row.local_time() else {
+            return Ok(());
+        };
+        let mut text = String::new();
+        conversion.write(time, &mut text);
+        let written = sink.literal(&text);
+        self.spend(written)
+    }
+
     /// Counts one step against the bound.
     fn step(&mut self) -> Result<(), ExpandError> {
         self.left.steps = self
@@ -431,6 +445,7 @@ mod tests {
         let rules = Rules {
             scope: Scope::Pane,
             command: "x",
+            status: false,
         };
         let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();
