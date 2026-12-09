@@ -82,16 +82,20 @@ impl Screen for TermScreen {
             cells.extend_from_slice(self.term.view_row(row));
             cells.resize(start + usize::from(size.cols), Cell::default());
         }
-        let cursor = self.term.cursor();
         Snapshot {
             size,
             cells,
-            cursor: Cursor {
-                row: cursor.row,
-                col: cursor.col,
-                visible: cursor.visible,
-            },
+            cursor: self.cursor(),
             modes: modes(self.term.modes()).term,
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        let cursor = self.term.cursor();
+        Cursor {
+            row: cursor.row,
+            col: cursor.col,
+            visible: cursor.visible,
         }
     }
 

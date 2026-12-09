@@ -85,12 +85,16 @@ fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
 
 impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
-    /// session's active window. A failure is logged: a pointer that misses
-    /// has no one to tell.
-    pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
+    /// session's active window from [`State::view_offset`]: the event's
+    /// position is moved by that offset into window coordinates first. A
+    /// failure is logged: a pointer that misses has no one to tell.
+    pub(crate) fn mouse(&mut self, client: ClientId, mut event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
         };
+        let (col, row) = self.view_offset(client);
+        event.col = event.col.saturating_add(col);
+        event.row = event.row.saturating_add(row);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
             MouseKind::Drag(_) => self.mouse_drag(client, focus, event),
@@ -303,7 +307,9 @@ mod tests {
     use crate::outbox::OutboxReceiver;
     use flummux_protocol::{ServerMessage, Size};
 
-    use super::super::harness::{Harness, P0, P1, PaneRequest, WindowId, human, side_by_side};
+    use super::super::harness::{
+        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side,
+    };
     use super::*;
     use crate::command::Axis;
     use crate::model::ClientId;
@@ -368,6 +374,22 @@ mod tests {
         h.mouse(RELEASE, 50, 5);
         h.mouse(PRESS, 10, 5);
         assert_eq!(h.focus_of(0), (P0, Some(P1)));
+    }
+
+    #[test]
+    fn a_click_on_a_panned_client_hits_the_pane_under_the_pointer() {
+        let (mut h, _outboxes) = panned();
+        h.wants_mouse(P1);
+        h.state.mouse(ClientId(2), event(PRESS, 5, 5));
+        assert_eq!(h.focus_of(0), (P1, Some(P0)), "column 45 of the window");
+        assert_eq!(h.typed(1), [b"\x1b[<0;5;6M".to_vec()]);
+        h.state.mouse(ClientId(2), event(RELEASE, 5, 5));
+        h.mouse(PRESS, 5, 5);
+        assert_eq!(
+            h.focus_of(0).0,
+            P0,
+            "client 1 sees the window from column 0"
+        );
     }
 
     #[test]

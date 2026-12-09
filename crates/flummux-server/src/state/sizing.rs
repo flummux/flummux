@@ -289,12 +289,7 @@ mod tests {
     /// Under the options `edit` sets, clients 1 (80x24) and 2 (100x10), in
     /// that order, attached to session `a` (`$0`).
     fn viewed_by_two(edit: impl FnOnce(&mut Options)) -> (Harness, [OutboxReceiver; 2]) {
-        let mut h = Harness::with_options(edit);
-        let outboxes = [h.client(1, 80, 24), h.client(2, 100, 10)];
-        h.create(Some("a"));
-        h.attach(1, Some("a")).unwrap();
-        h.attach(2, Some("a")).unwrap();
-        (h, outboxes)
+        Harness::viewed_by(edit, [Size::new(80, 24), Size::new(100, 10)])
     }
 
     /// The sizes of sessions `$0` and `$1`.
@@ -303,9 +298,22 @@ mod tests {
     }
 
     #[test]
+    fn each_window_size_fits_a_session_to_its_clients() {
+        let fitted = [
+            (WindowSize::Smallest, Size::new(80, 10)),
+            (WindowSize::Largest, Size::new(100, 24)),
+            (WindowSize::Latest, Size::new(100, 10)),
+            (WindowSize::Manual, Size::new(80, 24)),
+        ];
+        for (mode, size) in fitted {
+            let (h, _outboxes) = viewed_by_two(|o| o.window_size = mode);
+            assert_eq!(h.session(0).size, size, "{mode:?}");
+        }
+    }
+
+    #[test]
     fn largest_takes_the_largest_per_dimension() {
         let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Largest);
-        assert_eq!(h.session(0).size, Size::new(100, 24));
         h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(100, 24))]);
         h.detach(2);
@@ -315,7 +323,6 @@ mod tests {
     #[test]
     fn latest_follows_the_client_used_last() {
         let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Latest);
-        assert_eq!(h.session(0).size, Size::new(100, 10), "attached last");
         h.state.feed_keys(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(80, 24));
         h.state.feed_keys(ClientId(2), b"x");

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
 use crate::outbox::Delivery;
 use crate::render::{
-    Look, Numbered, PaneView, Pulse, View, compose, diff, overlay_float, overlay_message,
-    overlay_pane_numbers,
+    Look, Numbered, PaneView, Pulse, View, compose_window, diff, fit_window, overlay_float,
+    overlay_message, overlay_pane_numbers, window_offset,
 };
 use crate::settings::PickerOptions;
 use crate::state::State;
@@ -78,7 +78,36 @@ impl State {
             panes,
             separators: window.visible_separators(),
             active,
+            size: window.layout.size(),
         })
+    }
+
+    /// Where `client`'s screen starts in the window it shows, column then
+    /// row, as its frames place it ([`window_offset`]): `(0, 0)` unless the
+    /// window is larger than the client.
+    pub(crate) fn view_offset(&self, client: ClientId) -> (u16, u16) {
+        let Some(entry) = self.clients.get(&client) else {
+            return (0, 0);
+        };
+        let window = entry
+            .attached
+            .and_then(|session| self.sessions.get(&session))
+            .and_then(Session::active_window);
+        let Some(window) = window else {
+            return (0, 0);
+        };
+        let cursor = window
+            .visible_rects()
+            .into_iter()
+            .find(|(id, _)| *id == window.active)
+            .and_then(|(id, rect)| {
+                let cursor = window.panes.get(&id)?.screen.cursor();
+                Some((
+                    rect.col.saturating_add(cursor.col),
+                    rect.row.saturating_add(cursor.row),
+                ))
+            });
+        window_offset(entry.size, window.layout.size(), cursor.unwrap_or((0, 0)))
     }
 
     /// The panes on show in `session`'s active window, only the zoomed pane
@@ -165,9 +194,10 @@ impl State {
     }
 }
 
-/// Composes `view` for `client`, with the pane `numbers` over it in the
-/// colours `picker` gives, and offers it the difference from its last
-/// frame.
+/// Composes `view` for `client`, with the pane `numbers` over the window in
+/// the colours `picker` gives, then fits the window to the client and
+/// draws the client's own message and floating box over it, and offers it
+/// the difference from its last frame.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
@@ -180,8 +210,9 @@ fn send_frame(
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
 ) -> Delivery {
-    let mut grid = compose(client.size, view, look);
-    overlay_pane_numbers(&mut grid, numbers, picker.colour, picker.active);
+    let mut window = compose_window(view, look);
+    overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
+    let mut grid = fit_window(window, client.size, look);
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
@@ -215,16 +246,43 @@ mod tests {
 
     use crate::command::Axis;
     use crate::model::{ClientId, PaneId, SessionId};
-    use crate::state::harness::{Command, Harness, WindowId, human};
+    use crate::state::harness::{Command, Harness, WindowId, human, panned};
 
     /// Renders what changed and returns how many cells of client 1's last
     /// frame have `colour` as their background.
     fn painted(h: &mut Harness, colour: Color) -> usize {
+        columns_painted(h, 1, colour).len()
+    }
+
+    /// Renders what changed and returns the column of each cell of client
+    /// `n`'s last frame that has `colour` as its background.
+    fn columns_painted(h: &mut Harness, n: u64, colour: Color) -> Vec<u16> {
         h.state.render_dirty();
-        let frame = h.state.clients[&ClientId(1)].last_frame.as_ref();
-        frame.map_or(0, |grid| {
-            grid.cells.iter().filter(|c| c.bg == colour).count()
-        })
+        let Some(grid) = h.state.clients[&ClientId(n)].last_frame.as_ref() else {
+            return Vec::new();
+        };
+        let columns = (0..grid.size.rows).flat_map(|_| 0..grid.size.cols);
+        let cells = grid.cells.iter().zip(columns);
+        cells
+            .filter_map(|(cell, col)| (cell.bg == colour).then_some(col))
+            .collect()
+    }
+
+    #[test]
+    fn the_numbers_are_drawn_before_the_window_is_fitted() {
+        let (red, blue) = (Color::Indexed(1), Color::Indexed(4));
+        let (mut h, _outboxes) = panned();
+        let numbers = Command::DisplayPanes {
+            client: ClientId(2),
+        };
+        h.run(human(2), numbers).unwrap();
+        let active = columns_painted(&mut h, 2, red);
+        assert_eq!(active.len(), 8, "a big 1 over the active %1");
+        assert!(
+            active.iter().all(|col| (19..=21).contains(col)),
+            "window columns 59 to 61 are client 2's 19 to 21: {active:?}"
+        );
+        assert_eq!(columns_painted(&mut h, 2, blue), [], "%0 is out of view");
     }
 
     #[test]

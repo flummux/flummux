@@ -72,6 +72,9 @@ pub(crate) trait Screen: Send {
     fn size(&self) -> Size;
     /// Copies out the visible screen, at the scroll offset.
     fn snapshot(&self) -> Snapshot;
+    /// The cursor, as [`Screen::snapshot`] gives it, without copying the
+    /// screen.
+    fn cursor(&self) -> Cursor;
     /// Moves the view `lines` back into history; negative moves it towards
     /// live output. The view stops at the oldest line and at the live screen.
     fn scroll(&mut self, lines: i32);

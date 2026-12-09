@@ -20,7 +20,7 @@ use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
     test_config,
 };
-use flummux_config::{Config, InputMode, Options};
+use flummux_config::{Config, InputMode, Options, WindowSize};
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -177,6 +177,24 @@ impl Harness {
         h.splits(splits);
         h.settle();
         (h, rx)
+    }
+
+    /// Under the options `edit` sets, clients 1 and 2, of `sizes`, attached
+    /// in that order to session `a` (`$0`), with nothing fitted yet.
+    pub(super) fn viewed_by(
+        edit: impl FnOnce(&mut Options),
+        sizes: [Size; 2],
+    ) -> (Harness, [OutboxReceiver; 2]) {
+        let mut h = Harness::with_options(edit);
+        let [one, two] = sizes;
+        let outboxes = [
+            h.client(1, one.cols, one.rows),
+            h.client(2, two.cols, two.rows),
+        ];
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.attach(2, Some("a")).unwrap();
+        (h, outboxes)
     }
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
@@ -638,6 +656,18 @@ pub(super) fn failure(result: Result<Outcome, CommandError>) -> String {
         Err(err) => err.to_string(),
         Ok(outcome) => panic!("expected a failure, got {outcome:?}"),
     }
+}
+
+/// Under `window-size = "largest"`, clients 1 (80x24) and 2 (40x24) viewing
+/// `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
+/// border on column 40: `%1`'s cursor is past the middle of the window, so
+/// client 2 sees it from column 40.
+pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
+    let largest = |o: &mut Options| o.window_size = WindowSize::Largest;
+    let (mut h, outboxes) = Harness::viewed_by(largest, [Size::new(80, 24), Size::new(40, 24)]);
+    h.split(0, Axis::LeftRight, true);
+    h.settle();
+    (h, outboxes)
 }
 
 /// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
