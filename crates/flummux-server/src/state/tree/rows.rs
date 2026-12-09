@@ -95,6 +95,7 @@ impl State {
     /// foreground process is read.
     pub(in crate::state) fn tree_rows(&self) -> Vec<TreeRow> {
         let attached = self.attached_counts();
+        let base = self.config.windows.pane_base_index;
         let mut rows = Vec::new();
         for session in self.sessions_by_name() {
             let session_row = session_row(session, &attached);
@@ -102,7 +103,7 @@ impl State {
             rows.push(TreeRow::Session(session_row.clone()));
             for window in windows {
                 let window_row = window_row(&session_row, session, window);
-                let panes = pane_rows(&window_row, window, PaneFields::NONE, None);
+                let panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
                 rows.push(TreeRow::Window(window_row));
                 rows.extend(panes.into_iter().map(TreeRow::Pane));
             }
