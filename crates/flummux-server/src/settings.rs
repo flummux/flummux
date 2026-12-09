@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn the_default_mode_style_is_black_on_yellow() {
         let cfg = resolve_with(|_| {}).unwrap();
-        assert_eq!(cfg.look.mode, crate::render::Look::default().mode);
+        assert_eq!(cfg.look.mode, Look::default().mode);
         assert_eq!(
             (cfg.look.mode.fg, cfg.look.mode.bg),
             (Color::Indexed(0), Color::Indexed(3))

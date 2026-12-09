@@ -5,6 +5,7 @@ mod bindings;
 mod buffers;
 mod clock;
 mod command;
+mod copy;
 mod event_loop;
 mod floating;
 mod format;
