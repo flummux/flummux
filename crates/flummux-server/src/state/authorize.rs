@@ -51,7 +51,8 @@ impl State {
     /// or an append that sets a clipboard only while its buffer holds the
     /// text the person was shown, and a delete, rename or append of the
     /// newest automatic buffer asked about while there was none only while
-    /// there still is none.
+    /// there still is none. A clipboard a command sets is that of the client
+    /// that confirmed it.
     ///
     /// # Errors
     ///
@@ -75,7 +76,7 @@ impl State {
         let grant = Grant { kinds: &kinds, by };
         commands
             .into_iter()
-            .map(|cmd| self.dispatch_granted(&actor, cmd, Some(grant)))
+            .map(|cmd| self.dispatch_granted(&actor, to_confirmer(cmd, by), Some(grant)))
             .collect()
     }
 
@@ -414,6 +415,21 @@ impl State {
     fn owner_of(&self, pane: PaneId) -> PaneOwner {
         PaneOwner(self.pane(pane).and_then(|pane| pane.owner))
     }
+}
+
+/// `cmd` with the clipboard it sets, if any, made that of `by`, the client
+/// whose person confirmed it: the prompt says "sets the clipboard", meaning
+/// theirs, and a prompt can be shown on a client other than the one used
+/// most recently when the agent asked.
+fn to_confirmer(mut cmd: Command, by: ClientId) -> Command {
+    if let Command::SetBuffer {
+        clipboard: Some(client),
+        ..
+    } = &mut cmd
+    {
+        *client = by;
+    }
+    cmd
 }
 
 /// The denial of `kind` for a command that is no longer what the person

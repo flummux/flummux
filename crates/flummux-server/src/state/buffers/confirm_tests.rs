@@ -8,7 +8,7 @@ use flummux_protocol::Size;
 
 use super::super::harness::{Harness, INPUT_BACKLOG, Policy, agent, asked, drain, human};
 use super::tests::{
-    agent_pane_under, clipboards, names, paste, requesting_buffer_read, set, writing,
+    agent_pane_under, clipboards, copied, names, paste, requesting_buffer_read, set, writing,
 };
 use crate::command::{Ask, Command, CommandError, CommandKind, Outcome};
 use crate::model::ClientId;
@@ -141,6 +141,19 @@ fn an_append_that_sets_the_clipboard_shows_what_the_clipboard_gets() {
     );
     grant(&mut h, ask).unwrap();
     assert_eq!(clipboards(drain(&mut rx)), ["ls\nhello"]);
+}
+
+#[test]
+fn a_confirmed_clipboard_goes_to_the_client_that_confirmed_it() {
+    let (mut h, [mut first, mut second]) = Harness::viewed_twice(Size::new(80, 24));
+    h.state.config.policy = config_from("[agents]\nrequest = [\"client.clipboard\"]\n").policy;
+    let ask = asked(h.run(agent(1), copied(Some("n"), "secret", 1)));
+    drain(&mut first);
+    drain(&mut second);
+    let confirmed = Confirmed::new(agent(1), vec![ask.command], ask.kinds, ClientId(2));
+    h.state.dispatch_confirmed(confirmed).unwrap();
+    assert_eq!(clipboards(drain(&mut first)), [] as [&str; 0]);
+    assert_eq!(clipboards(drain(&mut second)), ["secret"]);
 }
 
 #[test]

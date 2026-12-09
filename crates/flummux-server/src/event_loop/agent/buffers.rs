@@ -4,8 +4,9 @@
 //! is typing into the pane.
 //!
 //! `set-buffer`'s clipboard goes to the attached client used most recently,
-//! the one a prompt asks; with none attached the request fails before it
-//! runs, as a message to a session with no client does.
+//! or, when a person is asked first, to the client that confirms it; with
+//! none attached the request fails before it runs, as a message to a session
+//! with no client does.
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
