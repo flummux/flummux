@@ -20,8 +20,8 @@ use flummux_config::BindingSpec;
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, CommandError, Direction, DisplayText, PaneFields, PaneScope,
-    PaneTarget, Requester, WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
+    Requester, WindowScope, WindowTarget,
 };
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
@@ -543,21 +543,11 @@ pub(crate) fn command_for(
         Binding::ZoomPane => Command::ZoomPane {
             window: focus.window,
         },
-        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
-        Binding::KillSession(_) => Command::KillSession {
-            session: focus.session,
-        },
-        Binding::KillWindow(_) => Command::KillWindow {
-            window: focus.window,
-        },
-        Binding::RenameSession { ref name, .. } => Command::RenameSession {
-            session: focus.session,
-            name: name.clone(),
-        },
-        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
-            window: focus.window,
-            name: name.clone(),
-        },
+        Binding::KillPane(_)
+        | Binding::KillSession(_)
+        | Binding::KillWindow(_)
+        | Binding::RenameSession { .. }
+        | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
         Binding::KillServer => Command::KillServer,
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,
@@ -588,6 +578,30 @@ pub(crate) fn command_for(
         | Binding::HasSession(_)
         | Binding::CapturePane { .. }
         | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
+    };
+    Some(command)
+}
+
+/// The command a binding that kills or renames the pane, window or session
+/// of `focus` stands for, or `None` for any other binding.
+fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
+    let command = match *binding {
+        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
+        Binding::KillSession(_) => Command::KillSession {
+            session: focus.session,
+        },
+        Binding::KillWindow(_) => Command::KillWindow {
+            window: focus.window,
+        },
+        Binding::RenameSession { ref name, .. } => Command::RenameSession {
+            session: focus.session,
+            name: name.clone(),
+        },
+        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
+            window: focus.window,
+            name: name.clone(),
+        },
+        _ => return None,
     };
     Some(command)
 }
