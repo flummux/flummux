@@ -702,68 +702,85 @@ mod tests {
         }
     }
 
-    /// A store in which agent 1 holds as many named buffers as one agent
-    /// may, `a0` onwards, and the automatic buffer `buffer0`; a person holds
-    /// the named buffer `p` and agent 2 the named buffer `b`.
-    fn agent_1_at_its_limit() -> Buffers {
+    /// A store in which each of agents 1 to `agents` holds as many named
+    /// buffers as one agent may, `a1-0` onwards; a person holds the named
+    /// buffer `p`, and agent `automatic` the automatic buffer `buffer0`.
+    fn agents_holding(agents: u64, automatic: u64) -> Buffers {
         let mut b = Buffers::default();
-        for n in 0..MAX_AGENT_NAMED_BUFFERS {
-            b.set(&format!("a{n}"), "x".into(), Some(AgentId(1)))
-                .unwrap();
+        for agent in 1..=agents {
+            for n in 0..MAX_AGENT_NAMED_BUFFERS {
+                set_as(&mut b, &format!("a{agent}-{n}"), agent).unwrap();
+            }
         }
         b.set("p", "x".into(), None).unwrap();
-        b.set("b", "x".into(), Some(AgentId(2))).unwrap();
-        b.add("x".into(), Some(AgentId(1)), 50).unwrap();
+        b.add("x".into(), Some(AgentId(automatic)), 50).unwrap();
         b
+    }
+
+    fn set_as(b: &mut Buffers, name: &str, agent: u64) -> Result<(), BufferError> {
+        b.set(name, "y".into(), Some(AgentId(agent)))
+    }
+
+    fn append_as(b: &mut Buffers, name: &str, agent: u64) -> Result<(), BufferError> {
+        b.append(Some(name), "y", Some(AgentId(agent)), 50)
+            .map(drop)
+    }
+
+    fn rename_as(
+        b: &mut Buffers,
+        from: Option<&str>,
+        to: &str,
+        agent: u64,
+    ) -> Result<(), BufferError> {
+        b.rename(from, to, Some(AgentId(agent))).map(drop)
     }
 
     #[test]
     fn no_write_takes_an_agent_past_its_named_buffers() {
         const OVER: Result<(), BufferError> = Err(BufferError::TooManyNamedForAgent);
-        fn one(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
-            b.set(name, "y".into(), Some(AgentId(1)))
-        }
-        fn rename(b: &mut Buffers, from: Option<&str>, to: &str) -> Result<(), BufferError> {
-            b.rename(from, to, Some(AgentId(1))).map(drop)
-        }
-        fn append(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
-            b.append(Some(name), "y", Some(AgentId(1)), 50).map(drop)
-        }
         assert_writes(
-            agent_1_at_its_limit,
+            || agents_holding(2, 1),
             &[
-                ("set new", |b| one(b, "new"), OVER),
-                ("set over own", |b| one(b, "a0"), Ok(())),
-                ("set over a person's", |b| one(b, "p"), OVER),
-                ("set over another agent's", |b| one(b, "b"), OVER),
-                ("set over own automatic", |b| one(b, "buffer0"), Ok(())),
-                ("append to new", |b| append(b, "new"), OVER),
-                ("append to own", |b| append(b, "a0"), Ok(())),
-                ("append to a person's", |b| append(b, "p"), Ok(())),
-                ("rename automatic to new", |b| rename(b, None, "new"), OVER),
+                ("set new", |b| set_as(b, "new", 1), OVER),
+                ("set over own", |b| set_as(b, "a1-0", 1), Ok(())),
+                ("set over a person's", |b| set_as(b, "p", 1), OVER),
+                ("set over another agent's", |b| set_as(b, "a2-0", 1), OVER),
+                (
+                    "set over own automatic",
+                    |b| set_as(b, "buffer0", 1),
+                    Ok(()),
+                ),
+                ("append to new", |b| append_as(b, "new", 1), OVER),
+                ("append to own", |b| append_as(b, "a1-0", 1), Ok(())),
+                ("append to a person's", |b| append_as(b, "p", 1), Ok(())),
+                (
+                    "rename automatic to new",
+                    |b| rename_as(b, None, "new", 1),
+                    OVER,
+                ),
                 (
                     "rename automatic over a person's",
-                    |b| rename(b, None, "p"),
+                    |b| rename_as(b, None, "p", 1),
                     OVER,
                 ),
                 (
                     "rename automatic over another agent's",
-                    |b| rename(b, None, "b"),
+                    |b| rename_as(b, None, "a2-0", 1),
                     OVER,
                 ),
                 (
                     "rename automatic over own",
-                    |b| rename(b, None, "a0"),
+                    |b| rename_as(b, None, "a1-0", 1),
                     Ok(()),
                 ),
                 (
                     "rename named to new",
-                    |b| rename(b, Some("a0"), "new"),
+                    |b| rename_as(b, Some("a1-0"), "new", 1),
                     Ok(()),
                 ),
                 (
                     "rename named over named",
-                    |b| rename(b, Some("a0"), "p"),
+                    |b| rename_as(b, Some("a1-0"), "p", 1),
                     Ok(()),
                 ),
                 (
@@ -775,44 +792,26 @@ mod tests {
         );
     }
 
-    /// A store in which agents 1 to 3 hold as many named buffers as agents
-    /// may together, `a1-0` onwards; agent 4 holds the automatic buffer
-    /// `buffer0`, and a person holds the named buffer `p`.
-    fn agents_at_their_limit() -> Buffers {
-        let mut b = Buffers::default();
-        for n in 0..MAX_AGENTS_NAMED_BUFFERS {
-            let agent = n / MAX_AGENT_NAMED_BUFFERS + 1;
-            let writer = Some(AgentId(u64::try_from(agent).unwrap()));
-            b.set(&format!("a{agent}-{n}"), "x".into(), writer).unwrap();
-        }
-        b.set("p", "x".into(), None).unwrap();
-        b.add("x".into(), Some(AgentId(4)), 50).unwrap();
-        b
-    }
-
     #[test]
     fn agents_together_leave_names_for_people() {
         const OVER: Result<(), BufferError> = Err(BufferError::TooManyNamedForAgents);
-        fn four(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
-            b.set(name, "y".into(), Some(AgentId(4)))
-        }
         assert_writes(
-            agents_at_their_limit,
+            || agents_holding(3, 4),
             &[
-                ("set new", |b| four(b, "new"), OVER),
-                ("set over a person's", |b| four(b, "p"), OVER),
-                ("set over an agent's", |b| four(b, "a1-0"), Ok(())),
-                (
-                    "append to a person's",
-                    |b| b.append(Some("p"), "y", Some(AgentId(4)), 50).map(drop),
-                    OVER,
-                ),
+                ("set new", |b| set_as(b, "new", 4), OVER),
+                ("set over a person's", |b| set_as(b, "p", 4), OVER),
+                ("set over an agent's", |b| set_as(b, "a1-0", 4), Ok(())),
+                ("append to a person's", |b| append_as(b, "p", 4), OVER),
                 (
                     "rename automatic to new",
-                    |b| b.rename(None, "new", Some(AgentId(4))).map(drop),
+                    |b| rename_as(b, None, "new", 4),
                     OVER,
                 ),
-                ("set over own automatic", |b| four(b, "buffer0"), Ok(())),
+                (
+                    "set over own automatic",
+                    |b| set_as(b, "buffer0", 4),
+                    Ok(()),
+                ),
                 (
                     "a person's set new",
                     |b| b.set("new", "y".into(), None),
@@ -829,22 +828,16 @@ mod tests {
 
     #[test]
     fn a_buffer_counts_as_an_agents_until_a_person_writes_it() {
-        let mut b = agents_at_their_limit();
-        let four = Some(AgentId(4));
-        b.append(Some("a1-0"), "y", Some(AgentId(2)), 50).unwrap();
+        let mut b = agents_holding(3, 4);
+        let over = Err(BufferError::TooManyNamedForAgents);
+        append_as(&mut b, "a1-0", 2).unwrap();
         assert_eq!(b.find("a1-0").unwrap().writer, None);
-        assert_eq!(
-            b.set("new", "y".into(), four),
-            Err(BufferError::TooManyNamedForAgents)
-        );
+        assert_eq!(set_as(&mut b, "new", 4), over);
         b.set("a1-0", "mine".into(), None).unwrap();
-        b.set("new", "y".into(), four).unwrap();
+        set_as(&mut b, "new", 4).unwrap();
         b.append(Some("a1-1"), "y", None, 50).unwrap();
-        b.set("newer", "y".into(), four).unwrap();
-        assert_eq!(
-            b.set("newest", "y".into(), four),
-            Err(BufferError::TooManyNamedForAgents)
-        );
+        set_as(&mut b, "newer", 4).unwrap();
+        assert_eq!(set_as(&mut b, "newest", 4), over);
     }
 
     #[test]
@@ -852,7 +845,7 @@ mod tests {
         assert_eq!(MAX_AGENTS_NAMED_BUFFERS, 192);
         assert_eq!(NAMED_BUFFERS_KEPT_FOR_PEOPLE, 64);
         assert_eq!(MAX_AGENT_NAMED_BUFFERS, 64);
-        let mut b = agents_at_their_limit();
+        let mut b = agents_holding(3, 4);
         for n in 1..NAMED_BUFFERS_KEPT_FOR_PEOPLE {
             b.set(&format!("p{n}"), "x".into(), None).unwrap();
         }
