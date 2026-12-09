@@ -412,7 +412,11 @@ mod tests {
         let (mut h, _rx) = failed_respawn();
         assert!(h.resize(1, Size::new(40, 10)).is_ok());
         h.settle();
-        let fitted = h.window_of(1).layout.rect_of(P1).map(|rect| rect.size());
+        let fitted = h
+            .window_of(1)
+            .layout
+            .rect_of(P1)
+            .map(crate::layout::Rect::size);
         assert_eq!(Some(h.pane(1).size), fitted);
         assert_eq!(Some(h.pane(1).screen.snapshot().size), fitted);
     }
