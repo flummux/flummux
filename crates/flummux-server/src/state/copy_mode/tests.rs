@@ -382,3 +382,20 @@ fn scrolling_down_to_the_bottom_leaves_copy_mode_with_e() {
     h.run(human(1), down).unwrap();
     assert!(h.pane(0).copy.is_none());
 }
+
+#[test]
+fn a_resize_keeps_the_view_at_the_bottom_and_the_cursor_on_show() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, 100);
+    h.run(human(1), enter(P0)).unwrap();
+    for rows in [10, 40] {
+        h.resize(1, Size::new(80, rows)).unwrap();
+        h.state.render_dirty();
+        let pane = drawn(&h);
+        let (back, most) = pane.scroll.unwrap();
+        assert_eq!(back, 0, "{rows} rows: still at the bottom");
+        let copy = h.pane(0).copy.as_ref().unwrap();
+        assert_eq!(most, copy.position(h.pane(0).size.rows).1, "{rows} rows");
+        assert!(pane.snapshot.cursor.visible, "{rows} rows");
+    }
+}
