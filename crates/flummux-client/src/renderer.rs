@@ -737,6 +737,18 @@ mod tests {
         (r, probe)
     }
 
+    /// Puts `one`, then `two`, in a slot with `put` while the writer is
+    /// blocked, then the frame `x`, and returns all that is written by the
+    /// time the client has closed.
+    async fn two_then_a_frame_written(put: fn(&Renderer, String)) -> String {
+        let (mut r, mut probe) = blocked().await;
+        put(&r, "one".to_owned());
+        put(&r, "two".to_owned());
+        r.frame(full_frame("x"));
+        release_one_wake(&mut probe).await;
+        closed(&mut r, &mut probe, None).await
+    }
+
     /// Unblocks the writer and waits for the one wake that follows.
     async fn release_one_wake(probe: &mut Probe) {
         probe.release();
@@ -826,12 +838,7 @@ mod tests {
 
     #[tokio::test]
     async fn titles_sent_while_the_writer_is_blocked_collapse_to_the_latest() {
-        let (mut r, mut probe) = blocked().await;
-        r.title("one".into());
-        r.title("two".into());
-        r.frame(full_frame("a"));
-        release_one_wake(&mut probe).await;
-        let out = closed(&mut r, &mut probe, None).await;
+        let out = two_then_a_frame_written(Renderer::title).await;
         assert!(!out.contains("one"), "{out:?}");
         let title = out.find("\x1b]0;two\x07").expect("title lost");
         assert!(title < out.find("\x1b[?2026h").unwrap(), "{out:?}");
@@ -1008,12 +1015,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_the_latest_clipboard_is_written_before_the_frame() {
-        let (mut r, mut probe) = blocked().await;
-        r.clipboard("one".to_owned());
-        r.clipboard("two".to_owned());
-        r.frame(full_frame("x"));
-        release_one_wake(&mut probe).await;
-        let out = closed(&mut r, &mut probe, None).await;
+        let out = two_then_a_frame_written(Renderer::clipboard).await;
         assert_eq!(out.matches("\x1b]52;c;dHdv\x07").count(), 1, "{out:?}");
         assert!(!out.contains("b25l"), "{out:?}");
         let clipboard = out.find("\x1b]52").expect("clipboard written");
