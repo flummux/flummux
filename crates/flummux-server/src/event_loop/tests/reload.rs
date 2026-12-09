@@ -100,7 +100,7 @@ async fn reload_ends_a_repeat_even_when_its_key_stays_bound() {
     );
     first.take();
     rig.send(loaded(Ok(config_from(
-        "[options]\npane-border-style = \"fg=red\"\n",
+        "[options]\nstatus = \"off\"\npane-border-style = \"fg=red\"\n",
     ))))
     .await;
     rig.input(2, C_LEFT).await;

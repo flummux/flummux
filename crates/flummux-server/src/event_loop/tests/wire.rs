@@ -53,9 +53,11 @@ impl Wire {
     }
 
     /// Like [`Wire::connect`], under the `[agents]` lines `agents` (none for
-    /// the defaults).
+    /// the defaults), with the status bar off.
     pub(super) fn with_agents(agents: &str, backlog: usize, clients: u64) -> Wire {
-        let config = config_from(&format!("[agents]\n{agents}\n"));
+        let config = config_from(&format!(
+            "[options]\nstatus = \"off\"\n[agents]\n{agents}\n"
+        ));
         Wire::connect(config, backlog, clients)
     }
 

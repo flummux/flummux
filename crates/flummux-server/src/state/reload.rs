@@ -167,6 +167,7 @@ impl State {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        self.status.stale = true;
         self.rejudge_waits();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {

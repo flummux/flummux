@@ -12,6 +12,7 @@ use flummux_protocol::Size;
 
 use super::State;
 use crate::model::{Pane, SessionId};
+use crate::render::window_area;
 
 /// What became of a resize offered to a pane.
 enum Resize {
@@ -50,18 +51,19 @@ impl State {
     }
 
     /// The size the clients attached to session `id` give it under
-    /// `window-size`: the smallest or the largest of them per dimension, so
-    /// under `smallest`, the default, every attached terminal can show the
-    /// whole window, or the size of the one used last. `None` under `manual`
-    /// and when nobody is attached.
+    /// `window-size`: the smallest or the largest of their window areas (the
+    /// terminal less the status bar's row) per dimension, so under
+    /// `smallest`, the default, every attached terminal can show the whole
+    /// window, or the window area of the one used last. `None` under
+    /// `manual` and when nobody is attached.
     fn fitted_size(&self, id: SessionId) -> Option<Size> {
+        let position = self.config.status.position;
         let attached = self.clients.iter().filter(|(_, c)| c.attached == Some(id));
+        let areas = attached.map(|(&client, c)| (window_area(c.size, position), (c.touched, client)));
         match self.config.sizing.mode {
-            WindowSize::Smallest => attached.map(|(_, c)| c.size).reduce(Size::min),
-            WindowSize::Largest => attached.map(|(_, c)| c.size).reduce(Size::max),
-            WindowSize::Latest => attached
-                .max_by_key(|(client, c)| (c.touched, **client))
-                .map(|(_, c)| c.size),
+            WindowSize::Smallest => areas.map(|(area, _)| area).reduce(Size::min),
+            WindowSize::Largest => areas.map(|(area, _)| area).reduce(Size::max),
+            WindowSize::Latest => areas.max_by_key(|&(_, used)| used).map(|(area, _)| area),
             WindowSize::Manual => None,
         }
     }

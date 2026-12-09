@@ -396,6 +396,22 @@ impl Harness {
         row.trim_end().to_owned()
     }
 
+    /// Renders what is dirty, then gives the characters of row `row` of
+    /// client `n`'s last frame.
+    pub(super) fn frame_row(&mut self, n: u64, row: u16) -> String {
+        self.state.render_dirty();
+        let frame = self.state.clients[&ClientId(n)]
+            .last_frame
+            .as_ref()
+            .unwrap();
+        let cols = usize::from(frame.size.cols);
+        let start = usize::from(row) * cols;
+        frame.cells[start..start + cols]
+            .iter()
+            .map(|c| c.ch)
+            .collect()
+    }
+
     /// The live pane `%n`.
     pub(super) fn pane(&self, n: u32) -> &Pane {
         let loc = self.state.locate(PaneId(n)).unwrap();

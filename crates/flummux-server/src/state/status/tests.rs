@@ -1,11 +1,15 @@
-use flummux_config::Status;
-use flummux_protocol::ServerMessage;
+use std::time::Duration;
+
+use flummux_config::{Config, Options, Status, StatusPosition};
+use flummux_protocol::{ServerMessage, Size};
 
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
 use crate::format::{MAX_STEPS, Span};
-use crate::model::{PaneId, WindowId};
-use crate::state::harness::{Harness, drain, human};
+use crate::model::{ClientId, PaneId, WindowId};
+use crate::render::compose;
+use crate::settings::ServerConfig;
+use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
 
 fn text(spans: &[Span]) -> String {
     spans.iter().map(|span| span.text.as_str()).collect()
@@ -162,4 +166,101 @@ fn a_detached_session_keeps_no_line() {
     h.detach(1);
     h.state.render_dirty();
     assert!(h.state.status.lines.is_empty());
+}
+
+fn status_on() -> ServerConfig {
+    ServerConfig::resolve(&Config::default(), Some("/bin/sh")).unwrap()
+}
+
+fn resolved(edit: impl FnOnce(&mut Options)) -> ServerConfig {
+    let mut config = Config::default();
+    edit(&mut config.options);
+    ServerConfig::resolve(&config, Some("/bin/sh")).unwrap()
+}
+
+#[test]
+fn panes_get_the_terminal_less_the_bar() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    h.settle();
+    assert_eq!(h.pane(0).size, Size::new(80, 23));
+    assert!(
+        h.requests(0)
+            .contains(&PaneRequest::Resize(Size::new(80, 23)))
+    );
+}
+
+#[test]
+fn the_bar_is_on_the_bottom_row() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let row = h.frame_row(1, 23);
+    assert!(row.starts_with("[a] 0:"), "{row:?}");
+}
+
+#[test]
+fn a_top_bar_is_on_the_first_row() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_position = StatusPosition::Top);
+    h.state.pane_output(PaneId(0), b"x");
+    let bar = h.frame_row(1, 0);
+    assert!(bar.starts_with("[a] 0:"), "{bar:?}");
+    assert!(h.frame_row(1, 1).starts_with('x'));
+    let cursor = h.state.clients[&ClientId(1)]
+        .last_frame
+        .as_ref()
+        .unwrap()
+        .cursor;
+    assert_eq!((cursor.row, cursor.col), (1, 1));
+}
+
+#[test]
+fn each_client_draws_the_bar_at_its_own_bottom_row() {
+    let (mut h, _rxs) = Harness::viewed_twice_configured(status_on(), Size::new(100, 30));
+    assert_eq!(h.session(0).size, Size::new(80, 23));
+    assert!(h.frame_row(1, 23).starts_with("[a] 0:"));
+    assert!(h.frame_row(2, 29).starts_with("[a] 0:"));
+    for row in 23..29 {
+        assert_eq!(h.frame_row(2, row).trim(), "", "row {row}");
+    }
+}
+
+#[test]
+fn a_one_row_client_has_no_bar() {
+    let (h, _rx) = Harness::viewing_configured(status_on(), INPUT_BACKLOG, Size::new(80, 1));
+    assert_eq!(h.session(0).size, Size::new(80, 1));
+    assert_eq!(h.state.status_line(SessionId(0)).map(|_| ()), Some(()));
+}
+
+#[test]
+fn a_message_takes_the_bar_row() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let show = Command::DisplayMessage {
+        client: ClientId(1),
+        text: "hi".into(),
+    };
+    h.run(human(1), show).unwrap();
+    assert!(h.frame_row(1, 23).starts_with("hi "));
+    h.clock.advance(Duration::from_secs(1));
+    h.state.expire_messages();
+    assert!(h.frame_row(1, 23).starts_with("[a] 0:"));
+}
+
+#[test]
+fn a_reload_that_moves_the_bar_refits_the_panes() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    h.state
+        .apply_config(resolved(|o| o.status_position = StatusPosition::Top));
+    assert!(h.frame_row(1, 0).starts_with("[a] 0:"));
+    h.state.apply_config(resolved(|o| o.status = Status::Off));
+    h.settle();
+    assert_eq!(h.pane(0).size, Size::new(80, 24));
+    assert!(!h.frame_row(1, 23).starts_with("[a]"));
+}
+
+#[test]
+fn status_off_draws_as_before() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.frame_row(1, 0);
+    let view = h.state.view(SessionId(0)).unwrap();
+    let expected = compose(Size::new(80, 24), &view, &h.state.config.look);
+    let frame = h.state.clients[&ClientId(1)].last_frame.clone().unwrap();
+    assert_eq!(frame, expected);
 }

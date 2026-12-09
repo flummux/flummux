@@ -78,3 +78,16 @@ async fn kill_session_ends_only_the_killed_sessions_client() {
     kept.end_session().await;
     h.server_exits().await;
 }
+
+#[tokio::test]
+async fn the_status_bar_shows_the_session() {
+    let h = Harness::new("sb");
+    let mut term = h.run(&["new", "-s", "work"], &[]);
+    term.read_until("[work] 0:").await;
+    term.write(DETACH).await;
+    term.read_until("[detached (from session work)]").await;
+    assert!(term.finish().await.success());
+
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}

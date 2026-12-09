@@ -137,15 +137,24 @@ impl State {
     }
 }
 
-/// `session`'s bar, as `options` lay it out: `None` when the bar is off or
-/// the session has no line.
+/// The line of a session that has none yet.
+static NO_LINE: StatusLine = StatusLine {
+    left: Vec::new(),
+    right: Vec::new(),
+    windows: Vec::new(),
+    current: None,
+    separator: Vec::new(),
+};
+
+/// `session`'s bar, as `options` lay it out: `None` when the bar is off,
+/// and an empty bar when the session has no line.
 pub(super) fn bar_of<'a>(
     status: &'a StatusState,
     options: &'a StatusOptions,
     session: SessionId,
 ) -> Option<Bar<'a>> {
     Some(Bar {
-        line: status.lines.get(&session)?,
+        line: status.lines.get(&session).unwrap_or(&NO_LINE),
         style: options.style,
         left_length: options.left_length,
         right_length: options.right_length,
