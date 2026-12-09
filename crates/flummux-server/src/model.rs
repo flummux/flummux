@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
+use crate::copy::CopyMode;
 use crate::floating::Floats;
 use crate::format::Span;
 use crate::keys::PrefixDecoder;
@@ -188,6 +189,8 @@ pub(crate) struct Pane {
     /// keeps the pane dead rather than closing it: a respawn never removes
     /// a pane.
     pub(crate) respawned: bool,
+    /// The pane's copy mode, while it is in it.
+    pub(crate) copy: Option<Box<CopyMode>>,
 }
 
 /// What a pane's process was started with.

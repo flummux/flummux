@@ -53,6 +53,8 @@ impl Command {
             | Self::SwapPane { pane, .. }
             | Self::RespawnPane { pane, .. }
             | Self::ScrollPane { pane, .. }
+            | Self::EnterCopyMode { pane, .. }
+            | Self::CopyModeAction { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
@@ -164,6 +166,29 @@ mod tests {
                     options: crate::command::tree_options(None),
                 },
                 Some("client 3"),
+            ),
+        ]
+    }
+
+    fn copy_mode_cases() -> Cases {
+        let pane = PaneId(2);
+        vec![
+            (
+                Command::EnterCopyMode {
+                    pane,
+                    page_up: true,
+                    exit_at_bottom: true,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::CopyModeAction {
+                    pane,
+                    action: crate::copy::CopyAction::Cancel,
+                    count: 1,
+                    clipboard: None,
+                },
+                Some("%2"),
             ),
         ]
     }
@@ -391,13 +416,14 @@ mod tests {
             client_and_session_cases(),
             pane_and_window_cases(),
             respawn_cases(),
+            copy_mode_cases(),
             kill_and_rename_cases(),
             arrange_cases(),
             read_cases(),
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 43, "one case per command and scope");
+        assert_eq!(cases.len(), 45, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

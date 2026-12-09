@@ -105,6 +105,7 @@ impl State {
             launch,
             starting: true,
             respawned: false,
+            copy: None,
         })
     }
 

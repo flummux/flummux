@@ -58,6 +58,7 @@ mod bells;
 mod buffers;
 mod capture;
 mod clipboard;
+mod copy_mode;
 mod dead;
 mod describe;
 mod events;
@@ -406,6 +407,9 @@ impl State {
             | Command::DeleteBuffer { .. }
             | Command::ListBuffers
             | Command::PasteBuffer { .. } => self.execute_buffer(actor, cmd),
+            Command::EnterCopyMode { pane, .. } | Command::CopyModeAction { pane, .. } => {
+                self.execute_copy_mode(actor, pane, &cmd)
+            }
         }
     }
 

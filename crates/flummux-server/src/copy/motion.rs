@@ -5,7 +5,7 @@ use super::{CopyMode, Ctx, Pos, is_blank};
 
 /// One movement of the cursor or the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Motion {
+pub enum Motion {
     /// One column left; from column 0, the end of the line above.
     CursorLeft,
     /// One column right; from the end of a line, the start of the next.

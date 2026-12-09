@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use flummux_protocol::Size;
 
+use crate::copy::CopyAction;
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use arrange::{LayoutChoice, Preset};
@@ -561,19 +562,42 @@ pub enum Command {
         /// nobody is asked about.
         pin: Option<BufferPin>,
     },
+    /// Put a pane in copy mode, or page up in one already in it.
+    EnterCopyMode {
+        /// The pane.
+        pane: PaneId,
+        /// Whether to move the view a page up once in copy mode.
+        page_up: bool,
+        /// Whether scrolling the view back down to the bottom ends copy
+        /// mode.
+        exit_at_bottom: bool,
+    },
+    /// Run a copy-mode command on a pane in copy mode.
+    CopyModeAction {
+        /// The pane.
+        pane: PaneId,
+        /// The command.
+        action: CopyAction,
+        /// How many times a movement repeats; other commands run once.
+        count: u32,
+        /// The client whose host clipboard a copy also goes to.
+        clipboard: Option<ClientId>,
+    },
 }
 
 impl Command {
-    /// What copying `text` on `client` runs: a new automatic buffer holding
-    /// `text`, also sent to `client`'s host clipboard unless `set-clipboard`
-    /// is `off`. The one way copy mode hands over what it copied.
+    /// What copying `text` runs: a new automatic buffer holding `text`, or
+    /// with `append` the newest automatic buffer with `text` added, also
+    /// sent to `client`'s host clipboard, if there is a client, unless
+    /// `set-clipboard` is `off`. The one way copy mode hands over what it
+    /// copied.
     #[must_use]
-    pub fn copy(client: ClientId, text: String) -> Command {
+    pub fn copy(client: Option<ClientId>, text: String, append: bool) -> Command {
         Command::SetBuffer {
             name: None,
             text,
-            append: false,
-            clipboard: Some(client),
+            append,
+            clipboard: client,
             shown: None,
             pin: None,
         }

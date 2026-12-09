@@ -7,7 +7,7 @@ use super::{CopyMode, Ctx, Motion};
 
 /// One copy-mode command, as `send-keys -X NAME` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CopyAction {
+pub enum CopyAction {
     /// Moves the cursor or the view.
     Move(Motion),
     /// Starts a selection by character at the cursor.
@@ -30,7 +30,7 @@ pub(crate) enum CopyAction {
 
 /// A change to the rectangle setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RectChange {
+pub enum RectChange {
     /// Turns it on if it is off, and off if it is on.
     Toggle,
     /// Turns it on.
@@ -42,7 +42,7 @@ pub(crate) enum RectChange {
 /// What a copy copies, where it puts it and what happens next. Only the
 /// names table builds one, so every copy has a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CopyWhat {
+pub struct CopyWhat {
     source: CopySource,
     append: bool,
     then: AfterCopy,
@@ -68,7 +68,7 @@ impl CopyWhat {
 
 /// The text a copy copies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CopySource {
+pub enum CopySource {
     /// The selection.
     Selection,
     /// From the cursor to the end of its logical line.
@@ -79,7 +79,7 @@ pub(crate) enum CopySource {
 
 /// What happens after a copy that did not fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AfterCopy {
+pub enum AfterCopy {
     /// The selection is dropped.
     Clear,
     /// The selection stays.
