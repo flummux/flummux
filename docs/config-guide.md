@@ -478,7 +478,8 @@ The five format options are [status
 formats](configuration.md#status-formats): formats in which `%H:%M` and the
 other strftime conversions are the time of the bar's latest tick, and
 `#(command)` is the last line of a command run every `status-interval`
-seconds. `#{=12:window_name}` cuts a long name to 12 cells. `status = "off"` gives the bar's row back to the panes.
+seconds. `#{=12:window_name}` cuts a long name to 12 cells. `status = "off"`
+gives the bar's row back to the panes.
 
 ## Coming from tmux.conf
 
