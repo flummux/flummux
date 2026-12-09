@@ -2,6 +2,7 @@
 //! and what its formats read that the sessions do not hold.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use super::State;
 use crate::command::PaneRow;
@@ -28,6 +29,22 @@ pub(super) struct StatusState {
     pub(super) time: Option<LocalTime>,
     /// The last line of each `#(command)`'s latest run, by command.
     pub(super) outputs: HashMap<String, String>,
+    /// When the bar next ticks.
+    pub(super) timer: Timer,
+}
+
+/// When the status bar's next tick is due.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Timer {
+    /// As soon as a client is attached: nothing has ticked since the server
+    /// started or the configuration was last applied.
+    #[default]
+    Unarmed,
+    /// At this moment.
+    At(Instant),
+    /// Not until the configuration is applied again: `status-interval` is 0
+    /// and the one tick has happened.
+    Idle,
 }
 
 /// A pane's row as the status formats see it: its variables, and the
@@ -99,6 +116,33 @@ impl State {
             current: Some(current),
             separator,
         })
+    }
+
+    /// When the status bar next ticks: `None` while the bar is off, no
+    /// client is attached or the timer is idle.
+    pub(crate) fn status_deadline(&self) -> Option<Instant> {
+        self.config.status.position?;
+        if !self.clients.values().any(|client| client.attached.is_some()) {
+            return None;
+        }
+        match self.status.timer {
+            Timer::Unarmed => Some(self.now()),
+            Timer::At(at) => Some(at),
+            Timer::Idle => None,
+        }
+    }
+
+    /// Ticks the status bar if its tick is due, and sets the next one
+    /// `status-interval` from now, or none when the interval is 0.
+    pub(crate) fn status_tick(&mut self) {
+        let now = self.now();
+        if !self.status_deadline().is_some_and(|due| due <= now) {
+            return;
+        }
+        self.status.timer = match self.config.status.interval {
+            Some(interval) => Timer::At(now + interval),
+            None => Timer::Idle,
+        };
     }
 
     /// Expands again the line of each session with an attached client whose

@@ -317,6 +317,7 @@ impl State {
         self.rename_due();
         self.expire_pickers();
         self.expire_syncs();
+        self.status_tick();
         self.act_on_due_keys();
         self.settle_due();
     }

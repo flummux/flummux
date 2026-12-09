@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
-use super::{Effect, State};
+use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
@@ -168,6 +168,7 @@ impl State {
         }
         self.config = config;
         self.status.stale = true;
+        self.status.timer = status::Timer::Unarmed;
         self.rejudge_waits();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {

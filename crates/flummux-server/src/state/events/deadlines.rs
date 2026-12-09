@@ -59,6 +59,7 @@ impl State {
             .chain(syncs)
             .chain(self.name_deadline())
             .chain(self.pending.next_deadline())
+            .chain(self.status_deadline())
             .min()
     }
 

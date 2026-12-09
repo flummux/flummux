@@ -369,3 +369,59 @@ fn a_click_on_a_bottom_bar_does_nothing() {
     assert_eq!(h.focus_of(0).0, PaneId(1));
     assert_eq!(grab(&h), None);
 }
+
+const INTERVAL: Duration = Duration::from_secs(15);
+
+#[test]
+fn attaching_arms_a_tick_at_once() {
+    let (h, _rx) = Harness::viewing_options(|_| {});
+    assert_eq!(h.state.status_deadline(), Some(h.state.now()));
+}
+
+#[test]
+fn a_tick_rearms_after_the_interval() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let start = h.state.now();
+    h.state.status_tick();
+    assert_eq!(h.state.status_deadline(), Some(start + INTERVAL));
+    h.settle();
+    assert_eq!(h.state.next_deadline(), Some(start + INTERVAL));
+    h.clock.advance(INTERVAL - Duration::from_secs(1));
+    h.state.status_tick();
+    assert_eq!(h.state.status_deadline(), Some(start + INTERVAL), "not due");
+    h.clock.advance(Duration::from_secs(1));
+    h.state.status_tick();
+    assert_eq!(h.state.status_deadline(), Some(start + 2 * INTERVAL));
+}
+
+#[test]
+fn interval_zero_ticks_once() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_interval = 0);
+    assert_eq!(h.state.status_deadline(), Some(h.state.now()));
+    h.state.status_tick();
+    assert_eq!(h.state.status_deadline(), None);
+}
+
+#[test]
+fn no_client_no_tick() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    h.detach(1);
+    assert_eq!(h.state.status_deadline(), None);
+}
+
+#[test]
+fn a_reload_ticks_again_at_once() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    h.state.status_tick();
+    h.clock.advance(Duration::from_secs(1));
+    h.state.apply_config(status_on());
+    assert_eq!(h.state.status_deadline(), Some(h.state.now()));
+}
+
+#[test]
+fn status_off_never_ticks() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status = Status::Off);
+    assert_eq!(h.state.status_deadline(), None);
+    h.state.status_tick();
+    assert_eq!(h.state.status_deadline(), None);
+}
