@@ -132,6 +132,20 @@ impl OutboxSender {
         self.push(msg, true)
     }
 
+    /// Queues a [`ServerMessage::Bell`] like [`OutboxSender::send`], unless
+    /// one is queued and not taken yet: that one stands for this one too, so
+    /// a client that falls behind holds at most one bell.
+    pub(crate) fn send_bell(&self) -> Delivery {
+        let queued = {
+            let inner = self.shared.lock();
+            !inner.receiver_gone && inner.queue.contains(&ServerMessage::Bell)
+        };
+        if queued {
+            return Delivery::Sent;
+        }
+        self.push(ServerMessage::Bell, false)
+    }
+
     /// Queues `msg`, an answer if `answer`, unless the queue is full.
     fn push(&self, msg: ServerMessage, answer: bool) -> Delivery {
         debug_assert!(
@@ -515,6 +529,17 @@ mod tests {
             [Step::C(1), Step::F(1), Step::C(2)] => [c(1), frame(1), c(2)],
         a_replaced_frame_goes_behind_the_replies_queued_since:
             [Step::F(1), Step::C(1), Step::F(2)] => [c(1), frame(2)],
+    }
+
+    #[test]
+    fn a_bell_not_yet_taken_stands_for_the_next() {
+        let (tx, mut rx) = channel(4);
+        assert_eq!(tx.send_bell(), Delivery::Sent);
+        assert_eq!(tx.send(c(1)), Delivery::Sent);
+        assert_eq!(tx.send_bell(), Delivery::Sent);
+        assert_eq!(taken(&mut rx), [ServerMessage::Bell, c(1)]);
+        assert_eq!(tx.send_bell(), Delivery::Sent);
+        assert_eq!(taken(&mut rx), [ServerMessage::Bell]);
     }
 
     #[test]

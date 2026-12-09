@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use flummux_config::{BellAction, VisualBell};
-use flummux_protocol::ServerMessage;
 
 use super::{PaneLoc, State};
-use crate::model::{SessionId, WindowId};
+use crate::model::{ClientId, SessionId, WindowId};
+use crate::outbox::Delivery;
 
 impl State {
     /// Records that a pane at `at` rang its bell: its window rings at the
@@ -35,7 +35,7 @@ impl State {
             };
             for client in self.clients_attached_to(session) {
                 if matches!(visual, VisualBell::Off | VisualBell::Both) {
-                    self.send_to(client, ServerMessage::Bell);
+                    self.ring_client(client);
                 }
                 if matches!(visual, VisualBell::On | VisualBell::Both)
                     && let Err(err) = self.show_on_row(client, text.clone())
@@ -43,6 +43,20 @@ impl State {
                     tracing::debug!(%client, %err, "bell message not shown");
                 }
             }
+        }
+    }
+
+    /// Rings the host terminal's bell of `client`. A client whose outbox is
+    /// full misses it, quietly: a program ringing in a loop would otherwise
+    /// log on every render.
+    fn ring_client(&self, client: ClientId) {
+        let Some(entry) = self.clients.get(&client) else {
+            return;
+        };
+        match entry.tx.send_bell() {
+            Delivery::Sent => {}
+            Delivery::Full => tracing::trace!(%client, "client outbox full; bell dropped"),
+            Delivery::Closed => tracing::debug!(%client, "client already disconnected"),
         }
     }
 
@@ -90,8 +104,8 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{Harness, INPUT_BACKLOG, P0, P1, P2, drain};
-    use crate::model::PaneId;
-    use crate::outbox::OutboxReceiver;
+    use crate::model::{ClientId, PaneId};
+    use crate::outbox::{self, OutboxReceiver};
     use crate::testing::config_from;
 
     /// Clients 1 and 2 (80x24) viewing session `a` (`$0`), whose active
@@ -183,6 +197,26 @@ mod tests {
                 "{action}: the active window, then the hidden one"
             );
         }
+    }
+
+    #[test]
+    fn a_client_that_takes_nothing_holds_one_bell_and_room_for_more() {
+        let (mut h, _rxs) = ringing("");
+        let (tx, mut rx) = outbox::channel(4);
+        h.state.add_client(ClientId(3), tx, Size::new(80, 24));
+        h.attach(3, Some("a")).unwrap();
+        for _ in 0..200 {
+            ring(&mut h, P0, 1);
+        }
+        let later = ServerMessage::Error {
+            message: "later".to_owned(),
+        };
+        h.state.send_to(ClientId(3), later.clone());
+        let queued: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter(|m| !matches!(m, ServerMessage::Frame(_)))
+            .collect();
+        assert_eq!(queued, [ServerMessage::Bell, later]);
     }
 
     #[test]
