@@ -10,7 +10,7 @@ use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
-use crate::keys::{InputAction, Key};
+use crate::keys::{InputAction, Key, MouseKind};
 use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
 use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
@@ -20,6 +20,17 @@ use crate::state::State;
 const MESSAGE_TITLE: &str = "Message";
 /// The footer of a box holding a message too wide for the message row.
 const MESSAGE_FOOTER: &str = "any key closes";
+
+/// Whether `action` is a report the client's terminal sends on its own, not
+/// a use of the client: a focus change, or the pointer moving with no
+/// button held.
+fn is_host_report(action: &InputAction) -> bool {
+    match action {
+        InputAction::Focus(_) => true,
+        InputAction::Mouse(event) => event.kind == MouseKind::Move,
+        _ => false,
+    }
+}
 
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
@@ -47,7 +58,8 @@ impl State {
     }
 
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently, but only up to and including the first key whose
+    /// used most recently unless they held nothing but host reports (focus
+    /// changes and pointer motion with no button held), but only up to and including the first key whose
     /// binding can switch the key table. Returns the actions and how many of
     /// `bytes` they came from; the caller acts on them, then decodes the
     /// rest, which is read in whatever table the client is then in. While a
@@ -60,7 +72,6 @@ impl State {
         client: ClientId,
         bytes: &[u8],
     ) -> (Vec<InputAction>, usize) {
-        self.mark_used(client);
         let now = self.clock.now();
         let (mut actions, used) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len()),
@@ -71,6 +82,9 @@ impl State {
                     .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text)
             },
         );
+        if actions.is_empty() || !actions.iter().all(is_host_report) {
+            self.mark_used(client);
+        }
         self.clear_message_on_keys(client, &actions);
         self.picker_ends_repeat(client, &actions);
         let forgotten = self.picker_takes_prefix(client, &actions);

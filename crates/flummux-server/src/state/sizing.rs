@@ -350,6 +350,27 @@ mod tests {
     }
 
     #[test]
+    fn latest_is_not_moved_by_focus_or_pointer_motion_reports() {
+        let (mut h, _outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Latest;
+            o.focus_events = true;
+            o.mouse = true;
+        });
+        h.state.input(ClientId(1), b"x");
+        h.state.input(ClientId(2), b"\x1b[O\x1b[I");
+        h.state.input(ClientId(2), b"\x1b[<35;5;5M");
+        assert_eq!(
+            h.session(0).size,
+            Size::new(80, 24),
+            "client 2 typed nothing"
+        );
+        h.state.input(ClientId(2), b"\x1b[<0;5;5M");
+        assert_eq!(h.session(0).size, Size::new(100, 10), "a click is a use");
+        h.state.input(ClientId(1), b"\x02");
+        assert_eq!(h.session(0).size, Size::new(80, 24), "so is the prefix");
+    }
+
+    #[test]
     fn manual_never_follows_clients() {
         let (mut h, _outboxes) = viewed_by_two(|o| {
             o.window_size = WindowSize::Manual;
