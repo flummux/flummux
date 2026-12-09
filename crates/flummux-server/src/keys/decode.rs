@@ -1,6 +1,8 @@
 //! Splits a client's raw input into bytes for the pane, keys typed after the
 //! prefix or bound at the root, mouse events and focus reports, and pastes,
-//! which reach the pane whole.
+//! which reach the pane whole. In keys-only mode, which is on while a
+//! `choose-tree` tree is on screen, a key typed without the prefix is a key
+//! even when the root table does not bind it.
 
 use std::time::{Duration, Instant};
 
@@ -149,7 +151,8 @@ impl PrefixDecoder {
     /// out before `now` is over, and so are a held Escape that was due and a
     /// paste that went quiet for [`PASTE_IDLE`], so the result does not depend
     /// on whether a deadline was handled first. No key is acted on in
-    /// between, so a key that switches the table is not honoured by the rest.
+    /// between, so a key that changes what takes the keys after it is not
+    /// honoured by the rest.
     #[cfg(test)]
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         let (mut actions, mut used) = self.feed_until_switch(bytes, now, keys);
@@ -162,11 +165,12 @@ impl PrefixDecoder {
     }
 
     /// Decodes `bytes` as [`PrefixDecoder::feed`] does, but only up to and
-    /// including the first key whose binding can switch the key table (see
-    /// [`KeyTable::changes_table`]), returning the actions so far and how
-    /// many of `bytes` they came from. The caller acts on them, which may
-    /// switch the table with [`PrefixDecoder::switch_table`], then decodes
-    /// the rest. A key that was due when `now` came and can switch the table
+    /// including the first key whose binding can change what takes the keys
+    /// after it (see [`KeyTable::changes_table`]), returning the actions so
+    /// far and how many of `bytes` they came from. The caller acts on them,
+    /// which may switch the table with [`PrefixDecoder::switch_table`] or
+    /// open a tree that takes every key, then decodes the rest. A key that
+    /// was due when `now` came and can change what takes the keys
     /// stops the pass before any of `bytes`, so the count is 0; the next call
     /// cannot stop that way again.
     pub(crate) fn feed_until_switch(
@@ -340,8 +344,8 @@ impl PrefixDecoder {
         self.expire_checked(now, keys).0
     }
 
-    /// [`PrefixDecoder::expire`], and whether a key it ended can switch the
-    /// key table.
+    /// [`PrefixDecoder::expire`], and whether a key it ended can change what
+    /// takes the keys after it.
     fn expire_checked(&mut self, now: Instant, keys: &KeyTable) -> (Vec<InputAction>, bool) {
         if self.deadline().is_none_or(|due| now < due) {
             return (Vec::new(), false);

@@ -52,14 +52,16 @@ impl State {
     /// used most recently if its decoder says it was used, as
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but only up to and including the first key whose binding can
-    /// switch the key table. Returns the actions and how many of `bytes`
-    /// they came from; the caller acts on them, then decodes the rest, which
-    /// is read in whatever table the client is then in. While a box that
-    /// takes a line of text is on the client's screen every byte is decoded,
-    /// so the box is given whole keys and characters however the input is
-    /// split across reads. An unknown client gets no actions and all of
-    /// `bytes` used. Its session is not fitted to it here:
-    /// [`State::client_input`] does that once every part has been acted on.
+    /// change what takes the keys after it (see
+    /// [`Binding::changes_key_table`]). Returns the actions and how many of
+    /// `bytes` they came from; the caller acts on them, then decodes the
+    /// rest, which is read in whatever table the client is then in, or by
+    /// the tree it opened. While a box that takes a line of text is on the
+    /// client's screen every byte is decoded, so the box is given whole keys
+    /// and characters however the input is split across reads. An unknown
+    /// client gets no actions and all of `bytes` used. Its session is not
+    /// fitted to it here: [`State::client_input`] does that once every part
+    /// has been acted on.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,

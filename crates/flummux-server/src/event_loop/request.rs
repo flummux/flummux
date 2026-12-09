@@ -334,15 +334,15 @@ impl State {
     }
 
     /// Decodes and acts on one read of `client`'s input. The read is decoded
-    /// only up to a key whose binding can switch the key table, which is
-    /// acted on before the rest is decoded, so that the rest is read in the
-    /// table the client is then in. A read that held a paste, or began inside
-    /// one, never lets a key in it answer or close a box, however it is
-    /// split, and once its typing ends a box that takes a line of text, the
-    /// keys after it in every part are swallowed. Under
-    /// `window-size = "latest"` its session is fitted to it only once every
-    /// part has been acted on: a click is placed in the layout the client
-    /// was shown, not in one refitted to it.
+    /// only up to a key whose binding can change what takes the keys after
+    /// it, which is acted on before the rest is decoded, so that the rest is
+    /// read in the table the client is then in, or by the tree it opened. A
+    /// read that held a paste, or began inside one, never lets a key in it
+    /// answer or close a box, however it is split, and once its typing ends a
+    /// box that takes a line of text, the keys after it in every part are
+    /// swallowed. Under `window-size = "latest"` its session is fitted to it
+    /// only once every part has been acted on: a click is placed in the
+    /// layout the client was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;

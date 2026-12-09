@@ -36,8 +36,8 @@ pub(super) struct Output<'a> {
 struct Held {
     /// Whether anything typed: anything but a mouse or focus report.
     typed: bool,
-    /// Whether a key whose binding can switch the key table, so that what
-    /// follows it must be decoded after it has run.
+    /// Whether a key whose binding can change what takes the keys after it,
+    /// so that what follows it must be decoded after it has run.
     switch: bool,
 }
 
@@ -71,7 +71,8 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Key { key, table });
     }
 
-    /// Whether a key was decoded that can switch the key table.
+    /// Whether a key was decoded that can change what takes the keys after
+    /// it.
     pub(super) fn stopped(&self) -> bool {
         self.held.switch
     }

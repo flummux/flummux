@@ -499,7 +499,8 @@ impl KeyTable {
     }
 
     /// Whether `key`, typed for `table`, is bound to a binding that can change
-    /// the key table the client's next key is looked up in.
+    /// what takes the client's next key: the key table it is looked up in, or
+    /// a tree that takes it (see [`Binding::changes_key_table`]).
     pub(crate) fn changes_table(&self, table: TableId, key: &Key) -> bool {
         self.get(table, key)
             .is_some_and(|bound| bound.binding.changes_key_table())
