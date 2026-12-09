@@ -1,6 +1,7 @@
 //! The evaluator: a parsed format's [`Node`]s, expanded against a
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
+use super::fit;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::{
     ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
@@ -193,6 +194,11 @@ impl Evaluator<'_> {
                     self.spend(written)?;
                 }
                 Node::Expand(name) => self.expand_option(name, sink)?,
+                Node::Fit { fit, inner } => {
+                    let text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
+                    let written = sink.value(&fit::fit(&text, *fit));
+                    self.spend(written)?;
+                }
             }
         }
         Ok(())

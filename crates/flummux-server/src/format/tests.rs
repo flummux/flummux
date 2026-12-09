@@ -165,8 +165,8 @@ fn what_is_not_supported_is_named() {
     assert_eq!(error("a#{session_name"), "unclosed #{ in format");
     assert_eq!(error("#{nope}"), "unknown format variable: nope");
     assert_eq!(
-        error("#{=5:session_name}"),
-        "not supported in a format: #{=5:session_name}"
+        error("#{t:session_name}"),
+        "not supported in a format: #{t:session_name}"
     );
     assert_eq!(error("#{}"), "not supported in a format: #{}");
     assert_eq!(error("#(date)"), "not supported in a format: #(");

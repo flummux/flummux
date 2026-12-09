@@ -11,7 +11,10 @@
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
 //! it is empty or `0`. `#[STYLE]` sets the style of what follows. `#{@name}`
 //! is the value of a user option ([`UserOptions`]) and `#{E:@name}` that
-//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. Everything else
+//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. `#{=N:name}`
+//! is the first `N` cells of a variable's or user option's value and
+//! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
+//! `N` cells and `#{p-N:name}` on the left. Everything else
 //! is literal and written as it is. Other modifiers, `#(command)` and other
 //! `#` sequences are errors that name what is not supported, never silently
 //! empty.
@@ -80,6 +83,7 @@ use crate::render::BorderStyle;
 
 mod expand;
 mod fields;
+mod fit;
 mod parse;
 mod user;
 mod variables;
@@ -180,6 +184,9 @@ pub(crate) enum FormatError {
     /// An `E:` on something other than a user option; what it was on.
     #[error("E: expands only user options, such as #{{E:@name}}: #{{E:{0}}}")]
     NotUserOption(String),
+    /// A `=N:` or `pN:` whose width is not 1 to 65535; the whole `#{…}`.
+    #[error("a width is 1 to 65535: {0}")]
+    Width(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -362,5 +369,7 @@ impl Format {
     }
 }
 
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;
