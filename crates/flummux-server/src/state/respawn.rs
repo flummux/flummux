@@ -167,6 +167,7 @@ mod tests {
     use crate::bindings::Binding;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
+    use crate::outbox::OutboxReceiver;
     use crate::pty::NextRead;
     use crate::state::{Limits, StartReply};
 
@@ -385,12 +386,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_failed_respawn_start_keeps_the_pane_dead_and_says_why() {
-        let (mut h, _rx) = dead_split("on");
+    /// A [`dead_split`] under `remain-on-exit = on` whose `%1` was
+    /// respawned and could not start.
+    fn failed_respawn() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = dead_split("on");
         h.holding_starts();
         assert!(h.run(human(1), respawn(P1, false)).is_ok());
         assert!(!h.fail(P1));
+        (h, rx)
+    }
+
+    #[test]
+    fn a_failed_respawn_start_keeps_the_pane_dead_and_says_why() {
+        let (mut h, _rx) = failed_respawn();
         assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
         assert_kept_dead_saying_why(&h, 1);
         assert!(
@@ -401,10 +409,7 @@ mod tests {
 
     #[test]
     fn a_pane_kept_dead_by_a_failed_respawn_still_follows_its_layout() {
-        let (mut h, _rx) = dead_split("on");
-        h.holding_starts();
-        assert!(h.run(human(1), respawn(P1, false)).is_ok());
-        assert!(!h.fail(P1));
+        let (mut h, _rx) = failed_respawn();
         assert!(h.resize(1, Size::new(40, 10)).is_ok());
         h.settle();
         let fitted = h.window_of(1).layout.rect_of(P1).map(|rect| rect.size());
