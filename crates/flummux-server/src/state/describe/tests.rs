@@ -283,7 +283,7 @@ fn rows_moving() -> Vec<Row> {
                 cwd: Some("/src".into()),
             },
             vec![],
-            "respawn-pane %1 (vim): runs \"make\" \"-j\" in \"/src\", hanging up what runs there first",
+            "respawn-pane %1 (vim): runs \"make\" \"-j\" in \"/src\", stopping the program running there first",
         ),
         (
             Command::RespawnPane {
@@ -824,6 +824,33 @@ fn a_missing_target_and_a_second_ask_are_still_one_line() {
     assert_eq!(
         described(&h, &rename, &asks),
         "rename-window @9 to \"x\", and needs pane.kill"
+    );
+}
+
+#[test]
+fn a_kill_respawn_says_it_stops_the_program_only_while_one_runs() {
+    let mut h = setup();
+    let respawn = Command::RespawnPane {
+        pane: P1,
+        kill: true,
+        command: None,
+        cwd: None,
+    };
+    let asks = [CommandKind::RespawnPane, CommandKind::KillPane];
+    assert_eq!(
+        described(&h, &respawn, &asks),
+        "respawn-pane %1 (vim): runs its last command again, stopping the program running there first, and needs pane.kill"
+    );
+    let dead = crate::model::Dead {
+        exit: crate::model::PaneExit::Status(0),
+        closes_on_key: false,
+    };
+    if let Some(pane) = h.state.pane_mut(P1) {
+        pane.life = crate::model::Life::Dead(dead);
+    }
+    assert_eq!(
+        described(&h, &respawn, &[]),
+        "respawn-pane %1 (vim): runs its last command again"
     );
 }
 

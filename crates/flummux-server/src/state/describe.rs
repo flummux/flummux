@@ -7,7 +7,7 @@ use crate::command::{
     Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice, LineBound,
     PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
-use crate::model::{PaneId, WindowId};
+use crate::model::{Pane, PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
 
@@ -124,8 +124,14 @@ impl State {
             }
             Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
             Command::RespawnPane {
-                kill, command, cwd, ..
-            } => respawned(*kill, command.as_deref(), cwd.as_deref()),
+                pane,
+                kill,
+                command,
+                cwd,
+            } => {
+                let stops = *kill && self.pane(*pane).is_some_and(Pane::runs);
+                respawned(stops, command.as_deref(), cwd.as_deref())
+            }
             Command::SelectWindow { target, .. } => format!(" to {}", self.window_choice(*target)),
             Command::SelectPane { origin, target, .. } => {
                 format!(" to {}", self.pane_choice(*origin, *target))
@@ -509,14 +515,15 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
     line
 }
 
-/// What a respawn runs, where, and whether it hangs up what runs first.
-fn respawned(kill: bool, argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
+/// What a respawn runs, where, and whether it stops a running program
+/// first.
+fn respawned(stops: bool, argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
     let mut line = match argv {
         Some(argv) => spawn(Some(argv), cwd),
         None => format!(": runs its last command again{}", spawn(None, cwd)),
     };
-    if kill {
-        line.push_str(", hanging up what runs there first");
+    if stops {
+        line.push_str(", stopping the program running there first");
     }
     line
 }

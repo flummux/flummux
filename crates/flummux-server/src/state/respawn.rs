@@ -131,7 +131,7 @@ mod tests {
         drain, failure, held_split, human, type_into, viewing_remaining, wait_exited,
     };
     use crate::bindings::Binding;
-    use crate::command::{Axis, CommandKind, Outcome};
+    use crate::command::{Axis, CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
     use crate::pty::NextRead;
     use crate::state::{Limits, StartReply};
@@ -352,9 +352,49 @@ mod tests {
         assert_runs(&h, 0);
 
         let (mut h, _rx) = viewing_remaining("on", "allow = [\"pane.respawn\"]");
+        h.state.process_exited(P0, PaneExit::Status(0));
         let allowed = h.run(agent(1), respawn(P0, true));
         assert_eq!(allowed.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
         assert_eq!(h.pane(0).owner, None, "still the person's");
+    }
+
+    #[test]
+    fn a_kill_respawn_of_a_running_pane_is_also_judged_as_pane_kill() {
+        let (mut h, _rx) = viewing_remaining("on", "allow = [\"pane.respawn\"]");
+        let persons = h.run(agent(1), respawn(P0, true));
+        assert_eq!(denied_kind(&persons), Some(CommandKind::KillPane));
+        assert_runs(&h, 0);
+        let both = "allow = [\"pane.respawn\", \"pane.kill\"]";
+        let (mut h, _rx) = viewing_remaining("on", both);
+        let allowed = h.run(agent(1), respawn(P0, true));
+        assert_eq!(allowed.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
+    }
+
+    #[test]
+    fn a_kill_respawn_of_an_agents_own_running_pane_follows_pane_kill() {
+        let (mut h, _rx) = viewing_remaining("on", "");
+        assert_eq!(h.agent_split(1, 0), P1);
+        let own = h.run(agent(1), respawn(P1, true));
+        assert_eq!(own.ok(), Some(Outcome::PaneRespawned { pane: P1 }));
+
+        let (mut h, _rx) = viewing_remaining("on", "deny = [\"pane.kill\"]");
+        assert_eq!(h.agent_split(1, 0), P1);
+        let denied = h.run(agent(1), respawn(P1, true));
+        assert_eq!(denied_kind(&denied), Some(CommandKind::KillPane));
+        assert_runs(&h, 1);
+        h.state.process_exited(P1, PaneExit::Status(0));
+        let dead = h.run(agent(1), respawn(P1, true));
+        assert_eq!(dead.ok(), Some(Outcome::PaneRespawned { pane: P1 }));
+
+        let (mut h, _rx) = viewing_remaining("on", "request = [\"pane.kill\"]");
+        assert_eq!(h.agent_split(1, 0), P1);
+        match h.run(agent(1), respawn(P1, true)) {
+            Err(CommandError::NeedsConfirmation(ask)) => {
+                assert_eq!(ask.kinds, [CommandKind::KillPane]);
+            }
+            other => panic!("expected an ask, got {other:?}"),
+        }
+        assert_runs(&h, 1);
     }
 
     #[test]

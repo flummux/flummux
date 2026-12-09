@@ -275,6 +275,12 @@ impl Pane {
         self.exit().is_some()
     }
 
+    /// Whether its process runs or is starting: what a respawn with `kill`
+    /// would stop.
+    pub(crate) fn runs(&self) -> bool {
+        matches!(self.life, Life::Live)
+    }
+
     /// How its process ended, if it has and the pane was kept.
     pub(crate) fn exit(&self) -> Option<PaneExit> {
         match &self.life {
