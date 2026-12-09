@@ -385,7 +385,8 @@ Copy mode fills them from what a pane shows and has shown:
    `[offset/total]` in its top-right corner. `prefix PageUp` does the same
    and moves a page up.
 2. Move with the arrow keys, `PageUp` and `PageDown`, or the emacs keys
-   (`C-f`, `C-b`, `M-f`, `M-v`, `M-<`, …).
+   (`C-f`, `C-n`, `C-p`, `M-f`, `M-v`, `M-<`, …). `C-b` is the prefix, so
+   it moves left only once the prefix is another key.
 3. `C-Space` starts a selection, and moving the cursor grows it. `R` makes
    it a rectangle.
 4. `M-w` copies the selection into a new paste buffer and onto your

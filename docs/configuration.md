@@ -601,8 +601,9 @@ The built-in tables bind these keys, each to `send-keys -X` and the command:
 | `rectangle-toggle` | `R` | `v`, `C-v` |
 | `other-end` | | `o` |
 
-As in tmux, the prefix key always wins, so with the default prefix vi's `C-b`
-is reached only after the prefix is changed.
+As in tmux, the prefix key always wins, so with the default prefix `C-b`
+(emacs `cursor-left`, vi `page-up`) is reached only after the prefix is
+changed.
 
 Copy mode has no search, jumps, marks or mouse selection yet: see
 [Not supported yet](#not-supported-yet). A pane in copy mode holds its copy as
