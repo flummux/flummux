@@ -311,8 +311,9 @@ keys typed without the prefix are looked up in, is `copy-mode`, or
 `copy-mode-vi` under `mode-keys = "vi"`, instead of the root table. Every key
 is then decoded, and a key the table does not bind does nothing: it is never
 typed into the pane (it is logged at debug level). The prefix still wins, and
-prefix bindings run as usual. A repeat window or a table entered with
-`switch-client -T` falls back to the base table for a key it does not bind. A
+prefix bindings run as usual. A repeat window falls back to the base table
+for a key it does not repeat. A table entered with `switch-client -T` does
+not: as in rule 3 above, a key it does not bind does nothing. A
 paste still reaches the pane. Which base table applies is worked out from the
 client's active pane at the start of each read, so a reload that changes
 `mode-keys` takes effect at the next key, and keys follow focus out of a pane

@@ -108,8 +108,8 @@ client's active pane is in copy mode, `State::base_table` makes the one
 `mode-keys` picks the decoder's **base table** (the root table while a box is
 shown, since a box takes keys before any binding), which takes the place of
 the root table: every byte is decoded, a key it does not bind is dropped rather
-than typed, the prefix still wins, and a repeat window or a one-shot table
-falls back to it. The base is set at the start of each decode, and every
+than typed, the prefix still wins, and a repeat window
+falls back to it (a one-shot table does not: its unbound key does nothing). The base is set at the start of each decode, and every
 copy-mode command counts for `changes_key_table`, so a read stops after a key
 that enters or leaves copy mode. A change made by anything else in the middle
 of a read is not seen by the rest of it (issue #178).
