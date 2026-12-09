@@ -5,12 +5,14 @@
 //! is. Only the button being held is remembered here, per client, like the
 //! key decoder's half-typed key.
 
+use flummux_config::StatusPosition;
 use flummux_protocol::TermModes;
 
 use super::State;
 use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
+use crate::render::bar_row;
 use crate::model::{ClientId, Focus, Grab, PaneId, Window};
 use crate::screen::MouseReport;
 
@@ -86,10 +88,14 @@ fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
 impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
     /// session's active window from where the last frame it took started:
-    /// the event's position is moved by that offset into window coordinates
-    /// first. A failure is logged: a pointer that misses has no one to tell.
-    pub(crate) fn mouse(&mut self, client: ClientId, mut event: MouseEvent) {
+    /// the event's position is placed past the status bar, then moved by that
+    /// offset into window coordinates first. A failure is logged: a pointer
+    /// that misses has no one to tell.
+    pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
+            return;
+        };
+        let Some(mut event) = self.window_pointer(client, event) else {
             return;
         };
         let (col, row) = self.clients.get(&client).map_or((0, 0), |entry| {
@@ -109,6 +115,33 @@ impl State {
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
             MouseKind::Move => self.mouse_move(client, focus, event),
         }
+    }
+
+    /// `event` placed on the window `client` sees, past its status bar:
+    /// moved up a row under a bar at the top; `None` for a press, a move or
+    /// the wheel on the bar's row (a press there also ends the grab); a drag
+    /// or a release there is placed on the nearest window row, so it still
+    /// ends what it is part of.
+    fn window_pointer(&mut self, client: ClientId, event: MouseEvent) -> Option<MouseEvent> {
+        let size = self.clients.get(&client)?.size;
+        let position = self.config.status.position;
+        let Some(bar) = bar_row(size, position) else {
+            return Some(event);
+        };
+        let top = position == Some(StatusPosition::Top);
+        let row = if event.row == bar {
+            match event.kind {
+                MouseKind::Drag(_) | MouseKind::Release(_) => bar.saturating_sub(u16::from(!top)),
+                MouseKind::Press(_) => {
+                    self.set_grab(client, None);
+                    return None;
+                }
+                MouseKind::Move | MouseKind::WheelUp | MouseKind::WheelDown => return None,
+            }
+        } else {
+            event.row.saturating_sub(u16::from(top))
+        };
+        Some(MouseEvent { row, ..event })
     }
 
     /// Whether `client`'s terminal should report all pointer motion: the

@@ -6,7 +6,8 @@ use flummux_protocol::{ServerMessage, Size};
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
 use crate::format::{MAX_STEPS, Span};
-use crate::model::{ClientId, PaneId, WindowId};
+use crate::keys::{Button, Mods, MouseEvent, MouseKind};
+use crate::model::{ClientId, Grab, PaneId, WindowId};
 use crate::render::compose;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
@@ -263,4 +264,108 @@ fn status_off_draws_as_before() {
     let expected = compose(Size::new(80, 24), &view, &h.state.config.look);
     let frame = h.state.clients[&ClientId(1)].last_frame.clone().unwrap();
     assert_eq!(frame, expected);
+}
+
+const LEFT_PRESS: MouseKind = MouseKind::Press(Button::Left);
+const LEFT_RELEASE: MouseKind = MouseKind::Release(Button::Left);
+const LEFT_DRAG: MouseKind = MouseKind::Drag(Button::Left);
+/// What a program says to ask for button-event tracking in SGR form.
+const WANTS_MOUSE: &[u8] = b"\x1b[?1002h\x1b[?1006h";
+
+/// Client 1 with the mouse on, the bar at `position` and two panes stacked,
+/// the lower one (`%1`) active.
+fn stacked(position: StatusPosition) -> Harness {
+    let (mut h, _rx) = Harness::viewing_options(|o| {
+        o.mouse = true;
+        o.status_position = position;
+    });
+    h.split(0, Axis::TopBottom, true);
+    h
+}
+
+fn click(h: &mut Harness, kind: MouseKind, row: u16) {
+    let event = MouseEvent {
+        kind,
+        col: 0,
+        row,
+        mods: Mods::default(),
+    };
+    h.state.mouse(ClientId(1), event);
+}
+
+fn grab(h: &Harness) -> Option<Grab> {
+    h.state.clients[&ClientId(1)].grab
+}
+
+/// The row of the terminal `pane`'s first row is drawn on under a top bar.
+fn drawn_top(h: &Harness, pane: u32) -> u16 {
+    h.window_of(0).layout.rect_of(PaneId(pane)).unwrap().row + 1
+}
+
+#[test]
+fn a_click_under_a_top_bar_hits_the_pane_drawn_there() {
+    let mut h = stacked(StatusPosition::Top);
+    let upper_last = drawn_top(&h, 1) - 2;
+    click(&mut h, LEFT_PRESS, upper_last);
+    click(&mut h, LEFT_RELEASE, upper_last);
+    assert_eq!(h.focus_of(0).0, PaneId(0), "the upper pane is drawn there");
+    h.state.pane_output(PaneId(1), WANTS_MOUSE);
+    let lower_first = drawn_top(&h, 1);
+    click(&mut h, LEFT_PRESS, lower_first);
+    assert_eq!(h.focus_of(0).0, PaneId(1));
+    assert_eq!(h.typed(1), [b"\x1b[<0;1;1M".to_vec()]);
+}
+
+#[test]
+fn a_click_on_the_bar_does_nothing() {
+    let mut h = stacked(StatusPosition::Top);
+    h.state.pane_output(PaneId(0), WANTS_MOUSE);
+    h.state.pane_output(PaneId(1), WANTS_MOUSE);
+    let lower_first = drawn_top(&h, 1);
+    click(&mut h, LEFT_PRESS, lower_first);
+    h.typed(1);
+    assert_eq!(grab(&h), Some(Grab::Pane(PaneId(1))));
+    click(&mut h, LEFT_PRESS, 0);
+    click(&mut h, MouseKind::WheelUp, 0);
+    click(&mut h, MouseKind::Move, 0);
+    assert_eq!(h.focus_of(0).0, PaneId(1));
+    assert_eq!((h.typed(0), h.typed(1)), (Vec::new(), Vec::new()));
+    assert_eq!(grab(&h), None);
+}
+
+#[test]
+fn a_drag_released_on_a_top_bar_ends_the_grab() {
+    let mut h = stacked(StatusPosition::Top);
+    h.state.pane_output(PaneId(0), WANTS_MOUSE);
+    click(&mut h, LEFT_PRESS, 1);
+    click(&mut h, LEFT_DRAG, 0);
+    click(&mut h, LEFT_RELEASE, 0);
+    assert_eq!(
+        h.typed(0),
+        [
+            b"\x1b[<0;1;1M".to_vec(),
+            b"\x1b[<32;1;1M".to_vec(),
+            b"\x1b[<0;1;1m".to_vec()
+        ]
+    );
+    assert_eq!(grab(&h), None);
+}
+
+#[test]
+fn a_click_on_a_bottom_bar_does_nothing() {
+    let mut h = stacked(StatusPosition::Bottom);
+    h.state.pane_output(PaneId(1), WANTS_MOUSE);
+    click(&mut h, LEFT_PRESS, 22);
+    h.typed(1);
+    click(&mut h, LEFT_DRAG, 23);
+    click(&mut h, LEFT_RELEASE, 23);
+    assert_eq!(
+        h.typed(1),
+        [b"\x1b[<32;1;11M".to_vec(), b"\x1b[<0;1;11m".to_vec()]
+    );
+    click(&mut h, LEFT_PRESS, 23);
+    click(&mut h, MouseKind::WheelUp, 23);
+    assert_eq!((h.typed(0), h.typed(1)), (Vec::new(), Vec::new()));
+    assert_eq!(h.focus_of(0).0, PaneId(1));
+    assert_eq!(grab(&h), None);
 }
