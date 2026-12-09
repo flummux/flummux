@@ -3,6 +3,7 @@
 //! Panes run on `flummux-term` through [`TermScreen`]; callers see only
 //! protocol types, and no `flummux-term` type leaves this module.
 
+mod frozen;
 #[cfg(test)]
 mod golden;
 mod term;
@@ -12,6 +13,9 @@ use std::ops::Range;
 use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
 
 use crate::model::is_hidden;
+#[cfg(test)]
+pub(crate) use frozen::frozen_lines;
+pub(crate) use frozen::FrozenLines;
 #[cfg(test)]
 pub(crate) use term::MAX_TITLE_BYTES;
 use term::TermScreen;
@@ -82,6 +86,10 @@ pub(crate) trait Screen: Send {
     fn scroll_position(&self) -> (usize, usize);
     /// Returns the view to live output.
     fn reset_scroll(&mut self);
+    /// A frozen copy of the history and the live screen, for copy mode:
+    /// the history is left out on the alternate screen, and a view held for
+    /// a synchronized update is not used.
+    fn freeze(&self) -> FrozenLines;
     /// Everything the program running in the pane asked of its terminal that
     /// changes what input must be sent.
     fn pane_modes(&self) -> PaneModes;
