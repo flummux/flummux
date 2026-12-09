@@ -239,6 +239,24 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_wider_than_a_terminal_shows_its_own_start_or_end() {
+        let long = format!("[{}]", "x".repeat(598));
+        let first = StatusLine {
+            windows: vec![spans(&long), spans("1:b")],
+            current: Some(0),
+            ..StatusLine::default()
+        };
+        let cells = status_cells(&bar(&first, 0, 0), 10);
+        assert_eq!(chars(&cells), "[xxxxxxxx>");
+        let last = StatusLine {
+            current: Some(1),
+            ..first.clone()
+        };
+        let cells = status_cells(&bar(&last, 0, 0), 10);
+        assert_eq!(chars(&cells), "<xxxxx]1:b");
+    }
+
+    #[test]
     fn left_has_priority_over_right() {
         let line = line("abcdefghijklmno", "0123456789");
         let cells = status_cells(&bar(&line, 20, 40), 20);
