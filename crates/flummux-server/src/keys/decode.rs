@@ -304,6 +304,14 @@ impl PrefixDecoder {
         (out.finish(), switches)
     }
 
+    /// Ends the repeat window a repeatable key opened, if it is open, so
+    /// that the next key needs the prefix again.
+    pub(crate) fn end_repeat(&mut self) {
+        if let State::Repeat { .. } = self.state {
+            self.state = State::Normal;
+        }
+    }
+
     /// Forgets a half-typed key and any repeat in progress, returning the
     /// bytes typed of a key that never finished: they are the pane's input.
     /// A paste in progress, and a start bracket partly seen, survive it: the

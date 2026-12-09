@@ -72,6 +72,7 @@ impl State {
             },
         );
         self.clear_message_on_keys(client, &actions);
+        self.picker_ends_repeat(client, &actions);
         let forgotten = self.picker_takes_prefix(client, &actions);
         actions.extend(forgotten);
         (actions, used)
