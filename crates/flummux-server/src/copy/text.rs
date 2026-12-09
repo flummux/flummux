@@ -34,12 +34,13 @@ impl Text {
 
     /// Appends the cells from column `from` up to `to`: a wide character
     /// once, with its combining marks, and a control character as a space.
-    fn push_cells(&mut self, cells: &[Cell], from: u16, to: u16) {
+    /// Returns whether the limit left out a cell that is more than a space.
+    fn push_cells(&mut self, cells: &[Cell], from: u16, to: u16) -> bool {
         let to = usize::from(to).min(cells.len());
         let from = usize::from(from).min(to);
-        for cell in &cells[from..to] {
+        for (i, cell) in cells[from..to].iter().enumerate() {
             if self.full() {
-                return;
+                return !cells[from + i..to].iter().all(shows_as_space);
             }
             if cell.width == CellWidth::WideSpacer {
                 continue;
@@ -51,6 +52,7 @@ impl Text {
                 self.out.extend(cell.zerowidth.iter());
             }
         }
+        false
     }
 
     /// Drops the spaces that end the text after byte `from`.
@@ -58,6 +60,12 @@ impl Text {
         let kept = self.out[from..].trim_end_matches(' ').len();
         self.out.truncate(from + kept);
     }
+}
+
+/// Whether `cell` adds nothing to a copy but a space, or nothing at all.
+fn shows_as_space(cell: &Cell) -> bool {
+    cell.width == CellWidth::WideSpacer
+        || ((cell.ch == ' ' || cell.ch.is_control()) && cell.zerowidth.is_empty())
 }
 
 impl CopyMode {
@@ -83,8 +91,11 @@ impl CopyMode {
                         text.push('\n');
                     }
                     let at = text.out.len();
-                    text.push_cells(self.lines.cells(line), span.start.col, span.end_col());
-                    text.trim_from(at);
+                    let cut =
+                        text.push_cells(self.lines.cells(line), span.start.col, span.end_col());
+                    if !cut {
+                        text.trim_from(at);
+                    }
                 }
             }
         }
@@ -289,6 +300,19 @@ mod tests {
         let text = c.selection_text(ModeKeys::Vi, 50);
         assert!(text.len() > 50 && text.len() <= 51, "{}", text.len());
         assert!(c.line_text(0, 3).len() <= 4);
+    }
+
+    #[test]
+    fn a_rectangle_cut_by_the_limit_stays_over_it() {
+        let (mut c, vi) = vi_at_top(20, b"abcde fg\r\nabcde   x");
+        c.begin_selection();
+        c.set_rect(true);
+        c.move_to(Pos { line: 0, col: 6 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, 5), "abcde ");
+        c.move_to(Pos { line: 1, col: 0 }, &vi);
+        c.begin_selection();
+        c.move_to(Pos { line: 1, col: 6 }, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, 5), "abcde");
     }
 
     #[test]
