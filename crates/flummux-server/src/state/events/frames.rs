@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
-use crate::outbox::Delivery;
+use crate::outbox::FrameDelivery;
 use crate::render::{
     Look, Numbered, PaneView, Pulse, View, compose_window, diff, fit_window, overlay_float,
     overlay_message, overlay_pane_numbers,
@@ -156,7 +156,7 @@ impl State {
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
             };
-            if send_frame(id, client, view, &look, (&numbers, picker)) == Delivery::Closed {
+            if send_frame(id, client, view, &look, (&numbers, picker)) == FrameDelivery::Closed {
                 self.gone.push(id);
             }
         }
@@ -181,7 +181,7 @@ fn send_frame(
     view: &View,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
-) -> Delivery {
+) -> FrameDelivery {
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, client.size, look);
@@ -201,12 +201,13 @@ fn send_frame(
         client.last_frame.as_ref()
     };
     let delivery = client.tx.send_frame(diff(prev, &grid));
-    if delivery == Delivery::Sent {
-        client.last_frame = Some(grid);
-        client.offsets.queue(offset, waiting);
-        client.needs_full = false;
-    } else {
+    if delivery == FrameDelivery::Closed {
         tracing::debug!(client = %id, "client already disconnected");
+    } else {
+        client.last_frame = Some(grid);
+        let replaced = delivery == FrameDelivery::Replaced;
+        client.offsets.queue(offset, replaced);
+        client.needs_full = false;
     }
     delivery
 }

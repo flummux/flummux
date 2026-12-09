@@ -31,6 +31,17 @@ pub(crate) enum Delivery {
     Closed,
 }
 
+/// What became of a frame offered to a client. Frames are never refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameDelivery {
+    /// It is queued, and the client had taken the frame before it.
+    Queued,
+    /// It is queued in place of a frame the client had not taken.
+    Replaced,
+    /// The client's connection is gone.
+    Closed,
+}
+
 /// Whether the state answers `msg` exactly once, through
 /// [`OutboxSender::send_answer`], so that its connection reads the next
 /// request only once that answer is settled: a `Command`, and an agent's
@@ -175,11 +186,13 @@ impl OutboxSender {
     }
 
     /// Puts `update` in the frame slot, behind every message queued so far,
-    /// replacing a frame still waiting there. Never refused.
-    pub(crate) fn send_frame(&self, update: FrameUpdate) -> Delivery {
+    /// replacing a frame still waiting there. Never refused. Whether it
+    /// replaced one is decided under the lock that the writer takes a frame
+    /// under, so it is never out of date.
+    pub(crate) fn send_frame(&self, update: FrameUpdate) -> FrameDelivery {
         let mut inner = self.shared.lock();
         if inner.receiver_gone {
-            return Delivery::Closed;
+            return FrameDelivery::Closed;
         }
         let replaced = match inner.frames {
             Frames::Latest => {
@@ -194,10 +207,15 @@ impl OutboxSender {
             }
         };
         drop(inner);
+        let delivery = if replaced.is_some() {
+            FrameDelivery::Replaced
+        } else {
+            FrameDelivery::Queued
+        };
         // Freed outside the lock: a full frame can be large.
         drop(replaced);
         self.shared.wake.notify_one();
-        Delivery::Sent
+        delivery
     }
 }
 
@@ -481,9 +499,13 @@ mod tests {
     fn send_all(tx: &OutboxSender, steps: &[Step]) {
         for step in steps {
             match *step {
-                Step::C(n) => tx.send(c(n)),
-                Step::F(n) => tx.send_frame(f(n)),
-            };
+                Step::C(n) => {
+                    tx.send(c(n));
+                }
+                Step::F(n) => {
+                    tx.send_frame(f(n));
+                }
+            }
         }
     }
 
@@ -502,13 +524,19 @@ mod tests {
     #[test]
     fn a_new_frame_replaces_one_not_yet_taken() {
         let (tx, mut rx) = channel(4);
-        for n in 1..=100 {
-            assert_eq!(tx.send_frame(f(n)), Delivery::Sent);
+        assert_eq!(tx.send_frame(f(1)), FrameDelivery::Queued);
+        for n in 2..=100 {
+            assert_eq!(tx.send_frame(f(n)), FrameDelivery::Replaced);
         }
         assert!(tx.frame_waiting());
         assert_eq!(rx.try_recv(), Ok(frame(100)));
         assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
         assert!(!tx.frame_waiting());
+        assert_eq!(
+            tx.send_frame(f(101)),
+            FrameDelivery::Queued,
+            "100 was taken"
+        );
     }
 
     /// One test per ordering rule, each checking what a new outbox holds
@@ -547,7 +575,7 @@ mod tests {
         let (tx, _rx) = channel(2);
         let sent: Vec<_> = (1..=3).map(|n| tx.send(c(n))).collect();
         assert_eq!(sent, [Delivery::Sent, Delivery::Sent, Delivery::Full]);
-        assert_eq!(tx.send_frame(f(1)), Delivery::Sent);
+        assert_eq!(tx.send_frame(f(1)), FrameDelivery::Queued);
     }
 
     #[tokio::test]
@@ -577,7 +605,7 @@ mod tests {
         let (tx, rx) = channel(4);
         drop(rx);
         assert_eq!(tx.send(c(1)), Delivery::Closed);
-        assert_eq!(tx.send_frame(f(1)), Delivery::Closed);
+        assert_eq!(tx.send_frame(f(1)), FrameDelivery::Closed);
     }
 
     #[test]
