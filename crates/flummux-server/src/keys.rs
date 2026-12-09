@@ -16,8 +16,7 @@ pub(crate) use name::KeyNameError;
 #[cfg(test)]
 pub(crate) use paste::PASTE_IDLE;
 
-use flummux_config::Table;
-
+use crate::bindings::TableId;
 use crate::command::Direction;
 
 /// The modifiers held with a key. Ctrl on a character is folded into the
@@ -131,8 +130,9 @@ pub(crate) enum InputAction {
     Key {
         /// The key.
         key: Key,
-        /// The table it was typed for: after the prefix, or without it.
-        table: Table,
+        /// The table it was typed for: after the prefix, without it, or in
+        /// another key table.
+        table: TableId,
     },
     /// A mouse event, decoded while `mouse` is on.
     Mouse(MouseEvent),

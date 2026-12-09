@@ -196,7 +196,7 @@ const fn aliased(alias: &'static str, spec: Spec) -> Spec {
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 27] = [
+const SPECS: [Spec; 28] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -384,6 +384,13 @@ const SPECS: [Spec; 27] = [
             ..plain("capture-pane", Build::Fallible(build_capture_pane))
         },
     ),
+    aliased(
+        "switchc",
+        Spec {
+            valued: &["-T"],
+            ..plain("switch-client", Build::Fallible(build_switch_client))
+        },
+    ),
 ];
 
 /// The direction `flag` stands for.
@@ -526,6 +533,12 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
         then: branch(then)?,
         otherwise: rest.first().map(branch).transpose()?,
     })
+}
+
+/// `switch-client -T TABLE`.
+fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let table = scanned.value("-T").ok_or_else(|| spec.needs("-T"))?;
+    Ok(Binding::SwitchClient(table.to_owned()))
 }
 
 /// `source-file [PATH]`.

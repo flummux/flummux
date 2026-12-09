@@ -5,9 +5,9 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use flummux_config::Table;
 use flummux_protocol::{Size, TermModes};
 
+use crate::bindings::TableId;
 use crate::keys::{InputAction, Key, encode_key};
 use crate::model::is_hidden;
 use crate::render::{Panel, lay_out};
@@ -215,7 +215,7 @@ impl Shown {
         match action {
             InputAction::Key {
                 key,
-                table: Table::Root,
+                table: TableId::ROOT,
             } => keys.contains(key).then_some(*key),
             InputAction::Forward(bytes) if !bytes.is_empty() => keys
                 .iter()
@@ -685,14 +685,14 @@ pub(crate) mod tests {
         };
         InputAction::Key {
             key,
-            table: Table::Prefix,
+            table: TableId::PREFIX,
         }
     }
 
     fn root_key(key: Key) -> InputAction {
         InputAction::Key {
             key,
-            table: Table::Root,
+            table: TableId::ROOT,
         }
     }
 

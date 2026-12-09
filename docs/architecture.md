@@ -93,6 +93,16 @@ Consequences:
   into pulses for 3 s, and every agent command is logged with the agent,
   kind, target and verdict.
 
+A client's key table is state too. Which table its next key is looked up in
+(the prefix table after the prefix, a table declared under `[key-tables]`, or
+the root table between keys) is switched by `switch-client -T`, a `Command` of
+kind `client.switch`, so a binding in a branch of an `if-pane-command` can
+switch it as a key can. A client's read is therefore decoded only up to a key
+whose binding can switch the table (`Binding::changes_key_table`): the server
+acts on the keys so far, then decodes the rest under the table the client is
+then in, so the key after `C-b r` in one read is read in the table `r` entered.
+Copy mode's tables will join the same mechanism.
+
 ## Workspace layout
 
 | Crate | Responsibility |
@@ -101,7 +111,7 @@ Consequences:
 | `flummux-server` | Session/window/pane model, layout tree, PTY management, terminal state, command dispatch, policy. |
 | `flummux-client` | TUI client: raw mode, input decoding, rendering frames to the host terminal. |
 | `flummux-mcp` | The MCP bridge, built on the official `rmcp` SDK. Each tool is a schema plus a mapping to a typed agent request that the server runs as a `Command`. |
-| `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
+| `flummux-config` | Finding, reading and deserialising the TOML file (serde + `toml`); defaults, the shape of every table, and the action-to-command table that flattens both binding layers, and the `[key-tables]`, into key/command-string specs. It does not know what a key name or command line means: the server owns that vocabulary and resolves the config into its settings. |
 | `flummux-pty` | PTY allocation and spawning a pane's child on it. The only crate allowed `unsafe`, in four blocks (see below). |
 | `flummux-term` | The terminal emulator: parses a pane's output with `vte`'s parser into a screen of protocol cells with scrollback, reflow on resize and synchronized updates. |
 | `flummux` (bin) | CLI entry point that selects the role. |
@@ -708,9 +718,10 @@ killing a session.
   `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
   `window.kill`, `session.rename` and `window.rename` on every pane inside (as
   above). Dangerous: `client.attach`, `client.detach`, `client.resize`,
-  `pane.focus`, `window.focus`, `client.message` and `server.kill`. A
-  `break-pane` that moves focus also needs `window.focus`. Text on a human's
-  screen could pass for flummux's own, so `client.message` is dangerous.
+  `client.switch`, `pane.focus`, `window.focus`, `client.message` and
+  `server.kill`. A `break-pane` that moves focus also needs `window.focus`.
+  Text on a human's screen could pass for flummux's own, so `client.message`
+  is dangerous.
   `if-pane-command` has no kind: the branch that runs is checked.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every

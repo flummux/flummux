@@ -181,7 +181,19 @@ impl Harness {
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
     pub(super) fn viewed_twice(second: Size) -> (Harness, [OutboxReceiver; 2]) {
-        let mut h = Harness::safe();
+        let config = ServerConfig {
+            policy: Policy::safe(),
+            ..test_config()
+        };
+        Harness::viewed_twice_configured(config, second)
+    }
+
+    /// Like [`Harness::viewed_twice`], run by `config`.
+    pub(super) fn viewed_twice_configured(
+        config: ServerConfig,
+        second: Size,
+    ) -> (Harness, [OutboxReceiver; 2]) {
+        let mut h = Harness::configured(config, INPUT_BACKLOG);
         let rxs = [h.client(1, 80, 24), h.client(2, second.cols, second.rows)];
         h.create(Some("a"));
         h.attach(1, Some("a")).unwrap();
@@ -264,6 +276,26 @@ impl Harness {
             size,
         };
         self.run(human(n), cmd)
+    }
+
+    /// Types `bytes` as client `n` and acts on what they decode to, then
+    /// starts the panes that queued unless the harness is holding starts. A
+    /// failed key press is dropped, as the event loop only logs it.
+    pub(super) fn press(&mut self, n: u64, bytes: &[u8]) {
+        let actions = self.state.feed_keys(ClientId(n), bytes);
+        drop(self.state.act_on(ClientId(n), actions));
+        if !self.holding {
+            self.state.start_queued_panes();
+        }
+    }
+
+    /// Delivers `bytes` as client `n`'s input as the event loop does, then
+    /// starts the panes that queued unless the harness is holding starts.
+    pub(super) fn input(&mut self, n: u64, bytes: &[u8]) {
+        self.state.client_input(ClientId(n), bytes);
+        if !self.holding {
+            self.state.start_queued_panes();
+        }
     }
 
     /// Fits the panes to their layouts as the next render would, without

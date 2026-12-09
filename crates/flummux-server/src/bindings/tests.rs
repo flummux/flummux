@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use flummux_config::{Config, Table};
+use flummux_config::{Config, Origin, Table};
 
 use super::*;
 use crate::command::LineBound;
@@ -36,7 +36,8 @@ fn with(extra: Vec<BindingSpec>) -> KeyTable {
 }
 
 fn bound(keys: &KeyTable, name: &str) -> Option<Binding> {
-    keys.get(&k(name)).map(|b| b.binding.clone())
+    keys.get(TableId::PREFIX, &k(name))
+        .map(|b| b.binding.clone())
 }
 
 #[test]
@@ -77,7 +78,7 @@ fn defaults_match_m2() {
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
     assert_eq!(keys.len(), 33, "no bindings beyond the defaults");
-    for (key, bound) in &keys.bound {
+    for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
     }
@@ -188,21 +189,23 @@ fn prefix_must_be_one_byte() {
         ("C-b", "C-Up", "[options] prefix2"),
         ("C-b", "Nope", "[options] prefix2"),
     ] {
-        let err = KeyTable::from_specs(prefix, prefix2, 500, 10, &specs).expect_err("bad prefix");
+        let err =
+            KeyTable::from_specs(prefix, prefix2, 500, 10, &[], &specs).expect_err("bad prefix");
         assert_eq!(err.at, at, "{prefix} {prefix2}");
     }
-    assert!(KeyTable::from_specs("C-b", "none", 500, 10, &specs).is_ok());
-    let keys = KeyTable::from_specs("`", "C-a", 500, 10, &specs).expect("a backtick is a prefix");
+    assert!(KeyTable::from_specs("C-b", "none", 500, 10, &[], &specs).is_ok());
+    let keys =
+        KeyTable::from_specs("`", "C-a", 500, 10, &[], &specs).expect("a backtick is a prefix");
     assert!(keys.is_prefix(b'`') && keys.is_prefix(0x01) && !keys.is_prefix(0x02));
 }
 
 #[test]
 fn prefix_none_is_refused_and_prefix2_none_is_no_second_prefix() {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let err = KeyTable::from_specs("none", "none", 500, 10, &specs).expect_err("no prefix");
+    let err = KeyTable::from_specs("none", "none", 500, 10, &[], &specs).expect_err("no prefix");
     assert_eq!(err.at, "[options] prefix");
     assert_eq!(err.message, "a prefix key is required");
-    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &specs).expect("one prefix");
+    let keys = KeyTable::from_specs("C-a", "none", 500, 10, &[], &specs).expect("one prefix");
     assert_eq!(keys.prefix(), 0x01);
     assert_eq!(keys.prefix2(), None);
     assert!(keys.is_prefix(0x01) && !keys.is_prefix(0x00));
@@ -418,7 +421,7 @@ fn build_with(
     config.options.prefix = prefix.into();
     let mut specs = config.bindings().expect("the defaults flatten");
     specs.extend(extra);
-    KeyTable::from_specs(prefix, prefix2, 500, 10, &specs)
+    KeyTable::from_specs(prefix, prefix2, 500, 10, &[], &specs)
 }
 
 #[test]
@@ -457,7 +460,7 @@ fn user_binding_beats_send_prefix_default() {
         flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
             .expect("parses");
     let specs = config.bindings().expect("flattens");
-    let keys = KeyTable::from_specs("n", "none", 500, 10, &specs).expect("valid");
+    let keys = KeyTable::from_specs("n", "none", 500, 10, &[], &specs).expect("valid");
     assert_eq!(
         bound(&keys, "n"),
         Some(Binding::SelectWindow(WindowTarget::Next))
@@ -515,8 +518,8 @@ fn root_and_prefix_tables_are_separate() {
         keys.root(&k("C-\\")).map(|b| b.binding.clone()),
         Some(Binding::SelectPane(PaneTarget::Last))
     );
-    assert!(keys.get(&k("C-\\")).is_none());
-    assert!(keys.get(&k("z")).is_some());
+    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_none());
+    assert!(keys.get(TableId::PREFIX, &k("z")).is_some());
     assert!(keys.decodes_all());
     assert!(!with(vec![]).decodes_all());
 }
@@ -527,7 +530,7 @@ fn same_key_in_both_tables_is_not_a_clash() {
         user("C-\\", Some("select-pane -l")),
         root("C-\\", Some("select-pane -l")),
     ]);
-    assert!(keys.get(&k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
+    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
 }
 
 #[test]
@@ -683,4 +686,121 @@ fn only_a_listing_has_a_format() {
     assert_eq!(Binding::HasSession(None).format(), None);
     assert_eq!(Binding::ZoomPane.format(), None);
     assert_eq!(Binding::ZoomPane.prints(), None);
+}
+
+/// The table `toml` declares, built as the server builds it.
+fn keys_of(toml: &str) -> Result<KeyTable, SettingsError> {
+    let config = flummux_config::parse(toml).expect("valid TOML");
+    let specs = config.bindings().expect("the bindings flatten");
+    let tables = config.key_tables().expect("valid table names");
+    KeyTable::from_specs(
+        &config.options.prefix,
+        &config.options.prefix2,
+        500,
+        10,
+        &tables,
+        &specs,
+    )
+}
+
+#[test]
+fn named_table_keys_are_bound_in_their_table() {
+    let keys = keys_of("[key-tables.t]\nh = \"new-window\"").expect("valid");
+    let t = keys.table_named("t").expect("declared");
+    assert_eq!(
+        keys.get(t, &k("h")).map(|b| b.binding.clone()),
+        Some(Binding::NewWindow)
+    );
+    assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
+    assert!(keys.root(&k("h")).is_none());
+    assert_eq!(keys.table_named("prefix"), Some(TableId::PREFIX));
+    assert_eq!(keys.table_named("root"), Some(TableId::ROOT));
+    assert_eq!(keys.table_named("u"), None);
+}
+
+#[test]
+fn a_key_twice_in_one_named_table_is_an_error() {
+    let err = keys_of("[key-tables.t]\n\"C-i\" = \"new-window\"\nTab = \"new-window\"")
+        .expect_err("two spellings of one key");
+    assert_eq!(err.at, "[key-tables.t] \"Tab\"");
+    assert_eq!(
+        err.message,
+        "key \"Tab\" is already bound by [key-tables.t] \"C-i\""
+    );
+}
+
+#[test]
+fn the_same_key_in_two_tables_is_not_a_clash() {
+    let toml = "[bindings]\nh = \"new-window\"\n[root-bindings]\nh = \"new-window\"\n[key-tables.a]\nh = \"new-window\"\n[key-tables.b]\nh = \"new-window\"";
+    let keys = keys_of(toml).expect("four tables, one key each");
+    for name in ["prefix", "root", "a", "b"] {
+        let table = keys.table_named(name).expect("a table");
+        assert!(keys.get(table, &k("h")).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn named_table_command_lines_are_checked() {
+    for (key, line) in [
+        ("l", "list-panes"),
+        ("x", "frobnicate"),
+        ("s", "source-file rel.toml"),
+        ("p", "send-prefix -2"),
+    ] {
+        let expected =
+            build("C-b", vec![user(key, Some(line))]).expect_err("refused in [bindings]");
+        let err = keys_of(&format!("[key-tables.t]\n{key} = {line:?}\n")).expect_err("refused");
+        assert_eq!(err.at, format!("[key-tables.t] \"{key}\""), "{line:?}");
+        assert_eq!(err.message, expected.message, "{line:?}");
+    }
+}
+
+#[test]
+fn a_spec_for_an_undeclared_table_is_refused() {
+    let spec = BindingSpec {
+        table: Table::Named("t".into()),
+        key: "h".into(),
+        command: Some("new-window".into()),
+        repeat: false,
+        origin: Origin::KeyTable {
+            table: "t".into(),
+            key: "h".into(),
+        },
+    };
+    let err = KeyTable::from_specs("C-b", "none", 500, 10, &[], &[spec]).expect_err("undeclared");
+    assert_eq!(err.at, "[key-tables.t] \"h\"");
+    assert_eq!(err.message, "can't find key table: t");
+}
+
+#[test]
+fn switch_client_parses_with_its_alias_and_needs_t() {
+    for line in ["switch-client -T t", "switchc -Tt"] {
+        assert_eq!(
+            parse::parse_command(line),
+            Ok(Binding::SwitchClient("t".into())),
+            "{line}"
+        );
+    }
+    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    assert_eq!(message("switch-client"), "switch-client needs -T");
+    assert_eq!(
+        message("switch-client -c x -T t"),
+        "unknown flag -c for switch-client"
+    );
+}
+
+#[test]
+fn a_switch_to_an_undeclared_table_is_a_config_error() {
+    for line in [
+        "switch-client -T nope",
+        "if-pane-command x 'send-keys a' 'switch-client -T nope'",
+    ] {
+        let err = keys_of(&format!("[bindings]\nr = {line:?}\n")).expect_err("undeclared");
+        assert_eq!(err.at, "[bindings] \"r\"", "{line}");
+        assert_eq!(err.message, "can't find key table: nope", "{line}");
+    }
+    for table in ["prefix", "root"] {
+        keys_of(&format!("[bindings]\nr = \"switch-client -T {table}\"\n")).expect(table);
+    }
+    keys_of("[bindings]\nr = \"switch-client -T e\"\n[key-tables.e]\n").expect("empty, declared");
 }

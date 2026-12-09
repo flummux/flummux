@@ -125,8 +125,8 @@ impl State {
         }
     }
 
-    /// What a rename, a message or a reload carries: the text it sets, shows
-    /// or reads.
+    /// What a rename, a message, a reload or a key table switch carries: the
+    /// text it sets, shows, reads or names.
     fn named_text(&self, cmd: &Command) -> String {
         match cmd {
             Command::RenameSession { name, .. } | Command::RenameWindow { name, .. } => {
@@ -134,6 +134,7 @@ impl State {
             }
             Command::DisplayMessage { text, .. } => format!(": {}", quoted(text)),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),
+            Command::SwitchClient { table, .. } => format!(" to key table {}", quoted(table)),
             _ => String::new(),
         }
     }
@@ -311,6 +312,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::RenameSession => "rename-session",
         CommandKind::RenameWindow => "rename-window",
         CommandKind::KillServer => "kill-server",
+        CommandKind::SwitchClient => "switch-client",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

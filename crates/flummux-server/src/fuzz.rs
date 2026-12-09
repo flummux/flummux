@@ -3,7 +3,8 @@
 //!
 //! The target decodes a client's input, which is untrusted, through the
 //! prefix decoder under a key table the input picks: mouse decoding,
-//! focus events, root bindings and a second prefix, each on or off. It feeds
+//! focus events, root bindings, a second prefix and a named key table the
+//! input can enter and leave, each on or off. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass and resets the
 //! decoder, as the input says, and checks that:
 //!
@@ -18,14 +19,14 @@
 //!
 //! Outside those conditions the decoder consumes bytes on purpose, so the
 //! last check does not apply: anything after the prefix, bound or not (as in
-//! tmux), a bound root key, a focus report, and an SGR mouse report while the
-//! mouse is on, malformed ones included.
+//! tmux), a bound root key, a key in a named table, a focus report, and an SGR
+//! mouse report while the mouse is on, malformed ones included.
 
 use std::time::{Duration, Instant};
 
 use flummux_protocol::fuzz::FuzzInput;
 
-use crate::bindings::KeyTable;
+use crate::bindings::{Binding, KeyTable};
 use crate::keys::{InputAction, MAX_PENDING, PrefixDecoder};
 
 /// The op that resets the decoder.
@@ -45,16 +46,29 @@ const FOCUS: u8 = 2;
 const ROOT: u8 = 4;
 /// The flag that makes `C-a` the second prefix.
 const PREFIX2: u8 = 8;
+/// The flag that adds [`TABLES_ROOT_KEY`] and [`TABLES_BINDINGS`].
+const TABLES: u8 = 16;
 
-/// The root bindings the [`ROOT`] flag adds.
-const ROOT_BINDINGS: &str = "[root-bindings]\n\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
+/// The `[root-bindings]` entries the [`ROOT`] flag adds.
+const ROOT_KEYS: &str = "\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
+/// The `[root-bindings]` entry the [`TABLES`] flag adds: a way into the key
+/// table `t` without the prefix.
+const TABLES_ROOT_KEY: &str = "F6 = \"switch-client -T t\"\n";
+/// What the [`TABLES`] flag adds besides [`TABLES_ROOT_KEY`]: `T` after the
+/// prefix enters the key table `t`, which repeats `h`, binds `Escape` and
+/// `M-x` (which stays in `t`) and leaves for the root table with `x`.
+const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tables.t]\nh = { command = \"next-window\", repeat = true }\nEscape = \"last-window\"\n\"M-x\" = \"switch-client -T t\"\nx = \"switch-client -T root\"\n";
 
 /// Test support: the body of the `keys` fuzz target, also run over the seed
 /// corpus by this module's seed test; the crate itself does not call it.
 ///
 /// Reads `data` as `flags op*`. The bits of `flags` turn on mouse decoding
-/// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4) and
-/// `prefix2 = "C-a"` (8); every other option is the default (prefix `C-b`).
+/// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4),
+/// `prefix2 = "C-a"` (8) and a key table `t` entered with the prefix and `T`
+/// or with `F6`, in which keys repeat, switch to `t` again or switch to the
+/// root table (16); every other option is the default (prefix `C-b`). A key
+/// bound to `switch-client` switches the decoder's table as the server does,
+/// and the rest of its read is decoded after that.
 /// The ops are:
 ///
 /// - `0xFF` resets the decoder;
@@ -140,14 +154,37 @@ impl<'a> Run<'a> {
 
     fn feed(&mut self, bytes: &[u8]) {
         self.fed.extend_from_slice(bytes);
-        let actions = self.decoder.feed(bytes, self.now, self.keys);
-        self.decoder.take_prefix_press();
-        self.record(actions);
+        let mut rest = bytes;
+        loop {
+            let (actions, used) = self.decoder.feed_until_switch(rest, self.now, self.keys);
+            self.decoder.take_prefix_press();
+            self.act(actions);
+            rest = rest.get(used..).unwrap_or_default();
+            if rest.is_empty() {
+                break;
+            }
+        }
     }
 
     fn expire(&mut self) {
         let actions = self.decoder.expire(self.now, self.keys);
+        self.act(actions);
+    }
+
+    /// Records `actions`, then switches the decoder's table if one of them
+    /// is a key bound to `switch-client`, as running it does.
+    fn act(&mut self, actions: Vec<InputAction>) {
+        let switch = actions.iter().find_map(|action| match action {
+            InputAction::Key { key, table } => match &self.keys.get(*table, key)?.binding {
+                Binding::SwitchClient(name) => self.keys.table_named(name),
+                _ => None,
+            },
+            _ => None,
+        });
         self.record(actions);
+        if let Some(table) = switch {
+            self.decoder.switch_table(table);
+        }
     }
 
     fn record(&mut self, actions: Vec<InputAction>) {
@@ -203,17 +240,30 @@ fn table(flags: u8) -> Option<KeyTable> {
     if flags & PREFIX2 != 0 {
         text.push_str("prefix2 = \"C-a\"\n");
     }
+    let mut root_keys = String::new();
     if flags & ROOT != 0 {
-        text.push_str(ROOT_BINDINGS);
+        root_keys.push_str(ROOT_KEYS);
+    }
+    if flags & TABLES != 0 {
+        root_keys.push_str(TABLES_ROOT_KEY);
+    }
+    if !root_keys.is_empty() {
+        text.push_str("[root-bindings]\n");
+        text.push_str(&root_keys);
+    }
+    if flags & TABLES != 0 {
+        text.push_str(TABLES_BINDINGS);
     }
     let config = flummux_config::parse(&text).ok()?;
     let specs = config.bindings().ok()?;
+    let tables = config.key_tables().ok()?;
     let options = &config.options;
     let keys = KeyTable::from_specs(
         &options.prefix,
         &options.prefix2,
         options.repeat_time,
         options.escape_time,
+        &tables,
         &specs,
     )
     .ok()?;
@@ -237,7 +287,7 @@ mod tests {
 
     use flummux_protocol::fuzz::check_seeds;
 
-    use super::{decode_keys, is_subsequence, table};
+    use super::{Run, TABLES, decode_keys, is_subsequence, table};
     use crate::keys::{MAX_PENDING, PrefixDecoder};
 
     #[test]
@@ -255,11 +305,38 @@ mod tests {
 
     #[test]
     fn every_flag_combination_builds_its_table() {
-        for flags in 0..16 {
+        for flags in 0..32 {
             let keys = table(flags).unwrap_or_else(|| panic!("flags {flags}: no key table"));
-            assert_eq!(keys.decodes_all(), flags & 0b111 != 0, "flags {flags}");
+            assert_eq!(keys.decodes_all(), flags & 0b10111 != 0, "flags {flags}");
             assert_eq!(keys.is_prefix(0x01), flags & 8 != 0, "flags {flags}");
         }
+    }
+
+    #[test]
+    fn a_switch_client_binding_enters_the_named_table() {
+        for entry in [&b"\x02T"[..], b"\x1b[17~"] {
+            let keys = table(TABLES).expect("the tables flag builds a table");
+            let mut run = Run::new(&keys);
+            run.feed(entry);
+            run.feed(b"h");
+            assert!(run.forwarded.is_empty(), "{entry:02x?}: h was typed text");
+        }
+    }
+
+    #[test]
+    fn a_switch_client_binding_leaves_the_named_table() {
+        let keys = table(TABLES).expect("the tables flag builds a table");
+        let mut run = Run::new(&keys);
+        run.feed(b"\x02Txh");
+        assert_eq!(run.forwarded, b"h");
+    }
+
+    #[test]
+    fn a_read_is_fed_on_under_the_table_a_key_in_it_switched_to() {
+        let keys = table(TABLES).expect("the tables flag builds a table");
+        let mut run = Run::new(&keys);
+        run.feed(b"\x02Th");
+        assert_eq!(run.forwarded, b"");
     }
 
     #[test]

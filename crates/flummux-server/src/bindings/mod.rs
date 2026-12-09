@@ -9,18 +9,19 @@ mod lex;
 mod parse;
 mod pattern;
 mod scan;
+mod tables;
 mod target;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{BindingSpec, Origin, Table};
+use flummux_config::BindingSpec;
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, CommandError, Direction, PaneFields, PaneScope, PaneTarget,
-    Requester, WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, Direction, PaneFields, PaneScope, PaneTarget, Requester,
+    WindowScope, WindowTarget,
 };
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
@@ -28,6 +29,7 @@ use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
+pub(crate) use tables::TableId;
 pub use target::TargetError;
 pub(crate) use target::{PaneRef, SessionRef, WindowRef};
 
@@ -100,6 +102,8 @@ pub(crate) enum Binding {
         /// What to do otherwise.
         otherwise: Option<Box<Binding>>,
     },
+    /// Look up the client's next key in this key table.
+    SwitchClient(String),
 
     /// List every session, each with this `-F` format or the default line.
     ListSessions(Option<Format>),
@@ -164,6 +168,22 @@ impl Binding {
         }
     }
 
+    /// Whether running this binding can change the key table its client's
+    /// next key is looked up in: a `switch-client`, or an `if-pane-command`
+    /// with one in a branch. The key that enters copy mode will join them.
+    pub(crate) fn changes_key_table(&self) -> bool {
+        match self {
+            Binding::SwitchClient(_) => true,
+            Binding::IfPaneCommand {
+                then, otherwise, ..
+            } => {
+                then.changes_key_table()
+                    || otherwise.as_deref().is_some_and(Binding::changes_key_table)
+            }
+            _ => false,
+        }
+    }
+
     /// Every binding that can run: this one, or the branches of an
     /// `if-pane-command`, however deeply nested.
     fn leaves(&self) -> Vec<&Binding> {
@@ -205,10 +225,11 @@ pub(crate) struct KeyTable {
     prefix: u8,
     /// The second prefix key as a byte, if `prefix2` is set.
     prefix2: Option<u8>,
-    /// What each key typed after the prefix is bound to.
-    bound: HashMap<Key, Bound>,
-    /// What each key typed without the prefix is bound to.
-    root: HashMap<Key, Bound>,
+    /// What each key is bound to, one map per key table, by
+    /// [`TableId::index`]: the prefix table, the root table, then the rest.
+    tables: Vec<HashMap<Key, Bound>>,
+    /// The tables declared under `[key-tables]`, by name.
+    names: HashMap<String, TableId>,
     /// How long after a repeatable key the next one needs no prefix.
     repeat_time: Duration,
     /// How long a lone Escape is held to tell it from the start of a sequence.
@@ -240,67 +261,6 @@ fn parse_prefix(text: &str, option: &str) -> Result<u8, SettingsError> {
     })
 }
 
-/// The key and binding `spec` stands for, or `None` for an unbind.
-fn resolve(spec: &BindingSpec) -> Result<(Key, Option<Binding>), SettingsError> {
-    let at = || spec.origin.to_string();
-    let key = spec.key.parse::<Key>().map_err(|e| SettingsError {
-        at: at(),
-        message: e.to_string(),
-    })?;
-    let binding = spec
-        .command
-        .as_deref()
-        .map(parse::parse_command)
-        .transpose()
-        .map_err(|e| SettingsError {
-            at: at(),
-            message: e.to_string(),
-        })?;
-    for leaf in binding.iter().flat_map(Binding::leaves) {
-        if let Some(name) = leaf.prints() {
-            return Err(SettingsError {
-                at: at(),
-                message: format!(
-                    "{name} prints to the command line, so it cannot be bound to a key"
-                ),
-            });
-        }
-        if let Binding::SourceFile(Some(path)) = leaf
-            && !path.is_absolute()
-            && !path.starts_with("~")
-        {
-            return Err(SettingsError {
-                at: at(),
-                message: CommandError::RelativeConfigPath(path.clone()).to_string(),
-            });
-        }
-    }
-    Ok((key, binding))
-}
-
-/// Binds `key` in `table`, or unbinds it when `binding` is `None`.
-fn bind(table: &mut HashMap<Key, Bound>, key: Key, binding: Option<Binding>, repeat: bool) {
-    match binding {
-        Some(binding) => table.insert(key, Bound { binding, repeat }),
-        None => table.remove(&key),
-    };
-}
-
-/// The warning for a default `send-prefix` on `key` that took that key from
-/// the default binding `taken`, or `None` when `taken` is not a default.
-fn clash_warning(key: &str, taken: &Origin) -> Option<String> {
-    let Origin::Default { action, variant } = taken else {
-        return None;
-    };
-    let lost = Origin::Action {
-        action: action.clone(),
-        variant: variant.clone(),
-    };
-    Some(format!(
-        "prefix {key:?} is also the default key of {lost}, so pressing it twice sends the prefix; set {lost} to keep it"
-    ))
-}
-
 impl KeyTable {
     /// The built-in configuration's key table.
     #[cfg(test)]
@@ -314,23 +274,28 @@ impl KeyTable {
             &config.options.prefix2,
             config.options.repeat_time,
             config.options.escape_time,
+            &[],
             &specs,
         )
         .expect("the built-in defaults are valid: pinned by defaults_match_m2")
     }
 
     /// Builds the table from the prefix options and `specs`, applied in order
-    /// so that later ones replace earlier ones on the same key.
+    /// so that later ones replace earlier ones on the same key. `tables` names
+    /// the tables declared under `[key-tables]`; the specs may bind keys in
+    /// those, the prefix table and the root table only.
     ///
     /// # Errors
     ///
-    /// [`SettingsError`] naming the option or binding that is invalid, or the
-    /// second of two user bindings on one key.
+    /// [`SettingsError`] naming the option or binding that is invalid, a
+    /// binding of a table that is not declared, or the second of two user
+    /// bindings on one key.
     pub(crate) fn from_specs(
         prefix: &str,
         prefix2: &str,
         repeat_time_ms: u32,
         escape_time_ms: u32,
+        tables: &[String],
         specs: &[BindingSpec],
     ) -> Result<KeyTable, SettingsError> {
         let prefix = parse_prefix(prefix, "prefix")?;
@@ -339,55 +304,17 @@ impl KeyTable {
         } else {
             Some(parse_prefix(prefix2, "prefix2")?)
         };
-        let mut bound = HashMap::new();
-        let mut root = HashMap::new();
-        let mut set_by: HashMap<Key, &Origin> = HashMap::new();
-        let mut written_by: HashMap<(Table, Key), &Origin> = HashMap::new();
-        let mut clashes: Vec<(Key, String)> = Vec::new();
+        let names = tables::named_ids(tables);
+        let mut builder = tables::Builder::new(&names);
         for spec in specs {
-            let (key, binding) = resolve(spec)?;
-            if spec.origin.is_user()
-                && let Some(first) = written_by.insert((spec.table, key), &spec.origin)
-            {
-                return Err(SettingsError {
-                    at: spec.origin.to_string(),
-                    message: format!("key {:?} is already bound by {first}", spec.key),
-                });
-            }
-            let sends_prefix2 = binding
-                .iter()
-                .flat_map(Binding::leaves)
-                .any(|leaf| *leaf == Binding::SendPrefix { second: true });
-            if sends_prefix2 && prefix2.is_none() {
-                return Err(SettingsError {
-                    at: spec.origin.to_string(),
-                    message: "send-prefix -2 needs prefix2".into(),
-                });
-            }
-            if spec.table == Table::Root {
-                bind(&mut root, key, binding, spec.repeat);
-                continue;
-            }
-            clashes.retain(|(clashed, ..)| *clashed != key);
-            if let Some(Binding::SendPrefix { .. }) = binding
-                && !spec.origin.is_user()
-                && let Some(warning) = set_by.get(&key).and_then(|t| clash_warning(&spec.key, t))
-            {
-                clashes.push((key, warning));
-            }
-            if binding.is_some() {
-                set_by.insert(key, &spec.origin);
-            } else {
-                set_by.remove(&key);
-            }
-            bind(&mut bound, key, binding, spec.repeat);
+            builder.add(spec, prefix2)?;
         }
-        let warnings = clashes.into_iter().map(|(_, warning)| warning).collect();
+        let (tables, warnings) = builder.finish();
         Ok(KeyTable {
             prefix,
             prefix2,
-            bound,
-            root,
+            tables,
+            names,
             repeat_time: Duration::from_millis(u64::from(repeat_time_ms)),
             escape_time: Duration::from_millis(u64::from(escape_time_ms)),
             mouse: false,
@@ -418,21 +345,32 @@ impl KeyTable {
         self.mouse
     }
 
-    /// What `key` does, if it is bound.
-    pub(crate) fn get(&self, key: &Key) -> Option<&Bound> {
-        self.bound.get(key)
+    /// What `key` does in `table`, if it is bound there.
+    pub(crate) fn get(&self, table: TableId, key: &Key) -> Option<&Bound> {
+        self.tables.get(table.index())?.get(key)
+    }
+
+    /// The table named `name`: `prefix`, `root` or one declared under
+    /// `[key-tables]`.
+    pub(crate) fn table_named(&self, name: &str) -> Option<TableId> {
+        tables::find(&self.names, name)
     }
 
     /// What `key`, typed without the prefix, is bound to.
     pub(crate) fn root(&self, key: &Key) -> Option<&Bound> {
-        self.root.get(key)
+        self.get(TableId::ROOT, key)
     }
 
     /// Whether every input byte must be decoded into keys, rather than only
     /// the prefix bytes looked for: true while the root table has a binding or
     /// the mouse or focus events are on.
     pub(crate) fn decodes_all(&self) -> bool {
-        self.mouse || self.focus_events || !self.root.is_empty()
+        self.mouse
+            || self.focus_events
+            || self
+                .tables
+                .get(TableId::ROOT.index())
+                .is_some_and(|root| !root.is_empty())
     }
 
     /// Whether `byte` is one of the prefix keys.
@@ -467,15 +405,31 @@ impl KeyTable {
         self.escape_time
     }
 
-    /// Whether `key` is bound to a binding that repeats without the prefix.
-    pub(crate) fn repeats(&self, key: &Key) -> bool {
-        !self.repeat_time.is_zero() && self.get(key).is_some_and(|bound| bound.repeat)
+    /// Whether `key`, typed for `table`, is bound to a binding that can change
+    /// the key table the client's next key is looked up in.
+    pub(crate) fn changes_table(&self, table: TableId, key: &Key) -> bool {
+        self.get(table, key)
+            .is_some_and(|bound| bound.binding.changes_key_table())
     }
 
-    /// How many keys are bound.
+    /// Whether `key` is bound in `table` to a binding that repeats without
+    /// the prefix.
+    pub(crate) fn repeats(&self, table: TableId, key: &Key) -> bool {
+        !self.repeat_time.is_zero() && self.get(table, key).is_some_and(|bound| bound.repeat)
+    }
+
+    /// How many keys the prefix table binds.
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.bound.len()
+        self.table(TableId::PREFIX).len()
+    }
+
+    /// Every key bound in `table`.
+    #[cfg(test)]
+    fn table(&self, table: TableId) -> &HashMap<Key, Bound> {
+        self.tables
+            .get(table.index())
+            .expect("a table id of this key table")
     }
 }
 
@@ -579,6 +533,10 @@ pub(crate) fn command_for(
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),
+        },
+        Binding::SwitchClient(ref table) => Command::SwitchClient {
+            client,
+            table: table.clone(),
         },
         Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
             return None;

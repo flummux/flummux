@@ -4,9 +4,7 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
-use flummux_config::Table;
-
-use crate::bindings::{Binding, Bound};
+use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, Outcome};
 use crate::floating::{Content, Float, Opener, Take};
 use crate::keys::{InputAction, Key};
@@ -21,17 +19,46 @@ const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently. Empty for unknown clients.
+    /// used most recently, decoding all of them before any key is acted on.
+    /// Empty for unknown clients.
+    #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
+        let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes);
+        while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
+            let (more, count) = self.feed_keys_until_switch(client, rest);
+            actions.extend(more);
+            used += count;
+        }
+        actions
+    }
+
+    /// Whether a read of `bytes` from `client` holds a bracketed paste: the
+    /// client is inside one or the read holds a start bracket.
+    pub(crate) fn read_holds_paste(&self, client: ClientId, bytes: &[u8]) -> bool {
+        self.clients
+            .get(&client)
+            .is_some_and(|entry| entry.keys.holds_paste(bytes))
+    }
+
+    /// Runs `bytes` through `client`'s prefix decoder, marking it the client
+    /// used most recently, but only up to and including the first key whose
+    /// binding can switch the key table. Returns the actions and how many of
+    /// `bytes` they came from; the caller acts on them, then decodes the
+    /// rest, which is read in whatever table the client is then in. An
+    /// unknown client gets no actions and all of `bytes` used.
+    pub(crate) fn feed_keys_until_switch(
+        &mut self,
+        client: ClientId,
+        bytes: &[u8],
+    ) -> (Vec<InputAction>, usize) {
         self.touch_client(client);
         let now = self.clock.now();
-        let actions = self
-            .clients
-            .get_mut(&client)
-            .map(|entry| entry.keys.feed(bytes, now, &self.config.keys))
-            .unwrap_or_default();
+        let (actions, used) = self.clients.get_mut(&client).map_or_else(
+            || (Vec::new(), bytes.len()),
+            |entry| entry.keys.feed_until_switch(bytes, now, &self.config.keys),
+        );
         self.clear_message_on_keys(client, &actions);
-        actions
+        (actions, used)
     }
 
     /// Takes `client`'s message down if the decoder just reported a key typed:
@@ -197,11 +224,8 @@ impl State {
     }
 
     /// What `key` is bound to in `table`.
-    pub(crate) fn binding(&self, key: Key, table: Table) -> Option<&Bound> {
-        match table {
-            Table::Prefix => self.config.keys.get(&key),
-            Table::Root => self.config.keys.root(&key),
-        }
+    pub(crate) fn binding(&self, key: Key, table: TableId) -> Option<&Bound> {
+        self.config.keys.get(table, &key)
     }
 
     /// The name of the process in `pane`'s foreground, if it can be read.
@@ -388,12 +412,6 @@ mod tests {
         assert_eq!(cells(&h), 5);
     }
 
-    /// Types `bytes` as client 1 and acts on what they decode to.
-    fn press(h: &mut Harness, bytes: &[u8]) {
-        let actions = h.state.feed_keys(ClientId(1), bytes);
-        drop(h.state.act_on(ClientId(1), actions));
-    }
-
     /// The box on client 1's screen.
     fn shown(h: &Harness) -> Option<&Shown> {
         h.state.clients[&ClientId(1)].floats.shown()
@@ -407,7 +425,7 @@ mod tests {
     /// 1's screen stays up and that nothing reached `%0`.
     fn assert_swallowed(h: &mut Harness, reads: &[&[u8]]) {
         for read in reads {
-            press(h, read);
+            h.press(1, read);
             assert!(shown(h).is_some(), "{read:?}");
         }
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
@@ -416,7 +434,7 @@ mod tests {
     /// Presses `read`, and asserts that it closed the box on client 1's
     /// screen and did not reach `%0`.
     fn assert_closes(h: &mut Harness, read: &[u8]) {
-        press(h, read);
+        h.press(1, read);
         assert!(shown(h).is_none(), "{read:?}");
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
@@ -434,11 +452,11 @@ mod tests {
     fn a_showing_box_swallows_the_key_that_closes_it() {
         let (mut h, _rx) = boxed(&[]);
         assert_closes(&mut h, b"x");
-        press(&mut h, b"y");
+        h.press(1, b"y");
         assert_eq!(h.typed(0), [b"y".to_vec()]);
 
         h.state.open_float(ClientId(1), float("q", &[], None));
-        press(&mut h, b"\x02c");
+        h.press(1, b"\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
     }
@@ -480,7 +498,7 @@ mod tests {
     fn a_burst_is_judged_key_by_key() {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
-        press(&mut h, b"y\x02c");
+        h.press(1, b"y\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
         assert_eq!(windows(&h), 2, "the chord after the answer ran");

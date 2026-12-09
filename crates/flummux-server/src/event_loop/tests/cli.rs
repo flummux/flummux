@@ -141,6 +141,16 @@ async fn cli_send_prefix_is_refused() {
 }
 
 #[tokio::test]
+async fn switch_client_is_refused_from_the_command_line() {
+    let mut f = Fixture::new().await;
+    let error = f.run(&["switch-client", "-T", "t"], None).await;
+    assert_eq!(
+        error.as_deref(),
+        Some("switch-client is not available from the command line")
+    );
+}
+
+#[tokio::test]
 async fn cli_unknown_command_errors() {
     let mut f = Fixture::new().await;
     let error = f.run(&["foo"], None).await;

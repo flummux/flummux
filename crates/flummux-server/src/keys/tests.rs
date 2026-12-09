@@ -4,13 +4,14 @@ use std::time::{Duration, Instant};
 use flummux_config::{Config, Table};
 
 use super::*;
-use crate::bindings::KeyTable;
+use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
 
 mod focus;
 mod mouse;
 mod paste;
 mod root;
+mod tables;
 
 fn table() -> KeyTable {
     KeyTable::defaults()
@@ -41,7 +42,7 @@ fn forward(bytes: &[u8]) -> InputAction {
 fn key(name: &str) -> InputAction {
     InputAction::Key {
         key: name.parse().expect("a valid key name"),
-        table: Table::Prefix,
+        table: TableId::PREFIX,
     }
 }
 
@@ -62,7 +63,7 @@ fn double_prefix_is_a_key() {
 #[test]
 fn the_prefixes_come_from_the_table() {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-a", "`", 500, 10, &specs).expect("valid prefixes");
+    let keys = KeyTable::from_specs("C-a", "`", 500, 10, &[], &specs).expect("valid prefixes");
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02", t0(), &keys), [forward(b"\x02")]);
     assert_eq!(decoder.feed(b"\x01c", t0(), &keys), [key("c")]);
@@ -278,14 +279,15 @@ const C_UP: &[u8] = b"\x1b[1;5A";
 /// The default bindings with `escape-time` 0 and a repeat time of 500 ms.
 fn table_without_escape_time() -> KeyTable {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    KeyTable::from_specs("C-b", "none", 500, 0, &specs).expect("valid table")
+    KeyTable::from_specs("C-b", "none", 500, 0, &[], &specs).expect("valid table")
 }
 
 /// A decoder that has just seen `C-b C-Up` at `t0`, under a table whose
 /// repeat time is `repeat_time` ms.
 fn after_repeatable(repeat_time: u32) -> (PrefixDecoder, KeyTable) {
     let specs = Config::default().bindings().expect("the defaults flatten");
-    let keys = KeyTable::from_specs("C-b", "none", repeat_time, 10, &specs).expect("valid table");
+    let keys =
+        KeyTable::from_specs("C-b", "none", repeat_time, 10, &[], &specs).expect("valid table");
     let mut decoder = PrefixDecoder::default();
     assert_eq!(decoder.feed(b"\x02\x1b[1;5A", ms(0), &keys), [key("C-Up")]);
     (decoder, keys)

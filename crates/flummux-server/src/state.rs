@@ -339,6 +339,7 @@ impl State {
             Command::RenameSession { session, name } => self.rename_session(session, name),
             Command::RenameWindow { window, name } => self.rename_window(window, name),
             Command::KillServer => Ok(self.kill_server()),
+            Command::SwitchClient { client, table } => self.switch_client(client, &table),
 
             Command::ListSessions => self.list_sessions(),
             Command::ListWindows { scope } => self.list_windows(scope),
