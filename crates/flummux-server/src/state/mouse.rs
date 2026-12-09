@@ -85,12 +85,18 @@ fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
 
 impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
-    /// session's active window. A failure is logged: a pointer that misses
-    /// has no one to tell.
-    pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
+    /// session's active window from where the last frame it took started:
+    /// the event's position is moved by that offset into window coordinates
+    /// first. A failure is logged: a pointer that misses has no one to tell.
+    pub(crate) fn mouse(&mut self, client: ClientId, mut event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
         };
+        let (col, row) = self.clients.get(&client).map_or((0, 0), |entry| {
+            entry.offsets.shown(entry.tx.frame_waiting())
+        });
+        event.col = event.col.saturating_add(col);
+        event.row = event.row.saturating_add(row);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
             MouseKind::Drag(_) => self.mouse_drag(client, focus, event),
@@ -290,7 +296,7 @@ impl State {
     fn mouse_command(&mut self, client: ClientId, command: Command) {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => {}
-            Err(err @ CommandError::Denied(_)) => {
+            Err(err @ (CommandError::Denied(_) | CommandError::PaneDead(_))) => {
                 tracing::debug!(%client, "mouse action refused: {err}");
             }
             Err(err) => tracing::warn!(%client, "mouse action failed: {err}"),
@@ -303,10 +309,12 @@ mod tests {
     use crate::outbox::OutboxReceiver;
     use flummux_protocol::{ServerMessage, Size};
 
-    use super::super::harness::{Harness, P0, P1, PaneRequest, WindowId, human, side_by_side};
+    use super::super::harness::{
+        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side, viewed_by_largest,
+    };
     use super::*;
     use crate::command::Axis;
-    use crate::model::ClientId;
+    use crate::model::{ClientId, PaneExit};
     use crate::testing::config_from;
 
     const CLIENT: ClientId = ClientId(1);
@@ -371,6 +379,68 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_a_panned_client_hits_the_pane_under_the_pointer() {
+        let (mut h, _outboxes) = panned();
+        h.wants_mouse(P1);
+        h.state.mouse(ClientId(2), event(PRESS, 5, 5));
+        assert_eq!(h.focus_of(0), (P1, Some(P0)), "column 45 of the window");
+        assert_eq!(h.typed(1), [b"\x1b[<0;5;6M".to_vec()]);
+        h.state.mouse(ClientId(2), event(RELEASE, 5, 5));
+        h.mouse(PRESS, 5, 5);
+        assert_eq!(
+            h.focus_of(0).0,
+            P0,
+            "client 1 sees the window from column 0"
+        );
+    }
+
+    #[test]
+    fn a_click_is_placed_by_the_frame_the_client_was_shown() {
+        let (mut h, _outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 10)]);
+        h.settle();
+        h.wants_mouse(P0);
+        h.state.render_dirty();
+        h.state.pane_output(P0, b"\x1b[20;1H");
+        h.state.mouse(ClientId(2), event(PRESS, 0, 2));
+        assert_eq!(
+            h.typed(0),
+            [b"\x1b[<0;1;3M".to_vec()],
+            "the cursor moved after the frame, which still starts at row 0"
+        );
+    }
+
+    #[test]
+    fn a_click_is_placed_by_the_frame_the_client_took_not_one_still_queued() {
+        let (mut h, _outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 24)]);
+        let (tx, mut rx) = crate::outbox::channel(8);
+        h.state.add_client(ClientId(3), tx, Size::new(40, 10));
+        h.attach(3, Some("a")).unwrap();
+        h.settle();
+        h.wants_mouse(P0);
+        h.state.render_dirty();
+        while rx.try_recv().is_ok() {}
+        h.state.pane_output(P0, b"\x1b[20;1H");
+        h.state.render_dirty();
+        let click_on_row_2 = |h: &mut Harness| {
+            h.state.mouse(ClientId(3), event(PRESS, 0, 2));
+            h.state.mouse(ClientId(3), event(RELEASE, 0, 2));
+            h.typed(0).swap_remove(0)
+        };
+        let top = b"\x1b[<0;1;3M".to_vec();
+        assert_eq!(
+            click_on_row_2(&mut h),
+            top,
+            "the panned frame is still queued: the client shows row 0 on top"
+        );
+        while rx.try_recv().is_ok() {}
+        assert_ne!(
+            click_on_row_2(&mut h),
+            top,
+            "once taken, the panned frame places the click"
+        );
+    }
+
+    #[test]
     fn click_on_the_active_pane_changes_nothing() {
         let (mut h, _rx) = side_by_side();
         h.mouse(PRESS, 10, 5);
@@ -415,6 +485,27 @@ mod tests {
         h.mouse(RELEASE, 5, 30);
         assert_eq!(h.typed(1), [b"\x1b[<0;1;24m".to_vec()]);
         assert_eq!(h.typed(0), nothing());
+    }
+
+    #[test]
+    fn a_respawn_ends_the_grab_on_its_pane() {
+        let (mut h, _rx) = side_by_side();
+        h.wants_mouse(P1);
+        h.mouse(PRESS, 50, 5);
+        h.typed(1);
+        let respawn = Command::RespawnPane {
+            pane: P1,
+            kill: true,
+            command: None,
+            cwd: None,
+        };
+        h.run(human(1), respawn).unwrap();
+        h.state.process_exited(P1, PaneExit::Status(0));
+        h.state.start_queued_panes();
+        h.wants_mouse(P1);
+        h.mouse(DRAG, 55, 5);
+        h.mouse(RELEASE, 55, 5);
+        assert_eq!(h.typed(1), nothing(), "the new program pressed nothing");
     }
 
     #[test]

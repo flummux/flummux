@@ -292,6 +292,15 @@ impl State {
         }
     }
 
+    /// Ends every wait on `pane`, whose process exited while the pane
+    /// stays, with [`WaitEnd::Exited`] and the text so far: nothing will
+    /// print in it again.
+    pub(in crate::state) fn end_waits_on_exit(&mut self, pane: PaneId) {
+        for (ticket, wait) in self.pending.take_each::<Wait>(|wait| wait.pane == pane) {
+            wait.answer(self, ticket, WaitEnd::Exited);
+        }
+    }
+
     /// Judges every running wait again under the policy now in force, as
     /// the actor that started it, and keeps only one the policy plainly
     /// allows. One it refuses is answered with the denial a new wait would

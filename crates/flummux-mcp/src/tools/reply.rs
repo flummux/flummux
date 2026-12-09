@@ -155,6 +155,9 @@ fn pane_row(info: &PaneInfo) -> Value {
         "history": info.history,
         "agent": info.agent,
         "agent_label": info.agent_label,
+        "dead": info.dead,
+        "dead_status": info.dead_status,
+        "dead_signal": info.dead_signal,
     })
 }
 
@@ -190,6 +193,9 @@ mod tests {
             history: 0,
             agent: command.map(|_| 7),
             agent_label: command.map(|_| "cc".to_owned()),
+            dead: false,
+            dead_status: None,
+            dead_signal: None,
         }
     }
 
@@ -215,8 +221,13 @@ mod tests {
                 size: size(),
             }],
         };
+        let dead = PaneInfo {
+            dead: true,
+            dead_status: Some(3),
+            ..pane_info(None)
+        };
         let panes = AgentReply::Panes {
-            panes: vec![pane_info(Some("vim")), pane_info(None)],
+            panes: vec![pane_info(Some("vim")), dead],
         };
         let cases = [
             (AgentReply::Done, json!({})),
@@ -253,10 +264,12 @@ mod tests {
                 json!({"panes": [
                     {"pane": "%3", "window": "@1", "session": "$0", "active": true, "cols": 80,
                      "rows": 24, "title": "t", "command": "vim", "pid": 300, "history": 0,
-                     "agent": 7, "agent_label": "cc"},
+                     "agent": 7, "agent_label": "cc", "dead": false, "dead_status": null,
+                     "dead_signal": null},
                     {"pane": "%3", "window": "@1", "session": "$0", "active": true, "cols": 80,
                      "rows": 24, "title": "", "command": null, "pid": null, "history": 0,
-                     "agent": null, "agent_label": null},
+                     "agent": null, "agent_label": null, "dead": true, "dead_status": 3,
+                     "dead_signal": null},
                 ]}),
             ),
         ];

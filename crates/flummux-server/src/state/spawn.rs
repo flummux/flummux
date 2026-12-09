@@ -7,9 +7,13 @@ use std::path::{Path, PathBuf};
 
 use flummux_protocol::{ServerMessage, Size};
 
+use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
-use crate::model::{DroppedReplies, Highlight, Pane, PaneId, SessionId, visible_label};
+use crate::model::{
+    ClientId, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId, SessionId,
+    visible_label,
+};
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
 
@@ -29,7 +33,7 @@ const UNNAMED_PROGRAM: &str = "unnamed";
 /// The name a pane's program goes by: the last path component of `argv0`,
 /// or all of it when it has none, with only visible characters kept, or
 /// [`UNNAMED_PROGRAM`] when that leaves nothing.
-fn program_name(argv0: &str) -> String {
+pub(super) fn program_name(argv0: &str) -> String {
     let name = Path::new(argv0)
         .file_name()
         .map_or_else(|| argv0.into(), |name| name.to_string_lossy());
@@ -71,16 +75,14 @@ impl State {
         size: Size,
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
-        let mut env = self.pane_env.clone();
-        env.push(("TERM".to_owned(), self.config.panes.term.clone()));
-        env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
-        let spec = SpawnSpec {
-            argv: command.unwrap_or_else(|| self.config.panes.command.clone()),
-            cwd,
-            env,
-        };
+        let argv = command.unwrap_or_else(|| self.config.panes.command.clone());
+        let spec = self.spawn_spec(id, argv, cwd);
         spec.check()?;
         let program = program_name(&spec.argv[0]);
+        let launch = Launched {
+            argv: spec.argv.clone(),
+            cwd: spec.cwd.clone(),
+        };
         self.next_pane += 1;
         let (handle, io) = PaneHandle::starting(size, self.input_backlog);
         let start = PaneStart { pane: id, spec, io };
@@ -99,16 +101,36 @@ impl State {
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
             program,
+            life: Life::Live,
+            launch,
+            starting: true,
+            respawned: false,
         })
+    }
+
+    /// What starts `argv` in `cwd` for pane `id`: with the environment every
+    /// pane gets, its `TERM` and its `FLUMMUX_PANE`.
+    pub(super) fn spawn_spec(
+        &self,
+        id: PaneId,
+        argv: Vec<String>,
+        cwd: Option<PathBuf>,
+    ) -> SpawnSpec {
+        let mut env = self.pane_env.clone();
+        env.push(("TERM".to_owned(), self.config.panes.term.clone()));
+        env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
+        SpawnSpec { argv, cwd, env }
     }
 
     /// Handles how `pane`'s start went. A started process gets its probe
     /// installed, unless its pane closed meanwhile: dropping the probe then
-    /// lets the process end, since the pane's handle is already gone. A
-    /// start that ran nothing because its pane had closed needs nothing. A
-    /// failed start closes the pane as if its process had exited and tells
-    /// the clients attached to its session why. Returns whether a session
-    /// ended.
+    /// lets the process end, since the pane's handle is already gone. Nor
+    /// does a pane kept dead because the process exited first: its pid may
+    /// already name another process. A start that ran nothing because its
+    /// pane had closed needs nothing. A failed start closes the pane as if
+    /// its process had exited and tells the clients attached to its session
+    /// why; a failed respawn keeps the pane dead instead. Returns whether a
+    /// session ended.
     pub(crate) fn pane_started(
         &mut self,
         pane: PaneId,
@@ -120,6 +142,11 @@ impl State {
                     tracing::debug!(%pane, "pane closed before its process started");
                     return false;
                 };
+                found.starting = false;
+                if found.is_dead() {
+                    tracing::debug!(%pane, "pane's process exited before its start was reported");
+                    return false;
+                }
                 found.handle.probe = Some(probe);
                 self.answer_start(pane, Ok(()));
                 false
@@ -132,6 +159,10 @@ impl State {
                 let why = failure(pane, &error);
                 tracing::warn!("{why}");
                 self.answer_start(pane, Err(why.clone()));
+                if self.pane(pane).is_some_and(|found| found.respawned) {
+                    self.keep_unrespawned(pane, &why);
+                    return false;
+                }
                 self.close_unstarted(pane, &why)
             }
         }
@@ -161,21 +192,41 @@ impl State {
             return self.pane_exited(pane);
         }
         let ended = self.pane_exited(pane);
+        self.show_failed_start(clients, why);
+        ended
+    }
+
+    /// Shows `why` a pane did not start to each of `clients`.
+    pub(super) fn show_failed_start(&mut self, clients: Vec<ClientId>, why: &str) {
         for client in clients {
             if let Err(err) = self.display_message(client, why.to_owned()) {
                 tracing::debug!(%client, "failed start not shown: {err}");
             }
         }
-        ended
     }
 
-    /// Closes `pane`, whose process exited. A client owed a reply for its
-    /// start is answered with success first: the exit can arrive before the
-    /// start's result, and only a process that started can exit. Returns
-    /// whether its session ended.
-    pub(crate) fn process_exited(&mut self, pane: PaneId) -> bool {
+    /// Closes `pane`, whose process exited as `exit` says, unless
+    /// `remain-on-exit` keeps it dead. A client owed a reply for its start
+    /// is answered with success first: the exit can arrive before the
+    /// start's result, and only a process that started can exit. A pane
+    /// whose process `respawn-pane` hung up neither closes nor stays dead:
+    /// its new process starts, and the reply owed for the respawn waits for
+    /// that start. Returns whether its session ended.
+    pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
+        tracing::debug!(%pane, ?exit, "pane's process exited");
+        if let Some(launch) = self.respawn_due(pane) {
+            self.end_waits_on_exit(pane);
+            self.start_respawn(pane, launch);
+            return false;
+        }
         self.answer_start(pane, Ok(()));
-        self.pane_exited(pane)
+        match stays(self.config.panes.remain, exit) {
+            Some(dead) => {
+                self.keep_dead(pane, dead);
+                false
+            }
+            None => self.pane_exited(pane),
+        }
     }
 
     /// Takes the queued starts of the panes `wanted` picks, in order,
@@ -229,7 +280,6 @@ mod tests {
     };
     use super::*;
     use crate::command::{Axis, CommandKind, Direction, Outcome};
-    use crate::model::ClientId;
 
     #[test]
     fn new_session_spawns_default_command_with_pane_env() {
@@ -355,18 +405,6 @@ mod tests {
         h.agent_split(8, 0);
     }
 
-    /// The message `client` shows, if any: on its bottom row, or in a box
-    /// when it is too wide for the row.
-    fn message(h: &Harness, client: u64) -> Option<String> {
-        let entry = &h.state.clients[&ClientId(client)];
-        let boxed = entry.floats.shown().map(|s| s.float.content.body.clone());
-        entry
-            .message
-            .as_ref()
-            .map(crate::model::Message::text)
-            .or(boxed)
-    }
-
     /// A [`Harness::viewing`] whose starts are held, with `%1` split off
     /// `%0` left/right, taking focus when `focus`, and both panes fitted.
     fn viewing_a_held_split(focus: bool) -> (Harness, OutboxReceiver) {
@@ -468,7 +506,7 @@ mod tests {
     #[test]
     fn a_start_for_a_pane_that_exited_first_is_dropped() {
         let (mut h, _rx) = viewing_a_held_split(false);
-        assert!(!h.state.process_exited(P1));
+        assert!(!h.state.process_exited(P1, PaneExit::Status(0)));
         assert!(!h.start(P1));
         assert!(h.state.locate(P1).is_none());
     }
@@ -489,12 +527,12 @@ mod tests {
         assert_eq!(h.focus_of(0), (P0, None));
         h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(80, 24))]);
-        let shown = message(&h, 1).unwrap_or_default();
+        let shown = h.shown(1).unwrap_or_default();
         assert!(
             shown.starts_with("%1 did not start: cannot start the pane's process"),
             "{shown}"
         );
-        assert_eq!(message(&h, 2), None);
+        assert_eq!(h.shown(2), None);
         assert_eq!(
             h.split(0, Axis::LeftRight, false),
             P2,
@@ -528,7 +566,7 @@ mod tests {
         assert!(why.starts_with("%0 did not start: "), "{why}");
         let exited = DetachReason::SessionExited;
         assert_eq!(*last, ServerMessage::Detached { reason: exited });
-        assert_eq!(message(&h, 1), None);
+        assert_eq!(h.shown(1), None);
         assert!(h.state.sessions.is_empty());
         h.create(Some("b"));
     }

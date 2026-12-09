@@ -6,6 +6,7 @@ use super::*;
 use crate::command::{Actor, Axis, Command, CommandError, CommandKind};
 use crate::model::AgentId;
 use crate::policy::Denied;
+use crate::testing::config_from;
 
 /// What the CLI refuses to run, and why.
 const NOT_AVAILABLE: &str = "is not available from the command line";
@@ -256,14 +257,26 @@ async fn display_message_t_shows_on_the_targets_session() {
 }
 
 #[tokio::test]
-async fn cli_display_message_without_an_attached_client_errors() {
-    let (rig, viewer, _pane, mut cli) = solo().await;
-    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
-        .await;
-    rig.settle().await;
-    let error = run(&rig, 2, &mut cli, &["display-message", "hello"], None).await;
-    assert_eq!(error.as_deref(), Some("no client attached"));
-    drop(viewer);
+async fn cli_display_panes_takes_the_next_key_of_a_client_of_the_session() {
+    let (rig, _viewer, mut pane, mut cli) = solo().await;
+    let shown = run(&rig, 2, &mut cli, &["display-panes"], None).await;
+    assert_eq!(shown, None);
+    rig.input(1, b"x").await;
+    rig.input(1, b"y").await;
+    assert_eq!(next_write(&mut pane).await, b"y", "the numbers took the x");
+}
+
+#[tokio::test]
+async fn cli_display_message_and_display_panes_without_an_attached_client_error() {
+    for line in [&["display-message", "hello"][..], &["display-panes"]] {
+        let (rig, viewer, _pane, mut cli) = solo().await;
+        rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
+            .await;
+        rig.settle().await;
+        let error = run(&rig, 2, &mut cli, line, None).await;
+        assert_eq!(error.as_deref(), Some("no client attached"), "{line:?}");
+        drop(viewer);
+    }
 }
 
 #[tokio::test]
@@ -391,4 +404,38 @@ async fn cli_kill_pane_takes_a_target() {
     assert_eq!(next_write(&mut f.third).await, b"x");
     let missing = f.run(&["select-window", "-t", "9"], None).await;
     assert_eq!(missing.as_deref(), Some("can't find window: 9"));
+}
+
+/// Checks that nothing has reached `cli` once the state has handled
+/// everything sent so far.
+async fn unanswered(rig: &Rig, cli: &mut OutboxReceiver, why: &str) {
+    rig.settle().await;
+    let answer = cli.try_recv();
+    assert!(answer.is_err(), "{why}: {answer:?}");
+}
+
+#[tokio::test]
+async fn respawn_from_the_command_line_answers_after_the_new_start() {
+    let rig = Rig::start_configured(config_from("[options]\nremain-on-exit = \"on\"\n"));
+    let (_viewer, _first) = rig.create_with_pane().await;
+    rig.send(process_exit(PANE)).await;
+    let mut cli = rig.connect(2, OUTBOX).await;
+    let release = rig.hold_next_spawn();
+    let respawn = |kill: &[&'static str]| {
+        let line = [&["respawn-pane"], kill, &["-t", "%0"]].concat();
+        command(&line, None)
+    };
+    rig.request(2, respawn(&[])).await;
+    unanswered(&rig, &mut cli, "answered before the new start").await;
+    release.send(()).expect("the start is waiting");
+    assert_eq!(result(&mut cli).await, None);
+
+    rig.request(2, respawn(&["-k"])).await;
+    unanswered(&rig, &mut cli, "answered while the old process runs").await;
+    let release = rig.hold_next_spawn();
+    rig.send(process_exit(PANE)).await;
+    unanswered(&rig, &mut cli, "answered at the old process's exit").await;
+    release.send(()).expect("the start is waiting");
+    assert_eq!(result(&mut cli).await, None);
+    assert_eq!(rig.spawns(3).await.len(), 3);
 }

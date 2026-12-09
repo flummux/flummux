@@ -43,7 +43,8 @@ impl State {
     ///
     /// The result is the reply to send, except for a `source-file`, which
     /// replies once the file has been read, and a command that creates a
-    /// pane, which replies once the pane's process has started or failed to.
+    /// pane or starts a new process in one, which replies once that process
+    /// has started or failed to.
     /// A `kill-server`'s reply is queued before the server stops, so it
     /// reaches the client before its connection closes.
     pub(super) fn command_line_request(
@@ -54,7 +55,12 @@ impl State {
     ) -> Option<ServerMessage> {
         let (error, output) = match self.run_command_line(client, args, pane) {
             Ok(Some((Outcome::ReloadQueued, _))) => return None,
-            Ok(Some((Outcome::PaneCreated { pane } | Outcome::WindowCreated { pane, .. }, _))) => {
+            Ok(Some((
+                Outcome::PaneCreated { pane }
+                | Outcome::WindowCreated { pane, .. }
+                | Outcome::PaneRespawned { pane },
+                _,
+            ))) => {
                 self.owe_start_reply(pane, client, StartReply::CommandResult);
                 return None;
             }
@@ -94,7 +100,7 @@ impl State {
             return Err(CommandLineFailure::Refused(name));
         }
         let requester = match binding {
-            Binding::DisplayMessage { print: false, .. } => {
+            Binding::DisplayMessage { print: false, .. } | Binding::DisplayPanes => {
                 let session = self.aim(binding, focus)?.session;
                 let shown_on = self.latest_client_of(session);
                 Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)

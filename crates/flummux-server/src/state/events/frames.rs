@@ -3,9 +3,13 @@
 
 use std::collections::HashMap;
 
-use crate::model::{ClientEntry, ClientId, HostModesSent, SessionId};
-use crate::outbox::Delivery;
-use crate::render::{Look, PaneView, Pulse, View, compose, diff, overlay_float, overlay_message};
+use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
+use crate::outbox::FrameDelivery;
+use crate::render::{
+    Look, Numbered, PaneView, Pulse, View, compose_window, diff, fit_window, overlay_float,
+    overlay_message, overlay_pane_numbers,
+};
+use crate::settings::PickerOptions;
 use crate::state::State;
 
 impl State {
@@ -74,14 +78,49 @@ impl State {
             panes,
             separators: window.visible_separators(),
             active,
+            size: window.layout.size(),
         })
     }
 
-    /// Fits every pane on show to its layout, then sends one round of frames
-    /// to every client that needs one, after the host modes of every client
-    /// that is owed them or that is attached and whose panes on show changed
-    /// whether they want all pointer motion.
+    /// The panes on show in `session`'s active window, only the zoomed pane
+    /// when it is zoomed, each with its number.
+    pub(crate) fn numbered_view(&self, session: SessionId) -> Vec<Numbered> {
+        let Some(window) = self.sessions.get(&session).and_then(Session::active_window) else {
+            return Vec::new();
+        };
+        let numbers = window.numbered_panes(self.config.windows.pane_base_index);
+        window
+            .visible_rects()
+            .into_iter()
+            .filter_map(|(id, rect)| {
+                let &(number, _) = numbers.iter().find(|(_, pane)| *pane == id)?;
+                Some(Numbered {
+                    rect,
+                    number,
+                    active: id == window.active,
+                })
+            })
+            .collect()
+    }
+
+    /// The pane numbers `client` shows over `session`: none unless its
+    /// numbers are up for the window on show.
+    fn numbers_shown(&self, client: ClientId, session: SessionId) -> Vec<Numbered> {
+        let picker = self.clients.get(&client).and_then(|entry| entry.picker);
+        let on_show = self.sessions.get(&session).map(|session| session.active);
+        match picker {
+            Some(picker) if Some(picker.window) == on_show => self.numbered_view(session),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Alerts the clients of each session a bell rang in since the last
+    /// pass, fits every pane on show to its layout, then sends one round of
+    /// frames to every client that needs one, after the host modes of every
+    /// client that is owed them or that is attached and whose panes on show
+    /// changed whether they want all pointer motion.
     fn render_pass(&mut self) {
+        self.deliver_bells();
         self.settle_sizes();
         self.schedule_names();
         let owed: Vec<ClientId> = self
@@ -110,13 +149,14 @@ impl State {
             .collect();
         // One view per session per pass, shared by all its viewers.
         let mut views: HashMap<SessionId, Option<View>> = HashMap::new();
-        let look = self.config.look;
+        let (look, picker) = (self.config.look, self.config.picker);
         for (id, session) in wanted {
+            let numbers = self.numbers_shown(id, session);
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
             };
-            if send_frame(id, client, view, &look) == Delivery::Closed {
+            if send_frame(id, client, view, &look, (&numbers, picker)) == FrameDelivery::Closed {
                 self.gone.push(id);
             }
         }
@@ -126,15 +166,25 @@ impl State {
     }
 }
 
-/// Composes `view` for `client` and offers it the difference from its
-/// last frame.
+/// Composes `view` for `client`, with the pane `numbers` over the window in
+/// the colours `picker` gives, then fits the window to the client and
+/// draws the client's own message and floating box over it, and offers it
+/// the difference from its last frame.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
 /// instead of replaying everything it missed. The replacement is a full
 /// frame: the client never saw the frame it would be diffed against.
-fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) -> Delivery {
-    let mut grid = compose(client.size, view, look);
+fn send_frame(
+    id: ClientId,
+    client: &mut ClientEntry,
+    view: &View,
+    look: &Look,
+    (numbers, picker): (&[Numbered], PickerOptions),
+) -> FrameDelivery {
+    let mut window = compose_window(view, look);
+    overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
+    let (mut grid, offset) = fit_window(window, client.size, look);
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
@@ -151,11 +201,13 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) 
         client.last_frame.as_ref()
     };
     let delivery = client.tx.send_frame(diff(prev, &grid));
-    if delivery == Delivery::Sent {
-        client.last_frame = Some(grid);
-        client.needs_full = false;
-    } else {
+    if delivery == FrameDelivery::Closed {
         tracing::debug!(client = %id, "client already disconnected");
+    } else {
+        client.last_frame = Some(grid);
+        let replaced = delivery == FrameDelivery::Replaced;
+        client.offsets.queue(offset, replaced);
+        client.needs_full = false;
     }
     delivery
 }
@@ -164,9 +216,81 @@ fn send_frame(id: ClientId, client: &mut ClientEntry, view: &View, look: &Look) 
 mod tests {
     use flummux_protocol::Size;
 
+    use flummux_protocol::Color;
+
     use crate::command::Axis;
-    use crate::model::{PaneId, SessionId};
-    use crate::state::harness::{Command, Harness, WindowId, human};
+    use crate::model::{ClientId, PaneId, SessionId};
+    use crate::state::harness::{Command, Harness, WindowId, human, panned};
+
+    /// Renders what changed and returns how many cells of client 1's last
+    /// frame have `colour` as their background.
+    fn painted(h: &mut Harness, colour: Color) -> usize {
+        columns_painted(h, 1, colour).len()
+    }
+
+    /// Renders what changed and returns the column of each cell of client
+    /// `n`'s last frame that has `colour` as its background.
+    fn columns_painted(h: &mut Harness, n: u64, colour: Color) -> Vec<u16> {
+        h.state.render_dirty();
+        let Some(grid) = h.state.clients[&ClientId(n)].last_frame.as_ref() else {
+            return Vec::new();
+        };
+        let columns = (0..grid.size.rows).flat_map(|_| 0..grid.size.cols);
+        let cells = grid.cells.iter().zip(columns);
+        cells
+            .filter_map(|(cell, col)| (cell.bg == colour).then_some(col))
+            .collect()
+    }
+
+    #[test]
+    fn the_numbers_are_drawn_before_the_window_is_fitted() {
+        let (red, blue) = (Color::Indexed(1), Color::Indexed(4));
+        let (mut h, _outboxes) = panned();
+        let numbers = Command::DisplayPanes {
+            client: ClientId(2),
+        };
+        h.run(human(2), numbers).unwrap();
+        let active = columns_painted(&mut h, 2, red);
+        assert_eq!(active.len(), 8, "a big 1 over the active %1");
+        assert!(
+            active.iter().all(|col| (19..=21).contains(col)),
+            "window columns 59 to 61 are client 2's 19 to 21: {active:?}"
+        );
+        assert_eq!(columns_painted(&mut h, 2, blue), [], "%0 is out of view");
+    }
+
+    #[test]
+    fn frames_show_numbers_only_while_the_picker_is_up() {
+        let (red, blue) = (Color::Indexed(1), Color::Indexed(4));
+        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+        assert_eq!(painted(&mut h, red), 0);
+        let numbers = Command::DisplayPanes {
+            client: ClientId(1),
+        };
+        h.run(human(1), numbers).unwrap();
+        assert_eq!(painted(&mut h, red), 12, "a big 0 over the active %0");
+        assert_eq!(painted(&mut h, blue), 8, "a big 1 over %1");
+        let actions = h.state.feed_keys(ClientId(1), b"x");
+        drop(h.state.act_on(ClientId(1), actions));
+        assert_eq!(painted(&mut h, red), 0);
+    }
+
+    #[test]
+    fn a_zoomed_window_numbers_only_the_zoomed_pane_with_its_own_number() {
+        let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
+        h.run(
+            human(1),
+            Command::ZoomPane {
+                window: WindowId(0),
+            },
+        )
+        .unwrap();
+        let [shown] = &h.state.numbered_view(SessionId(0))[..] else {
+            panic!("a zoomed window numbers one pane");
+        };
+        assert_eq!((shown.number, shown.active), (1, true));
+        assert_eq!(shown.rect.size(), Size::new(80, 24));
+    }
 
     #[test]
     fn zoomed_view_is_the_active_pane_over_the_whole_window() {

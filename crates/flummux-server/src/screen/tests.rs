@@ -649,3 +649,9 @@ fn wrap_by_width_keeps_every_character_and_starts_a_row_with_the_spaces_at_a_bre
         }
     }
 }
+
+#[test]
+fn a_screen_counts_the_bells_its_program_rang() {
+    let (s, _) = screen(10, 2, b"\x07");
+    assert_eq!(s.bells(), 1);
+}

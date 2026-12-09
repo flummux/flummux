@@ -45,6 +45,7 @@ impl State {
             .values()
             .filter_map(|c| c.message.as_ref()?.expiry);
         let floats = self.clients.values().filter_map(|c| c.floats.due());
+        let pickers = self.clients.values().filter_map(|c| c.picker?.until);
         let syncs = self
             .sessions
             .values()
@@ -54,6 +55,7 @@ impl State {
         key_timers
             .chain(messages)
             .chain(floats)
+            .chain(pickers)
             .chain(syncs)
             .chain(self.name_deadline())
             .chain(self.pending.next_deadline())

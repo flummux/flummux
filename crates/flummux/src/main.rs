@@ -31,7 +31,8 @@ const NESTING_VAR: &str = command::SERVER_VAR;
 /// What `flummux mcp` says in a build without the `mcp` feature.
 #[cfg(not(feature = "mcp"))]
 const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its default features (or --features mcp) to get it";
-/// The size a session created without a terminal starts with.
+/// The size `new -d` sends, which the server ignores for a session it does
+/// not attach: that starts at `default-size`.
 const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 
 /// A terminal multiplexer.

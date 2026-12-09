@@ -61,6 +61,20 @@ pub(crate) enum Binding {
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
+    /// Start a new process in the pane a `-t` target names, or the active
+    /// pane.
+    RespawnPane {
+        /// The pane; the active one when `None`.
+        target: Option<PaneRef>,
+        /// Whether a process still running there is hung up first (`-k`).
+        kill: bool,
+        /// Where the process starts (`-c`); the pane's last directory when
+        /// `None`.
+        cwd: Option<PathBuf>,
+        /// The command's words: none for the pane's last command, one for a
+        /// shell command line, more for a program and its arguments.
+        words: Vec<String>,
+    },
     /// Close the session a `-t` target names, or the client's.
     KillSession(Option<SessionRef>),
     /// Close the window a `-t` target names, or the client's active one.
@@ -118,6 +132,8 @@ pub(crate) enum Binding {
         /// `list-panes` with the message as its format.
         print: bool,
     },
+    /// Show each pane's number over it on the client's screen.
+    DisplayPanes,
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
@@ -200,6 +216,7 @@ impl Binding {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
             Binding::CapturePane { target, .. }
             | Binding::JoinPane { target, .. }
+            | Binding::RespawnPane { target, .. }
             | Binding::DisplayMessage { target, .. }
             | Binding::Buffer(BufferBinding::Paste { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
@@ -537,7 +554,8 @@ pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming>
 }
 
 /// The command `binding` stands for when `requester` is looking at `focus`,
-/// or `None` for bindings the key handler deals with itself. A binding with a
+/// or `None` for bindings that need the state's settings to become a
+/// command, and those the key handler deals with itself. A binding with a
 /// `-t` target acts on `focus`, so it must already be aimed at the focus its
 /// target names (`State::aim`).
 pub(crate) fn command_for(
@@ -600,6 +618,7 @@ pub(crate) fn command_for(
             client,
             text: DisplayText::format(message.clone(), focus.pane),
         },
+        Binding::DisplayPanes => Command::DisplayPanes { client },
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),
@@ -612,7 +631,8 @@ pub(crate) fn command_for(
         | Binding::SendKeys(_)
         | Binding::IfPaneCommand { .. }
         | Binding::JoinPane { .. }
-        | Binding::Arrange(_) => return None,
+        | Binding::Arrange(_)
+        | Binding::RespawnPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }

@@ -7,6 +7,7 @@
 //! Only the window on show is fitted: a hidden window's panes keep their size
 //! until it is shown.
 
+use flummux_config::WindowSize;
 use flummux_protocol::Size;
 
 use super::State;
@@ -23,9 +24,10 @@ enum Resize {
 /// Hands `pane` the new `size` and commits it, so the screen and the PTY
 /// never disagree. The size travels apart from the pane's input, so it is
 /// never held back by input the pane has not read, and sending it never
-/// waits.
+/// waits. A dead pane's screen is resized whether or not anything still
+/// takes its sizes: a respawn that could not start leaves none to.
 fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
-    if pane.handle.size.send(size).is_err() {
+    if pane.handle.size.send(size).is_err() && !pane.is_dead() {
         tracing::debug!(pane = %pane.id, "pane is gone; not resizing");
         return Resize::Gone;
     }
@@ -38,19 +40,37 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
 }
 
 impl State {
-    /// Fits a session's layouts to the smallest client attached to it, like
-    /// tmux, so every attached terminal can show the whole window, and marks
-    /// it for a full redraw when that changes its size. The panes of its
-    /// active window are fitted at the next render, those of a hidden window
-    /// when it is next shown. Unchanged when nobody is attached, so the panes
-    /// keep their last good size.
+    /// The size of a session created without a client to fit
+    /// (`default-size`).
+    pub(crate) fn default_size(&self) -> Size {
+        self.config.sizing.default
+    }
+
+    /// The size the clients attached to session `id` give it under
+    /// `window-size`: the smallest or the largest of them per dimension, so
+    /// under `smallest`, the default, every attached terminal can show the
+    /// whole window, or the size of the one used last. `None` under `manual`
+    /// and when nobody is attached.
+    fn fitted_size(&self, id: SessionId) -> Option<Size> {
+        let attached = self.clients.iter().filter(|(_, c)| c.attached == Some(id));
+        match self.config.sizing.mode {
+            WindowSize::Smallest => attached.map(|(_, c)| c.size).reduce(Size::min),
+            WindowSize::Largest => attached.map(|(_, c)| c.size).reduce(Size::max),
+            WindowSize::Latest => attached
+                .max_by_key(|(client, c)| (c.touched, **client))
+                .map(|(_, c)| c.size),
+            WindowSize::Manual => None,
+        }
+    }
+
+    /// Fits a session's layouts to the size its attached clients give it
+    /// ([`State::fitted_size`]), and marks it for a full redraw when that
+    /// changes its size. The panes of its active window are fitted at the
+    /// next render, those of a hidden window when it is next shown.
+    /// Unchanged when nobody is attached, so the panes keep their last good
+    /// size, and under `manual`.
     pub(super) fn recompute_size(&mut self, id: SessionId) {
-        let size = self
-            .clients
-            .values()
-            .filter(|c| c.attached == Some(id))
-            .map(|c| c.size)
-            .reduce(Size::min);
+        let size = self.fitted_size(id);
         let (Some(size), Some(session)) = (size, self.sessions.get_mut(&id)) else {
             return;
         };
@@ -102,16 +122,21 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use flummux_config::Options;
     use flummux_protocol::ServerMessage;
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, PaneRequest, WindowId, drain, human, side_by_side,
+        Command, Harness, INPUT_BACKLOG, P0, P1, PaneRequest, WindowId, drain, human, side_by_side,
         type_into,
     };
     use super::*;
-    use crate::command::{Outcome, WindowTarget};
+    use crate::command::{Axis, Outcome, WindowTarget};
     use crate::model::{ClientId, PaneId};
+    use crate::outbox::OutboxReceiver;
     use crate::screen::new_screen;
+    use crate::testing::config_from;
 
     const SMALL: Size = Size { cols: 30, rows: 5 };
     /// What a pane was told when it was told nothing.
@@ -262,6 +287,181 @@ mod tests {
         assert!(matches!(h.resize(1, SMALL), Ok(Outcome::Resized)));
         h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(SMALL)]);
+    }
+
+    /// Under the options `edit` sets, clients 1 (80x24) and 2 (100x10), in
+    /// that order, attached to session `a` (`$0`).
+    fn viewed_by_two(edit: impl FnOnce(&mut Options)) -> (Harness, [OutboxReceiver; 2]) {
+        Harness::viewed_by(edit, [Size::new(80, 24), Size::new(100, 10)])
+    }
+
+    /// The sizes of sessions `$0` and `$1`.
+    fn both_sizes(h: &Harness) -> [Size; 2] {
+        [h.session(0).size, h.session(1).size]
+    }
+
+    #[test]
+    fn each_window_size_fits_a_session_to_its_clients() {
+        let fitted = [
+            (WindowSize::Smallest, Size::new(80, 10)),
+            (WindowSize::Largest, Size::new(100, 24)),
+            (WindowSize::Latest, Size::new(100, 10)),
+            (WindowSize::Manual, Size::new(80, 24)),
+        ];
+        for (mode, size) in fitted {
+            let (h, _outboxes) = viewed_by_two(|o| o.window_size = mode);
+            assert_eq!(h.session(0).size, size, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn largest_takes_the_largest_per_dimension() {
+        let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Largest);
+        h.settle();
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(100, 24))]);
+        h.detach(2);
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+    }
+
+    #[test]
+    fn latest_follows_the_client_used_last() {
+        let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Latest);
+        h.state.client_input(ClientId(1), b"x");
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+        h.state.client_input(ClientId(2), b"x");
+        assert_eq!(h.session(0).size, Size::new(100, 10));
+        h.resize(1, Size::new(90, 20)).unwrap();
+        assert_eq!(h.session(0).size, Size::new(100, 10), "a resize is no use");
+        h.state.client_input(ClientId(1), b"x");
+        assert_eq!(h.session(0).size, Size::new(90, 20));
+        h.resize(1, SMALL).unwrap();
+        assert_eq!(h.session(0).size, SMALL, "the latest client's resize");
+    }
+
+    #[test]
+    fn latest_places_a_click_before_it_refits_the_window() {
+        let (mut h, _outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Latest;
+            o.mouse = true;
+        });
+        h.state.client_input(ClientId(1), b"x");
+        h.split(0, Axis::LeftRight, false);
+        h.settle();
+        h.state.client_input(ClientId(2), b"\x1b[<0;46;3M");
+        assert_eq!(h.focus_of(0).0, P1, "column 45 showed %1");
+        assert_eq!(h.session(0).size, Size::new(100, 10));
+    }
+
+    /// Client 2's reads, one after another, named, and whether they are a
+    /// use of it: a key, the prefix, a paste or a mouse button is; a focus
+    /// report, pointer motion with no button held and bytes not yet decoded
+    /// are not.
+    const USES: &[(&str, &[&[u8]], bool)] = &[
+        ("a key", &[b"x"], true),
+        ("the prefix", &[b"\x02"], true),
+        ("a paste", &[b"\x1b[200~hi\x1b[201~"], true),
+        ("a button press", &[b"\x1b[<0;5;5M"], true),
+        ("a button release", &[b"\x1b[<0;5;5m"], true),
+        ("a wheel turn", &[b"\x1b[<64;5;5M"], true),
+        ("a focus report", &[b"\x1b[O"], false),
+        ("pointer motion", &[b"\x1b[<35;5;5M"], false),
+        ("reports only", &[b"\x1b[O\x1b[I\x1b[<35;5;5M"], false),
+        ("the prefix and a report", &[b"\x02\x1b[I"], true),
+        ("a report and a key", &[b"\x1b[Ix"], true),
+        ("a lone Escape", &[b"\x1b"], false),
+        ("a focus report in two reads", &[b"\x1b", b"[O"], false),
+        (
+            "a focus report in three reads",
+            &[b"\x1b", b"[", b"O"],
+            false,
+        ),
+        ("motion in two reads", &[b"\x1b[<35;5", b";5M"], false),
+        ("a press in two reads", &[b"\x1b[<0;5", b";5M"], true),
+        ("a key in two reads", &[b"\x1b[", b"A"], true),
+        ("an Escape and a key in two reads", &[b"\x1b", b"x"], true),
+    ];
+
+    /// Clients 1 and 2 under `window-size = "latest"` with mouse and focus
+    /// reports on, client 1 the one used last.
+    fn latest_used_by_client_1() -> (Harness, [OutboxReceiver; 2]) {
+        let (mut h, outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Latest;
+            o.focus_events = true;
+            o.mouse = true;
+        });
+        h.state.client_input(ClientId(1), b"x");
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+        (h, outboxes)
+    }
+
+    #[test]
+    fn latest_follows_a_client_only_once_it_is_used() {
+        let wrong: Vec<_> = USES
+            .iter()
+            .filter(|&&(_, reads, used)| {
+                let (mut h, _outboxes) = latest_used_by_client_1();
+                for read in reads {
+                    h.state.client_input(ClientId(2), read);
+                }
+                let followed = h.session(0).size == Size::new(100, 10);
+                followed != used
+            })
+            .map(|(name, ..)| name)
+            .collect();
+        assert_eq!(wrong, [] as [&&str; 0]);
+    }
+
+    #[test]
+    fn latest_follows_bytes_held_once_their_deadline_makes_them_a_key() {
+        let (mut h, _outboxes) = latest_used_by_client_1();
+        h.state.client_input(ClientId(2), b"\x1b");
+        h.clock.advance(Duration::from_secs(1));
+        h.state.act_on_due_keys();
+        assert_eq!(h.session(0).size, Size::new(100, 10), "an Escape typed");
+    }
+
+    #[test]
+    fn latest_follows_bytes_held_once_a_reload_hands_them_on() {
+        for (read, used) in [(&b"\x1b"[..], true), (b"\x1b[I", false)] {
+            let (mut h, _outboxes) = latest_used_by_client_1();
+            h.state.client_input(ClientId(2), read);
+            let config = h.state.config.clone();
+            h.state.apply_config(config);
+            let followed = h.session(0).size == Size::new(100, 10);
+            assert_eq!(followed, used, "{read:?}");
+        }
+    }
+
+    #[test]
+    fn manual_never_follows_clients() {
+        let (mut h, _outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Manual;
+            o.default_size = "100x30".into();
+        });
+        assert_eq!(h.session(0).size, Size::new(100, 30), "created at 80x24");
+        h.resize(1, SMALL).unwrap();
+        h.state.client_input(ClientId(1), b"x");
+        h.detach(2);
+        assert_eq!(h.session(0).size, Size::new(100, 30));
+        h.settle();
+        assert_eq!(h.pane(0).size, Size::new(100, 30));
+    }
+
+    #[test]
+    fn a_reload_that_changes_window_size_refits_every_session() {
+        let (mut h, _outboxes) = viewed_by_two(|_| {});
+        let _more = [h.client(3, 70, 20), h.client(4, 40, 40)];
+        h.create(Some("b"));
+        h.attach(3, Some("b")).unwrap();
+        h.attach(4, Some("b")).unwrap();
+        let smallest = [Size::new(80, 10), Size::new(40, 20)];
+        assert_eq!(both_sizes(&h), smallest);
+        h.state
+            .apply_config(config_from("[options]\nwindow-size = \"largest\"\n"));
+        assert_eq!(both_sizes(&h), [Size::new(100, 24), Size::new(70, 40)]);
+        assert!(h.state.clients[&ClientId(1)].needs_full);
+        h.state.apply_config(config_from(""));
+        assert_eq!(both_sizes(&h), smallest);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use flummux_protocol::Size;
 
 use crate::format::{Format, Variable};
-use crate::model::{AgentId, PaneId, SessionId, WindowId};
+use crate::model::{AgentId, PaneExit, PaneId, SessionId, WindowId};
 
 /// The fields of a [`PaneRow`] that cost a system call per pane, which a
 /// pane listing fills in only when asked. Every other field is read from
@@ -79,8 +79,9 @@ pub struct PaneRow {
     pub window: WindowRow,
     /// The pane's id.
     pub id: PaneId,
-    /// The pane's position in the window's layout order, from 0.
-    pub index: usize,
+    /// The pane's number: its position in the window's layout order, counted
+    /// from `pane-base-index`.
+    pub index: u32,
     /// Whether the pane is its window's active pane.
     pub active: bool,
     /// The size the pane's program and screen last accepted.
@@ -96,6 +97,9 @@ pub struct PaneRow {
     pub title: String,
     /// The agent that created the pane; `None` for a person's pane.
     pub owner: Option<AgentId>,
+    /// How the pane's process ended, once it has and `remain-on-exit` kept
+    /// the pane; `None` while it runs or starts.
+    pub exit: Option<PaneExit>,
 }
 
 /// One paste buffer, as a listing describes it.

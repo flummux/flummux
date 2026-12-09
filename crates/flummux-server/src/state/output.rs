@@ -63,6 +63,12 @@ impl State {
             .map_or(0, |b| b.bytes.len() - b.fed)
     }
 
+    /// Drops the output of `pane` read and not yet fed, letting its reader
+    /// read again.
+    pub(super) fn drop_backlog(&mut self, pane: PaneId) {
+        self.backlogs.retain(|backlog| backlog.pane != pane);
+    }
+
     /// Whether any pane has output waiting for a turn.
     pub(crate) fn has_backlog(&self) -> bool {
         !self.backlogs.is_empty()
@@ -104,9 +110,11 @@ impl State {
         window.name_stale |= pane == window.active;
         let target = window.panes.get_mut(&pane)?;
         let epoch = target.screen.sync_epoch();
+        let bells = target.screen.bells();
         let fed = target.screen.feed_within(bytes, budget);
         let clipboard = target.screen.take_clipboard();
         let named = target.screen.take_window_name();
+        let rang = target.screen.bells() != bells;
         let held = target.screen.sync_open();
         let began = target.screen.sync_epoch() != epoch;
         target.sync_since = match target.sync_since {
@@ -140,6 +148,9 @@ impl State {
         }
         if let Some(name) = named {
             self.program_named(loc.window, &name);
+        }
+        if rang {
+            self.rang(loc);
         }
         Some(fed.consumed)
     }

@@ -85,9 +85,15 @@ pub enum Outcome {
     },
     /// A pane was moved beside another.
     PaneJoined,
+    /// A pane's new process was queued to start: at once for a pane whose
+    /// process had exited, else once the hung-up process has exited.
+    PaneRespawned {
+        /// The pane.
+        pane: PaneId,
+    },
     /// A pane's view was moved.
     PaneScrolled,
-    /// A message was put on a client's screen.
+    /// A message, or the pane numbers, was put on a client's screen.
     MessageShown,
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.
@@ -264,6 +270,17 @@ pub enum CommandError {
     /// The pane's input backlog has no room for the write.
     #[error("pane {0} is busy")]
     PaneBusy(PaneId),
+    /// The pane's process has exited and the pane was kept: nothing reads
+    /// what is typed into it.
+    #[error("pane {0} is dead")]
+    PaneDead(PaneId),
+    /// A respawn without `kill` of a pane whose process runs.
+    #[error("pane {0} is still running")]
+    PaneStillRunning(PaneId),
+    /// The pane's process has not started yet, or a respawn is waiting for
+    /// its old process to exit.
+    #[error("pane {0} has not started yet")]
+    PaneStarting(PaneId),
     /// `source-file` named no file and the server has none of its own.
     #[error("no config file to reload")]
     NoConfigFile,

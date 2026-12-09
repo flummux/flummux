@@ -31,8 +31,9 @@ pub(crate) struct Params {
 
 impl Tool for NewSession {
     const NAME: &'static str = "new-session";
-    const DESCRIPTION: &'static str = "Starts a new flummux session, detached, at 80 columns by 24 \
-        rows, like tmux `new-session -d`. Returns the new ids, like {\"session\": \"$1\", \
+    const DESCRIPTION: &'static str = "Starts a new flummux session, detached, at the size the \
+        `default-size` option sets (80 columns by 24 rows unless configured), like tmux \
+        `new-session -d`. Returns the new ids, like {\"session\": \"$1\", \
         \"window\": \"@4\", \"pane\": \"%6\"}. Kind session.new: allowed by default.";
     const REPLY: ReplyKind = ReplyKind::SessionCreated;
     const HINTS: Hints = Hints::DESTROYS;

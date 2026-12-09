@@ -114,8 +114,9 @@ command_kinds! {
     BreakPane => "pane.break", OwnPanes;
     /// [`Command::ScrollPane`].
     ScrollPane => "pane.scroll", OwnPanes;
-    /// [`Command::DisplayMessage`].
-    DisplayMessage => "client.message", Dangerous;
+    /// Drawing on a client's screen: [`Command::DisplayMessage`] and
+    /// [`Command::DisplayPanes`].
+    DisplayMessage(DisplayMessage, DisplayPanes) => "client.message", Dangerous;
     /// [`Command::SourceFile`].
     SourceFile => "config.reload", ConfirmOnly;
     /// [`Command::KillSession`].
@@ -151,6 +152,8 @@ command_kinds! {
     WindowLayout(SelectLayout, RotateWindow) => "window.layout", OwnPanes;
     /// [`Command::SwapPane`].
     SwapPane => "pane.swap", OwnPanes;
+    /// [`Command::RespawnPane`].
+    RespawnPane => "pane.respawn", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -408,6 +411,10 @@ mod tests {
             text: String::new().into(),
         };
         assert_eq!(message.kind(), CommandKind::DisplayMessage);
+        let numbers = Command::DisplayPanes {
+            client: ClientId(1),
+        };
+        assert_eq!(numbers.kind(), CommandKind::DisplayMessage);
         let reload = Command::SourceFile {
             path: None,
             requester: None,
@@ -449,6 +456,19 @@ mod tests {
         };
         assert_eq!(capture.kind(), CommandKind::CapturePane);
         assert_eq!(capture.focus_kinds(), []);
+    }
+
+    #[test]
+    fn respawn_is_its_own_kind() {
+        let respawn = Command::RespawnPane {
+            pane: PaneId(0),
+            kill: true,
+            command: None,
+            cwd: None,
+        };
+        assert_eq!(respawn.kind(), CommandKind::RespawnPane);
+        assert_eq!(respawn.focus_kinds(), []);
+        assert_eq!(CommandKind::RespawnPane.to_string(), "pane.respawn");
     }
 
     #[test]

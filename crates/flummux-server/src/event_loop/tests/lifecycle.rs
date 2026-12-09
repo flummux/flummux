@@ -4,8 +4,7 @@ use super::*;
 async fn pane_exit_detaches_with_session_exited_and_loop_ends_when_empty() {
     let rig = Rig::start();
     let mut rx = rig.create(1).await;
-    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
-        .await;
+    rig.send(process_exit(PANE)).await;
     let reason = DetachReason::SessionExited;
     assert_eq!(recv(&mut rx).await, ServerMessage::Detached { reason });
     // The client is still connected, so the loop is still running.
@@ -19,8 +18,7 @@ async fn closed_outbox_is_treated_as_client_gone() {
     // Rendering finds the outbox closed and forgets the client, so ending
     // the session leaves nothing and the loop returns.
     rig.output(b"x").await;
-    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
-        .await;
+    rig.send(process_exit(PANE)).await;
     rig.ends().await;
 }
 
@@ -55,7 +53,7 @@ async fn assert_new_client_reply(rig: &Rig, n: u64, msg: ClientMessage, reply: S
 
 #[tokio::test]
 async fn stalled_client_is_dropped_when_its_session_exits() {
-    stalled_client_after(StateMsg::Pane(PaneEvent::Exited { pane: PANE })).await;
+    stalled_client_after(process_exit(PANE)).await;
 }
 
 #[tokio::test]
@@ -76,8 +74,7 @@ async fn a_frame_waiting_when_the_session_ends_comes_before_detached() {
     rig.settle().await;
     rig.output(b"x").await;
     rig.settle().await;
-    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
-        .await;
+    rig.send(process_exit(PANE)).await;
     rig.settle().await;
     let told = queued(&mut rx);
     let (latest, rest) = waiting_frame(&told);
@@ -126,8 +123,7 @@ async fn pending_connection_keeps_an_emptied_server_alive() {
     let rig = Rig::start();
     let guard = rig.pending.enter(&rig.tx);
     let _rx = rig.create(1).await;
-    rig.send(StateMsg::Pane(PaneEvent::Exited { pane: PANE }))
-        .await;
+    rig.send(process_exit(PANE)).await;
     rig.send(StateMsg::ClientGone {
         client: ClientId(1),
     })

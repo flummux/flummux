@@ -354,6 +354,20 @@ pub enum Command {
         /// window its session's active window.
         focus: bool,
     },
+    /// Start a new process in a pane: one whose process has exited, or, with
+    /// `kill`, one whose process runs, hanging that process up first. The
+    /// pane keeps its id, size and place, and gets a fresh screen.
+    RespawnPane {
+        /// The pane to start the process in.
+        pane: PaneId,
+        /// Whether a process that still runs is hung up first, rather than
+        /// the respawn refused.
+        kill: bool,
+        /// The program and arguments, as run; the pane's last when `None`.
+        command: Option<Vec<String>>,
+        /// The working directory; the pane's last when `None`.
+        cwd: Option<PathBuf>,
+    },
     /// Move what a pane shows back into its history, or forward again. Only
     /// the view moves; the pane's program notices nothing.
     ScrollPane {
@@ -370,6 +384,13 @@ pub enum Command {
         client: ClientId,
         /// What it says.
         text: DisplayText,
+    },
+    /// Show the number of each pane on show over it on a client's screen,
+    /// until `display-panes-time` passes or the client types a key. A single
+    /// digit typed picks the pane with that number.
+    DisplayPanes {
+        /// The client that shows them.
+        client: ClientId,
     },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.

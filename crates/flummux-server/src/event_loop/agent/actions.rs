@@ -1,8 +1,9 @@
 //! The action requests an agent sends (issue #16): splitting, creating,
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
-//! renaming panes, windows and sessions, showing a message, detaching clients,
-//! stopping the server and sourcing a file. Each maps to the [`Command`] it
-//! stands for, and its outcome to the reply the agent gets.
+//! renaming panes, windows and sessions, respawning a pane, showing a
+//! message, detaching clients, stopping the server and sourcing a file. Each
+//! maps to the [`Command`] it stands for, and its outcome to the reply the
+//! agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
@@ -101,6 +102,7 @@ fn command(
             ScrollPane => pane_id(pane), lines;
             BreakPane => pane_id(pane), focus;
             KillPane => pane_id(pane);
+            RespawnPane => pane_id(pane), kill, command, cwd;
             KillSession => session_id(session);
             KillWindow => window_id(window);
             RenameSession => session_id(session), name;
@@ -116,7 +118,7 @@ fn command(
                 focus,
             } => pane_id(pane).map(|pane| create::split(pane, axis, command, cwd, focus)),
             AgentRequest::NewSession { name, command, cwd } => {
-                Ok(create::new_session(name, command, cwd))
+                Ok(create::new_session(name, command, cwd, state.default_size()))
             }
             AgentRequest::NewWindow {
                 session,
@@ -177,7 +179,8 @@ fn command(
 fn relative_cwd(request: &AgentRequest) -> Option<Reply> {
     let (AgentRequest::SplitPane { cwd: Some(cwd), .. }
     | AgentRequest::NewSession { cwd: Some(cwd), .. }
-    | AgentRequest::NewWindow { cwd: Some(cwd), .. }) = request
+    | AgentRequest::NewWindow { cwd: Some(cwd), .. }
+    | AgentRequest::RespawnPane { cwd: Some(cwd), .. }) = request
     else {
         return None;
     };
@@ -265,8 +268,9 @@ fn reply(
 /// The reply to `outcome` from a command of `kind` on `target`.
 ///
 /// A creating kind (split, new session, new window, break) is answered only
-/// with the outcome that carries its ids, and a source-file, which runs only
-/// once the user confirms it, only once its reload is queued, and then late,
+/// with the outcome that carries its ids, a respawn only once its pane's new
+/// process has started, and a source-file, which runs only once the user
+/// confirms it, only once its reload is queued, and then late,
 /// when the file has been applied or has failed; any other outcome gets
 /// `None`. The other actions have nothing to tell but that they
 /// happened, so any outcome of theirs is answered `Done`. A kind that is not
@@ -296,6 +300,9 @@ fn reply_to(
                 pane: pane.0,
             };
             Reply::Later(Start::agent(pane, reply))
+        }
+        (CommandKind::RespawnPane, &Outcome::PaneRespawned { pane }) => {
+            Reply::Later(Start::agent(pane, AgentReply::Done))
         }
         (CommandKind::BreakPane, &Outcome::PaneBroken { window }) => {
             let Some(CommandTarget::Pane(pane)) = target else {

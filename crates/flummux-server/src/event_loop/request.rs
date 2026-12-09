@@ -13,7 +13,7 @@ use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::outbox;
 use crate::pty::PaneEvent;
-use crate::state::{StartReply, State};
+use crate::state::{Pick, StartReply, State};
 
 /// [`Flow::Removed`] when a session `ended`, else [`Flow::Continue`].
 fn removed_if(ended: bool) -> Flow {
@@ -98,8 +98,8 @@ impl State {
                 self.pane_read(pane, bytes, next);
                 Flow::Continue
             }
-            StateMsg::Pane(PaneEvent::Exited { pane }) => {
-                removed_if(self.tracking_focus(|state| state.process_exited(pane)))
+            StateMsg::Pane(PaneEvent::Exited { pane, exit }) => {
+                removed_if(self.tracking_focus(|state| state.process_exited(pane, exit)))
             }
             StateMsg::PaneStarted { pane, result } => {
                 removed_if(self.tracking_focus(|state| state.pane_started(pane, result)))
@@ -205,10 +205,11 @@ impl State {
         }
     }
 
-    /// Creates a session and, if asked, attaches the client to it. The reply
-    /// is `Attached`, at once, when attaching. Otherwise the client is owed
-    /// `SessionCreated`, or the error, once the session's first pane has
-    /// started or failed to.
+    /// Creates a session and, if asked, attaches the client to it. The
+    /// session starts at the client's `size` when attaching, else at
+    /// `default-size`. The reply is `Attached`, at once, when attaching.
+    /// Otherwise the client is owed `SessionCreated`, or the error, once the
+    /// session's first pane has started or failed to.
     fn new_session_request(
         &mut self,
         client: ClientId,
@@ -223,7 +224,7 @@ impl State {
             name,
             command,
             cwd,
-            size,
+            size: if attach { size } else { self.default_size() },
         };
         let outcome = self.dispatch(&human(client), cmd)?;
         let Outcome::SessionCreated {
@@ -255,20 +256,29 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Takes down the messages and floating boxes whose time is up, acts on
-    /// every Escape the clients held that is now due, as if it had just been
-    /// typed, and ends every pending reply that is due.
+    /// Takes down the messages, floating boxes and pane numbers whose time
+    /// is up, acts on every Escape the clients held that is now due, as if it
+    /// had just been typed, and ends every pending reply that is due.
     fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_floats();
         self.rename_due();
+        self.expire_pickers();
         self.expire_syncs();
+        self.act_on_due_keys();
+        self.settle_due();
+    }
+
+    /// Acts on every key the clients held that is now due, as
+    /// [`State::input`] acts on a read, fitting each client's session to it
+    /// afterwards under `window-size = "latest"`.
+    pub(crate) fn act_on_due_keys(&mut self) {
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
                 tracing::debug!(%client, "key press failed: {err}");
             }
+            self.fit_to_latest(client);
         }
-        self.settle_due();
     }
 
     /// Decodes and acts on one read of `client`'s input. The read is decoded
@@ -277,7 +287,10 @@ impl State {
     /// table the client is then in. A read that held a paste, or began inside
     /// one, never lets a key in it answer or close a box, however it is
     /// split, and once its typing ends a box that takes a line of text, the
-    /// keys after it in every part are swallowed.
+    /// keys after it in every part are swallowed. Under
+    /// `window-size = "latest"` its session is fitted to it only once every
+    /// part has been acted on: a click is placed in the layout the client
+    /// was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
@@ -292,6 +305,7 @@ impl State {
                 break;
             }
         }
+        self.fit_to_latest(client);
     }
 
     /// Acts on what `client`'s input decoded to, in order, as one read.
@@ -331,18 +345,9 @@ impl State {
             if self.float_takes(client, &action, read) {
                 continue;
             }
-            if let InputAction::Mouse(event) = action {
-                self.mouse(client, event);
+            let Some((is_key, result)) = self.run_action(client, focus, action) else {
                 continue;
-            }
-            if let InputAction::Focus(gained) = action {
-                self.host_focus(client, gained);
-                continue;
-            }
-            let is_key = matches!(action, InputAction::Key { .. });
-            let result = self
-                .command_for_action(client, focus, action)
-                .and_then(|key_action| self.run_key_action(client, key_action));
+            };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
             let Err(err) = result else {
@@ -370,6 +375,42 @@ impl State {
             return Err(err);
         }
         lost.map_or(Ok(()), Err)
+    }
+
+    /// Runs `action` of `client`, who is looking at `focus`: the pane
+    /// numbers on its screen take it first, then a mouse or focus report is
+    /// handled, and anything else does what it stands for. Returns whether
+    /// it counts as a key, with the result of what it did; `None` when it
+    /// did nothing. A digit that picked a pane counts as a key.
+    fn run_action(
+        &mut self,
+        client: ClientId,
+        focus: Focus,
+        action: InputAction,
+    ) -> Option<(bool, Result<(), CommandError>)> {
+        if let Some(pick) = self.picker_takes(client, &action) {
+            let Pick::Pane(cmd) = pick else {
+                return None;
+            };
+            return Some((true, self.dispatch(&human(client), cmd).map(|_| ())));
+        }
+        match action {
+            InputAction::Mouse(event) => {
+                self.mouse(client, event);
+                None
+            }
+            InputAction::Focus(gained) => {
+                self.host_focus(client, gained);
+                None
+            }
+            action => {
+                let is_key = matches!(action, InputAction::Key { .. });
+                let result = self
+                    .command_for_action(client, focus, action)
+                    .and_then(|key_action| self.run_key_action(client, key_action));
+                Some((is_key, result))
+            }
+        }
     }
 
     /// Does `action` for `client`: runs the command or opens the prompt.
@@ -470,6 +511,7 @@ impl State {
                 focus: *select,
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
+            Binding::RespawnPane { .. } => self.respawn_command(binding, focus),
             binding => command_for(binding, requester, focus),
         })
     }

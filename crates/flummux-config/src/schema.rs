@@ -91,6 +91,32 @@ pub struct Options {
     /// The format of the terminal title while `set-titles` is on, for the
     /// client's current pane.
     pub set_titles_string: String,
+    /// What happens to a pane whose process exits: it closes, or it stays,
+    /// showing how the process ended.
+    pub remain_on_exit: RemainOnExit,
+    /// Which windows' bells alert the clients viewing their session.
+    pub bell_action: BellAction,
+    /// How a bell alerts a client: a bell on the host terminal, a message,
+    /// or both.
+    pub visual_bell: VisualBell,
+    /// The number of a window's first pane in layout order, as `pane_index`
+    /// shows it. At most 2147483647.
+    pub pane_base_index: u32,
+    /// Milliseconds `display-panes` shows the pane numbers unless a key is
+    /// typed first; 0 keeps them until a key is typed.
+    pub display_panes_time: u32,
+    /// Colour of the numbers `display-panes` shows over panes other than the
+    /// active one.
+    pub display_panes_colour: String,
+    /// Colour of the number `display-panes` shows over the active pane.
+    pub display_panes_active_colour: String,
+    /// Size of a session created without a client to fit, as `COLSxROWS`.
+    pub default_size: String,
+    /// Which of a session's attached clients its size follows.
+    pub window_size: WindowSize,
+    /// Whether a window is sized only by the clients that show it; flummux
+    /// always does so, and `false` is refused.
+    pub aggressive_resize: bool,
 }
 
 impl Default for Options {
@@ -123,6 +149,16 @@ impl Default for Options {
             set_titles: false,
             set_titles_string: "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
                 .into(),
+            remain_on_exit: RemainOnExit::Off,
+            bell_action: BellAction::Any,
+            visual_bell: VisualBell::Off,
+            pane_base_index: 0,
+            display_panes_time: 1000,
+            display_panes_colour: "blue".into(),
+            display_panes_active_colour: "red".into(),
+            default_size: "80x24".into(),
+            window_size: WindowSize::Smallest,
+            aggressive_resize: true,
         }
     }
 }
@@ -139,6 +175,65 @@ pub enum BorderLines {
     Heavy,
     /// ASCII `|-+`.
     Simple,
+}
+
+/// Whether a pane stays once its process exits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RemainOnExit {
+    /// The pane closes.
+    Off,
+    /// The pane stays.
+    On,
+    /// The pane stays unless the process exited with status 0.
+    Failed,
+    /// The pane stays, and a key typed into it closes it.
+    Key,
+    /// As `Failed`, and a key typed into the pane closes it.
+    FailedKey,
+}
+
+/// Which windows' bells alert the clients viewing their session, judged
+/// against the session's active window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BellAction {
+    /// Every window's.
+    Any,
+    /// No window's: bells are dropped.
+    #[serde(rename = "none")]
+    Ignored,
+    /// The active window's only.
+    Current,
+    /// Every window's but the active one's.
+    Other,
+}
+
+/// How a bell alerts a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VisualBell {
+    /// A bell on the host terminal.
+    Off,
+    /// A message on the client's bottom row instead.
+    On,
+    /// Both.
+    Both,
+}
+
+/// Which of a session's attached clients its size follows, per dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowSize {
+    /// The smallest of them, so every client shows the whole window.
+    Smallest,
+    /// The largest of them.
+    Largest,
+    /// The one used (a key, a paste or a mouse button) or attached most
+    /// recently.
+    Latest,
+    /// None: the session keeps the size it was created at.
+    Manual,
 }
 
 /// One effect of the pane highlight pulse.
