@@ -116,3 +116,23 @@ fn a_key_begun_before_the_base_changes_ends_in_the_table_it_began_in() {
     d.set_base(TableId::ROOT);
     assert_eq!(d.feed(b"A", ms(1), &keys), [key_in("Up", VI)]);
 }
+
+#[test]
+fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
+    assert_eq!(d.feed(b"[z", ms(21), &keys), [], "nothing reaches the pane");
+
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
+    );
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
+    assert_eq!(d.feed(b"[j", ms(21), &keys), [key_in("[", VI), key_in("j", VI)]);
+}

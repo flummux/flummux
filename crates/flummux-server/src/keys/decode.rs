@@ -574,13 +574,21 @@ impl PrefixDecoder {
         }
     }
 
-    /// Gives the pane the bytes of a start bracket held after its `ESC`
-    /// ended as a key, `seen` bytes into the bracket, which did not complete.
+    /// Gives back the bytes of a start bracket held after its `ESC` ended
+    /// as a key, `seen` bytes into the bracket, which did not complete: to
+    /// the pane under the root table, and as keys of any other base table,
+    /// which never types into the pane.
     fn release_owed(&mut self, seen: usize, out: &mut Output<'_>) {
         self.start_owed = false;
         self.start_held = false;
-        out.forward
-            .extend_from_slice(PASTE_START.get(1..seen).unwrap_or_default());
+        let owed = PASTE_START.get(1..seen).unwrap_or_default();
+        if self.base == TableId::ROOT {
+            out.forward.extend_from_slice(owed);
+        } else {
+            for &byte in owed {
+                self.normal(byte, out);
+            }
+        }
     }
 
     fn repeat(&mut self, until: Instant, table: TableId, byte: u8, out: &mut Output<'_>) {
