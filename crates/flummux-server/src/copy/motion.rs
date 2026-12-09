@@ -22,13 +22,15 @@ pub enum Motion {
     BackToIndentation,
     /// The start of the next word.
     NextWord,
-    /// The end of the next word.
+    /// The end of the next word; under emacs keys, of the word under the
+    /// cursor, if any.
     NextWordEnd,
     /// The start of this or the previous word.
     PreviousWord,
     /// The start of the next run of characters that are not blank.
     NextSpace,
-    /// The end of the next run of characters that are not blank.
+    /// The end of the next run of characters that are not blank; under
+    /// emacs keys, of the run under the cursor, if any.
     NextSpaceEnd,
     /// The start of this or the previous run of characters that are not
     /// blank.

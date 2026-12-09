@@ -56,18 +56,23 @@ impl CopyMode {
     }
 
     /// Moves to the start of the next run (`to_end` false) or to the end of
-    /// the next run that is not blank: on its last cell under vi keys, one
-    /// past it under emacs keys.
+    /// a run that is not blank: under vi keys, on the last cell of the next
+    /// one; under emacs keys, one past the last cell of the one under the
+    /// cursor, or of the next one from a blank.
     pub(super) fn word_forward(&mut self, classes: Classes<'_>, to_end: bool, ctx: &Ctx<'_>) {
         let from = self.cursor;
         let to = if to_end {
-            let Some(next) = self.step(from, true) else {
+            let next = match ctx.keys {
+                ModeKeys::Vi => self.step(from, true),
+                ModeKeys::Emacs => Some(from),
+            };
+            let Some(next) = next else {
                 return;
             };
             let end = self.run_edge(self.skip_blanks(next, classes, true), classes, true);
             match ctx.keys {
                 ModeKeys::Vi => end,
-                ModeKeys::Emacs => self.step(end, true).unwrap_or(end),
+                ModeKeys::Emacs => self.after(end),
             }
         } else {
             let past = if self.class_at(from, classes) == Class::Blank {
@@ -98,6 +103,12 @@ impl CopyMode {
             self.run_edge(pos, classes, false),
             self.run_edge(pos, classes, true),
         )
+    }
+
+    /// The place after `pos`, or `pos` at the copy's end: where an emacs
+    /// selection that ends on `pos`'s cell stops.
+    pub(super) fn after(&self, pos: Pos) -> Pos {
+        self.step(pos, true).unwrap_or(pos)
     }
 
     /// How many cells line `line` has.
@@ -206,6 +217,12 @@ mod tests {
             c.motion(Motion::NextWordEnd, &ctx(3, keys));
             assert_eq!(c.cursor().col, col, "{keys:?}");
         }
+    }
+
+    #[test]
+    fn emacs_next_word_end_from_a_words_last_character_stops_past_it() {
+        assert_eq!(stops(b"a b", 0, Motion::NextWordEnd, ModeKeys::Emacs, 2), [1, 3]);
+        assert_eq!(stops(b"a bc", 0, Motion::NextWordEnd, ModeKeys::Vi, 1), [3]);
     }
 
     #[test]

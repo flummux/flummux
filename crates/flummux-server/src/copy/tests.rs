@@ -475,3 +475,13 @@ fn right_crosses_a_wrap_after_a_wide_character_ending_the_row() {
         assert_eq!(c.cursor(), Pos { line: 1, col: 0 }, "{keys:?}");
     }
 }
+
+#[test]
+fn an_emacs_word_selection_ending_a_wrapped_row_keeps_its_last_character() {
+    let mut c = copy_of(4, 3, 0, b"abcd ef");
+    let emacs = ctx(3, ModeKeys::Emacs);
+    c.motion(Motion::HistoryTop, &emacs);
+    c.select_word(&emacs);
+    assert_eq!(c.cursor(), Pos { line: 1, col: 0 });
+    assert_eq!(c.selection_text(ModeKeys::Emacs, MAX), "abcd");
+}

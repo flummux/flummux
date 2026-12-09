@@ -82,10 +82,7 @@ impl CopyMode {
         self.select(start, false);
         let end = match ctx.keys {
             ModeKeys::Vi => end,
-            ModeKeys::Emacs => Pos {
-                line: end.line,
-                col: end.col.saturating_add(1),
-            },
+            ModeKeys::Emacs => self.after(end),
         };
         self.move_to(end, ctx);
     }
