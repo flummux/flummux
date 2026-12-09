@@ -71,6 +71,8 @@ variables! {
     PaneDead => "pane_dead", Pane;
     PaneDeadStatus => "pane_dead_status", Pane;
     PaneDeadSignal => "pane_dead_signal", Pane;
+    Host => "host", Session;
+    HostShort => "host_short", Session;
 }
 
 impl Variable {
@@ -87,6 +89,8 @@ impl Variable {
         Some(match alias {
             'D' => Variable::PaneId,
             'F' => Variable::WindowFlags,
+            'H' => Variable::Host,
+            'h' => Variable::HostShort,
             'I' => Variable::WindowIndex,
             'P' => Variable::PaneIndex,
             'S' => Variable::SessionName,

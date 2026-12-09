@@ -264,3 +264,60 @@ fn a_styled_expansion_takes_its_steps_from_a_budget() {
     let spent = format.expand_styled_within(&ctx, BorderStyle::default(), &mut Budget::new(3));
     assert_eq!(spent, Err(ExpandError::BudgetSpent));
 }
+
+/// The expansion of `text`, parsed as `list-sessions -F`'s format, against
+/// [`sample`]'s session, or the text of the error it gives.
+fn session_listed(text: &str) -> Result<String, String> {
+    let format = Format::parse(text, Scope::Session, "list-sessions")
+        .map_err(|error| error.to_string())?;
+    let mut out = String::new();
+    format
+        .expand_text(
+            &Context {
+                row: &sample().window.session,
+                user: &UserOptions::default(),
+            },
+            &mut out,
+            &mut Budget::new(MAX_STEPS),
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(out)
+}
+
+#[test]
+fn the_host_name_is_in_every_format() {
+    let host = crate::host::host_name();
+    assert_ne!(host, "");
+    assert_eq!(plain("#H"), Ok(host.clone()));
+    assert_eq!(plain("#{host}"), Ok(host.clone()));
+    assert_eq!(status("#H"), Ok(host.clone()));
+    assert_eq!(session_listed("#H"), Ok(host));
+}
+
+#[test]
+fn the_short_host_name_ends_at_the_first_dot() {
+    let short = crate::host::short(&crate::host::host_name()).to_owned();
+    assert!(!short.contains('.'), "{short:?}");
+    assert_eq!(plain("#h"), Ok(short.clone()));
+    assert_eq!(plain("#{host_short}"), Ok(short.clone()));
+    assert_eq!(session_listed("#h"), Ok(short));
+}
+
+#[test]
+fn a_host_name_can_be_tested_and_cut() {
+    let host = crate::host::host_name();
+    assert_eq!(plain("#{?host,yes,no}"), Ok("yes".into()));
+    let first: String = host.chars().take(1).collect();
+    assert_eq!(plain("#{=1:host}"), Ok(first));
+}
+
+#[test]
+fn naming_the_host_uses_no_row_variable() {
+    let format = Format::parse("#H #h", Scope::Pane, "x").unwrap();
+    assert!(
+        Variable::ALL
+            .into_iter()
+            .filter(|variable| variable.scope() != Scope::Session)
+            .all(|variable| !format.uses(variable))
+    );
+}

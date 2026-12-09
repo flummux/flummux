@@ -228,7 +228,7 @@ fn parse_hash<'t>(
             nodes.push(parse_job(&rest[..end])?);
             return Ok(&rest[end + 1..]);
         }
-        '(' | 'H' | 'h' => return Err(FormatError::Unsupported(format!("#{next}"))),
+        '(' => return Err(FormatError::Unsupported("#(".into())),
         alias => {
             let variable =
                 Variable::from_alias(alias).ok_or(FormatError::UnknownSequence(alias))?;

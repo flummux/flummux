@@ -9,6 +9,7 @@ mod copy;
 mod event_loop;
 mod floating;
 mod format;
+mod host;
 pub mod fuzz;
 mod job;
 mod local_time;

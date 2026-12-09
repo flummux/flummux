@@ -754,7 +754,7 @@ These are deliberately not built yet.
   `status-style`, clicking a window in the bar and the bell and activity flags
   are not built.
 - Formats have no modifiers but `E:`, `=N:` and `pN:` (`t:`, `m:`, `e|…|:`,
-  …), commands (`#()`) only in the status formats, and no host name (`#H`).
+  …), and commands (`#()`) only in the status formats.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.

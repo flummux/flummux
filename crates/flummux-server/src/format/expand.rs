@@ -7,6 +7,7 @@ use super::{
     Conversion, ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions,
     Value, Variable,
 };
+use crate::host;
 use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
 
 /// What a format is expanded against.
@@ -263,7 +264,7 @@ impl Evaluator<'_> {
     /// Whether `condition` is true.
     fn holds(&mut self, condition: &Condition) -> Result<bool, ExpandError> {
         Ok(match condition {
-            Condition::Variable(variable) => match self.ctx.row.value(*variable) {
+            Condition::Variable(variable) => match self.value(*variable) {
                 Some(Value::Text(text)) => is_true(&text),
                 Some(Value::Number(number)) => number != 0,
                 None => false,
@@ -351,10 +352,22 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
+    /// The value of `variable`: the host's name, which is the same for
+    /// every row, or what the row answers.
+    fn value(&self, variable: Variable) -> Option<Value<'_>> {
+        match variable {
+            Variable::Host => Some(Value::Text(host::host_name().into())),
+            Variable::HostShort => {
+                Some(Value::Text(host::short(&host::host_name()).to_owned().into()))
+            }
+            _ => self.ctx.row.value(variable),
+        }
+    }
+
     /// Writes the value of `variable`, if the row has one. A text value
     /// may hold outside text, so it is never written into a style run.
     fn variable(&mut self, variable: Variable, sink: &mut dyn Sink) -> Result<(), ExpandError> {
-        let written = match self.ctx.row.value(variable) {
+        let written = match self.value(variable) {
             Some(Value::Text(_)) if self.in_style => {
                 return Err(ExpandError::TextInStyle(variable.name()));
             }

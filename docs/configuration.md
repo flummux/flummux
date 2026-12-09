@@ -714,8 +714,10 @@ active pane is, such as `work:1.0`.
 | `pane_dead` | `1` for a dead pane (see `remain-on-exit`), else `0` |
 | `pane_dead_status` | The exit status of a dead pane's program; empty otherwise |
 | `pane_dead_signal` | The signal that killed a dead pane's program; empty otherwise |
+| `host` | The name of the host the server runs on, as `uname -n` prints it |
+| `host_short` | `host` up to its first `.` |
 
-Seven variables have tmux's one-letter aliases:
+Nine variables have tmux's one-letter aliases:
 
 | Alias | Variable |
 |---|---|
@@ -726,6 +728,8 @@ Seven variables have tmux's one-letter aliases:
 | `#S` | `session_name` |
 | `#T` | `pane_title` |
 | `#W` | `window_name` |
+| `#H` | `host` |
+| `#h` | `host_short` |
 
 Every listing has the session variables. `list-windows` and `list-panes` also
 have the window variables, and only `list-panes` and `display-message` have the
@@ -872,9 +876,8 @@ takes about 0.4 ms (Apple M2, release build).
 - The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`, `#{s/…/…/:…}`,
   `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`, `q:`, `b:`, `d:`, `n:`, `w:`
   and `;` chains), the marker form `#{=/N/…:…}`, `=N:` and `pN:` on anything
-  but a variable's full name or a user option, commands (`#(…)`) outside the
-  [status formats](#status-formats) and the host name (`#H`, `#h`) are not
-  built. Each is an error that names it, such as `not supported in a format:
+  but a variable's full name or a user option and commands (`#(…)`) outside
+  the [status formats](#status-formats) are not built. Each is an error that names it, such as `not supported in a format:
   #{t:session_name}`.
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
