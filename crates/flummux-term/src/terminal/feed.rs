@@ -2,7 +2,9 @@
 
 use super::Terminal;
 use crate::perform::Performer;
-use crate::utf8;
+use crate::{rename, utf8};
+
+const ESC: u8 = 0x1b;
 
 /// The most bytes the parser is handed at once. vte prints a run of text up
 /// to the next escape as one step, and in insert mode each character moves
@@ -73,6 +75,10 @@ impl Terminal {
             if end < ready.len() {
                 end -= utf8::incomplete_tail(&ready[taken..end]);
             }
+            let naming = self.emu.naming.is_some();
+            if let Some(cut) = name_cut(&ready[taken..end], naming) {
+                end = taken + cut;
+            }
             let performer = &mut Performer {
                 emu: &mut self.emu,
                 limit,
@@ -83,8 +89,30 @@ impl Terminal {
             if taken < end {
                 break;
             }
+            if ready[end - 1] == ESC {
+                rename::end(&mut self.emu);
+            }
         }
         taken
+    }
+}
+
+/// Where a step over `step` must stop so that an `ESC k` name string ends
+/// at the next ESC byte: vte calls nothing for the start of a sequence, and
+/// nothing at all for one it ignores, such as `ESC [ 1 $ 2 m`, so the
+/// string must be ended between the parser's steps. While a string is open
+/// (`naming`), the step ends just after its first ESC; while none is, just
+/// after an `ESC k` that may open one, or after a leading `k` whose ESC
+/// ended the step before.
+fn name_cut(step: &[u8], naming: bool) -> Option<usize> {
+    if naming {
+        step.iter().position(|&byte| byte == ESC).map(|at| at + 1)
+    } else if step.first() == Some(&b'k') {
+        Some(1)
+    } else {
+        step.windows(2)
+            .position(|pair| pair == [ESC, b'k'])
+            .map(|at| at + 2)
     }
 }
 

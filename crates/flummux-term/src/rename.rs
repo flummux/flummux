@@ -132,6 +132,29 @@ mod tests {
     }
 
     #[test]
+    fn an_escape_sequence_the_parser_ignores_still_ends_a_name_string() {
+        let mut t = terminal();
+        t.feed(b"\x1bkfoo\x1b[1$2mbar\r\nmore");
+        assert_eq!(t.take_window_name().as_deref(), Some("foo"));
+        assert_eq!((text(&t, 0), text(&t, 1)), ("bar".into(), "more".into()));
+        t.feed(b"\x1bkx\x1bXsos\x1b\\y");
+        assert_eq!(t.take_window_name().as_deref(), Some("x"));
+        assert_eq!(text(&t, 1), "morey");
+    }
+
+    #[test]
+    fn a_name_string_ends_at_its_escape_wherever_the_input_is_cut() {
+        let input = b"\x1bkfoo\x1b[1$2mbar";
+        for at in 0..=input.len() {
+            let mut t = terminal();
+            t.feed(&input[..at]);
+            t.feed(&input[at..]);
+            assert_eq!(t.take_window_name().as_deref(), Some("foo"), "cut at {at}");
+            assert_eq!(text(&t, 0), "bar", "cut at {at}");
+        }
+    }
+
+    #[test]
     fn a_name_string_is_bounded() {
         let mut t = terminal();
         let mut long = b"\x1bk".to_vec();
