@@ -121,7 +121,7 @@ fn defaults_match_m2() {
             }),
         );
     }
-    assert_eq!(keys.len(), 52, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -189,7 +189,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 51);
+    assert_eq!(keys.len(), 53);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {
