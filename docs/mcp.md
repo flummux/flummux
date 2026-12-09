@@ -315,8 +315,10 @@ the agent did not create makes it someone else's. `pane-limit` counts a pane
 from its creation, per agent.
 
 A paste buffer belongs to the agent that wrote it. Replacing its text gives
-it to whoever replaced it, an append by anyone else makes it yours, and a
-rename keeps its writer. A buffer you or a pane's program wrote is never an
+it to whoever replaced it, and an append by anyone else makes it no
+agent's. An agent's rename keeps its writer, and your rename makes the
+buffer yours, as your write does: the agent that wrote it can no longer read
+or change it as its own. A buffer you or a pane's program wrote is never an
 agent's.
 
 One bridge connection is one agent. A restarted bridge is a new agent: it no

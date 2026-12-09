@@ -898,7 +898,9 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
   write past it fails with `too many named buffers written by agents: agents
   may hold at most 192, the other 64 are kept for people; delete one with
   delete-buffer`. A buffer counts as written by an agent until a person
-  writes its text. A write that raises neither count, such as an agent
+  writes its text, appends to it or renames it, and then it is the
+  person's (see [Policy](#kinds-and-their-defaults)), so a person's command
+  never adds to what agents hold. A write that raises neither count, such as an agent
   rewriting its own buffer, never fails on them. A person's commands keep
   the full 256.
 - `prefix ]` pastes the newest automatic buffer (`paste-buffer -p`) and
@@ -1122,7 +1124,9 @@ again.
 The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
 writer is the agent that created it, or nobody when you or a pane's program
 did. Replacing a buffer's text makes it the replacer's, appending keeps it the
-agent's only when the same agent appends, and renaming keeps its writer. A
+agent's only when the same agent appends. An agent's rename keeps its
+writer, and your rename, like your write, makes the buffer yours: the agent
+that wrote it can no longer read or change it as its own. A
 new automatic buffer counts as not the agent's, because it is what your
 `prefix ]` pastes next, while a new buffer the agent names with `-b` only adds
 one. So by default an agent can write a buffer it names and paste it into its

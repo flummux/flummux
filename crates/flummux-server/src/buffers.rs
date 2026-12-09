@@ -84,6 +84,20 @@ struct Holding {
 }
 
 /// The server's paste buffers.
+///
+/// A buffer belongs to whoever last acted to keep it. Writing its text
+/// makes it the writer's, an append by anyone but its writer leaves it
+/// with no writer, and a person's rename makes it the person's. Each write
+/// by a person (its text, an append, naming or renaming it) clears both
+/// its writer and its mark as written by an agent. The one writer decides
+/// both what the agent policy calls an agent's own and what the
+/// named-buffer limits count, so a buffer a person adopts is no longer
+/// readable or writable by the agent as its own. The invariant this keeps:
+/// a person's write never raises any count of named buffers agents hold,
+/// and no write raises a count past its bound, so with every count within
+/// its bound at the start, agents hold at most [`MAX_AGENT_NAMED_BUFFERS`]
+/// each and [`MAX_AGENTS_NAMED_BUFFERS`] together, and people can always
+/// use the [`NAMED_BUFFERS_KEPT_FOR_PEOPLE`] others.
 #[derive(Debug, Default)]
 pub(crate) struct Buffers {
     /// Every buffer, newest first.
@@ -248,9 +262,11 @@ impl Buffers {
 
     /// Renames the buffer called `from`, or with no name the newest automatic
     /// buffer, to `to`, as `by`. It becomes a named buffer and replaces any
-    /// buffer already called `to`; its writer and its place stay. Returns
-    /// its old name. It fails, changing nothing, when it would break a
-    /// named-buffer limit ([`Buffers::check_room`]).
+    /// buffer already called `to`, and keeps its place. An agent's rename
+    /// keeps its writer; a person's makes it the person's, as writing its
+    /// text would (see [`Buffers`]). Returns its old name. It fails,
+    /// changing nothing, when it would break a named-buffer limit
+    /// ([`Buffers::check_room`]).
     pub(crate) fn rename(
         &mut self,
         from: Option<&str>,
@@ -263,8 +279,8 @@ impl Buffers {
         let replaced = self.position(to).filter(|&r| r != at);
         let gone: Vec<usize> = std::iter::once(at).chain(replaced).collect();
         let renamed = Holding {
-            writer: self.list[at].writer,
-            by_agent: self.list[at].by_agent,
+            writer: self.list[at].writer.filter(|_| by.is_some()),
+            by_agent: self.list[at].by_agent && by.is_some(),
         };
         self.check_room(&gone, Some(renamed), by)?;
         let at = match replaced {
@@ -277,6 +293,8 @@ impl Buffers {
         let buffer = &mut self.list[at];
         to.clone_into(&mut buffer.name);
         buffer.automatic = false;
+        buffer.writer = renamed.writer;
+        buffer.by_agent = renamed.by_agent;
         Ok(old)
     }
 
@@ -592,17 +610,30 @@ mod tests {
     }
 
     #[test]
-    fn rename_replaces_the_target_and_keeps_the_writer() {
+    fn an_agents_rename_replaces_the_target_and_keeps_the_writer() {
         let mut b = agent_1_wrote_a("1");
         b.set("b", "2".into(), None).unwrap();
-        assert_eq!(b.rename(Some("a"), "b", None), Ok("a".into()));
+        assert_eq!(b.rename(Some("a"), "b", Some(AgentId(2))), Ok("a".into()));
         let renamed = b.find("b").unwrap();
         assert_eq!(
             (renamed.text.as_str(), renamed.writer, renamed.automatic),
             ("1", Some(AgentId(1)), false)
         );
+        assert!(renamed.by_agent);
         assert!(b.find("a").is_none());
         assert_eq!(names(&b), ["b"]);
+    }
+
+    #[test]
+    fn a_persons_rename_makes_the_buffer_theirs() {
+        let mut b = agent_1_wrote_a("1");
+        b.add("2".into(), Some(AgentId(2)), 50).unwrap();
+        b.rename(Some("a"), "b", None).unwrap();
+        b.rename(None, "c", None).unwrap();
+        for name in ["b", "c"] {
+            let renamed = b.find(name).unwrap();
+            assert_eq!((renamed.writer, renamed.by_agent), (None, false), "{name}");
+        }
     }
 
     #[test]
@@ -824,6 +855,128 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn a_persons_rename_leaves_the_agents_count_as_it_was() {
+        let mut b = agents_holding(3, 4);
+        b.rename(None, "new", None).unwrap();
+        assert_eq!(counts(&b).by_agents, MAX_AGENTS_NAMED_BUFFERS);
+        b.add("x".into(), Some(AgentId(4)), 50).unwrap();
+        b.rename(None, "newer", None).unwrap();
+        assert_eq!(counts(&b).by_agents, MAX_AGENTS_NAMED_BUFFERS);
+        assert_eq!(
+            rename_as(&mut b, Some("new"), "a1-0", 4),
+            Ok(()),
+            "a person's buffer renamed over an agent's lowers the count"
+        );
+    }
+
+    /// The named buffers in a store, as the named-buffer limits count them.
+    #[derive(Debug)]
+    struct Counts {
+        named: usize,
+        by_agents: usize,
+        /// The named buffers each of agents 1 to [`AGENTS`] holds.
+        by_agent: Vec<usize>,
+    }
+
+    impl Counts {
+        /// Whether no count an agent's write is checked against is higher
+        /// in `self` than in `before`.
+        fn agents_hold_no_more_than(&self, before: &Counts) -> bool {
+            self.by_agents <= before.by_agents
+                && self
+                    .by_agent
+                    .iter()
+                    .zip(&before.by_agent)
+                    .all(|(a, b)| a <= b)
+        }
+    }
+
+    fn counts(b: &Buffers) -> Counts {
+        let held: Vec<Holding> = b.iter().filter_map(Buffer::holding).collect();
+        let by_one = |agent| held.iter().filter(|h| h.writer == Some(agent)).count();
+        Counts {
+            named: held.len(),
+            by_agents: held.iter().filter(|h| h.by_agent).count(),
+            by_agent: (1..=AGENTS).map(|a| by_one(AgentId(a))).collect(),
+        }
+    }
+
+    /// How many agents the generated writes act for.
+    const AGENTS: u64 = 4;
+
+    /// A fixed stream of numbers, the same on every run: a 64-bit linear
+    /// congruential generator.
+    struct Steps(u64);
+
+    impl Steps {
+        /// The next number, below `n`.
+        fn below(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+
+        /// A name from a pool larger than the store's named buffers, or none.
+        fn name(&mut self) -> Option<String> {
+            let n = self.below(330);
+            (n < 320).then(|| format!("n{n}"))
+        }
+    }
+
+    /// One generated write to `b` by `by`. Whether it is refused does not
+    /// matter: a refused write is as much a part of the sequence as an
+    /// accepted one.
+    fn generated_write(b: &mut Buffers, steps: &mut Steps, by: Option<AgentId>) {
+        let name = steps.name();
+        let text = "t".to_owned();
+        let result = match (steps.below(16), name) {
+            (0, name) => b.delete(name.as_deref()).map(drop),
+            (1..=3, name) => b.append(name.as_deref(), "t", by, 3).map(drop),
+            (4..=6, name) => match steps.name() {
+                Some(to) => b.rename(name.as_deref(), &to, by).map(drop),
+                None => Ok(()),
+            },
+            (7..=8, _) | (_, None) => b.add(text, by, 3).map(drop),
+            (_, Some(name)) => b.set(&name, text, by),
+        };
+        drop(result);
+    }
+
+    /// The buffer store's invariant: a write by a person never raises a
+    /// count of named buffers that agents hold, and no write leaves one
+    /// past its bound.
+    #[test]
+    fn no_sequence_of_writes_breaks_a_named_buffer_bound() {
+        let mut b = Buffers::default();
+        let mut steps = Steps(26);
+        let mut reached = (false, false);
+        for step in 0..40_000 {
+            let people = if step < 20_000 { 1 } else { AGENTS };
+            let pick = steps.below(AGENTS + people);
+            let by = (pick < AGENTS).then(|| AgentId(pick + 1));
+            let before = counts(&b);
+            generated_write(&mut b, &mut steps, by);
+            let after = counts(&b);
+            let at = format!("step {step} by {by:?}: {before:?} -> {after:?}");
+            assert!(after.named <= MAX_NAMED_BUFFERS, "{at}");
+            assert!(after.by_agents <= MAX_AGENTS_NAMED_BUFFERS, "{at}");
+            assert!(
+                after.by_agent.iter().all(|&n| n <= MAX_AGENT_NAMED_BUFFERS),
+                "{at}"
+            );
+            assert!(
+                by.is_some() || after.agents_hold_no_more_than(&before),
+                "{at}"
+            );
+            reached.0 |= after.by_agents == MAX_AGENTS_NAMED_BUFFERS;
+            reached.1 |= after.named == MAX_NAMED_BUFFERS;
+        }
+        assert_eq!(reached, (true, true), "the sequence reaches both bounds");
     }
 
     #[test]

@@ -829,9 +829,14 @@ killing a session.
   take every name from people and other agents. A connection is a new
   agent, so agents together, connected or not, may hold at most three
   quarters, counted by whether an agent wrote a buffer last: an agent that
-  reconnects still leaves people a quarter of the names. Every write that
-  changes who holds a named buffer is checked against both bounds in one
-  place, and only a write that raises a count past its bound is refused.
+  reconnects still leaves people a quarter of the names. A buffer belongs
+  to whoever last acted to keep it: a person's write, append or rename
+  makes it the person's, clearing both the writer the policy reads and the
+  mark the agents' count reads, so the agent loses it as its own and a
+  person's command never raises a count agents are held to. Every write
+  that changes who holds a named buffer is checked against both bounds in
+  one place, and only a write that raises a count past its bound is
+  refused, so the bounds hold over any sequence of writes.
   `paste-buffer` is `pane.input`, governed by `input` like any typing, with `buffer.read` on the
   buffer (and `buffer.write` with `-d`) checked beside it. A paste the
   person is asked about carries the buffer it would type and that buffer's
