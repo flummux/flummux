@@ -227,7 +227,8 @@ mod tests {
     #[test]
     fn a_check_that_comes_while_automatic_renaming_is_off_is_owed() {
         let (mut h, _rx) = printed_while_running("vim");
-        let off = flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false").unwrap();
+        let off =
+            flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false").unwrap();
         h.state
             .apply_config(ServerConfig::resolve(&off, Some("/bin/sh")).unwrap());
         h.clock.advance(RENAME_DELAY);
@@ -402,7 +403,8 @@ mod tests {
         let (mut h, _rx) = printed_while_running("vim");
         h.state.apply_config(
             ServerConfig::resolve(
-                &flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false").unwrap(),
+                &flummux_config::parse("[options]\nstatus = \"off\"\nautomatic-rename = false")
+                    .unwrap(),
                 Some("/bin/sh"),
             )
             .unwrap(),

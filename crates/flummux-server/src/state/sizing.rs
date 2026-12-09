@@ -59,7 +59,8 @@ impl State {
     fn fitted_size(&self, id: SessionId) -> Option<Size> {
         let position = self.config.status.position;
         let attached = self.clients.iter().filter(|(_, c)| c.attached == Some(id));
-        let areas = attached.map(|(&client, c)| (window_area(c.size, position), (c.touched, client)));
+        let areas =
+            attached.map(|(&client, c)| (window_area(c.size, position), (c.touched, client)));
         match self.config.sizing.mode {
             WindowSize::Smallest => areas.map(|(area, _)| area).reduce(Size::min),
             WindowSize::Largest => areas.map(|(area, _)| area).reduce(Size::max),
@@ -461,10 +462,9 @@ mod tests {
         h.attach(4, Some("b")).unwrap();
         let smallest = [Size::new(80, 10), Size::new(40, 20)];
         assert_eq!(both_sizes(&h), smallest);
-        h.state
-            .apply_config(config_from(
-                "[options]\nstatus = \"off\"\nwindow-size = \"largest\"\n",
-            ));
+        h.state.apply_config(config_from(
+            "[options]\nstatus = \"off\"\nwindow-size = \"largest\"\n",
+        ));
         assert_eq!(both_sizes(&h), [Size::new(100, 24), Size::new(70, 40)]);
         assert!(h.state.clients[&ClientId(1)].needs_full);
         h.state
