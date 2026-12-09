@@ -200,6 +200,10 @@ fn a_command_inserts_its_output() {
 fn a_command_ends_at_its_matching_parenthesis() {
     assert_eq!(commands("#(echo (a))x"), ["echo (a)"]);
     assert_eq!(commands("#(a)#{?pane_active,#(b),}#(a)"), ["a", "b", "a"]);
+    assert_eq!(
+        commands("#{?pane_active,#(printf a,b),#(awk '{print}')}"),
+        ["printf a,b", "awk '{print}'"]
+    );
     assert_eq!(jobbed("#(echo (a)"), Err("unclosed #( in format".into()));
     assert_eq!(plain("#(date"), Err("not supported in a format: #(".into()));
 }

@@ -224,7 +224,7 @@ fn parse_hash<'t>(
             return Ok(&rest[end + 1..]);
         }
         '(' if rules.status => {
-            let end = closing_paren(rest).ok_or(FormatError::UnclosedJob)?;
+            let end = closing_paren(rest.as_bytes()).ok_or(FormatError::UnclosedJob)?;
             nodes.push(parse_job(&rest[..end])?);
             return Ok(&rest[end + 1..]);
         }
@@ -240,9 +240,9 @@ fn parse_hash<'t>(
 
 /// The byte index in `text` of the `)` that closes a `#(` whose command
 /// starts at `text`, counting nested parentheses.
-fn closing_paren(text: &str) -> Option<usize> {
+fn closing_paren(text: &[u8]) -> Option<usize> {
     let mut depth = 0_usize;
-    for (at, byte) in text.bytes().enumerate() {
+    for (at, &byte) in text.iter().enumerate() {
         match byte {
             b'(' => depth += 1,
             b')' if depth == 0 => return Some(at),
@@ -527,8 +527,9 @@ fn split_arguments(body: &str) -> Vec<&str> {
     arguments
 }
 
-/// The bytes of a text that sit outside every nested `#{…}` and are not
-/// part of an escape (`##`, `#,`, `#}`), with their byte indices.
+/// The bytes of a text that sit outside every nested `#{…}` and every
+/// complete `#(…)`, and are not part of an escape (`##`, `#,`, `#}`), with
+/// their byte indices.
 ///
 /// Only ASCII bytes are ever looked for, and an ASCII byte is never part of
 /// a longer UTF-8 character, so each index is on a character boundary.
@@ -563,6 +564,11 @@ impl Iterator for TopLevel<'_> {
                 (b'#', Some(b'{')) => {
                     self.depth += 1;
                     self.at += 1;
+                }
+                (b'#', Some(b'(')) => {
+                    if let Some(end) = closing_paren(&self.bytes[self.at + 1..]) {
+                        self.at += end + 2;
+                    }
                 }
                 (b'}', _) if self.depth > 0 => self.depth -= 1,
                 _ if self.depth == 0 => return Some((at, byte)),

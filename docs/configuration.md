@@ -908,7 +908,10 @@ the server's environment, else the system's own.
 `command` (see [Commands in the status bar](#commands-in-the-status-bar)). The
 command is the text up to the matching `)`, parentheses nesting, run as it is
 written: it is not expanded as a format or converted, and it may not hold a
-`#` (`a #(command) is run as written and cannot hold a #: #(…)`). `#()` is `a
+`#` (`a #(command) is run as written and cannot hold a #: #(…)`). As in tmux,
+a quoted `)` still ends the command. Unlike tmux, the commas and braces of a
+command inside a `#{…}` belong to the command: `#{?pane_active,#(printf
+a,b),}` runs `printf a,b`. `#()` is `a
 #() needs a command`, and a `#(` with no `)` is `unclosed #( in format`. The
 five status formats hold at most 16 different commands together (`at most 16
 #() commands in the status formats`, at the option where the 17th appears). A
