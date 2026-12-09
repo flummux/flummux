@@ -108,10 +108,21 @@ pub(crate) struct PrefixDecoder {
     typed: Option<Vec<u8>>,
     /// What the key being decoded cut into.
     pending: Option<Pending>,
+    /// What the client did that its callers ask about.
+    activity: Activity,
+}
+
+/// What a client did since its decoder's callers last asked, which they
+/// take one flag at a time.
+#[derive(Debug, Default)]
+struct Activity {
     /// Whether the prefix was pressed since
     /// [`PrefixDecoder::take_prefix_press`] was last called. A bare prefix
     /// yields no action, yet it is a key typed.
     prefix_pressed: bool,
+    /// Whether the client used its input since [`PrefixDecoder::take_use`]
+    /// was last called.
+    used: bool,
 }
 
 impl PrefixDecoder {
@@ -179,6 +190,7 @@ impl PrefixDecoder {
             self.settle(&mut out);
         }
         actions.extend(out.finish());
+        self.note_use(&actions);
         (actions, used)
     }
 
@@ -189,6 +201,12 @@ impl PrefixDecoder {
             || bytes
                 .windows(PASTE_START.len())
                 .any(|window| window == PASTE_START)
+    }
+
+    /// Notes whether `actions`, decoded from input, hold a use of the
+    /// client.
+    fn note_use(&mut self, actions: &[InputAction]) {
+        self.activity.used |= actions.iter().any(InputAction::is_use);
     }
 
     /// What to do with a key left part way at the end of a read. A root key,
@@ -225,13 +243,23 @@ impl PrefixDecoder {
     /// no action until the key after it, so this is how a caller learns that
     /// the client typed.
     pub(crate) fn take_prefix_press(&mut self) -> bool {
-        std::mem::take(&mut self.prefix_pressed)
+        std::mem::take(&mut self.activity.prefix_pressed)
+    }
+
+    /// Whether the client used its input since the last call: it pressed the
+    /// prefix, or its input decoded to an action that
+    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
+    /// until they decode to one, in a later read or when their deadline
+    /// passes, so a focus report or pointer motion split across reads is
+    /// never taken for one.
+    pub(crate) fn take_use(&mut self) -> bool {
+        std::mem::take(&mut self.activity.used)
     }
 
     /// Whether the prefix was the last key typed and nothing of the key
     /// after it has arrived.
     pub(crate) fn awaits_key_after_prefix(&self) -> bool {
-        matches!(self.state, State::Prefix)
+        matches!(self.state, State::AwaitKey) && self.table == TableId::PREFIX
     }
 
     /// How many input bytes the decoder holds: those typed of a key in
@@ -301,7 +329,9 @@ impl PrefixDecoder {
             _ => self.dropped(&mut out),
         }
         let switches = out.stopped();
-        (out.finish(), switches)
+        let actions = out.finish();
+        self.note_use(&actions);
+        (actions, switches)
     }
 
     /// Ends the repeat window a repeatable key opened, if it is open, so
@@ -309,6 +339,7 @@ impl PrefixDecoder {
     pub(crate) fn end_repeat(&mut self) {
         if let State::Repeat { .. } = self.state {
             self.state = State::Normal;
+            self.table = TableId::ROOT;
         }
     }
 
@@ -586,7 +617,8 @@ impl PrefixDecoder {
     fn press_prefix(&mut self) {
         self.table = TableId::PREFIX;
         self.state = State::AwaitKey;
-        self.prefix_pressed = true;
+        self.activity.prefix_pressed = true;
+        self.activity.used = true;
     }
 
     /// A byte between keys. It is forwarded as it is unless every byte is

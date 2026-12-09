@@ -265,12 +265,20 @@ impl State {
         self.rename_due();
         self.expire_pickers();
         self.expire_syncs();
+        self.act_on_due_keys();
+        self.settle_due();
+    }
+
+    /// Acts on every key the clients held that is now due, as
+    /// [`State::input`] acts on a read, fitting each client's session to it
+    /// afterwards under `window-size = "latest"`.
+    pub(crate) fn act_on_due_keys(&mut self) {
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
                 tracing::debug!(%client, "key press failed: {err}");
             }
+            self.fit_to_latest(client);
         }
-        self.settle_due();
     }
 
     /// Decodes and acts on one read of `client`'s input. The read is decoded

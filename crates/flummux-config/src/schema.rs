@@ -229,7 +229,8 @@ pub enum WindowSize {
     Smallest,
     /// The largest of them.
     Largest,
-    /// The one typed into or attached most recently.
+    /// The one used (a key, a paste or a mouse button) or attached most
+    /// recently.
     Latest,
     /// None: the session keeps the size it was created at.
     Manual,

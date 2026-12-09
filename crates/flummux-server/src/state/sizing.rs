@@ -121,6 +121,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use flummux_config::Options;
     use flummux_protocol::ServerMessage;
 
@@ -349,25 +351,72 @@ mod tests {
         assert_eq!(h.session(0).size, Size::new(100, 10));
     }
 
-    #[test]
-    fn latest_is_not_moved_by_focus_or_pointer_motion_reports() {
-        let (mut h, _outboxes) = viewed_by_two(|o| {
+    /// Client 2's reads, one after another, named, and whether they are a
+    /// use of it: a key, the prefix, a paste or a mouse button is; a focus
+    /// report, pointer motion with no button held and bytes not yet decoded
+    /// are not.
+    const USES: &[(&str, &[&[u8]], bool)] = &[
+        ("a key", &[b"x"], true),
+        ("the prefix", &[b"\x02"], true),
+        ("a paste", &[b"\x1b[200~hi\x1b[201~"], true),
+        ("a button press", &[b"\x1b[<0;5;5M"], true),
+        ("a button release", &[b"\x1b[<0;5;5m"], true),
+        ("a wheel turn", &[b"\x1b[<64;5;5M"], true),
+        ("a focus report", &[b"\x1b[O"], false),
+        ("pointer motion", &[b"\x1b[<35;5;5M"], false),
+        ("reports only", &[b"\x1b[O\x1b[I\x1b[<35;5;5M"], false),
+        ("the prefix and a report", &[b"\x02\x1b[I"], true),
+        ("a report and a key", &[b"\x1b[Ix"], true),
+        ("a lone Escape", &[b"\x1b"], false),
+        ("a focus report in two reads", &[b"\x1b", b"[O"], false),
+        (
+            "a focus report in three reads",
+            &[b"\x1b", b"[", b"O"],
+            false,
+        ),
+        ("motion in two reads", &[b"\x1b[<35;5", b";5M"], false),
+        ("a press in two reads", &[b"\x1b[<0;5", b";5M"], true),
+        ("a key in two reads", &[b"\x1b[", b"A"], true),
+        ("an Escape and a key in two reads", &[b"\x1b", b"x"], true),
+    ];
+
+    /// Clients 1 and 2 under `window-size = "latest"` with mouse and focus
+    /// reports on, client 1 the one used last.
+    fn latest_used_by_client_1() -> (Harness, [OutboxReceiver; 2]) {
+        let (mut h, outboxes) = viewed_by_two(|o| {
             o.window_size = WindowSize::Latest;
             o.focus_events = true;
             o.mouse = true;
         });
         h.state.input(ClientId(1), b"x");
-        h.state.input(ClientId(2), b"\x1b[O\x1b[I");
-        h.state.input(ClientId(2), b"\x1b[<35;5;5M");
-        assert_eq!(
-            h.session(0).size,
-            Size::new(80, 24),
-            "client 2 typed nothing"
-        );
-        h.state.input(ClientId(2), b"\x1b[<0;5;5M");
-        assert_eq!(h.session(0).size, Size::new(100, 10), "a click is a use");
-        h.state.input(ClientId(1), b"\x02");
-        assert_eq!(h.session(0).size, Size::new(80, 24), "so is the prefix");
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+        (h, outboxes)
+    }
+
+    #[test]
+    fn latest_follows_a_client_only_once_it_is_used() {
+        let wrong: Vec<_> = USES
+            .iter()
+            .filter(|&&(_, reads, used)| {
+                let (mut h, _outboxes) = latest_used_by_client_1();
+                for read in reads {
+                    h.state.input(ClientId(2), read);
+                }
+                let followed = h.session(0).size == Size::new(100, 10);
+                followed != used
+            })
+            .map(|(name, ..)| name)
+            .collect();
+        assert_eq!(wrong, [] as [&&str; 0]);
+    }
+
+    #[test]
+    fn latest_follows_bytes_held_once_their_deadline_makes_them_a_key() {
+        let (mut h, _outboxes) = latest_used_by_client_1();
+        h.state.input(ClientId(2), b"\x1b");
+        h.clock.advance(Duration::from_secs(1));
+        h.state.act_on_due_keys();
+        assert_eq!(h.session(0).size, Size::new(100, 10), "an Escape typed");
     }
 
     #[test]

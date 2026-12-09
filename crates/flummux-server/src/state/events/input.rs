@@ -10,7 +10,7 @@ use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
-use crate::keys::{InputAction, Key, MouseKind};
+use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
 use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
@@ -21,21 +21,12 @@ const MESSAGE_TITLE: &str = "Message";
 /// The footer of a box holding a message too wide for the message row.
 const MESSAGE_FOOTER: &str = "any key closes";
 
-/// Whether `action` is a report the client's terminal sends on its own, not
-/// a use of the client: a focus change, or the pointer moving with no
-/// button held.
-fn is_host_report(action: &InputAction) -> bool {
-    match action {
-        InputAction::Focus(_) => true,
-        InputAction::Mouse(event) => event.kind == MouseKind::Move,
-        _ => false,
-    }
-}
-
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently, decoding all of them before any key is acted on.
-    /// Empty for unknown clients. Its session is not fitted to it here:
+    /// used most recently if its decoder says it was used, as
+    /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
+    /// does, decoding all of them before any key is acted on. Empty for
+    /// unknown clients. Its session is not fitted to it here:
     /// [`State::client_input`] does that once the actions have run, so that
     /// a click is placed in the layout the client was shown.
     #[cfg(test)]
@@ -58,31 +49,35 @@ impl State {
     }
 
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently unless they held nothing but host reports (focus
-    /// changes and pointer motion with no button held), but only up to and including the first key whose
-    /// binding can switch the key table. Returns the actions and how many of
-    /// `bytes` they came from; the caller acts on them, then decodes the
-    /// rest, which is read in whatever table the client is then in. While a
-    /// box that takes a line of text is on the client's screen every byte is
-    /// decoded, so the box is given whole keys and characters however the
-    /// input is split across reads. An unknown client gets no actions and all
-    /// of `bytes` used.
+    /// used most recently if its decoder says it was used, as
+    /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
+    /// does, but only up to and including the first key whose binding can
+    /// switch the key table. Returns the actions and how many of `bytes`
+    /// they came from; the caller acts on them, then decodes the rest, which
+    /// is read in whatever table the client is then in. While a box that
+    /// takes a line of text is on the client's screen every byte is decoded,
+    /// so the box is given whole keys and characters however the input is
+    /// split across reads. An unknown client gets no actions and all of
+    /// `bytes` used. Its session is not fitted to it here:
+    /// [`State::client_input`] does that once every part has been acted on.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,
         bytes: &[u8],
     ) -> (Vec<InputAction>, usize) {
         let now = self.clock.now();
-        let (mut actions, used) = self.clients.get_mut(&client).map_or_else(
-            || (Vec::new(), bytes.len()),
+        let (mut actions, used, took_use) = self.clients.get_mut(&client).map_or_else(
+            || (Vec::new(), bytes.len(), false),
             |entry| {
                 let takes_text = entry.floats.takes_text();
-                entry
-                    .keys
-                    .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text)
+                let (actions, used) =
+                    entry
+                        .keys
+                        .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text);
+                (actions, used, entry.keys.take_use())
             },
         );
-        if actions.is_empty() || !actions.iter().all(is_host_report) {
+        if took_use {
             self.mark_used(client);
         }
         self.clear_message_on_keys(client, &actions);
@@ -361,7 +356,8 @@ impl State {
     /// Ends each due client's held Escape, forwards a key left part way and
     /// ends a paste that went quiet, as
     /// [`PrefixDecoder::expire`](crate::keys::PrefixDecoder::expire) does,
-    /// returning the actions in client order.
+    /// returning the actions in client order. A client whose held bytes
+    /// became a key is marked the client used most recently.
     pub(crate) fn expire_keys(&mut self) -> Vec<(ClientId, Vec<InputAction>)> {
         let now = self.clock.now();
         self.clients_due(now, |entry| entry.keys.deadline())
@@ -369,6 +365,9 @@ impl State {
             .filter_map(|id| {
                 let entry = self.clients.get_mut(&id)?;
                 let actions = entry.keys.expire(now, &self.config.keys);
+                if entry.keys.take_use() {
+                    self.mark_used(id);
+                }
                 self.clear_message_on_keys(id, &actions);
                 Some((id, actions))
             })
