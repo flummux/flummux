@@ -135,10 +135,12 @@ impl State {
     /// Forgets the prefix, repeat mode or half-typed key that `client`'s
     /// decoder holds from the rest of the read whose typing ended a box: that
     /// rest is swallowed, so it must not shape the next read either. A paste
-    /// in progress is kept.
+    /// in progress is kept, and so is a paste's start bracket begun in that
+    /// rest, as [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard)
+    /// does.
     fn forget_typed_rest(&mut self, client: ClientId) {
         if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.reset();
+            entry.keys.discard();
         }
     }
 
@@ -443,6 +445,34 @@ mod tests {
         type_keys(&mut h, b"\x15ok\r");
         assert_eq!(line_box_body(&h), None, "Enter ends the box");
         assert!(h.typed(0).is_empty(), "nothing reached the pane");
+    }
+
+    /// Has `h`'s client 1 end a line box with Enter in a read that then
+    /// starts a paste's start bracket, and finish the paste in the next
+    /// read: the pane gets the paste whole, its start bracket included.
+    fn assert_paste_after_enter_reaches_the_pane_whole(mut h: Harness) {
+        open_line_box(&mut h, "sh");
+        type_keys(&mut h, b"\r\x1b[20");
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        type_keys(&mut h, b"0~hello\x1b[201~");
+        assert_eq!(h.typed(0).concat(), b"\x1b[200~hello\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_begun_in_the_read_that_ended_a_line_box_reaches_the_pane_whole() {
+        let (h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_paste_after_enter_reaches_the_pane_whole(h);
+        let (h, _rx) = showing_message(Harness::with_options(|o| o.focus_events = true));
+        assert_paste_after_enter_reaches_the_pane_whole(h);
+    }
+
+    #[test]
+    fn a_start_bracket_that_breaks_off_after_a_line_box_ended_stays_swallowed() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        open_line_box(&mut h, "sh");
+        type_keys(&mut h, b"\r\x1b[20");
+        type_keys(&mut h, b"5x");
+        assert_eq!(h.typed(0).concat(), b"5x");
     }
 
     #[test]

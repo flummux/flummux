@@ -324,6 +324,18 @@ impl PrefixDecoder {
         }
     }
 
+    /// Forgets what [`PrefixDecoder::reset`] does, and the bytes typed of a
+    /// key that never finished as well: they belong to input that was
+    /// swallowed. A start bracket partly seen in that input stays held, so a
+    /// paste it goes on to begin reaches the pane whole, and is forgotten
+    /// with the rest if the bracket breaks off.
+    pub(crate) fn discard(&mut self) {
+        let bracket_started = self.paste_start.started();
+        self.typed = None;
+        self.reset();
+        self.start_held |= bracket_started;
+    }
+
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
         let state = std::mem::take(&mut self.state);
         if !matches!(state, State::Paste { .. }) && self.watch_paste_start(&state, byte, out) {
