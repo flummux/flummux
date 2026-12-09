@@ -100,6 +100,9 @@ fn every_variable_has_its_value() {
         ("session_id", "$1"),
         ("session_windows", "2"),
         ("session_attached", "1"),
+        ("session_format", "0"),
+        ("window_format", "0"),
+        ("pane_format", "1"),
         ("window_index", "2"),
         ("window_id", "@3"),
         ("window_name", "vim"),
@@ -649,4 +652,34 @@ fn styled_expansion_gives_spans() {
     );
     row.title = "x".repeat(1024);
     assert_eq!(styled(&"#T".repeat(512), &row), Err(ExpandError::TooLarge));
+}
+
+#[test]
+fn row_kind_variables_are_one_on_their_own_row_only() {
+    let text = "#{session_format}#{window_format}#{pane_format}";
+    let user = UserOptions::default();
+    let pane = sample();
+    let kinds = |row: &dyn Fields| expand_in(text, Scope::Pane, row, &user);
+    assert_eq!(kinds(&pane.window.session), Ok("100".into()));
+    assert_eq!(kinds(&pane.window), Ok("010".into()));
+    assert_eq!(kinds(&pane), Ok("001".into()));
+}
+
+#[test]
+fn styled_expansion_within_a_budget_takes_its_steps() {
+    let format = Format::parse("#{session_name}", Scope::Pane, "x").unwrap();
+    let (row, user) = (sample(), UserOptions::default());
+    let ctx = Context {
+        row: &row,
+        user: &user,
+    };
+    let mut budget = one();
+    let spans = format.expand_styled_within(&ctx, BorderStyle::default(), &mut budget);
+    assert_eq!(spans, format.expand_styled(&ctx, BorderStyle::default()));
+    assert!(budget != one());
+    let mut empty = Budget::new(0);
+    assert_eq!(
+        format.expand_styled_within(&ctx, BorderStyle::default(), &mut empty),
+        Err(ExpandError::BudgetSpent)
+    );
 }
