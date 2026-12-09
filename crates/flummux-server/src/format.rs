@@ -26,7 +26,9 @@
 //!   option), so a bad one is refused there and expansion never parses.
 //! - [`Format::expand_text`] appends the expansion to a string, with values
 //!   escaped (below) and a style run written back as `#[STYLE]`: for text
-//!   that goes to a terminal or a script.
+//!   that goes to a terminal or a script. It takes its steps out of a
+//!   [`Budget`], which the expansions of many rows (a listing) share so that
+//!   they are bounded together, not only one by one.
 //! - [`Format::expand_styled`] gives [`Span`]s, runs of text each in its
 //!   own style, starting from a base style that `#[default]` returns to,
 //!   with values as they are: for cells, which show control characters as
@@ -209,6 +211,46 @@ pub enum ExpandError {
         /// Why its value does not parse.
         reason: String,
     },
+    /// The expansions that share a budget of steps would take more steps
+    /// together than it holds, though this one is within its own bound.
+    #[error("format expansions take more steps together than their budget")]
+    BudgetSpent,
+}
+
+/// Steps that several expansions share, so that a consumer expanding a
+/// format for many rows (a listing) bounds them together: each expansion
+/// takes its steps out of the budget, and still at most [`MAX_STEPS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Budget {
+    /// The steps the expansions may still take.
+    steps: usize,
+}
+
+impl Budget {
+    /// A budget of `steps` steps.
+    pub(crate) const fn new(steps: usize) -> Budget {
+        Budget { steps }
+    }
+
+    /// Runs `expansion` within [`Limits::DEFAULT`], its steps cut to what
+    /// the budget holds, and takes from the budget the steps it spent.
+    fn run(
+        &mut self,
+        expansion: impl FnOnce(&mut Limits) -> Result<(), ExpandError>,
+    ) -> Result<(), ExpandError> {
+        let cut = self.steps < MAX_STEPS;
+        let mut limits = Limits {
+            steps: self.steps.min(MAX_STEPS),
+            ..Limits::DEFAULT
+        };
+        let given = limits.steps;
+        let expanded = expansion(&mut limits);
+        self.steps -= given - limits.steps;
+        match expanded {
+            Err(ExpandError::TooManySteps) if cut => Err(ExpandError::BudgetSpent),
+            other => other,
+        }
+    }
 }
 
 /// A parsed format.
@@ -251,23 +293,26 @@ impl Format {
     }
 
     /// Appends the format's expansion for `ctx` to `out`, as text: values
-    /// are escaped (see the module docs).
+    /// are escaped (see the module docs). The steps it spends are taken out
+    /// of `budget`, which other expansions may share.
     ///
     /// # Errors
     ///
+    /// [`ExpandError::BudgetSpent`] if the budget runs out first, else
     /// [`ExpandError`] if the expansion passes a bound; `out` is then left
-    /// as it was.
+    /// as it was, and the steps spent stay spent.
     pub(crate) fn expand_text(
         &self,
         ctx: &Context<'_>,
         out: &mut String,
+        budget: &mut Budget,
     ) -> Result<(), ExpandError> {
         let start = out.len();
         let mut sink = TextSink {
             out: &mut *out,
             escape: true,
         };
-        let expanded = expand::expand(&self.nodes, ctx, Limits::DEFAULT, &mut sink);
+        let expanded = budget.run(|limits| expand::expand(&self.nodes, ctx, limits, &mut sink));
         if expanded.is_err() {
             out.truncate(start);
         }
@@ -287,8 +332,8 @@ impl Format {
         ctx: &Context<'_>,
         base: BorderStyle,
     ) -> Result<Vec<Span>, ExpandError> {
-        let mut sink = StyledSink::new(base);
-        expand::expand(&self.nodes, ctx, Limits::DEFAULT, &mut sink)?;
+        let (mut sink, mut limits) = (StyledSink::new(base), Limits::DEFAULT);
+        expand::expand(&self.nodes, ctx, &mut limits, &mut sink)?;
         Ok(sink.into_spans())
     }
 }

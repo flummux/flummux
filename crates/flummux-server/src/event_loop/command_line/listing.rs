@@ -9,7 +9,11 @@
 use std::borrow::Cow;
 
 use crate::command::{CommandError, PaneScope, WindowScope};
-use crate::format::{Context, Fields, Format, Scope, UserOptions};
+use crate::format::{Budget, Context, ExpandError, Fields, Format, Scope, UserOptions};
+
+/// The most steps the rows of one listing take to expand together: 32 rows
+/// at the bound of one expansion, or 128 a row at the bound of rows.
+const MAX_LISTING_STEPS: usize = 1 << 19;
 
 /// The default line of `list-sessions`.
 const SESSION_LINE: &str =
@@ -92,7 +96,7 @@ impl Listed {
 ///
 /// # Errors
 ///
-/// [`CommandError::ListingTooLarge`] if the text would pass `limit` bytes.
+/// The errors of [`listing`].
 pub(super) fn print<R: Fields>(
     rows: &[R],
     listed: Listed,
@@ -110,9 +114,11 @@ pub(super) fn print<R: Fields>(
 /// # Errors
 ///
 /// [`CommandError::ListingTooLarge`], naming `limit` and `narrow`, at the
-/// first row that takes the text past `limit` bytes, and
-/// [`CommandError::Format`] at the first row whose expansion fails. Nothing
-/// is printed then: a listing cut short would look whole to a script.
+/// first row that takes the text past `limit` bytes,
+/// [`CommandError::ListingTooCostly`] at the first row that takes the rows
+/// past [`MAX_LISTING_STEPS`] together, and [`CommandError::Format`] at the
+/// first row whose expansion fails. Nothing is printed then: a listing cut
+/// short would look whole to a script.
 pub(super) fn listing<R: Fields>(
     rows: &[R],
     format: &Format,
@@ -121,8 +127,17 @@ pub(super) fn listing<R: Fields>(
     narrow: &'static str,
 ) -> Result<String, CommandError> {
     let mut text = String::new();
+    let mut budget = Budget::new(MAX_LISTING_STEPS);
     for row in rows {
-        format.expand_text(&Context { row, user }, &mut text)?;
+        format
+            .expand_text(&Context { row, user }, &mut text, &mut budget)
+            .map_err(|error| match error {
+                ExpandError::BudgetSpent => CommandError::ListingTooCostly {
+                    limit: MAX_LISTING_STEPS,
+                    narrow,
+                },
+                error => CommandError::Format(error),
+            })?;
         text.push('\n');
         if text.len() > limit {
             return Err(CommandError::ListingTooLarge { limit, narrow });
@@ -308,6 +323,26 @@ mod tests {
         let format = Format::parse(&"#T".repeat(512), Scope::Pane, "list-panes").unwrap();
         let error = output(&outcome, Some(&format), MAX_OUTPUT_BYTES).unwrap_err();
         assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
+    }
+
+    #[test]
+    fn a_listing_whose_rows_together_take_too_many_steps_prints_nothing() {
+        let outcome = Outcome::PanesListed {
+            scope: PaneScope::All,
+            rows: vec![pane_row(); 4096],
+        };
+        let judged = |operands: usize| {
+            let text = format!("#{{||:{}}}", ",".repeat(operands - 1));
+            Format::parse(&text, Scope::Pane, "list-panes").unwrap()
+        };
+        let within = output(&outcome, Some(&judged(127)), MAX_OUTPUT_BYTES);
+        assert_eq!(within.unwrap().len(), 2 * 4096);
+        let error = output(&outcome, Some(&judged(128)), MAX_OUTPUT_BYTES).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "listing too costly: its rows take more than 524288 steps to expand; \
+             list less with -t, or use a shorter -F"
+        );
     }
 
     #[test]

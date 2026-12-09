@@ -136,7 +136,8 @@ impl Sink for StyledSink {
     }
 }
 
-/// Expands `nodes` against `ctx` into `sink`, within `limits`.
+/// Expands `nodes` against `ctx` into `sink`, within `limits`, and leaves in
+/// `limits` what the expansion did not spend.
 ///
 /// # Errors
 ///
@@ -145,15 +146,17 @@ impl Sink for StyledSink {
 pub(super) fn expand(
     nodes: &[Node],
     ctx: &Context<'_>,
-    limits: Limits,
+    limits: &mut Limits,
     sink: &mut dyn Sink,
 ) -> Result<(), ExpandError> {
-    Evaluator {
+    let mut evaluator = Evaluator {
         ctx,
-        left: limits,
+        left: *limits,
         depth: 0,
-    }
-    .run(nodes, sink)
+    };
+    let expanded = evaluator.run(nodes, sink);
+    *limits = evaluator.left;
+    expanded
 }
 
 /// One expansion in progress.
@@ -408,7 +411,7 @@ mod tests {
         };
         let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();
-        let limits = Limits {
+        let limits = &mut Limits {
             steps,
             bytes: Limits::DEFAULT.bytes,
         };

@@ -54,9 +54,14 @@ fn expand_in(
     let format = Format::parse(text, scope, "list-panes").map_err(|error| error.to_string())?;
     let mut out = String::new();
     format
-        .expand_text(&Context { row, user }, &mut out)
+        .expand_text(&Context { row, user }, &mut out, &mut one())
         .map_err(|error| error.to_string())?;
     Ok(out)
+}
+
+/// The budget of one expansion alone.
+fn one() -> Budget {
+    Budget::new(MAX_STEPS)
 }
 
 /// What `text` expands to against `row`, which must succeed.
@@ -229,6 +234,7 @@ fn no_short_string_panics_the_parser_or_the_expander() {
                         user: &user,
                     },
                     &mut String::new(),
+                    &mut one(),
                 );
             }
         }
@@ -286,6 +292,7 @@ fn an_expansion_past_its_bytes_fails_whole() {
                 user: &user,
             },
             &mut out,
+            &mut one(),
         )
         .unwrap_err();
     assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
@@ -464,8 +471,9 @@ fn logic_stops_at_the_operand_that_decides() {
     );
 }
 
-#[test]
-fn a_fan_of_e_references_runs_out_of_steps() {
+/// User options where `a`, `b` and `c` each hold 100 `E:` references to the
+/// next, so that `#{E:@a}` would take a million steps.
+fn fan() -> UserOptions {
     let table = [
         ("a", "#{E:@b}".repeat(100)),
         ("b", "#{E:@c}".repeat(100)),
@@ -473,11 +481,40 @@ fn a_fan_of_e_references_runs_out_of_steps() {
         ("d", "x".to_owned()),
     ]
     .map(|(name, value)| (name.to_owned(), value));
-    let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+    UserOptions::resolve(&table.into_iter().collect()).unwrap()
+}
+
+#[test]
+fn a_fan_of_e_references_runs_out_of_steps() {
     assert_eq!(
-        expand_in("#{E:@a}", Scope::Pane, &sample(), &user),
+        expand_in("#{E:@a}", Scope::Pane, &sample(), &fan()),
         Err("format takes more than 16384 steps to expand".into())
     );
+}
+
+#[test]
+fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
+    let (row, user) = (sample(), fan());
+    let ctx = Context {
+        row: &row,
+        user: &user,
+    };
+    let twice = Format::parse("#S#S", Scope::Pane, "x").unwrap();
+    let (mut out, mut budget) = (String::new(), Budget::new(5));
+    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
+    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
+    assert_eq!(
+        twice.expand_text(&ctx, &mut out, &mut budget),
+        Err(ExpandError::BudgetSpent)
+    );
+    assert_eq!(out, "work".repeat(4));
+    let fanned = Format::parse("#{E:@a}", Scope::Pane, "x").unwrap();
+    let mut budget = Budget::new(MAX_STEPS + 1);
+    assert_eq!(
+        fanned.expand_text(&ctx, &mut out, &mut budget),
+        Err(ExpandError::TooManySteps)
+    );
+    assert_eq!(budget, Budget::new(1));
 }
 
 #[test]

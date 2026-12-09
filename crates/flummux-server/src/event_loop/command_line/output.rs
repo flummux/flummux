@@ -15,7 +15,9 @@ use crate::format::{Format, UserOptions};
 /// # Errors
 ///
 /// [`CommandError::ListingTooLarge`] if a listing's text would pass `limit`
-/// bytes.
+/// bytes, [`CommandError::ListingTooCostly`] if its rows would take too
+/// many steps to expand together, and [`CommandError::Format`] if a row's
+/// expansion fails.
 pub(super) fn output(
     outcome: &Outcome,
     format: Option<&Format>,

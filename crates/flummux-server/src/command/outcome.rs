@@ -259,6 +259,15 @@ pub enum CommandError {
         /// How to narrow the listing.
         narrow: &'static str,
     },
+    /// A listing's rows would take more than `limit` steps of format
+    /// expansion together.
+    #[error("listing too costly: its rows take more than {limit} steps to expand; {narrow}")]
+    ListingTooCostly {
+        /// The most steps the rows may take together.
+        limit: usize,
+        /// How to narrow the listing.
+        narrow: &'static str,
+    },
 
     /// A capture would read more than `limit` cells, lines times columns.
     #[error(
