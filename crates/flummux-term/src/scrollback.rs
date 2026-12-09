@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use flummux_protocol::Cell;
 
-use crate::grid::Row;
+use crate::grid::{End, Row};
 
 /// A frozen copy of a terminal's lines: the history (primary screen only)
 /// followed by the screen. It shares rows with the terminal, which copies a
@@ -78,10 +78,15 @@ impl Scrollback {
         }
     }
 
-    /// Whether line `line` continues on the next; false past the end.
+    /// Whether line `line` continues on the next: printing wrapped from its
+    /// last column. False past the end. A line of history may stop before
+    /// the width, so its last cell is not always that column.
     #[must_use]
     pub fn wraps(&self, line: usize) -> bool {
-        self.rows.get(line).is_some_and(|row| row.wraps())
+        let last = self.cols.saturating_sub(1);
+        self.rows
+            .get(line)
+            .is_some_and(|row| row.has(last, End::Wrap))
     }
 
     /// The terminal's cursor when the copy was taken, as (line, column).
@@ -132,6 +137,21 @@ mod tests {
         assert!(!s.wraps(1));
         assert!(s.wraps(2));
         assert_eq!(s.cells(2).len(), 3);
+    }
+
+    #[test]
+    fn a_wrap_moved_off_the_last_column_does_not_join_lines_in_history() {
+        let mut t = term(10, 3, 100);
+        t.feed(b"abcdefghijkl\x1b[1;1H\x1b[5P\x1b[3;1H\r\n\r\n\r\n");
+        let s = t.scrollback();
+        assert_eq!((text(&s, 0), text(&s, 1)), ("fghij".into(), "kl".into()));
+        assert!(!s.wraps(0));
+
+        let mut t = term(10, 3, 100);
+        t.feed(b"abcdefghijkl\r\n\r\n\r\n");
+        let s = t.scrollback();
+        assert!(s.wraps(0));
+        assert!(!s.wraps(1));
     }
 
     #[test]
