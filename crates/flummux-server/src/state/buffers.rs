@@ -96,7 +96,7 @@ impl State {
     /// Types the paste buffer `name`, or the newest automatic one, into
     /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
     /// bracketed paste markers when `bracket` and the pane's program asked
-    /// for them. With `delete`, deletes the buffer once it is typed. With no
+    /// for them. With `delete`, deletes the buffer once it is queued. With no
     /// buffer named and none to paste, nothing happens. A paste longer than
     /// a pane's input backlog, separators counted, is refused as busy before
     /// it is built, as typing it would be refused.

@@ -260,7 +260,7 @@ pub enum AgentRequest {
         pane: Option<u32>,
         /// The buffer; `None` is the newest automatic one.
         name: Option<String>,
-        /// Whether to delete the buffer once it is typed.
+        /// Whether to delete the buffer once its text is queued for the pane.
         delete: bool,
         /// Whether to wrap the text in bracketed paste markers when the
         /// pane's program asked for them.

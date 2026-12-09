@@ -94,7 +94,10 @@ By default:
 - A paste buffer holds at most 1 MiB, and the server keeps at most
   `buffer-limit` automatic buffers and 256 named ones: with the default limit
   of 50, at most 306 MiB, of which an agent can fill the 256 MiB of named
-  buffers with its own. A paste too long for the pane's input queue is
+  buffers with its own. A lower limit after a reload takes effect when the
+  next automatic buffer is added, so until then a higher earlier limit
+  (up to 1000) bounds them.
+  A paste too long for the pane's input queue is
   refused whole. A bracketed paste (`paste-buffer -p`, which `prefix ]` runs)
   removes every `ESC [200~` and `ESC [201~` from the text first, so a buffer
   cannot end the paste early and have the rest typed as commands. A

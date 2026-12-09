@@ -41,7 +41,7 @@ impl Tool for SetBuffer {
         text replaces what the named buffer holds, or creates it, and with append is added to its \
         end; new_name renames a buffer instead. Returns {\"name\": ..., \"clipboard\": ...}: \
         the buffer written (null when the text was empty and nothing changed) and whether its \
-        text went to the system clipboard. Kind buffer.write: allowed on buffers this agent wrote \
+        text was queued for the system clipboard. Kind buffer.write: allowed on buffers this agent wrote \
         and on a new buffer it names, denied otherwise by default. So name the buffer: without \
         a name the text becomes the next automatic buffer, which a person's paste key types into \
         their shell, and that is denied by default. clipboard is also kind client.clipboard: \

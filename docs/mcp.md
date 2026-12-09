@@ -125,9 +125,12 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 `new_name` renames a buffer instead of writing it, replacing any buffer
 already called that, and cannot be combined with `text`, `append` or
 `clipboard`. `set-buffer` returns the buffer's name (null when the text was
-empty and nothing changed) and whether its text reached the system clipboard:
-that of the attached client you used most recently, an error when none is
-attached. `paste-buffer` types each linefeed as `separator`, a carriage
+empty and nothing changed) and whether its text was sent to the system
+clipboard: that of the attached client you used most recently, or of the
+client you confirm it on when you are asked, an error when none is attached.
+`true` means the message was queued for that client: its terminal does not
+acknowledge a clipboard write, and a newer one sent before the client writes
+it replaces it. `paste-buffer` types each linefeed as `separator`, a carriage
 return by default, and with `bracket` (the default) wraps the text as a
 bracketed paste when the pane's program asked for one. A listing's samples
 show each control, bidirectional formatting and zero-width character as
@@ -277,6 +280,7 @@ deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
   "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill",
   "window.kill", "session.rename", "window.rename",
+  "buffer.write",
 ]
 pane-limit = 0
 ```
