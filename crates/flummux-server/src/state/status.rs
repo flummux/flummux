@@ -4,11 +4,12 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use super::State;
+use super::{Effect, State};
 use crate::command::PaneRow;
 use crate::format::{
     Budget, Context, Fields, Format, LocalTime, Span, UserOptions, Value, Variable,
 };
+use crate::job::JobStart;
 use crate::model::SessionId;
 use crate::render::{Bar, BorderStyle, StatusLine};
 use crate::settings::StatusOptions;
@@ -31,6 +32,36 @@ pub(super) struct StatusState {
     pub(super) outputs: HashMap<String, String>,
     /// When the bar next ticks.
     pub(super) timer: Timer,
+    /// The `#(command)`s with a run started and not yet reported.
+    pub(super) running: HashSet<String>,
+}
+
+impl StatusState {
+    /// Forgets the outputs and runs of every command not in `commands`.
+    pub(super) fn keep_only(&mut self, commands: &[String]) {
+        self.outputs.retain(|command, _| commands.contains(command));
+        self.running.retain(|command| commands.contains(command));
+    }
+}
+
+/// Work the status bar has done off the state task.
+#[derive(Debug)]
+pub(crate) enum StatusWork {
+    /// Run a `#(command)`, then report its last line with
+    /// [`StatusReport::Job`].
+    Run(JobStart),
+}
+
+/// What comes back of [`StatusWork`].
+#[derive(Debug)]
+pub(crate) enum StatusReport {
+    /// A `#(command)`'s run ended.
+    Job {
+        /// The command, as the formats name it.
+        command: String,
+        /// The last line it printed, if any.
+        output: Option<String>,
+    },
 }
 
 /// When the status bar's next tick is due.
@@ -121,28 +152,65 @@ impl State {
     /// When the status bar next ticks: `None` while the bar is off, no
     /// client is attached or the timer is idle.
     pub(crate) fn status_deadline(&self) -> Option<Instant> {
+        self.status_due(self.now())
+    }
+
+    /// [`State::status_deadline`] as it is at `now`: an unarmed timer is due
+    /// at `now`.
+    fn status_due(&self, now: Instant) -> Option<Instant> {
         self.config.status.position?;
-        if !self.clients.values().any(|client| client.attached.is_some()) {
+        if !self
+            .clients
+            .values()
+            .any(|client| client.attached.is_some())
+        {
             return None;
         }
         match self.status.timer {
-            Timer::Unarmed => Some(self.now()),
+            Timer::Unarmed => Some(now),
             Timer::At(at) => Some(at),
             Timer::Idle => None,
         }
     }
 
-    /// Ticks the status bar if its tick is due, and sets the next one
+    /// Ticks the status bar if its tick is due: starts a run of each
+    /// `#(command)` that is not running, and sets the next tick
     /// `status-interval` from now, or none when the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
-        if !self.status_deadline().is_some_and(|due| due <= now) {
+        if self.status_due(now).is_none_or(|due| due > now) {
             return;
         }
         self.status.timer = match self.config.status.interval {
             Some(interval) => Timer::At(now + interval),
             None => Timer::Idle,
         };
+        for command in &self.config.status.commands {
+            if self.status.running.insert(command.clone()) {
+                let start = JobStart {
+                    command: command.clone(),
+                    env: self.pane_env.clone(),
+                };
+                self.effects.push(Effect::Status(StatusWork::Run(start)));
+            }
+        }
+    }
+
+    /// Takes in what status work reports. A run's line, if it printed one,
+    /// is shown from the next render; a run of a command no format names
+    /// any more is ignored.
+    pub(crate) fn status_report(&mut self, report: StatusReport) {
+        match report {
+            StatusReport::Job { command, output } => {
+                if !self.status.running.remove(&command) {
+                    return;
+                }
+                if let Some(output) = output {
+                    self.status.outputs.insert(command, output);
+                    self.status.stale = true;
+                }
+            }
+        }
     }
 
     /// Expands again the line of each session with an attached client whose

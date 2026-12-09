@@ -17,7 +17,7 @@ use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
 use crate::settings::{LoadError, ServerConfig};
-use crate::state::{State, WaitReport};
+use crate::state::{State, StatusReport, WaitReport};
 
 /// How many messages may queue for the state task. Pane output takes at most
 /// one slot per pane, because a pane's reader has one read in flight (see
@@ -102,6 +102,8 @@ pub(crate) enum StateMsg {
     /// A wait's matcher found its pattern, or caught up after falling
     /// behind.
     WaitSearched(WaitReport),
+    /// Status bar work ended.
+    Status(StatusReport),
     /// The server is stopping.
     Shutdown,
 }

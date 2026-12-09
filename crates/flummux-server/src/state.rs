@@ -83,8 +83,8 @@ mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
-mod tree;
 mod status;
+mod tree;
 mod windows;
 
 use capture::CAPTURE_CELLS;
@@ -98,6 +98,7 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
+pub(crate) use status::{StatusReport, StatusWork};
 use tree::TreeRow;
 pub(crate) use tree::{Choice, TreeTake};
 
@@ -120,6 +121,9 @@ pub(crate) enum Effect {
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
     Match(Matcher),
+    /// Do this status bar work on a task of its own, reporting back with
+    /// `StateMsg::Status`.
+    Status(StatusWork),
 }
 
 /// What a person's yes lets through when a command runs: the kinds they were

@@ -91,3 +91,15 @@ async fn the_status_bar_shows_the_session() {
     h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
 }
+
+#[tokio::test]
+async fn a_status_command_runs_off_the_server() {
+    let h = Harness::new("sj");
+    h.write_default_config("[options]\nstatus-right = \"#(echo from-a-job)\"\n");
+    let mut term = h.run(&["new"], &[]);
+    term.read_until("from-a-job").await;
+    term.write(DETACH).await;
+    assert!(term.finish().await.success());
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}

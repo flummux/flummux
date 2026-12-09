@@ -9,9 +9,10 @@ use tokio::task::JoinError;
 
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
+use crate::job::{JobLimits, run_job};
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
-use crate::state::{Effect, Matcher, ReloadEnv, State};
+use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
 
 /// Starts the work the state queued. Nothing here waits: each load, each
 /// pane's start and each search runs on a blocking thread and posts its
@@ -49,6 +50,16 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
             Effect::Match(matcher) => {
                 tokio::spawn(search_off_the_state_task(matcher, inbox));
             }
+            Effect::Status(StatusWork::Run(start)) => {
+                tokio::spawn(async move {
+                    let command = start.command.clone();
+                    let output = run_job(start, JobLimits::DEFAULT).await;
+                    let report = StatusReport::Job { command, output };
+                    if !post(&inbox, StateMsg::Status(report)).await {
+                        tracing::debug!("the server stopped before a status command ended");
+                    }
+                });
+            }
         }
     }
 }
@@ -64,12 +75,17 @@ async fn off_the_state_task<T: Send + 'static>(
     inbox: mpsc::WeakSender<StateMsg>,
 ) {
     let done = tokio::task::spawn_blocking(work).await;
-    let posted = match inbox.upgrade() {
-        Some(inbox) => inbox.send(report(done)).await.is_ok(),
-        None => false,
-    };
-    if !posted {
+    if !post(&inbox, report(done)).await {
         tracing::debug!("the server stopped before work off the state task finished");
+    }
+}
+
+/// Posts `msg` to `inbox` unless the server has stopped listening, and says
+/// whether it was posted.
+async fn post(inbox: &mpsc::WeakSender<StateMsg>, msg: StateMsg) -> bool {
+    match inbox.upgrade() {
+        Some(inbox) => inbox.send(msg).await.is_ok(),
+        None => false,
     }
 }
 
@@ -103,11 +119,7 @@ async fn search_off_the_state_task(mut matcher: Matcher, inbox: mpsc::WeakSender
             }
         };
         let Some(report) = report else { continue };
-        let posted = match inbox.upgrade() {
-            Some(inbox) => inbox.send(StateMsg::WaitSearched(report)).await.is_ok(),
-            None => false,
-        };
-        if !posted {
+        if !post(&inbox, StateMsg::WaitSearched(report)).await {
             tracing::debug!("the server stopped before a wait's search was reported");
             return;
         }

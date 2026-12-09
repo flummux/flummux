@@ -169,6 +169,7 @@ impl State {
         self.config = config;
         self.status.stale = true;
         self.status.timer = status::Timer::Unarmed;
+        self.status.keep_only(&self.config.status.commands);
         self.rejudge_waits();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
@@ -242,7 +243,7 @@ mod tests {
             .into_iter()
             .filter_map(|effect| match effect {
                 Effect::LoadConfig { seq, source } => Some((seq, source)),
-                Effect::StartPane(_) | Effect::Match(_) => None,
+                Effect::StartPane(_) | Effect::Match(_) | Effect::Status(_) => None,
             })
             .collect()
     }

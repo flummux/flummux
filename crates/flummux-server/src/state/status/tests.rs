@@ -6,11 +6,13 @@ use flummux_protocol::{ServerMessage, Size};
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
 use crate::format::{MAX_STEPS, Span};
+use crate::job::JobStart;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{ClientId, Grab, PaneId, WindowId};
 use crate::render::compose;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
+use crate::state::{Effect, StatusReport, StatusWork};
 
 fn text(spans: &[Span]) -> String {
     spans.iter().map(|span| span.text.as_str()).collect()
@@ -386,7 +388,7 @@ fn a_tick_rearms_after_the_interval() {
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL));
     h.settle();
     assert_eq!(h.state.next_deadline(), Some(start + INTERVAL));
-    h.clock.advance(INTERVAL - Duration::from_secs(1));
+    h.clock.advance(Duration::from_secs(14));
     h.state.status_tick();
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL), "not due");
     h.clock.advance(Duration::from_secs(1));
@@ -424,4 +426,90 @@ fn status_off_never_ticks() {
     assert_eq!(h.state.status_deadline(), None);
     h.state.status_tick();
     assert_eq!(h.state.status_deadline(), None);
+}
+
+/// The status runs `h`'s state has queued, which are taken.
+fn starts(h: &mut Harness) -> Vec<JobStart> {
+    h.state
+        .take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::Status(StatusWork::Run(start)) => Some(start),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The commands of the status runs `h`'s state has queued, which are taken.
+fn runs(h: &mut Harness) -> Vec<String> {
+    starts(h).into_iter().map(|start| start.command).collect()
+}
+
+fn job(command: &str, output: Option<&str>) -> StatusReport {
+    StatusReport::Job {
+        command: command.to_owned(),
+        output: output.map(str::to_owned),
+    }
+}
+
+/// `h` with `status-right` set to `right`, its first tick done and its runs
+/// taken.
+fn ticked(right: &str) -> Harness {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = right.into());
+    h.state.status_tick();
+    runs(&mut h);
+    h
+}
+
+/// Moves `h`'s clock to its next tick and ticks.
+fn next_tick(h: &mut Harness) {
+    h.clock.advance(INTERVAL);
+    h.state.status_tick();
+}
+
+#[test]
+fn a_tick_starts_each_command_once() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = "#(a)#(b)#(a)".into());
+    h.state.status_tick();
+    let started = starts(&mut h);
+    let commands: Vec<&str> = started.iter().map(|s| s.command.as_str()).collect();
+    assert_eq!(commands, ["a", "b"]);
+    assert!(started.iter().all(|s| s.env == h.state.pane_env));
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), [] as [String; 0], "both still run");
+}
+
+#[test]
+fn a_report_shows_the_output_and_frees_the_command() {
+    let mut h = ticked("#(a)");
+    h.state.status_report(job("a", Some("up")));
+    assert!(h.state.status.stale);
+    assert_eq!(text(&line_of(&h).right), "up");
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["a"]);
+}
+
+#[test]
+fn a_run_with_no_line_keeps_the_last_output() {
+    let mut h = ticked("#(a)");
+    h.state.status_report(job("a", Some("up")));
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["a"]);
+    h.state.status_report(job("a", None));
+    assert_eq!(text(&line_of(&h).right), "up");
+    next_tick(&mut h);
+    assert_eq!(runs(&mut h), ["a"], "a run with no line frees the command");
+}
+
+#[test]
+fn a_report_for_a_command_no_longer_configured_is_ignored() {
+    let mut h = ticked("#(a)");
+    h.state.status_report(job("a", Some("up")));
+    next_tick(&mut h);
+    h.state
+        .apply_config(resolved(|o| o.status_right = "#(b)".into()));
+    assert!(h.state.status.outputs.is_empty());
+    h.state.status_report(job("a", Some("late")));
+    assert!(h.state.status.outputs.is_empty());
+    assert!(h.state.status.running.is_empty());
 }

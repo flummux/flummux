@@ -182,6 +182,10 @@ impl State {
                 self.wait_searched(report);
                 Flow::Continue
             }
+            StateMsg::Status(report) => {
+                self.status_report(report);
+                Flow::Continue
+            }
             StateMsg::Shutdown => {
                 self.stop_server();
                 Flow::Continue
