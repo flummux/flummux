@@ -12,9 +12,11 @@ use crate::pty::ProcessProbe;
 
 /// The most rows one listing may have. It bounds how long a listing holds
 /// the server, which the bound on a reply's size does not: every row is
-/// built, and each pane's foreground process looked up if the format shows
-/// it, before any text is written. At about 4 µs a lookup, the longest
-/// listing it allows holds the server for about 20 ms. It is as many PTYs
+/// built, and each pane's foreground process looked up if the format may
+/// show it, before any text is written. At about 4 µs a lookup, the longest
+/// listing it allows holds the server for about 35 ms: about 16 ms of
+/// lookups, up to about 17 ms to expand its rows within the listing's step
+/// budget, and the rest to build them. It is as many PTYs
 /// as Linux allows by default (`kernel.pty.max`); macOS allows 511
 /// (`kern.tty.ptmx_max`), so only a raised system limit reaches it.
 pub(crate) const MAX_LISTING_ROWS: usize = 4096;

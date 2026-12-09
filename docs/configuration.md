@@ -585,8 +585,10 @@ list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so its
 first error stops after the limit and the others end `use a shorter -F`. A
 listing asks each pane for its foreground process, a system call per pane,
 only when the format may show `pane_current_command` (a format with an `E:`
-may). The longest listing the bounds allow holds the server for about 20 ms,
-and the longest expansion about 0.4 ms (Apple M2, release build).
+may). The longest listing the bounds allow holds the server for about 35 ms:
+about 16 ms to look up the foreground processes of 4096 panes, up to about
+17 ms to expand its rows, and the rest to build them. The longest expansion
+takes about 0.4 ms (Apple M2, release build).
 
 **Differences from tmux.**
 

@@ -730,6 +730,12 @@ the most when the 256 options have 64-byte names that differ only at the end:
 | A listing whose rows fan out to conditionals on 64-byte option names | the listing's step bound | 13 ms |
 | `#T#{E:@e}` on 4096 panes with 1024-byte titles, `e` taking 120 steps of 64-byte names | the text bound, with the listing's steps nearly spent | 17 ms |
 
+The listing rows time the expansion alone. Before it, a listing builds its
+rows and, when its format may show `pane_current_command` (any format with an
+`E:` may), looks up each pane's foreground process, about 4 µs a pane: about
+16 ms for 4096 panes. So the longest listing holds the state task for about
+35 ms.
+
 ## Safety
 
 Agents can do two different kinds of thing, and they are governed separately.
