@@ -31,8 +31,9 @@ async fn apply_replaces_keys_and_look() {
     let (mut rx2, _) = rig.join(2, attach_session("w", SIZE)).await;
     frames(&mut rx);
     frames(&mut rx2);
-    let config =
-        config_from("[options]\nprefix = \"C-a\"\npane-active-border-style = \"fg=blue\"\n");
+    let config = config_from(
+        "[options]\nstatus = \"off\"\nprefix = \"C-a\"\npane-active-border-style = \"fg=blue\"\n",
+    );
     rig.send(loaded(Ok(config))).await;
     rig.settle().await;
     let redraw = frames(&mut rx);
