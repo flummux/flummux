@@ -22,9 +22,11 @@ use crate::model::{PaneId, SessionId, WindowId, visible_label};
 pub(crate) const RENAME_DELAY: Duration = Duration::from_millis(500);
 
 impl State {
-    /// Schedules a check, [`RENAME_DELAY`] from now, for every window that
-    /// has none and whose name may be out of date: its active pane printed,
-    /// or is not the pane it was last checked for. Does nothing while
+    /// Schedules a check, [`RENAME_DELAY`] from now, for every window whose
+    /// name may be out of date (its active pane printed, or is not the pane
+    /// it was last checked for) and that has no check scheduled for its
+    /// active pane. A check scheduled for a pane that is no longer active is
+    /// put off, so the new one gets the whole delay. Does nothing while
     /// `automatic-rename` is off.
     pub(in crate::state) fn schedule_names(&mut self) {
         if !self.config.naming.automatic_rename {
@@ -34,8 +36,11 @@ impl State {
         for session in self.sessions.values_mut() {
             for window in session.windows.values_mut() {
                 let stale = window.name_stale || window.named_for != Some(window.active);
-                if window.automatic && window.name_due.is_none() && stale {
-                    window.name_due = Some(due);
+                let scheduled = window
+                    .name_due
+                    .is_some_and(|(_, pane)| pane == window.active);
+                if window.automatic && !scheduled && stale {
+                    window.name_due = Some((due, window.active));
                     window.name_stale = false;
                 }
             }
@@ -45,22 +50,27 @@ impl State {
     /// Checks the name of every window whose check has come: while
     /// `automatic-rename` is on, a window nobody has named takes its active
     /// pane's foreground command, unless that cannot be read or is empty.
+    /// While it is off, a check that comes is kept as owed, so a reload that
+    /// turns it on schedules it again.
     pub(crate) fn rename_due(&mut self) {
         let now = self.clock.now();
+        let enabled = self.config.naming.automatic_rename;
         let mut checks: Vec<(SessionId, WindowId, PaneId)> = Vec::new();
         for (&session, entry) in &mut self.sessions {
             for (&id, window) in &mut entry.windows {
-                if window.name_due.is_some_and(|due| due <= now) {
-                    window.name_due = None;
-                    window.named_for = Some(window.active);
-                    if window.automatic {
-                        checks.push((session, id, window.active));
-                    }
+                if window.name_due.is_none_or(|(due, _)| due > now) {
+                    continue;
+                }
+                window.name_due = None;
+                if !enabled {
+                    window.name_stale = true;
+                    continue;
+                }
+                window.named_for = Some(window.active);
+                if window.automatic {
+                    checks.push((session, id, window.active));
                 }
             }
-        }
-        if !self.config.naming.automatic_rename {
-            return;
         }
         for (session, window, pane) in checks {
             let Some(command) = self.pane_command(pane).filter(|name| !name.is_empty()) else {
@@ -100,7 +110,7 @@ impl State {
         self.sessions
             .values()
             .flat_map(|session| session.windows.values())
-            .filter_map(|window| window.name_due)
+            .filter_map(|window| window.name_due.map(|(due, _)| due))
             .min()
     }
 }
@@ -195,6 +205,40 @@ mod tests {
         h.clock.advance(RENAME_DELAY);
         h.state.rename_due();
         assert_eq!(h.window_of(0).name, "htop");
+    }
+
+    #[test]
+    fn a_pane_made_active_while_a_check_is_due_gets_the_whole_delay() {
+        let (mut h, _rx) = printed_while_running("vim");
+        let almost = RENAME_DELAY.saturating_sub(Duration::from_millis(10));
+        h.clock.advance(almost);
+        h.split(0, Axis::LeftRight, true);
+        h.state.render_dirty();
+        let due = h.state.now() + RENAME_DELAY;
+        assert_eq!(h.state.next_deadline(), Some(due));
+        h.clock.advance(Duration::from_millis(10));
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "sh", "the old pane's check is off");
+        h.clock.advance(almost);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "vim");
+    }
+
+    #[test]
+    fn a_check_that_comes_while_automatic_renaming_is_off_is_owed() {
+        let (mut h, _rx) = printed_while_running("vim");
+        let off = flummux_config::parse("[options]\nautomatic-rename = false").unwrap();
+        h.state
+            .apply_config(ServerConfig::resolve(&off, Some("/bin/sh")).unwrap());
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.state.next_deadline(), None, "no wake-up while off");
+        h.state
+            .apply_config(ServerConfig::defaults(Some("/bin/sh")));
+        h.state.render_dirty();
+        h.clock.advance(RENAME_DELAY);
+        h.state.rename_due();
+        assert_eq!(h.window_of(0).name, "vim", "with no output since");
     }
 
     #[test]

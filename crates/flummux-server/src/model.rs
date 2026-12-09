@@ -251,8 +251,9 @@ pub(crate) struct Window {
     pub(crate) name_stale: bool,
     /// The active pane when the name was last checked.
     pub(crate) named_for: Option<PaneId>,
-    /// When the name is checked next, if a check is scheduled.
-    pub(crate) name_due: Option<Instant>,
+    /// When the name is checked next, and the active pane the check was
+    /// scheduled for, if a check is scheduled.
+    pub(crate) name_due: Option<(Instant, PaneId)>,
 }
 
 impl Window {
