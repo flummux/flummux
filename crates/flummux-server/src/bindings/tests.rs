@@ -56,6 +56,20 @@ fn defaults_match_m2() {
     check(";", Binding::SelectPane(PaneTarget::Last));
     check("z", Binding::ZoomPane);
     check("d", Binding::Detach);
+    check(
+        ",",
+        Binding::RenameWindow {
+            target: None,
+            name: None,
+        },
+    );
+    check(
+        "$",
+        Binding::RenameSession {
+            target: None,
+            name: None,
+        },
+    );
     check("C-b", Binding::SendPrefix { second: false });
     check(
         "]",
@@ -88,7 +102,7 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), 47, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 49, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -141,7 +155,7 @@ fn defaults_arrange_panes_with_tmuxs_keys() {
 #[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in ["x", "&", ",", "[", ":", "?", "!", "q", "w", "#", "="] {
+    for name in ["x", "&", "[", ":", "?", "!", "q", "w", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }
@@ -156,7 +170,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 46);
+    assert_eq!(keys.len(), 48);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {
@@ -293,7 +307,7 @@ fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Comm
             (
                 Binding::RenameSession {
                     target: target_session,
-                    name: name.clone(),
+                    name: Some(name.clone()),
                 },
                 Command::RenameSession {
                     session,
@@ -303,7 +317,7 @@ fn kills_and_renames(session: SessionId, window: WindowId) -> Vec<(Binding, Comm
             (
                 Binding::RenameWindow {
                     target: target_window,
-                    name: name.clone(),
+                    name: Some(name.clone()),
                 },
                 Command::RenameWindow { window, name },
             ),
@@ -510,6 +524,39 @@ fn buffer_bindings_stand_for_buffer_commands() {
         let built = command_for(&binding, requester, focus);
         assert_eq!(built, Some(command), "{binding:?}");
     }
+}
+
+#[test]
+fn a_rename_without_a_name_asks_where_it_is_aimed_and_has_no_command() {
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    let session = Binding::RenameSession {
+        target: None,
+        name: None,
+    };
+    let window = Binding::RenameWindow {
+        target: None,
+        name: None,
+    };
+    let named = Binding::RenameWindow {
+        target: None,
+        name: Some("n".into()),
+    };
+    assert_eq!(
+        rename_prompt(&session, focus),
+        Some(Renaming::Session(SessionId(1)))
+    );
+    assert_eq!(
+        rename_prompt(&window, focus),
+        Some(Renaming::Window(WindowId(2)))
+    );
+    assert_eq!(rename_prompt(&named, focus), None);
+    assert_eq!(rename_prompt(&Binding::ZoomPane, focus), None);
+    assert_eq!(command_for(&session, ATTACHED, focus), None);
+    assert_eq!(command_for(&window, ATTACHED, focus), None);
 }
 
 #[test]

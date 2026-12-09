@@ -239,9 +239,21 @@ pub(crate) struct Window {
     pub(crate) last_active: Option<PaneId>,
     /// Whether the active pane fills the whole window.
     pub(crate) zoomed: bool,
-    /// The window's name: the program of its first pane until `rename-window`
-    /// changes it.
+    /// The window's name: the program of its first pane until
+    /// `rename-window`, a program or automatic renaming changes it.
     pub(crate) name: String,
+    /// Whether the name follows the active pane's command while
+    /// `automatic-rename` is on: until a person, an agent or a program names
+    /// the window.
+    pub(crate) automatic: bool,
+    /// Whether the active pane printed since the name was last checked or
+    /// scheduled for a check.
+    pub(crate) name_stale: bool,
+    /// The active pane when the name was last checked.
+    pub(crate) named_for: Option<PaneId>,
+    /// When the name is checked next, and the active pane the check was
+    /// scheduled for, if a check is scheduled.
+    pub(crate) name_due: Option<(Instant, PaneId)>,
 }
 
 impl Window {
@@ -258,6 +270,10 @@ impl Window {
             last_active: None,
             zoomed: false,
             name,
+            automatic: true,
+            name_stale: false,
+            named_for: Some(active),
+            name_due: None,
         };
         tracing::debug!(window = %id, index, name = %window.name, "window opened");
         window
@@ -384,6 +400,8 @@ pub(crate) struct ClientEntry {
     /// The last frame handed to its outbox, which the next one is diffed
     /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
+    /// The last terminal title queued for it; `None` until one is.
+    pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
     pub(crate) keys: PrefixDecoder,
     /// The message on its bottom row.

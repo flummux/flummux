@@ -6,8 +6,9 @@ use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
 use super::agent::AGENT_ONLY;
 use super::{Flow, StateMsg, UNATTACHED_SIZE};
-use crate::bindings::{Binding, command_for, send_keys_command};
+use crate::bindings::{Binding, command_for, rename_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
+use crate::floating::{ReadSoFar, Renaming};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::outbox;
@@ -29,6 +30,16 @@ fn holds_paste_action(actions: &[InputAction]) -> bool {
     actions
         .iter()
         .any(|action| matches!(action, InputAction::Paste { .. }))
+}
+
+/// What a key press does.
+enum KeyAction {
+    /// Runs a command as the person who pressed it.
+    Run(Command),
+    /// Asks the person for a new name, which only a key can do.
+    Prompt(Renaming),
+    /// Does nothing: the key is unbound or has nothing to run.
+    Nothing,
 }
 
 /// The reply a client gets for a successful command, if any: only creating
@@ -250,6 +261,7 @@ impl State {
     fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_floats();
+        self.rename_due();
         self.expire_syncs();
         for (client, actions) in self.expire_keys() {
             if let Err(err) = self.act_on(client, actions) {
@@ -264,14 +276,15 @@ impl State {
     /// acted on before the rest is decoded, so that the rest is read in the
     /// table the client is then in. A read that held a paste, or began inside
     /// one, never lets a key in it answer or close a box, however it is
-    /// split.
+    /// split, and once its typing ends a box that takes a line of text, the
+    /// keys after it in every part are swallowed.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
-        let mut pasted = self.read_holds_paste(client, bytes);
+        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
         loop {
             let (actions, used) = self.feed_keys_until_switch(client, rest);
-            pasted |= holds_paste_action(&actions);
-            if let Err(err) = self.act_on_read(client, actions, pasted) {
+            read.pasted |= holds_paste_action(&actions);
+            if let Err(err) = self.act_on_read(client, actions, &mut read) {
                 tracing::debug!(%client, "key press failed: {err}");
             }
             rest = rest.get(used..).unwrap_or_default();
@@ -288,13 +301,15 @@ impl State {
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let pasted = holds_paste_action(&actions);
-        self.act_on_read(client, actions, pasted)
+        let mut read = ReadSoFar::new(holds_paste_action(&actions));
+        self.act_on_read(client, actions, &mut read)
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
-    /// after a detach go nowhere. `pasted` says whether the read they came
-    /// from held a paste, whatever part of it `actions` are.
+    /// after a detach go nowhere. `read` says what the boxes made of the read
+    /// they came from so far, whatever part of it `actions` are: whether it
+    /// held a paste, and whether typing ended a box that takes a line of
+    /// text, whose rest is then swallowed.
     ///
     /// Shows one failure per batch on the client's screen: the last bound
     /// key's failure, else a busy pane's refusal of typing. Returns that
@@ -304,7 +319,7 @@ impl State {
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
-        pasted: bool,
+        read: &mut ReadSoFar,
     ) -> Result<(), CommandError> {
         let mut failed_key = None;
         let mut refused = None;
@@ -313,7 +328,7 @@ impl State {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            if self.float_takes(client, &action, pasted) {
+            if self.float_takes(client, &action, read) {
                 continue;
             }
             if let InputAction::Mouse(event) = action {
@@ -325,11 +340,9 @@ impl State {
                 continue;
             }
             let is_key = matches!(action, InputAction::Key { .. });
-            let result = match self.command_for_action(client, focus, action) {
-                Ok(None) => continue,
-                Ok(Some(cmd)) => self.dispatch(&human(client), cmd),
-                Err(err) => Err(err),
-            };
+            let result = self
+                .command_for_action(client, focus, action)
+                .and_then(|key_action| self.run_key_action(client, key_action));
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
             let Err(err) = result else {
@@ -359,8 +372,21 @@ impl State {
         lost.map_or(Ok(()), Err)
     }
 
-    /// The command `action` stands for when `client` is looking at `focus`,
-    /// or `None` for a key that is unbound or has nothing to run.
+    /// Does `action` for `client`: runs the command or opens the prompt.
+    ///
+    /// # Errors
+    ///
+    /// The [`CommandError`] of the command, or of a prompt for a window or
+    /// session that is gone.
+    fn run_key_action(&mut self, client: ClientId, action: KeyAction) -> Result<(), CommandError> {
+        match action {
+            KeyAction::Nothing => Ok(()),
+            KeyAction::Run(cmd) => self.dispatch(&human(client), cmd).map(|_| ()),
+            KeyAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
+        }
+    }
+
+    /// What `action` does when `client` is looking at `focus`.
     ///
     /// # Errors
     ///
@@ -371,11 +397,11 @@ impl State {
         client: ClientId,
         focus: Focus,
         action: InputAction,
-    ) -> Result<Option<Command>, CommandError> {
+    ) -> Result<KeyAction, CommandError> {
         match action {
-            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(None),
+            InputAction::Mouse(_) | InputAction::Focus(_) => Ok(KeyAction::Nothing),
             InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
-                Ok(Some(Command::SendInput {
+                Ok(KeyAction::Run(Command::SendInput {
                     pane: focus.pane,
                     bytes,
                     typed: true,
@@ -384,12 +410,17 @@ impl State {
             InputAction::Key { key, table } => {
                 let Some(bound) = self.binding(key, table) else {
                     tracing::trace!(?key, ?table, "key is not bound");
-                    return Ok(None);
+                    return Ok(KeyAction::Nothing);
                 };
                 let Some(binding) = self.resolve_binding(&bound.binding, focus) else {
-                    return Ok(None);
+                    return Ok(KeyAction::Nothing);
                 };
-                self.command_for_binding(binding, Requester::Attached(client), focus)
+                if let Some(renaming) = rename_prompt(binding, self.aim(binding, focus)?) {
+                    return Ok(KeyAction::Prompt(renaming));
+                }
+                let requester = Requester::Attached(client);
+                let command = self.command_for_binding(binding, requester, focus)?;
+                Ok(command.map_or(KeyAction::Nothing, KeyAction::Run))
             }
         }
     }

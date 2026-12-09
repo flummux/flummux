@@ -9,6 +9,7 @@ use crate::cursor::Saved;
 use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
 use crate::reflow;
+use crate::rename::NameString;
 use crate::sync::Frozen;
 
 mod feed;
@@ -191,6 +192,10 @@ pub(crate) struct Emulator {
     /// The text the program last put on the clipboard with OSC 52, until
     /// it is taken.
     pub(crate) clipboard: Option<String>,
+    /// The name string `ESC k` opened, while it is open.
+    pub(crate) naming: Option<NameString>,
+    /// The latest name string that ended, until it is taken.
+    pub(crate) window_name: Option<String>,
 }
 
 /// Columns between the default tab stops.
@@ -231,6 +236,8 @@ impl Emulator {
             cells_written: 0,
             title: String::new(),
             clipboard: None,
+            naming: None,
+            window_name: None,
         }
     }
 
@@ -295,8 +302,8 @@ impl Emulator {
     }
 
     /// RIS: everything but the character REP repeats, the title, and the
-    /// replies and clipboard not yet taken goes back to how a new terminal
-    /// starts. It is charged a screen of cell writes.
+    /// replies, clipboard and window name not yet taken goes back to how a
+    /// new terminal starts. It is charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         let size = self.size();
         self.wrote(usize::from(size.cols) * usize::from(size.rows));
@@ -308,6 +315,7 @@ impl Emulator {
             cells_written: self.cells_written,
             title: std::mem::take(&mut self.title),
             clipboard: self.clipboard.take(),
+            window_name: std::mem::take(&mut self.window_name),
             ..fresh
         };
     }
@@ -454,6 +462,14 @@ impl Terminal {
     /// A reset keeps it until it is taken.
     pub fn take_clipboard(&mut self) -> Option<String> {
         self.emu.clipboard.take()
+    }
+
+    /// The name the program finished with `ESC k` since the last call; the
+    /// latest wins. It is at most [`MAX_TITLE_BYTES`](crate::MAX_TITLE_BYTES)
+    /// bytes and empty for a name string with no text. The string is never
+    /// drawn (X35).
+    pub fn take_window_name(&mut self) -> Option<String> {
+        self.emu.window_name.take()
     }
 
     /// The cursor as it should be drawn on the view: hidden while the view

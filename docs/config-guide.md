@@ -384,6 +384,30 @@ terminal's clipboard.
 After showing text you do not trust, check before you paste into a shell. See
 [Paste buffers and the clipboard](configuration.md#paste-buffers-and-the-clipboard).
 
+### Window names and the terminal title
+
+`prefix ,` renames the window and `prefix $` the session. Each opens a small
+box with the current name: type the new one, then Enter to rename or Escape to
+cancel. A window you rename stays named; until then it follows the command
+running in its active pane, so it reads `vim` while you edit and `zsh` after.
+Turn that off for every window with `automatic-rename = false`. A program can
+name its window itself with `ESC k name ESC \` once you set
+`allow-rename = true`, even one you renamed, and an empty name sets the window
+following its command again.
+
+To have the terminal's own title follow where you are, as tmux's
+`set-titles` does:
+
+```toml
+[options]
+set-titles = true
+set-titles-string = "#{session_name}: #{window_name}"
+```
+
+The terminal's own title comes back when you detach, on terminals that keep a
+title stack, as xterm-like terminals do. The full rules are in
+[configuration.md](configuration.md#window-names-and-titles).
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -634,7 +658,7 @@ These are deliberately not built yet.
 
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
-- `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
+- `remain-on-exit`, `bell-action`, and status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - `choose-tree`, the status bar and copy mode arrive in milestone 5.

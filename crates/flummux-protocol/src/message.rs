@@ -145,6 +145,12 @@ pub enum ServerMessage {
         /// The text to put on the clipboard.
         text: String,
     },
+    /// The title the client's terminal should show (`set-titles`); sent when
+    /// it changes.
+    Title {
+        /// The title, with no control character.
+        title: String,
+    },
 }
 
 /// Why a client was detached.
@@ -305,6 +311,15 @@ mod tests {
     fn agent_welcome_encoding_is_frozen() {
         let welcome = ServerMessage::AgentWelcome { agent: 7 };
         assert_eq!(postcard::to_stdvec(&welcome).unwrap(), [0x09, 0x07]);
+    }
+
+    #[test]
+    fn title_encoding_is_frozen() {
+        let title = ServerMessage::Title { title: "hi".into() };
+        assert_eq!(
+            postcard::to_stdvec(&title).unwrap(),
+            [0x0c, 0x02, b'h', b'i']
+        );
     }
 
     #[test]

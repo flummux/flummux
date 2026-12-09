@@ -94,6 +94,15 @@ async fn renames_take_targets_and_default_to_the_current_session() {
 }
 
 #[tokio::test]
+async fn a_rename_without_a_name_cannot_ask_from_the_command_line() {
+    let mut f = Fixture::new().await;
+    for command in ["rename-window", "rename-session"] {
+        let error = f.run(&[command], Some(2)).await;
+        assert_eq!(error, Some(format!("{command} needs NAME")), "{command}");
+    }
+}
+
+#[tokio::test]
 async fn a_bound_kill_session_ends_the_session_of_the_client_that_pressed_it() {
     let keys = key_table(
         "C-b",

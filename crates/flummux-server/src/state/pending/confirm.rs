@@ -287,6 +287,7 @@ impl State {
             keys: vec![ALLOW, DENY, ESCAPE],
             lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),
+            entry: None,
         };
         self.open_float(client, float);
         true

@@ -210,8 +210,10 @@ fn a_paste_in_the_repeat_window_reaches_the_pane() {
     assert_eq!(at(&mut d, &keys, 20, b"\x1b[1;5A"), [forward(b"\x1b[1;5A")]);
 }
 
-#[test]
-fn reset_keeps_a_paste_in_progress() {
+/// Under each mode, a paste begun before `forget` runs on the decoder,
+/// giving nothing to the pane, goes on after it to its end bracket, and
+/// keys are decoded again after that.
+fn assert_a_paste_outlasts(forget: impl Fn(&mut PrefixDecoder, &KeyTable) -> Vec<InputAction>) {
     for_every_mode(|keys, mode| {
         let mut d = PrefixDecoder::default();
         assert_eq!(
@@ -219,19 +221,34 @@ fn reset_keeps_a_paste_in_progress() {
             [pasted(b"\x1b[200~a")],
             "mode {mode}"
         );
-        assert_eq!(d.reset(), [], "mode {mode}");
+        assert_eq!(forget(&mut d, keys), [], "mode {mode}");
         assert_eq!(d.deadline(), Some(ms(0) + PASTE_IDLE), "mode {mode}");
         assert_eq!(
             d.feed(b"\x02d\x1b[201~", ms(1), keys),
             [more_pasted(b"\x02d\x1b[201~")],
             "mode {mode}"
         );
+        assert_eq!(d.feed(b"x", ms(1), keys), [forward(b"x")], "mode {mode}");
+    });
+}
 
+#[test]
+fn reset_keeps_a_paste_in_progress() {
+    assert_a_paste_outlasts(|d, _| d.reset());
+    for_every_mode(|keys, mode| {
         let mut d = PrefixDecoder::default();
         let mut bytes = forwarded(&d.feed(b"\x1b[20", ms(0), keys));
         bytes.extend(forwarded(&d.reset()));
         bytes.extend(forwarded(&d.feed(b"0~\x02d", ms(1), keys)));
         assert_eq!(bytes, b"\x1b[200~\x02d", "mode {mode}");
+    });
+}
+
+#[test]
+fn discard_keeps_a_paste_in_progress() {
+    assert_a_paste_outlasts(|d, keys| {
+        d.discard(ms(0), keys);
+        Vec::new()
     });
 }
 

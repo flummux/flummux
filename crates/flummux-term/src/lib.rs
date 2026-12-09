@@ -19,6 +19,7 @@ mod modes;
 mod perform;
 mod print;
 mod reflow;
+mod rename;
 mod reply;
 mod sgr;
 mod sync;
