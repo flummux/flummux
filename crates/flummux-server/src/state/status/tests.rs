@@ -285,13 +285,14 @@ const LEFT_DRAG: MouseKind = MouseKind::Drag(Button::Left);
 const WANTS_MOUSE: &[u8] = b"\x1b[?1002h\x1b[?1006h";
 
 /// Client 1 with the mouse on, the bar at `position` and two panes stacked,
-/// the lower one (`%1`) active.
+/// the lower one (`%1`) active, drawn.
 fn stacked(position: StatusPosition) -> Harness {
     let (mut h, _rx) = Harness::viewing_options(|o| {
         o.mouse = true;
         o.status_position = position;
     });
     h.split(0, Axis::TopBottom, true);
+    h.state.render_dirty();
     h
 }
 
@@ -563,7 +564,11 @@ fn a_run_a_reload_dropped_holds_its_command_until_it_ends() {
     h.state
         .apply_config(resolved(|o| o.status_right = "#(a)".into()));
     h.state.status_tick();
-    assert_eq!(runs(&mut h), [] as [String; 0], "the first run of a goes on");
+    assert_eq!(
+        runs(&mut h),
+        [] as [String; 0],
+        "the first run of a goes on"
+    );
     h.state.status_report(job("a", Some("up")));
     assert_eq!(text(&line_of(&h).right), "up");
     next_tick(&mut h);
@@ -582,7 +587,36 @@ fn runs_a_reload_dropped_count_toward_the_limit() {
     h.state.status_tick();
     assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
     h.state.status_report(job("c0", Some("late")));
-    assert!(h.state.status.outputs.is_empty(), "c0 is not shown any more");
+    assert!(
+        h.state.status.outputs.is_empty(),
+        "c0 is not shown any more"
+    );
     next_tick(&mut h);
     assert_eq!(runs(&mut h), ["d0"]);
+}
+
+#[test]
+fn a_click_before_the_moved_bar_is_taken_hits_what_was_drawn() {
+    let mouse_at = |position| {
+        resolved(|o| {
+            o.mouse = true;
+            o.status_position = position;
+        })
+    };
+    let mut h = Harness::configured(mouse_at(StatusPosition::Bottom), INPUT_BACKLOG);
+    let (tx, mut rx) = crate::outbox::channel(8);
+    h.state.add_client(ClientId(1), tx, Size::new(80, 24));
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    h.split(0, Axis::TopBottom, true);
+    h.state.pane_output(PaneId(1), WANTS_MOUSE);
+    h.state.render_dirty();
+    while rx.try_recv().is_ok() {}
+    h.state.apply_config(mouse_at(StatusPosition::Top));
+    h.state.render_dirty();
+    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
+    let lower_first = h.window_of(0).layout.rect_of(PaneId(1)).unwrap().row;
+    click(&mut h, LEFT_PRESS, lower_first);
+    assert_eq!(h.typed(1), [b"\x1b[<0;1;1M".to_vec()]);
+    assert_eq!(grab(&h), Some(Grab::Pane(PaneId(1))));
 }

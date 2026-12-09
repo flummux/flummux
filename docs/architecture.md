@@ -414,8 +414,9 @@ smaller than the window, in either dimension, sees the part around the active
 pane's cursor, by tmux's rule per axis: from the window's start while the
 cursor is within the client's extent of it, at its end once the cursor is
 within that of the end, else with the cursor in the middle. Its mouse events
-are moved by the offset of the last frame it took from its outbox, not of one
-still waiting there, so a click lands on the pane drawn under the pointer. A
+are placed past the status bar row and moved by the offset of the last frame
+it took from its outbox, not of one still waiting there, so a click lands on
+the pane drawn under the pointer even while a reload moves the bar. A
 client larger than the window sees `·` in `pane-border-style`
 beyond the window's edge, as tmux fills it. Messages and floating boxes are
 drawn after the fit, in the client's own coordinates.

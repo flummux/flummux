@@ -5,7 +5,6 @@
 //! is. Only the button being held is remembered here, per client, like the
 //! key decoder's half-typed key.
 
-use flummux_config::StatusPosition;
 use flummux_protocol::TermModes;
 
 use super::State;
@@ -13,7 +12,6 @@ use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
 use crate::model::{ClientId, Focus, Grab, PaneId, Window};
-use crate::render::bar_row;
 use crate::screen::MouseReport;
 
 /// What is under a pointer.
@@ -95,12 +93,15 @@ impl State {
         let Some(focus) = self.focus(client) else {
             return;
         };
-        let Some(mut event) = self.window_pointer(client, event) else {
+        let placement = self
+            .clients
+            .get(&client)
+            .map(|entry| entry.offsets.shown(entry.tx.frame_waiting()))
+            .unwrap_or_default();
+        let Some(mut event) = self.window_pointer(client, event, placement.bar) else {
             return;
         };
-        let (col, row) = self.clients.get(&client).map_or((0, 0), |entry| {
-            entry.offsets.shown(entry.tx.frame_waiting())
-        });
+        let (col, row) = placement.offset;
         event.col = event.col.saturating_add(col);
         event.row = event.row.saturating_add(row);
         match event.kind {
@@ -117,18 +118,21 @@ impl State {
         }
     }
 
-    /// `event` placed on the window `client` sees, past its status bar:
-    /// moved up a row under a bar at the top; `None` for a press, a move or
-    /// the wheel on the bar's row (a press there also ends the grab); a drag
-    /// or a release there is placed on the nearest window row, so it still
-    /// ends what it is part of.
-    fn window_pointer(&mut self, client: ClientId, event: MouseEvent) -> Option<MouseEvent> {
-        let size = self.clients.get(&client)?.size;
-        let position = self.config.status.position;
-        let Some(bar) = bar_row(size, position) else {
+    /// `event` placed on the window `client` sees, past the status bar its
+    /// frame has on row `bar`: moved up a row under a bar at the top; `None`
+    /// for a press, a move or the wheel on the bar's row (a press there also
+    /// ends the grab); a drag or a release there is placed on the nearest
+    /// window row, so it still ends what it is part of.
+    fn window_pointer(
+        &mut self,
+        client: ClientId,
+        event: MouseEvent,
+        bar: Option<u16>,
+    ) -> Option<MouseEvent> {
+        let Some(bar) = bar else {
             return Some(event);
         };
-        let top = position == Some(StatusPosition::Top);
+        let top = bar == 0;
         let row = if event.row == bar {
             match event.kind {
                 MouseKind::Drag(_) | MouseKind::Release(_) => bar.saturating_sub(u16::from(!top)),

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Session, SessionId};
+use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId};
 use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
@@ -226,15 +226,15 @@ fn send_frame(
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, window_area(client.size, position), look);
     let message = client.message.as_ref().map(|message| &message.cells[..]);
-    let row = bar_row(client.size, position);
-    if let (Some(bar), Some(row)) = (bar, row) {
+    let bar_at = bar_row(client.size, position);
+    if let (Some(bar), Some(row)) = (bar, bar_at) {
         let cells = status_cells(&bar, client.size.cols);
         grid = frame_with_status(grid, client.size, row, &cells);
     }
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
     }
-    match (bar.is_some(), row, message) {
+    match (bar.is_some(), bar_at, message) {
         (true, Some(row), Some(message)) => {
             overlay_message_at(&mut grid.cells, grid.size, row, message);
         }
@@ -259,7 +259,11 @@ fn send_frame(
     } else {
         client.last_frame = Some(grid);
         let replaced = delivery == FrameDelivery::Replaced;
-        client.offsets.queue(offset, replaced);
+        let placement = Placement {
+            offset,
+            bar: bar_at,
+        };
+        client.offsets.queue(placement, replaced);
         client.needs_full = false;
     }
     delivery
