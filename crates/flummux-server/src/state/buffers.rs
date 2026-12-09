@@ -6,7 +6,7 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::offer;
-use crate::buffers::{paste_bytes, pasted_len};
+use crate::buffers::paste_bytes;
 use crate::command::{Actor, BufferRow, CommandError, Outcome};
 use crate::model::{ClientId, PaneId};
 use crate::outbox::Delivery;
@@ -114,10 +114,11 @@ impl State {
         let Some(buffer) = self.buffers.get(name)? else {
             return Ok(Outcome::InputSent);
         };
-        if pasted_len(&buffer.text, separator) > self.input_backlog() {
+        let bracket = bracket && modes.bracketed_paste;
+        let Some(bytes) = paste_bytes(&buffer.text, separator, bracket, self.input_backlog())
+        else {
             return Err(CommandError::PaneBusy(pane));
-        }
-        let bytes = paste_bytes(&buffer.text, separator, bracket && modes.bracketed_paste);
+        };
         let pasted = buffer.name.clone();
         let sent = self.type_input(actor, pane, bytes, true)?;
         if delete {
@@ -355,7 +356,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_paste_that_would_outgrow_the_backlog_is_refused_unbuilt() {
+    fn a_paste_whose_separators_outgrow_the_backlog_is_refused() {
         let mut h = Harness::with_session();
         h.run(human(1), set(None, &"\n".repeat(1000))).unwrap();
         let huge = Command::PasteBuffer {

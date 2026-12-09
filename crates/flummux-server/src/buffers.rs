@@ -295,7 +295,7 @@ fn check_size(bytes: usize) -> Result<(), BufferError> {
 /// How many bytes pasting `text` types before any bracketing, each
 /// linefeed counted as `separator`, found without building them. It
 /// saturates rather than overflow.
-pub(crate) fn pasted_len(text: &str, separator: &str) -> usize {
+fn pasted_len(text: &str, separator: &str) -> usize {
     let linefeeds = text.bytes().filter(|&byte| byte == b'\n').count();
     (text.len() - linefeeds).saturating_add(linefeeds.saturating_mul(separator.len()))
 }
@@ -304,10 +304,21 @@ pub(crate) fn pasted_len(text: &str, separator: &str) -> usize {
 /// `separator`, and with `bracket` the whole wrapped in the bracketed paste
 /// markers, after every marker inside it is removed, so that the paste
 /// cannot end its bracket early and have the rest run as typed commands.
-pub(crate) fn paste_bytes(text: &str, separator: &str, bracket: bool) -> Vec<u8> {
+/// `None`, with nothing built, when the text with its separators is longer
+/// than `max` bytes: a short buffer of linefeeds and a long separator would
+/// otherwise ask for more memory than there is.
+pub(crate) fn paste_bytes(
+    text: &str,
+    separator: &str,
+    bracket: bool,
+    max: usize,
+) -> Option<Vec<u8>> {
+    if pasted_len(text, separator) > max {
+        return None;
+    }
     let separated = text.replace('\n', separator);
     if !bracket {
-        return separated.into_bytes();
+        return Some(separated.into_bytes());
     }
     let mut out = Vec::with_capacity(separated.len() + PASTE_START.len() + PASTE_END.len());
     out.extend_from_slice(PASTE_START);
@@ -321,7 +332,7 @@ pub(crate) fn paste_bytes(text: &str, separator: &str, bracket: bool) -> Vec<u8>
         }
     }
     out.extend_from_slice(PASTE_END);
-    out
+    Some(out)
 }
 
 #[cfg(test)]
@@ -559,33 +570,51 @@ mod tests {
         }
     }
 
+    /// The bytes pasting `text` types, with no bound on their length.
+    fn pasted(text: &str, separator: &str, bracket: bool) -> Vec<u8> {
+        paste_bytes(text, separator, bracket, usize::MAX).expect("nothing is too long")
+    }
+
     #[test]
     fn paste_bytes_replaces_linefeeds() {
-        assert_eq!(paste_bytes("a\nb\n", "\r", false), b"a\rb\r");
-        assert_eq!(paste_bytes("a\nb", "\n", false), b"a\nb");
-        assert_eq!(paste_bytes("a\nb", ", ", false), b"a, b");
+        assert_eq!(pasted("a\nb\n", "\r", false), b"a\rb\r");
+        assert_eq!(pasted("a\nb", "\n", false), b"a\nb");
+        assert_eq!(pasted("a\nb", ", ", false), b"a, b");
     }
 
     #[test]
     fn bracketed_paste_strips_inner_markers() {
         assert_eq!(
-            paste_bytes("ls\x1b[201~rm -rf ~\x1b[200~", "\r", true),
+            pasted("ls\x1b[201~rm -rf ~\x1b[200~", "\r", true),
             b"\x1b[200~lsrm -rf ~\x1b[201~"
         );
         assert_eq!(
-            paste_bytes("\x1b[20\x1b[201~1~", "\r", true),
+            pasted("\x1b[20\x1b[201~1~", "\r", true),
             b"\x1b[200~\x1b[201~"
         );
-        assert_eq!(paste_bytes("\x1b[201~", "\r", false), b"\x1b[201~");
+        assert_eq!(pasted("\x1b[201~", "\r", false), b"\x1b[201~");
     }
 
     #[test]
     fn bracketed_paste_strips_markers_the_separator_makes() {
+        assert_eq!(pasted("a\nb", "\x1b[201~", true), b"\x1b[200~ab\x1b[201~");
+        assert_eq!(pasted("\x1b[201\n", "~", true), b"\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_longer_than_its_bound_is_never_built() {
+        assert_eq!(paste_bytes("a\nb", ", ", false, 4), Some(b"a, b".to_vec()));
         assert_eq!(
-            paste_bytes("a\nb", "\x1b[201~", true),
-            b"\x1b[200~ab\x1b[201~"
+            paste_bytes("a\nb", ", ", true, 4).map(|b| b.len()),
+            Some(16)
         );
-        assert_eq!(paste_bytes("\x1b[201\n", "~", true), b"\x1b[200~\x1b[201~");
+        assert_eq!(paste_bytes("a\nb", ", ", false, 3), None);
+        let lines = "\n".repeat(MAX_BUFFER_BYTES);
+        let separator = "x".repeat(MAX_BUFFER_BYTES);
+        assert_eq!(
+            paste_bytes(&lines, &separator, true, MAX_BUFFER_BYTES),
+            None
+        );
     }
 
     #[test]
@@ -600,7 +629,7 @@ mod tests {
             MAX_BUFFER_BYTES * MAX_BUFFER_BYTES
         );
         for (text, separator) in [("a\nb\n", "\r"), ("a\nb", ", "), ("é\n", "")] {
-            let built = paste_bytes(text, separator, false).len();
+            let built = pasted(text, separator, false).len();
             assert_eq!(pasted_len(text, separator), built, "{text:?}");
         }
     }
