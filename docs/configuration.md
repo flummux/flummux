@@ -734,8 +734,8 @@ and in the row or column of the others in a main layout, the remainder goes one
 cell each to the first panes: five panes in 81x24 are 16, 16, 15, 15, 15
 columns wide side by side. A main pane that would leave the others less than one
 row or column is cut to leave them one. `tiled` starts with one row and one
-column and, while there are too few cells for the panes, adds a row, and if that
-is not enough a column: a full row
+column and, while rows times columns is less than the number of panes, adds a
+row, and if that is not enough a column: a full row
 has equal columns with the remainder in its last column, the rows are equal with
 the remainder in the last row, and a last row with fewer panes gives each pane
 but the last the width of a column and the last pane the rest. A window too
