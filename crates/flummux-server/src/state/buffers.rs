@@ -98,9 +98,10 @@ impl State {
     /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
     /// bracketed paste markers when `bracket` and the pane's program asked
     /// for them. With `delete`, deletes the buffer once it is queued. With no
-    /// buffer named and none to paste, or when the text with its separators
-    /// is empty, nothing is queued and nothing happens, the buffer kept even
-    /// with `delete`. A paste longer than a pane's input backlog, separators
+    /// buffer named and none to paste, or when nothing is left of the text
+    /// once its linefeeds are replaced and, in a bracketed paste, its paste
+    /// markers removed, nothing is queued, no markers either, and the buffer
+    /// is kept even with `delete`. A paste longer than a pane's input backlog, separators
     /// counted, is refused as busy before it is built, as typing it would be
     /// refused.
     pub(super) fn paste_buffer(
@@ -356,20 +357,17 @@ pub(super) mod tests {
         let mut h = Harness::with_session();
         h.run(human(1), set(None, "\n\n")).unwrap();
         let nothing = Some(Outcome::Pasted { typed: false });
-        assert_eq!(
-            h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
-            nothing
-        );
-        assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
-        assert_eq!(names(&mut h), ["buffer0"]);
-        h.state.pane_output(P0, b"\x1b[?2004h");
-        let typed = Some(Outcome::Pasted { typed: true });
-        assert_eq!(
-            h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
-            typed
-        );
-        assert_eq!(h.typed(0).concat(), b"\x1b[200~\x1b[201~");
-        assert_eq!(list(&mut h), []);
+        for bracketed_paste_mode in [false, true] {
+            if bracketed_paste_mode {
+                h.state.pane_output(P0, b"\x1b[?2004h");
+            }
+            assert_eq!(
+                h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
+                nothing
+            );
+            assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+            assert_eq!(names(&mut h), ["buffer0"]);
+        }
     }
 
     #[test]

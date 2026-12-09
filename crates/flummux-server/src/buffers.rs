@@ -47,9 +47,10 @@ pub(crate) struct Buffer {
     pub(crate) name: String,
     /// Its text, at most [`MAX_BUFFER_BYTES`] bytes.
     pub(crate) text: String,
-    /// The agent that wrote it, or `None` when a person or a pane's program
-    /// did. By default an agent may read and change only the buffers it
-    /// wrote.
+    /// The agent that holds it as its writer, or `None` when none does: a
+    /// person or a pane's program wrote it, or it was last appended to or
+    /// renamed by someone other than its writer (see [`Buffers`]). By
+    /// default an agent may read and change only the buffers it holds.
     pub(crate) writer: Option<AgentId>,
     /// Whether an agent wrote its text last, so that the named buffers
     /// agents may hold together count it. It stays when that agent
@@ -87,9 +88,11 @@ struct Holding {
 ///
 /// A buffer belongs to whoever last acted to keep it. Writing its text
 /// makes it the writer's, an append by anyone but its writer leaves it
-/// with no writer, and a person's rename makes it the person's. Each write
-/// by a person (its text, an append, naming or renaming it) clears both
-/// its writer and its mark as written by an agent. The one writer decides
+/// with no writer, and a person's rename, even to the name it has, makes
+/// it the person's. Each of these by a person (its text, an append, naming
+/// or renaming it) clears both its writer and its mark as written by an
+/// agent. Empty text is no write: setting or appending it changes nothing,
+/// the buffer's writer included. The one writer decides
 /// both what the agent policy calls an agent's own and what the
 /// named-buffer limits count, so a buffer a person adopts is no longer
 /// readable or writable by the agent as its own. The invariant this keeps:
@@ -464,7 +467,9 @@ fn pasted_len(text: &str, separator: &str) -> usize {
 /// `separator`, and with `bracket` the whole wrapped in the bracketed paste
 /// markers, after every marker inside it is removed, so that the paste
 /// cannot end its bracket early and have the rest run as typed commands.
-/// `None`, with nothing built, when the text with its separators is longer
+/// Empty, with no markers, when nothing is left between them, so that a
+/// paste of nothing types nothing whether or not it is bracketed. `None`,
+/// with nothing built, when the text with its separators is longer
 /// than `max` bytes: a short buffer of linefeeds and a long separator would
 /// otherwise ask for more memory than there is.
 pub(crate) fn paste_bytes(
@@ -490,6 +495,9 @@ pub(crate) fn paste_bytes(
         {
             out.truncate(out.len() - marker.len());
         }
+    }
+    if out.len() == PASTE_START.len() {
+        return Some(Vec::new());
     }
     out.extend_from_slice(PASTE_END);
     Some(out)
@@ -586,6 +594,18 @@ mod tests {
         b.append(Some("a"), "z", Some(AgentId(2)), 50).unwrap();
         let a = b.find("a").unwrap();
         assert_eq!((a.text.as_str(), a.writer), ("xyz", None));
+    }
+
+    #[test]
+    fn an_empty_append_changes_nothing_its_writer_included() {
+        let mut b = agent_1_wrote_a("x");
+        b.set("b", "y".into(), None).unwrap();
+        for writer in [None, Some(AgentId(2))] {
+            assert_eq!(b.append(Some("a"), "", writer, 50), Ok(None));
+            let a = b.find("a").unwrap();
+            assert_eq!((a.text.as_str(), a.writer), ("x", Some(AgentId(1))));
+            assert_eq!(names(&b), ["b", "a"]);
+        }
     }
 
     #[test]
@@ -1126,17 +1146,22 @@ mod tests {
             pasted("ls\x1b[201~rm -rf ~\x1b[200~", "\r", true),
             b"\x1b[200~lsrm -rf ~\x1b[201~"
         );
-        assert_eq!(
-            pasted("\x1b[20\x1b[201~1~", "\r", true),
-            b"\x1b[200~\x1b[201~"
-        );
         assert_eq!(pasted("\x1b[201~", "\r", false), b"\x1b[201~");
+    }
+
+    #[test]
+    fn a_bracketed_paste_of_nothing_is_nothing() {
+        let nothing: &[u8] = b"";
+        assert_eq!(pasted("\x1b[20\x1b[201~1~", "\r", true), nothing);
+        assert_eq!(pasted("\x1b[201\n", "~", true), nothing);
+        assert_eq!(pasted("\n\n", "", true), nothing);
+        assert_eq!(pasted("\x1b[201~", "\r", true), nothing);
     }
 
     #[test]
     fn bracketed_paste_strips_markers_the_separator_makes() {
         assert_eq!(pasted("a\nb", "\x1b[201~", true), b"\x1b[200~ab\x1b[201~");
-        assert_eq!(pasted("\x1b[201\n", "~", true), b"\x1b[200~\x1b[201~");
+        assert_eq!(pasted("\x1b[201\nx", "~", true), b"\x1b[200~x\x1b[201~");
     }
 
     #[test]
