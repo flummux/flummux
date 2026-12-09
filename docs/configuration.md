@@ -568,20 +568,23 @@ zero-width character as U+FFFD.
 
 **Bounds.** A format is at most 1024 bytes, and a `#{` or `#[` nests at most
 16 deep in others (`format nested more than 16 deep`). One expansion takes at
-most 16,384 steps, one for each piece of the format it visits (`format takes
-more than 16384 steps to expand`), and writes at most 65,536 bytes, the sides
-of comparisons included (`format expands to more than 65536 bytes`). A listing
-has at most 4096 rows, and its text is at most 4 MiB (4,194,304 bytes). Past
-any bound the command fails and prints, or shows, that error and nothing else,
-rather than print a listing cut short that would look whole to a script. The
-error names the limit and how to list less: `listing too long: more than 4096
-rows; list less with -t`, or `listing too large: more than 4194304 bytes of
-text; list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so
-its first error stops after the limit and its second ends `use a shorter -F`.
-A listing asks each pane for its foreground process, a system call per pane,
+most 16,384 steps, one for each piece of the format it visits, each condition
+it tests and each operand it judges (`format takes more than 16384 steps to
+expand`), and writes at most 65,536 bytes, the sides of comparisons included
+(`format expands to more than 65536 bytes`). A listing has at most 4096 rows,
+its rows take at most 524,288 steps to expand together, and its text is at
+most 4 MiB (4,194,304 bytes). Past any bound the command fails and prints, or
+shows, that error and nothing else, rather than print a listing cut short that
+would look whole to a script. The error names the limit and how to list less:
+`listing too long: more than 4096 rows; list less with -t`, `listing too
+costly: its rows take more than 524288 steps to expand; list less with -t, or
+use a shorter -F`, or `listing too large: more than 4194304 bytes of text;
+list less with -t, or use a shorter -F`. `list-sessions` has no `-t`, so its
+first error stops after the limit and the others end `use a shorter -F`. A
+listing asks each pane for its foreground process, a system call per pane,
 only when the format may show `pane_current_command` (a format with an `E:`
 may). The longest listing the bounds allow holds the server for about 20 ms,
-and the longest expansion about 0.2 ms (Apple M2, release build).
+and the longest expansion about 0.4 ms (Apple M2, release build).
 
 **Differences from tmux.**
 

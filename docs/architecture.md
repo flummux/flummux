@@ -701,21 +701,34 @@ next the status bar and `choose-tree`.
   program controls as a format.
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
-  16,384 steps (each piece of the format it visits) and writes at most
-  65,536 bytes, operands included. Over a bound is an error and nothing of
-  the expansion is kept, never a silent truncation, so a listing is never
-  shorter than it looks. Counts make the worst case deterministic and
-  testable: without the step bound, a 1 KiB fan of `E:` references grows
-  exponentially with no output.
+  16,384 steps (each piece of the format it visits, each condition it tests
+  and each operand it judges) and writes at most 65,536 bytes, operands
+  included. Over a bound is an error and nothing of the expansion is kept,
+  never a silent truncation, so a listing is never shorter than it looks.
+  Counts make the worst case deterministic and testable: without the step
+  bound, a 1 KiB fan of `E:` references grows exponentially with no output.
+- **A listing is bounded as a whole.** A step can write nothing, so the
+  bound on a listing's text does not bound the steps of its rows. The rows
+  share one `Budget` of 524,288 steps (32 rows at the bound of one
+  expansion, 128 a row at the bound of 4096 rows), and past it the listing
+  fails. `Format::expand_text` takes its steps out of the budget it is
+  given, so a consumer that expands many rows bounds them the same way.
 
-The worst cases, measured on an Apple M2 (release build, best of three, parse
-included):
+The worst cases, measured on an Apple M2 (release build, best of ten while
+other builds ran, parse included). A step that looks up a user option costs
+the most when the 256 options have 64-byte names that differ only at the end:
 
 | Format | Ends at | Time |
 |---|---|---|
-| `#{E:@a}`, where `a`, `b` and `c` each hold 100 `E:` references to the next | the step bound | 0.19 ms |
-| `#T` × 512 with a 1024-byte pane title | the byte bound | 0.08 ms |
-| 1022 bytes of `#{==:…,#T}` nested 16 deep | the byte bound with a 1024-byte title; done with a short one | 0.04 ms |
+| `#{E:@a}`, where `a`, `b` and `c` each hold 100 `E:` references to the next | the step bound | 0.16 ms |
+| A fan of `E:` references that ends in options with 64-byte names | the step bound | 0.42 ms |
+| A fan of `E:` references to a conditional of 15 arms on 64-byte option names | the step bound | 0.36 ms |
+| A fan of `E:` references to `#{\|\|:…}` with 1016 empty operands | the step bound | 0.05 ms |
+| `#T` × 512 with a 1024-byte pane title | the byte bound | 0.07 ms |
+| 1022 bytes of `#{==:…,#T}` nested 16 deep | the byte bound with a 1024-byte title; done with a short one | 0.03 ms |
+| `list-panes -a` of 4096 panes, default line | done | 0.8 ms |
+| A listing whose rows fan out to conditionals on 64-byte option names | the listing's step bound | 13 ms |
+| `#T#{E:@e}` on 4096 panes with 1024-byte titles, `e` taking 120 steps of 64-byte names | the text bound, with the listing's steps nearly spent | 17 ms |
 
 ## Safety
 
