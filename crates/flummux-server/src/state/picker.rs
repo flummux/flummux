@@ -49,8 +49,9 @@ impl State {
         if matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)) {
             return None;
         }
+        let picker = self.picker_on_show(client)?;
         let entry = self.clients.get_mut(&client)?;
-        let picker = entry.picker.take()?;
+        entry.picker = None;
         if let InputAction::Paste { .. } = action {
             entry.swallow_paste = true;
         }
@@ -94,17 +95,32 @@ impl State {
         let typed = actions
             .iter()
             .any(|action| !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)));
+        let shown = self.picker_on_show(client).is_some();
         let Some(entry) = self.clients.get_mut(&client) else {
             return Vec::new();
         };
         let boxed = entry.floats.shown().is_some();
-        if typed || boxed || entry.picker.is_none() || !entry.keys.awaits_key_after_prefix() {
+        if typed || boxed || !shown || !entry.keys.awaits_key_after_prefix() {
             return Vec::new();
         }
         entry.picker = None;
         let forgotten = entry.keys.reset();
         self.redraw_client(client);
         forgotten
+    }
+
+    /// `client`'s pane numbers, if they are up over the window on show.
+    /// Numbers of a window that is no longer on show draw nothing, so they
+    /// are taken down instead.
+    fn picker_on_show(&mut self, client: ClientId) -> Option<Picker> {
+        let on_show = self.focus(client).map(|focus| focus.window);
+        let entry = self.clients.get_mut(&client)?;
+        let picker = entry.picker?;
+        if Some(picker.window) == on_show {
+            return Some(picker);
+        }
+        entry.picker = None;
+        None
     }
 
     /// Takes down every client's pane numbers whose time is up.
@@ -323,6 +339,21 @@ mod tests {
         h.clock.advance(Duration::from_secs(3600));
         h.state.expire_pickers();
         assert!(numbers_up(&h));
+    }
+
+    #[test]
+    fn numbers_of_a_window_no_longer_on_show_take_no_key() {
+        let (mut h, _rx) = numbered("[options]\ndisplay-panes-time = 0\n");
+        let (_, pane) = h.new_window(0, true);
+        press(&mut h, b"x");
+        assert!(!numbers_up(&h));
+        assert_eq!(h.typed(pane.0), [b"x".to_vec()]);
+
+        let (mut h, _rx) = numbered("[options]\ndisplay-panes-time = 0\n");
+        h.new_window(0, true);
+        press(&mut h, b"\x02");
+        press(&mut h, b"c");
+        assert_eq!(windows(&h), 3, "the prefix was kept for the next key");
     }
 
     #[test]
