@@ -155,6 +155,120 @@ fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
     );
 }
 
+/// The default bindings under the second prefix `[`, with `2` bound in
+/// the prefix table.
+fn with_bracket_prefix2() -> KeyTable {
+    key_table("C-b", "[", 10, &[(Table::Prefix, "2", "new-window", false)])
+}
+
+#[test]
+fn the_rest_of_a_broken_start_bracket_keeps_the_prefix_it_pressed() {
+    let keys = with_bracket_prefix2();
+    let mut d = after_escape(&keys);
+    assert_eq!(d.feed(b"[2", ms(21), &keys), [], "held as a start bracket");
+    assert_eq!(
+        d.feed(b"j", ms(22), &keys),
+        [key("2"), key_in("j", VI)],
+        "read as `[2j` typed after the Escape"
+    );
+
+    let mut d = after_escape(&keys);
+    assert_eq!(d.feed(b"[2", ms(21), &keys), []);
+    let due = d.deadline().expect("the held bytes have a deadline");
+    assert_eq!(d.expire(due, &keys), [key("2")], "given up on");
+}
+
+/// `actions` with each run of bytes forwarded together made one action,
+/// so that how a decode was split across passes does not show.
+fn coalesced(actions: Vec<InputAction>) -> Vec<InputAction> {
+    let mut out: Vec<InputAction> = Vec::new();
+    for action in actions {
+        match (out.last_mut(), action) {
+            (Some(InputAction::Forward(had)), InputAction::Forward(more)) => had.extend(more),
+            (_, action) => out.push(action),
+        }
+    }
+    out
+}
+
+/// What `d` does with `owed`, read at 21 ms, and then `next`, read at 22
+/// ms or, when `given_up`, at 60 ms once `escape-time` has run out: the
+/// actions for `owed` alone, then those after it, coalesced with them, and
+/// what a `j` read after them is.
+fn owed_then(
+    keys: &KeyTable,
+    d: &mut PrefixDecoder,
+    owed: &[u8],
+    next: u8,
+    given_up: bool,
+) -> (Vec<InputAction>, Vec<InputAction>, Vec<InputAction>) {
+    let first = d.feed(owed, ms(21), keys);
+    let mut actions = first.clone();
+    let at = if given_up { ms(60) } else { ms(22) };
+    if given_up {
+        actions.extend(d.expire(at, keys));
+    }
+    actions.extend(d.feed(&[next], at, keys));
+    (first, coalesced(actions), d.feed(b"j", ms(100), keys))
+}
+
+/// A decoder under `base` after a lone Escape, read at 0 ms, ended at 20
+/// ms, if it ended as a key, so that the bytes of a start bracket after it
+/// are held.
+fn escape_ended_as_key(keys: &KeyTable, base: TableId) -> Option<PrefixDecoder> {
+    let mut d = PrefixDecoder::default();
+    d.set_base(base);
+    let forwarded = |actions: Vec<InputAction>| {
+        actions
+            .iter()
+            .any(|action| matches!(action, InputAction::Forward(_)))
+    };
+    let typed = forwarded(d.feed(b"\x1b", t0(), keys)) || forwarded(d.expire(ms(20), keys));
+    (!typed).then_some(d)
+}
+
+#[test]
+fn bytes_given_back_from_a_broken_start_bracket_decode_as_if_typed_fresh() {
+    let escape_at_root = key_table(
+        "C-b",
+        "[",
+        10,
+        &[
+            (Table::Root, "Escape", "new-window", false),
+            (Table::Prefix, "2", "new-window", false),
+        ],
+    );
+    let mut checked = 0;
+    for keys in [keys(), with_bracket_prefix2(), escape_at_root] {
+        for base in [TableId::ROOT, VI] {
+            for seen in 2..PASTE_START.len() {
+                let owed = &PASTE_START[1..seen];
+                for next in [b'j', b'x', b'2', b'0', b'[', 0x02] {
+                    for given_up in [false, true] {
+                        let Some(mut held) = escape_ended_as_key(&keys, base) else {
+                            continue;
+                        };
+                        if PASTE_START[seen] == next {
+                            continue;
+                        }
+                        let what = format!("{base:?}, owed {owed:?}, next {next}, {given_up}");
+                        let (first, replayed, after) =
+                            owed_then(&keys, &mut held, owed, next, given_up);
+                        assert_eq!(first, [], "{what}: held as a start bracket");
+                        let mut fresh = PrefixDecoder::default();
+                        fresh.set_base(base);
+                        let (_, typed, typed_after) =
+                            owed_then(&keys, &mut fresh, owed, next, given_up);
+                        assert_eq!((replayed, after), (typed, typed_after), "{what}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "{checked} runs held a start bracket");
+}
+
 #[test]
 fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
     let keys = with_root_up();

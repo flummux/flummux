@@ -239,8 +239,7 @@ impl PrefixDecoder {
         out.decodes_all |= every_byte;
         let mut used = 0;
         for &byte in bytes {
-            self.step(byte, &mut out);
-            self.take_next_base();
+            self.decode_byte(byte, &mut out);
             used += 1;
             if out.stopped() {
                 break;
@@ -445,12 +444,7 @@ impl PrefixDecoder {
                     "a paste had no end bracket in time; decoding keys again"
                 );
             }
-            State::Normal if self.start_owed => {
-                self.release_owed(self.paste_start.seen(), &mut out);
-                // The pane never had the bracket's `ESC`, which was a key:
-                // the bytes after these cannot complete it.
-                self.paste_start = Bracket::default();
-            }
+            State::Normal if self.start_owed => self.release_owed(&mut out),
             _ => self.dropped(&mut out),
         }
         self.take_next_base();
@@ -552,7 +546,21 @@ impl PrefixDecoder {
             && matches!(self.state, State::Esc { .. } | State::Csi { .. });
     }
 
+    /// Decodes `byte`, the next byte of the client's input, then takes a
+    /// base table put off until the decoder is between sequences.
+    fn decode_byte(&mut self, byte: u8, out: &mut Output<'_>) {
+        self.step(byte, out);
+        self.take_next_base();
+    }
+
+    /// Decodes `byte`. A start bracket held after its `ESC` ended as a key,
+    /// which `byte` does not carry on between keys, is given back first, so
+    /// that `byte` is read in the state the bytes given back leave.
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
+        let holds_on = self.paste_start.extends(PASTE_START, byte);
+        if self.start_owed && !(holds_on && matches!(self.state, State::Normal)) {
+            self.release_owed(out);
+        }
         let state = std::mem::take(&mut self.state);
         if !matches!(state, State::Paste { .. }) && self.watch_paste_start(&state, byte, out) {
             return;
@@ -579,9 +587,7 @@ impl PrefixDecoder {
     /// `byte` was used up: it started a paste, or it carries on a bracket
     /// whose earlier bytes were already forwarded, flushed or held through a
     /// reset, so it is not decoded whatever the decoding mode, but forwarded,
-    /// or held when its earlier bytes were. A bracket held
-    /// after its `ESC` ended as a key and then broken off gives the pane the
-    /// bytes held, before `byte` is decoded. A byte that breaks a bracket off
+    /// or held when its earlier bytes were. A byte that breaks a bracket off
     /// begins a new sequence, read in the base table put off until then.
     fn watch_paste_start(&mut self, state: &State, byte: u8, out: &mut Output<'_>) -> bool {
         self.forget_keyed_start(state);
@@ -596,11 +602,7 @@ impl PrefixDecoder {
             }
             true
         } else {
-            if self.start_owed {
-                self.release_owed(seen, out);
-            } else {
-                self.start_held &= continues;
-            }
+            self.start_held &= continues;
             if !continues {
                 self.take_next_base_after_key();
             }
@@ -620,19 +622,17 @@ impl PrefixDecoder {
     }
 
     /// Gives back the bytes of a start bracket held after its `ESC` ended as
-    /// a key, `seen` bytes into the bracket, which did not complete: to the
-    /// pane under the root table, and as keys of any other base table, which
-    /// never types into the pane.
-    fn release_owed(&mut self, seen: usize, out: &mut Output<'_>) {
+    /// a key, which did not complete: they are decoded as if typed now, one
+    /// after another, in the state each leaves the decoder in, so a prefix
+    /// among them is followed by its key. The pane never had the bracket's
+    /// `ESC`, so they cannot begin a paste.
+    fn release_owed(&mut self, out: &mut Output<'_>) {
+        let seen = self.paste_start.seen();
         self.start_owed = false;
         self.start_held = false;
-        let owed = PASTE_START.get(1..seen).unwrap_or_default();
-        if self.base == TableId::ROOT {
-            out.forward.extend_from_slice(owed);
-        } else {
-            for &byte in owed {
-                self.normal(byte, out);
-            }
+        self.paste_start = Bracket::default();
+        for &byte in PASTE_START.get(1..seen).unwrap_or_default() {
+            self.decode_byte(byte, out);
         }
     }
 
