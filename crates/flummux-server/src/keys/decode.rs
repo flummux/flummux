@@ -112,9 +112,8 @@ pub(crate) struct PrefixDecoder {
     /// it yet. It lasts while the bytes after it carry the bracket on.
     start_held: bool,
     /// Whether the bytes held with `start_held` are those after the bracket's
-    /// `ESC`, which ended as a key of its own, so they are the pane's, or
-    /// keys of a base table other than the root table, if the bracket does
-    /// not complete.
+    /// `ESC`, which ended as a key of its own, so they are decoded as if
+    /// typed then if the bracket does not complete.
     start_owed: bool,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
@@ -396,9 +395,9 @@ impl PrefixDecoder {
     }
 
     /// When a held Escape becomes a key of its own, a key that stopped part
-    /// way (a root key, or one typed in the repeat window) or the held rest
-    /// of a start bracket is forwarded, or a paste that went quiet is over,
-    /// if any of them is waiting.
+    /// way (a root key, or one typed in the repeat window) is forwarded, the
+    /// held rest of a start bracket is decoded as typed, or a paste that
+    /// went quiet is over, if any of them is waiting.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         match self.state {
             State::Esc { due, .. } => Some(due),
@@ -414,8 +413,9 @@ impl PrefixDecoder {
 
     /// Ends a held Escape that nothing followed by `now`, returning the key
     /// it was, or the bytes it was typed as in repeat mode. A root or repeat
-    /// key left part way that long is forwarded as typed, and so is the rest
-    /// of a start bracket held after its `ESC` ended as a key. A paste that
+    /// key left part way that long is forwarded as typed, and the rest of a
+    /// start bracket held after its `ESC` ended as a key is decoded as if
+    /// typed then. A paste that
     /// went quiet that long is over, and input after it is decoded again.
     pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         self.expire_checked(now, keys).0
@@ -460,7 +460,8 @@ impl PrefixDecoder {
     /// rest of the paste is still the pane's input. A start bracket held as a
     /// key after the prefix stays held until it completes, when the pane is
     /// given all of it, or turns out to be a key, which is forgotten. One
-    /// held after its `ESC` ended as a key stays owed to the pane.
+    /// held after its `ESC` ended as a key stays held, to be decoded as typed
+    /// if the bracket does not complete.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
