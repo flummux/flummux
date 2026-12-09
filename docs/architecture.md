@@ -780,7 +780,10 @@ the cost of not rewriting the tree.
   the deadline, 10 s after the start, ends the read. A grandchild that left the
   group survives, as a pane's would. The line comes back to the state task as
   a message; a run of a command that a reload took out of the formats is
-  ignored. The output is a value, never parsed as a format or a style.
+  ignored. The output is a value, never parsed as a format or a style. Each
+  tick also reads the local time on the blocking pool, because a time zone
+  lookup can read files; a reading that does not finish is logged and changes
+  nothing.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
   is handled; what is left joins the back of the queue. Within a batch,
   queued turns and messages (a keystroke, a command, another pane's output,

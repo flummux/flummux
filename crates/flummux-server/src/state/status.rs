@@ -203,8 +203,8 @@ impl State {
     }
 
     /// Takes in what status work reports. A reading of the clock, and a
-    /// run's line if it printed one, are shown from the next render; a run of a command no format names
-    /// any more is ignored.
+    /// run's line if it printed one, are shown from the next render; a run
+    /// of a command no format names any more is ignored.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
             StatusReport::Clock(time) => {

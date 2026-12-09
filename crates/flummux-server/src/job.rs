@@ -42,8 +42,9 @@ impl JobLimits {
 }
 
 /// Runs `start` within `limits` and gives the last line it printed, or
-/// `None` when it printed none or could not be started. Whatever is left of
-/// its process group when its output ends is killed, and it is reaped.
+/// `None` when it printed none or could not be started. When the read stops
+/// short of end of file, or the shell has not exited by the deadline, its
+/// process group is killed; the shell is always reaped.
 pub(crate) async fn run_job(start: JobStart, limits: JobLimits) -> Option<String> {
     let deadline = Instant::now() + limits.timeout;
     let spawned = Command::new("/bin/sh")
