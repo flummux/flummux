@@ -171,7 +171,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | Tool | Kind | Takes | By default |
 |---|---|---|---|
 | `kill-pane` | `pane.kill` | `target` | Allowed on panes the agent created |
-| `respawn-pane` | `pane.respawn` | `target`, `kill`, `command`, `cwd` | Allowed on panes the agent created |
+| `respawn-pane` | `pane.respawn` | `target`, `kill`, `command`, `cwd` | Allowed on panes the agent created; `kill` on a pane whose program runs also needs `pane.kill` |
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |

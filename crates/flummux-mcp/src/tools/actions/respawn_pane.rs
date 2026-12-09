@@ -40,7 +40,8 @@ spawn_tool!(
             whose program has exited and was kept (remain-on-exit; list-panes shows it dead), \
             or, with kill, in one whose program still runs, which is hung up first. \
             Returns {} once the new process has started. Kind pane.respawn: allowed on panes \
-            this agent created, denied on others by default. ",
+            this agent created, denied on others by default; kill on a pane whose program \
+            runs is also judged as pane.kill. A process that cannot start leaves the pane dead. ",
         missing_target!(pane),
     ),
     reply: ReplyKind::Done,

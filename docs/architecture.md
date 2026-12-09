@@ -878,6 +878,11 @@ killing a session.
   `join-pane`, `select-layout`, `swap-pane` or `rotate-window` that would
   unzoom a window is checked as `pane.zoom` on the zoomed pane, for each
   window it unzooms.
+- An agent's `respawn-pane` with `kill` of a pane whose program runs is also
+  checked as `pane.kill` on that pane: it stops that program, and an owner who
+  denies `pane.kill` has said an agent may not. `pane.respawn` alone only
+  starts a program in a dead pane. A respawn whose program cannot start never
+  removes the pane: it stays dead, with the start error on it.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
@@ -888,7 +893,8 @@ killing a session.
   `config.reload`), separate from command names because several sources share
   one kind: `select-pane`, `last-pane`, a click and a focusing split all need
   `pane.focus`. An MCP tool maps to a `Command`, and so to its kind and its
-  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check).
+  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check,
+  the respawn's kill check).
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
