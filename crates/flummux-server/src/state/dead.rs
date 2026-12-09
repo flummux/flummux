@@ -36,9 +36,10 @@ impl State {
     /// process, whose pid may name another once reaped, ends the update its
     /// screen held, since nothing will end it now, and writes
     /// [`dead_line`], cut to the pane's width, on the bottom row once the
-    /// screen has scrolled up one row, in default colours, with the whole
-    /// screen as the scroll region and origin mode off. Every wait on the
-    /// pane then ends, as nothing will print in it again.
+    /// screen has scrolled up one row, in default colours and ASCII in G0,
+    /// shifted in, with the whole screen as the scroll region and origin
+    /// mode off. Every wait on the pane then ends, as nothing will print in
+    /// it again.
     pub(super) fn keep_dead(&mut self, pane: PaneId, dead: Dead) {
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             tracing::debug!(%pane, "exit of an unknown pane ignored");
@@ -54,7 +55,7 @@ impl State {
             .take(usize::from(size.cols))
             .collect();
         let rows = size.rows;
-        let written = format!("\x1b[r\x1b[?6l\x1b[{rows};1H\n\r\x1b[0m{line}");
+        let written = format!("\x1b[r\x1b[?6l\x1b[{rows};1H\n\r\x1b[0m\x1b(B\x0f{line}");
         found.screen.feed(written.as_bytes());
         self.mark_dirty(session);
         self.end_waits_on_exit(pane);
@@ -175,6 +176,16 @@ mod tests {
             lines.last().map(String::as_str),
             Some("Pane is dead (status 1)")
         );
+    }
+
+    #[test]
+    fn the_dead_line_is_plain_text_whatever_character_set_was_on() {
+        for set in ["\x1b(0", "\x1b)0\x0e"] {
+            let (mut h, _rx) = viewing_remaining("on", "");
+            h.state.pane_output(P0, set.as_bytes());
+            h.state.process_exited(P0, PaneExit::Signal(9));
+            assert_eq!(rows(&h, 0)[23], "Pane is dead (signal 9)", "after {set:?}");
+        }
     }
 
     #[test]
