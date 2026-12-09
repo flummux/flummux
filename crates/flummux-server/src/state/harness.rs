@@ -112,6 +112,22 @@ impl Harness {
         Harness::configured(options_config(edit), INPUT_BACKLOG)
     }
 
+    /// Client 1 (80x24) attached to a new session `a`, settled, run by the
+    /// built-in configuration (the status bar on) with `edit` applied. The
+    /// receiver is client 1's outbox.
+    pub(super) fn viewing_config(edit: impl FnOnce(&mut Config)) -> (Harness, OutboxReceiver) {
+        let mut config = Config::default();
+        edit(&mut config);
+        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+        Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    /// Like [`Harness::viewing_config`], with `edit` applied to the
+    /// `[options]` table.
+    pub(super) fn viewing_options(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
+        Harness::viewing_config(|config| edit(&mut config.options))
+    }
+
     pub(super) fn safe() -> Harness {
         Harness::new(Policy::safe(), INPUT_BACKLOG)
     }

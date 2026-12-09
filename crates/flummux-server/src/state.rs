@@ -84,6 +84,7 @@ mod sessions;
 mod sizing;
 mod spawn;
 mod tree;
+mod status;
 mod windows;
 
 use capture::CAPTURE_CELLS;
@@ -211,6 +212,8 @@ pub(crate) struct State {
     /// shows. A tree is drawn again when the rows differ, whatever changed
     /// them.
     trees_drawn_from: Vec<TreeRow>,
+    /// What the status bar keeps between renders.
+    status: status::StatusState,
 }
 
 impl State {
@@ -256,6 +259,7 @@ impl State {
             rung: Vec::new(),
             trees_stale: false,
             trees_drawn_from: Vec::new(),
+            status: status::StatusState::default(),
         }
     }
 
@@ -319,6 +323,7 @@ impl State {
         if let Some(audit) = audit {
             audit.log(&result);
         }
+        self.status.stale = true;
         self.settle_closed_panes();
         result
     }

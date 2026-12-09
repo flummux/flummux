@@ -139,6 +139,7 @@ impl State {
         self.deliver_bells();
         self.settle_sizes();
         self.schedule_names();
+        self.refresh_status();
         let owed: Vec<ClientId> = self
             .clients
             .iter()

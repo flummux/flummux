@@ -1,0 +1,177 @@
+//! The status bar's state: each attached session's expanded status line,
+//! and what its formats read that the sessions do not hold.
+
+use std::collections::{HashMap, HashSet};
+
+use super::State;
+use crate::command::PaneRow;
+use crate::format::{
+    Budget, Context, Fields, Format, LocalTime, Span, UserOptions, Value, Variable,
+};
+use crate::model::SessionId;
+use crate::render::{Bar, BorderStyle, StatusLine};
+use crate::settings::StatusOptions;
+
+/// The steps the expansions of one status line share: both sides, every
+/// window's entry and the separator.
+pub(crate) const STATUS_STEPS: usize = 65_536;
+
+/// What the status bar keeps between renders.
+#[derive(Debug, Default)]
+pub(super) struct StatusState {
+    /// The latest line of each session with an attached client.
+    pub(super) lines: HashMap<SessionId, StatusLine>,
+    /// Whether something that any line may show has changed since the
+    /// lines were expanded, beyond what marks a session dirty.
+    pub(super) stale: bool,
+    /// The latest reading of the local time.
+    pub(super) time: Option<LocalTime>,
+    /// The last line of each `#(command)`'s latest run, by command.
+    pub(super) outputs: HashMap<String, String>,
+}
+
+/// A pane's row as the status formats see it: its variables, and the
+/// readings the status bar holds.
+struct StatusRow<'a> {
+    /// The pane.
+    row: &'a PaneRow,
+    /// The latest reading of the local time.
+    time: Option<&'a LocalTime>,
+    /// The `#(command)` outputs.
+    outputs: &'a HashMap<String, String>,
+}
+
+impl Fields for StatusRow<'_> {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        self.row.value(var)
+    }
+
+    fn local_time(&self) -> Option<&LocalTime> {
+        self.time
+    }
+
+    fn job_output(&self, command: &str) -> Option<&str> {
+        self.outputs.get(command).map(String::as_str)
+    }
+}
+
+impl State {
+    /// `session`'s status line, expanded now: `None` when the bar is off or
+    /// the session is gone. The expansions share [`STATUS_STEPS`], and a
+    /// part that fails shows the error's text instead.
+    pub(crate) fn status_line(&self, session: SessionId) -> Option<StatusLine> {
+        let options = &self.config.status;
+        options.position?;
+        let rows = self.status_rows(session, options.fields);
+        let fields: Vec<StatusRow<'_>> = rows
+            .iter()
+            .map(|row| StatusRow {
+                row,
+                time: self.status.time.as_ref(),
+                outputs: &self.status.outputs,
+            })
+            .collect();
+        let current = rows.iter().position(|row| row.window.active)?;
+        let user = &self.config.user_options;
+        let mut budget = Budget::new(STATUS_STEPS);
+        let mut part = |format: &Format, row: &StatusRow<'_>| {
+            expand_part(format, row, user, &mut budget, options.style)
+        };
+        let left = part(&options.left, &fields[current]);
+        let windows = fields
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let format = if index == current {
+                    &options.current
+                } else {
+                    &options.window
+                };
+                part(format, row)
+            })
+            .collect();
+        let separator = part(&options.separator, &fields[current]);
+        let right = part(&options.right, &fields[current]);
+        Some(StatusLine {
+            left,
+            right,
+            windows,
+            current: Some(current),
+            separator,
+        })
+    }
+
+    /// Expands again the line of each session with an attached client whose
+    /// line may have changed (the lines are stale, the session is dirty, or
+    /// a client of it needs a full redraw), and marks dirty each session
+    /// whose line did change. Forgets the lines of sessions no client is
+    /// attached to.
+    pub(crate) fn refresh_status(&mut self) {
+        let attached: HashSet<SessionId> = self
+            .clients
+            .values()
+            .filter_map(|client| client.attached)
+            .collect();
+        self.status.lines.retain(|id, _| attached.contains(id));
+        let stale = std::mem::take(&mut self.status.stale);
+        for session in attached {
+            let dirty = self.sessions.get(&session).is_some_and(|s| s.dirty);
+            let full = self
+                .clients
+                .values()
+                .any(|client| client.attached == Some(session) && client.needs_full);
+            if !(stale || dirty || full) {
+                continue;
+            }
+            let Some(line) = self.status_line(session) else {
+                self.status.lines.remove(&session);
+                continue;
+            };
+            if self.status.lines.get(&session) != Some(&line) {
+                self.status.lines.insert(session, line);
+                if let Some(session) = self.sessions.get_mut(&session) {
+                    session.dirty = true;
+                }
+            }
+        }
+    }
+}
+
+/// `session`'s bar, as `options` lay it out: `None` when the bar is off or
+/// the session has no line.
+pub(super) fn bar_of<'a>(
+    status: &'a StatusState,
+    options: &'a StatusOptions,
+    session: SessionId,
+) -> Option<Bar<'a>> {
+    Some(Bar {
+        line: status.lines.get(&session)?,
+        style: options.style,
+        left_length: options.left_length,
+        right_length: options.right_length,
+        position: options.position?,
+    })
+}
+
+/// One part of a status line: `format` expanded for `row` from `style`,
+/// with its steps taken out of `budget`, or the error's text in `style`.
+fn expand_part(
+    format: &Format,
+    row: &dyn Fields,
+    user: &UserOptions,
+    budget: &mut Budget,
+    style: BorderStyle,
+) -> Vec<Span> {
+    let ctx = Context { row, user };
+    format
+        .expand_styled_within(&ctx, style, budget)
+        .unwrap_or_else(|error| {
+            vec![Span {
+                style,
+                text: error.to_string(),
+            }]
+        })
+}
+
+#[cfg(test)]
+mod tests;
