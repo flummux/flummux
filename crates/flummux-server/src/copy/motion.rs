@@ -1,5 +1,6 @@
 //! How copy mode's cursor and view move.
 
+use super::words::Classes;
 use super::{CopyMode, Ctx, Pos, is_blank};
 
 /// One movement of the cursor or the view.
@@ -56,6 +57,11 @@ pub(crate) enum Motion {
     HistoryBottom,
 }
 
+/// The word classes `ctx`'s separators make.
+fn words<'a>(ctx: &Ctx<'a>) -> Classes<'a> {
+    Classes::Words(ctx.separators)
+}
+
 /// Lines a page moves on a view of `rows` rows.
 fn page(rows: u16) -> i64 {
     i64::from(rows.saturating_sub(2).max(1))
@@ -77,12 +83,12 @@ impl CopyMode {
             Motion::StartOfLine => self.start_of_line(ctx),
             Motion::EndOfLine => self.end_of_line(ctx),
             Motion::BackToIndentation => self.back_to_indentation(ctx),
-            Motion::NextWord
-            | Motion::NextWordEnd
-            | Motion::PreviousWord
-            | Motion::NextSpace
-            | Motion::NextSpaceEnd
-            | Motion::PreviousSpace => {}
+            Motion::NextWord => self.word_forward(words(ctx), false, ctx),
+            Motion::NextWordEnd => self.word_forward(words(ctx), true, ctx),
+            Motion::PreviousWord => self.word_back(words(ctx), ctx),
+            Motion::NextSpace => self.word_forward(Classes::Spaces, false, ctx),
+            Motion::NextSpaceEnd => self.word_forward(Classes::Spaces, true, ctx),
+            Motion::PreviousSpace => self.word_back(Classes::Spaces, ctx),
             Motion::TopLine => self.view_row(0, ctx),
             Motion::MiddleLine => self.view_row(ctx.rows.saturating_sub(1) / 2, ctx),
             Motion::BottomLine => self.view_row(ctx.rows.saturating_sub(1), ctx),
