@@ -144,6 +144,8 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `swap-pane.up`, `.down` | `swap-pane -U`, `swap-pane -D` | `{`, `}` |
 | `rotate-window.up`, `.down` | `rotate-window`, `rotate-window -D` | `C-o`, `M-o` |
 | `display-panes` | `display-panes` | `q` |
+| `choose-tree.sessions` | `choose-tree -s` | `s` |
+| `choose-tree.windows` | `choose-tree -w` | `w` |
 
 Write the grouped ones as sub-tables:
 
@@ -305,6 +307,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `delete-buffer [-b NAME]` (`deleteb`) | Deletes `NAME` or the newest automatic buffer. Kind `buffer.write` |
 | `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Opens a full-screen tree of sessions, windows and panes on the client, which takes the keys typed without the prefix until it closes. `-s` and `-w` start with sessions or windows folded; `-Z` and `-N` do nothing. `FORMAT` is the text after each line's name, a format of that line's session, window or pane. `TEMPLATE` is one quoted command line: on Enter, its first `%%` and every `%1` become the chosen id (`$N`, `@N` or `%N`) and it runs; without it, the client goes to the chosen item. A template that does not parse, or is a read, is a config error. From the command line it shows on the latest client attached to the session. Kind `client.message`, denied to agents unless `[agents]` allows it |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
@@ -562,5 +565,5 @@ The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p` and `list-buffers` exist for `flummux
 <command line>`, and all but `has-session` and `display-message -p` as agent
 tools, but cannot be bound. Do not bind them to a key, in an
-`if-pane-command` branch either: the config fails to load. `choose-tree`,
-the status bar and copy mode are milestone 5.
+`if-pane-command` branch either: the config fails to load. The status bar
+and copy mode are milestone 5.

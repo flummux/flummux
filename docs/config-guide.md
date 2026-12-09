@@ -473,7 +473,7 @@ r = "source-file"
 | `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
 | `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"` |
 | (no tmux line: an addition) | `"C-w" = "send-prefix -2"`, so that `C-w C-w` reaches Vim while `C-w` is `prefix2` |
-| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | Not supported yet: `choose-tree` arrives in milestone 5 |
+| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | A `[bindings]` entry such as `b = '''choose-tree -F "..." "..."'''`: flummux has no environment-held format, so the format goes into `-F`, and `%%` in the template becomes the chosen id |
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
@@ -673,7 +673,11 @@ These are deliberately not built yet.
 
 - Status bar and copy-mode
   options: the features do not exist.
-- `choose-tree`, the status bar and copy mode arrive in milestone 5.
+- The status bar and copy mode arrive in milestone 5.
+- Keys typed in the same read as the key that closes `choose-tree`'s tree
+  (Enter, a shortcut, `q`), after it, are dropped rather than given to the
+  pane: a read is decoded whole before its keys act (issue #178). Keys after
+  `C-b s` in one read do reach the new tree.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and

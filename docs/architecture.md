@@ -98,9 +98,11 @@ A client's key table is state too. Which table its next key is looked up in
 the root table between keys) is switched by `switch-client -T`, a `Command` of
 kind `client.switch`, so a binding in a branch of an `if-pane-command` can
 switch it as a key can. A client's read is therefore decoded only up to a key
-whose binding can switch the table (`Binding::changes_key_table`): the server
+whose binding can change what takes the keys after it
+(`Binding::changes_key_table`: `switch-client` and `choose-tree`): the server
 acts on the keys so far, then decodes the rest under the table the client is
-then in, so the key after `C-b r` in one read is read in the table `r` entered.
+then in, so the key after `C-b r` in one read is read in the table `r` entered,
+and the keys after `C-b s` reach the tree it opened.
 Copy mode's tables will join the same mechanism.
 
 ## Workspace layout
@@ -459,6 +461,24 @@ typed after the prefix in that read still opens its repeat window, so
 `C-b q C-b C-Right C-Right` in one read resizes twice. Closing it means acting on
 each key before the next is decoded.
 
+`choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
+a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
+client's screen rather than being centred, with the message row drawn over its
+bottom edge, and is never displaced from a full queue: a new tree on a client
+replaces the one it has. It keeps the queue, the paste rule, the forced
+bracketed paste, the close on detach or session loss and the resize handling
+of every box, and closes with a message when the screen is too small for it.
+While it is the box on screen, the client's decoder runs in keys-only mode
+(`PrefixDecoder::set_keys_only`): every byte is decoded, and every key typed
+without the prefix, a bound root key or one that would be forwarded included,
+is given to the tree as a key. Keys after the prefix and in key tables run
+their bindings as anywhere. The tree is rebuilt from the state on every pass in
+which a session is dirty or a command ran, and expands its line format only
+for the lines on screen. A choice runs as whoever opened the tree: the person
+on that client, or the agent, through the policy, so a tree never lends an
+agent a person's authority. Keys decoded in the same read after the key that
+closes the tree are dropped, not given to the pane (issue #178).
+
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
 that does not fit drops the client, and refused host modes are sent again once
@@ -784,8 +804,11 @@ stderr or a file. This is enforced by lint (see `AGENTS.md`).
 
 The server has one engine for tmux's `#{…}` format language, in
 `crates/flummux-server/src/format.rs`. Every place that takes a format uses
-it: the `-F` of the listings, `display-message` and `display-message -p`, and
-next the status bar and `choose-tree`.
+it: the `-F` of the listings, `display-message` and `display-message -p`,
+`choose-tree`'s line format, and next the status bar. `choose-tree` expands
+each line against the listings' own rows (`SessionRow`, `WindowRow`,
+`PaneRow`), and every row answers `session_format`, `window_format` and
+`pane_format`, which say which kind of row it is.
 
 - **Parse once, expand many.** `Format::parse` checks a format for the rows of
   a scope (session, window or pane) and builds a tree, when the format is read:
@@ -1037,7 +1060,7 @@ warning = true                     # warn when agents are granted dangerous acti
    and attribution of agents, waiting on a pane's output, the confirmation
    prompt and the floating boxes it is drawn in. Its known limitations are in
    [mcp.md](mcp.md#known-limitations).
-5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,
-   polish.**
+5. **Copy mode, status bar, scrollback search, `choose-tree` (done) and
+   `join-pane`, polish.**
 
 Each milestone gets its own detailed plan before implementation starts.
