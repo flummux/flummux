@@ -3,7 +3,7 @@ use std::time::Duration;
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::{DisplayText, LineBound};
+use crate::command::{DisplayText, LayoutChoice, LineBound, Preset};
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -88,7 +88,7 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), 35, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 47, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -98,11 +98,50 @@ fn defaults_match_m2() {
 }
 
 #[test]
+fn defaults_arrange_panes_with_tmuxs_keys() {
+    let keys = KeyTable::defaults();
+    let check = |name: &str, arranged: Arrange| {
+        assert_eq!(
+            bound(&keys, name),
+            Some(Binding::Arrange(arranged)),
+            "{name:?}"
+        );
+    };
+    check(
+        "Space",
+        Arrange::Layout {
+            target: None,
+            choice: LayoutChoice::Next,
+        },
+    );
+    check(
+        "M-5",
+        Arrange::Layout {
+            target: None,
+            choice: LayoutChoice::Preset(Preset::Tiled),
+        },
+    );
+    check(
+        "{",
+        Arrange::Swap {
+            target: None,
+            source: SwapSource::Previous,
+            focus: true,
+        },
+    );
+    check(
+        "C-o",
+        Arrange::Rotate {
+            target: None,
+            down: false,
+        },
+    );
+}
+
+#[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in [
-        "x", "&", ",", "[", ":", "?", "Space", "{", "}", "!", "q", "w", "#", "=",
-    ] {
+    for name in ["x", "&", ",", "[", ":", "?", "!", "q", "w", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }
@@ -117,7 +156,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 34);
+    assert_eq!(keys.len(), 46);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {

@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::State;
 use crate::command::{
-    Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LineBound, PaneScope,
-    PaneTarget, WaitFor, WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice, LineBound,
+    PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
 use crate::model::{PaneId, WindowId};
 use crate::pty::ProcessProbe;
@@ -156,6 +156,7 @@ impl State {
             Command::JoinPane { beside, axis, .. } => {
                 format!(" {} {}", side(*axis).1, self.pane_text(*beside))
             }
+            Command::SwapPane { with, .. } => format!(" with {}", self.pane_text(*with)),
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
     }
@@ -236,6 +237,13 @@ fn arguments(cmd: &Command) -> Option<String> {
             scope: PaneScope::All,
             ..
         } => " of every session".to_owned(),
+        Command::SelectLayout { choice, .. } => format!(": {}", layout_choice(*choice)),
+        Command::RotateWindow { down, .. } => {
+            format!(
+                ": each pane one place {}",
+                if *down { "down" } else { "up" }
+            )
+        }
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
         _ => return buffer_detail(cmd),
@@ -303,22 +311,11 @@ fn which_buffer(name: Option<&str>) -> String {
     name.map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
 }
 
-/// Whether `cmd` also makes what it creates or moves the active one.
-fn focuses(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::SplitPane { focus: true, .. }
-            | Command::NewWindow { focus: true, .. }
-            | Command::BreakPane { focus: true, .. }
-            | Command::JoinPane { focus: true, .. }
-    )
-}
-
 /// What `cmd` does beyond its own kind that its line names whether or not
 /// the policy asked about it: moving focus, and a join's unzooming.
 fn effects(cmd: &Command) -> Vec<String> {
     let mut kinds = Vec::new();
-    if focuses(cmd) {
+    if !cmd.focus_kinds().is_empty() {
         kinds.push(CommandKind::SelectPane);
     }
     if matches!(cmd, Command::JoinPane { .. }) {
@@ -336,6 +333,16 @@ fn empties(pane: PaneId) -> String {
          its session's last window, the session ends and its clients are detached",
         CommandTarget::Pane(pane)
     )
+}
+
+/// The layout a `select-layout` of `choice` applies, in words.
+fn layout_choice(choice: LayoutChoice) -> String {
+    match choice {
+        LayoutChoice::Preset(preset) => preset.to_string(),
+        LayoutChoice::Next => "the next layout".to_owned(),
+        LayoutChoice::Previous => "the previous layout".to_owned(),
+        LayoutChoice::Reapply => "its last layout again".to_owned(),
+    }
 }
 
 /// `{cols}x{rows}`.
@@ -438,6 +445,11 @@ fn tool(cmd: &Command) -> String {
         CommandKind::RenameWindow => "rename-window",
         CommandKind::KillServer => "kill-server",
         CommandKind::SwitchClient => "switch-client",
+        CommandKind::WindowLayout => match cmd {
+            Command::RotateWindow { .. } => "rotate-window",
+            _ => "select-layout",
+        },
+        CommandKind::SwapPane => "swap-pane",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

@@ -64,6 +64,8 @@ pane-highlight-colour = "yellow"     # marks panes an agent created or is typing
 pane-highlight-pulse = ["colour", "brightness"]
 set-clipboard = "external"           # on | external | off: who sets the host clipboard
 buffer-limit = 50                    # automatic paste buffers kept
+main-pane-width = 80                 # columns of the main pane in main-vertical layouts
+main-pane-height = 24                # rows of the main pane in main-horizontal layouts
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -96,6 +98,25 @@ last = ";"
 up = "C-Up"                          # down/left/right likewise: 1 cell
 up-fast = "M-Up"                     # down-fast/left-fast/right-fast: 5 cells
 zoom = "z"                           # resize-pane -Z
+
+[actions.select-layout]              # select-layout NAME; next is next-layout
+even-horizontal = "M-1"
+even-vertical = "M-2"
+main-horizontal = "M-3"
+main-horizontal-mirrored = "M-6"
+main-vertical = "M-4"
+main-vertical-mirrored = "M-7"
+tiled = "M-5"
+next = "Space"
+previous = []                        # previous-layout
+
+[actions.swap-pane]
+up = "{"                             # swap-pane -U
+down = "}"                           # swap-pane -D
+
+[actions.rotate-window]
+up = "C-o"                           # rotate-window
+down = "M-o"                         # rotate-window -D
 
 [bindings]                           # raw tmux layer: key = command line
 # "|" = "split-window -h"
@@ -360,6 +381,10 @@ a command line:
 | `select-pane -t :.+` / `-t :.-` | Next or previous pane |
 | `resize-pane -U\|-D\|-L\|-R [N]` | Resize by `N` cells (1 to 1000, default 1) |
 | `resize-pane -Z` | Toggle zoom |
+| `select-layout [-n\|-p] [-t PANE] [LAYOUT]` (`selectl`) | Arrange the window of `PANE`, or the current window, as the preset `LAYOUT`; `-n` and `-p` pick the one after or before the window's last one. With none of them it applies the window's last layout again: see [Layouts](#layouts). `-t` takes any [target](#targets) that names a pane |
+| `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `select-layout -p` |
+| `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchange the places of the `-t` pane and the `-s` pane, each the current pane when not given, or of the `-t` pane and the one after it (`-D`) or before it (`-U`) in layout order, wrapping. Both must be in one window. Unless `-d`, the `-t` pane becomes the active pane |
+| `rotate-window [-D\|-U] [-t WINDOW]` (`rotatew`) | Move every pane one place back in layout order (`-U`, the default), the first to the last place, or one place on (`-D`). The pane that arrives in the active pane's place becomes the active pane |
 | `kill-pane [-t PANE]` (`killp`) | Close `PANE` (see [Targets](#targets)), or the active pane. Its window closes with its last pane, and the session with its last window. Unbound by default |
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
@@ -392,6 +417,7 @@ branch of an `if-pane-command` too, is an error and the config does not load
 (see "The command line").
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
+`selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
 `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep`,
 `switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp` and `movep`.
@@ -678,6 +704,76 @@ bound the command fails and prints nothing, with an error that names the limit
 and `-S` and `-E`, such as `capture too large: more than 4194304 bytes of text;
 choose fewer lines with -S and -E`.
 
+### Layouts
+
+`select-layout` arranges the panes of a window as one of tmux's seven preset
+layouts, at the window's current size. The first pane in the window's layout
+order (the order `list-panes` prints) is the main pane of the main layouts, so
+`swap-pane` and `rotate-window` are how you choose it. Layout names match
+exactly, with no prefixes.
+
+| Layout | Panes |
+|---|---|
+| `even-horizontal` | Side by side, full height |
+| `even-vertical` | Stacked, full width |
+| `main-horizontal` | The main pane on top, `main-pane-height` rows high; the others side by side below it |
+| `main-horizontal-mirrored` | The others on top, the main pane below them |
+| `main-vertical` | The main pane on the left, `main-pane-width` columns wide; the others stacked to its right |
+| `main-vertical-mirrored` | The others on the left, the main pane to their right |
+| `tiled` | Rows of equal columns |
+
+`next-layout` (`Space` by default) goes through them in this order, wrapping,
+and `previous-layout` the other way. Each window remembers the last layout
+applied to it, through splits, swaps, rotations and closed panes. With none
+remembered, `next-layout` applies `even-horizontal` and `previous-layout`
+applies `tiled`, and `select-layout` with no name changes nothing but the
+zoom. A window of one pane keeps its layout whatever is asked.
+
+The cells left after the separators are shared as in tmux. In the even layouts
+and in the row or column of the others in a main layout, the remainder goes one
+cell each to the first panes: five panes in 81x24 are 16, 16, 15, 15, 15
+columns wide side by side. A main pane that would leave the others less than one
+row or column is cut to leave them one. `tiled` starts with one row and one
+column and, while rows times columns is less than the number of panes, adds a
+row, and if that is not enough a column: a full row
+has equal columns with the remainder in its last column, the rows are equal with
+the remainder in the last row, and a last row with fewer panes gives each pane
+but the last the width of a column and the last pane the rest. A window too
+small to give every pane a cell grows to the smallest size that does.
+
+A later resize of the window scales the panes in proportion, as it does
+whatever their layout; it does not apply the layout again. Every layout
+command, swap and rotation unzooms its window first.
+
+`swap-pane` gives each pane the other's place in the layout order and its
+rectangle, and moves no other pane. Unless `-d`, the `-t` pane becomes the
+active pane, even when neither pane was. With `-d` the active pane stays the same
+pane wherever it moved; tmux's man page says that too, but tmux makes the other
+pane active when `-t` is the active one. `rotate-window` keeps the active
+place, as tmux does: the pane that arrives in it becomes active, whichever pane
+that is. When the active pane changes, the previous one becomes the last pane.
+A swap of a pane with itself, as in tmux, only unzooms its window: the active
+pane stays as it is, so it needs no `pane.focus`.
+`swap-pane` without `-s` uses the current pane, where tmux would use a marked
+pane.
+
+**Differences from tmux.**
+
+- `select-layout -E` and `-o`, layout strings (`select-layout '{...}'`) and
+  `-Z` on `swap-pane` and `rotate-window` are not supported.
+- `swap-pane` works within one window: panes of two windows are refused with
+  `%1 and %4 are not in the same window`.
+- `main-pane-width` and `main-pane-height` are integers, not percentages.
+  `other-pane-width` and `other-pane-height` do not exist.
+- The mirrored main layouts put the main pane last in the layout order, as it is
+  on screen, so `list-panes` and `select-pane -t :.+` reach it last. The next
+  layout puts the last pane first again. If a pane was closed or split since the
+  mirrored layout was applied, the last pane may not be the one tmux would pick
+  as the main pane.
+- `resize-pane` on a border inside a row of a preset layout moves it against the
+  rest of the row, which shares the change in proportion, where tmux moves only
+  the two panes beside it.
+
 ### Key names
 
 Names follow tmux:
@@ -817,6 +913,7 @@ for at least 1 ms, as with `mouse`.
 | `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
 | `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
 | `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
+| `main-pane-width`, `main-pane-height` | Columns of the main pane of the `main-vertical` layouts (default 80) and rows of the main pane of the `main-horizontal` layouts (default 24): integers from 1 to 65535, read each time a layout is applied. A string such as tmux's `"60%"` is an error |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1062,8 +1159,9 @@ command line: see
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
   `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `session.kill`,
-  `window.kill`, `session.rename`, `window.rename`) and own-buffer kinds
-  (`buffer.write`, `buffer.read`). For example `agents may run dangerous
+  `window.kill`, `session.rename`, `window.rename`, `window.layout`,
+  `pane.swap`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
+  example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
   this)`. `warning = false` turns it off. The client that starts the server
   prints it to stderr and carries on; the server logs it at start and on every
@@ -1100,6 +1198,8 @@ command line: see
 | `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d` | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
 | `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
 | `pane.join` | `join-pane` (`joinp`), `move-pane` (`movep`) | safe: allowed, beside any pane (focusing the moved pane also needs `pane.focus` and `window.focus`) | dangerous: denied |
+| `window.layout` | `select-layout` (`selectl`), `next-layout` (`nextl`), `previous-layout` (`prevl`), `rotate-window` (`rotatew`), the `select-layout` and `rotate-window` actions, the `select-layout` and `rotate-window` agent tools | safe: allowed when the agent created every pane in the window (`rotate-window` also needs `pane.focus`, and unzooming a pane the agent did not create also needs `pane.zoom`) | dangerous: denied |
+| `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `client.clipboard` | `set-buffer -w` | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
@@ -1112,9 +1212,10 @@ session and window kinds are judged by every pane inside, as `pane.zoom` is
 judged by the panes it hides or reveals: one pane the agent did not create makes
 them dangerous.
 
-An agent's `split-window`, `resize-pane`, `kill-pane`, `break-pane` or
-`join-pane` that would unzoom a window is checked as `pane.zoom` on the zoomed
-pane, for each window it would unzoom. A program
+An agent's `split-window`, `resize-pane`, `kill-pane`, `break-pane`,
+`join-pane`, `select-layout`, `swap-pane` or `rotate-window` that would unzoom
+a window is checked as `pane.zoom` on the zoomed pane, for each window it would
+unzoom. A program
 exiting in a hidden pane unzooms its window, as in tmux, and the policy does
 not govern a program exiting. Selecting another pane of a zoomed window unzooms
 it too, as in tmux, but is checked only as `pane.focus`, so allowing
@@ -1253,3 +1354,7 @@ sends nothing.
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC
   52 query is never answered
+- `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
+  `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
+  `other-pane-width` and `other-pane-height`
+- `swap-pane` between windows, and marked panes

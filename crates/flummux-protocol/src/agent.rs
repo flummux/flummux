@@ -291,6 +291,84 @@ pub enum AgentRequest {
         /// session's active window.
         focus: bool,
     },
+    /// Arranges the panes of a window as a preset layout, unzooming it
+    /// (tmux `select-layout`, `next-layout`, `previous-layout`). A window of
+    /// one pane is left as it is.
+    SelectLayout {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+        /// Which layout.
+        layout: LayoutStep,
+    },
+    /// Exchanges the places of two panes of one window, unzooming it (tmux
+    /// `swap-pane`). Panes of different windows are refused.
+    SwapPane {
+        /// The pane that takes the other's place, and becomes the window's
+        /// active pane when `focus` (tmux's `-t`); `None` means the agent's
+        /// origin pane.
+        pane: Option<u32>,
+        /// The pane that changes places with it (tmux's `-s`, `-D` or `-U`).
+        with: SwapWith,
+        /// Whether `pane` becomes the window's active pane. Without it the
+        /// active pane is the same pane as before.
+        focus: bool,
+    },
+    /// Moves every pane of a window one place along its layout order,
+    /// unzooming it (tmux `rotate-window`). The pane that arrives in the
+    /// active pane's place becomes the active pane.
+    RotateWindow {
+        /// The window; `None` means the window that holds the agent's origin
+        /// pane.
+        window: Option<u32>,
+        /// Whether each pane moves one place on, the last to the first place
+        /// (tmux `-D`), rather than one place back, the first to the last
+        /// (tmux `-U`).
+        down: bool,
+    },
+}
+
+/// One of tmux's preset layouts, in the order `next-layout` visits them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PresetLayout {
+    /// Every pane side by side, full height.
+    EvenHorizontal,
+    /// Every pane stacked, full width.
+    EvenVertical,
+    /// The first pane on top, the others side by side below it.
+    MainHorizontal,
+    /// The others side by side on top, the first pane below them.
+    MainHorizontalMirrored,
+    /// The first pane on the left, the others stacked to its right.
+    MainVertical,
+    /// The others stacked on the left, the first pane to their right.
+    MainVerticalMirrored,
+    /// Rows of equal columns.
+    Tiled,
+}
+
+/// Which arrangement [`AgentRequest::SelectLayout`] applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayoutStep {
+    /// This preset.
+    Preset(PresetLayout),
+    /// The preset after the window's last one, wrapping; the first when it
+    /// has none.
+    Next,
+    /// The preset before the window's last one, wrapping; the last when it
+    /// has none.
+    Previous,
+}
+
+/// The pane [`AgentRequest::SwapPane`] exchanges places with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwapWith {
+    /// This pane, which must be in the same window.
+    Pane(u32),
+    /// The pane after the target in the window's layout order, wrapping.
+    Next,
+    /// The pane before the target in the window's layout order, wrapping.
+    Previous,
 }
 
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
@@ -845,6 +923,66 @@ mod tests {
         ]
     }
 
+    fn arrange_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::SelectLayout {
+                    window: Some(2),
+                    layout: LayoutStep::Preset(PresetLayout::Tiled),
+                },
+                b"\x1f\x01\x02\x00\x06",
+            ),
+            (
+                AgentRequest::SelectLayout {
+                    window: None,
+                    layout: LayoutStep::Next,
+                },
+                b"\x1f\x00\x01",
+            ),
+            (
+                AgentRequest::SwapPane {
+                    pane: Some(1),
+                    with: SwapWith::Pane(3),
+                    focus: true,
+                },
+                b"\x20\x01\x01\x00\x03\x01",
+            ),
+            (
+                AgentRequest::SwapPane {
+                    pane: None,
+                    with: SwapWith::Previous,
+                    focus: false,
+                },
+                b"\x20\x00\x02\x00",
+            ),
+            (
+                AgentRequest::RotateWindow {
+                    window: None,
+                    down: true,
+                },
+                b"\x21\x00\x01",
+            ),
+        ]
+    }
+
+    #[test]
+    fn preset_layouts_are_in_tmuxs_cycle_order() {
+        use PresetLayout::*;
+        let cycle = [
+            EvenHorizontal,
+            EvenVertical,
+            MainHorizontal,
+            MainHorizontalMirrored,
+            MainVertical,
+            MainVerticalMirrored,
+            Tiled,
+        ];
+        for (index, preset) in cycle.into_iter().enumerate() {
+            let index = u8::try_from(index).expect("seven presets");
+            assert_eq!(bytes(&preset), [index], "{preset:?}");
+        }
+    }
+
     #[test]
     fn wait_bounds_are_pinned() {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
@@ -862,6 +1000,7 @@ mod tests {
             read_and_input_requests(),
             wait_and_cancel_requests(),
             join_requests(),
+            arrange_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");

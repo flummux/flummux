@@ -13,6 +13,8 @@ use crate::command::{Axis, CaptureRange, Direction, LineBound, PaneTarget, Windo
 use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
 
+mod arrange;
+
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
 const DIRECTIONS: [(&str, Direction); 4] = [
     ("-U", Direction::Up),
@@ -715,6 +717,7 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
     let (name, args) = tokens.split_first().ok_or(CommandLineError::Empty)?;
     let spec = SPECS
         .iter()
+        .chain(&arrange::SPECS)
         .find(|spec| spec.name == name || spec.alias == Some(name.as_str()))
         .ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
     let scanned = spec.scan(args)?;

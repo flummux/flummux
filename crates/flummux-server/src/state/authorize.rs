@@ -239,8 +239,8 @@ impl State {
     /// Asks the policy about `cmd` for `actor`: its own kind on the panes or
     /// paste buffers it alters (every pane inside a session or window it
     /// kills or renames), then the focus moves it makes, then the unzoom that
-    /// splitting, resizing, killing, breaking out or joining a pane causes in
-    /// each window it unzooms, then what it does with paste buffers and the
+    /// splitting, resizing, killing, breaking out or joining a pane, or
+    /// rearranging panes, causes in each window it unzooms, then what it does with paste buffers and the
     /// clipboard besides, then the panes it adds. Returns the kinds whose
     /// check asks the user, in that order and without repeats; empty when
     /// every check allows. The only place the server asks `policy`.
@@ -297,7 +297,7 @@ impl State {
             | Command::KillPane { pane }
             | Command::BreakPane { pane, .. } => (*pane, None),
             Command::JoinPane { pane, beside, .. } => (*pane, Some(*beside)),
-            _ => return Vec::new(),
+            _ => return self.rearranged_zoom_owner(cmd).into_iter().collect(),
         };
         let mut windows = Vec::new();
         for loc in std::iter::once(pane)
@@ -311,9 +311,26 @@ impl State {
         windows
             .into_iter()
             .filter_map(|loc| self.window(loc))
-            .filter(|window| window.zoomed)
-            .map(|window| self.owner_of(window.active))
+            .filter_map(|window| self.zoomed_owner(window))
             .collect()
+    }
+
+    /// [`Self::unzoom_owners`] for the commands that rearrange a window: the
+    /// layout and rotation of a window, and the swap of a pane with another.
+    fn rearranged_zoom_owner(&self, cmd: &Command) -> Option<PaneOwner> {
+        let window = match cmd {
+            Command::SelectLayout { window, .. } | Command::RotateWindow { window, .. } => {
+                self.find_window(*window)?
+            }
+            Command::SwapPane { pane, .. } => self.window(self.locate(*pane)?)?,
+            _ => return None,
+        };
+        self.zoomed_owner(window)
+    }
+
+    /// Who created the active pane of `window`, if it is zoomed on it.
+    fn zoomed_owner(&self, window: &Window) -> Option<PaneOwner> {
+        window.zoomed.then(|| self.owner_of(window.active))
     }
 
     /// Who created every pane `cmd` alters, or wrote every paste buffer it
@@ -323,8 +340,10 @@ impl State {
     /// [`Self::zoom_owner`] of the panes the zoom changes, the session and
     /// window kills and renames by [`Self::session_owner`] or
     /// [`Self::window_owner`] of every pane inside, and the commands on paste
-    /// buffers alone by [`Self::buffer_owner`]. A split has no owner here,
-    /// because the pane it splits is not altered.
+    /// buffers alone by [`Self::buffer_owner`]. A layout or rotation is
+    /// judged by [`Self::window_owner`], a swap by [`Self::pair_owner`] of the
+    /// two panes it moves. A split has no owner here, because the pane it
+    /// splits is not altered.
     fn target_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
         match (cmd, cmd.target()) {
             (Command::SplitPane { .. }, _) => None,
@@ -332,9 +351,14 @@ impl State {
             (Command::KillSession { session } | Command::RenameSession { session, .. }, _) => {
                 Some(self.session_owner(*session))
             }
-            (Command::KillWindow { window } | Command::RenameWindow { window, .. }, _) => {
-                Some(self.window_owner(*window))
-            }
+            (
+                Command::KillWindow { window }
+                | Command::RenameWindow { window, .. }
+                | Command::SelectLayout { window, .. }
+                | Command::RotateWindow { window, .. },
+                _,
+            ) => Some(self.window_owner(*window)),
+            (Command::SwapPane { pane, with, .. }, _) => Some(self.pair_owner(*pane, *with)),
             (_, Some(CommandTarget::Pane(pane))) => Some(self.owner_of(pane)),
             _ => self.buffer_owner(actor, cmd),
         }
@@ -424,6 +448,14 @@ impl State {
             return self.owner_of(found.active);
         }
         sole_owner(found.panes.values().filter(|pane| pane.id != found.active))
+    }
+
+    /// Who created both `a` and `b`; unowned when either does not exist.
+    fn pair_owner(&self, a: PaneId, b: PaneId) -> PaneOwner {
+        match (self.pane(a), self.pane(b)) {
+            (Some(a), Some(b)) => sole_owner([a, b].into_iter()),
+            _ => PaneOwner(None),
+        }
     }
 
     /// Who created every pane of `window`; unowned when it does not exist.

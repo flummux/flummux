@@ -8,6 +8,7 @@ use flummux_protocol::Size;
 
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
+pub use arrange::{LayoutChoice, Preset};
 pub use display::DisplayText;
 pub(crate) use display::Shown;
 pub use kind::CommandKind;
@@ -17,6 +18,7 @@ pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
+mod arrange;
 mod display;
 mod kind;
 mod outcome;
@@ -295,6 +297,34 @@ pub enum Command {
     ZoomPane {
         /// The window to zoom or unzoom.
         window: WindowId,
+    },
+    /// Arrange the panes of a window as a preset layout, unzooming it. A
+    /// window of one pane is left as it is.
+    SelectLayout {
+        /// The window to arrange.
+        window: WindowId,
+        /// Which layout.
+        choice: LayoutChoice,
+    },
+    /// Exchange the places of two panes of one window, unzooming it. A pane
+    /// swapped with itself only unzooms its window, whatever `focus` says.
+    SwapPane {
+        /// The pane that becomes the active one when `focus`: tmux's `-t`.
+        pane: PaneId,
+        /// The pane that changes places with it: tmux's `-s`.
+        with: PaneId,
+        /// Whether `pane` becomes the window's active pane.
+        focus: bool,
+    },
+    /// Move every pane of a window one place along the layout order,
+    /// unzooming it. The pane that arrives in the active pane's place becomes
+    /// the active pane.
+    RotateWindow {
+        /// The window to rotate.
+        window: WindowId,
+        /// Whether each pane moves one place on (`true`), the last to the
+        /// first place, or one place back, the first to the last place.
+        down: bool,
     },
     /// Close a pane and hang up its process. Its window closes with its last
     /// pane, and its session with its last window.

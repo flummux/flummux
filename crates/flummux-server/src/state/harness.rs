@@ -476,6 +476,16 @@ impl Harness {
         }
     }
 
+    /// Opens a window in session `$0` as agent 7, without focus, expecting
+    /// success.
+    pub(super) fn agent_window(&mut self) -> (WindowId, PaneId) {
+        let Ok(Outcome::WindowCreated { window, pane }) = self.run(agent(7), new_window(0, false))
+        else {
+            panic!("agent 7 could not open a window");
+        };
+        (window, pane)
+    }
+
     /// Runs each `select-window` or `select-pane` command in turn as client
     /// 1's human, asserting that it reports the paired outcome and that
     /// client 1's focus is then on the window or pane it names.
