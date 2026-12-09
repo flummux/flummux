@@ -198,7 +198,10 @@ server has, and type into, read, resize, scroll, break out, zoom and close the
 panes it created. It may rename or close a session or window only when it
 created every pane in it. It may not touch a pane it did not create, move
 your focus, show text on your screen, detach you, reload the config or stop
-the server. It may own 32 panes at once.
+the server. It may own 32 panes at once. It may write paste buffers it names
+and read, paste and delete the ones it wrote, but may not read or change
+yours, add the automatic buffer your `prefix ]` pastes next, or set your
+system clipboard.
 
 ### An agent that may read every pane
 
@@ -307,6 +310,11 @@ after a reload. A session or window is judged by every pane in it: one pane
 the agent did not create makes it someone else's. `pane-limit` counts a pane
 from its creation, per agent.
 
+A paste buffer belongs to the agent that wrote it. Replacing its text gives
+it to whoever replaced it, an append by anyone else makes it yours, and a
+rename keeps its writer. A buffer you or a pane's program wrote is never an
+agent's.
+
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in
 `list-panes` is the MCP client's own name, cut to 32 characters.
@@ -362,8 +370,10 @@ bridge from a full build.
 The policy governs what an agent does through its tools. It does not govern
 the `flummux` command line, `$FLUMMUX_PANE` in every pane's environment, or
 what a program in a pane does, so an agent with a shell can run commands as
-you. Deny `flummux` in the agent's own permission system, and know that only
-a sandbox keeps a shell off the socket. See
+you. Under `set-clipboard = "on"`, that includes any program in a pane
+setting your clipboard and your next paste with OSC 52. Deny `flummux` in the
+agent's own permission system, and know that only a sandbox keeps a shell off
+the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 
 ## Known limitations
@@ -372,8 +382,8 @@ a sandbox keeps a shell off the socket. See
 - `pane-limit` counts per connection, not per host.
 - Only stdio is served, not HTTP.
 - Tools take ids, not names or tmux targets.
-- No tool attaches a person's client. There are no paste buffers, no copy mode
-  and no status bar yet.
+- No tool attaches a person's client. There is no copy mode and no status bar
+  yet.
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

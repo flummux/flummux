@@ -84,12 +84,31 @@ By default:
   session or window holding one, they did not create, show messages on a
   person's screen, or stop the server. A pane can show secrets, so reading one
   is refused like changing it.
-- Agents type, with the `send-keys` tool, only into panes they created
-  (`input = "own-panes"`). A refusal names the `input` setting that made it.
+- Agents may write paste buffers they name, paste, change and delete the
+  buffers they wrote, and list the buffers when they wrote every one. They
+  may not read, list, paste, change or delete a buffer they did not write
+  (`buffer.read`, `buffer.write`): yours may hold what you copied, a password
+  included. They may not add the automatic buffer your `prefix ]` pastes
+  next, nor set your system clipboard (`client.clipboard`). Pasting is
+  typing, so it also needs `input` to allow the pane.
+- A paste buffer holds at most 1 MiB, and the server keeps at most
+  `buffer-limit` automatic buffers and 256 named ones: with the default limit
+  of 50, at most 306 MiB, of which an agent can fill the 256 MiB of named
+  buffers with its own. A paste too long for the pane's input queue is
+  refused whole. A bracketed paste (`paste-buffer -p`, which `prefix ]` runs)
+  removes every `ESC [200~` and `ESC [201~` from the text first, so a buffer
+  cannot end the paste early and have the rest typed as commands. A
+  program's OSC 52 query is never answered, so a program cannot read your
+  clipboard that way.
+- Agents type, with the `send-keys` and `paste-buffer` tools, only into panes
+  they created (`input = "own-panes"`). A refusal names the `input` setting
+  that made it.
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, puts a prompt on the client you used last. It names the
   agent and the whole action, never cut: what it types, the command it runs
-  and any name or text it carries. `y` allows that action once. An action too
+  and any name or text it carries. A `paste-buffer` prompt is the exception:
+  it names the buffer, not the text in it, and the agent can change a buffer
+  it wrote while the prompt waits. `y` allows that action once. An action too
   long to show in full in a prompt, or a prompt that does not fit your
   screen, is refused without asking. `n` or Escape refuses it, and so does no
   answer within `[agents] confirm-timeout`, timed from when the prompt shows.
@@ -102,7 +121,8 @@ By default:
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
-  `window.kill`, `session.rename` and `window.rename`, or `input = "any"`)
+  `window.kill`, `session.rename` and `window.rename`, and the own-buffer kinds
+  `buffer.write` and `buffer.read`, or `input = "any"`)
   produces a warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in
@@ -133,7 +153,20 @@ It does not hide whether a person is attached. `list-sessions` shows how many
 clients are attached to each session, and `display-message` and
 `detach-client` answer `no client attached to $N` before policy is consulted,
 so an agent denied `client.message` or `client.detach` can still learn whether
-a person is attached.
+a person is attached. So does `set-buffer` with `clipboard`, which answers
+`no client attached` before `client.clipboard` is checked. Nor does it hide
+which paste buffer names are in use: an agent's `set-buffer` to a name that
+is free makes a buffer, and to one of yours is refused, so it can tell which
+names you have, though not what they hold.
+
+It does not keep programs in panes off your clipboard under
+`set-clipboard = "on"`. A program in any pane, one an agent started included,
+and any text a pane shows (a file printed, a remote host's output) can then
+set your system clipboard and the buffer your next `prefix ]` pastes, with
+OSC 52 of up to 49,149 bytes. That is not checked against `[agents]`. The
+default, `"external"`, ignores OSC 52 from panes. Nor does it make every paste
+safe: a paste without `-p`, or into a program that has not asked for
+bracketed paste, is typed as keys, so a shell runs each line of it.
 
 It does not govern the command line or key bindings. `flummux <command line>`
 acts as the person who owns the socket and is not checked against `[agents]`.
@@ -141,7 +174,9 @@ acts as the person who owns the socket and is not checked against `[agents]`.
 Every pane has the server's socket in its environment (`FLUMMUX`, with
 `FLUMMUX_PANE`). So any process in a pane, an agent's shell tool or a program
 an agent started included, can run the flummux command line as you:
-`flummux kill-pane`, `flummux send-keys`, `flummux select-pane`. That includes
+`flummux kill-pane`, `flummux send-keys`, `flummux select-pane`, and
+`flummux list-buffers` or `flummux set-buffer -w`, which read what you copied
+and set your clipboard. That includes
 `flummux source-file`, so a process that can write your config file can change
 the policy. The rule that agents never run `config.reload` unconfirmed holds for
 the agent interface only. If you rely on `[agents]`, deny the `flummux` command
