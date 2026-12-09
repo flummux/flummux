@@ -95,6 +95,17 @@ mod tests {
         }
     }
 
+    /// Opens a box on client 1 that `y` answers, feeds it `read` once the
+    /// answer guard has passed, and asserts the box is still shown and
+    /// nothing ran or was typed.
+    fn assert_box_unanswered(h: &mut Harness, feed: Feed, read: &[u8]) {
+        h.state.open_float(ClientId(1), float("q", &[Y], None));
+        h.clock.advance(ANSWER_GUARD);
+        feed(h, 1, read);
+        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
+        assert_state(h, 1, 0, &[]);
+    }
+
     /// Switches client 1 to `table`, then walks `steps` as separate presses.
     fn enter(h: &mut Harness, table: &str, steps: &[Step<'_>]) {
         switch(h, table).unwrap();
@@ -258,22 +269,14 @@ mod tests {
     #[test]
     fn a_paste_later_in_the_read_still_keeps_a_switching_root_key_from_answering() {
         let (mut h, _rx) = in_table_after("[root-bindings]\ny = \"switch-client -T t\"\n");
-        h.state.open_float(ClientId(1), float("q", &[Y], None));
-        h.clock.advance(ANSWER_GUARD);
-        h.input(1, b"y\x1b[200~x\x1b[201~");
-        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
-        assert_state(&h, 1, 0, &[]);
+        assert_box_unanswered(&mut h, Harness::input, b"y\x1b[200~x\x1b[201~");
     }
 
     #[test]
     fn a_key_of_a_named_table_does_not_answer_a_box() {
         let (mut h, _rx) = in_table_after("[key-tables.a]\ny = \"new-window\"\n");
         switch(&mut h, "a").unwrap();
-        h.state.open_float(ClientId(1), float("q", &[Y], None));
-        h.clock.advance(ANSWER_GUARD);
-        h.press(1, b"y");
-        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
-        assert_state(&h, 1, 0, &[]);
+        assert_box_unanswered(&mut h, Harness::press, b"y");
     }
 
     #[test]
