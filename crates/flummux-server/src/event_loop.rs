@@ -408,6 +408,7 @@ fn may_exit(
 }
 
 mod agent;
+mod choice;
 mod command_line;
 mod effects;
 mod request;

@@ -1,0 +1,162 @@
+//! Tests of choosing a line in a tree: going to it, or running a template
+//! on it, as whoever opened the tree.
+
+use flummux_protocol::Size;
+
+use super::{options, row_message, trees};
+use crate::bindings::Template;
+use crate::command::{Actor, Axis, Command, TreeOptions};
+use crate::floating::tree::Collapsed;
+use crate::model::{ClientId, PaneId, SessionId, WindowId};
+use crate::outbox::OutboxReceiver;
+use crate::settings::ServerConfig;
+use crate::state::harness::{Harness, INPUT_BACKLOG, agent, human};
+use crate::testing::{config_from, test_config};
+
+/// Client 1 viewing `a` (`$0`): `@0` split into `%0` and `%1`, and `@1`
+/// with `%2`; and session `b` (`$1`), `@2` with `%3`. Its tree, once open,
+/// has the lines `$0 @0 %0 %1 @1 %2 $1 @2 %3`.
+fn two_sessions(config: ServerConfig) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.split(0, Axis::LeftRight, false);
+    h.new_window(0, false);
+    h.create(Some("b"));
+    (h, rx)
+}
+
+/// Opens a tree on client 1 as `actor`, running `template` on a choice.
+fn open(h: &mut Harness, actor: Actor, template: Option<&str>) {
+    let template = template.map(|text| Template::parse(text).unwrap());
+    let base = options(Collapsed::Nothing);
+    let options = TreeOptions::new(Collapsed::Nothing, base.format().clone(), template);
+    let cmd = Command::ChooseTree {
+        client: ClientId(1),
+        options,
+    };
+    h.run(actor, cmd).unwrap();
+}
+
+/// [`two_sessions`] after client 1 typed `keys` into a tree it opened.
+fn typed_into_a_tree(keys: &[u8]) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = two_sessions(test_config());
+    open(&mut h, human(1), None);
+    h.input(1, keys);
+    (h, rx)
+}
+
+/// What client 1 is attached to and looking at.
+fn looking_at(h: &Harness) -> (SessionId, WindowId, PaneId) {
+    let focus = h.state.focus(ClientId(1)).unwrap();
+    (focus.session, focus.window, focus.pane)
+}
+
+#[test]
+fn enter_on_another_window_selects_it() {
+    let (h, _rx) = typed_into_a_tree(b"jj\r");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(looking_at(&h), (SessionId(0), WindowId(1), PaneId(2)));
+}
+
+#[test]
+fn enter_on_a_pane_selects_window_and_pane() {
+    let (mut h, _rx) = typed_into_a_tree(b"j\r");
+    assert_eq!(looking_at(&h), (SessionId(0), WindowId(0), PaneId(1)));
+    open(&mut h, human(1), None);
+    h.input(1, b"jj\r");
+    assert_eq!(looking_at(&h), (SessionId(0), WindowId(1), PaneId(2)));
+}
+
+#[test]
+fn enter_on_another_session_switches_to_it() {
+    let (h, _rx) = typed_into_a_tree(b"jjjjjj\r");
+    assert_eq!(looking_at(&h), (SessionId(1), WindowId(2), PaneId(3)));
+}
+
+#[test]
+fn choosing_where_the_client_is_changes_nothing() {
+    let (mut h, _rx) = two_sessions(test_config());
+    h.human_selects(1);
+    h.human_selects(0);
+    let before = (
+        h.session(0).last_window,
+        h.focus_of(0),
+        h.requests(0),
+        h.state.clients[&ClientId(1)].attached,
+    );
+    open(&mut h, human(1), None);
+    h.input(1, b"\r");
+    assert_eq!(trees(&h), 0);
+    let after = (
+        h.session(0).last_window,
+        h.focus_of(0),
+        h.requests(0),
+        h.state.clients[&ClientId(1)].attached,
+    );
+    assert_eq!(after, before);
+    assert_eq!(row_message(&h), None);
+}
+
+#[test]
+fn a_shortcut_chooses_at_once() {
+    let (h, _rx) = typed_into_a_tree(b"3");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(looking_at(&h), (SessionId(0), WindowId(0), PaneId(1)));
+}
+
+#[test]
+fn a_template_runs_with_the_chosen_id() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("kill-pane -t '%%'"));
+    h.input(1, b"3");
+    assert_eq!(h.state.locate(PaneId(1)), None);
+    assert!(h.state.locate(PaneId(0)).is_some());
+}
+
+#[test]
+fn a_failing_choice_shows_on_the_message_row() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("rename-session -t '%%' a"));
+    h.input(1, b"6");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(row_message(&h).as_deref(), Some("duplicate session: a"));
+    assert_eq!(h.session(1).name, "b");
+}
+
+#[test]
+fn a_command_line_tree_chooses_as_the_person() {
+    let (mut h, _rx) = two_sessions(test_config());
+    let _cli = h.client(2, 80, 24);
+    open(&mut h, human(2), Some("kill-pane -t '%%'"));
+    h.input(1, b"3");
+    assert_eq!(h.state.locate(PaneId(1)), None);
+}
+
+#[test]
+fn an_agents_tree_chooses_as_the_agent() {
+    let config = config_from("[agents]\nallow = [\"client.message\"]\n");
+    let (mut h, _rx) = two_sessions(config);
+    open(&mut h, agent(7), Some("kill-pane -t '%%'"));
+    h.input(1, b"3");
+    assert!(
+        h.state.locate(PaneId(1)).is_some(),
+        "the agent may not kill it"
+    );
+    let floats = h.state.floats_on(ClientId(1));
+    let message = row_message(&h).or_else(|| Some(floats.first()?.content.body.clone()));
+    assert!(message.unwrap().contains("pane.kill"));
+}
+
+#[test]
+fn a_digit_after_the_choice_never_picks_through_the_numbers_it_opens() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("display-panes"));
+    h.input(1, b"\r1");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(looking_at(&h).2, PaneId(0), "the 1 picked no pane");
+    h.input(1, b"1");
+    assert_eq!(
+        looking_at(&h).2,
+        PaneId(1),
+        "a digit in the next read picks"
+    );
+}

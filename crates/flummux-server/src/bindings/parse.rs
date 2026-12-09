@@ -8,8 +8,11 @@ mod buffers;
 
 use super::scan::Scanned;
 use super::target::TargetError;
-use super::{Binding, BufferBinding, PanePattern, SendKey, lex};
-use crate::command::{Axis, CaptureRange, Direction, LineBound, PaneTarget, WindowTarget};
+use super::{Binding, BufferBinding, PanePattern, SendKey, Template, lex};
+use crate::command::{
+    Axis, CaptureRange, Direction, LineBound, PaneTarget, TreeOptions, WindowTarget,
+};
+use crate::floating::tree::Collapsed;
 use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
 
@@ -111,6 +114,33 @@ pub(crate) enum CommandLineError {
     /// A `-F` value is not a format the command's rows can answer.
     #[error(transparent)]
     Format(#[from] FormatError),
+    /// A `choose-tree` template is not a command line once an id is put in
+    /// it.
+    #[error("invalid template {template:?} for choose-tree: {reason}")]
+    BadTemplate {
+        /// The template as written.
+        template: String,
+        /// Why it was refused.
+        reason: Box<CommandLineError>,
+    },
+    /// A `choose-tree` template runs a command that prints to the command
+    /// line, which a chosen line has no command line to print to.
+    #[error("invalid template {template:?} for choose-tree: {command} prints to the command line")]
+    TemplatePrints {
+        /// The template as written.
+        template: String,
+        /// The command that prints.
+        command: &'static str,
+    },
+    /// A `choose-tree` template opens `choose-tree` with a template of its
+    /// own, which would make checking it grow threefold with each level.
+    #[error(
+        "invalid template {template:?} for choose-tree: a template cannot open choose-tree with a template of its own"
+    )]
+    NestedTemplate {
+        /// The template as written.
+        template: String,
+    },
     /// `capture-pane` without `-p`, which would capture into a paste buffer,
     /// which flummux does not do.
     #[error(
@@ -233,7 +263,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 36] = [
+const SPECS: [Spec; 37] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -449,6 +479,12 @@ const SPECS: [Spec; 36] = [
         "displayp",
         fixed("display-panes", |_| Binding::DisplayPanes),
     ),
+    Spec {
+        switches: &["-s", "-w", "-Z", "-N"],
+        valued: &["-F"],
+        positionals: 1,
+        ..plain("choose-tree", Build::Fallible(build_choose_tree))
+    },
 ];
 
 /// The direction `flag` stands for.
@@ -619,6 +655,30 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
 fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
     let table = scanned.value("-T").ok_or_else(|| spec.needs("-T"))?;
     Ok(Binding::SwitchClient(table.to_owned()))
+}
+
+/// The line format of `choose-tree` without `-F`: a session's window count,
+/// a window's name and flags, a pane's command, `*` if active, and title.
+pub(super) const DEFAULT_TREE_FORMAT: &str = "#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, \"#{pane_title}\",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}";
+
+/// `choose-tree [-s|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]`: `-Z` and `-N`
+/// are accepted and change nothing.
+fn build_choose_tree(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let collapsed = match scanned.one_of(spec.name, &["-s", "-w"])? {
+        Some("-s") => Collapsed::Sessions,
+        Some(_) => Collapsed::Windows,
+        None => Collapsed::Nothing,
+    };
+    let text = scanned.value("-F").unwrap_or(DEFAULT_TREE_FORMAT);
+    let format = Format::parse(text, Scope::Pane, spec.name)?;
+    let template = scanned
+        .positional
+        .first()
+        .map(|text| Template::parse(text))
+        .transpose()?;
+    Ok(Binding::ChooseTree(TreeOptions::new(
+        collapsed, format, template,
+    )))
 }
 
 /// `source-file [PATH]`.

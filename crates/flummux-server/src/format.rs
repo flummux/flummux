@@ -1,5 +1,5 @@
 //! The format engine: tmux's `#{…}` format language, for listings,
-//! `display-message` and, next, the status bar and `choose-tree`.
+//! `display-message`, `choose-tree` and, next, the status bar.
 //!
 //! # The language
 //!
@@ -339,8 +339,25 @@ impl Format {
         ctx: &Context<'_>,
         base: BorderStyle,
     ) -> Result<Vec<Span>, ExpandError> {
-        let (mut sink, mut limits) = (StyledSink::new(base), Limits::DEFAULT);
-        expand::expand(&self.nodes, ctx, &mut limits, &mut sink)?;
+        self.expand_styled_within(ctx, base, &mut Budget::new(MAX_STEPS))
+    }
+
+    /// [`Format::expand_styled`], with the steps it spends taken out of
+    /// `budget`, which other expansions may share.
+    ///
+    /// # Errors
+    ///
+    /// [`ExpandError::BudgetSpent`] if the budget runs out first, else
+    /// [`ExpandError`] if the expansion passes a bound; the steps spent stay
+    /// spent.
+    pub(crate) fn expand_styled_within(
+        &self,
+        ctx: &Context<'_>,
+        base: BorderStyle,
+        budget: &mut Budget,
+    ) -> Result<Vec<Span>, ExpandError> {
+        let mut sink = StyledSink::new(base);
+        budget.run(|limits| expand::expand(&self.nodes, ctx, limits, &mut sink))?;
         Ok(sink.into_spans())
     }
 }

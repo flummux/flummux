@@ -31,8 +31,8 @@ pub use command::BufferPin;
 pub use command::{
     Actor, Ask, Axis, BufferRow, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
     Direction, DisplayText, ExitWatch, LayoutChoice, LineBound, Outcome, PaneFields, PaneRow,
-    PaneScope, PaneTarget, Preset, Requester, SessionRow, WaitFor, WaitPattern, WindowRow,
-    WindowScope, WindowTarget,
+    PaneScope, PaneTarget, Preset, Requester, SessionRow, TreeOptions, WaitFor, WaitPattern,
+    WindowRow, WindowScope, WindowTarget,
 };
 pub use format::ExpandError;
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};

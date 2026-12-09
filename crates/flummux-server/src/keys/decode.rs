@@ -1,6 +1,8 @@
 //! Splits a client's raw input into bytes for the pane, keys typed after the
 //! prefix or bound at the root, mouse events and focus reports, and pastes,
-//! which reach the pane whole.
+//! which reach the pane whole. In keys-only mode, which is on while a
+//! `choose-tree` tree is on screen, a key typed without the prefix is a key
+//! even when the root table does not bind it.
 
 use std::time::{Duration, Instant};
 
@@ -114,6 +116,9 @@ pub(crate) struct PrefixDecoder {
     /// binding, as the pane numbers take it: a key typed after the prefix
     /// then opens no repeat window, so the keys after it need the prefix.
     next_key_taken: bool,
+    /// How keys typed without the prefix are given; see
+    /// [`PrefixDecoder::set_keys_only`].
+    root_keys: RootKeys,
 }
 
 /// What a client did since its decoder's callers last asked, which they
@@ -129,13 +134,25 @@ struct Activity {
     used: bool,
 }
 
+/// How a decoder gives the keys typed without the prefix.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum RootKeys {
+    /// As keys when bound at the root, else as bytes for the pane.
+    #[default]
+    AsBound,
+    /// Always as keys, bound or not: something on the client's screen takes
+    /// them.
+    AsKeys,
+}
+
 impl PrefixDecoder {
     /// Decodes `bytes`, which arrived at `now`, under `keys`' prefixes,
     /// coalescing adjacent forwarded bytes into one action. A repeat that ran
     /// out before `now` is over, and so are a held Escape that was due and a
     /// paste that went quiet for [`PASTE_IDLE`], so the result does not depend
     /// on whether a deadline was handled first. No key is acted on in
-    /// between, so a key that switches the table is not honoured by the rest.
+    /// between, so a key that changes what takes the keys after it is not
+    /// honoured by the rest.
     #[cfg(test)]
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
         let (mut actions, mut used) = self.feed_until_switch(bytes, now, keys);
@@ -148,11 +165,12 @@ impl PrefixDecoder {
     }
 
     /// Decodes `bytes` as [`PrefixDecoder::feed`] does, but only up to and
-    /// including the first key whose binding can switch the key table (see
-    /// [`KeyTable::changes_table`]), returning the actions so far and how
-    /// many of `bytes` they came from. The caller acts on them, which may
-    /// switch the table with [`PrefixDecoder::switch_table`], then decodes
-    /// the rest. A key that was due when `now` came and can switch the table
+    /// including the first key whose binding can change what takes the keys
+    /// after it (see [`KeyTable::changes_table`]), returning the actions so
+    /// far and how many of `bytes` they came from. The caller acts on them,
+    /// which may switch the table with [`PrefixDecoder::switch_table`] or
+    /// open a tree that takes every key, then decodes the rest. A key that
+    /// was due when `now` came and can change what takes the keys
     /// stops the pass before any of `bytes`, so the count is 0; the next call
     /// cannot stop that way again.
     pub(crate) fn feed_until_switch(
@@ -183,7 +201,7 @@ impl PrefixDecoder {
         if expired_switch {
             return (actions, 0);
         }
-        let mut out = Output::new(keys, now);
+        let mut out = Output::new(keys, now, self.root_keys == RootKeys::AsKeys);
         out.decodes_all |= every_byte;
         let mut used = 0;
         for &byte in bytes {
@@ -199,6 +217,17 @@ impl PrefixDecoder {
         actions.extend(out.finish());
         self.note_use(&actions);
         (actions, used)
+    }
+
+    /// While on, every byte is decoded into keys, and a key typed without the
+    /// prefix is given as a key of the root table, bound or not, instead of
+    /// reaching the pane. A `choose-tree` tree turns it on while it is shown.
+    pub(crate) fn set_keys_only(&mut self, on: bool) {
+        self.root_keys = if on {
+            RootKeys::AsKeys
+        } else {
+            RootKeys::AsBound
+        };
     }
 
     /// Whether `bytes`, about to be decoded, hold or continue a bracketed
@@ -315,13 +344,13 @@ impl PrefixDecoder {
         self.expire_checked(now, keys).0
     }
 
-    /// [`PrefixDecoder::expire`], and whether a key it ended can switch the
-    /// key table.
+    /// [`PrefixDecoder::expire`], and whether a key it ended can change what
+    /// takes the keys after it.
     fn expire_checked(&mut self, now: Instant, keys: &KeyTable) -> (Vec<InputAction>, bool) {
         if self.deadline().is_none_or(|due| now < due) {
             return (Vec::new(), false);
         }
-        let mut out = Output::new(keys, now);
+        let mut out = Output::new(keys, now, self.root_keys == RootKeys::AsKeys);
         self.partial_due = None;
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
@@ -371,6 +400,7 @@ impl PrefixDecoder {
             _ => PrefixDecoder::default(),
         };
         *self = PrefixDecoder {
+            root_keys: self.root_keys,
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
@@ -576,7 +606,9 @@ impl PrefixDecoder {
         let typed = self.end_key();
         if table == TableId::ROOT {
             match typed {
-                Some(typed) if out.keys.root(&key).is_none() => out.forward.extend(typed),
+                Some(typed) if !out.keys_only && out.keys.root(&key).is_none() => {
+                    out.forward.extend(typed);
+                }
                 _ => out.key(key, table),
             }
             return;
@@ -584,7 +616,9 @@ impl PrefixDecoder {
         let taken = self.next_key_taken && !out.typed();
         let repeats = out.keys.repeats(table, &key);
         match typed {
-            Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, TableId::ROOT),
+            Some(_) if !repeats && (out.keys_only || out.keys.root(&key).is_some()) => {
+                out.key(key, TableId::ROOT);
+            }
             Some(typed) if !repeats => out.forward.extend(typed),
             _ => out.key(key, table),
         }

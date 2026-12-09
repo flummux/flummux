@@ -12,7 +12,7 @@ fn reports_alone_are_nothing_typed_and_anything_else_is() {
         out.focus(true);
         out.focus(false);
     };
-    let mut out = Output::new(&keys, Instant::now());
+    let mut out = Output::new(&keys, Instant::now(), false);
     reports(&mut out);
     assert!(!out.typed());
 
@@ -29,7 +29,7 @@ fn reports_alone_are_nothing_typed_and_anything_else_is() {
         },
     ];
     for add in typed {
-        let mut out = Output::new(&keys, Instant::now());
+        let mut out = Output::new(&keys, Instant::now(), false);
         reports(&mut out);
         add(&mut out);
         reports(&mut out);
@@ -43,7 +43,7 @@ fn reports_alone_are_nothing_typed_and_anything_else_is() {
 #[test]
 fn whether_anything_was_typed_is_recorded_not_found_by_scanning_the_actions() {
     let keys = KeyTable::defaults();
-    let mut out = Output::new(&keys, Instant::now());
+    let mut out = Output::new(&keys, Instant::now(), false);
     out.focus(true);
     out.actions.push(InputAction::Key {
         key: char_key('x', false),

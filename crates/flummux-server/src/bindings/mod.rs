@@ -13,6 +13,7 @@ mod pattern;
 mod scan;
 mod tables;
 mod target;
+mod template;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -23,12 +24,12 @@ use flummux_protocol::TermModes;
 
 use crate::command::{
     Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
-    Requester, WindowScope, WindowTarget,
+    Requester, TreeOptions, WindowScope, WindowTarget,
 };
 use crate::floating::Renaming;
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
-use crate::model::{Focus, PaneId};
+use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
@@ -37,6 +38,7 @@ pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
 pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
+pub(crate) use template::Template;
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +152,8 @@ pub(crate) enum Binding {
     },
     /// Look up the client's next key in this key table.
     SwitchClient(String),
+    /// Open `choose-tree`'s tree on the client.
+    ChooseTree(TreeOptions),
 
     /// List every session, each with this `-F` format or the default line.
     ListSessions(Option<Format>),
@@ -251,12 +255,37 @@ impl Binding {
         }
     }
 
-    /// Whether running this binding can change the key table its client's
-    /// next key is looked up in: a `switch-client`, or an `if-pane-command`
-    /// with one in a branch. The key that enters copy mode will join them.
+    /// An error when it is a rename with no `NAME`: only a key can ask the
+    /// person for one.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandLineError::MissingArgument`] for `rename-session` or
+    /// `rename-window` without `NAME`.
+    pub(crate) fn needs_a_name(&self) -> Result<(), CommandLineError> {
+        let command = match self {
+            Binding::RenameSession { name: None, .. } => "rename-session",
+            Binding::RenameWindow { name: None, .. } => "rename-window",
+            _ => return Ok(()),
+        };
+        Err(CommandLineError::MissingArgument {
+            command,
+            flag: "NAME",
+        })
+    }
+
+    /// Whether it is a `choose-tree` that runs a template on its choice.
+    pub(crate) fn opens_a_tree_with_a_template(&self) -> bool {
+        matches!(self, Binding::ChooseTree(options) if options.template().is_some())
+    }
+
+    /// Whether running it can change what takes the keys typed after it: a
+    /// key table switch, or a tree that takes them. That is a
+    /// `switch-client`, a `choose-tree`, or an `if-pane-command` with one in
+    /// a branch. The key that enters copy mode will join them.
     pub(crate) fn changes_key_table(&self) -> bool {
         match self {
-            Binding::SwitchClient(_) => true,
+            Binding::SwitchClient(_) | Binding::ChooseTree(_) => true,
             Binding::IfPaneCommand {
                 then, otherwise, ..
             } => {
@@ -489,7 +518,8 @@ impl KeyTable {
     }
 
     /// Whether `key`, typed for `table`, is bound to a binding that can change
-    /// the key table the client's next key is looked up in.
+    /// what takes the client's next key: the key table it is looked up in, or
+    /// a tree that takes it (see [`Binding::changes_key_table`]).
     pub(crate) fn changes_table(&self, table: TableId, key: &Key) -> bool {
         self.get(table, key)
             .is_some_and(|bound| bound.binding.changes_key_table())
@@ -553,6 +583,32 @@ pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming>
     }
 }
 
+/// The command of `binding` that changes what `client` shows or how it
+/// takes its keys, when it is looking at `focus`; `None` for any other
+/// binding.
+fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<Command> {
+    Some(match binding {
+        Binding::DisplayMessage {
+            message,
+            print: false,
+            ..
+        } => Command::DisplayMessage {
+            client,
+            text: DisplayText::format(message.clone(), focus.pane),
+        },
+        Binding::DisplayPanes => Command::DisplayPanes { client },
+        Binding::SwitchClient(table) => Command::SwitchClient {
+            client,
+            table: table.clone(),
+        },
+        Binding::ChooseTree(options) => Command::ChooseTree {
+            client,
+            options: options.clone(),
+        },
+        _ => return None,
+    })
+}
+
 /// The command `binding` stands for when `requester` is looking at `focus`,
 /// or `None` for bindings that need the state's settings to become a
 /// command, and those the key handler deals with itself. A binding with a
@@ -610,22 +666,13 @@ pub(crate) fn command_for(
             pane: focus.pane,
             focus: select,
         },
-        Binding::DisplayMessage {
-            ref message,
-            print: false,
-            ..
-        } => Command::DisplayMessage {
-            client,
-            text: DisplayText::format(message.clone(), focus.pane),
-        },
-        Binding::DisplayPanes => Command::DisplayPanes { client },
+        Binding::DisplayMessage { print: false, .. }
+        | Binding::DisplayPanes
+        | Binding::SwitchClient(_)
+        | Binding::ChooseTree(_) => return client_command(binding, client, focus),
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),
-        },
-        Binding::SwitchClient(ref table) => Command::SwitchClient {
-            client,
-            table: table.clone(),
         },
         Binding::SendPrefix { .. }
         | Binding::SendKeys(_)

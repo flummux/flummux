@@ -10,10 +10,62 @@ use crate::bindings::{Binding, command_for, rename_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
 use crate::floating::{ReadSoFar, Renaming};
 use crate::keys::InputAction;
-use crate::model::{ClientId, Focus};
+use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
 use crate::pty::PaneEvent;
-use crate::state::{Pick, StartReply, State};
+use crate::state::{Choice, Pick, StartReply, State, TreeTake};
+
+/// What the box on a client's screen did with an input action.
+enum Boxed {
+    /// Nothing: the action goes on as if no box were up.
+    Pass,
+    /// The box took it, and it does nothing else.
+    Taken,
+    /// A tree took the key that chose this line.
+    Chose(Choice),
+}
+
+/// The failures of one read's actions, kept until every action has run.
+#[derive(Default)]
+struct Failures {
+    /// The last bound key's failure.
+    failed_key: Option<CommandError>,
+    /// The first busy pane that refused typing.
+    refused: Option<PaneId>,
+    /// The last other failure to forward typing.
+    lost: Option<CommandError>,
+}
+
+impl Failures {
+    /// Keeps `err`, the failure of `client`'s key when `is_key`, else of its
+    /// typing, logging the failure it replaces.
+    fn note(&mut self, client: ClientId, err: CommandError, is_key: bool) {
+        if is_key {
+            if let Some(replaced) = self.failed_key.replace(err) {
+                tracing::debug!(%client, "key press failed: {replaced}");
+            }
+        } else if let (CommandError::PaneBusy(pane), None) = (&err, self.refused) {
+            self.refused = Some(*pane);
+        } else if let Some(dropped) = self.lost.replace(err) {
+            tracing::debug!(%client, "key press failed: {dropped}");
+        }
+    }
+
+    /// The failure to show on `client`'s screen, the last key's else a busy
+    /// pane's refusal, and the failure to return when none is shown, with
+    /// the rest logged.
+    fn settle(self, client: ClientId) -> (Option<CommandError>, Option<CommandError>) {
+        let busy = self.refused.map(CommandError::PaneBusy);
+        if let (Some(_), Some(busy)) = (&self.failed_key, &busy) {
+            tracing::debug!(%client, "key press failed: {busy}");
+        }
+        let shown = self.failed_key.or(busy);
+        if let (Some(_), Some(lost)) = (&shown, &self.lost) {
+            tracing::debug!(%client, "key press failed: {lost}");
+        }
+        (shown, self.lost)
+    }
+}
 
 /// [`Flow::Removed`] when a session `ended`, else [`Flow::Continue`].
 fn removed_if(ended: bool) -> Flow {
@@ -282,23 +334,30 @@ impl State {
     }
 
     /// Decodes and acts on one read of `client`'s input. The read is decoded
-    /// only up to a key whose binding can switch the key table, which is
-    /// acted on before the rest is decoded, so that the rest is read in the
-    /// table the client is then in. A read that held a paste, or began inside
-    /// one, never lets a key in it answer or close a box, however it is
-    /// split, and once its typing ends a box that takes a line of text, the
-    /// keys after it in every part are swallowed. Under
-    /// `window-size = "latest"` its session is fitted to it only once every
-    /// part has been acted on: a click is placed in the layout the client
-    /// was shown, not in one refitted to it.
+    /// only up to a key whose binding can change what takes the keys after
+    /// it, which is acted on before the rest is decoded, so that the rest is
+    /// read in the table the client is then in, or by the tree it opened. A
+    /// read that held a paste, or began inside one, never lets a key in it
+    /// answer or close a box, however it is split, and once a key ends a box
+    /// that takes a line of text or a tree, or ends a box and uncovers
+    /// another, the keys after it in every part are swallowed, and what each
+    /// later part leaves in the decoder is forgotten with them, as
+    /// [`State::forget_typed_rest`] forgets it. Under `window-size = "latest"`
+    /// its session is fitted to it only once every part has been acted on: a
+    /// click is placed in the layout the client was shown, not in one
+    /// refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
         loop {
             let (actions, used) = self.feed_keys_until_switch(client, rest);
             read.pasted |= holds_paste_action(&actions);
+            let swallowed = read.typed_out;
             if let Err(err) = self.act_on_read(client, actions, &mut read) {
                 tracing::debug!(%client, "key press failed: {err}");
+            }
+            if swallowed {
+                self.forget_typed_rest(client);
             }
             rest = rest.get(used..).unwrap_or_default();
             if rest.is_empty() {
@@ -322,8 +381,8 @@ impl State {
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere. `read` says what the boxes made of the read
     /// they came from so far, whatever part of it `actions` are: whether it
-    /// held a paste, and whether typing ended a box that takes a line of
-    /// text, whose rest is then swallowed.
+    /// held a paste, and whether a key ended a box so that the rest of the
+    /// read is swallowed.
     ///
     /// Shows one failure per batch on the client's screen: the last bound
     /// key's failure, else a busy pane's refusal of typing. Returns that
@@ -335,46 +394,46 @@ impl State {
         actions: Vec<InputAction>,
         read: &mut ReadSoFar,
     ) -> Result<(), CommandError> {
-        let mut failed_key = None;
-        let mut refused = None;
-        let mut lost = None;
+        let mut failures = Failures::default();
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            if self.float_takes(client, &action, read) {
-                continue;
-            }
-            let Some((is_key, result)) = self.run_action(client, focus, action) else {
-                continue;
+            let result = match self.box_takes(client, &action, read) {
+                Boxed::Taken => continue,
+                Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
+                Boxed::Pass => self.run_action(client, focus, action),
             };
             // A failure must not stop later actions, such as a detach, so
             // the one to report is kept until every action has run.
-            let Err(err) = result else {
-                continue;
-            };
-            if is_key {
-                if let Some(replaced) = failed_key.replace(err) {
-                    tracing::debug!(%client, "key press failed: {replaced}");
-                }
-            } else if let (CommandError::PaneBusy(pane), None) = (&err, refused) {
-                refused = Some(*pane);
-            } else if let Some(dropped) = lost.replace(err) {
-                tracing::debug!(%client, "key press failed: {dropped}");
+            if let Some((is_key, Err(err))) = result {
+                failures.note(client, err, is_key);
             }
         }
-        let busy = refused.map(CommandError::PaneBusy);
-        if let (Some(_), Some(busy)) = (&failed_key, &busy) {
-            tracing::debug!(%client, "key press failed: {busy}");
-        }
-        if let Some(err) = failed_key.or(busy) {
-            if let Some(lost) = &lost {
-                tracing::debug!(%client, "key press failed: {lost}");
-            }
+        let (shown, lost) = failures.settle(client);
+        if let Some(err) = shown {
             self.show_failed_key(client, &err);
             return Err(err);
         }
         lost.map_or(Ok(()), Err)
+    }
+
+    /// What the box on `client`'s screen, if any, does with `action`, one of
+    /// the actions of `read`: a tree takes it as [`State::tree_takes`] says,
+    /// any other box as [`State::float_takes`] says. Once a key has ended a
+    /// box so that the rest of the read is swallowed
+    /// ([`State::end_float_by_key`]), it is swallowed as `float_takes`
+    /// swallows it, whichever box came forward.
+    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: &mut ReadSoFar) -> Boxed {
+        if read.typed_out && self.float_takes(client, action, read) {
+            return Boxed::Taken;
+        }
+        match self.tree_takes(client, action, read) {
+            TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
+            TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
+            TreeTake::Taken => Boxed::Taken,
+            TreeTake::Chose(choice) => Boxed::Chose(choice),
+        }
     }
 
     /// Runs `action` of `client`, who is looking at `focus`: the pane

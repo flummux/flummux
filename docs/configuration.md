@@ -135,6 +135,10 @@ down = "}"                           # swap-pane -D
 up = "C-o"                           # rotate-window
 down = "M-o"                         # rotate-window -D
 
+[actions.choose-tree]
+sessions = "s"                       # choose-tree -s
+windows = "w"                        # choose-tree -w
+
 [bindings]                           # raw tmux layer: key = command line
 # "|" = "split-window -h"
 # "C-Up" = { command = "resize-pane -U", repeat = true }
@@ -176,9 +180,10 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on, or a rename prompt is up. With none of these, every byte goes to the
-pane except the prefix, and outside a paste. With one, a key that is not bound
-still reaches the pane byte for byte, as typed. An Escape is held for
+`mouse` or `focus-events` is on, or a rename prompt or a `choose-tree` tree
+is up. With none of these, every byte goes to the pane except the prefix, and
+outside a paste. With one of the first three, a key that is not bound still
+reaches the pane byte for byte, as typed; under a tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
 reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
@@ -294,9 +299,10 @@ within `repeat-time` runs its binding.
 Keys that arrive in one read are read in order. A chord such as `C-b r h`
 that arrives whole (over SSH, or from a fast typist) reads `h` in the table
 `r` entered, as tmux does. So the server decodes a read only up to a key whose
-binding can switch the key table, a `switch-client` or an `if-pane-command`
-with one in a branch, acts on it, then decodes the rest under the table the
-client is then in. Splitting a read this way does not change what a paste does:
+binding can change what takes the keys after it, a `switch-client`, a
+`choose-tree`, or an `if-pane-command` with one in a branch, acts on it, then
+decodes the rest under the table the client is then in, or by the tree it
+opened. Splitting a read this way does not change what a paste does:
 in a read that holds a paste, or that begins inside one, no key answers or
 closes a box, however the read is split.
 
@@ -425,6 +431,7 @@ a command line:
 | `delete-buffer [-b NAME]` (`deleteb`) | Delete the paste buffer `NAME`, or the newest automatic buffer |
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. A failure shows on the bottom row, which is drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on a client attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -494,12 +501,14 @@ Differences from tmux:
 ### Formats
 
 A format is text with variables in it, in the language of tmux's formats. It
-is used in two places:
+is used in three places:
 
 - `-F FORMAT` sets the line `list-sessions`, `list-windows` and `list-panes`
   print for each row; each row's line ends with a newline.
 - `display-message TEXT` shows `TEXT` as a format of a pane, and
   `display-message -p` prints it.
+- `choose-tree -F FORMAT` sets the text after each line's name in the
+  tree, expanded against that line's session, window or pane.
 
 `#{name}` is the row's value of the variable `name`. The rest is printed as it
 is. So `flummux list-panes -F '#{pane_id} #{pane_current_command}'` prints
@@ -512,6 +521,9 @@ active pane is, such as `work:1.0`.
 | `session_id` | The session's id, `$N` |
 | `session_windows` | How many windows the session has |
 | `session_attached` | How many clients are attached to the session |
+| `session_format` | `1` on a session's row (a `list-sessions` line, a session line of `choose-tree`), else `0` |
+| `window_format` | `1` on a window's row, else `0` |
+| `pane_format` | `1` on a pane's row, else `0` |
 | `window_index` | The window's index in its session |
 | `window_id` | The window's id, `@N` |
 | `window_name` | The window's name: the program its first pane started (`unnamed` if that has no name), then, while `automatic-rename` is on, its active pane's foreground command (made visible, at most 32 characters), until `rename-window` or a program's `ESC k` names it |
@@ -1279,7 +1291,7 @@ command line: see
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
 | `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
-| `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
+| `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
@@ -1422,9 +1434,10 @@ cover](#what-the-policy-does-not-cover)). It writes the command's output, if
 any, to stdout, then exits 0 or 1 with any error on stderr. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
-`detach-client`, `send-prefix` and `switch-client` are refused. `display-message` shows on the
-attached client of the target session with the highest id (the session of its
-`-t` pane, if it has one), and is an error if none is attached. `flummux kill-server` stops the server even when it has no
+`detach-client`, `send-prefix` and `switch-client` are refused. `display-message` and `choose-tree` show on the
+attached client of the target session with the highest id (the session of
+`display-message`'s `-t` pane, if it has one), and are an error, `no client
+attached`, if none is attached. `flummux kill-server` stops the server even when it has no
 session, and exits 0 once the server has answered.
 
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,

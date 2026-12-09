@@ -45,6 +45,7 @@ pub(super) fn output(
         | Outcome::PaneRespawned { .. }
         | Outcome::PaneScrolled
         | Outcome::MessageShown
+        | Outcome::TreeShown
         | Outcome::ReloadQueued
         | Outcome::SessionKilled
         | Outcome::WindowKilled
@@ -137,6 +138,7 @@ mod tests {
             Outcome::PaneRespawned { pane },
             Outcome::PaneScrolled,
             Outcome::MessageShown,
+            Outcome::TreeShown,
             Outcome::ReloadQueued,
             Outcome::SessionKilled,
             Outcome::WindowKilled,

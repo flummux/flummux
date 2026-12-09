@@ -3,7 +3,6 @@
 use flummux_config::Table;
 
 use super::*;
-use crate::bindings::TableId;
 use crate::testing::key_table;
 
 /// The default bindings plus these `[root-bindings]` entries.
@@ -32,13 +31,6 @@ fn holding(root: &[(&str, &str)], read: &[u8]) -> (PrefixDecoder, KeyTable) {
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(read, ms(0), &keys), []);
     (d, keys)
-}
-
-fn root_key(name: &str) -> InputAction {
-    InputAction::Key {
-        key: name.parse().expect("a valid key name"),
-        table: TableId::ROOT,
-    }
 }
 
 #[test]
