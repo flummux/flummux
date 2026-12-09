@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use super::State;
-use crate::command::{CaptureRange, CommandError, LineBound, Outcome};
+use crate::command::{CaptureRange, Command, CommandError, LineBound, Outcome};
 use crate::model::PaneId;
 use crate::screen::OverLimit;
 
@@ -17,6 +17,21 @@ pub(crate) const CAPTURE_CELLS: usize = 2_097_152;
 const FEWER_LINES: &str = "choose fewer lines with -S and -E";
 
 impl State {
+    /// Runs a command that reads `pane`, `capture-pane` or a wait on its
+    /// output, which [`Self::execute`] sends here. Any other command reads
+    /// no pane and fails as [`CommandError::PaneNotFound`].
+    pub(super) fn read_pane(
+        &mut self,
+        pane: PaneId,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
+        match cmd {
+            Command::CapturePane { range, escapes, .. } => self.capture_pane(pane, range, escapes),
+            Command::WaitPane { until, .. } => self.wait_pane(pane, until),
+            _ => Err(CommandError::PaneNotFound(pane)),
+        }
+    }
+
     /// The text of `range` of `pane`'s lines, with escapes if `escapes`.
     ///
     /// # Errors

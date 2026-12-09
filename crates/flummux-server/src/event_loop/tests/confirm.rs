@@ -2,6 +2,7 @@
 //! asks about waits for the person's answer in a floating box, and every way
 //! the wait can end answers the agent once and takes the box down.
 
+mod copy_mode;
 mod layout;
 mod wait;
 
@@ -266,15 +267,25 @@ fn y_runs_the_command_once_as_the_agent() {
     s.assert_settled(done(1), false);
 }
 
+/// For each way the person says no, `n` or Escape alone, the scene
+/// `asking` makes, answered that way, asserted refused with `%0` alive and
+/// the key kept from `%0`.
+fn refused_each_way(asking: impl Fn() -> Scene) -> Vec<Scene> {
+    let ways: [fn(&mut Scene); 2] = [|s| s.answer(PERSON, b"n"), |s| s.escape(PERSON)];
+    ways.into_iter()
+        .map(|deny| {
+            let mut s = asking();
+            deny(&mut s);
+            assert_eq!(s.typed(), b"", "the key never reached %0");
+            s.assert_settled(denied(1, REFUSED), true);
+            s
+        })
+        .collect()
+}
+
 #[test]
 fn n_and_escape_deny() {
-    let ways: [fn(&mut Scene); 2] = [|s| s.answer(PERSON, b"n"), |s| s.escape(PERSON)];
-    for deny in ways {
-        let mut s = Scene::asking_to_kill_p0();
-        deny(&mut s);
-        assert_eq!(s.typed(), b"", "the key never reached %0");
-        s.assert_settled(denied(1, REFUSED), true);
-    }
+    refused_each_way(Scene::asking_to_kill_p0);
 }
 
 #[test]

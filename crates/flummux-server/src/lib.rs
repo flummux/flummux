@@ -5,6 +5,7 @@ mod bindings;
 mod buffers;
 mod clock;
 mod command;
+mod copy;
 mod event_loop;
 mod floating;
 mod format;
@@ -34,6 +35,7 @@ pub use command::{
     PaneScope, PaneTarget, Preset, Requester, SessionRow, TreeOptions, WaitFor, WaitPattern,
     WindowRow, WindowScope, WindowTarget,
 };
+pub use copy::{AfterCopy, CopyAction, CopySource, CopyWhat, Motion as CopyMotion, RectChange};
 pub use format::ExpandError;
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;

@@ -59,7 +59,9 @@ pub(super) fn output(
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed
         | Outcome::BufferDeleted
-        | Outcome::Pasted { .. } => Ok(String::new()),
+        | Outcome::Pasted { .. }
+        | Outcome::CopyModeEntered
+        | Outcome::CopyModeActed { .. } => Ok(String::new()),
 
         Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, limit),
         Outcome::WindowsListed { scope, rows } => {
@@ -154,6 +156,12 @@ mod tests {
             Outcome::BufferRenamed,
             Outcome::BufferDeleted,
             Outcome::PanesArranged,
+            Outcome::CopyModeEntered,
+            Outcome::CopyModeActed {
+                buffer: Some("buffer0".into()),
+                clipboard: false,
+                left: true,
+            },
         ];
         for outcome in outcomes {
             let printed = output(&outcome, None, &UserOptions::default(), MAX_OUTPUT_BYTES);

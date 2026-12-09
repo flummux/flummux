@@ -112,6 +112,9 @@ impl State {
             }) => self
                 .latest_client_of(focus.session)
                 .map_or(Requester::Cli(client), Requester::Attached),
+            Binding::Copy(copy) if copy.copies() => self
+                .latest_client_of(focus.session)
+                .map_or(Requester::Cli(client), Requester::Attached),
             _ => Requester::Cli(client),
         };
         let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {

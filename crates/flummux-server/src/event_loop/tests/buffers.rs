@@ -51,6 +51,22 @@ fn press(wire: &mut Wire, n: u64, key: u8) {
     wire.request(n, ClientMessage::Input(vec![0x02, key]));
 }
 
+/// Command-line client 1, and clients 2 and then 3 attached to the
+/// session `w`.
+fn attached_twice() -> Wire {
+    let mut wire = detached(test_config(), &["w"]);
+    wire.attach(2, "w");
+    wire.attach(3, "w");
+    wire
+}
+
+/// Asserts that client 3, attached last, was sent `text` for its clipboard
+/// and client 2 nothing.
+fn assert_only_the_latest_got(wire: &mut Wire, text: &str) {
+    assert_eq!(clipboards(wire, 3), [text]);
+    assert_eq!(clipboards(wire, 2), [] as [&str; 0]);
+}
+
 #[test]
 fn set_buffer_from_the_cli_needs_no_session() {
     let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 1);
@@ -74,12 +90,20 @@ fn set_buffer_from_the_cli_needs_no_session() {
 
 #[test]
 fn set_buffer_w_from_the_cli_goes_to_the_sessions_latest_client() {
-    let mut wire = detached(test_config(), &["w"]);
-    wire.attach(2, "w");
-    wire.attach(3, "w");
+    let mut wire = attached_twice();
     assert_eq!(wire.command_line(1, &["set-buffer", "-w", "x"]), "");
-    assert_eq!(clipboards(&mut wire, 3), ["x"]);
-    assert_eq!(clipboards(&mut wire, 2), [] as [&str; 0]);
+    assert_only_the_latest_got(&mut wire, "x");
+}
+
+#[test]
+fn a_copy_from_the_cli_goes_to_the_sessions_latest_client() {
+    let mut wire = attached_twice();
+    wire.state.pane_output(PaneId(0), b"hello");
+    assert_eq!(wire.command_line(1, &["copy-mode"]), "");
+    for name in ["begin-selection", "start-of-line", "copy-selection"] {
+        assert_eq!(wire.command_line(1, &["send-keys", "-X", name]), "");
+    }
+    assert_only_the_latest_got(&mut wire, "hello");
 }
 
 #[test]

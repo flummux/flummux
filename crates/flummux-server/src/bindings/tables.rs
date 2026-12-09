@@ -21,6 +21,12 @@ impl TableId {
     pub(crate) const PREFIX: TableId = TableId(0);
     /// The table of keys typed without the prefix.
     pub(crate) const ROOT: TableId = TableId(1);
+    /// Copy mode's table under `mode-keys = "emacs"`.
+    pub(crate) const COPY_MODE: TableId = TableId(2);
+    /// Copy mode's table under `mode-keys = "vi"`.
+    pub(crate) const COPY_MODE_VI: TableId = TableId(3);
+    /// The first id of a table declared under `[key-tables]`.
+    const FIRST_NAMED: usize = 4;
 
     /// The position of this table's map in a [`KeyTable`](super::KeyTable).
     pub(super) fn index(self) -> usize {
@@ -29,20 +35,23 @@ impl TableId {
 }
 
 /// The ids of the tables declared under `[key-tables]`, which follow the
-/// prefix and root tables in the order of `names`.
+/// built-in tables in the order of `names`.
 pub(super) fn named_ids(names: &[String]) -> HashMap<String, TableId> {
     names
         .iter()
         .enumerate()
-        .map(|(position, name)| (name.clone(), TableId(position + TableId::ROOT.0 + 1)))
+        .map(|(position, name)| (name.clone(), TableId(position + TableId::FIRST_NAMED)))
         .collect()
 }
 
-/// The table named `name`: `prefix`, `root` or one of `names`.
+/// The table named `name`: `prefix`, `root`, `copy-mode`, `copy-mode-vi`
+/// or one of `names`.
 pub(super) fn find(names: &HashMap<String, TableId>, name: &str) -> Option<TableId> {
     match name {
         "prefix" => Some(TableId::PREFIX),
         "root" => Some(TableId::ROOT),
+        "copy-mode" => Some(TableId::COPY_MODE),
+        "copy-mode-vi" => Some(TableId::COPY_MODE_VI),
         _ => names.get(name).copied(),
     }
 }
@@ -129,10 +138,10 @@ pub(super) struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    /// A builder of the prefix and root tables and the `names` declared
-    /// under `[key-tables]` (see [`named_ids`]), all empty.
+    /// A builder of the built-in tables and the `names` declared under
+    /// `[key-tables]` (see [`named_ids`]), all empty.
     pub(super) fn new(names: &'a HashMap<String, TableId>) -> Self {
-        let count = names.len() + TableId::ROOT.0 + 1;
+        let count = names.len() + TableId::FIRST_NAMED;
         Builder {
             names,
             tables: vec![HashMap::new(); count],
@@ -186,6 +195,8 @@ impl<'a> Builder<'a> {
         match &spec.table {
             Table::Prefix => Ok(TableId::PREFIX),
             Table::Root => Ok(TableId::ROOT),
+            Table::CopyMode => Ok(TableId::COPY_MODE),
+            Table::CopyModeVi => Ok(TableId::COPY_MODE_VI),
             Table::Named(name) => self.names.get(name).copied().ok_or_else(|| SettingsError {
                 at: spec.origin.to_string(),
                 message: CommandError::KeyTableNotFound(name.clone()).to_string(),
