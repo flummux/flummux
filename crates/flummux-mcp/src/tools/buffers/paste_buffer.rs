@@ -1,6 +1,6 @@
 //! `paste-buffer`: types a paste buffer into a pane.
 
-use crate::tools::Hints;
+use crate::tools::{Hints, ReplyKind};
 use flummux_protocol::AgentRequest;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -51,8 +51,11 @@ target_tool!(
         "Reading the buffer is kind buffer.read, and deleting it after (delete) kind \
             buffer.write: both allowed on buffers this agent wrote, denied on others by default. \
             The paste is typed whole or not at all: a pane whose input is backed up is busy and \
-            nothing is typed. Returns {}.",
+            nothing is typed. Returns {\"typed\": true} once the paste is queued for the pane, \
+            and {\"typed\": false} when there was no buffer to paste or its text with its \
+            separators was empty: nothing was typed, and the buffer is kept even with delete.",
     ),
+    reply: ReplyKind::Pasted,
     hints: Hints::DESTROYS,
     |target, params| {
         Ok(AgentRequest::PasteBuffer {
@@ -112,11 +115,13 @@ mod tests {
     }
 
     #[test]
-    fn pasting_is_done_with_an_empty_result() {
-        assert_eq!(
-            finished::<PasteBuffer>(&json!({}), AgentReply::Done),
-            Ok(json!({}))
-        );
+    fn pasting_says_whether_anything_was_typed() {
+        for typed in [true, false] {
+            assert_eq!(
+                finished::<PasteBuffer>(&json!({}), AgentReply::Pasted { typed }),
+                Ok(json!({ "typed": typed }))
+            );
+        }
         let description = PasteBuffer::DESCRIPTION;
         for part in ["own-panes", "buffer.read", "bracketed paste"] {
             assert!(description.contains(part), "{description}");

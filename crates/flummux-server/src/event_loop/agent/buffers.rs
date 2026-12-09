@@ -99,7 +99,8 @@ fn reply(outcome: Outcome, renamed: Option<String>) -> Result<Reply, Outcome> {
             name: renamed,
             clipboard: false,
         },
-        Outcome::BufferDeleted | Outcome::InputSent => AgentReply::Done,
+        Outcome::BufferDeleted => AgentReply::Done,
+        Outcome::Pasted { typed } => AgentReply::Pasted { typed },
         Outcome::BuffersListed { rows } => AgentReply::Buffers {
             buffers: rows.into_iter().map(buffer_info).collect(),
         },

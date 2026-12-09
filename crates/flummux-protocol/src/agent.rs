@@ -254,7 +254,7 @@ pub enum AgentRequest {
         new_name: String,
     },
     /// Types a paste buffer into a pane, as `paste-buffer` does. Answered
-    /// [`AgentReply::Done`].
+    /// [`AgentReply::Pasted`].
     PasteBuffer {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
@@ -445,6 +445,13 @@ pub enum AgentReply {
     Buffers {
         /// The rows.
         buffers: Vec<BufferInfo>,
+    },
+    /// An [`AgentRequest::PasteBuffer`] answer.
+    Pasted {
+        /// Whether anything was typed into the pane: `false` when there was
+        /// no buffer to paste or its text with its separators was empty, and
+        /// then the buffer was kept, even with `delete`.
+        typed: bool,
     },
 }
 
@@ -1041,6 +1048,8 @@ mod tests {
                 b"\x0a\x01\x01n\xac\x02\x00\x01\x07\x02hi",
             ),
             (AgentReply::Buffers { buffers: vec![] }, b"\x0a\x00"),
+            (AgentReply::Pasted { typed: true }, b"\x0b\x01"),
+            (AgentReply::Pasted { typed: false }, b"\x0b\x00"),
         ];
         for (reply, expected) in table {
             assert_eq!(bytes(&reply), expected, "{reply:?}");

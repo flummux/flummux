@@ -106,7 +106,8 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         c.set(Some("mine"), "echo hi\n", false),
         Ok(written("mine", false))
     );
-    assert_eq!(c.ask(paste(Some(1), "mine")), Ok(AgentReply::Done));
+    let typed = Ok(AgentReply::Pasted { typed: true });
+    assert_eq!(c.ask(paste(Some(1), "mine")), typed);
     assert_eq!(c.typed(1), b"echo hi\r");
     let separated = AgentRequest::PasteBuffer {
         pane: Some(1),
@@ -115,7 +116,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         bracket: false,
         separator: Some(";".into()),
     };
-    assert_eq!(c.ask(separated), Ok(AgentReply::Done));
+    assert_eq!(c.ask(separated), typed);
     assert_eq!(c.typed(1), b"echo hi;");
     let probe = Err(READ_DENIED.to_owned());
     assert_eq!(c.ask(paste(Some(1), "mine")), probe);

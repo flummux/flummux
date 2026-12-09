@@ -48,6 +48,8 @@ reply_kinds! {
     BufferSet,
     /// [`AgentReply::Buffers`].
     Buffers,
+    /// [`AgentReply::Pasted`].
+    Pasted,
 }
 
 /// What a tool returns when the request succeeded and has nothing to say.
@@ -92,6 +94,7 @@ pub(crate) fn result(reply: AgentReply) -> Value {
         AgentReply::Buffers { buffers } => {
             json!({ "buffers": buffers.iter().map(buffer_row).collect::<Vec<_>>() })
         }
+        AgentReply::Pasted { typed } => json!({ "typed": typed }),
     }
 }
 
@@ -333,6 +336,7 @@ mod tests {
                 ReplyKind::BufferSet,
             ),
             (AgentReply::Buffers { buffers: vec![] }, ReplyKind::Buffers),
+            (AgentReply::Pasted { typed: true }, ReplyKind::Pasted),
             (
                 AgentReply::Waited {
                     ended: WaitEnd::Timeout,

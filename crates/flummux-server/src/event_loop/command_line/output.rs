@@ -54,7 +54,8 @@ pub(super) fn output(
         | Outcome::WaitStarted { .. }
         | Outcome::BufferSet { .. }
         | Outcome::BufferRenamed
-        | Outcome::BufferDeleted => Ok(String::new()),
+        | Outcome::BufferDeleted
+        | Outcome::Pasted { .. } => Ok(String::new()),
 
         Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, limit),
         Outcome::WindowsListed { scope, rows } => {

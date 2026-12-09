@@ -838,7 +838,9 @@ killing a session.
   one place, and only a write that raises a count past its bound is
   refused, so the bounds hold over any sequence of writes.
   `paste-buffer` is `pane.input`, governed by `input` like any typing, with `buffer.read` on the
-  buffer (and `buffer.write` with `-d`) checked beside it. A paste the
+  buffer (and `buffer.write` with `-d`) checked beside it. `-d` deletes
+  the buffer only once its text is queued for the pane: a paste that types
+  nothing keeps it, and says so. A paste the
   person is asked about carries the buffer it would type and that buffer's
   text, so its prompt shows what is typed, and it is refused if the buffer
   holds anything else when it runs, so an agent cannot get a yes for one

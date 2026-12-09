@@ -132,7 +132,10 @@ client you confirm it on when you are asked, an error when none is attached.
 acknowledge a clipboard write, and a newer one sent before the client writes
 it replaces it. `paste-buffer` types each linefeed as `separator`, a carriage
 return by default, and with `bracket` (the default) wraps the text as a
-bracketed paste when the pane's program asked for one. A listing's samples
+bracketed paste when the pane's program asked for one. It returns whether
+anything was typed (`typed`): `false` when there was no buffer to paste or
+the text with its separators was empty, and then the buffer is kept even
+with `delete`. A listing's samples
 show each control, bidirectional formatting and zero-width character as
 U+FFFD.
 

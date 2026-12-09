@@ -159,6 +159,13 @@ pub enum Outcome {
         /// One row per buffer, newest first.
         rows: Vec<BufferRow>,
     },
+    /// A paste buffer command for a pane ran.
+    Pasted {
+        /// Whether anything was queued for the pane: `false` when there was
+        /// no buffer to paste or its text with its separators was empty, and
+        /// then the buffer was kept, even with `-d`.
+        typed: bool,
+    },
 }
 
 /// A command the policy asks the user about, and the kinds it asks for, in

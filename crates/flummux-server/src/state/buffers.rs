@@ -98,9 +98,11 @@ impl State {
     /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
     /// bracketed paste markers when `bracket` and the pane's program asked
     /// for them. With `delete`, deletes the buffer once it is queued. With no
-    /// buffer named and none to paste, nothing happens. A paste longer than
-    /// a pane's input backlog, separators counted, is refused as busy before
-    /// it is built, as typing it would be refused.
+    /// buffer named and none to paste, or when the text with its separators
+    /// is empty, nothing is queued and nothing happens, the buffer kept even
+    /// with `delete`. A paste longer than a pane's input backlog, separators
+    /// counted, is refused as busy before it is built, as typing it would be
+    /// refused.
     pub(super) fn paste_buffer(
         &mut self,
         actor: &Actor,
@@ -113,20 +115,24 @@ impl State {
         let modes = self
             .pane_modes(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
+        let nothing = Outcome::Pasted { typed: false };
         let Some(buffer) = self.buffers.get(name)? else {
-            return Ok(Outcome::InputSent);
+            return Ok(nothing);
         };
         let bracket = bracket && modes.bracketed_paste;
         let Some(bytes) = paste_bytes(&buffer.text, separator, bracket, self.input_backlog())
         else {
             return Err(CommandError::PaneBusy(pane));
         };
+        if bytes.is_empty() {
+            return Ok(nothing);
+        }
         let pasted = buffer.name.clone();
-        let sent = self.type_input(actor, pane, bytes, true)?;
+        self.type_input(actor, pane, bytes, true)?;
         if delete {
             self.buffers.delete(Some(&pasted))?;
         }
-        Ok(sent)
+        Ok(Outcome::Pasted { typed: true })
     }
 
     /// Sends `text` to `client`'s host clipboard, unless `set-clipboard` is
@@ -270,7 +276,7 @@ pub(super) mod tests {
         assert_set(&mut h, set(None, "echo hi\n"), Some("buffer0"), false);
         assert_eq!(
             h.run(human(1), paste(0, None, false)).ok(),
-            Some(Outcome::InputSent)
+            Some(Outcome::Pasted { typed: true })
         );
         assert_eq!(h.typed(0).concat(), b"echo hi\r");
     }
@@ -317,7 +323,7 @@ pub(super) mod tests {
         let mut h = Harness::with_session();
         assert_eq!(
             h.run(human(1), paste(0, None, false)).ok(),
-            Some(Outcome::InputSent)
+            Some(Outcome::Pasted { typed: false })
         );
         assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
         assert_fails(&mut h, paste(0, Some("x"), false), "unknown buffer: x");
@@ -329,6 +335,41 @@ pub(super) mod tests {
         h.run(human(1), set(None, "x")).unwrap();
         assert_fails(&mut h, paste(9, None, true), "can't find pane: %9");
         assert_eq!(names(&mut h), ["buffer0"]);
+    }
+
+    /// `paste-buffer -d` of the newest automatic buffer into `%0`, each
+    /// linefeed typed as nothing, bracketed when `bracket`.
+    fn pasting_linefeeds_as_nothing(bracket: bool) -> Command {
+        Command::PasteBuffer {
+            pane: P0,
+            name: None,
+            delete: true,
+            bracket,
+            separator: String::new(),
+            shown: None,
+            pin: None,
+        }
+    }
+
+    #[test]
+    fn a_paste_that_types_nothing_keeps_the_buffer() {
+        let mut h = Harness::with_session();
+        h.run(human(1), set(None, "\n\n")).unwrap();
+        let nothing = Some(Outcome::Pasted { typed: false });
+        assert_eq!(
+            h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
+            nothing
+        );
+        assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+        assert_eq!(names(&mut h), ["buffer0"]);
+        h.state.pane_output(P0, b"\x1b[?2004h");
+        let typed = Some(Outcome::Pasted { typed: true });
+        assert_eq!(
+            h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
+            typed
+        );
+        assert_eq!(h.typed(0).concat(), b"\x1b[200~\x1b[201~");
+        assert_eq!(list(&mut h), []);
     }
 
     #[test]

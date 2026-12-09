@@ -910,7 +910,10 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
 **Pasting.** `paste-buffer` types the buffer as typing does: through the
 pane's input queue, so a pane whose queue cannot take all of it refuses it
 whole with `pane %N is busy`, keeping the buffer even with `-d`, and a pane
-scrolled back into its history returns to live output. Each linefeed is typed
+scrolled back into its history returns to live output. A paste that would
+type nothing, a buffer of linefeeds pasted with an empty separator into a
+pane that has not asked for bracketed paste, does nothing and keeps the buffer even with
+`-d`: `-d` deletes only a buffer whose text was queued. Each linefeed is typed
 as a carriage return, the Enter key, unless `-s` or `-r` says otherwise. With
 `-p`, when the pane's program has turned on bracketed paste (mode 2004), the
 text is sent between `ESC [200~` and `ESC [201~`, so the program can tell a
