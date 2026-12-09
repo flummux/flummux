@@ -452,8 +452,10 @@ impl PrefixDecoder {
 
     /// Makes the next key typed be looked up in `table`, as after the prefix
     /// for the prefix table, until it is typed or, for a table whose key
-    /// repeats, `repeat-time` after the last of them. The root table is where
-    /// keys are looked up between keys. A paste in progress is left alone.
+    /// repeats, `repeat-time` after the last of them. The base table (see
+    /// [`PrefixDecoder::set_base`]) is where keys are looked up between
+    /// keys, and switching to the root table returns to it. A paste in
+    /// progress is left alone.
     /// The key that asked for the switch has ended by now, so no half-typed
     /// key is lost with the repeat window dropped.
     pub(crate) fn switch_table(&mut self, table: TableId) {
