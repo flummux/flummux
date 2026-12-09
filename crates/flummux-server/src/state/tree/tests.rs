@@ -286,6 +286,18 @@ fn mouse_under_the_tree_is_swallowed() {
 }
 
 #[test]
+fn focus_reports_pass_through_the_tree() {
+    let (mut h, _rx) = under_a_tree(config_from("[options]\nfocus-events = true\n"));
+    h.input(1, b"\x1b[O");
+    assert!(!h.state.clients[&ClientId(1)].host_focused);
+    assert_eq!(trees(&h), 1);
+    h.input(1, b"\x1b[I");
+    assert!(h.state.clients[&ClientId(1)].host_focused);
+    assert_eq!(trees(&h), 1);
+    assert_eq!(selected(&mut h), 2);
+}
+
+#[test]
 fn keys_after_enter_in_one_read_are_dropped() {
     let (mut h, _rx) = under_a_tree(test_config());
     h.typed(0);
