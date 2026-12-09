@@ -90,12 +90,13 @@ impl State {
     ///
     /// [`Self::authorize`]'s denial; then [`CommandError::Denied`] for a
     /// paste or an append that sets a clipboard whose buffer changed since
-    /// the person was asked; with no grant,
+    /// the person was asked; with a grant, [`CommandError::Denied`] for a
+    /// delete, rename or append of the newest automatic buffer asked about
+    /// while there was none and run once there is one, even if it no longer
+    /// asks anything; then, with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
-    /// if any check asked; with one, [`CommandError::Denied`] for a delete,
-    /// rename or append of the newest automatic buffer asked about while
-    /// there was none and run once there is one, then for the first kind
-    /// that asked and the grant does not name.
+    /// if any check asked, and with one, [`CommandError::Denied`] for the
+    /// first kind that asked and the grant does not name.
     pub(super) fn permit(
         &self,
         actor: &Actor,
@@ -104,6 +105,9 @@ impl State {
     ) -> Result<(), CommandError> {
         let asked = self.authorize(actor, cmd)?;
         self.check_shown(cmd)?;
+        if grant.is_some() {
+            self.check_pinned(cmd)?;
+        }
         if asked.is_empty() {
             return Ok(());
         }
@@ -113,7 +117,6 @@ impl State {
                 kinds: asked,
             })));
         };
-        self.check_pinned(cmd)?;
         match asked.into_iter().find(|kind| !grant.kinds.contains(kind)) {
             Some(kind) => Err(changed(kind)),
             None => Ok(()),

