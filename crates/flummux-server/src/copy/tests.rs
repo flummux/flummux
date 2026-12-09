@@ -463,3 +463,15 @@ fn an_emacs_cursor_stays_within_a_row_that_wraps() {
     c.move_to(Pos { line: 0, col: 10 }, &emacs);
     assert_eq!(c.cursor(), Pos { line: 0, col: 9 });
 }
+
+#[test]
+fn right_crosses_a_wrap_after_a_wide_character_ending_the_row() {
+    for keys in [ModeKeys::Vi, ModeKeys::Emacs] {
+        let mut c = copy_of(4, 3, 0, "ab漢x".as_bytes());
+        let k = ctx(3, keys);
+        c.motion(Motion::HistoryTop, &k);
+        c.move_to(Pos { line: 0, col: 2 }, &k);
+        c.motion(Motion::CursorRight, &k);
+        assert_eq!(c.cursor(), Pos { line: 1, col: 0 }, "{keys:?}");
+    }
+}

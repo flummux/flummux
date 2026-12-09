@@ -133,14 +133,13 @@ impl CopyMode {
             },
             (false, 0) => return,
             (false, col) => Pos { line, col: col - 1 },
-            (true, col) if col >= last && line < self.last_line() => Pos {
-                line: line + 1,
-                col: 0,
-            },
-            (true, col) if col >= last => return,
-            (true, col) => Pos {
-                line,
-                col: self.past_spacer(line, col + 1),
+            (true, col) => match self.past_spacer(line, col.saturating_add(1)) {
+                next if next <= last => Pos { line, col: next },
+                _ if line < self.last_line() => Pos {
+                    line: line + 1,
+                    col: 0,
+                },
+                _ => return,
             },
         };
         self.move_to(to, ctx);
