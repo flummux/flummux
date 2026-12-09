@@ -45,7 +45,7 @@ impl Layout {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{P0, P1, P2, r, size, three, two};
+    use super::super::tests::{P0, P1, P2, size, three, two};
     use crate::command::{Axis, Preset};
     use crate::layout::{Layout, LayoutError, MainPane};
     use crate::model::PaneId;
@@ -53,15 +53,12 @@ mod tests {
     #[test]
     fn swap_exchanges_places_and_nothing_else() {
         let mut layout = three();
+        let places = layout.rects();
         let separators = layout.separators();
         layout.swap(P0, P2).unwrap();
         assert_eq!(
             layout.rects(),
-            [
-                (P2, r(0, 0, 40, 24)),
-                (P1, r(41, 0, 39, 12)),
-                (P0, r(41, 13, 39, 11))
-            ]
+            [(P2, places[0].1), (P1, places[1].1), (P0, places[2].1)]
         );
         assert_eq!(layout.separators(), separators);
     }

@@ -27,6 +27,20 @@ pub(super) fn cell_at(update: &FrameUpdate, row: u16, col: u16) -> Option<&Cell>
     })
 }
 
+/// Types `keys` as client 1, ending in an `x` that `first` is to receive, and
+/// asserts that `second` receives nothing.
+async fn assert_typed_into_only(
+    rig: &Rig,
+    keys: &[u8],
+    first: &mut FakePane,
+    second: &mut FakePane,
+) {
+    rig.input(1, keys).await;
+    assert_eq!(next_write(first).await, b"x");
+    rig.settle().await;
+    assert_no_write(second);
+}
+
 /// Asserts that nothing has been written to `pane` so far.
 pub(super) fn assert_no_write(pane: &mut FakePane) {
     for request in pane.take() {
@@ -119,13 +133,8 @@ async fn typing_goes_to_the_newly_focused_pane() {
 #[tokio::test]
 async fn prefix_ctrl_o_rotates_the_window_and_the_pane_that_arrives_takes_the_keys() {
     let rig = Rig::start();
-    let (_rx, mut first) = rig.create_with_pane().await;
-    rig.input(1, b"\x02%").await;
-    let mut second = rig.pane(PaneId(1)).await;
-    rig.input(1, b"\x02\x0fx").await;
-    assert_eq!(next_write(&mut first).await, b"x");
-    rig.settle().await;
-    assert_no_write(&mut second);
+    let (_rx, mut first, mut second) = rig.create_split().await;
+    assert_typed_into_only(&rig, b"\x02\x0fx", &mut first, &mut second).await;
 }
 
 #[tokio::test]
@@ -362,10 +371,7 @@ async fn vim_pane_takes_then_branch() {
 #[tokio::test]
 async fn shell_pane_takes_else_branch() {
     let (rig, mut first, mut second) = vim_aware_rig(Some("zsh")).await;
-    rig.input(1, b"\x02hx").await;
-    assert_eq!(next_write(&mut first).await, b"x");
-    rig.settle().await;
-    assert_no_write(&mut second);
+    assert_typed_into_only(&rig, b"\x02hx", &mut first, &mut second).await;
 }
 
 #[tokio::test]

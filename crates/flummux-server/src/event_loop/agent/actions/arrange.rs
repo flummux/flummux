@@ -3,9 +3,16 @@
 
 use flummux_protocol::{LayoutStep, PresetLayout, SwapWith};
 
-use crate::command::{Command, LayoutChoice, Preset};
+use super::same_variants;
+use crate::command::{Command, CommandKind, LayoutChoice, Preset};
 use crate::model::{PaneId, WindowId};
 use crate::state::State;
+
+/// Whether `kind` is an arrangement of panes, whose reply says only that it
+/// was done.
+pub(super) fn is_arranging(kind: CommandKind) -> bool {
+    matches!(kind, CommandKind::WindowLayout | CommandKind::SwapPane)
+}
 
 /// The command that arranges `window` as `step` says.
 pub(super) fn layout(window: WindowId, step: LayoutStep) -> Command {
@@ -31,15 +38,15 @@ pub(super) fn swap(state: &State, pane: PaneId, with: SwapWith, focus: bool) -> 
     Command::SwapPane { pane, with, focus }
 }
 
-/// The preset `preset` names.
-fn preset_of(preset: PresetLayout) -> Preset {
-    match preset {
-        PresetLayout::EvenHorizontal => Preset::EvenHorizontal,
-        PresetLayout::EvenVertical => Preset::EvenVertical,
-        PresetLayout::MainHorizontal => Preset::MainHorizontal,
-        PresetLayout::MainHorizontalMirrored => Preset::MainHorizontalMirrored,
-        PresetLayout::MainVertical => Preset::MainVertical,
-        PresetLayout::MainVerticalMirrored => Preset::MainVerticalMirrored,
-        PresetLayout::Tiled => Preset::Tiled,
+same_variants! {
+    /// The preset `preset` names.
+    fn preset_of(PresetLayout => Preset) {
+        EvenHorizontal,
+        EvenVertical,
+        MainHorizontal,
+        MainHorizontalMirrored,
+        MainVertical,
+        MainVerticalMirrored,
+        Tiled,
     }
 }

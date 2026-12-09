@@ -159,7 +159,6 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
-        new_window,
     };
     use crate::bindings::{Arrange, PaneRef, SwapSource, WindowRef};
     use crate::command::{Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
@@ -205,7 +204,11 @@ mod tests {
     }
 
     fn rotate(down: bool) -> Command {
-        Command::RotateWindow { window: W0, down }
+        rotate_in(W0, down)
+    }
+
+    fn rotate_in(window: WindowId, down: bool) -> Command {
+        Command::RotateWindow { window, down }
     }
 
     fn zoom(h: &mut Harness) {
@@ -215,6 +218,13 @@ mod tests {
 
     fn order(h: &Harness) -> Vec<PaneId> {
         h.window_of(0).layout.panes()
+    }
+
+    /// Asserts that the panes of `@0` are in `places`, and that its active
+    /// and last active panes are `focus`.
+    fn assert_arranged(h: &Harness, places: [PaneId; 3], focus: (PaneId, Option<PaneId>)) {
+        assert_eq!(order(h), places);
+        assert_eq!(h.focus_of(0), focus);
     }
 
     #[test]
@@ -283,13 +293,11 @@ mod tests {
     fn swap_without_d_makes_the_target_active() {
         let (mut h, _rx) = three();
         h.run(human(1), swap(P2, P1, true)).unwrap();
-        assert_eq!(order(&h), [P0, P2, P1]);
-        assert_eq!(h.focus_of(0), (P2, Some(P0)));
+        assert_arranged(&h, [P0, P2, P1], (P2, Some(P0)));
 
         let (mut h, _rx) = three();
         h.run(human(1), swap(P0, P1, true)).unwrap();
-        assert_eq!(order(&h), [P1, P0, P2]);
-        assert_eq!(h.focus_of(0), (P0, None));
+        assert_arranged(&h, [P1, P0, P2], (P0, None));
     }
 
     #[test]
@@ -371,13 +379,11 @@ mod tests {
     fn rotate_keeps_the_active_place() {
         let (mut h, _rx) = three();
         h.run(human(1), rotate(false)).unwrap();
-        assert_eq!(order(&h), [P1, P2, P0]);
-        assert_eq!(h.focus_of(0), (P1, Some(P0)));
+        assert_arranged(&h, [P1, P2, P0], (P1, Some(P0)));
 
         let (mut h, _rx) = three();
         h.run(human(1), rotate(true)).unwrap();
-        assert_eq!(order(&h), [P2, P0, P1]);
-        assert_eq!(h.focus_of(0), (P2, Some(P0)));
+        assert_arranged(&h, [P2, P0, P1], (P2, Some(P0)));
     }
 
     #[test]
@@ -392,11 +398,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
         let (hidden, first) = h.new_window(0, false);
         let second = h.split(first.0, Axis::LeftRight, false);
-        let command = Command::RotateWindow {
-            window: hidden,
-            down: false,
-        };
-        h.run(human(1), command).unwrap();
+        h.run(human(1), rotate_in(hidden, false)).unwrap();
         assert_eq!(h.window_of(first.0).layout.panes(), [second, first]);
         let focus = h.state.focus(ClientId(1)).unwrap();
         assert_eq!((focus.window, focus.pane), (W0, P0));
@@ -537,10 +539,7 @@ mod tests {
     /// A window `@1` of agent 7's, with two of its panes, as `(window, pane)`
     /// of the window and its first pane.
     fn agents_window(h: &mut Harness) -> (WindowId, PaneId) {
-        let Ok(Outcome::WindowCreated { window, pane }) = h.run(agent(7), new_window(0, false))
-        else {
-            panic!("agent 7 could not open a window");
-        };
+        let (window, pane) = h.agent_window();
         h.agent_split(7, pane.0);
         (window, pane)
     }
@@ -586,8 +585,7 @@ mod tests {
 
         allow(&mut h, [CommandKind::SwapPane, CommandKind::SelectPane]);
         assert!(h.run(agent(7), swap(P2, P0, true)).is_ok());
-        assert_eq!(order(&h), [P2, P0, P1]);
-        assert_eq!(h.focus_of(0), (P2, Some(P0)));
+        assert_arranged(&h, [P2, P0, P1], (P2, Some(P0)));
     }
 
     #[test]
@@ -595,10 +593,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_agent_split();
         let (window, pane) = agents_window(&mut h);
         let before = h.window_of(pane.0).layout.clone();
-        let turn = Command::RotateWindow {
-            window,
-            down: false,
-        };
+        let turn = rotate_in(window, false);
         let denied = h.run(agent(7), turn.clone());
         assert_eq!(denied_kind(&denied), Some(CommandKind::SelectPane));
         assert_eq!(h.window_of(pane.0).layout, before);

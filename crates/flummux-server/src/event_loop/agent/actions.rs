@@ -42,6 +42,23 @@ macro_rules! same_named {
     };
 }
 
+/// A function `$name` that maps each variant of `$from` to the variant of
+/// `$to` with the same name, for the variants listed.
+macro_rules! same_variants {
+    (
+        $(#[$doc:meta])*
+        fn $name:ident($from:ident => $to:ident) { $($variant:ident),+ $(,)? }
+    ) => {
+        $(#[$doc])*
+        fn $name(value: $from) -> $to {
+            match value {
+                $($from::$variant => $to::$variant,)+
+            }
+        }
+    };
+}
+pub(super) use same_variants;
+
 /// The reply to `request`, an action from `actor`, whose origin pane is
 /// `origin`.
 ///
@@ -214,14 +231,9 @@ fn select_window(state: &State, window: WindowId) -> Result<Command, CommandErro
     })
 }
 
-/// The direction `direction` names.
-fn towards(direction: PaneDirection) -> Direction {
-    match direction {
-        PaneDirection::Up => Direction::Up,
-        PaneDirection::Down => Direction::Down,
-        PaneDirection::Left => Direction::Left,
-        PaneDirection::Right => Direction::Right,
-    }
+same_variants! {
+    /// The direction `direction` names.
+    fn towards(PaneDirection => Direction) { Up, Down, Left, Right }
 }
 
 /// The reply to `outcome`, made by a command of the kind and target `made`
@@ -291,11 +303,10 @@ fn reply_to(
             | CommandKind::RenameSession
             | CommandKind::RenameWindow
             | CommandKind::KillServer
-            | CommandKind::JoinPane
-            | CommandKind::WindowLayout
-            | CommandKind::SwapPane,
+            | CommandKind::JoinPane,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
+        (kind, _) if arrange::is_arranging(kind) => Reply::Now(Ok(AgentReply::Done)),
         (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
         _ => return None,
     };

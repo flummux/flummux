@@ -43,23 +43,31 @@ enum Layout {
     Previous,
 }
 
-impl From<Layout> for LayoutStep {
-    fn from(layout: Layout) -> LayoutStep {
-        match layout {
-            Layout::EvenHorizontal => LayoutStep::Preset(PresetLayout::EvenHorizontal),
-            Layout::EvenVertical => LayoutStep::Preset(PresetLayout::EvenVertical),
-            Layout::MainHorizontal => LayoutStep::Preset(PresetLayout::MainHorizontal),
-            Layout::MainHorizontalMirrored => {
-                LayoutStep::Preset(PresetLayout::MainHorizontalMirrored)
+/// Implements `From<Layout> for LayoutStep`: each preset named is that preset
+/// of the protocol, and `next` and `previous` are the steps of the same name.
+macro_rules! layout_steps {
+    ($($preset:ident),+ $(,)?) => {
+        impl From<Layout> for LayoutStep {
+            fn from(layout: Layout) -> LayoutStep {
+                match layout {
+                    $(Layout::$preset => LayoutStep::Preset(PresetLayout::$preset),)+
+                    Layout::Next => LayoutStep::Next,
+                    Layout::Previous => LayoutStep::Previous,
+                }
             }
-            Layout::MainVertical => LayoutStep::Preset(PresetLayout::MainVertical),
-            Layout::MainVerticalMirrored => LayoutStep::Preset(PresetLayout::MainVerticalMirrored),
-            Layout::Tiled => LayoutStep::Preset(PresetLayout::Tiled),
-            Layout::Next => LayoutStep::Next,
-            Layout::Previous => LayoutStep::Previous,
         }
-    }
+    };
 }
+
+layout_steps!(
+    EvenHorizontal,
+    EvenVertical,
+    MainHorizontal,
+    MainHorizontalMirrored,
+    MainVertical,
+    MainVerticalMirrored,
+    Tiled,
+);
 
 target_params!(Params => Window);
 
