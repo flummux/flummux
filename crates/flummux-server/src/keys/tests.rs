@@ -8,6 +8,7 @@ use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
 
 mod focus;
+mod keys_only;
 mod mouse;
 mod paste;
 mod root;

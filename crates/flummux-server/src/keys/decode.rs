@@ -114,6 +114,9 @@ pub(crate) struct PrefixDecoder {
     /// binding, as the pane numbers take it: a key typed after the prefix
     /// then opens no repeat window, so the keys after it need the prefix.
     next_key_taken: bool,
+    /// Whether every key typed without the prefix is given as a key; see
+    /// [`PrefixDecoder::set_keys_only`].
+    keys_only: bool,
 }
 
 /// What a client did since its decoder's callers last asked, which they
@@ -183,7 +186,7 @@ impl PrefixDecoder {
         if expired_switch {
             return (actions, 0);
         }
-        let mut out = Output::new(keys, now);
+        let mut out = Output::new(keys, now, self.keys_only);
         out.decodes_all |= every_byte;
         let mut used = 0;
         for &byte in bytes {
@@ -199,6 +202,13 @@ impl PrefixDecoder {
         actions.extend(out.finish());
         self.note_use(&actions);
         (actions, used)
+    }
+
+    /// While on, every byte is decoded into keys, and a key typed without the
+    /// prefix is given as a key of the root table, bound or not, instead of
+    /// reaching the pane. A `choose-tree` tree turns it on while it is shown.
+    pub(crate) fn set_keys_only(&mut self, on: bool) {
+        self.keys_only = on;
     }
 
     /// Whether `bytes`, about to be decoded, hold or continue a bracketed
@@ -321,7 +331,7 @@ impl PrefixDecoder {
         if self.deadline().is_none_or(|due| now < due) {
             return (Vec::new(), false);
         }
-        let mut out = Output::new(keys, now);
+        let mut out = Output::new(keys, now, self.keys_only);
         self.partial_due = None;
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
@@ -371,6 +381,7 @@ impl PrefixDecoder {
             _ => PrefixDecoder::default(),
         };
         *self = PrefixDecoder {
+            keys_only: self.keys_only,
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
@@ -576,7 +587,9 @@ impl PrefixDecoder {
         let typed = self.end_key();
         if table == TableId::ROOT {
             match typed {
-                Some(typed) if out.keys.root(&key).is_none() => out.forward.extend(typed),
+                Some(typed) if !out.keys_only && out.keys.root(&key).is_none() => {
+                    out.forward.extend(typed);
+                }
                 _ => out.key(key, table),
             }
             return;
@@ -584,7 +597,9 @@ impl PrefixDecoder {
         let taken = self.next_key_taken && !out.typed();
         let repeats = out.keys.repeats(table, &key);
         match typed {
-            Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, TableId::ROOT),
+            Some(_) if !repeats && (out.keys_only || out.keys.root(&key).is_some()) => {
+                out.key(key, TableId::ROOT);
+            }
             Some(typed) if !repeats => out.forward.extend(typed),
             _ => out.key(key, table),
         }

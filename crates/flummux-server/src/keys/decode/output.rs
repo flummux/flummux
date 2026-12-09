@@ -11,6 +11,8 @@ use crate::keys::{InputAction, Key, MouseEvent};
 pub(super) struct Output<'a> {
     /// The key table the keys are judged by.
     pub(super) keys: &'a KeyTable,
+    /// Whether every key typed without the prefix is given as a key.
+    pub(super) keys_only: bool,
     /// When the input arrived.
     pub(super) now: Instant,
     /// Whether every byte is decoded into keys, rather than only the prefix
@@ -40,11 +42,12 @@ struct Held {
 }
 
 impl<'a> Output<'a> {
-    pub(super) fn new(keys: &'a KeyTable, now: Instant) -> Self {
+    pub(super) fn new(keys: &'a KeyTable, now: Instant, keys_only: bool) -> Self {
         Output {
             keys,
+            keys_only,
             now,
-            decodes_all: keys.decodes_all(),
+            decodes_all: keys.decodes_all() || keys_only,
             actions: Vec::new(),
             forward: Vec::new(),
             paste: Vec::new(),

@@ -71,6 +71,7 @@ impl State {
             || (Vec::new(), bytes.len(), false),
             |entry| {
                 let takes_text = entry.floats.takes_text();
+                entry.keys.set_keys_only(entry.floats.shows_tree());
                 let (actions, used) = entry.keys.feed_until_switch_decoding(
                     bytes,
                     now,
@@ -368,6 +369,7 @@ impl State {
             .filter_map(|id| {
                 self.picker_takes_next_key(id);
                 let entry = self.clients.get_mut(&id)?;
+                entry.keys.set_keys_only(entry.floats.shows_tree());
                 let actions = entry.keys.expire(now, &self.config.keys);
                 if entry.keys.take_use() {
                     self.mark_used(id);
