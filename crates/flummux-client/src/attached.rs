@@ -258,6 +258,7 @@ fn handle_server(
         } => renderer.host_modes(mouse, focus_events, motion),
         ServerMessage::SetClipboard { text } => renderer.clipboard(text),
         ServerMessage::Title { title } => renderer.title(title),
+        ServerMessage::Bell => renderer.bell(),
         // After attaching, an error does not end the attachment by itself;
         // it is kept only to explain a session that ends right after it (a
         // first pane that failed to start). Key-press failures, refused
@@ -999,6 +1000,12 @@ mod tests {
     async fn frames_are_painted() {
         let run = drive_painted(vec![hi_frame()], vec![detach()]).await;
         assert!(run.out.contains("hi"), "{:?}", run.out);
+    }
+
+    #[tokio::test]
+    async fn a_bell_from_the_server_rings_the_host() {
+        let run = drive_painted(vec![ServerMessage::Bell], vec![detach()]).await;
+        assert_eq!(run.out.matches('\x07').count(), 1, "{:?}", run.out);
     }
 
     #[tokio::test]

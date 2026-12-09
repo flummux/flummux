@@ -2,12 +2,12 @@
 //!
 //! Writes to a terminal block while it is not reading, so they happen on their
 //! own OS thread and the async loop only ever takes a lock that the thread
-//! never holds while writing. The loop's pending work is four slots, never a
+//! never holds while writing. The loop's pending work is five slots, never a
 //! queue: the unpainted frame, into which newer frames are folded, the latest
-//! host modes, the latest title and the latest clipboard text. Each is a
-//! state the terminal only needs the latest of, so however long the terminal
-//! stalls, the client holds at most two screens of cells, one mode value, one
-//! title and one clipboard text.
+//! host modes, the latest title, the latest clipboard text and whether a bell
+//! is owed. Each is a state the terminal only needs the latest of, so however
+//! long the terminal stalls, the client holds at most two screens of cells,
+//! one mode value, one title, one clipboard text and one bell.
 
 use crate::AttachOutcome;
 use crate::clipboard::osc52;
@@ -25,6 +25,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::sync::oneshot;
+
+/// The byte that rings the host terminal's bell.
+const BEL: u8 = 0x07;
 
 /// The reporting modes the server wants the host terminal to have on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,9 @@ struct Slots {
     frame: Option<FrameUpdate>,
     /// Clipboard text not yet written; only the latest.
     clipboard: Option<String>,
+    /// Whether the host terminal is owed a bell: every bell not yet rung
+    /// rings once.
+    bell: bool,
     /// Set by [`Renderer::close`].
     closing: Option<Closing>,
     /// The write error the thread ended with.
@@ -70,6 +76,7 @@ impl Slots {
             || self.title.is_some()
             || self.frame.is_some()
             || self.clipboard.is_some()
+            || self.bell
     }
 }
 
@@ -115,6 +122,7 @@ impl Shared {
                 host_modes: slots.host_modes.take(),
                 title: slots.title.take(),
                 frame: slots.frame.take(),
+                bell: std::mem::take(&mut slots.bell),
             },
         }
     }
@@ -123,12 +131,14 @@ impl Shared {
 /// One wake's work for the paint thread.
 enum Work {
     /// Write the clipboard text, if any, then the host modes, if any, then
-    /// the title, if any, then paint the frame, if any.
+    /// the title, if any, then paint the frame, if any, then ring the bell if
+    /// it is owed.
     Paint {
         clipboard: Option<String>,
         host_modes: Option<HostModes>,
         title: Option<String>,
         frame: Option<FrameUpdate>,
+        bell: bool,
     },
     /// Write the teardown and end.
     Close(Closing),
@@ -243,10 +253,16 @@ impl Renderer {
         self.put(|slots| slots.clipboard = Some(text));
     }
 
-    /// Drops the frame, host modes, title and clipboard text not yet written
-    /// and has the thread write the teardown, after any write it has already
-    /// started: every mode off, leave the alternate screen, show the cursor,
-    /// then `exit_line` if given. A second call does nothing.
+    /// Has the host terminal ring its bell after the next paint, once however
+    /// many bells come before the thread writes. Does nothing once closed.
+    pub(crate) fn bell(&self) {
+        self.put(|slots| slots.bell = true);
+    }
+
+    /// Drops the frame, host modes, title, clipboard text and bell not yet
+    /// written and has the thread write the teardown, after any write it has
+    /// already started: every mode off, leave the alternate screen, show the
+    /// cursor, then `exit_line` if given. A second call does nothing.
     pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
             if slots.open() {
@@ -257,6 +273,7 @@ impl Renderer {
                 slots.title = None;
                 slots.frame = None;
                 slots.clipboard = None;
+                slots.bell = false;
             }
         });
     }
@@ -424,6 +441,7 @@ fn serve<W: Write>(
                 host_modes,
                 title,
                 frame,
+                bell,
             } => {
                 if let Some(text) = clipboard {
                     osc52(&text, buf);
@@ -436,6 +454,9 @@ fn serve<W: Write>(
                 }
                 if let Some(frame) = frame {
                     painter.paint(buf, &frame)?;
+                }
+                if bell {
+                    buf.push(BEL);
                 }
                 write_out(out, buf)?;
             }
@@ -801,6 +822,34 @@ mod tests {
         for cell in ["\x1b[1;1Ha", "\x1b[1;2Hb", "\x1b[1;3Hc"] {
             assert!(out.contains(cell), "{cell:?} missing in {out:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn bells_ring_the_host_once_when_coalesced() {
+        let (mut r, mut probe) = blocked().await;
+        r.frame(full_frame("a"));
+        r.bell();
+        r.bell();
+        release_one_wake(&mut probe).await;
+        let out = closed(&mut r, &mut probe, None).await;
+        assert_eq!(out.matches('\x07').count(), 1, "{out:?}");
+        let synced = out.find("\x1b[?2026l").expect("the frame was painted");
+        assert!(out.find('\x07') > Some(synced), "{out:?}");
+    }
+
+    #[tokio::test]
+    async fn a_bell_without_a_frame_still_rings() {
+        let (mut r, mut probe) = blocked().await;
+        r.bell();
+        assert_one_wake_writes(&mut r, &mut probe, "\x07").await;
+    }
+
+    #[tokio::test]
+    async fn a_bell_pending_at_close_is_not_rung() {
+        let (mut r, mut probe) = blocked().await;
+        r.bell();
+        let out = closed(&mut r, &mut probe, Some(&detached())).await;
+        assert!(!out.contains('\x07'), "{out:?}");
     }
 
     #[tokio::test]
