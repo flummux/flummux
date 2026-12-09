@@ -8,6 +8,8 @@ use flummux_protocol::Size;
 
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
+pub use display::DisplayText;
+pub(crate) use display::Shown;
 pub use kind::CommandKind;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
@@ -15,6 +17,7 @@ pub use rows::{PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
+mod display;
 mod kind;
 mod outcome;
 mod rows;
@@ -103,6 +106,8 @@ pub enum PaneScope {
     Session(SessionId),
     /// Every pane.
     All,
+    /// This pane alone.
+    Pane(PaneId),
 }
 
 /// One end of the lines `capture-pane` reads, in tmux's numbering: 0 is the
@@ -302,7 +307,7 @@ pub enum Command {
         /// The client that shows it.
         client: ClientId,
         /// What it says.
-        text: String,
+        text: DisplayText,
     },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.

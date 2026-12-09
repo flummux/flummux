@@ -1,16 +1,19 @@
 //! The text of a listing: one line per row, from a `-F` format or the
 //! listing's default line, within a bound on its size.
 //!
-//! The default lines are tmux's, less the conditional parts that plain
-//! `#{name}` variables cannot express (` (attached)`, ` (active)`): the
-//! session line counts attached clients, the window line carries
-//! `#{window_flags}`, and the pane line has no active marker, which a `-F`
-//! with `#{pane_active}` can add.
+//! The default lines are tmux's, less its conditional parts (` (attached)`,
+//! ` (active)`): the session line counts attached clients, the window line
+//! carries `#{window_flags}`, and the pane line has no active marker, which a
+//! `-F` with `#{pane_active}` can add.
 
 use std::borrow::Cow;
 
 use crate::command::{CommandError, PaneScope, WindowScope};
-use crate::format::{Fields, Format, Scope};
+use crate::format::{Budget, Context, ExpandError, Fields, Format, Scope, UserOptions};
+
+/// The most steps the rows of one listing take to expand together: 32 rows
+/// at the bound of one expansion, or 128 a row at the bound of rows.
+const MAX_LISTING_STEPS: usize = 1 << 19;
 
 /// The default line of `list-sessions`.
 const SESSION_LINE: &str =
@@ -43,7 +46,7 @@ impl Listed {
             Listed::Sessions => SESSION_LINE.to_owned(),
             Listed::Windows(WindowScope::Session(_)) => WINDOW_LINE.to_owned(),
             Listed::Windows(WindowScope::All) => format!("#{{session_name}}:{WINDOW_LINE}"),
-            Listed::Panes(PaneScope::Window(_)) => PANE_LINE.to_owned(),
+            Listed::Panes(PaneScope::Window(_) | PaneScope::Pane(_)) => PANE_LINE.to_owned(),
             Listed::Panes(PaneScope::Session(_)) => format!("#{{window_index}}.{PANE_LINE}"),
             Listed::Panes(PaneScope::All) => {
                 format!("#{{session_name}}:#{{window_index}}.{PANE_LINE}")
@@ -89,37 +92,52 @@ impl Listed {
 }
 
 /// The text of `rows`, listed as `listed`: each row's expansion of `format`,
-/// or of the default line when there is none.
+/// or of the default line when there is none, with the user options `user`.
 ///
 /// # Errors
 ///
-/// [`CommandError::ListingTooLarge`] if the text would pass `limit` bytes.
+/// The errors of [`listing`].
 pub(super) fn print<R: Fields>(
     rows: &[R],
     listed: Listed,
     format: Option<&Format>,
+    user: &UserOptions,
     limit: usize,
 ) -> Result<String, CommandError> {
     let format = format.map_or_else(|| Cow::Owned(listed.default_format()), Cow::Borrowed);
-    listing(rows, &format, limit, listed.narrow())
+    listing(rows, &format, user, limit, listed.narrow())
 }
 
-/// Each row's expansion of `format`, each followed by a newline.
+/// Each row's expansion of `format` with the user options `user`, each
+/// followed by a newline.
 ///
 /// # Errors
 ///
 /// [`CommandError::ListingTooLarge`], naming `limit` and `narrow`, at the
-/// first row that takes the text past `limit` bytes. Nothing is printed then:
-/// a listing cut short would look whole to a script.
+/// first row that takes the text past `limit` bytes,
+/// [`CommandError::ListingTooCostly`] at the first row that takes the rows
+/// past [`MAX_LISTING_STEPS`] together, and [`CommandError::Format`] at the
+/// first row whose expansion fails. Nothing is printed then: a listing cut
+/// short would look whole to a script.
 pub(super) fn listing<R: Fields>(
     rows: &[R],
     format: &Format,
+    user: &UserOptions,
     limit: usize,
     narrow: &'static str,
 ) -> Result<String, CommandError> {
     let mut text = String::new();
+    let mut budget = Budget::new(MAX_LISTING_STEPS);
     for row in rows {
-        format.expand(row, &mut text);
+        format
+            .expand_text(&Context { row, user }, &mut text, &mut budget)
+            .map_err(|error| match error {
+                ExpandError::BudgetSpent => CommandError::ListingTooCostly {
+                    limit: MAX_LISTING_STEPS,
+                    narrow,
+                },
+                error => CommandError::Format(error),
+            })?;
         text.push('\n');
         if text.len() > limit {
             return Err(CommandError::ListingTooLarge { limit, narrow });
@@ -132,7 +150,6 @@ pub(super) fn listing<R: Fields>(
 mod tests {
     use flummux_protocol::Size;
 
-    use super::super::output::output;
     use super::*;
     use crate::command::{
         MAX_OUTPUT_BYTES, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
@@ -192,6 +209,16 @@ mod tests {
         }
     }
 
+    /// What `outcome` prints with `format`, or its default line, no user
+    /// options and a bound of `limit` bytes.
+    fn output(
+        outcome: &Outcome,
+        format: Option<&Format>,
+        limit: usize,
+    ) -> Result<String, CommandError> {
+        super::super::output::output(outcome, format, &UserOptions::default(), limit)
+    }
+
     /// What `outcome` prints with its default line and no bound to speak of.
     fn printed(outcome: &Outcome) -> String {
         output(outcome, None, MAX_OUTPUT_BYTES).unwrap()
@@ -215,6 +242,7 @@ mod tests {
         let pane_line = "0: [80x24] [history 3] %0\n";
         let one_window = PaneScope::Window(WindowId(0));
         assert_eq!(printed(&panes(one_window)), pane_line);
+        assert_eq!(printed(&panes(PaneScope::Pane(PaneId(0)))), pane_line);
         let in_session = PaneScope::Session(SessionId(0));
         assert_eq!(printed(&panes(in_session)), format!("0.{pane_line}"));
         assert_eq!(printed(&panes(PaneScope::All)), format!("w:0.{pane_line}"));
@@ -239,7 +267,7 @@ mod tests {
         }
     }
 
-    fn every_listing() -> [Listed; 6] {
+    fn every_listing() -> [Listed; 7] {
         [
             Listed::Sessions,
             Listed::Windows(WindowScope::Session(SessionId(0))),
@@ -247,6 +275,7 @@ mod tests {
             Listed::Panes(PaneScope::Window(WindowId(0))),
             Listed::Panes(PaneScope::Session(SessionId(0))),
             Listed::Panes(PaneScope::All),
+            Listed::Panes(PaneScope::Pane(PaneId(0))),
         ]
     }
 
@@ -281,6 +310,39 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_listing_whose_row_expands_too_large_prints_nothing() {
+        let mut row = pane_row();
+        row.title = "x".repeat(1024);
+        let outcome = Outcome::PanesListed {
+            scope: PaneScope::All,
+            rows: vec![row],
+        };
+        let format = Format::parse(&"#T".repeat(512), Scope::Pane, "list-panes").unwrap();
+        let error = output(&outcome, Some(&format), MAX_OUTPUT_BYTES).unwrap_err();
+        assert_eq!(error.to_string(), "format expands to more than 65536 bytes");
+    }
+
+    #[test]
+    fn a_listing_whose_rows_together_take_too_many_steps_prints_nothing() {
+        let outcome = Outcome::PanesListed {
+            scope: PaneScope::All,
+            rows: vec![pane_row(); 4096],
+        };
+        let judged = |operands: usize| {
+            let text = format!("#{{||:{}}}", ",".repeat(operands - 1));
+            Format::parse(&text, Scope::Pane, "list-panes").unwrap()
+        };
+        let within = output(&outcome, Some(&judged(127)), MAX_OUTPUT_BYTES);
+        assert_eq!(within.unwrap().len(), 2 * 4096);
+        let error = output(&outcome, Some(&judged(128)), MAX_OUTPUT_BYTES).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "listing too costly: its rows take more than 524288 steps to expand; \
+             list less with -t, or use a shorter -F"
+        );
     }
 
     #[test]

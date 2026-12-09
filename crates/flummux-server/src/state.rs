@@ -9,6 +9,7 @@ use flummux_protocol::Size;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
+use crate::format::UserOptions;
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
@@ -241,6 +242,11 @@ impl State {
         self.output_bytes
     }
 
+    /// The user options formats read.
+    pub(crate) fn user_options(&self) -> &UserOptions {
+        &self.config.user_options
+    }
+
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
     /// through, so that no front end can change state without being checked.
     /// Whatever the result, every pending reply whose pane is now gone is
@@ -332,7 +338,7 @@ impl State {
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
-            Command::DisplayMessage { client, text } => self.display_message(client, text),
+            Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),

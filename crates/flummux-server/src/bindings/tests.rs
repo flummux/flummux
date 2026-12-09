@@ -3,8 +3,8 @@ use std::time::Duration;
 use flummux_config::{Config, Origin, Table};
 
 use super::*;
-use crate::command::LineBound;
-use crate::format::Scope;
+use crate::command::{DisplayText, LineBound};
+use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
 /// The requester the command tests use.
@@ -331,10 +331,13 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Command::BreakPane { pane, focus: false },
         ),
         (
-            Binding::DisplayMessage("hi".into()),
+            display("#S"),
             Command::DisplayMessage {
                 client: ClientId(9),
-                text: "hi".into(),
+                text: DisplayText::format(
+                    Format::parse("#S", Scope::Pane, "display-message").unwrap(),
+                    pane,
+                ),
             },
         ),
         (Binding::KillServer, Command::KillServer),
@@ -551,6 +554,15 @@ fn root_none_unbinds_and_errors_name_the_table() {
 }
 
 #[test]
+fn a_bound_message_that_is_not_a_format_is_a_config_error() {
+    let err = build("C-b", vec![user("m", Some("display-message 'PR #29'"))]);
+    let err = err.expect_err("a lone # is refused");
+    assert_eq!(err.at, "[bindings] \"m\"");
+    assert_eq!(err.message, "unknown format sequence #2: write ## for a #");
+    assert!(build("C-b", vec![user("m", Some("display-message 'PR ##29'"))]).is_ok());
+}
+
+#[test]
 fn a_read_cannot_be_bound_to_a_key() {
     let refused = |table: BindingSpec| build("C-b", vec![table]).expect_err("a read");
     let reads = [
@@ -559,6 +571,7 @@ fn a_read_cannot_be_bound_to_a_key() {
         ("list-panes -s", "list-panes"),
         ("has-session -t x", "has-session"),
         ("capture-pane -p", "capture-pane"),
+        ("display-message -p '#S'", "display-message -p"),
     ];
     for (line, name) in reads {
         let message = format!("{name} prints to the command line, so it cannot be bound to a key");
@@ -572,6 +585,14 @@ fn a_read_cannot_be_bound_to_a_key() {
     assert_eq!(
         then.message,
         "capture-pane prints to the command line, so it cannot be bound to a key"
+    );
+    let then = refused(user(
+        "l",
+        Some("if-pane-command vim 'display -p x' 'display x'"),
+    ));
+    assert_eq!(
+        then.message,
+        "display-message -p prints to the command line, so it cannot be bound to a key"
     );
     let otherwise = "if-pane-command vim 'send-keys x' 'list-panes'";
     let err = refused(user("l", Some(otherwise)));
@@ -686,6 +707,32 @@ fn only_a_listing_has_a_format() {
     assert_eq!(Binding::HasSession(None).format(), None);
     assert_eq!(Binding::ZoomPane.format(), None);
     assert_eq!(Binding::ZoomPane.prints(), None);
+    assert_eq!(display("#S").format(), None);
+    assert_eq!(display("#S").prints(), None);
+}
+
+#[test]
+fn a_printing_message_lists_its_pane() {
+    let message = Format::parse("#{pane_current_command}", Scope::Pane, "x").unwrap();
+    let printing = Binding::DisplayMessage {
+        target: None,
+        message: message.clone(),
+        print: true,
+    };
+    assert_eq!(printing.prints(), Some("display-message -p"));
+    assert_eq!(printing.format(), Some(&message));
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    assert_eq!(
+        command_for(&printing, Requester::Cli(ClientId(9)), focus),
+        Some(Command::ListPanes {
+            scope: PaneScope::Pane(PaneId(3)),
+            fields: PaneFields::ALL,
+        })
+    );
 }
 
 /// The table `toml` declares, built as the server builds it.

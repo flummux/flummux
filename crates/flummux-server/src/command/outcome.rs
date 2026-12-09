@@ -8,6 +8,7 @@ use super::{
     WindowScope,
 };
 use crate::bindings::TargetError;
+use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
@@ -258,6 +259,15 @@ pub enum CommandError {
         /// How to narrow the listing.
         narrow: &'static str,
     },
+    /// A listing's rows would take more than `limit` steps of format
+    /// expansion together.
+    #[error("listing too costly: its rows take more than {limit} steps to expand; {narrow}")]
+    ListingTooCostly {
+        /// The most steps the rows may take together.
+        limit: usize,
+        /// How to narrow the listing.
+        narrow: &'static str,
+    },
 
     /// A capture would read more than `limit` cells, lines times columns.
     #[error(
@@ -307,6 +317,9 @@ pub enum CommandError {
     /// failed.
     #[error("can't tell what runs in {0}'s foreground")]
     ForegroundUnknown(PaneId),
+    /// A format could not be expanded.
+    #[error(transparent)]
+    Format(#[from] ExpandError),
 }
 
 #[cfg(test)]

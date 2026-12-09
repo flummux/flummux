@@ -297,6 +297,47 @@ The same thing in the raw layer is `"r" = "source-file"`. With a path,
 after `~/` is expanded). A reload resets every client's input, so a half-typed
 prefix is dropped.
 
+### Show where you are
+
+A key that shows the session, window and pane you are in, the session in
+bold, and `(zoomed)` when a pane is zoomed:
+
+```toml
+[bindings]
+"m" = "display-message '#[bold]#S#[default]:#I.#P #{?window_zoomed_flag,(zoomed),}'"
+```
+
+The message is a [format](configuration.md#formats): `#S`, `#I` and `#P` are
+the session's name, the window's index and the pane's index, `#{?C,A,B}` picks
+`A` when `C` is true, and `#[bold]` styles the text after it until
+`#[default]` returns to the message row's reverse video. A `#` of your own is
+written `##`: `display-message 'PR ##29'`. `display-message -t %3 '#T'` shows
+another pane's title.
+
+### A theme in one place
+
+`[user-options]` holds named strings that formats read as `#{@name}`, and
+expand as formats with `#{E:@name}`, so a colour or a piece of a message is
+written once:
+
+```toml
+[user-options]
+accent = "#89b4fa"
+where = "#[fg=#{@accent},bold]#S#[default] #I.#P"
+
+[bindings]
+"m" = "display-message '#{E:@where}'"
+"M" = "display-message '#{E:@where} #{pane_current_command}'"
+```
+
+`#{@accent}` is the text `#89b4fa`; `#{E:@where}` expands `where` as a format
+for the pane the message is about. A user option that is not a valid format
+(such as `accent` alone) is fine until an `E:` uses it. A reload replaces the
+table whole. A colour written straight into a format doubles its `#`, as in
+`#[fg=##89b4fa]`, since a `#` there starts a sequence. The styles of
+`[options]`, such as `pane-active-border-style`, are not formats and do not
+read user options, so they name their colours themselves.
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -465,8 +506,8 @@ run `flummux source-file`.
 
 `flummux <command line>` runs one command in the server, so a shell script
 can drive it. The reads, `list-sessions`, `list-windows`, `list-panes`,
-`has-session` and `capture-pane`, print to stdout, and each command exits 1
-with its error on stderr when it fails. This script starts a detached session
+`has-session`, `capture-pane` and `display-message -p`, print to stdout, and
+each command exits 1 with its error on stderr when it fails. This script starts a detached session
 `build` unless there is one, shows its panes and saves what its active pane
 shows:
 
@@ -478,7 +519,10 @@ flummux capture-pane -p -S -100 -t build > build.log
 ```
 
 `has-session` prints nothing: its exit status is the answer. `-F` picks what
-each line of a listing says. `capture-pane -p -S -100` prints the screen and
+each line of a listing says, and `flummux display -p` prints one format for one
+pane: `flummux display -p '#{pane_id}'` prints the id of the pane the script
+runs in (`$FLUMMUX_PANE`), and `flummux display -p -t %3 '#{pane_title}'`
+another pane's title. `capture-pane -p -S -100` prints the screen and
 the 100 lines of history above it. When you are done, `flummux kill-session
 -t build` closes the session, and `flummux kill-server` closes every session
 and stops the server.
@@ -549,4 +593,6 @@ These are deliberately not built yet.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - `choose-tree`, `join-pane`, the status bar and copy mode arrive in
   milestone 5.
+- Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
+  `e|…|:`, …) and no host name (`#H`).
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

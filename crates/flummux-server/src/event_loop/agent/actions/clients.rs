@@ -5,7 +5,7 @@
 use flummux_protocol::AgentReply;
 
 use super::super::{Confirming, Reply};
-use crate::command::{Actor, Ask, Command, CommandError};
+use crate::command::{Actor, Ask, Command, CommandError, DisplayText};
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::State;
 
@@ -32,7 +32,7 @@ pub(super) fn display_message(
     }
     let show = |client| Command::DisplayMessage {
         client,
-        text: text.to_owned(),
+        text: DisplayText::plain(text),
     };
     fan_out(state, actor, origin, session, show)
 }

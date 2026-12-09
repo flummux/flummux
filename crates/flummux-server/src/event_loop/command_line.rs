@@ -59,7 +59,8 @@ impl State {
                 return None;
             }
             Ok(Some((outcome, format))) => {
-                match output(&outcome, format.as_ref(), self.output_bytes()) {
+                let user = self.user_options();
+                match output(&outcome, format.as_ref(), user, self.output_bytes()) {
                     Ok(text) => (None, text),
                     Err(err) => (Some(err.to_string()), String::new()),
                 }
@@ -91,8 +92,9 @@ impl State {
             return Err(CommandLineFailure::Refused(name));
         }
         let requester = match binding {
-            Binding::DisplayMessage(_) => {
-                let shown_on = self.latest_client_of(focus.session);
+            Binding::DisplayMessage { print: false, .. } => {
+                let session = self.aim(binding, focus)?.session;
+                let shown_on = self.latest_client_of(session);
                 Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)
             }
             _ => Requester::Cli(client),

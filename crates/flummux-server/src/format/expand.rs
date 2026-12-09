@@ -1,0 +1,465 @@
+//! The evaluator: a parsed format's [`Node`]s, expanded against a
+//! [`Context`] into a [`Sink`], within [`Limits`].
+
+use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
+use super::{
+    ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
+};
+use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
+
+/// What a format is expanded against.
+pub(crate) struct Context<'a> {
+    /// The row that answers the format's variables.
+    pub(crate) row: &'a dyn Fields,
+    /// The user options `#{@name}` and `#{E:@name}` read.
+    pub(crate) user: &'a UserOptions,
+}
+
+/// Text of one style, from a styled expansion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Span {
+    /// The colours and attributes of the text.
+    pub(crate) style: BorderStyle,
+    /// The text, with values as they are.
+    pub(crate) text: String,
+}
+
+/// What an expansion may still spend.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    /// Steps: each node visited, each condition tested and each operand
+    /// judged is one.
+    pub(super) steps: usize,
+    /// Bytes written to a sink.
+    pub(super) bytes: usize,
+}
+
+impl Limits {
+    /// The bounds of every expansion: [`MAX_STEPS`] and
+    /// [`MAX_EXPANDED_BYTES`].
+    pub(super) const DEFAULT: Limits = Limits {
+        steps: MAX_STEPS,
+        bytes: MAX_EXPANDED_BYTES,
+    };
+}
+
+/// Where an expansion writes. Each method gives the number of bytes it
+/// wrote, which the expansion counts against its bound.
+pub(super) trait Sink {
+    /// Writes text of the format itself.
+    fn literal(&mut self, text: &str) -> usize;
+    /// Writes a variable's value.
+    fn value(&mut self, text: &str) -> usize;
+    /// Sets the style of what follows to `words`, whose text is `source`.
+    fn style(&mut self, words: &[StyleWord], source: &str) -> usize;
+}
+
+/// A sink that appends to a string, with values escaped when `escape` is
+/// set (see the module docs of [`super`]).
+pub(super) struct TextSink<'o> {
+    /// The string written to.
+    pub(super) out: &'o mut String,
+    /// Whether values are escaped.
+    pub(super) escape: bool,
+}
+
+impl Sink for TextSink<'_> {
+    fn literal(&mut self, text: &str) -> usize {
+        self.out.push_str(text);
+        text.len()
+    }
+
+    fn value(&mut self, text: &str) -> usize {
+        if !self.escape {
+            return self.literal(text);
+        }
+        let start = self.out.len();
+        push_escaped(self.out, text);
+        self.out.len() - start
+    }
+
+    /// Writes the style back as `#[source]`. The source is escaped as a
+    /// value is: a style expanded from values holds their text, and the
+    /// only control characters a style can hold are separators.
+    fn style(&mut self, _words: &[StyleWord], source: &str) -> usize {
+        self.literal("#[") + self.value(source) + self.literal("]")
+    }
+}
+
+/// A sink that gathers text into [`Span`]s by style, values unescaped.
+pub(super) struct StyledSink {
+    /// The style `#[default]` returns to.
+    base: BorderStyle,
+    /// The style of the text written next.
+    current: BorderStyle,
+    /// The text so far; neighbours differ in style and none is empty.
+    spans: Vec<Span>,
+}
+
+impl StyledSink {
+    /// A sink whose text starts in `base`.
+    pub(super) fn new(base: BorderStyle) -> StyledSink {
+        StyledSink {
+            base,
+            current: base,
+            spans: Vec::new(),
+        }
+    }
+
+    /// The text written, by style.
+    pub(super) fn into_spans(self) -> Vec<Span> {
+        self.spans
+    }
+}
+
+impl Sink for StyledSink {
+    fn literal(&mut self, text: &str) -> usize {
+        match self.spans.last_mut() {
+            _ if text.is_empty() => {}
+            Some(last) if last.style == self.current => last.text.push_str(text),
+            _ => self.spans.push(Span {
+                style: self.current,
+                text: text.to_owned(),
+            }),
+        }
+        text.len()
+    }
+
+    fn value(&mut self, text: &str) -> usize {
+        self.literal(text)
+    }
+
+    /// Applies the style to the text that follows; it writes nothing.
+    fn style(&mut self, words: &[StyleWord], _source: &str) -> usize {
+        self.current = apply_style(self.current, words, self.base);
+        0
+    }
+}
+
+/// Expands `nodes` against `ctx` into `sink`, within `limits`, and leaves in
+/// `limits` what the expansion did not spend.
+///
+/// # Errors
+///
+/// [`ExpandError`] once the expansion passes a bound. What the sink was
+/// given before then is part of an expansion that failed.
+pub(super) fn expand(
+    nodes: &[Node],
+    ctx: &Context<'_>,
+    limits: &mut Limits,
+    sink: &mut dyn Sink,
+) -> Result<(), ExpandError> {
+    let mut evaluator = Evaluator {
+        ctx,
+        left: *limits,
+        depth: 0,
+        in_style: false,
+    };
+    let expanded = evaluator.run(nodes, sink);
+    *limits = evaluator.left;
+    expanded
+}
+
+/// One expansion in progress.
+struct Evaluator<'c> {
+    /// What the format is expanded against.
+    ctx: &'c Context<'c>,
+    /// What the expansion may still spend.
+    left: Limits,
+    /// How many `E:` expansions the nodes being expanded sit inside.
+    depth: usize,
+    /// Whether what is written goes into the text of a style run, which a
+    /// text value must not reach.
+    in_style: bool,
+}
+
+impl Evaluator<'_> {
+    /// Expands `nodes` into `sink`.
+    fn run(&mut self, nodes: &[Node], sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        for node in nodes {
+            self.step()?;
+            match node {
+                Node::Literal(text) => {
+                    let written = sink.literal(text);
+                    self.spend(written)?;
+                }
+                Node::Variable(variable) => self.variable(*variable, sink)?,
+                Node::Choose { arms, otherwise } => self.choose(arms, otherwise, sink)?,
+                Node::Compare { op, left, right } => self.compare(*op, left, right, sink)?,
+                Node::Logic { op, operands } => self.logic(*op, operands, sink)?,
+                Node::Style(run) => self.style(run, sink)?,
+                Node::User(name) => {
+                    let written = self.ctx.user.text(name).map_or(0, |text| sink.value(text));
+                    self.spend(written)?;
+                }
+                Node::Expand(name) => self.expand_option(name, sink)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Expands the value of the user option `name` as a format, one `E:`
+    /// deeper; nothing if it is not set.
+    fn expand_option(&mut self, name: &str, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let Some(format) = self.ctx.user.format(name) else {
+            return Ok(());
+        };
+        let format = format.as_ref().map_err(|reason| ExpandError::NotAFormat {
+            name: name.to_owned(),
+            reason: reason.to_string(),
+        })?;
+        if self.depth == MAX_E_DEPTH {
+            return Err(ExpandError::TooDeep);
+        }
+        self.depth += 1;
+        let expanded = self.run(&format.nodes, sink);
+        self.depth -= 1;
+        expanded
+    }
+
+    /// Sets the style of what follows. A style with `#` in it is expanded,
+    /// with no text value in it, and checked first.
+    fn style(&mut self, run: &StyleRun, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = match run {
+            StyleRun::Fixed { words, source } => sink.style(words, source),
+            StyleRun::Dynamic(nodes) => {
+                let text = self.raw_as(nodes, true)?;
+                let words = parse_style_words(&text).map_err(|reason| ExpandError::Style {
+                    style: escaped(&text),
+                    reason: escaped(&reason),
+                })?;
+                sink.style(&words, &text)
+            }
+        };
+        self.spend(written)
+    }
+
+    /// Expands the value of the first arm whose condition is true, else
+    /// `otherwise`. No other value is expanded.
+    fn choose(
+        &mut self,
+        arms: &[(Condition, Vec<Node>)],
+        otherwise: &[Node],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        for (condition, value) in arms {
+            self.step()?;
+            if self.holds(condition)? {
+                return self.run(value, sink);
+            }
+        }
+        self.run(otherwise, sink)
+    }
+
+    /// Whether `condition` is true.
+    fn holds(&mut self, condition: &Condition) -> Result<bool, ExpandError> {
+        Ok(match condition {
+            Condition::Variable(variable) => match self.ctx.row.value(*variable) {
+                Some(Value::Text(text)) => is_true(&text),
+                Some(Value::Number(number)) => number != 0,
+                None => false,
+            },
+            Condition::User(name) => self.ctx.user.text(name).is_some_and(is_true),
+            Condition::Format(nodes) => self.truth(nodes)?,
+        })
+    }
+
+    /// Writes `1` if the operands' text compares as `op` says, else `0`.
+    fn compare(
+        &mut self,
+        op: Comparison,
+        left: &[Node],
+        right: &[Node],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        let (left, right) = (self.raw(left)?, self.raw(right)?);
+        let holds = match op {
+            Comparison::Eq => left == right,
+            Comparison::Ne => left != right,
+            Comparison::Lt => left < right,
+            Comparison::Gt => left > right,
+            Comparison::Le => left <= right,
+            Comparison::Ge => left >= right,
+        };
+        self.boolean(holds, sink)
+    }
+
+    /// Writes `1` if the operands combine to true under `op`, else `0`.
+    fn logic(
+        &mut self,
+        op: Logic,
+        operands: &[Vec<Node>],
+        sink: &mut dyn Sink,
+    ) -> Result<(), ExpandError> {
+        let holds = match op {
+            Logic::Any | Logic::Truth => self.first(operands, true)?,
+            Logic::All => self.first(operands, false)?,
+            Logic::Not => !self.first(operands, true)?,
+        };
+        self.boolean(holds, sink)
+    }
+
+    /// `wanted` if an operand's truth is `wanted`, else its opposite. The
+    /// operands are expanded in order, up to the first that decides.
+    fn first(&mut self, operands: &[Vec<Node>], wanted: bool) -> Result<bool, ExpandError> {
+        for operand in operands {
+            self.step()?;
+            if self.truth(operand)? == wanted {
+                return Ok(wanted);
+            }
+        }
+        Ok(!wanted)
+    }
+
+    /// Whether the expansion of `nodes` is true.
+    fn truth(&mut self, nodes: &[Node]) -> Result<bool, ExpandError> {
+        Ok(is_true(&self.raw(nodes)?))
+    }
+
+    /// The expansion of `nodes` as unescaped text, under the same bounds,
+    /// for an operand: what it gives is judged, never written.
+    fn raw(&mut self, nodes: &[Node]) -> Result<String, ExpandError> {
+        self.raw_as(nodes, false)
+    }
+
+    /// The expansion of `nodes` as unescaped text, under the same bounds,
+    /// with `in_style` telling whether it is the text of a style run.
+    fn raw_as(&mut self, nodes: &[Node], in_style: bool) -> Result<String, ExpandError> {
+        let mut out = String::new();
+        let mut sink = TextSink {
+            out: &mut out,
+            escape: false,
+        };
+        let outer = std::mem::replace(&mut self.in_style, in_style);
+        let expanded = self.run(nodes, &mut sink);
+        self.in_style = outer;
+        expanded.map(|()| out)
+    }
+
+    /// Writes `1` for true and `0` for false.
+    fn boolean(&mut self, holds: bool, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = sink.literal(if holds { "1" } else { "0" });
+        self.spend(written)
+    }
+
+    /// Writes the value of `variable`, if the row has one. A text value
+    /// may hold outside text, so it is never written into a style run.
+    fn variable(&mut self, variable: Variable, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let written = match self.ctx.row.value(variable) {
+            Some(Value::Text(_)) if self.in_style => {
+                return Err(ExpandError::TextInStyle(variable.name()));
+            }
+            Some(Value::Text(text)) => sink.value(&text),
+            Some(Value::Number(number)) => sink.value(&number.to_string()),
+            None => 0,
+        };
+        self.spend(written)
+    }
+
+    /// Counts one step against the bound.
+    fn step(&mut self) -> Result<(), ExpandError> {
+        self.left.steps = self
+            .left
+            .steps
+            .checked_sub(1)
+            .ok_or(ExpandError::TooManySteps)?;
+        Ok(())
+    }
+
+    /// Counts `bytes` written against the bound.
+    fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
+        self.left.bytes = self
+            .left
+            .bytes
+            .checked_sub(bytes)
+            .ok_or(ExpandError::TooLarge)?;
+        Ok(())
+    }
+}
+
+/// Whether a value is true: neither empty nor `0`.
+fn is_true(text: &str) -> bool {
+    !text.is_empty() && text != "0"
+}
+
+/// `text` with each control character and backslash as the octal of its
+/// bytes.
+fn escaped(text: &str) -> String {
+    let mut out = String::new();
+    push_escaped(&mut out, text);
+    out
+}
+
+/// Writes `byte` as a backslash and three octal digits.
+fn push_octal(out: &mut String, byte: u8) {
+    out.push('\\');
+    for shift in [6, 3, 0] {
+        out.push(char::from(b'0' + (byte >> shift & 0o7)));
+    }
+}
+
+/// Writes `text` with each control character and backslash as the octal of
+/// its bytes.
+fn push_escaped(out: &mut String, text: &str) {
+    let mut buffer = [0; 4];
+    for ch in text.chars() {
+        if ch == '\\' || ch.is_control() {
+            for byte in ch.encode_utf8(&mut buffer).bytes() {
+                push_octal(out, byte);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::parse::{Rules, parse_nodes};
+    use crate::format::{Scope, UserOptions};
+
+    /// The expansion of `text`, parsed for panes, against the sample row
+    /// and no user options, with `steps` steps to spend.
+    fn within(text: &str, steps: usize) -> Result<String, ExpandError> {
+        let rules = Rules {
+            scope: Scope::Pane,
+            command: "x",
+        };
+        let nodes = parse_nodes(text, rules, 0).unwrap();
+        let mut out = String::new();
+        let limits = &mut Limits {
+            steps,
+            bytes: Limits::DEFAULT.bytes,
+        };
+        let sink = &mut TextSink {
+            out: &mut out,
+            escape: true,
+        };
+        let (row, user) = (super::super::tests::sample(), UserOptions::default());
+        let ctx = Context {
+            row: &row,
+            user: &user,
+        };
+        expand(&nodes, &ctx, limits, sink)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn every_node_costs_a_step() {
+        assert_eq!(within("#S#S#S#S", 3), Err(ExpandError::TooManySteps));
+    }
+
+    #[test]
+    fn only_the_chosen_branch_costs_steps() {
+        assert_eq!(within("#{?pane_active,x,#S#S#S#S#S}", 4), Ok("x".into()));
+    }
+
+    #[test]
+    fn every_condition_tested_and_operand_judged_costs_a_step() {
+        assert_eq!(within("#{||:,,,,}", 6), Ok("0".into()));
+        assert_eq!(within("#{||:,,,,}", 5), Err(ExpandError::TooManySteps));
+        assert_eq!(within("#{?@x,,@x,,@x,}", 4), Ok(String::new()));
+        assert_eq!(within("#{?@x,,@x,,@x,}", 3), Err(ExpandError::TooManySteps));
+    }
+}

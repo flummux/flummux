@@ -201,7 +201,7 @@ mod tests {
 
     fn row_message(h: &Harness) -> Option<String> {
         let message = h.state.clients[&ClientId(1)].message.as_ref();
-        message.map(|m| m.text.clone())
+        message.map(crate::model::Message::text)
     }
 
     /// Opens one asking and two showing boxes on client 1, each with a time.

@@ -172,12 +172,14 @@ Reading a pane or listing what the server has cannot stall it either. A capture
 reads at most 2,097,152 cells (its lines times the pane's columns) and makes at
 most 4 MiB of text. A listing has at most 4096 rows and makes at most 4 MiB of
 text. A listing of panes asks each pane for its foreground process, a system
-call per pane: the command line's `list-panes` only when its format shows
-`pane_current_command`, an agent's `list-panes` always. Listing sessions or
+call per pane: the command line's `list-panes` only when its format may show
+`pane_current_command` (a format with an `E:` may), an agent's `list-panes`
+always. Listing sessions or
 windows asks no pane. Past a bound the command fails with an error that names the limit and,
 where there is one, how to narrow the read, and prints nothing. The longest
-capture the bounds allow holds the server for about 20 ms, and so does the
-longest listing (Apple M2, release build). A connection's next command, or an
+capture the bounds allow holds the server for about 20 ms, and the longest
+listing about 35 ms, up to about 17 ms of it to expand a costly `-F` format
+(Apple M2, release build). A connection's next command, or an
 agent's next request after a capture or a listing, is read only once the reply
 to the one before has been written to it. So a connection that sends them
 without reading the replies holds at most one reply, at most 4 MiB of capture

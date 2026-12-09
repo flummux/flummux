@@ -22,10 +22,10 @@ pub(crate) use floating::{Panel, lay_out, overlay_float};
 #[cfg(test)]
 pub(crate) use highlight::PulseOptions;
 pub(crate) use highlight::{PULSE_TICKS, Pulse};
-pub(crate) use message::overlay_message;
-#[cfg(test)]
+pub(crate) use message::{MESSAGE_STYLE, overlay_message, styled_cells};
 pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
+pub(crate) use style::{StyleWord, apply_style, parse_style_words};
 
 /// A client-sized picture of what that client's terminal should show.
 ///
