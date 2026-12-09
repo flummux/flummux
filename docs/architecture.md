@@ -472,9 +472,17 @@ While it is the box on screen, the client's decoder runs in keys-only mode
 (`PrefixDecoder::set_keys_only`): every byte is decoded, and every key typed
 without the prefix, a bound root key or one that would be forwarded included,
 is given to the tree as a key. Keys after the prefix and in key tables run
-their bindings as anywhere. The tree is rebuilt from the state on every pass in
-which a session is dirty or a command ran, and expands its line format only
-for the lines on screen. A choice runs as whoever opened the tree: the person
+their bindings as anywhere. While a client shows a tree, every render pass
+builds the tree's rows, what `list-sessions`, `list-windows` and `list-panes`
+would give, and compares them with the rows the trees were last drawn from: a
+tree is drawn again when they differ, whatever changed them (a command, pane
+output setting a title, a pane exiting, a client leaving), or when a command
+ran, since a command can change what a tree draws beyond its rows (a user
+option its format reads). History sizes count only when a tree's format reads
+`history_size`, so output scrolling in a pane not on show redraws no tree that
+does not show it. `pane_current_command` is probed, not pushed, so it is read
+afresh only when the tree is drawn again for another reason. A tree expands
+its line format only for the lines on screen. A choice runs as whoever opened the tree: the person
 on that client, or the agent, through the policy, so a tree never lends an
 agent a person's authority. Keys decoded in the same read after the key that
 closes the tree are not given to the pane as typed: a key `[root-bindings]`

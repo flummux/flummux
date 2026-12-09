@@ -138,7 +138,11 @@ impl State {
             self.send_host_modes(id);
         }
         self.send_titles();
-        let trees_stale = self.trees_stale || self.sessions.values().any(|s| s.dirty);
+        let listing = self.rows_on_show();
+        let rows_changed = listing
+            .as_ref()
+            .is_some_and(|rows| *rows != self.trees_drawn_from);
+        let trees_stale = self.trees_stale || rows_changed;
         let wanted: Vec<(ClientId, SessionId)> = self
             .clients
             .iter()
@@ -154,7 +158,9 @@ impl State {
         let (look, picker) = (self.config.look, self.config.picker);
         for (id, session) in wanted {
             let numbers = self.numbers_shown(id, session);
-            let tree = self.refresh_tree(id);
+            let tree = listing
+                .as_deref()
+                .and_then(|rows| self.refresh_tree(id, rows));
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
@@ -169,6 +175,7 @@ impl State {
             session.dirty = false;
         }
         self.trees_stale = false;
+        self.trees_drawn_from = listing.unwrap_or_default();
     }
 }
 

@@ -13,6 +13,7 @@ use crate::state::State;
 
 mod rows;
 
+pub(super) use rows::TreeRow;
 use rows::tree_nodes;
 
 /// A line chosen in a tree: what it lists, and what the tree opened with
@@ -118,7 +119,7 @@ impl State {
 
     /// Acts on `key` typed into the tree on `client`'s screen.
     fn press_tree(&mut self, client: ClientId, key: Key) -> TreeTake {
-        let nodes = tree_nodes(&self.tree_rows());
+        let nodes = tree_nodes(&self.tree_rows(false));
         let Some(floats) = self.clients.get_mut(&client).map(|entry| &mut entry.floats) else {
             return TreeTake::NotTree;
         };

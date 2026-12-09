@@ -20,6 +20,7 @@ const TREE_STEPS: usize = 1 << 19;
 
 /// One row of a tree: a session, a window or a pane, as a listing describes
 /// it.
+#[derive(PartialEq)]
 pub(crate) enum TreeRow {
     /// A session.
     Session(SessionRow),
@@ -90,10 +91,29 @@ struct Drawing<'a> {
 }
 
 impl State {
+    /// The rows the trees on show are drawn from, if any client shows a
+    /// tree: [`State::tree_rows`], with history sizes when the format of
+    /// any of them reads them.
+    pub(in crate::state) fn rows_on_show(&self) -> Option<Vec<TreeRow>> {
+        let formats: Vec<&Format> = self
+            .clients
+            .values()
+            .filter_map(|entry| entry.floats.shown()?.float.tree.as_deref())
+            .map(|tree| tree.options.format())
+            .collect();
+        if formats.is_empty() {
+            return None;
+        }
+        let history = formats.iter().any(|f| f.uses(Variable::HistorySize));
+        Some(self.tree_rows(history))
+    }
+
     /// Every session, by name, each followed by its windows, by index, each
     /// followed by its panes, in layout order: a tree's rows. No pane's
-    /// foreground process is read.
-    pub(in crate::state) fn tree_rows(&self) -> Vec<TreeRow> {
+    /// foreground process is read, and a pane's history size is 0 unless
+    /// `history`, so that a pane's output scrolling changes the rows only
+    /// for a tree that shows it.
+    pub(in crate::state) fn tree_rows(&self, history: bool) -> Vec<TreeRow> {
         let attached = self.attached_counts();
         let base = self.config.windows.pane_base_index;
         let mut rows = Vec::new();
@@ -103,7 +123,12 @@ impl State {
             rows.push(TreeRow::Session(session_row.clone()));
             for window in windows {
                 let window_row = window_row(&session_row, session, window);
-                let panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
+                let mut panes = pane_rows(&window_row, window, base, PaneFields::NONE, None);
+                if !history {
+                    for pane in &mut panes {
+                        pane.history = 0;
+                    }
+                }
                 rows.push(TreeRow::Window(window_row));
                 rows.extend(panes.into_iter().map(TreeRow::Pane));
             }
@@ -112,14 +137,17 @@ impl State {
     }
 
     /// The tree on `client`'s screen laid out for this frame, if it shows
-    /// one: its view settled on the state as it is now, and the lines on
-    /// screen drawn in its body.
-    pub(in crate::state) fn refresh_tree(&mut self, client: ClientId) -> Option<Panel> {
+    /// one: its view settled on `rows`, the state's rows as they are now,
+    /// and the lines on screen drawn in its body.
+    pub(in crate::state) fn refresh_tree(
+        &mut self,
+        client: ClientId,
+        rows: &[TreeRow],
+    ) -> Option<Panel> {
         if !self.clients.get(&client)?.floats.shows_tree() {
             return None;
         }
-        let rows = self.tree_rows();
-        let nodes = tree_nodes(&rows);
+        let nodes = tree_nodes(rows);
         let floats = &mut self.clients.get_mut(&client)?.floats;
         let panel = floats.shown()?.panel.clone();
         let size = panel.body_size();

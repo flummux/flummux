@@ -1,14 +1,14 @@
 //! Tests of drawing `choose-tree`'s tree.
 
-use flummux_protocol::{Attrs, CellWidth, Size};
+use flummux_protocol::{Attrs, CellWidth, ServerMessage, Size};
 
 use crate::bindings::{Binding, parse_args};
 use crate::command::{Axis, Command};
 use crate::floating::tree::{Collapsed, Item, TreeView};
-use crate::model::{ClientId, PaneId, SessionId};
+use crate::model::{ClientId, PaneExit, PaneId, SessionId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, human};
+use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
 
@@ -189,6 +189,69 @@ fn a_program_naming_a_window_not_shown_shows_in_the_open_tree() {
     h.state.pane_output(PaneId(1), b"\x1bkedit\x1b\\");
     screen.take(&mut rx, &mut h);
     assert_eq!(body(&screen)[3], "(3) └─> - 1: edit");
+}
+
+/// Client 1 viewing `@0` with `%0` under a tree it opened with `args`,
+/// run by the options `toml`, and `@1` with `%1` not on show.
+fn a_tree_over_a_window_not_shown(toml: &str, args: &[&str]) -> (Harness, OutboxReceiver, Painted) {
+    let (mut h, mut rx) = viewing(config_from(toml), Size::new(80, 24));
+    h.new_window(0, false);
+    let screen = painted(&mut h, &mut rx, args);
+    (h, rx, screen)
+}
+
+#[test]
+fn a_title_set_in_a_window_not_shown_shows_in_the_open_tree() {
+    let (mut h, mut rx, mut screen) = a_tree_over_a_window_not_shown("", &["-F", "#{pane_title}"]);
+    h.state.pane_output(PaneId(1), b"\x1b]2;build\x07");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[4], "(4)     └─> 0: build");
+}
+
+#[test]
+fn history_in_a_window_not_shown_shows_in_a_tree_that_reads_it() {
+    let (mut h, mut rx, mut screen) =
+        a_tree_over_a_window_not_shown("", &["-F", "#{history_size}"]);
+    h.state
+        .pane_output(PaneId(1), "x\r\n".repeat(30).as_bytes());
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[4], "(4)     └─> 0: 7");
+}
+
+#[test]
+fn history_in_a_window_not_shown_sends_no_frame_to_a_tree_that_does_not_read_it() {
+    let (mut h, mut rx, _) = a_tree_over_a_window_not_shown("", &[]);
+    h.state
+        .pane_output(PaneId(1), "x\r\n".repeat(30).as_bytes());
+    h.state.render_dirty();
+    let frames = drain(&mut rx);
+    assert!(
+        !frames
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Frame(_))),
+        "{frames:?}"
+    );
+}
+
+#[test]
+fn a_pane_dying_in_a_window_not_shown_shows_in_the_open_tree() {
+    let toml = "[options]\nremain-on-exit = \"on\"\n";
+    let (mut h, mut rx, mut screen) = a_tree_over_a_window_not_shown(toml, &["-F", "#{pane_dead}"]);
+    h.state.process_exited(PaneId(1), PaneExit::Status(1));
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[4], "(4)     └─> 0: 1");
+}
+
+#[test]
+fn a_client_leaving_another_session_shows_in_the_open_tree() {
+    let (mut h, mut rx) = two_sessions();
+    let _rx2 = h.client(2, 80, 24);
+    h.attach(2, Some("b")).unwrap();
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    assert_eq!(body(&screen)[6], "(6) - b: 1 windows (attached)");
+    h.state.remove_client(ClientId(2));
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[6], "(6) - b: 1 windows");
 }
 
 #[test]

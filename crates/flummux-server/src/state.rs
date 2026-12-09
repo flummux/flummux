@@ -96,6 +96,7 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
+use tree::TreeRow;
 pub(crate) use tree::{Choice, TreeTake};
 
 /// Work the state needs the event loop to do, because the state itself never
@@ -200,9 +201,15 @@ pub(crate) struct State {
     /// The windows whose panes rang a bell since the last render, each once,
     /// with their sessions.
     rung: Vec<(SessionId, WindowId)>,
-    /// Whether a command ran or a session ended since the last render, so
-    /// every tree on show is drawn again, even when no session is dirty.
+    /// Whether a command ran since the last render, so every tree on show
+    /// is drawn again, even when its rows are as they were: a command can
+    /// change what a tree draws beyond its rows, such as a user option its
+    /// format reads.
     pub(crate) trees_stale: bool,
+    /// The rows the trees on show were last drawn from, empty while none
+    /// shows. A tree is drawn again when the rows differ, whatever changed
+    /// them.
+    trees_drawn_from: Vec<TreeRow>,
 }
 
 impl State {
@@ -247,6 +254,7 @@ impl State {
             buffers: Buffers::default(),
             rung: Vec::new(),
             trees_stale: false,
+            trees_drawn_from: Vec::new(),
         }
     }
 
@@ -461,7 +469,6 @@ impl State {
     /// because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
-        self.trees_stale = true;
         let mut unattached = Vec::new();
         for (&client, entry) in &mut self.clients {
             if entry.attached == Some(id) {
