@@ -18,7 +18,7 @@ use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
 use crate::screen::Snapshot;
 
-pub(crate) use compose::{PaneView, View, compose, compose_window, fit_window, window_offset};
+pub(crate) use compose::{PaneView, View, compose, compose_window, fit_window};
 pub(crate) use floating::{Panel, lay_out, overlay_float};
 #[cfg(test)]
 pub(crate) use highlight::PulseOptions;

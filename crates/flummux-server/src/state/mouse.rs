@@ -85,14 +85,17 @@ fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
 
 impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
-    /// session's active window from [`State::view_offset`]: the event's
-    /// position is moved by that offset into window coordinates first. A
-    /// failure is logged: a pointer that misses has no one to tell.
+    /// session's active window from where its last frame started: the
+    /// event's position is moved by that offset into window coordinates
+    /// first. A failure is logged: a pointer that misses has no one to tell.
     pub(crate) fn mouse(&mut self, client: ClientId, mut event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
         };
-        let (col, row) = self.view_offset(client);
+        let (col, row) = self
+            .clients
+            .get(&client)
+            .map_or((0, 0), |entry| entry.shown_offset);
         event.col = event.col.saturating_add(col);
         event.row = event.row.saturating_add(row);
         match event.kind {
@@ -308,7 +311,7 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side,
+        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side, viewed_by_largest,
     };
     use super::*;
     use crate::command::Axis;
@@ -389,6 +392,21 @@ mod tests {
             h.focus_of(0).0,
             P0,
             "client 1 sees the window from column 0"
+        );
+    }
+
+    #[test]
+    fn a_click_is_placed_by_the_frame_the_client_was_shown() {
+        let (mut h, _outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 10)]);
+        h.settle();
+        h.wants_mouse(P0);
+        h.state.render_dirty();
+        h.state.pane_output(P0, b"\x1b[20;1H");
+        h.state.mouse(ClientId(2), event(PRESS, 0, 2));
+        assert_eq!(
+            h.typed(0),
+            [b"\x1b[<0;1;3M".to_vec()],
+            "the cursor moved after the frame, which still starts at row 0"
         );
     }
 

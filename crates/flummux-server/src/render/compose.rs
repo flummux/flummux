@@ -89,7 +89,7 @@ pub(crate) fn window_offset(client: Size, window: Size, cursor: (u16, u16)) -> (
 /// ([`compose_window`]), fitted to the client around its cursor
 /// ([`fit_window`]).
 pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
-    fit_window(compose_window(view, look), client, look)
+    fit_window(compose_window(view, look), client, look).0
 }
 
 /// Draws `view` into a grid the size of its window.
@@ -118,11 +118,12 @@ pub(crate) fn compose_window(view: &View, look: &Look) -> Grid {
 }
 
 /// Fits a window's grid to a `client`-sized screen at the offset
-/// [`window_offset`] gives for the window's cursor.
-pub(crate) fn fit_window(window: Grid, client: Size, look: &Look) -> Grid {
+/// [`window_offset`] gives for the window's cursor, returning the fitted
+/// grid and that offset.
+pub(crate) fn fit_window(window: Grid, client: Size, look: &Look) -> (Grid, (u16, u16)) {
     let cursor = (window.cursor.col, window.cursor.row);
     let offset = window_offset(client, window.size, cursor);
-    fit_to_client(window, client, offset, look)
+    (fit_to_client(window, client, offset, look), offset)
 }
 
 /// The `client`-sized part of `window` that starts at `offset`, its cells

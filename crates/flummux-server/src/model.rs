@@ -491,6 +491,10 @@ pub(crate) struct ClientEntry {
     /// The last frame handed to its outbox, which the next one is diffed
     /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
+    /// Where `last_frame` starts in the window it shows, column then row:
+    /// where its mouse events are placed from, since they point at that
+    /// frame.
+    pub(crate) shown_offset: (u16, u16),
     /// The last terminal title queued for it; `None` until one is.
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.

@@ -406,6 +406,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
+                shown_offset: (0, 0),
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,

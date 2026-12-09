@@ -7,7 +7,7 @@ use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
 use crate::outbox::Delivery;
 use crate::render::{
     Look, Numbered, PaneView, Pulse, View, compose_window, diff, fit_window, overlay_float,
-    overlay_message, overlay_pane_numbers, window_offset,
+    overlay_message, overlay_pane_numbers,
 };
 use crate::settings::PickerOptions;
 use crate::state::State;
@@ -80,34 +80,6 @@ impl State {
             active,
             size: window.layout.size(),
         })
-    }
-
-    /// Where `client`'s screen starts in the window it shows, column then
-    /// row, as its frames place it ([`window_offset`]): `(0, 0)` unless the
-    /// window is larger than the client.
-    pub(crate) fn view_offset(&self, client: ClientId) -> (u16, u16) {
-        let Some(entry) = self.clients.get(&client) else {
-            return (0, 0);
-        };
-        let window = entry
-            .attached
-            .and_then(|session| self.sessions.get(&session))
-            .and_then(Session::active_window);
-        let Some(window) = window else {
-            return (0, 0);
-        };
-        let cursor = window
-            .visible_rects()
-            .into_iter()
-            .find(|(id, _)| *id == window.active)
-            .and_then(|(id, rect)| {
-                let cursor = window.panes.get(&id)?.screen.cursor();
-                Some((
-                    rect.col.saturating_add(cursor.col),
-                    rect.row.saturating_add(cursor.row),
-                ))
-            });
-        window_offset(entry.size, window.layout.size(), cursor.unwrap_or((0, 0)))
     }
 
     /// The panes on show in `session`'s active window, only the zoomed pane
@@ -212,7 +184,7 @@ fn send_frame(
 ) -> Delivery {
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
-    let mut grid = fit_window(window, client.size, look);
+    let (mut grid, offset) = fit_window(window, client.size, look);
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
@@ -231,6 +203,7 @@ fn send_frame(
     let delivery = client.tx.send_frame(diff(prev, &grid));
     if delivery == Delivery::Sent {
         client.last_frame = Some(grid);
+        client.shown_offset = offset;
         client.needs_full = false;
     } else {
         tracing::debug!(client = %id, "client already disconnected");
