@@ -835,8 +835,9 @@ killing a session.
   program on the person's machine. With `-a` the clipboard gets the whole
   buffer, so an append the person is asked about carries the buffer's text
   too: its prompt shows everything the clipboard gets, and it is refused,
-  like a paste, if the buffer changed. Any buffer command asked about with
-  no name is pinned to the newest automatic buffer of that moment, or, when
+  like a paste, if the buffer changed. A paste, append, rename or delete
+  asked about with no name is pinned to the newest automatic buffer of that
+  moment, or, when
   there is none, refused if one appears before the person answers, so a
   person who copies something before answering does not have the new copy
   renamed, deleted or appended to. A program in a pane sets the clipboard
