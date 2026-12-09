@@ -536,8 +536,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   joined by newlines, with none at the end. A copy with no selection makes no
   buffer. More than a buffer's 1 MiB is refused (`buffer too large`), and copy
   mode stays on.
-- **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so does
-  the pane closing. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
+- **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so do
+  the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
 
 `send-keys -X [-N COUNT] NAME` runs the copy-mode command `NAME` on the active
