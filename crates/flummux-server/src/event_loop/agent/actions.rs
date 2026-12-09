@@ -2,8 +2,8 @@
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
 //! renaming panes, windows and sessions, respawning a pane, showing a
 //! message, detaching clients, stopping the server and sourcing a file. Each
-//! maps to the [`Command`] it
-//! stands for, and its outcome to the reply the agent gets.
+//! maps to the [`Command`] it stands for, and its outcome to the reply the
+//! agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
