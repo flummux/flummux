@@ -942,8 +942,9 @@ printed 64 KiB, has its process group killed at once, and the complete lines it
 printed count; a process that left the group is not killed. Until a command's
 first run ends it inserts nothing, and a run that printed no line keeps the
 output of the run before it. A run whose command a reload dropped goes on to
-its end, and its line is ignored; until then its command does not start
-again, and it counts toward the 16 runs that can go on at once.
+its end, and its line is ignored, even if a later reload names the command
+again; until then its command does not start again, and it counts toward the
+16 runs that can go on at once.
 A command that a tick cannot start because 16 runs are going on starts as
 soon as one of them ends, even with `status-interval = 0`, if the bar is
 still on and a client attached.

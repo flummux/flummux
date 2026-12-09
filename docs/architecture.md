@@ -787,8 +787,9 @@ the cost of not rewriting the tree.
   stopping server drops its runs and waits for them, within its 2 s grace,
   before it exits, since the runtime would not drop them in time. A
   grandchild that left the group survives, as a pane's would. The line comes back to the state task as
-  a message; the line of a command that a reload took out of the formats is
-  ignored, but its run counts as running until it ends, so neither limit is
+  a message; the line of a run whose command a reload took out of the
+  formats is ignored, even once a later reload names the command again (each
+  run has an identity its report carries), but its run counts as running until it ends, so neither limit is
   lost across reloads. A command that a tick cannot start because 16 runs go
   on is deferred, and starts as soon as a run ends. The output is a value, never parsed as a format or a style. Each
   tick also reads the local time on the blocking pool, because a time zone

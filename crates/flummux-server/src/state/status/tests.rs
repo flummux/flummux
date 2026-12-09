@@ -475,7 +475,7 @@ fn starts(h: &mut Harness) -> Vec<JobStart> {
         .take_effects()
         .into_iter()
         .filter_map(|effect| match effect {
-            Effect::Status(StatusWork::Run(start)) => Some(start),
+            Effect::Status(StatusWork::Run(_, start)) => Some(start),
             _ => None,
         })
         .collect()
@@ -486,11 +486,18 @@ fn runs(h: &mut Harness) -> Vec<String> {
     starts(h).into_iter().map(|start| start.command).collect()
 }
 
-fn job(command: &str, output: Option<&str>) -> StatusReport {
-    StatusReport::Job {
-        command: command.to_owned(),
+/// Reports that the oldest run of `command` going on in `h` ended, having
+/// printed `output`.
+fn report(h: &mut Harness, command: &str, output: Option<&str>) {
+    let run = h.state.status.running.iter();
+    let run = run
+        .filter(|(_, run)| run.command == command)
+        .map(|(id, _)| *id);
+    let report = StatusReport::Job {
+        run: run.min().expect("a run of the command goes on"),
         output: output.map(str::to_owned),
-    }
+    };
+    h.state.status_report(report);
 }
 
 /// `h` with `status-right` set to `right`, its first tick done and its runs
@@ -523,7 +530,7 @@ fn a_tick_starts_each_command_once() {
 /// Reports that the run of `a` printed `up`, checks the bar shows it and
 /// that the next tick runs `a` again.
 fn report_up_then_rerun(h: &mut Harness) {
-    h.state.status_report(job("a", Some("up")));
+    report(h, "a", Some("up"));
     assert!(h.state.status.stale);
     assert_eq!(text(&line_of(h).right), "up");
     next_tick(h);
@@ -539,10 +546,10 @@ fn a_report_shows_the_output_and_frees_the_command() {
 #[test]
 fn a_run_with_no_line_keeps_the_last_output() {
     let mut h = ticked("#(a)");
-    h.state.status_report(job("a", Some("up")));
+    report(&mut h, "a", Some("up"));
     next_tick(&mut h);
     assert_eq!(runs(&mut h), ["a"]);
-    h.state.status_report(job("a", None));
+    report(&mut h, "a", None);
     assert_eq!(text(&line_of(&h).right), "up");
     next_tick(&mut h);
     assert_eq!(runs(&mut h), ["a"], "a run with no line frees the command");
@@ -551,31 +558,14 @@ fn a_run_with_no_line_keeps_the_last_output() {
 #[test]
 fn a_report_for_a_command_no_longer_configured_is_ignored() {
     let mut h = ticked("#(a)");
-    h.state.status_report(job("a", Some("up")));
+    report(&mut h, "a", Some("up"));
     next_tick(&mut h);
     h.state
         .apply_config(resolved(|o| o.status_right = "#(b)".into()));
     assert!(h.state.status.outputs.is_empty());
-    h.state.status_report(job("a", Some("late")));
+    report(&mut h, "a", Some("late"));
     assert!(h.state.status.outputs.is_empty());
     assert!(h.state.status.running.is_empty());
-}
-
-#[test]
-fn a_run_a_reload_dropped_holds_its_command_until_it_ends() {
-    let mut h = ticked("#(a)");
-    h.state
-        .apply_config(resolved(|o| o.status_right = "#(b)".into()));
-    runs(&mut h);
-    h.state
-        .apply_config(resolved(|o| o.status_right = "#(a)".into()));
-    h.state.status_tick();
-    assert_eq!(
-        runs(&mut h),
-        [] as [String; 0],
-        "the first run of a goes on"
-    );
-    report_up_then_rerun(&mut h);
 }
 
 /// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
@@ -584,14 +574,24 @@ fn all(prefix: char) -> String {
     commands.concat()
 }
 
-#[test]
-fn runs_a_reload_dropped_count_toward_the_limit() {
+/// `h` with the 16 runs of `c0` to `c15` going on when a reload to the
+/// commands `d0` to `d15`, with the options `edit` sets, ticks and defers
+/// them all.
+fn deferred_behind_sixteen(edit: impl FnOnce(&mut Options)) -> Harness {
     let mut h = ticked(&all('c'));
-    h.state
-        .apply_config(resolved(|o| o.status_right = all('d')));
+    h.state.apply_config(resolved(|o| {
+        o.status_right = all('d');
+        edit(o);
+    }));
     h.state.status_tick();
     assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
-    h.state.status_report(job("c0", Some("late")));
+    h
+}
+
+#[test]
+fn runs_a_reload_dropped_count_toward_the_limit() {
+    let mut h = deferred_behind_sixteen(|_| {});
+    report(&mut h, "c0", Some("late"));
     assert!(
         h.state.status.outputs.is_empty(),
         "c0 is not shown any more"
@@ -628,31 +628,37 @@ fn a_click_before_the_moved_bar_is_taken_hits_what_was_drawn() {
 
 #[test]
 fn a_command_the_one_tick_deferred_starts_when_a_run_ends() {
-    let mut h = ticked(&all('c'));
-    h.state.apply_config(resolved(|o| {
-        o.status_right = all('d');
-        o.status_interval = 0;
-    }));
-    h.state.status_tick();
-    assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
+    let mut h = deferred_behind_sixteen(|o| o.status_interval = 0);
     assert_eq!(h.state.status_deadline(), None, "the one tick is done");
-    h.state.status_report(job("c0", None));
+    report(&mut h, "c0", None);
     assert_eq!(runs(&mut h), ["d0"]);
-    h.state.status_report(job("d0", Some("up")));
+    report(&mut h, "d0", Some("up"));
     assert_eq!(runs(&mut h), ["d1"], "d0 is not run again");
 }
 
 #[test]
 fn a_reload_that_turns_the_bar_off_starts_none_of_the_deferred_commands() {
-    let mut h = ticked(&all('c'));
-    h.state
-        .apply_config(resolved(|o| o.status_right = all('d')));
-    h.state.status_tick();
-    assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
+    let mut h = deferred_behind_sixteen(|_| {});
     h.state.apply_config(resolved(|o| {
         o.status_right = all('d');
         o.status = Status::Off;
     }));
-    h.state.status_report(job("c0", None));
+    report(&mut h, "c0", None);
     assert_eq!(runs(&mut h), [] as [String; 0]);
+}
+
+#[test]
+fn a_run_a_reload_dropped_holds_its_command_and_its_line_is_ignored_once_it_is_restored() {
+    let mut h = ticked("#(a)");
+    h.state
+        .apply_config(resolved(|o| o.status_right = "#(b)".into()));
+    h.state.apply_config(resolved(|o| {
+        o.status_right = "#(a)".into();
+        o.status_interval = 0;
+    }));
+    h.state.status_tick();
+    assert_eq!(runs(&mut h), [] as [String; 0], "the dropped run goes on");
+    report(&mut h, "a", Some("old"));
+    assert!(h.state.status.outputs.is_empty(), "its line is ignored");
+    assert_eq!(runs(&mut h), ["a"], "the restored a starts as it ends");
 }

@@ -32,9 +32,11 @@ pub(super) struct StatusState {
     pub(super) outputs: HashMap<String, String>,
     /// When the bar next ticks.
     pub(super) timer: Timer,
-    /// The `#(command)`s with a run started and not yet reported, those a
+    /// The runs of `#(command)`s started and not yet reported, those a
     /// reload dropped included.
-    pub(super) running: HashSet<String>,
+    pub(super) running: HashMap<RunId, Run>,
+    /// The identity of the next run started.
+    next_run: u64,
     /// The `#(command)`s the latest tick could not start because
     /// [`MAX_STATUS_COMMANDS`] runs went on, in the order the formats name
     /// them. Each starts once a run ends and frees a place.
@@ -43,11 +45,39 @@ pub(super) struct StatusState {
 
 impl StatusState {
     /// Forgets the outputs, and the deferred starts, of every command not in
-    /// `commands`. Their runs still going stay counted until they end.
+    /// `commands`. Their runs still going stay counted until they end, and
+    /// their lines are ignored even if a later reload names the command
+    /// again.
     pub(super) fn keep_only(&mut self, commands: &[String]) {
         self.outputs.retain(|command, _| commands.contains(command));
         self.deferred.retain(|command| commands.contains(command));
+        for run in self.running.values_mut() {
+            run.shows &= commands.contains(&run.command);
+        }
     }
+
+    /// Whether a run of `command` goes on; `showing`: only one whose line
+    /// will be shown.
+    fn runs(&self, command: &str, showing: bool) -> bool {
+        self.running
+            .values()
+            .any(|run| run.command == command && (run.shows || !showing))
+    }
+}
+
+/// The identity of one run of a `#(command)`, which its report carries
+/// back, so a run is told apart from a later run of the same command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct RunId(u64);
+
+/// A run of a `#(command)` that has not reported yet.
+#[derive(Debug)]
+pub(super) struct Run {
+    /// The command, as the formats name it.
+    pub(super) command: String,
+    /// Whether its line is shown when it reports: false once a reload has
+    /// dropped its command.
+    pub(super) shows: bool,
 }
 
 /// Work the status bar has done off the state task.
@@ -56,8 +86,8 @@ pub(crate) enum StatusWork {
     /// Read the local time, then report it with [`StatusReport::Clock`].
     ReadClock,
     /// Run a `#(command)`, then report its last line with
-    /// [`StatusReport::Job`].
-    Run(JobStart),
+    /// [`StatusReport::Job`], naming the run.
+    Run(RunId, JobStart),
 }
 
 /// What comes back of [`StatusWork`].
@@ -67,8 +97,8 @@ pub(crate) enum StatusReport {
     Clock(LocalTime),
     /// A `#(command)`'s run ended.
     Job {
-        /// The command, as the formats name it.
-        command: String,
+        /// The run.
+        run: RunId,
         /// The last line it printed, if any.
         output: Option<String>,
     },
@@ -199,7 +229,7 @@ impl State {
             .status
             .commands
             .iter()
-            .filter(|command| !self.status.running.contains(*command))
+            .filter(|command| !self.status.runs(command, true))
             .cloned()
             .collect();
         self.start_deferred();
@@ -217,27 +247,34 @@ impl State {
 
     /// Starts the deferred `#(command)`s, in order, while fewer than
     /// [`MAX_STATUS_COMMANDS`] runs go on, the bar is on and a client is
-    /// attached; otherwise they wait for the next tick.
+    /// attached; otherwise they wait for the next tick. A command with a run
+    /// going on, one a reload dropped and named again, waits for it to end.
     fn start_deferred(&mut self) {
         if !self.status_shown() {
             return;
         }
-        let free = MAX_STATUS_COMMANDS.saturating_sub(self.status.running.len());
-        let count = free.min(self.status.deferred.len());
-        for command in self.status.deferred.drain(..count) {
-            if self.status.running.insert(command.clone()) {
-                let start = JobStart {
-                    command,
-                    env: self.pane_env.clone(),
-                };
-                self.effects.push(Effect::Status(StatusWork::Run(start)));
+        for command in std::mem::take(&mut self.status.deferred) {
+            let full = self.status.running.len() >= MAX_STATUS_COMMANDS;
+            if full || self.status.runs(&command, false) {
+                self.status.deferred.push(command);
+                continue;
             }
+            let run = RunId(self.status.next_run);
+            self.status.next_run += 1;
+            let start = JobStart {
+                command: command.clone(),
+                env: self.pane_env.clone(),
+            };
+            let shows = true;
+            self.status.running.insert(run, Run { command, shows });
+            self.effects
+                .push(Effect::Status(StatusWork::Run(run, start)));
         }
     }
 
     /// Takes in what status work reports. A reading of the clock, and a
     /// run's line if it printed one, are shown from the next render; the
-    /// line of a command no format names any more is ignored. A run that
+    /// line of a run whose command a reload dropped is ignored. A run that
     /// ends frees its place for a deferred command.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
@@ -245,16 +282,13 @@ impl State {
                 self.status.time = Some(time);
                 self.status.stale = true;
             }
-            StatusReport::Job { command, output } => {
-                if !self.status.running.remove(&command) {
+            StatusReport::Job { run, output } => {
+                let Some(ended) = self.status.running.remove(&run) else {
                     return;
-                }
+                };
                 self.start_deferred();
-                if !self.config.status.commands.contains(&command) {
-                    return;
-                }
-                if let Some(output) = output {
-                    self.status.outputs.insert(command, output);
+                if let Some(output) = output.filter(|_| ended.shows) {
+                    self.status.outputs.insert(ended.command, output);
                     self.status.stale = true;
                 }
             }

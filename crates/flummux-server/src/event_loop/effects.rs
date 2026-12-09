@@ -72,15 +72,14 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
                 };
                 tokio::spawn(off_the_state_task(local_time::now, report, inbox));
             }
-            Effect::Status(StatusWork::Run(start)) => {
+            Effect::Status(StatusWork::Run(run, start)) => {
                 let runs = outlet.runs.clone();
                 tokio::spawn(async move {
-                    let command = start.command.clone();
                     let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
                         tracing::debug!("a status command was stopped with the server");
                         return;
                     };
-                    let report = StatusReport::Job { command, output };
+                    let report = StatusReport::Job { run, output };
                     if !post(&inbox, StateMsg::Status(report)).await {
                         tracing::debug!("the server stopped before a status command ended");
                     }
