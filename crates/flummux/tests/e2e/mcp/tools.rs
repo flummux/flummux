@@ -10,7 +10,7 @@ use super::{
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 29] = [
+const TOOLS: [&str; 32] = [
     "break-pane",
     "capture-pane",
     "delete-buffer",
@@ -31,13 +31,16 @@ const TOOLS: [&str; 29] = [
     "rename-session",
     "rename-window",
     "resize-pane",
+    "rotate-window",
     "scroll-pane",
+    "select-layout",
     "select-pane",
     "select-window",
     "send-keys",
     "set-buffer",
     "source-file",
     "split-window",
+    "swap-pane",
     "wait-for-output",
     "zoom-pane",
 ];
@@ -280,4 +283,35 @@ async fn an_agent_cannot_stop_the_server_by_default() {
     assert_eq!(h.script_ok(&["has-session", "-t", "work"]).await, "");
     assert_ok(&bridge.call("list-sessions", "{}").await);
     assert!(h.socket_path().exists(), "the server's socket is gone");
+}
+
+#[tokio::test]
+async fn an_agent_lays_out_and_swaps_panes_in_its_own_window() {
+    let h = Harness::new("mcp-arrange");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let opened = bridge
+        .call("new-session", r#"{"command":["/bin/sh","-c","exec cat"]}"#)
+        .await;
+    assert_ok(&opened);
+    assert_made(&bridge.split(SPLIT_FIRST).await, "%1");
+    let second = r#"{"target":"%1","command":["/bin/sh","-c","exec cat"]}"#;
+    assert_made(&bridge.split(second).await, "%2");
+
+    let layout = r#"{"target":"@0","layout":"even-vertical"}"#;
+    let arranged = bridge.call("select-layout", layout).await;
+    assert_ok(&arranged);
+    assert!(arranged.contains(DONE), "{arranged}");
+    let swapping = r#"{"target":"%0","with":"%2"}"#;
+    let swapped = bridge.call("swap-pane", swapping).await;
+    assert_ok(&swapped);
+    assert!(swapped.contains(DONE), "{swapped}");
+    let order = h
+        .script_ok(&["list-panes", "-t", "$0", "-F", "#{pane_id}"])
+        .await;
+    assert_eq!(order, "%2\n%1\n%0\n");
+
+    let rotating = bridge.call("rotate-window", r#"{"target":"@0"}"#).await;
+    assert!(rotating.contains(r#""isError":true"#), "{rotating}");
+    assert!(rotating.contains("pane.focus denied"), "{rotating}");
 }

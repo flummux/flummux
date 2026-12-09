@@ -7,6 +7,7 @@ use flummux_config::{Config, ConfigError, ConfigSource, SetClipboard};
 
 use crate::bindings::KeyTable;
 use crate::format::UserOptions;
+use crate::layout::MainPane;
 use crate::policy::Policy;
 use crate::render::Look;
 
@@ -88,6 +89,8 @@ pub struct ServerConfig {
     pub(crate) windows: WindowOptions,
     /// What new panes run.
     pub(crate) panes: PaneDefaults,
+    /// The size of the main pane of the `main-*` layouts.
+    pub(crate) main_pane: MainPane,
     /// How long a message stays on a client's screen; `None` keeps it
     /// until the client types a key.
     pub(crate) display_time: Option<Duration>,
@@ -146,6 +149,7 @@ impl ServerConfig {
                 renumber: options.renumber_windows,
             },
             panes: pane_defaults(options, shell_env)?,
+            main_pane: main_pane(options)?,
             display_time: (options.display_time > 0)
                 .then(|| Duration::from_millis(u64::from(options.display_time))),
             user_options: UserOptions::resolve(&config.user_options)?,
@@ -276,6 +280,22 @@ fn pane_defaults(
         command,
         term: options.default_terminal.clone(),
         history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
+    })
+}
+
+/// The size of the main pane, each side checked to be 1 to 65535 cells.
+fn main_pane(options: &flummux_config::Options) -> Result<MainPane, SettingsError> {
+    let cells = |option: &str, value: u32| match u16::try_from(value) {
+        Ok(0) => Err(SettingsError::option(option, "must be at least 1")),
+        Ok(cells) => Ok(cells),
+        Err(_) => Err(SettingsError::option(
+            option,
+            format!("cannot exceed {}", u16::MAX),
+        )),
+    };
+    Ok(MainPane {
+        width: cells("main-pane-width", options.main_pane_width)?,
+        height: cells("main-pane-height", options.main_pane_height)?,
     })
 }
 
@@ -504,6 +524,34 @@ mod tests {
             let config = resolve_with(|o| o.buffer_limit = good).unwrap();
             assert_eq!(config.buffers.limit, usize::try_from(good).unwrap());
         }
+    }
+
+    #[test]
+    fn main_pane_sizes_reach_the_layouts_and_are_checked() {
+        let set = resolve_with(|o| {
+            o.main_pane_width = 50;
+            o.main_pane_height = 10;
+        })
+        .unwrap();
+        assert_eq!((set.main_pane.width, set.main_pane.height), (50, 10));
+        let default = resolve_with(|_| {}).unwrap();
+        assert_eq!(
+            (default.main_pane.width, default.main_pane.height),
+            (80, 24)
+        );
+        assert!(resolve_with(|o| o.main_pane_width = 65_535).is_ok());
+        for (width, message) in [
+            (0u32, "must be at least 1"),
+            (65_536, "cannot exceed 65535"),
+        ] {
+            let err = resolve_with(|o| o.main_pane_width = width).unwrap_err();
+            assert_eq!(err.at, "[options] main-pane-width");
+            assert_eq!(err.message, message);
+        }
+        let err = resolve_with(|o| o.main_pane_height = 0).unwrap_err();
+        assert_eq!(err.at, "[options] main-pane-height");
+        let err = resolve_with(|o| o.main_pane_height = 65_536).unwrap_err();
+        assert_eq!(err.at, "[options] main-pane-height");
     }
 
     #[test]

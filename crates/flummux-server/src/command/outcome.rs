@@ -74,6 +74,8 @@ pub enum Outcome {
         /// Whether the window is now zoomed.
         zoomed: bool,
     },
+    /// The panes of a window were rearranged.
+    PanesArranged,
     /// A pane was closed.
     PaneKilled,
     /// A pane was moved into a window of its own.
@@ -249,6 +251,10 @@ pub enum CommandError {
     /// The pane has too few cells to split.
     #[error("pane {0} is too small to split")]
     PaneTooSmall(PaneId),
+    /// `swap-pane` of panes of two windows, named as `swap-pane -s` and `-t`
+    /// were.
+    #[error("{0} and {1} are not in the same window")]
+    SeparateWindows(PaneId, PaneId),
     /// `break-pane` on a window's only pane.
     #[error("can't break with only one pane")]
     OnlyPane,

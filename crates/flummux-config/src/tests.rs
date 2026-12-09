@@ -238,3 +238,18 @@ fn load_reads_the_object_it_checked() {
     assert!(matches!(err, ConfigError::NotAFile(_)), "{err:?}");
     assert_eq!(err.to_string(), "not a regular file");
 }
+
+#[test]
+fn main_pane_options_parse_and_reject_percentages() {
+    let defaults = parse("").expect("parses").options;
+    assert_eq!(defaults.main_pane_width, 80);
+    assert_eq!(defaults.main_pane_height, 24);
+    let set = parse("[options]\nmain-pane-width = 60\nmain-pane-height = 12").expect("parses");
+    assert_eq!(set.options.main_pane_width, 60);
+    assert_eq!(set.options.main_pane_height, 12);
+    let err = parse("[options]\nmain-pane-width = \"60%\"").expect_err("rejected");
+    let ConfigError::Syntax(message) = err else {
+        panic!("expected Syntax, got {err:?}");
+    };
+    assert!(message.contains("main-pane-width"), "{message}");
+}

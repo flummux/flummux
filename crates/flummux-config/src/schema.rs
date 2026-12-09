@@ -57,6 +57,10 @@ pub struct Options {
     pub default_command: String,
     /// `TERM` inside panes.
     pub default_terminal: String,
+    /// Columns of the main pane in `main-vertical` layouts. 1 to 65535.
+    pub main_pane_width: u32,
+    /// Rows of the main pane in `main-horizontal` layouts. 1 to 65535.
+    pub main_pane_height: u32,
     /// Style of inactive pane borders.
     pub pane_border_style: String,
     /// Style of the active pane's border.
@@ -91,6 +95,8 @@ impl Default for Options {
             default_shell: String::new(),
             default_command: String::new(),
             default_terminal: "xterm-256color".into(),
+            main_pane_width: 80,
+            main_pane_height: 24,
             pane_border_style: "default".into(),
             pane_active_border_style: "fg=green".into(),
             pane_border_lines: BorderLines::Single,

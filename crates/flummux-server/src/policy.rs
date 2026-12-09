@@ -386,6 +386,12 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::ClientClipboard => {
             "agents may not set the system clipboard unless allowed in [agents] allow"
         }
+        CommandKind::WindowLayout => {
+            "agents may not rearrange a window with a pane they did not create unless allowed in [agents] allow"
+        }
+        CommandKind::SwapPane => {
+            "agents may not move a pane they did not create unless allowed in [agents] allow"
+        }
         _ => "agents may not control clients unless allowed in [agents] allow",
     }
 }
@@ -416,7 +422,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 11] = [
+    const OWN_PANES: [CommandKind; 13] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -428,6 +434,8 @@ mod tests {
         CommandKind::RenameSession,
         CommandKind::RenameWindow,
         CommandKind::CapturePane,
+        CommandKind::WindowLayout,
+        CommandKind::SwapPane,
     ];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
@@ -602,6 +610,8 @@ mod tests {
     kind_tests!(assert_own_panes_only {
         agent_buffer_write_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferWrite,
         agent_buffer_read_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferRead,
+        agent_window_layout_allowed_on_own_panes_denied_on_others_allowed_when_listed: WindowLayout,
+        agent_swap_pane_allowed_on_own_panes_denied_on_others_allowed_when_listed: SwapPane,
     });
 
     #[test]
@@ -658,6 +668,18 @@ mod tests {
     fn assert_refused_by_default(kind: CommandKind, reason: &'static str) {
         let denied = check(&Policy::safe(), &agent(1), kind, None);
         assert_eq!(denied.map_err(|d| d.reason), Err(reason));
+    }
+
+    #[test]
+    fn rearranging_and_moving_others_panes_are_denied_with_their_own_reasons() {
+        assert_denied_on_a_persons(
+            &[CommandKind::WindowLayout],
+            "agents may not rearrange a window with a pane they did not create unless allowed in [agents] allow",
+        );
+        assert_denied_on_a_persons(
+            &[CommandKind::SwapPane],
+            "agents may not move a pane they did not create unless allowed in [agents] allow",
+        );
     }
 
     #[test]
@@ -827,6 +849,8 @@ mod tests {
                 "buffer.write",
                 "buffer.read",
                 "pane.join",
+                "window.layout",
+                "pane.swap",
                 "client.clipboard",
             ]
         );
@@ -834,7 +858,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

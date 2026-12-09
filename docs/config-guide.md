@@ -200,6 +200,25 @@ repeating binding. `Escape` leaves at once, and is bound with
 `repeat = true` so that it works between resizes too. The prefix still works inside the mode: `C-b` starts
 the prefix table instead.
 
+### Arranging panes
+
+The keys are tmux's: `Space` steps through the layouts, `M-1` to `M-7` pick
+one, `{` and `}` swap the active pane with the one before or after it, and
+`C-o` rotates the panes. The first pane is the main pane of the main layouts,
+so swapping and rotating is how you choose it. Each window remembers its last
+layout, so `Space` carries on from there.
+
+```toml
+[options]
+main-pane-width = 100                # columns of main-vertical's main pane
+
+[actions.select-layout]
+tiled = "T"                          # instead of M-5
+previous = "P"                       # previous-layout has no key by default
+```
+
+See [Layouts](configuration.md#layouts) for how the cells are shared.
+
 ### Moving between Vim splits and panes
 
 With the Neovim plugin in `contrib/nvim`, `C-w h/j/k/l` and `C-\` move through
@@ -477,7 +496,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as
@@ -624,4 +643,7 @@ These are deliberately not built yet.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.
+- Layouts: `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
+  `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
+  `swap-pane` between windows. See [Layouts](configuration.md#layouts).
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

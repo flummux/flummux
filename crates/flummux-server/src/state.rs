@@ -64,6 +64,7 @@ mod focus;
 mod harness;
 mod join;
 mod kill;
+mod layouts;
 mod mouse;
 mod output;
 mod panes;
@@ -334,6 +335,9 @@ impl State {
                 cells,
             } => self.resize_pane(pane, direction, cells),
             Command::ZoomPane { window } => self.zoom_pane(window),
+            Command::SelectLayout { window, choice } => self.select_layout(window, choice),
+            Command::SwapPane { pane, with, focus } => self.swap_panes(pane, with, focus),
+            Command::RotateWindow { window, down } => self.rotate_window(window, down),
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
             Command::JoinPane {

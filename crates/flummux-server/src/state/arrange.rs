@@ -83,7 +83,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, PaneRequest, Policy, agent, denied_kind,
-        human, new_window, side_by_side, split,
+        human, side_by_side, split,
     };
     use super::*;
     use crate::command::{Axis, CommandKind, WindowTarget};
@@ -388,15 +388,6 @@ mod tests {
         h.run(agent(7), Command::ZoomPane { window })
     }
 
-    /// Opens a window as agent 7, returning it and its pane.
-    fn agent_window(h: &mut Harness) -> (WindowId, PaneId) {
-        let Ok(Outcome::WindowCreated { window, pane }) = h.run(agent(7), new_window(0, false))
-        else {
-            panic!("agent 7 could not open a window");
-        };
-        (window, pane)
-    }
-
     #[test]
     fn agent_zoom_pane_needs_every_pane_it_hides() {
         let (mut h, _rx) = Harness::viewing_agent_split();
@@ -414,7 +405,7 @@ mod tests {
         assert!(!h.window_of(0).zoomed);
         assert_eq!(h.window_of(0).active, P1);
 
-        let (window, pane) = agent_window(&mut h);
+        let (window, pane) = h.agent_window();
         h.agent_split(7, pane.0);
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(true)));
         assert_eq!(h.window_of(pane.0).active, pane);
@@ -426,7 +417,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let denied = agent_zoom(&mut h, W0);
         assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
-        let (window, _) = agent_window(&mut h);
+        let (window, _) = h.agent_window();
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
     }
 

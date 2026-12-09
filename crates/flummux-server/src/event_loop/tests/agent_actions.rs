@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
+use flummux_protocol::{
+    AgentReply, AgentRequest, LayoutStep, PaneDirection, PaneStep, PanesOf, PresetLayout,
+    SplitAxis, SwapWith,
+};
 
 use super::agent::{Scene, agent};
 use super::wire::Wire;
@@ -34,6 +37,13 @@ const STOP: &str = "agents may not stop the server unless allowed in [agents] al
 const NO_ORIGIN: &str = "no target pane: this agent was not started inside a pane";
 /// What an agent is told for a relative `cwd` of `rel`.
 const RELATIVE: &str = "cwd rel is relative: give an absolute directory";
+
+/// Why an agent may not rearrange a window with another's pane.
+const REARRANGE: &str = "agents may not rearrange a window with a pane they did not create \
+                         unless allowed in [agents] allow";
+/// Why an agent may not swap another's pane.
+const SWAP: &str =
+    "agents may not move a pane they did not create unless allowed in [agents] allow";
 
 /// The person's client.
 const PERSON: u64 = 1;
@@ -170,7 +180,38 @@ impl OwnPanes {
 /// The own-panes kinds' requests, on the agent's `%2`, `@1` or `$1` and on
 /// the person's `%0`, `@0` or `$0`.
 fn own_rows() -> impl Iterator<Item = OwnPanes> {
-    pane_rows().into_iter().chain(window_and_session_rows())
+    pane_rows()
+        .into_iter()
+        .chain(window_and_session_rows())
+        .chain(arrange_rows())
+}
+
+/// The own-panes kinds' requests that arrange panes: a layout aims at a
+/// window, a swap at a pane.
+fn arrange_rows() -> [OwnPanes; 2] {
+    [
+        OwnPanes {
+            kind: "window.layout",
+            on: |window| AgentRequest::SelectLayout {
+                window: Some(window),
+                layout: LayoutStep::Next,
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: REARRANGE,
+        },
+        OwnPanes {
+            kind: "pane.swap",
+            on: |pane| AgentRequest::SwapPane {
+                pane: Some(pane),
+                with: SwapWith::Next,
+                focus: false,
+            },
+            own: 2,
+            made: AgentReply::Done,
+            reason: SWAP,
+        },
+    ]
 }
 
 /// The own-panes kinds' requests that aim at a pane.
@@ -284,7 +325,7 @@ fn window_and_session_rows() -> [OwnPanes; 5] {
 
 /// The dangerous kinds' requests, each on the agent's own target, and why
 /// each is refused by default.
-fn dangerous_rows() -> [(&'static str, AgentRequest, &'static str); 5] {
+fn dangerous_rows() -> [(&'static str, AgentRequest, &'static str); 6] {
     [
         (
             "client.message",
@@ -304,6 +345,14 @@ fn dangerous_rows() -> [(&'static str, AgentRequest, &'static str); 5] {
             AgentRequest::SelectPane {
                 pane: Some(1),
                 step: Some(PaneStep::Next),
+            },
+            FOCUS,
+        ),
+        (
+            "pane.focus",
+            AgentRequest::RotateWindow {
+                window: Some(1),
+                down: false,
             },
             FOCUS,
         ),
@@ -386,9 +435,75 @@ fn missing_ids_read_like_a_persons_where_policy_answers_first() {
     }
 }
 
+/// The ids of the panes of window `@1`, in layout order.
+fn agents_order(stage: &mut Stage) -> Vec<u32> {
+    let list = AgentRequest::ListPanes {
+        scope: PanesOf::Window(Some(1)),
+    };
+    match stage.ask(list) {
+        Ok(AgentReply::Panes { panes }) => panes.iter().map(|pane| pane.id).collect(),
+        other => panic!("expected the panes of @1, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_agent_arranges_its_own_window_by_the_requests_it_sends() {
+    let mut w = Stage::new("allow = [\"pane.focus\"]");
+    assert_eq!(agents_order(&mut w), [1, 2]);
+    let swap = |pane, with, focus| AgentRequest::SwapPane { pane, with, focus };
+    let done = Ok(AgentReply::Done);
+    assert_eq!(w.ask(swap(Some(2), SwapWith::Pane(1), false)), done);
+    assert_eq!(agents_order(&mut w), [2, 1]);
+    assert_eq!(w.ask(swap(Some(2), SwapWith::Previous, true)), done);
+    assert_eq!(agents_order(&mut w), [1, 2]);
+    assert_eq!(w.ask(swap(Some(1), SwapWith::Next, false)), done);
+    assert_eq!(agents_order(&mut w), [2, 1]);
+
+    let rotate = AgentRequest::RotateWindow {
+        window: Some(1),
+        down: true,
+    };
+    assert_eq!(w.ask(rotate), done);
+    assert_eq!(agents_order(&mut w), [1, 2]);
+    let layout = |layout| AgentRequest::SelectLayout {
+        window: Some(1),
+        layout,
+    };
+    let tiled = layout(LayoutStep::Preset(PresetLayout::Tiled));
+    assert_eq!(w.ask(tiled), done);
+    for step in [LayoutStep::Next, LayoutStep::Previous] {
+        assert_eq!(w.ask(layout(step)), done);
+    }
+    w.assert_person_untouched();
+}
+
+#[test]
+fn an_agents_swap_names_a_missing_pane_like_a_person() {
+    let swap = AgentRequest::SwapPane {
+        pane: Some(2),
+        with: SwapWith::Pane(9),
+        focus: false,
+    };
+    let denied = Err(format!("pane.swap denied: {SWAP}"));
+    assert_eq!(Stage::new("").ask(swap.clone()), denied);
+    let allowed = Stage::new("allow = [\"pane.swap\"]").ask(swap);
+    assert_eq!(allowed, Err("can't find pane: %9".to_owned()));
+}
+
+#[test]
+fn an_agents_swap_without_a_target_names_its_origin_pane() {
+    let swap = AgentRequest::SwapPane {
+        pane: None,
+        with: SwapWith::Next,
+        focus: false,
+    };
+    let mut w = Stage::new("");
+    assert_eq!(w.ask(swap), Err(format!("pane.swap denied: {SWAP}")));
+}
+
 /// Every targeted action request with a `None` target: those that aim at a
 /// pane, then those that aim at a window or a session.
-fn untargeted() -> ([AgentRequest; 6], [AgentRequest; 9]) {
+fn untargeted() -> ([AgentRequest; 7], [AgentRequest; 11]) {
     let panes = [
         AgentRequest::SelectPane {
             pane: None,
@@ -414,6 +529,11 @@ fn untargeted() -> ([AgentRequest; 6], [AgentRequest; 9]) {
             axis: SplitAxis::LeftRight,
             focus: false,
         },
+        AgentRequest::SwapPane {
+            pane: None,
+            with: SwapWith::Next,
+            focus: false,
+        },
     ];
     let windows_and_sessions = [
         new_window_of(None, None),
@@ -428,6 +548,14 @@ fn untargeted() -> ([AgentRequest; 6], [AgentRequest; 9]) {
         AgentRequest::RenameSession {
             session: None,
             name: "x".into(),
+        },
+        AgentRequest::SelectLayout {
+            window: None,
+            layout: LayoutStep::Next,
+        },
+        AgentRequest::RotateWindow {
+            window: None,
+            down: false,
         },
         message_to(None, "hi"),
         AgentRequest::DetachClient { session: None },

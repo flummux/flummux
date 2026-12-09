@@ -95,8 +95,9 @@ command_kinds! {
     SplitPane => "pane.split", Safe;
     /// [`Command::NewWindow`].
     NewWindow => "window.new", Safe;
-    /// Moving a window's focus to another pane: [`Command::SelectPane`], or
-    /// a focusing [`Command::SplitPane`] or [`Command::JoinPane`].
+    /// Moving a window's focus to another pane: [`Command::SelectPane`], a
+    /// focusing [`Command::SplitPane`], [`Command::JoinPane`] or
+    /// [`Command::SwapPane`], or [`Command::RotateWindow`].
     SelectPane => "pane.focus", Dangerous;
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
     /// or a focusing [`Command::NewWindow`], [`Command::BreakPane`] or
@@ -104,8 +105,8 @@ command_kinds! {
     SelectWindow => "window.focus", Dangerous;
     /// [`Command::ResizePane`].
     ResizePane => "pane.resize", OwnPanes;
-    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill, break or
-    /// join does in a zoomed window.
+    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill, break,
+    /// join, layout, swap or rotation does in a zoomed window.
     ZoomPane => "pane.zoom", OwnPanes;
     /// [`Command::KillPane`].
     KillPane => "pane.kill", OwnPanes;
@@ -145,6 +146,11 @@ command_kinds! {
     BufferRead(ListBuffers) => "buffer.read", OwnPanes;
     /// [`Command::JoinPane`].
     JoinPane => "pane.join", OwnPanes;
+    /// Rearranging every pane of a window: [`Command::SelectLayout`] and
+    /// [`Command::RotateWindow`].
+    WindowLayout(SelectLayout, RotateWindow) => "window.layout", OwnPanes;
+    /// [`Command::SwapPane`].
+    SwapPane => "pane.swap", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -173,7 +179,14 @@ impl Command {
     #[must_use]
     pub fn focus_kinds(&self) -> &'static [CommandKind] {
         match self {
-            Command::SplitPane { focus: true, .. } => &[CommandKind::SelectPane],
+            Command::SwapPane {
+                pane,
+                with,
+                focus: true,
+            } if pane != with => &[CommandKind::SelectPane],
+            Command::SplitPane { focus: true, .. } | Command::RotateWindow { .. } => {
+                &[CommandKind::SelectPane]
+            }
             Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
                 &[CommandKind::SelectWindow]
             }
@@ -191,8 +204,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope,
-        WindowTarget,
+        Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
+        WindowScope, WindowTarget,
     };
     use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -313,6 +326,64 @@ mod tests {
                     table: "t".into(),
                 },
                 CommandKind::SwitchClient,
+            ),
+        ];
+        for (command, kind) in cases {
+            assert_eq!(command.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn rotating_and_swapping_to_the_target_move_focus() {
+        let swap = |focus| Command::SwapPane {
+            pane: PaneId(0),
+            with: PaneId(1),
+            focus,
+        };
+        let rotate = Command::RotateWindow {
+            window: WindowId(0),
+            down: true,
+        };
+        let layout = Command::SelectLayout {
+            window: WindowId(0),
+            choice: LayoutChoice::Reapply,
+        };
+        assert_eq!(swap(true).focus_kinds(), [CommandKind::SelectPane]);
+        assert_eq!(swap(false).focus_kinds(), []);
+        let with_itself = Command::SwapPane {
+            pane: PaneId(1),
+            with: PaneId(1),
+            focus: true,
+        };
+        assert_eq!(with_itself.focus_kinds(), []);
+        assert_eq!(rotate.focus_kinds(), [CommandKind::SelectPane]);
+        assert_eq!(layout.focus_kinds(), []);
+    }
+
+    #[test]
+    fn kind_of_arrange_commands() {
+        let cases = [
+            (
+                Command::SelectLayout {
+                    window: WindowId(0),
+                    choice: LayoutChoice::Next,
+                },
+                CommandKind::WindowLayout,
+            ),
+            (
+                Command::SwapPane {
+                    pane: PaneId(0),
+                    with: PaneId(1),
+                    focus: true,
+                },
+                CommandKind::SwapPane,
+            ),
+            (
+                Command::RotateWindow {
+                    window: WindowId(0),
+                    down: false,
+                },
+                CommandKind::WindowLayout,
             ),
         ];
         for (command, kind) in cases {

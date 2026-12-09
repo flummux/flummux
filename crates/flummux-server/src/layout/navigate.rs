@@ -100,7 +100,7 @@ fn overlap(a: (u16, u16), b: (u16, u16)) -> u16 {
     a.1.min(b.1).saturating_sub(a.0.max(b.0))
 }
 
-fn other(axis: Axis) -> Axis {
+pub(super) fn other(axis: Axis) -> Axis {
     match axis {
         Axis::LeftRight => Axis::TopBottom,
         Axis::TopBottom => Axis::LeftRight,

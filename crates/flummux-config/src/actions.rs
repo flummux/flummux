@@ -109,6 +109,65 @@ fn window_entries() -> Vec<Entry> {
     out
 }
 
+/// The layout presets in tmux's order, each with the key tmux gives it.
+const LAYOUTS: [(&str, &str); 7] = [
+    ("even-horizontal", "M-1"),
+    ("even-vertical", "M-2"),
+    ("main-horizontal", "M-3"),
+    ("main-horizontal-mirrored", "M-6"),
+    ("main-vertical", "M-4"),
+    ("main-vertical-mirrored", "M-7"),
+    ("tiled", "M-5"),
+];
+
+fn layout_entries() -> Vec<Entry> {
+    let mut out: Vec<Entry> = LAYOUTS
+        .iter()
+        .map(|(name, key)| {
+            Entry::new(
+                "select-layout",
+                Some(name),
+                format!("select-layout {name}"),
+                false,
+                &[key],
+            )
+        })
+        .collect();
+    out.extend([
+        Entry::new(
+            "select-layout",
+            Some("next"),
+            "next-layout",
+            false,
+            &["Space"],
+        ),
+        Entry::new(
+            "select-layout",
+            Some("previous"),
+            "previous-layout",
+            false,
+            &[],
+        ),
+        Entry::new("swap-pane", Some("up"), "swap-pane -U", false, &["{"]),
+        Entry::new("swap-pane", Some("down"), "swap-pane -D", false, &["}"]),
+        Entry::new(
+            "rotate-window",
+            Some("up"),
+            "rotate-window",
+            false,
+            &["C-o"],
+        ),
+        Entry::new(
+            "rotate-window",
+            Some("down"),
+            "rotate-window -D",
+            false,
+            &["M-o"],
+        ),
+    ]);
+    out
+}
+
 /// Every action variant in a stable order. `send-prefix` defaults to `prefix`
 /// and comes last, so it wins a clash with any other default key.
 pub(crate) fn table(prefix: &str) -> Vec<Entry> {
@@ -135,6 +194,7 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
     ];
     out.extend(window_entries());
     out.extend(direction_entries());
+    out.extend(layout_entries());
     out.extend([
         Entry::new(
             "select-pane",
@@ -323,7 +383,7 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 35);
+        assert_eq!(all.len(), 47);
         assert!(
             all.iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
@@ -354,6 +414,18 @@ mod tests {
             ));
         }
         expected.extend([
+            row("M-1", "select-layout even-horizontal", false),
+            row("M-2", "select-layout even-vertical", false),
+            row("M-3", "select-layout main-horizontal", false),
+            row("M-6", "select-layout main-horizontal-mirrored", false),
+            row("M-4", "select-layout main-vertical", false),
+            row("M-7", "select-layout main-vertical-mirrored", false),
+            row("M-5", "select-layout tiled", false),
+            row("Space", "next-layout", false),
+            row("{", "swap-pane -U", false),
+            row("}", "swap-pane -D", false),
+            row("C-o", "rotate-window", false),
+            row("M-o", "rotate-window -D", false),
             row("o", "select-pane -t :.+", false),
             row(";", "last-pane", false),
             row("z", "resize-pane -Z", false),
@@ -589,6 +661,21 @@ mod tests {
         ] {
             assert_eq!(invalid(text).0, at, "{text}");
         }
+    }
+
+    #[test]
+    fn layout_actions_take_new_keys() {
+        let list = specs("[actions.select-layout]\nnext = [\"n\"]");
+        assert!(has(&list, "n", "next-layout", false));
+        assert!(!has(&list, "Space", "next-layout", false));
+        assert!(has(&list, "M-5", "select-layout tiled", false));
+        let list = specs("[actions.swap-pane]\nup = \"u\"\n[actions.rotate-window]\ndown = []");
+        assert!(has(&list, "u", "swap-pane -U", false));
+        assert!(!has(&list, "{", "swap-pane -U", false));
+        assert!(!has_command(&list, "rotate-window -D"));
+        assert!(has(&list, "C-o", "rotate-window", false));
+        let list = specs("[actions.select-layout]\nprevious = \"P\"");
+        assert!(has(&list, "P", "previous-layout", false));
     }
 
     #[test]

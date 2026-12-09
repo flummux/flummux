@@ -42,7 +42,9 @@ By default:
   created every pane the zoom hides, or unzoom it when they created the zoomed
   pane. They may kill or rename a session or window (`session.kill`,
   `window.kill`, `session.rename`, `window.rename`) when they created every
-  pane in it.
+  pane in it, and rearrange a window (`window.layout`) likewise. They may swap
+  two panes (`pane.swap`) they both created. Making a swapped pane active, and
+  rotating a window, also need `pane.focus`, which is denied.
 - Agents may list sessions, windows and panes (`server.list`): their ids, names,
   sizes, each pane's title, the names of the commands in the panes' foreground,
   the process ids of the panes' programs, how much history each pane holds and
@@ -137,8 +139,9 @@ By default:
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
-  `session.kill`, `window.kill`, `session.rename` and `window.rename`, and the
-  own-buffer kinds `buffer.write` and `buffer.read`, or `input = "any"`)
+  `session.kill`, `window.kill`, `session.rename`, `window.rename`,
+  `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
+  `buffer.read`, or `input = "any"`)
   produces a warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in

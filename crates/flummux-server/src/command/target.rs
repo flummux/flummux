@@ -50,12 +50,15 @@ impl Command {
             | Self::KillPane { pane }
             | Self::BreakPane { pane, .. }
             | Self::JoinPane { pane, .. }
+            | Self::SwapPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
             Self::SelectPane { window, .. }
             | Self::ZoomPane { window }
+            | Self::SelectLayout { window, .. }
+            | Self::RotateWindow { window, .. }
             | Self::KillWindow { window }
             | Self::RenameWindow { window, .. } => Some(CommandTarget::Window(*window)),
             Self::NewWindow { session, .. }
@@ -111,8 +114,8 @@ mod tests {
 
     use super::*;
     use crate::command::{
-        Axis, CaptureRange, Direction, PaneFields, PaneScope, PaneTarget, WaitFor, WindowScope,
-        WindowTarget,
+        Axis, CaptureRange, Direction, LayoutChoice, PaneFields, PaneScope, PaneTarget, WaitFor,
+        WindowScope, WindowTarget,
     };
 
     type Cases = Vec<(Command, Option<&'static str>)>;
@@ -260,6 +263,28 @@ mod tests {
         ]
     }
 
+    fn arrange_cases() -> Cases {
+        let window = WindowId(0);
+        vec![
+            (
+                Command::SelectLayout {
+                    window,
+                    choice: LayoutChoice::Next,
+                },
+                Some("@0"),
+            ),
+            (
+                Command::SwapPane {
+                    pane: PaneId(1),
+                    with: PaneId(2),
+                    focus: true,
+                },
+                Some("%1"),
+            ),
+            (Command::RotateWindow { window, down: true }, Some("@0")),
+        ]
+    }
+
     fn read_cases() -> Cases {
         let (window, session) = (WindowId(0), SessionId(1));
         let windows = |scope| Command::ListWindows { scope };
@@ -343,11 +368,13 @@ mod tests {
             client_and_session_cases(),
             pane_and_window_cases(),
             kill_and_rename_cases(),
+            arrange_cases(),
             read_cases(),
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 37, "one case per command and scope");
+        assert_eq!(cases.len(), 40, "one case per command and scope");
+
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
             assert_eq!(shown.as_deref(), expected, "{cmd:?}");
