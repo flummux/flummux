@@ -24,13 +24,19 @@ fn allowing(h: &mut Harness, kinds: &[CommandKind]) {
     h.state.config.policy = Policy::with_dangerous(kinds.iter().copied(), InputMode::OwnPanes);
 }
 
-/// `%1` in copy mode with a selection begun, entered by a person.
+/// `%1` in copy mode with its line `text` selected, entered by a person.
 fn selecting_on_p1() -> Harness {
     let mut h = with_agent_pane();
     h.state.pane_output(P1, b"text");
     h.run(human(1), enter(P1)).unwrap();
-    acts(&mut h, P1, &["history-top", "begin-selection"]);
+    acts(&mut h, P1, &["history-top", "begin-selection", "end-of-line"]);
     h
+}
+
+/// The text of the newest automatic buffer and the agent that wrote it.
+fn newest(h: &Harness) -> Option<(String, Option<AgentId>)> {
+    let buffer = h.state.buffers.newest_automatic()?;
+    Some((buffer.text.clone(), buffer.writer))
 }
 
 /// Checks that agent 7 may run `make(pane)` on its own pane, is refused as
@@ -93,6 +99,7 @@ fn agent_copy_allowed_when_buffer_write_listed_and_clipboard_needs_its_own() {
         matches!(copied, Ok(Outcome::CopyModeActed { .. })),
         "{copied:?}"
     );
+    assert_eq!(newest(&h), Some(("text".into(), Some(AgentId(7)))));
     let result = h.run(agent(7), acting(P1, "copy-selection", Some(ClientId(1))));
     assert_eq!(denied_kind(&result), Some(CommandKind::ClientClipboard));
 }
@@ -110,6 +117,7 @@ fn agent_append_to_its_own_newest_buffer_is_its_own() {
         matches!(appended, Ok(Outcome::CopyModeActed { .. })),
         "{appended:?}"
     );
+    assert_eq!(newest(&h), Some(("xtext".into(), Some(AgentId(7)))));
     acts(&mut h, P1, &["begin-selection"]);
     let result = h.run(agent(7), act(P1, "copy-selection"));
     assert_eq!(denied_kind(&result), Some(CommandKind::BufferWrite));
