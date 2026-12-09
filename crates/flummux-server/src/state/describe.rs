@@ -33,10 +33,7 @@ impl State {
         let mut line = tool(cmd);
         line.push_str(&self.target_text(cmd));
         line.push_str(&self.detail(cmd));
-        let mut extras: Vec<String> = focuses(cmd)
-            .then(|| also(cmd, CommandKind::SelectPane))
-            .into_iter()
-            .collect();
+        let mut extras = effects(cmd);
         for ask in asks.iter().filter(|ask| **ask != kind) {
             let extra = also(cmd, *ask);
             if !extras.contains(&extra) {
@@ -317,6 +314,19 @@ fn focuses(cmd: &Command) -> bool {
     )
 }
 
+/// What `cmd` does beyond its own kind that its line names whether or not
+/// the policy asked about it: moving focus, and a join's unzooming.
+fn effects(cmd: &Command) -> Vec<String> {
+    let mut kinds = Vec::new();
+    if focuses(cmd) {
+        kinds.push(CommandKind::SelectPane);
+    }
+    if matches!(cmd, Command::JoinPane { .. }) {
+        kinds.push(CommandKind::ZoomPane);
+    }
+    kinds.into_iter().map(|kind| also(cmd, kind)).collect()
+}
+
 /// What moving `pane` out of its window ends when it is the last pane
 /// there. It is said as a condition, not as what the layout shows now: a
 /// pane may close, or be moved, before the person answers.
@@ -477,14 +487,16 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
 }
 
 /// What `ask` adds to `cmd` when `cmd` is not itself of that kind. A join
-/// unzooms the windows of both panes it names, not one.
+/// unzooms the windows of both panes it names, not one, and says so as a
+/// condition: either window may be zoomed or unzoomed before the person
+/// answers.
 fn also(cmd: &Command, ask: CommandKind) -> String {
     match (ask, cmd) {
         (CommandKind::SelectPane | CommandKind::SelectWindow, _) => {
             ", and moves your focus".to_owned()
         }
         (CommandKind::ZoomPane, Command::JoinPane { .. }) => {
-            ", and unzooms the window of each pane".to_owned()
+            ", and unzooms the window of each pane if it is zoomed".to_owned()
         }
         (CommandKind::ZoomPane, _) => ", and unzooms its window".to_owned(),
         (other, _) => format!(", and needs {other}"),
