@@ -75,7 +75,7 @@ target_tool!(
 mod tests {
     use super::*;
     use crate::tools::route;
-    use crate::tools::test_support::{prepare, request};
+    use crate::tools::test_support::{assert_invalid, finished, request};
     use flummux_protocol::AgentReply;
     use serde_json::{Value, json};
 
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_bare_string_or_an_ambiguous_item_is_invalid() {
-        let invalid = [
+        assert_invalid::<SendKeys>(&[
             json!({"keys": ["ls"]}),
             json!({"keys": [{"text": "a", "key": "b"}]}),
             json!({"keys": [{}]}),
@@ -116,17 +116,16 @@ mod tests {
             json!({}),
             json!({"keys": [], "target": "@1"}),
             json!({"keys": [], "focus": true}),
-        ];
-        for args in invalid {
-            assert!(prepare::<SendKeys>(&args).is_err(), "{args} was valid");
-        }
+        ]);
     }
 
     #[test]
     fn typing_is_done_with_an_empty_result() {
-        let prepared = prepare::<SendKeys>(&json!({"keys": [{"key": "Enter"}]}))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!((prepared.finish)(AgentReply::Done), Ok(json!({})));
+        let enter = json!({"keys": [{"key": "Enter"}]});
+        assert_eq!(
+            finished::<SendKeys>(&enter, AgentReply::Done),
+            Ok(json!({}))
+        );
     }
 
     #[test]

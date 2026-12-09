@@ -10,6 +10,7 @@
 mod target;
 
 mod actions;
+mod buffers;
 mod input;
 mod read;
 mod reply;
@@ -97,6 +98,12 @@ pub(crate) trait Tool {
     const HINTS: Hints = Hints::CHANGES;
 }
 
+/// The arguments of a tool that takes none: any argument is refused.
+#[derive(serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NoArguments {}
+
 /// Arguments a tool cannot accept, and why.
 #[derive(Debug)]
 pub(crate) struct InvalidParams(pub(crate) String);
@@ -163,6 +170,7 @@ fn finish<T: Tool>(reply: AgentReply) -> Result<Value, String> {
 /// Every tool the bridge offers.
 pub(crate) fn routes() -> Vec<Route> {
     let mut routes = actions::routes();
+    routes.extend(buffers::routes());
     routes.extend(input::routes());
     routes.extend(read::routes());
     routes
@@ -240,7 +248,7 @@ fn parse(text: &str) -> Option<(IdKind, u32)> {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::{InvalidParams, Prepared, Tool, route};
-    use flummux_protocol::AgentRequest;
+    use flummux_protocol::{AgentReply, AgentRequest};
     use serde_json::Value;
 
     /// Prepares a call to the tool `T`.
@@ -253,6 +261,22 @@ pub(crate) mod test_support {
         match prepare::<T>(args) {
             Ok(prepared) => prepared.request,
             Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
+        }
+    }
+
+    /// What a valid call to the tool `T` with `args` returns when the server
+    /// answers `reply`.
+    pub(crate) fn finished<T: Tool>(args: &Value, reply: AgentReply) -> Result<Value, String> {
+        match prepare::<T>(args) {
+            Ok(prepared) => (prepared.finish)(reply),
+            Err(InvalidParams(message)) => panic!("{args} is invalid: {message}"),
+        }
+    }
+
+    /// Checks that the tool `T` refuses each of `calls`.
+    pub(crate) fn assert_invalid<T: Tool>(calls: &[Value]) {
+        for args in calls {
+            assert!(prepare::<T>(args).is_err(), "{args} was valid");
         }
     }
 
@@ -414,6 +438,7 @@ mod tests {
             ("list-sessions", Hints::READS),
             ("list-windows", Hints::READS),
             ("list-panes", Hints::READS),
+            ("list-buffers", Hints::READS),
             ("break-pane", Hints::CHANGES),
             ("resize-pane", Hints::CHANGES),
             ("zoom-pane", Hints::CHANGES),
@@ -433,6 +458,9 @@ mod tests {
             ("kill-session", Hints::DESTROYS),
             ("kill-server", Hints::DESTROYS),
             ("detach-client", Hints::DESTROYS),
+            ("set-buffer", Hints::DESTROYS),
+            ("paste-buffer", Hints::DESTROYS),
+            ("delete-buffer", Hints::DESTROYS),
         ];
         let routes = routes();
         assert_eq!(routes.len(), table.len());
@@ -440,6 +468,27 @@ mod tests {
             let route = routes.iter().find(|route| route.tool.name == name);
             let annotations = route.and_then(|route| route.tool.annotations.as_ref());
             assert_eq!(annotations, Some(&hints.annotations()), "{name}");
+        }
+    }
+
+    #[test]
+    fn tools_that_take_nothing_make_their_request_and_refuse_any_argument() {
+        let table = [
+            ("list-sessions", AgentRequest::ListSessions),
+            ("list-buffers", AgentRequest::ListBuffers),
+            ("kill-server", AgentRequest::KillServer),
+        ];
+        let routes = routes();
+        for (name, expected) in table {
+            let route = routes.iter().find(|route| route.tool.name == name);
+            let route = route.unwrap_or_else(|| panic!("no tool {name}"));
+            let made = route.prepare(Map::new()).map(|prepared| prepared.request);
+            assert_eq!(made.ok(), Some(expected), "{name}");
+            let all = json!({"all": true})
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            assert!(route.prepare(all).is_err(), "{name}");
         }
     }
 
@@ -458,6 +507,7 @@ mod tests {
         let table = [
             ("capture-pane", "pane"),
             ("send-keys", "pane"),
+            ("paste-buffer", "pane"),
             ("kill-pane", "pane"),
             ("resize-pane", "pane"),
             ("scroll-pane", "pane"),

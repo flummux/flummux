@@ -113,6 +113,26 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 `text` is typed exactly as given. `key` is one key by its tmux name, such as
 `Enter`, `C-c` or `Up`. The list is typed whole or not at all.
 
+### Paste buffers
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `set-buffer` | `buffer.write` | `name`, `text`, `append`, `clipboard`, `new_name` | Allowed on buffers the agent wrote and on a new buffer it names. Without `name` it adds the next automatic buffer, which your `prefix ]` pastes: denied. `clipboard` also needs `client.clipboard`, denied |
+| `paste-buffer` | `pane.input` | `target`, `name`, `delete`, `bracket`, `separator` | Governed by `input`: allowed on panes the agent created. Reading the buffer also needs `buffer.read`, and `delete` needs `buffer.write`: both allowed on buffers the agent wrote |
+| `delete-buffer` | `buffer.write` | `name` | Allowed on buffers the agent wrote |
+| `list-buffers` | `buffer.read` | none | Allowed when the agent wrote every buffer, or there is none |
+
+`new_name` renames a buffer instead of writing it, replacing any buffer
+already called that, and cannot be combined with `text`, `append` or
+`clipboard`. `set-buffer` returns the buffer's name (null when the text was
+empty and nothing changed) and whether its text reached the system clipboard:
+that of the attached client you used most recently, an error when none is
+attached. `paste-buffer` types each linefeed as `separator`, a carriage
+return by default, and with `bracket` (the default) wraps the text as a
+bracketed paste when the pane's program asked for one. A listing's samples
+show each control, bidirectional formatting and zero-width character as
+U+FFFD.
+
 ### Read and wait
 
 | Tool | Kind | Takes | By default |

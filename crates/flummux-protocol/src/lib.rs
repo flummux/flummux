@@ -15,8 +15,9 @@ mod message;
 mod socket;
 
 pub use agent::{
-    AgentReply, AgentRequest, KeyInput, MAX_WAIT_PATTERN, MAX_WAIT_TEXT, PaneDirection, PaneInfo,
-    PaneStep, PanesOf, SessionInfo, SplitAxis, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
+    AgentReply, AgentRequest, BufferInfo, KeyInput, MAX_WAIT_PATTERN, MAX_WAIT_TEXT, PaneDirection,
+    PaneInfo, PaneStep, PanesOf, SessionInfo, SplitAxis, WAIT_MS_RANGE, WaitEnd, WindowInfo,
+    WindowsOf,
 };
 pub use codec::{CodecError, read_message, write_message};
 pub use excerpt::excerpt;

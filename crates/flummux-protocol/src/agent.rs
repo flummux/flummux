@@ -229,6 +229,54 @@ pub enum AgentRequest {
         /// The id of the request to cancel.
         id: u64,
     },
+    /// Writes a paste buffer, as `set-buffer` does, answered
+    /// [`AgentReply::BufferSet`].
+    SetBuffer {
+        /// The buffer; `None` adds a new automatic buffer (`bufferN`), or
+        /// with `append` appends to the newest one.
+        name: Option<String>,
+        /// The text: UTF-8, at most 1,048,576 bytes once written. Empty text
+        /// changes nothing.
+        text: String,
+        /// Whether to append to the buffer instead of replacing its text.
+        append: bool,
+        /// Whether to send the buffer's text to the host clipboard of the
+        /// attached client used most recently (`set-buffer -w`).
+        clipboard: bool,
+    },
+    /// Renames a paste buffer, as `set-buffer -n` does, replacing any buffer
+    /// already called `new_name`. Answered [`AgentReply::BufferSet`] naming
+    /// the buffer by its new name.
+    RenameBuffer {
+        /// The buffer; `None` is the newest automatic one.
+        name: Option<String>,
+        /// Its new name.
+        new_name: String,
+    },
+    /// Types a paste buffer into a pane, as `paste-buffer` does. Answered
+    /// [`AgentReply::Done`].
+    PasteBuffer {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// The buffer; `None` is the newest automatic one.
+        name: Option<String>,
+        /// Whether to delete the buffer once it is typed.
+        delete: bool,
+        /// Whether to wrap the text in bracketed paste markers when the
+        /// pane's program asked for them.
+        bracket: bool,
+        /// What each linefeed is typed as; `None` is a carriage return.
+        separator: Option<String>,
+    },
+    /// Deletes a paste buffer, as `delete-buffer` does. Answered
+    /// [`AgentReply::Done`].
+    DeleteBuffer {
+        /// The buffer; `None` is the newest automatic one.
+        name: Option<String>,
+    },
+    /// Lists every paste buffer, newest first, answered
+    /// [`AgentReply::Buffers`].
+    ListBuffers,
 }
 
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
@@ -384,6 +432,38 @@ pub enum AgentReply {
         /// Set whenever earlier text was left out to keep within the bound.
         cut: bool,
     },
+    /// An [`AgentRequest::SetBuffer`] or [`AgentRequest::RenameBuffer`]
+    /// answer.
+    BufferSet {
+        /// The buffer written or renamed, by its name now; `None` when the
+        /// text was empty and nothing changed.
+        name: Option<String>,
+        /// Whether its text was sent to a client's host clipboard.
+        clipboard: bool,
+    },
+    /// An [`AgentRequest::ListBuffers`] answer, newest first.
+    Buffers {
+        /// The rows.
+        buffers: Vec<BufferInfo>,
+    },
+}
+
+/// One paste buffer in [`AgentReply::Buffers`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BufferInfo {
+    /// The buffer's name.
+    pub name: String,
+    /// How many bytes of text it holds.
+    pub bytes: u32,
+    /// Whether the server named it (`bufferN`), so that `buffer-limit`
+    /// counts it.
+    pub automatic: bool,
+    /// The id of the agent that wrote it (`AgentWelcome.agent`); `None` when
+    /// a person or a pane's program did.
+    pub agent: Option<u64>,
+    /// Its first 50 characters. The server sends each control, bidi
+    /// formatting or zero-width character in them as U+FFFD.
+    pub sample: String,
 }
 
 /// One session in [`AgentReply::Sessions`].
@@ -857,6 +937,112 @@ mod tests {
             ),
         ];
         for (reply, expected) in table.into_iter().chain(waited_replies()) {
+            assert_eq!(bytes(&reply), expected, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn buffer_requests_encoding_is_frozen() {
+        let table: Table<AgentRequest> = vec![
+            (
+                AgentRequest::SetBuffer {
+                    name: Some("n".into()),
+                    text: "hi".into(),
+                    append: true,
+                    clipboard: false,
+                },
+                b"\x19\x01\x01n\x02hi\x01\x00",
+            ),
+            (
+                AgentRequest::SetBuffer {
+                    name: None,
+                    text: String::new(),
+                    append: false,
+                    clipboard: true,
+                },
+                b"\x19\x00\x00\x00\x01",
+            ),
+            (
+                AgentRequest::RenameBuffer {
+                    name: Some("a".into()),
+                    new_name: "b".into(),
+                },
+                b"\x1a\x01\x01a\x01b",
+            ),
+            (
+                AgentRequest::RenameBuffer {
+                    name: None,
+                    new_name: "b".into(),
+                },
+                b"\x1a\x00\x01b",
+            ),
+            (
+                AgentRequest::PasteBuffer {
+                    pane: Some(3),
+                    name: Some("n".into()),
+                    delete: true,
+                    bracket: true,
+                    separator: Some("\n".into()),
+                },
+                b"\x1b\x01\x03\x01\x01n\x01\x01\x01\x01\n",
+            ),
+            (
+                AgentRequest::PasteBuffer {
+                    pane: None,
+                    name: None,
+                    delete: false,
+                    bracket: false,
+                    separator: None,
+                },
+                b"\x1b\x00\x00\x00\x00\x00",
+            ),
+            (
+                AgentRequest::DeleteBuffer {
+                    name: Some("n".into()),
+                },
+                b"\x1c\x01\x01n",
+            ),
+            (AgentRequest::DeleteBuffer { name: None }, b"\x1c\x00"),
+            (AgentRequest::ListBuffers, b"\x1d"),
+        ];
+        for (request, expected) in table {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn buffer_replies_encoding_is_frozen() {
+        let info = BufferInfo {
+            name: "n".into(),
+            bytes: 300,
+            automatic: false,
+            agent: Some(7),
+            sample: "hi".into(),
+        };
+        let table: Table<AgentReply> = vec![
+            (
+                AgentReply::BufferSet {
+                    name: Some("buffer0".into()),
+                    clipboard: true,
+                },
+                b"\x09\x01\x07buffer0\x01",
+            ),
+            (
+                AgentReply::BufferSet {
+                    name: None,
+                    clipboard: false,
+                },
+                b"\x09\x00\x00",
+            ),
+            (
+                AgentReply::Buffers {
+                    buffers: vec![info],
+                },
+                b"\x0a\x01\x01n\xac\x02\x00\x01\x07\x02hi",
+            ),
+            (AgentReply::Buffers { buffers: vec![] }, b"\x0a\x00"),
+        ];
+        for (reply, expected) in table {
             assert_eq!(bytes(&reply), expected, "{reply:?}");
         }
     }

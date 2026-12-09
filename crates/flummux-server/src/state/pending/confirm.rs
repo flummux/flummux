@@ -358,7 +358,7 @@ impl State {
     }
 
     /// The attached client used most recently: the one a prompt asks.
-    fn most_recent_client(&self) -> Option<ClientId> {
+    pub(crate) fn most_recent_client(&self) -> Option<ClientId> {
         self.clients
             .iter()
             .filter(|(_, entry)| entry.attached.is_some())
