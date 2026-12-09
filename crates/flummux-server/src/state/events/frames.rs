@@ -203,7 +203,7 @@ fn send_frame(
     let delivery = client.tx.send_frame(diff(prev, &grid));
     if delivery == Delivery::Sent {
         client.last_frame = Some(grid);
-        client.shown_offset = offset;
+        client.offsets.queue(offset, waiting);
         client.needs_full = false;
     } else {
         tracing::debug!(client = %id, "client already disconnected");

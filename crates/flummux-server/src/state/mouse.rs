@@ -85,17 +85,16 @@ fn wheel_arrows(back: bool, modes: TermModes) -> Vec<u8> {
 
 impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
-    /// session's active window from where its last frame started: the
-    /// event's position is moved by that offset into window coordinates
+    /// session's active window from where the last frame it took started:
+    /// the event's position is moved by that offset into window coordinates
     /// first. A failure is logged: a pointer that misses has no one to tell.
     pub(crate) fn mouse(&mut self, client: ClientId, mut event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
         };
-        let (col, row) = self
-            .clients
-            .get(&client)
-            .map_or((0, 0), |entry| entry.shown_offset);
+        let (col, row) = self.clients.get(&client).map_or((0, 0), |entry| {
+            entry.offsets.shown(entry.tx.frame_waiting())
+        });
         event.col = event.col.saturating_add(col);
         event.row = event.row.saturating_add(row);
         match event.kind {
@@ -407,6 +406,36 @@ mod tests {
             h.typed(0),
             [b"\x1b[<0;1;3M".to_vec()],
             "the cursor moved after the frame, which still starts at row 0"
+        );
+    }
+
+    #[test]
+    fn a_click_is_placed_by_the_frame_the_client_took_not_one_still_queued() {
+        let (mut h, _outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 24)]);
+        let (tx, mut rx) = crate::outbox::channel(8);
+        h.state.add_client(ClientId(3), tx, Size::new(40, 10));
+        h.attach(3, Some("a")).unwrap();
+        h.settle();
+        h.wants_mouse(P0);
+        h.state.render_dirty();
+        while rx.try_recv().is_ok() {}
+        h.state.pane_output(P0, b"\x1b[20;1H");
+        h.state.render_dirty();
+        h.state.mouse(ClientId(3), event(PRESS, 0, 2));
+        h.state.mouse(ClientId(3), event(RELEASE, 0, 2));
+        let shown = h.typed(0);
+        assert_eq!(
+            shown.first().map(Vec::as_slice),
+            Some(&b"\x1b[<0;1;3M"[..]),
+            "the panned frame is still queued: the client shows row 0 on top"
+        );
+        while rx.try_recv().is_ok() {}
+        h.state.mouse(ClientId(3), event(PRESS, 0, 2));
+        let taken = h.typed(0);
+        assert_ne!(
+            taken.first().map(Vec::as_slice),
+            Some(&b"\x1b[<0;1;3M"[..]),
+            "once taken, the panned frame places the click: {taken:?}"
         );
     }
 

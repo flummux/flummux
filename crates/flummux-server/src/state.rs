@@ -13,7 +13,8 @@ use crate::floating::Floats;
 use crate::format::UserOptions;
 use crate::keys::PrefixDecoder;
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
+    ClientEntry, ClientId, FrameOffsets, HostModesSent, Pane, PaneId, Session, SessionId, Window,
+    WindowId,
 };
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
@@ -406,7 +407,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
-                shown_offset: (0, 0),
+                offsets: FrameOffsets::default(),
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,

@@ -474,6 +474,36 @@ pub(crate) enum HostModesSent {
     },
 }
 
+/// Where a client's frames start in the window they show, column then row.
+/// A frame handed to the outbox is not on the client's screen until the
+/// client takes it, and one replaced before that never is, so a mouse event
+/// is placed from the offset of the frame taken last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FrameOffsets {
+    /// The offset of the last frame the client took.
+    taken: (u16, u16),
+    /// The offset of the last frame handed to the outbox.
+    queued: (u16, u16),
+}
+
+impl FrameOffsets {
+    /// Records a frame at `offset` handed to the outbox. `replaced` says
+    /// whether it replaced a frame the client never took; otherwise the
+    /// frame queued before it was taken.
+    pub(crate) fn queue(&mut self, offset: (u16, u16), replaced: bool) {
+        if !replaced {
+            self.taken = self.queued;
+        }
+        self.queued = offset;
+    }
+
+    /// The offset of the frame on the client's screen: the one queued last
+    /// unless it is still `waiting` to be taken.
+    pub(crate) fn shown(self, waiting: bool) -> (u16, u16) {
+        if waiting { self.taken } else { self.queued }
+    }
+}
+
 /// A connected client as the state sees it.
 pub(crate) struct ClientEntry {
     /// Where messages for this client go. Never waits.
@@ -491,10 +521,9 @@ pub(crate) struct ClientEntry {
     /// The last frame handed to its outbox, which the next one is diffed
     /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
-    /// Where `last_frame` starts in the window it shows, column then row:
-    /// where its mouse events are placed from, since they point at that
-    /// frame.
-    pub(crate) shown_offset: (u16, u16),
+    /// Where its frames start in the window they show: its mouse events are
+    /// placed from the offset of the frame it took last.
+    pub(crate) offsets: FrameOffsets,
     /// The last terminal title queued for it; `None` until one is.
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
