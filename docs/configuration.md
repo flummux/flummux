@@ -73,6 +73,10 @@ set-titles-string = "#{session_name}:#{window_index}:#{window_name} - \"#{pane_t
 remain-on-exit = "off"               # off | on | failed | key | failed-key
 bell-action = "any"                  # any | none | current | other
 visual-bell = "off"                  # off | on | both
+pane-base-index = 0
+display-panes-time = 1000           # ms the pane numbers stay; 0 keeps them until a key
+display-panes-colour = "blue"
+display-panes-active-colour = "red"
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -83,6 +87,7 @@ paste-buffer = "]"                   # paste-buffer -p
 delete-buffer = "-"
 rename-window = ","
 rename-session = "$"
+display-panes = "q"
 
 [actions.split-window]
 horizontal = "%"                     # split-window -h
@@ -399,6 +404,7 @@ a command line:
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, in the directory it started in; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. From the command line it answers once the program has started. Unbound by default |
 | `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
+| `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number; any key takes the numbers down and does nothing else. From the command line it shows on the latest client of the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
@@ -430,7 +436,8 @@ tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
 `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep`,
-`switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp`, `movep` and `respawnp`.
+`switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp`, `movep`, `respawnp` and
+`displayp`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -511,7 +518,7 @@ active pane is, such as `work:1.0`.
 | `window_width`, `window_height` | The window's size in cells |
 | `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
 | `pane_id` | The pane's id, `%N` |
-| `pane_index` | The pane's place in its window's layout order, from 0 |
+| `pane_index` | The pane's place in its window's layout order, from `pane-base-index` |
 | `pane_active` | `1` for the window's active pane, else `0` |
 | `pane_width`, `pane_height` | The pane's size in cells |
 | `pane_current_command` | The name of the pane's foreground process, as the kernel keeps it (see `if-pane-command`); empty when it cannot be read |
@@ -934,6 +941,9 @@ for at least 1 ms, as with `mouse`.
 | `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). It keeps its session alive and counts against its agent's `pane-limit`. Typing into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run). `respawn-pane` starts a program in it again; `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
 | `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
 | `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` on its bottom row for `display-time` instead, `both` does both |
+| `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |
+| `display-panes-time` | Milliseconds `display-panes` keeps the numbers up unless the client types a key first (default 1000); `0` keeps them until a key |
+| `display-panes-colour`, `display-panes-active-colour` | Colours of the numbers `display-panes` draws over the other panes (default `blue`) and the active pane (default `red`); a colour as in [Styles](#styles). A pane at least 5 rows tall and wide enough shows its number in big digits painted in the colour, a smaller one in plain digits |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1263,7 +1273,7 @@ command line: see
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
 | `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
-| `client.message` | `display-message` (`display`) without `-p` | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
+| `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
@@ -1432,7 +1442,6 @@ sends nothing.
   `window-size`, `aggressive-resize`
 - Status-bar and copy-mode
   options (the features are not built)
-- `pane-base-index`: pane indices, as `list-panes` shows them, start at 0
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC

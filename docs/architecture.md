@@ -429,6 +429,12 @@ opened for. Its answer is dispatched as `Command::RenameWindow` or
 on the message row as a failed key does. A command prompt in general would need
 a cursor, history and completion, which this does not have, so it is not built.
 
+**Pane numbers.** `display-panes` is not a box: the numbers are a per-client
+overlay drawn over the window's panes, before the window is fitted to the
+client, so they sit over the panes they name. The client's next key goes to
+them (a box on show takes keys first): a lone digit selects that pane through
+the dispatch, and any key takes them down and does nothing else.
+
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
 that does not fit drops the client, and refused host modes are sent again once
