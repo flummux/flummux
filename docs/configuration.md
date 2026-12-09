@@ -180,9 +180,10 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on, or a rename prompt is up. With none of these, every byte goes to the
-pane except the prefix, and outside a paste. With one, a key that is not bound
-still reaches the pane byte for byte, as typed. An Escape is held for
+`mouse` or `focus-events` is on, or a rename prompt or a `choose-tree` tree
+is up. With none of these, every byte goes to the pane except the prefix, and
+outside a paste. With one of the first three, a key that is not bound still
+reaches the pane byte for byte, as typed; under a tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
 reads is still one key and cannot fire a binding on its last byte. Bytes that
 arrive in one read are always read as one sequence, so `ESC` followed by `C-\`
@@ -298,9 +299,10 @@ within `repeat-time` runs its binding.
 Keys that arrive in one read are read in order. A chord such as `C-b r h`
 that arrives whole (over SSH, or from a fast typist) reads `h` in the table
 `r` entered, as tmux does. So the server decodes a read only up to a key whose
-binding can switch the key table, a `switch-client` or an `if-pane-command`
-with one in a branch, acts on it, then decodes the rest under the table the
-client is then in. Splitting a read this way does not change what a paste does:
+binding can change what takes the keys after it, a `switch-client`, a
+`choose-tree`, or an `if-pane-command` with one in a branch, acts on it, then
+decodes the rest under the table the client is then in, or by the tree it
+opened. Splitting a read this way does not change what a paste does:
 in a read that holds a paste, or that begins inside one, no key answers or
 closes a box, however the read is split.
 
