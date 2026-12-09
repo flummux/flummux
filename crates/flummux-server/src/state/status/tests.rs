@@ -390,6 +390,14 @@ fn attaching_arms_a_tick_at_once() {
     assert_eq!(h.state.status_deadline(), Some(h.state.now()));
 }
 
+#[test]
+fn a_tick_at_once_is_due_while_the_clock_moves() {
+    let (h, _rx) = Harness::viewing_options(|_| {});
+    h.clock.step_each_read(Duration::from_millis(1));
+    assert!(h.state.deadline_due());
+    assert_eq!(h.state.until_deadline(), Some(Duration::ZERO));
+}
+
 /// How many readings of the clock `h`'s state has queued, which are taken.
 fn clock_reads(h: &mut Harness) -> usize {
     h.state

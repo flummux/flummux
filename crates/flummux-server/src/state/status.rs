@@ -153,15 +153,16 @@ impl State {
         })
     }
 
-    /// When the status bar next ticks: `None` while the bar is off, no
-    /// client is attached or the timer is idle.
+    /// [`State::status_due`] now by the state's clock.
+    #[cfg(test)]
     pub(crate) fn status_deadline(&self) -> Option<Instant> {
         self.status_due(self.now())
     }
 
-    /// [`State::status_deadline`] as it is at `now`: an unarmed timer is due
-    /// at `now`.
-    fn status_due(&self, now: Instant) -> Option<Instant> {
+    /// When the status bar next ticks, as it is at `now`: `None` while the
+    /// bar is off, no client is attached or the timer is idle, and `now`
+    /// while the timer is unarmed.
+    pub(super) fn status_due(&self, now: Instant) -> Option<Instant> {
         self.config.status.position?;
         if !self
             .clients
