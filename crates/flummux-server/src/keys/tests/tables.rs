@@ -11,14 +11,6 @@ fn tabled(extra: &[(Table, &str, &str, bool)]) -> KeyTable {
     key_table("C-b", "none", 10, extra)
 }
 
-/// The key `name`, typed in `table`.
-fn key_in(name: &str, table: TableId) -> InputAction {
-    InputAction::Key {
-        key: name.parse().expect("a valid key name"),
-        table,
-    }
-}
-
 /// A decoder, and a table `t` that opens a window on `h`, with its id.
 fn in_t() -> (PrefixDecoder, KeyTable, TableId) {
     let keys = tabled(&[(Table::Named("t".into()), "h", "new-window", false)]);

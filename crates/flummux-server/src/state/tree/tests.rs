@@ -12,7 +12,7 @@ use crate::layout::Rect;
 use crate::model::{ClientId, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human};
+use crate::state::harness::{Harness, INPUT_BACKLOG, agent, denied_kind, human, row_message};
 use crate::testing::{config_from, test_config};
 
 /// The options of a tree with nothing folded, a plain line format and no
@@ -33,16 +33,17 @@ pub(super) fn choose(h: &mut Harness, actor: Actor) -> Result<Outcome, CommandEr
 
 mod choice;
 
+/// Client 1 viewing a session, under a tree it opened.
+fn tree_on_one_pane() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+    choose(&mut h, human(1)).unwrap();
+    (h, rx)
+}
+
 /// How many of client 1's boxes are trees.
 fn trees(h: &Harness) -> usize {
     let floats = h.state.floats_on(ClientId(1));
     floats.iter().filter(|float| float.tree.is_some()).count()
-}
-
-/// The text on client 1's message row.
-pub(super) fn row_message(h: &Harness) -> Option<String> {
-    let message = h.state.clients[&ClientId(1)].message.as_ref();
-    message.map(crate::model::Message::text)
 }
 
 const TOO_SMALL: &str = "the screen is too small for choose-tree";
@@ -67,8 +68,7 @@ fn choose_tree_opens_a_full_screen_tree() {
 
 #[test]
 fn a_second_tree_replaces_the_first() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    choose(&mut h, human(1)).unwrap();
+    let (mut h, _rx) = tree_on_one_pane();
     choose(&mut h, human(1)).unwrap();
     assert_eq!(h.state.floats_on(ClientId(1)).len(), 1);
     assert_eq!(trees(&h), 1);
@@ -104,8 +104,7 @@ fn too_small_a_screen_closes_the_tree_with_a_message() {
 
 #[test]
 fn shrinking_under_the_tree_closes_it() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    choose(&mut h, human(1)).unwrap();
+    let (mut h, _rx) = tree_on_one_pane();
     h.resize(1, Size::new(80, 2)).unwrap();
     assert_eq!(trees(&h), 0);
     assert_eq!(row_message(&h).as_deref(), Some(TOO_SMALL));
@@ -113,8 +112,7 @@ fn shrinking_under_the_tree_closes_it() {
 
 #[test]
 fn a_resize_lays_the_tree_out_again_full_screen() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    choose(&mut h, human(1)).unwrap();
+    let (mut h, _rx) = tree_on_one_pane();
     h.resize(1, Size::new(40, 10)).unwrap();
     let shown = h.state.clients[&ClientId(1)].floats.shown().unwrap();
     assert_eq!((shown.panel.rect.cols, shown.panel.rect.rows), (40, 10));
@@ -122,8 +120,7 @@ fn a_resize_lays_the_tree_out_again_full_screen() {
 
 #[test]
 fn detaching_closes_the_tree() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    choose(&mut h, human(1)).unwrap();
+    let (mut h, _rx) = tree_on_one_pane();
     h.detach(1);
     assert_eq!(h.state.floats_on(ClientId(1)).len(), 0);
     assert_eq!(row_message(&h), None);

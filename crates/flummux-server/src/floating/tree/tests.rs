@@ -57,18 +57,32 @@ fn node(nodes: &[Node], item: Item) -> Node {
     *nodes.iter().find(|node| node.item == item).unwrap()
 }
 
+/// The items on the lines of the fixture under `collapsed`.
+fn shown(collapsed: Collapsed) -> Vec<Item> {
+    let nodes = fixture();
+    items(&TreeView::new(collapsed, p(1)).lines(&nodes))
+}
+
+/// The fixture and a view of it on 20 rows that folds by `collapsed` and
+/// has settled on `selected`.
+fn opened(collapsed: Collapsed, selected: Item) -> (Vec<Node>, TreeView) {
+    let nodes = fixture();
+    let mut view = TreeView::new(collapsed, selected);
+    view.settle(&nodes, 20);
+    (nodes, view)
+}
+
 #[test]
 fn nodes_mark_last_siblings_and_children() {
     let nodes = fixture();
-    assert!(node(&nodes, w(1)).last);
-    assert!(!node(&nodes, w(0)).last);
-    assert!(node(&nodes, p(1)).last);
-    assert!(!node(&nodes, p(0)).last);
-    assert!(node(&nodes, s(1)).last);
-    assert!(!node(&nodes, s(0)).last);
-    assert!(!node(&nodes, p(3)).children);
-    assert!(node(&nodes, w(0)).children);
-    assert!(node(&nodes, s(1)).children);
+    let last: Vec<Item> = nodes.iter().filter(|n| n.last).map(|n| n.item).collect();
+    assert_eq!(last, [p(1), w(1), p(2), s(1), w(2), p(3)]);
+    let parents: Vec<Item> = nodes
+        .iter()
+        .filter(|n| n.children)
+        .map(|n| n.item)
+        .collect();
+    assert_eq!(parents, [s(0), w(0), w(1), s(1), w(2)]);
     assert_eq!(node(&nodes, p(2)).parent, Some(w(1)));
 }
 
@@ -82,23 +96,17 @@ fn ids_are_targets_and_kinds_are_depths() {
 
 #[test]
 fn nothing_collapsed_shows_everything() {
-    let nodes = fixture();
-    let view = TreeView::new(Collapsed::Nothing, p(0));
-    assert_eq!(view.lines(&nodes).len(), 9);
+    assert_eq!(shown(Collapsed::Nothing).len(), 9);
 }
 
 #[test]
 fn sessions_collapsed_shows_only_sessions() {
-    let nodes = fixture();
-    let view = TreeView::new(Collapsed::Sessions, p(1));
-    assert_eq!(items(&view.lines(&nodes)), [s(0), s(1)]);
+    assert_eq!(shown(Collapsed::Sessions), [s(0), s(1)]);
 }
 
 #[test]
 fn windows_collapsed_shows_sessions_and_windows() {
-    let nodes = fixture();
-    let view = TreeView::new(Collapsed::Windows, p(1));
-    assert_eq!(items(&view.lines(&nodes)), [s(0), w(0), w(1), s(1), w(2)]);
+    assert_eq!(shown(Collapsed::Windows), [s(0), w(0), w(1), s(1), w(2)]);
 }
 
 #[test]
@@ -114,9 +122,7 @@ fn hidden_selection_settles_on_its_visible_ancestor() {
 
 #[test]
 fn down_and_up_wrap() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Nothing, p(3));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Nothing, p(3));
     assert_eq!(view.press(key("Down"), &nodes, 20), Press::Redraw);
     assert_eq!(view.selected_at(), 0);
     assert_eq!(view.press(key("k"), &nodes, 20), Press::Redraw);
@@ -133,9 +139,7 @@ fn down_and_up_wrap() {
 
 #[test]
 fn left_folds_then_moves_to_parent() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Nothing, w(0));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Nothing, w(0));
     assert_eq!(view.press(key("Left"), &nodes, 20), Press::Redraw);
     assert_eq!(items(&view.lines(&nodes))[..3], [s(0), w(0), w(1)]);
     assert_eq!(selected(&view, &nodes), w(0));
@@ -147,9 +151,7 @@ fn left_folds_then_moves_to_parent() {
 
 #[test]
 fn right_unfolds_a_folded_item() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Sessions, s(0));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Sessions, s(0));
     assert_eq!(view.press(key("l"), &nodes, 20), Press::Redraw);
     assert_eq!(items(&view.lines(&nodes)), [s(0), w(0), w(1), s(1)]);
     view.press(key("Down"), &nodes, 20);
@@ -163,9 +165,7 @@ fn right_unfolds_a_folded_item() {
 
 #[test]
 fn meta_plus_unfolds_all_and_meta_minus_folds_all() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Windows, p(2));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Windows, p(2));
     assert_eq!(view.press(key("M-+"), &nodes, 20), Press::Redraw);
     assert_eq!(view.lines(&nodes).len(), 9);
     assert_eq!(selected(&view, &nodes), w(1));
@@ -180,9 +180,7 @@ fn meta_plus_unfolds_all_and_meta_minus_folds_all() {
 
 #[test]
 fn enter_chooses_the_selected_item() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Nothing, p(1));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Nothing, p(1));
     assert_eq!(view.press(key("Enter"), &nodes, 20), Press::Choose(p(1)));
 }
 
@@ -217,10 +215,8 @@ fn quit_keys_quit() {
 
 #[test]
 fn other_keys_are_ignored() {
-    let nodes = fixture();
     for name in ["x", "F5", "C-j", "M-j", "M-0"] {
-        let mut view = TreeView::new(Collapsed::Nothing, p(1));
-        view.settle(&nodes, 20);
+        let (nodes, mut view) = opened(Collapsed::Nothing, p(1));
         assert_eq!(view.press(key(name), &nodes, 20), Press::Ignored, "{name}");
         assert_eq!(selected(&view, &nodes), p(1));
     }
@@ -228,9 +224,7 @@ fn other_keys_are_ignored() {
 
 #[test]
 fn gone_selection_keeps_its_position() {
-    let nodes = fixture();
-    let mut view = TreeView::new(Collapsed::Nothing, p(2));
-    view.settle(&nodes, 20);
+    let (nodes, mut view) = opened(Collapsed::Nothing, p(2));
     assert_eq!(view.selected_at(), 5);
     let fewer: Vec<Node> = nodes.iter().filter(|n| n.item != p(2)).copied().collect();
     let fewer = nodes_of(&fewer);

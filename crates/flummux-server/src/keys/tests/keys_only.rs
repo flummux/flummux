@@ -10,13 +10,6 @@ fn keys_only() -> PrefixDecoder {
     d
 }
 
-fn root_key(name: &str) -> InputAction {
-    InputAction::Key {
-        key: name.parse().expect("a valid key name"),
-        table: TableId::ROOT,
-    }
-}
-
 #[test]
 fn keys_only_gives_unbound_root_keys_as_keys() {
     let actions = keys_only().feed(b"j\x1b[B", t0(), &table());

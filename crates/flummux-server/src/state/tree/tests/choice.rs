@@ -36,6 +36,14 @@ fn open(h: &mut Harness, actor: Actor, template: Option<&str>) {
     h.run(actor, cmd).unwrap();
 }
 
+/// [`two_sessions`] after client 1 typed `keys` into a tree it opened.
+fn typed_into_a_tree(keys: &[u8]) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = two_sessions(test_config());
+    open(&mut h, human(1), None);
+    h.input(1, keys);
+    (h, rx)
+}
+
 /// What client 1 is attached to and looking at.
 fn looking_at(h: &Harness) -> (SessionId, WindowId, PaneId) {
     let focus = h.state.focus(ClientId(1)).unwrap();
@@ -44,18 +52,14 @@ fn looking_at(h: &Harness) -> (SessionId, WindowId, PaneId) {
 
 #[test]
 fn enter_on_another_window_selects_it() {
-    let (mut h, _rx) = two_sessions(test_config());
-    open(&mut h, human(1), None);
-    h.input(1, b"jj\r");
+    let (h, _rx) = typed_into_a_tree(b"jj\r");
     assert_eq!(trees(&h), 0);
     assert_eq!(looking_at(&h), (SessionId(0), WindowId(1), PaneId(2)));
 }
 
 #[test]
 fn enter_on_a_pane_selects_window_and_pane() {
-    let (mut h, _rx) = two_sessions(test_config());
-    open(&mut h, human(1), None);
-    h.input(1, b"j\r");
+    let (mut h, _rx) = typed_into_a_tree(b"j\r");
     assert_eq!(looking_at(&h), (SessionId(0), WindowId(0), PaneId(1)));
     open(&mut h, human(1), None);
     h.input(1, b"jj\r");
@@ -64,9 +68,7 @@ fn enter_on_a_pane_selects_window_and_pane() {
 
 #[test]
 fn enter_on_another_session_switches_to_it() {
-    let (mut h, _rx) = two_sessions(test_config());
-    open(&mut h, human(1), None);
-    h.input(1, b"jjjjjj\r");
+    let (h, _rx) = typed_into_a_tree(b"jjjjjj\r");
     assert_eq!(looking_at(&h), (SessionId(1), WindowId(2), PaneId(3)));
 }
 
@@ -96,9 +98,7 @@ fn choosing_where_the_client_is_changes_nothing() {
 
 #[test]
 fn a_shortcut_chooses_at_once() {
-    let (mut h, _rx) = two_sessions(test_config());
-    open(&mut h, human(1), None);
-    h.input(1, b"3");
+    let (h, _rx) = typed_into_a_tree(b"3");
     assert_eq!(trees(&h), 0);
     assert_eq!(looking_at(&h), (SessionId(0), WindowId(0), PaneId(1)));
 }

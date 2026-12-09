@@ -90,6 +90,14 @@ fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
     screen
 }
 
+/// Client 1 viewing session `a` with one pane, at 80x24, under a tree it
+/// opened, and the screen painted.
+fn a_tree_on_one_pane() -> (Harness, OutboxReceiver, Painted) {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
+    let screen = painted(&mut h, &mut rx, &[]);
+    (h, rx, screen)
+}
+
 #[test]
 fn the_tree_lists_sessions_windows_and_panes() {
     let (mut h, mut rx) = two_sessions();
@@ -137,8 +145,7 @@ fn simple_border_lines_draw_ascii_glyphs() {
 
 #[test]
 fn a_new_window_shows_in_the_open_tree() {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
-    let mut screen = painted(&mut h, &mut rx, &[]);
+    let (mut h, mut rx, mut screen) = a_tree_on_one_pane();
     assert_eq!(body(&screen)[3], "");
     h.new_window(0, false);
     screen.take(&mut rx, &mut h);
@@ -245,8 +252,7 @@ fn a_narrow_screen_cuts_a_line_without_splitting_a_wide_character() {
 
 #[test]
 fn a_message_shows_over_the_tree() {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
-    let mut screen = painted(&mut h, &mut rx, &[]);
+    let (mut h, mut rx, mut screen) = a_tree_on_one_pane();
     h.state
         .display_message(ClientId(1), "hello".to_owned())
         .unwrap();
