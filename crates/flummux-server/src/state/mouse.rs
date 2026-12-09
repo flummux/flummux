@@ -421,21 +421,22 @@ mod tests {
         while rx.try_recv().is_ok() {}
         h.state.pane_output(P0, b"\x1b[20;1H");
         h.state.render_dirty();
-        h.state.mouse(ClientId(3), event(PRESS, 0, 2));
-        h.state.mouse(ClientId(3), event(RELEASE, 0, 2));
-        let shown = h.typed(0);
+        let click_on_row_2 = |h: &mut Harness| {
+            h.state.mouse(ClientId(3), event(PRESS, 0, 2));
+            h.state.mouse(ClientId(3), event(RELEASE, 0, 2));
+            h.typed(0).swap_remove(0)
+        };
+        let top = b"\x1b[<0;1;3M".to_vec();
         assert_eq!(
-            shown.first().map(Vec::as_slice),
-            Some(&b"\x1b[<0;1;3M"[..]),
+            click_on_row_2(&mut h),
+            top,
             "the panned frame is still queued: the client shows row 0 on top"
         );
         while rx.try_recv().is_ok() {}
-        h.state.mouse(ClientId(3), event(PRESS, 0, 2));
-        let taken = h.typed(0);
         assert_ne!(
-            taken.first().map(Vec::as_slice),
-            Some(&b"\x1b[<0;1;3M"[..]),
-            "once taken, the panned frame places the click: {taken:?}"
+            click_on_row_2(&mut h),
+            top,
+            "once taken, the panned frame places the click"
         );
     }
 
