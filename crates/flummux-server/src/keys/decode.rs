@@ -284,9 +284,12 @@ impl PrefixDecoder {
     /// start of an escape sequence at once would let the rest of it, in the
     /// next read, be decoded as keys of its own and fire a binding. A key
     /// typed straight after the prefix waits as long as it takes: it never
-    /// reaches the pane. A paste is given [`PASTE_IDLE`] from its latest read,
-    /// and the rest of a start bracket held after its `ESC` ended as a key
-    /// is given `escape-time` too.
+    /// reaches the pane. A key whose rest is swallowed, as
+    /// [`PrefixDecoder::discard`] leaves it, is given `escape-time` whatever
+    /// table it began in, since the base table may have changed since. A
+    /// paste is given [`PASTE_IDLE`] from its latest read, and the rest of a
+    /// start bracket held after its `ESC` ended as a key is given
+    /// `escape-time` too.
     fn settle(&mut self, out: &mut Output<'_>) {
         self.partial_due = None;
         if let State::Paste { .. } = self.state {
@@ -297,7 +300,8 @@ impl PrefixDecoder {
             self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             return;
         }
-        if self.table != self.base && self.typed.is_none() {
+        let swallowed = matches!(self.pending, Some(Pending::Swallowed));
+        if self.table != self.base && self.typed.is_none() && !swallowed {
             return;
         }
         match self.state {
