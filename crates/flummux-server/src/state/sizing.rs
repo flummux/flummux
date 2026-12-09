@@ -420,6 +420,18 @@ mod tests {
     }
 
     #[test]
+    fn latest_follows_bytes_held_once_a_reload_hands_them_on() {
+        for (read, used) in [(&b"\x1b"[..], true), (b"\x1b[I", false)] {
+            let (mut h, _outboxes) = latest_used_by_client_1();
+            h.state.input(ClientId(2), read);
+            let config = h.state.config.clone();
+            h.state.apply_config(config);
+            let followed = h.session(0).size == Size::new(100, 10);
+            assert_eq!(followed, used, "{read:?}");
+        }
+    }
+
+    #[test]
     fn manual_never_follows_clients() {
         let (mut h, _outboxes) = viewed_by_two(|o| {
             o.window_size = WindowSize::Manual;

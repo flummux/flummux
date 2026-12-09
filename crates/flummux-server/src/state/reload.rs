@@ -8,6 +8,7 @@ use flummux_protocol::ServerMessage;
 
 use super::{Effect, State};
 use crate::command::{CommandError, Outcome, Requester};
+use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
 use crate::settings::{LoadError, ServerConfig};
 
@@ -158,7 +159,9 @@ impl State {
     /// Runs on `config` from now on. Windows and panes that exist keep their
     /// indices and owners, and every session is fitted to its clients under
     /// the new `window-size`; clients start over with the new keys and
-    /// redraw.
+    /// redraw. Bytes a client's decoder held and hands on are acted on as
+    /// input, and a client whose handed-on input is a use becomes the one
+    /// `window-size = "latest"` follows.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
         for warning in config.warnings() {
             tracing::warn!("{warning}");
@@ -189,10 +192,14 @@ impl State {
         }
         held.sort_unstable_by_key(|(id, _)| *id);
         for (id, actions) in held {
+            if actions.iter().any(InputAction::is_use) {
+                self.mark_used(id);
+            }
             self.clear_message_on_keys(id, &actions);
             if let Err(err) = self.act_on(id, actions) {
                 tracing::warn!(client = %id, "typed input lost on reload: {err}");
             }
+            self.fit_to_latest(id);
         }
     }
 }
