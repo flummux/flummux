@@ -154,6 +154,39 @@ mod tests {
         assert_eq!(h.state.next_deadline(), None, "nothing printed since");
     }
 
+    /// When the window's name is checked, counted from its first output,
+    /// while its pane prints every fifth of [`RENAME_DELAY`] for three
+    /// delays, each step handled as the event loop does: the output, the
+    /// check if it is due, then a render.
+    fn checks_while_printing(h: &mut Harness) -> Vec<Duration> {
+        let start = h.state.now();
+        names_after(h, b"x");
+        let mut checks = Vec::new();
+        for _ in 0..15 {
+            h.clock.advance(RENAME_DELAY / 5);
+            h.state.pane_output(P0, b"x");
+            if h.state
+                .next_deadline()
+                .is_some_and(|due| due <= h.state.now())
+            {
+                h.state.rename_due();
+                checks.push(h.state.now() - start);
+            }
+            h.state.render_dirty();
+        }
+        checks
+    }
+
+    #[test]
+    fn a_window_that_keeps_printing_is_checked_once_every_delay() {
+        let (mut h, _rx) = viewing_running("vim");
+        assert_eq!(
+            checks_while_printing(&mut h),
+            [RENAME_DELAY, RENAME_DELAY * 2, RENAME_DELAY * 3],
+            "more output neither puts a check off nor brings one sooner"
+        );
+    }
+
     #[test]
     fn a_change_of_active_pane_schedules_a_check() {
         let (mut h, _rx) = Harness::viewing_split(&[(0, Axis::LeftRight, true)]);
