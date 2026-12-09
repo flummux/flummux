@@ -57,6 +57,7 @@ pub(super) fn answer(
                 delete,
                 bracket,
                 separator: separator.unwrap_or_else(|| PASTE_SEPARATOR.to_owned()),
+                shown: None,
             }),
         AgentRequest::DeleteBuffer { name } => Ok(Command::DeleteBuffer { name }),
         AgentRequest::ListBuffers => Ok(Command::ListBuffers),

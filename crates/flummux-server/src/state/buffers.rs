@@ -82,6 +82,16 @@ impl State {
         Outcome::BuffersListed { rows }
     }
 
+    /// The text a paste of the buffer `name`, or with no name the newest
+    /// automatic one, types: empty when there is no such buffer.
+    pub(super) fn pasted_text(&self, name: Option<&str>) -> &str {
+        self.buffers
+            .get(name)
+            .ok()
+            .flatten()
+            .map_or("", |buffer| buffer.text.as_str())
+    }
+
     /// Types the paste buffer `name`, or the newest automatic one, into
     /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
     /// bracketed paste markers when `bracket` and the pane's program asked
@@ -137,6 +147,8 @@ impl State {
 }
 
 #[cfg(test)]
+mod confirm_tests;
+#[cfg(test)]
 mod policy_tests;
 
 #[cfg(test)]
@@ -144,10 +156,26 @@ pub(super) mod tests {
     use flummux_config::{InputMode, SetClipboard};
     use flummux_protocol::{ServerMessage, Size};
 
-    use super::super::harness::{Harness, INPUT_BACKLOG, P0, PaneId, Policy, agent, drain, human};
+    use super::super::harness::{
+        Harness, INPUT_BACKLOG, P0, P1, PaneId, Policy, agent, drain, human,
+    };
     use crate::command::{BufferRow, Command, CommandError, CommandKind, Outcome};
     use crate::model::ClientId;
     use crate::testing::config_from;
+
+    /// A person's session `$0` with its pane `%0`, and agent 1's own pane
+    /// `%1` split off it, under `policy`.
+    pub(super) fn agent_pane_under(policy: Policy) -> Harness {
+        let mut h = Harness::with_session();
+        assert_eq!(h.agent_split(1, 0), P1);
+        h.state.config.policy = policy;
+        h
+    }
+
+    /// The default policy with `buffer.read` in `[agents] request`.
+    pub(super) fn requesting_buffer_read() -> Policy {
+        config_from("[agents]\nrequest = [\"buffer.read\"]\n").policy
+    }
 
     /// `set-buffer`, appending when `append`, and with `-w` from client
     /// `copy_to` when it is given.
@@ -165,7 +193,7 @@ pub(super) mod tests {
         }
     }
 
-    pub(super) fn set(name: Option<&str>, text: &str) -> Command {
+    pub(in crate::state) fn set(name: Option<&str>, text: &str) -> Command {
         writing(name, text, false, None)
     }
 
@@ -181,10 +209,11 @@ pub(super) mod tests {
             delete,
             bracket,
             separator: "\r".to_owned(),
+            shown: None,
         }
     }
 
-    pub(super) fn paste(pane: u32, name: Option<&str>, delete: bool) -> Command {
+    pub(in crate::state) fn paste(pane: u32, name: Option<&str>, delete: bool) -> Command {
         pasting(pane, name, delete, false)
     }
 
@@ -251,6 +280,7 @@ pub(super) mod tests {
             delete: false,
             bracket: false,
             separator: ", ".into(),
+            shown: None,
         };
         h.run(human(1), cmd).unwrap();
         assert_eq!(h.typed(0).concat(), b"a, b");
@@ -334,6 +364,7 @@ pub(super) mod tests {
             delete: true,
             bracket: false,
             separator: "x".repeat(INPUT_BACKLOG),
+            shown: None,
         };
         assert_refused_as_busy(&mut h, huge);
     }

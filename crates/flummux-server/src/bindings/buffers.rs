@@ -88,6 +88,7 @@ impl BufferBinding {
                 delete: *delete,
                 bracket: *bracket,
                 separator: separator.as_deref().unwrap_or(PASTE_SEPARATOR).to_owned(),
+                shown: None,
             },
         };
         Some(command)

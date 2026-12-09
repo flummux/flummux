@@ -310,6 +310,7 @@ mod tests {
                     delete: true,
                     bracket: true,
                     separator: "\r".into(),
+                    shown: None,
                 },
                 Some("%2"),
             ),

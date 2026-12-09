@@ -165,7 +165,8 @@ pub enum Outcome {
 /// the order they are checked.
 #[derive(Debug)]
 pub struct Ask {
-    /// The command, as the actor asked for it.
+    /// The command, as the actor asked for it, except that a paste names
+    /// the buffer it would type and carries that buffer's text in `shown`.
     pub(crate) command: Command,
     /// The kinds whose check asked, in check order, without repeats.
     pub(crate) kinds: Vec<CommandKind>,

@@ -472,14 +472,26 @@ fn rows_setting_buffers() -> Vec<Row> {
     ]
 }
 
-fn rows_using_buffers() -> Vec<Row> {
-    let paste = |pane, name: Option<&str>, delete, bracket, separator: &str| Command::PasteBuffer {
+/// `paste-buffer` of `name` into `pane`, which the person was shown typing
+/// `shown`; with `None`, a paste nobody was asked about.
+fn paste(
+    pane: PaneId,
+    name: Option<&str>,
+    (delete, bracket): (bool, bool),
+    separator: &str,
+    shown: Option<&str>,
+) -> Command {
+    Command::PasteBuffer {
         pane,
         name: name.map(str::to_owned),
         delete,
         bracket,
         separator: separator.to_owned(),
-    };
+        shown: shown.map(str::to_owned),
+    }
+}
+
+fn rows_using_buffers() -> Vec<Row> {
     vec![
         (
             Command::DeleteBuffer {
@@ -495,16 +507,38 @@ fn rows_using_buffers() -> Vec<Row> {
         ),
         (Command::ListBuffers, vec![], "list-buffers"),
         (
-            paste(P1, Some("n"), true, true, "\r"),
+            paste(P1, Some("n"), (true, true), "\r", Some("ls\n")),
             vec![CommandKind::BufferRead, CommandKind::BufferWrite],
-            "paste-buffer %1 (vim): \"n\", each newline as \"^M\", bracketed if the program asks, then deletes it, and needs buffer.read, and needs buffer.write",
+            "paste-buffer %1 (vim): \"n\", holding \"ls^J\", each newline as \"^M\", bracketed if the program asks, then deletes it, and needs buffer.read, and needs buffer.write",
         ),
         (
-            paste(P0, None, false, false, "\n"),
+            paste(P0, None, (false, false), "\n", Some("")),
             vec![],
-            "paste-buffer %0 (zsh): the newest automatic buffer, each newline as \"^J\"",
+            "paste-buffer %0 (zsh): the newest automatic buffer, holding nothing, each newline as \"^J\"",
+        ),
+        (
+            paste(P0, Some("gone"), (false, false), "\r", None),
+            vec![],
+            "paste-buffer %0 (zsh): \"gone\", holding nothing, each newline as \"^M\"",
         ),
     ]
+}
+
+#[test]
+fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
+    let mut h = setup();
+    let set = Command::SetBuffer {
+        name: Some("n".into()),
+        text: "ls\n".into(),
+        append: false,
+        clipboard: None,
+    };
+    h.run(human(0), set).unwrap();
+    let pasted = paste(P0, Some("n"), (false, false), "\r", None);
+    assert_eq!(
+        described(&h, &pasted, &[]),
+        "paste-buffer %0 (zsh): \"n\", holding \"ls^J\", each newline as \"^M\""
+    );
 }
 
 #[test]

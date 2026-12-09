@@ -106,9 +106,9 @@ By default:
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, puts a prompt on the client you used last. It names the
   agent and the whole action, never cut: what it types, the command it runs
-  and any name or text it carries. A `paste-buffer` prompt is the exception:
-  it names the buffer, not the text in it, and the agent can change a buffer
-  it wrote while the prompt waits. `y` allows that action once. An action too
+  and any name or text it carries. A `paste-buffer` prompt shows the text it
+  types, and the paste is refused if its buffer holds anything else by the
+  time you answer. `y` allows that action once. An action too
   long to show in full in a prompt, or a prompt that does not fit your
   screen, is refused without asking. `n` or Escape refuses it, and so does no
   answer within `[agents] confirm-timeout`, timed from when the prompt shows.

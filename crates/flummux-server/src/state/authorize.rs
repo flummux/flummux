@@ -47,13 +47,15 @@ impl Confirmed {
 impl State {
     /// Runs each of `confirmed`'s commands in order, as its agent, through
     /// the same path as [`Self::dispatch`]. Every check is made again: an ask
-    /// is let through only for a kind the person was asked about.
+    /// is let through only for a kind the person was asked about, and a paste
+    /// only while its buffer holds the text the person was shown.
     ///
     /// # Errors
     ///
     /// The first command's error, which stops the rest:
-    /// [`CommandError::Denied`] if the policy now refuses it, or if it asks
-    /// about a kind the person was not asked about, and any error
+    /// [`CommandError::Denied`] if the policy now refuses it, if it asks
+    /// about a kind the person was not asked about, or if it is a paste
+    /// whose buffer changed since the person was asked, and any error
     /// [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
@@ -73,14 +75,17 @@ impl State {
     }
 
     /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
-    /// every ask let through only if `grant` names its kind.
+    /// every ask let through only if `grant` names its kind, and a paste a
+    /// person was asked about only while its buffer holds what they were
+    /// shown.
     ///
     /// # Errors
     ///
-    /// [`Self::authorize`]'s denial; with no grant,
-    /// [`CommandError::NeedsConfirmation`] if any check asked; with one,
-    /// [`CommandError::Denied`] for the first kind that asked and the grant
-    /// does not name.
+    /// [`Self::authorize`]'s denial; then [`CommandError::Denied`] for a
+    /// paste whose buffer changed since the person was asked; with no grant,
+    /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
+    /// if any check asked; with one, [`CommandError::Denied`] for the first
+    /// kind that asked and the grant does not name.
     pub(super) fn permit(
         &self,
         actor: &Actor,
@@ -88,21 +93,48 @@ impl State {
         grant: Option<Grant<'_>>,
     ) -> Result<(), CommandError> {
         let asked = self.authorize(actor, cmd)?;
+        self.check_shown(cmd)?;
         if asked.is_empty() {
             return Ok(());
         }
         let Some(grant) = grant else {
             return Err(CommandError::NeedsConfirmation(Box::new(Ask {
-                command: cmd.clone(),
+                command: self.as_asked(cmd),
                 kinds: asked,
             })));
         };
         match asked.into_iter().find(|kind| !grant.kinds.contains(kind)) {
-            Some(kind) => Err(CommandError::Denied(Denied {
-                kind,
-                reason: CHANGED,
-            })),
+            Some(kind) => Err(changed(kind)),
             None => Ok(()),
+        }
+    }
+
+    /// `cmd` as a person is asked about it. A paste names the buffer it
+    /// would type now and carries that buffer's text in `shown`, so that
+    /// the prompt shows what is typed and the paste is refused if the buffer
+    /// changes before the person answers. Any other command is as it is.
+    fn as_asked(&self, cmd: &Command) -> Command {
+        let mut asked = cmd.clone();
+        if let Command::PasteBuffer { name, shown, .. } = &mut asked {
+            let buffer = self.buffers.get(name.as_deref()).ok().flatten();
+            if let Some(buffer) = buffer {
+                *name = Some(buffer.name.clone());
+            }
+            *shown = Some(buffer.map_or_else(String::new, |buffer| buffer.text.clone()));
+        }
+        asked
+    }
+
+    /// Refuses a paste a person was asked about when its buffer no longer
+    /// holds the text they were shown.
+    fn check_shown(&self, cmd: &Command) -> Result<(), CommandError> {
+        match cmd {
+            Command::PasteBuffer {
+                name,
+                shown: Some(shown),
+                ..
+            } if self.pasted_text(name.as_deref()) != shown => Err(changed(cmd.kind())),
+            _ => Ok(()),
         }
     }
 
@@ -323,6 +355,15 @@ impl State {
     }
 }
 
+/// The denial of `kind` for a command that is no longer what the person
+/// confirmed.
+fn changed(kind: CommandKind) -> CommandError {
+    CommandError::Denied(Denied {
+        kind,
+        reason: CHANGED,
+    })
+}
+
 /// The agent that created every one of `panes`; unowned when there are none,
 /// a person created one, or two agents did.
 fn sole_owner<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> PaneOwner {
@@ -334,7 +375,7 @@ fn sole_owner<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> PaneOwner {
 mod tests {
     use flummux_protocol::Size;
 
-    use super::super::harness::{Harness, INPUT_BACKLOG, P0, WindowId, agent, human};
+    use super::super::harness::{Harness, INPUT_BACKLOG, P0, WindowId, agent, asked, human};
     use super::*;
     use crate::command::{Axis, CommandKind, Outcome};
     use crate::model::ClientId;
@@ -378,14 +419,6 @@ mod tests {
     /// `kinds`.
     fn grant(commands: Vec<Command>, kinds: Vec<CommandKind>) -> Confirmed {
         Confirmed::new(agent(1), commands, kinds, ClientId(1))
-    }
-
-    /// The ask `result` must be.
-    fn asked(result: Result<Outcome, CommandError>) -> Ask {
-        match result {
-            Err(CommandError::NeedsConfirmation(ask)) => *ask,
-            other => panic!("expected an ask, got {other:?}"),
-        }
     }
 
     /// Asserts `result` asks about `kill_p0` for `pane.kill` alone.

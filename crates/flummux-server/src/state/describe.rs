@@ -124,6 +124,18 @@ impl State {
                 format!(" to {}", self.pane_choice(*origin, *target))
             }
             Command::ZoomPane { .. } => TOGGLES_ZOOM.to_owned(),
+            Command::PasteBuffer {
+                name,
+                delete,
+                bracket,
+                separator,
+                shown,
+                ..
+            } => {
+                let name = name.as_deref();
+                let text = shown.as_deref().unwrap_or_else(|| self.pasted_text(name));
+                pasting(name, text, *delete, *bracket, separator)
+            }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
     }
@@ -211,13 +223,10 @@ fn arguments(cmd: &Command) -> Option<String> {
     Some(text)
 }
 
-/// What a paste buffer command carries, in words: the buffer it uses, the
-/// text it writes and how it pastes; `None` for any other command.
+/// What a set, rename or delete of a paste buffer carries, in words: the
+/// buffer it uses and the text it writes; `None` for any other command.
 fn buffer_detail(cmd: &Command) -> Option<String> {
-    let which = |name: &Option<String>| {
-        name.as_deref()
-            .map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
-    };
+    let which = |name: &Option<String>| which_buffer(name.as_deref());
     let text = match cmd {
         Command::SetBuffer {
             name,
@@ -241,28 +250,36 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
             format!(" {}: renames it to {}", which(name), quoted(new_name))
         }
         Command::DeleteBuffer { name } => format!(" {}", which(name)),
-        Command::PasteBuffer {
-            name,
-            delete,
-            bracket,
-            separator,
-            ..
-        } => {
-            let bracketed = if *bracket {
-                ", bracketed if the program asks"
-            } else {
-                ""
-            };
-            let deletes = if *delete { ", then deletes it" } else { "" };
-            let newline = quoted(separator);
-            format!(
-                ": {}, each newline as {newline}{bracketed}{deletes}",
-                which(name)
-            )
-        }
         _ => return None,
     };
     Some(text)
+}
+
+/// `: {buffer}, holding {text}` for a paste of the buffer `name` that types
+/// `text`, then how it types each newline, whether it brackets the paste
+/// and whether it deletes the buffer.
+fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separator: &str) -> String {
+    let held = if text.is_empty() {
+        "nothing".to_owned()
+    } else {
+        quoted(text)
+    };
+    let bracketed = if bracket {
+        ", bracketed if the program asks"
+    } else {
+        ""
+    };
+    let deletes = if delete { ", then deletes it" } else { "" };
+    format!(
+        ": {}, holding {held}, each newline as {}{bracketed}{deletes}",
+        which_buffer(name),
+        quoted(separator)
+    )
+}
+
+/// The buffer `name`, quoted, or with no name the newest automatic one.
+fn which_buffer(name: Option<&str>) -> String {
+    name.map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
 }
 
 /// Whether `cmd` also makes what it creates or moves the active one.

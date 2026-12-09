@@ -374,6 +374,7 @@ impl State {
                 delete,
                 bracket,
                 separator,
+                shown: _,
             } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
         }
     }

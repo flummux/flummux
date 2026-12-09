@@ -429,6 +429,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
         delete: true,
         bracket: true,
         separator: separator.to_owned(),
+        shown: None,
     };
     let cli = Requester::Cli(ClientId(9));
     let cases = [

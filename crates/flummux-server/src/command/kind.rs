@@ -415,6 +415,7 @@ mod tests {
                     delete: false,
                     bracket: true,
                     separator: "\r".into(),
+                    shown: None,
                 },
                 CommandKind::SendInput,
             ),

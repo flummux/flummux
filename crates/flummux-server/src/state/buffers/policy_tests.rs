@@ -4,17 +4,19 @@
 
 use flummux_config::InputMode;
 
-use super::super::harness::{Harness, INPUT_BACKLOG, P1, Policy, agent, denied_kind, drain, human};
-use super::tests::{bracketed, clipboards, copied, list, names, paste, set, writing};
-use crate::command::{Command, CommandError, CommandKind, Outcome};
-use crate::testing::config_from;
+use super::super::harness::{
+    Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, drain, human,
+};
+use super::tests::{
+    agent_pane_under, bracketed, clipboards, copied, list, names, paste, requesting_buffer_read,
+    set, writing,
+};
+use crate::command::{Command, CommandKind, Outcome};
 
 /// A person's session `$0` with its pane `%0`, and agent 1's own pane `%1`
-/// split off it.
+/// split off it, under the default policy.
 fn with_agent_pane() -> Harness {
-    let mut h = Harness::with_session();
-    assert_eq!(h.agent_split(1, 0), P1);
-    h
+    agent_pane_under(Policy::safe())
 }
 
 /// Lets agents run `kinds` from now on.
@@ -256,15 +258,9 @@ fn agent_clipboard_is_dangerous() {
 
 #[test]
 fn request_rule_asks_with_the_side_kind() {
-    let config = config_from("[agents]\nrequest = [\"buffer.read\"]\n");
-    let mut h = Harness::configured(config, INPUT_BACKLOG);
-    h.create(None);
-    h.agent_split(1, 0);
+    let mut h = agent_pane_under(requesting_buffer_read());
     h.run(agent(1), set(Some("mine"), "x")).unwrap();
-    let ask = match h.run(agent(1), paste(1, Some("mine"), true)) {
-        Err(CommandError::NeedsConfirmation(ask)) => *ask,
-        other => panic!("expected an ask, got {other:?}"),
-    };
+    let ask = asked(h.run(agent(1), paste(1, Some("mine"), true)));
     assert_eq!(ask.kinds, [CommandKind::BufferRead]);
     let line = h.state.describe(&ask.command, &ask.kinds);
     assert!(

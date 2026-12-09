@@ -826,7 +826,11 @@ killing a session.
   and paste it into its own pane but cannot read a person's (it may hold a
   password) or choose what the person pastes next. `paste-buffer` is
   `pane.input`, governed by `input` like any typing, with `buffer.read` on the
-  buffer (and `buffer.write` with `-d`) checked beside it. `set-buffer -w`
+  buffer (and `buffer.write` with `-d`) checked beside it. A paste the
+  person is asked about carries the buffer it would type and that buffer's
+  text, so its prompt shows what is typed, and it is refused if the buffer
+  holds anything else when it runs, so an agent cannot get a yes for one
+  text and type another. `set-buffer -w`
   also needs `client.clipboard`, since the system clipboard reaches every
   program on the person's machine. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,
