@@ -370,7 +370,8 @@ a command line:
 | `switch-client -T TABLE` (`switchc`) | Look up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). `-T` is required. Only for keys: it is refused from the command line. Unbound by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
-bind them with `[bindings]`. The last five are reads. They answer to the
+bind them with `[bindings]`. The five from `list-sessions` to
+`capture-pane` are reads. They answer to the
 command line (four print, and `has-session` answers by its exit status), so
 they are for `flummux <command line>` only: a key bound to one, in either
 branch of an `if-pane-command` too, is an error and the config does not load
