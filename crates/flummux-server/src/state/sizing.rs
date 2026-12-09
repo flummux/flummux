@@ -24,9 +24,10 @@ enum Resize {
 /// Hands `pane` the new `size` and commits it, so the screen and the PTY
 /// never disagree. The size travels apart from the pane's input, so it is
 /// never held back by input the pane has not read, and sending it never
-/// waits.
+/// waits. A dead pane's screen is resized whether or not anything still
+/// takes its sizes: a respawn that could not start leaves none to.
 fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
-    if pane.handle.size.send(size).is_err() {
+    if pane.handle.size.send(size).is_err() && !pane.is_dead() {
         tracing::debug!(pane = %pane.id, "pane is gone; not resizing");
         return Resize::Gone;
     }

@@ -400,6 +400,19 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_kept_dead_by_a_failed_respawn_still_follows_its_layout() {
+        let (mut h, _rx) = dead_split("on");
+        h.holding_starts();
+        assert!(h.run(human(1), respawn(P1, false)).is_ok());
+        assert!(!h.fail(P1));
+        assert!(h.resize(1, Size::new(40, 10)).is_ok());
+        h.settle();
+        let fitted = h.window_of(1).layout.rect_of(P1).map(|rect| rect.size());
+        assert_eq!(Some(h.pane(1).size), fitted);
+        assert_eq!(Some(h.pane(1).screen.snapshot().size), fitted);
+    }
+
+    #[test]
     fn a_failed_start_after_a_kill_respawn_keeps_the_pane_whatever_remain_on_exit_says() {
         let (mut h, _rx) = viewing_remaining("off", "");
         assert_eq!(h.split(0, Axis::LeftRight, false), P1);
