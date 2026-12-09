@@ -677,6 +677,21 @@ fn prefix_c_warns_new_window() {
 }
 
 #[test]
+fn prefix_bracket_warns_copy_mode() {
+    let keys = build("[", vec![]).expect("valid");
+    assert_eq!(
+        bound(&keys, "["),
+        Some(Binding::SendPrefix { second: false })
+    );
+    assert_eq!(
+        keys.warnings(),
+        [
+            r#"prefix "[" is also the default key of [actions] copy-mode, so pressing it twice sends the prefix; set [actions] copy-mode to keep it"#
+        ]
+    );
+}
+
+#[test]
 fn user_binding_beats_send_prefix_default() {
     let config =
         flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")

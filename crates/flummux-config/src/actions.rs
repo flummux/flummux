@@ -231,7 +231,6 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
             false,
             &["w"],
         ),
-        Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
         Entry::new("copy-mode", None, "copy-mode", false, &["["]),
         Entry::new(
             "copy-mode",
@@ -240,6 +239,7 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
             false,
             &["PPage"],
         ),
+        Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
 }
@@ -471,9 +471,9 @@ mod tests {
             row("q", "display-panes", false),
             row("s", "choose-tree -s", false),
             row("w", "choose-tree -w", false),
-            row("C-b", "send-prefix", false),
             row("[", "copy-mode", false),
             row("PPage", "copy-mode -u", false),
+            row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);
     }
