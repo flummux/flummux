@@ -326,6 +326,23 @@ pub enum AgentRequest {
         /// (tmux `-U`).
         down: bool,
     },
+    /// Starts a new process in a pane, as tmux's `respawn-pane` does, on a
+    /// fresh screen at the pane's size. Answered `Done` once the process has
+    /// started, or with why it could not start. A pane whose process still
+    /// runs is refused unless `kill` is set.
+    RespawnPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// Whether a process still running in the pane is hung up first; the
+        /// new one starts once it has exited.
+        kill: bool,
+        /// Program and arguments, run without a shell; the pane's last command
+        /// when `None`.
+        command: Option<Vec<String>>,
+        /// Working directory, an absolute path; the pane's last one when
+        /// `None`.
+        cwd: Option<PathBuf>,
+    },
 }
 
 /// One of tmux's preset layouts, in the order `next-layout` visits them.
@@ -635,6 +652,15 @@ pub struct PaneInfo {
     /// That agent's label while it is connected; `None` once it has gone, or
     /// for a person's pane.
     pub agent_label: Option<String>,
+    /// Whether its process has exited and `remain-on-exit` kept it (tmux
+    /// `pane_dead`).
+    pub dead: bool,
+    /// The status its process exited with, when it is dead and exited
+    /// (tmux `pane_dead_status`).
+    pub dead_status: Option<i32>,
+    /// The signal that killed its process, when it is dead and was killed
+    /// (tmux `pane_dead_signal`).
+    pub dead_signal: Option<i32>,
 }
 
 #[cfg(test)]
@@ -983,6 +1009,29 @@ mod tests {
         }
     }
 
+    fn respawn_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::RespawnPane {
+                    pane: Some(2),
+                    kill: true,
+                    command: Some(argv(&["make", "test"])),
+                    cwd: Some("/srv".into()),
+                },
+                b"\x22\x01\x02\x01\x01\x02\x04make\x04test\x01\x04/srv",
+            ),
+            (
+                AgentRequest::RespawnPane {
+                    pane: None,
+                    kill: false,
+                    command: None,
+                    cwd: None,
+                },
+                b"\x22\x00\x00\x00\x00",
+            ),
+        ]
+    }
+
     #[test]
     fn wait_bounds_are_pinned() {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
@@ -1001,6 +1050,7 @@ mod tests {
             wait_and_cancel_requests(),
             join_requests(),
             arrange_requests(),
+            respawn_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");
@@ -1052,8 +1102,7 @@ mod tests {
         ]
     }
 
-    #[test]
-    fn new_reply_encodings_are_frozen() {
+    fn pane_replies() -> Table<AgentReply> {
         let pane = PaneInfo {
             id: 3,
             window: 1,
@@ -1066,6 +1115,9 @@ mod tests {
             history: 0,
             agent: Some(7),
             agent_label: Some("cc".into()),
+            dead: false,
+            dead_status: None,
+            dead_signal: None,
         };
         let bare = PaneInfo {
             title: String::new(),
@@ -1075,7 +1127,38 @@ mod tests {
             agent_label: None,
             ..pane.clone()
         };
-        let table: Vec<(AgentReply, &[u8])> = vec![
+        let exited = PaneInfo {
+            dead: true,
+            dead_status: Some(3),
+            ..bare.clone()
+        };
+        let killed = PaneInfo {
+            dead: true,
+            dead_signal: Some(9),
+            ..bare.clone()
+        };
+        vec![
+            (
+                AgentReply::Panes { panes: vec![pane] },
+                b"\x07\x01\x03\x01\x00\x01\x50\x18\x01t\x01\x03vim\x01\xac\x02\x00\x01\x07\x01\x02cc\x00\x00\x00",
+            ),
+            (
+                AgentReply::Panes { panes: vec![bare] },
+                b"\x07\x01\x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+            ),
+            (
+                AgentReply::Panes {
+                    panes: vec![exited, killed],
+                },
+                b"\x07\x02\x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00\x01\x01\x06\x00\
+                  \x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00\x01\x00\x01\x12",
+            ),
+        ]
+    }
+
+    #[test]
+    fn new_reply_encodings_are_frozen() {
+        let table: Table<AgentReply> = vec![
             (AgentReply::Done, b"\x01"),
             (
                 AgentReply::SessionCreated {
@@ -1116,16 +1199,9 @@ mod tests {
                 },
                 b"\x06\x01\x01\x00\x00\x02sh\x01\x00\x02\x50\x18",
             ),
-            (
-                AgentReply::Panes { panes: vec![pane] },
-                b"\x07\x01\x03\x01\x00\x01\x50\x18\x01t\x01\x03vim\x01\xac\x02\x00\x01\x07\x01\x02cc",
-            ),
-            (
-                AgentReply::Panes { panes: vec![bare] },
-                b"\x07\x01\x03\x01\x00\x01\x50\x18\x00\x00\x00\x00\x00\x00",
-            ),
         ];
-        for (reply, expected) in table.into_iter().chain(waited_replies()) {
+        let tables = [table, pane_replies(), waited_replies()];
+        for (reply, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&reply), expected, "{reply:?}");
         }
     }

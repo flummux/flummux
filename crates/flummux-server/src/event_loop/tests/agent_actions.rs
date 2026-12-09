@@ -11,6 +11,7 @@ use super::agent::{Scene, agent};
 use super::wire::Wire;
 use super::*;
 use crate::pty::SpawnError;
+use crate::testing::config_from;
 
 /// Why an agent may not resize, zoom, scroll, break or join another's pane.
 const CHANGE: &str =
@@ -24,6 +25,9 @@ const CLOSE_ALL: &str = "agents may not close a session or window with a pane th
 /// Why an agent may not rename a session or window with another's pane.
 const RENAME_ALL: &str = "agents may not rename a session or window with a pane they did not \
                           create unless allowed in [agents] allow";
+/// Why an agent may not start a program in another's pane.
+const RESPAWN: &str =
+    "agents may not start a program in a pane they did not create unless allowed in [agents] allow";
 /// Why an agent may not move the focus.
 const FOCUS: &str = "agents may not move a human's focus unless allowed in [agents] allow";
 /// Why an agent may not show a message to a client.
@@ -62,7 +66,12 @@ struct Stage {
 impl Stage {
     /// Sets the scene under the `[agents]` lines `agents`.
     fn new(agents: &str) -> Stage {
-        let mut wire = Wire::with_agents(agents, INPUT_BACKLOG, 2);
+        Stage::configured(&format!("[agents]\n{agents}\n"))
+    }
+
+    /// Sets the scene under the configuration `toml`.
+    fn configured(toml: &str) -> Stage {
+        let mut wire = Wire::connect(config_from(toml), INPUT_BACKLOG, 2);
         wire.request(PERSON, new_session(true));
         wire.state.start_queued_panes();
         wire.hello(AGENT, Some(0));
@@ -129,6 +138,17 @@ fn split_of(pane: Option<u32>, cwd: Option<PathBuf>) -> AgentRequest {
         command: None,
         cwd,
         focus: false,
+    }
+}
+
+/// A `RespawnPane` request of `pane` that runs its last command again, in
+/// `cwd` when given.
+fn respawn_of(pane: u32, cwd: Option<PathBuf>) -> AgentRequest {
+    AgentRequest::RespawnPane {
+        pane: Some(pane),
+        kill: false,
+        command: None,
+        cwd,
     }
 }
 
@@ -635,6 +655,69 @@ async fn new_session_and_new_window_answer_once_started_with_real_ids() {
     assert!(why.starts_with("%3 did not start: "), "{why}");
 }
 
+/// The scene under `remain-on-exit = "on"` and the `[agents]` lines
+/// `agents`, with the processes of the person's `%0` and the agent's `%2`
+/// exited.
+fn dead_stage(agents: &str) -> Stage {
+    let mut w = Stage::configured(&format!(
+        "[options]\nremain-on-exit = \"on\"\n[agents]\n{agents}\n"
+    ));
+    for pane in [0, 2] {
+        w.wire.state.handle(process_exit(PaneId(pane)));
+    }
+    w
+}
+
+#[test]
+fn an_agent_respawns_its_own_dead_pane_once_the_start_runs() {
+    let mut w = dead_stage("");
+    let id = w.take_id();
+    let request = respawn_of(2, None);
+    w.wire
+        .request(AGENT, ClientMessage::AgentRequest { id, request });
+    assert_eq!(w.wire.queued(AGENT), [], "answered before the start");
+    let before = w.wire.started();
+    w.wire.state.start_queued_panes();
+    assert_eq!(w.wire.started(), before + 1);
+    assert_eq!(w.wire.queued(AGENT), [answered(id, Ok(AgentReply::Done))]);
+    let denied = Err(format!("pane.respawn denied: {RESPAWN}"));
+    assert_eq!(w.ask(respawn_of(0, None)), denied, "a person's pane");
+    let mut allowed = dead_stage("allow = [\"pane.respawn\"]");
+    assert_eq!(allowed.ask(respawn_of(0, None)), Ok(AgentReply::Done));
+}
+
+/// Each pane's id, whether it is dead and how its process ended, as the
+/// agent's `list-panes` gives them, in the order of the ids.
+fn dead_rows(w: &mut Stage) -> Vec<(u32, bool, Option<i32>, Option<i32>)> {
+    let scope = PanesOf::All;
+    let Ok(AgentReply::Panes { panes }) = w.ask(AgentRequest::ListPanes { scope }) else {
+        panic!("list-panes was not answered with panes");
+    };
+    let mut rows: Vec<_> = panes
+        .iter()
+        .map(|p| (p.id, p.dead, p.dead_status, p.dead_signal))
+        .collect();
+    rows.sort_unstable();
+    rows
+}
+
+#[test]
+fn listings_say_whether_a_pane_is_dead_and_how_its_process_ended() {
+    let mut w = dead_stage("");
+    let rows = [
+        (0, true, Some(0), None),
+        (1, false, None, None),
+        (2, true, Some(0), None),
+    ];
+    assert_eq!(dead_rows(&mut w), rows);
+    let killed = PaneEvent::Exited {
+        pane: PaneId(1),
+        exit: PaneExit::Signal(9),
+    };
+    w.wire.state.handle(StateMsg::Pane(killed));
+    assert_eq!(dead_rows(&mut w)[1], (1, true, None, Some(9)));
+}
+
 #[test]
 fn kill_server_answers_done_before_the_server_stops() {
     let mut w = Stage::new("allow = [\"server.kill\"]");
@@ -688,6 +771,7 @@ fn agent_strings_and_numbers_are_checked_at_the_boundary() {
         (new_session_of(None, None, rel()), relative()),
         (new_window_of(Some(1), rel()), relative()),
         (split_of(Some(1), rel()), relative()),
+        (respawn_of(2, rel()), relative()),
         (scroll(i32::MIN), done()),
         (scroll(i32::MAX), done()),
         (
