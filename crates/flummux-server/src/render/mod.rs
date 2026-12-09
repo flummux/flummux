@@ -10,6 +10,7 @@ mod floating;
 mod glyphs;
 mod highlight;
 mod message;
+mod numbers;
 mod scroll_marker;
 mod style;
 
@@ -23,6 +24,7 @@ pub(crate) use floating::{Panel, lay_out, overlay_float};
 pub(crate) use highlight::PulseOptions;
 pub(crate) use highlight::{PULSE_TICKS, Pulse};
 pub(crate) use message::{MESSAGE_STYLE, overlay_message, styled_cells};
+pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
