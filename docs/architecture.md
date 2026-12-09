@@ -106,7 +106,10 @@ and the keys after `C-b s` reach the tree it opened.
 Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
 client's active pane is in copy mode, `State::base_table` makes the one
 `mode-keys` picks the decoder's **base table** (the root table while a box is
-shown, since a box takes keys before any binding), which takes the place of
+shown, since a box takes keys before any binding; a `choose-tree` tree is a
+box, and its keys-only decoding makes every key typed without the prefix a
+root key for it, so it comes before the copy table of the pane under it),
+which takes the place of
 the root table: every byte is decoded, a key it does not bind is dropped rather
 than typed, the prefix still wins, and a repeat window
 falls back to it (a one-shot table does not: its unbound key does nothing). The base is set at the start of each decode, and every
@@ -119,8 +122,9 @@ bracket begun under the root table, whose bytes were forwarded as they came,
 keeps the root table until it completes, when the pane has it whole (typed,
 then pasted), or a byte breaks it off; that byte is the first read in the new
 base. A bracket held because its `ESC` was a key has reached nothing, so it
-goes whole to the pane as a paste or whole to the base in force when it is
-given back; once given back it can no longer complete. A bracket whose bytes
+goes whole to the pane as a paste or, once given back, is decoded as if typed
+then, in the base in force and in the state each byte leaves, and can no
+longer complete. A bracket whose bytes
 were read as keys of a copy table is over when that key ends. The cost: copy
 mode entered by a command (the command line, MCP) while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves
