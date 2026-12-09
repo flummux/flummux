@@ -71,6 +71,8 @@ allow-rename = false                 # let programs name their window with ESC k
 set-titles = false                   # set the terminal's title
 set-titles-string = "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
 remain-on-exit = "off"               # off | on | failed | key | failed-key
+bell-action = "any"                  # any | none | current | other
+visual-bell = "off"                  # off | on | both
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -930,6 +932,8 @@ for at least 1 ms, as with `mouse`.
 | `set-titles` | Whether each client's terminal title is set (default `false`) |
 | `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, since with `automatic-rename` on `#{window_name}` follows the active pane's command |
 | `remain-on-exit` | What happens to a pane whose program exits: `off` (default) closes it; `on` and `key` keep it; `failed` and `failed-key` keep it unless the program exited with status 0. A kept pane is *dead*: its screen keeps the program's last output, with `Pane is dead (status N)`, `Pane is dead (signal N)` or `Pane is dead` written on its last row, and it has no process (`pane_pid` and `pane_current_command` are empty, `if-pane-command` matches nothing). It keeps its session alive and counts against its agent's `pane-limit`. Typing into it is refused with `pane %N is dead`; under `key` and `failed-key`, what a person types into it closes it instead (bound keys still run). `respawn-pane` starts a program in it again; `kill-pane` and the other kills close it whatever this says. The value at the moment of the exit decides, and a reload does not close panes already dead |
+| `bell-action` | Which windows' bells reach the session's clients: `any` (default) every window's, `none` no window's, `current` only the active window's, `other` every window's but the active one. However many bells ring, each client is alerted at most once per frame; bells in a session no client is attached to are dropped |
+| `visual-bell` | How a client is alerted: `off` (default) rings its terminal's bell, `on` shows `Bell in current window` or `Bell in window N` on its bottom row for `display-time` instead, `both` does both |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1426,7 +1430,7 @@ sends nothing.
 
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
-- `bell-action`, and status-bar and copy-mode
+- Status-bar and copy-mode
   options (the features are not built)
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,

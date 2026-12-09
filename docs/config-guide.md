@@ -673,7 +673,7 @@ These are deliberately not built yet.
 
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
-- `bell-action`, and status bar and copy-mode
+- Status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - `choose-tree`, the status bar and copy mode arrive in milestone 5.

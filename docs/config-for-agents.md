@@ -101,6 +101,8 @@ TOML. Names are exact.
 | `set-titles` | boolean | `false` | set each client's terminal title from `set-titles-string` |
 | `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, because `#{window_name}` already follows the active pane's command |
 | `remain-on-exit` | string | `"off"` | `off`, `on`, `failed`, `key`, `failed-key`; whether a pane whose program exits stays, dead (`failed`: only when it did not exit with status 0; `key`, `failed-key`: a person's typing then closes it) |
+| `bell-action` | string | `"any"` | `any`, `none`, `current`, `other`; which windows' bells alert the session's clients (`current`: only the active window's; `other`: all but it) |
+| `visual-bell` | string | `"off"` | `off` (ring the terminal), `on` (show `Bell in ...` on the bottom row instead), `both` |
 
 ### `[actions]`
 
@@ -543,7 +545,6 @@ deny = ["pane.zoom"]
 Do not write these. They are errors or do nothing.
 
 - `default-size`, `window-size`, `aggressive-resize`,
-  `bell-action`,
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
