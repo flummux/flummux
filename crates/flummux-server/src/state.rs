@@ -364,26 +364,11 @@ impl State {
             } => self.capture_pane(pane, range, escapes),
             Command::WaitPane { pane, until } => self.wait_pane(pane, until),
 
-            Command::SetBuffer {
-                name,
-                text,
-                append,
-                clipboard,
-                ..
-            } => self.set_buffer(actor, name, text, append, clipboard),
-            Command::RenameBuffer { name, new_name, .. } => {
-                self.rename_buffer(actor, name.as_deref(), &new_name)
-            }
-            Command::DeleteBuffer { name, .. } => self.delete_buffer(name.as_deref()),
-            Command::ListBuffers => Ok(self.list_buffers()),
-            Command::PasteBuffer {
-                pane,
-                name,
-                delete,
-                bracket,
-                separator,
-                ..
-            } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
+            Command::SetBuffer { .. }
+            | Command::RenameBuffer { .. }
+            | Command::DeleteBuffer { .. }
+            | Command::ListBuffers
+            | Command::PasteBuffer { .. } => self.execute_buffer(actor, cmd),
         }
     }
 
