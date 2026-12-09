@@ -1,6 +1,7 @@
 //! Keys decoded while the client's base table is one of copy mode's, which
 //! takes the place of the root table.
 
+use super::paste::pasted;
 use super::*;
 use crate::testing::key_table;
 
@@ -187,6 +188,45 @@ fn the_rest_of_a_start_bracket_begun_under_the_root_is_read_as_keys_of_a_copy_ba
     let (keys, mut d) = escape_forwarded_then_vi();
     assert_eq!(d.feed(b"[", ms(1), &keys), [], "held until it is known");
     assert_eq!(d.expire(ms(20), &keys), [key_in("[", VI)]);
+}
+
+/// [`escape_forwarded_then_vi`], with the bracket's `[` held and then read
+/// as a key of `copy-mode-vi` when its `escape-time` ran out.
+fn bracket_keyed_on_timeout() -> (KeyTable, PrefixDecoder) {
+    let (keys, mut d) = escape_forwarded_then_vi();
+    assert_eq!(d.feed(b"[", ms(1), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), [key_in("[", VI)]);
+    (keys, d)
+}
+
+#[test]
+fn a_start_bracket_read_as_keys_on_a_timeout_still_gives_the_pane_what_it_lacks() {
+    let (keys, mut d) = bracket_keyed_on_timeout();
+    assert_eq!(
+        d.feed(b"200~hi\x1b[201~", ms(21), &keys),
+        [pasted(b"[200~hi\x1b[201~")]
+    );
+}
+
+#[test]
+fn a_start_bracket_withheld_once_stays_withheld_after_the_base_returns_to_the_root() {
+    let (keys, mut d) = bracket_keyed_on_timeout();
+    d.set_base(TableId::ROOT);
+    assert_eq!(d.feed(b"20", ms(21), &keys), [], "held until it is known");
+    assert_eq!(
+        d.feed(b"0~hi\x1b[201~", ms(22), &keys),
+        [pasted(b"[200~hi\x1b[201~")]
+    );
+}
+
+#[test]
+fn a_start_bracket_byte_read_as_a_key_is_not_read_again_when_the_bracket_breaks() {
+    let (keys, mut d) = bracket_keyed_on_timeout();
+    assert_eq!(
+        d.feed(b"2j", ms(21), &keys),
+        [key_in("j", VI)],
+        "the unbound `2` is dropped and `[` is not read twice"
+    );
 }
 
 #[test]
