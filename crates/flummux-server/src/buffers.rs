@@ -292,6 +292,14 @@ fn check_size(bytes: usize) -> Result<(), BufferError> {
     }
 }
 
+/// How many bytes pasting `text` types before any bracketing, each
+/// linefeed counted as `separator`, found without building them. It
+/// saturates rather than overflow.
+pub(crate) fn pasted_len(text: &str, separator: &str) -> usize {
+    let linefeeds = text.bytes().filter(|&byte| byte == b'\n').count();
+    (text.len() - linefeeds).saturating_add(linefeeds.saturating_mul(separator.len()))
+}
+
 /// The bytes that pasting `text` types: each linefeed replaced by
 /// `separator`, and with `bracket` the whole wrapped in the bracketed paste
 /// markers, after every marker inside it is removed, so that the paste
@@ -578,5 +586,22 @@ mod tests {
             b"\x1b[200~ab\x1b[201~"
         );
         assert_eq!(paste_bytes("\x1b[201\n", "~", true), b"\x1b[200~\x1b[201~");
+    }
+
+    #[test]
+    fn pasted_len_counts_each_linefeed_as_the_separator() {
+        assert_eq!(pasted_len("a\nb\n", "\r\n"), 6);
+        assert_eq!(pasted_len("a\nb", ""), 2);
+        assert_eq!(pasted_len("", "xyz"), 0);
+        let lines = "\n".repeat(MAX_BUFFER_BYTES);
+        let separator = "x".repeat(MAX_BUFFER_BYTES);
+        assert_eq!(
+            pasted_len(&lines, &separator),
+            MAX_BUFFER_BYTES * MAX_BUFFER_BYTES
+        );
+        for (text, separator) in [("a\nb\n", "\r"), ("a\nb", ", "), ("é\n", "")] {
+            let built = paste_bytes(text, separator, false).len();
+            assert_eq!(pasted_len(text, separator), built, "{text:?}");
+        }
     }
 }

@@ -6,7 +6,7 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::offer;
-use crate::buffers::paste_bytes;
+use crate::buffers::{paste_bytes, pasted_len};
 use crate::command::{Actor, BufferRow, CommandError, Outcome};
 use crate::model::{ClientId, PaneId};
 use crate::outbox::Delivery;
@@ -86,7 +86,9 @@ impl State {
     /// `pane` as `actor` types, each linefeed as `separator`, and wrapped in
     /// bracketed paste markers when `bracket` and the pane's program asked
     /// for them. With `delete`, deletes the buffer once it is typed. With no
-    /// buffer named and none to paste, nothing happens.
+    /// buffer named and none to paste, nothing happens. A paste longer than
+    /// a pane's input backlog, separators counted, is refused as busy before
+    /// it is built, as typing it would be refused.
     pub(super) fn paste_buffer(
         &mut self,
         actor: &Actor,
@@ -102,6 +104,9 @@ impl State {
         let Some(buffer) = self.buffers.get(name)? else {
             return Ok(Outcome::InputSent);
         };
+        if pasted_len(&buffer.text, separator) > self.input_backlog() {
+            return Err(CommandError::PaneBusy(pane));
+        }
         let bytes = paste_bytes(&buffer.text, separator, bracket && modes.bracketed_paste);
         let pasted = buffer.name.clone();
         let sent = self.type_input(actor, pane, bytes, true)?;
@@ -299,18 +304,38 @@ pub(super) mod tests {
         assert_eq!(names(&mut h), ["keep"]);
     }
 
-    #[test]
-    fn a_busy_pane_refuses_the_paste_and_keeps_the_buffer() {
-        let mut h = Harness::new(Policy::safe(), 4);
-        h.create(None);
-        h.run(human(1), set(None, "too long")).unwrap();
-        let refused = h.run(human(1), paste(0, None, true));
+    /// Runs `cmd`, a paste of `buffer0` into `%0`, as person 1 and checks
+    /// that the pane refused it as busy: nothing typed, the buffer kept.
+    fn assert_refused_as_busy(h: &mut Harness, cmd: Command) {
+        let refused = h.run(human(1), cmd);
         assert!(
             matches!(refused, Err(CommandError::PaneBusy(P0))),
             "{refused:?}"
         );
         assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
-        assert_eq!(names(&mut h), ["buffer0"]);
+        assert_eq!(names(h), ["buffer0"]);
+    }
+
+    #[test]
+    fn a_busy_pane_refuses_the_paste_and_keeps_the_buffer() {
+        let mut h = Harness::new(Policy::safe(), 4);
+        h.create(None);
+        h.run(human(1), set(None, "too long")).unwrap();
+        assert_refused_as_busy(&mut h, paste(0, None, true));
+    }
+
+    #[test]
+    fn a_paste_that_would_outgrow_the_backlog_is_refused_unbuilt() {
+        let mut h = Harness::with_session();
+        h.run(human(1), set(None, &"\n".repeat(1000))).unwrap();
+        let huge = Command::PasteBuffer {
+            pane: P0,
+            name: None,
+            delete: true,
+            bracket: false,
+            separator: "x".repeat(INPUT_BACKLOG),
+        };
+        assert_refused_as_busy(&mut h, huge);
     }
 
     #[test]
