@@ -110,6 +110,10 @@ pub(crate) struct PrefixDecoder {
     pending: Option<Pending>,
     /// What the client did that its callers ask about.
     activity: Activity,
+    /// Whether the next key typed is taken by something that runs no
+    /// binding, as the pane numbers take it: a key typed after the prefix
+    /// then opens no repeat window, so the keys after it need the prefix.
+    next_key_taken: bool,
 }
 
 /// What a client did since its decoder's callers last asked, which they
@@ -173,6 +177,9 @@ impl PrefixDecoder {
         every_byte: bool,
     ) -> (Vec<InputAction>, usize) {
         let (mut actions, expired_switch) = self.expire_checked(now, keys);
+        if actions.iter().any(InputAction::is_typed) {
+            self.next_key_taken = false;
+        }
         if expired_switch {
             return (actions, 0);
         }
@@ -256,6 +263,14 @@ impl PrefixDecoder {
         std::mem::take(&mut self.activity.used)
     }
 
+    /// Says whether the next key typed is taken by something that runs no
+    /// binding, the pane numbers: if it is a key typed after the prefix, it
+    /// opens no repeat window. Callers say so before each read and each
+    /// deadline, since what is on the client's screen changes between them.
+    pub(crate) fn set_next_key_taken(&mut self, taken: bool) {
+        self.next_key_taken = taken;
+    }
+
     /// Whether the prefix was the last key typed and nothing of the key
     /// after it has arrived.
     pub(crate) fn awaits_key_after_prefix(&self) -> bool {
@@ -332,15 +347,6 @@ impl PrefixDecoder {
         let actions = out.finish();
         self.note_use(&actions);
         (actions, switches)
-    }
-
-    /// Ends the repeat window a repeatable key opened, if it is open, so
-    /// that the next key needs the prefix again.
-    pub(crate) fn end_repeat(&mut self) {
-        if let State::Repeat { .. } = self.state {
-            self.state = State::Normal;
-            self.table = TableId::ROOT;
-        }
     }
 
     /// Forgets a half-typed key and any repeat in progress, returning the
@@ -575,13 +581,14 @@ impl PrefixDecoder {
             }
             return;
         }
+        let taken = self.next_key_taken && !out.typed();
         let repeats = out.keys.repeats(table, &key);
         match typed {
             Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, TableId::ROOT),
             Some(typed) if !repeats => out.forward.extend(typed),
             _ => out.key(key, table),
         }
-        if repeats {
+        if repeats && !taken {
             self.state = State::Repeat {
                 until: out.now + out.keys.repeat_time(),
                 table,

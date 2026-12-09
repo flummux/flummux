@@ -92,7 +92,7 @@ impl State {
         client: ClientId,
         actions: &[InputAction],
     ) -> Vec<InputAction> {
-        let typed = actions.iter().any(typed);
+        let typed = actions.iter().any(InputAction::is_typed);
         let shown = self.picker_on_show(client).is_some();
         let Some(entry) = self.clients.get_mut(&client) else {
             return Vec::new();
@@ -107,28 +107,16 @@ impl State {
         forgotten
     }
 
-    /// Ends the repeat window of `client`'s decoder when the key its pane
-    /// numbers take, the first key typed in the read that decoded to
-    /// `actions`, opened it: the last key of the read typed after the
-    /// prefix. The numbers run nothing of that key, so it must not let the
-    /// keys after it skip the prefix. A floating box on the client's screen
-    /// takes that key first, and then the numbers take none.
-    pub(in crate::state) fn picker_ends_repeat(
-        &mut self,
-        client: ClientId,
-        actions: &[InputAction],
-    ) {
-        let after_prefix = |action: &InputAction| matches!(action, InputAction::Key { table, .. } if *table != Table::Root);
-        let mut keys = actions.iter().filter(|action| typed(action));
-        if !keys.next().is_some_and(after_prefix) || keys.any(after_prefix) {
-            return;
-        }
+    /// Tells `client`'s decoder whether the next key typed is its pane
+    /// numbers': they run nothing of that key, so a key typed after the
+    /// prefix must not let the keys after it skip the prefix, in the same
+    /// read or a later one. A floating box on the client's screen takes
+    /// that key first, and then the numbers take none.
+    pub(in crate::state) fn picker_takes_next_key(&mut self, client: ClientId) {
         let shown = self.picker_on_show(client).is_some();
-        if let Some(entry) = self.clients.get_mut(&client)
-            && shown
-            && entry.floats.shown().is_none()
-        {
-            entry.keys.end_repeat();
+        if let Some(entry) = self.clients.get_mut(&client) {
+            let taken = shown && entry.floats.shown().is_none();
+            entry.keys.set_next_key_taken(taken);
         }
     }
 
@@ -156,11 +144,6 @@ impl State {
             self.redraw_client(client);
         }
     }
-}
-
-/// Whether `action` is typed: anything but a mouse or focus report.
-fn typed(action: &InputAction) -> bool {
-    !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_))
 }
 
 /// The digit `action` typed: one ASCII digit forwarded alone, or a digit
@@ -317,19 +300,44 @@ mod tests {
         assert_eq!(windows(&h), 1);
     }
 
+    fn width_of_p0(h: &Harness) -> Option<u16> {
+        h.window_of(0).layout.rect_of(P0).map(|rect| rect.cols)
+    }
+
     #[test]
     fn a_repeatable_key_the_numbers_take_lets_no_key_skip_the_prefix() {
         let ctrl_right = b"\x1b[1;5C";
-        let (mut h, _rx) = numbered("");
-        let width = h.window_of(0).layout.rect_of(P0).map(|rect| rect.cols);
-        press(&mut h, &[b"\x02", &ctrl_right[..]].concat());
+        let taken = [b"\x02", &ctrl_right[..]].concat();
+        let reads = [
+            vec![taken.clone(), ctrl_right.to_vec()],
+            vec![[&taken[..], ctrl_right].concat()],
+        ];
+        for read in reads {
+            let (mut h, _rx) = numbered("");
+            let width = width_of_p0(&h);
+            for bytes in &read {
+                press(&mut h, bytes);
+            }
+            assert!(!numbers_up(&h));
+            assert_eq!(active(&h), P0);
+            assert_eq!(h.typed(0), [ctrl_right.to_vec()], "{read:?}");
+            assert_eq!(width_of_p0(&h), width, "{read:?}");
+        }
+    }
+
+    #[test]
+    fn a_repeatable_key_the_numbers_take_at_its_deadline_lets_no_key_skip_the_prefix() {
+        let bound = "[bindings]\n\"Escape\" = { command = \"resize-pane -R\", repeat = true }\n";
+        let (mut h, _rx) = numbered(bound);
+        let width = width_of_p0(&h);
+        press(&mut h, b"\x02\x1b");
+        assert!(numbers_up(&h), "the Escape waits for its deadline");
+        h.clock.advance(Duration::from_secs(1));
+        h.state.act_on_due_keys();
         assert_closed_without_picking(&mut h);
-        press(&mut h, ctrl_right);
-        assert_eq!(h.typed(0), [ctrl_right.to_vec()]);
-        assert_eq!(
-            h.window_of(0).layout.rect_of(P0).map(|rect| rect.cols),
-            width
-        );
+        press(&mut h, b"\x1b[1;5C");
+        assert_eq!(h.typed(0), [b"\x1b[1;5C".to_vec()]);
+        assert_eq!(width_of_p0(&h), width);
     }
 
     #[test]

@@ -66,6 +66,7 @@ impl State {
         bytes: &[u8],
     ) -> (Vec<InputAction>, usize) {
         let now = self.clock.now();
+        self.picker_takes_next_key(client);
         let (mut actions, used, took_use) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len(), false),
             |entry| {
@@ -81,7 +82,6 @@ impl State {
             self.mark_used(client);
         }
         self.clear_message_on_keys(client, &actions);
-        self.picker_ends_repeat(client, &actions);
         let forgotten = self.picker_takes_prefix(client, &actions);
         actions.extend(forgotten);
         (actions, used)
@@ -363,6 +363,7 @@ impl State {
         self.clients_due(now, |entry| entry.keys.deadline())
             .into_iter()
             .filter_map(|id| {
+                self.picker_takes_next_key(id);
                 let entry = self.clients.get_mut(&id)?;
                 let actions = entry.keys.expire(now, &self.config.keys);
                 if entry.keys.take_use() {

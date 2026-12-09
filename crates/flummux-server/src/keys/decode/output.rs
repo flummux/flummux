@@ -72,6 +72,14 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Focus(gained));
     }
 
+    /// Whether anything typed was decoded so far: anything but a mouse or
+    /// focus report.
+    pub(super) fn typed(&self) -> bool {
+        !self.forward.is_empty()
+            || !self.paste.is_empty()
+            || self.actions.iter().any(InputAction::is_typed)
+    }
+
     pub(super) fn flush(&mut self) {
         if !self.forward.is_empty() {
             self.actions

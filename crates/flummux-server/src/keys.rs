@@ -153,6 +153,11 @@ impl InputAction {
             Self::Forward(_) | Self::Paste { .. } | Self::Key { .. } => true,
         }
     }
+
+    /// Whether it is typed: anything but a mouse or focus report.
+    pub(crate) fn is_typed(&self) -> bool {
+        !matches!(self, Self::Mouse(_) | Self::Focus(_))
+    }
 }
 
 #[cfg(test)]
