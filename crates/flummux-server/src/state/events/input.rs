@@ -478,16 +478,23 @@ mod tests {
         (h, rx)
     }
 
+    /// Client 1 under `config_text`, having ended a line box with Enter in
+    /// a read that goes on with `rest`.
+    fn end_line_box_with(config_text: &str, rest: &[u8]) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = line_box_under(config_text);
+        let mut read = b"\r".to_vec();
+        read.extend_from_slice(rest);
+        type_keys(&mut h, &read);
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        (h, rx)
+    }
+
     /// Under each of [`DECODING_MODES`], Enter ends a line box in a read
     /// that goes on with `rest`, and `next` follows in a read of its own:
     /// the pane gets `pane`, and no binding runs.
     fn assert_rest_after_enter(rest: &[u8], next: &[u8], pane: &[u8]) {
         for mode in DECODING_MODES {
-            let (mut h, _rx) = line_box_under(mode);
-            let mut read = b"\r".to_vec();
-            read.extend_from_slice(rest);
-            type_keys(&mut h, &read);
-            assert_eq!(line_box_body(&h), None, "Enter ends the box");
+            let (mut h, _rx) = end_line_box_with(mode, rest);
             type_keys(&mut h, next);
             assert_eq!(
                 h.typed(0).concat(),
@@ -541,20 +548,48 @@ mod tests {
         assert_eq!(h.typed(0).concat(), b"x");
     }
 
+    /// Lets `escape-time` pass, and acts on the keys given up on.
+    fn pass_escape_time(h: &mut Harness) {
+        h.clock.advance(Duration::from_millis(10));
+        for (client, actions) in h.state.expire_keys() {
+            h.state.act_on(client, actions).unwrap();
+        }
+    }
+
     #[test]
     fn a_key_begun_after_enter_that_never_finishes_is_given_up_after_escape_time() {
         for mode in DECODING_MODES {
-            for rest in [&b"\x1b"[..], b"\x1b[1", b"\xc3"] {
-                let (mut h, _rx) = line_box_under(mode);
-                let mut read = b"\r".to_vec();
-                read.extend_from_slice(rest);
-                type_keys(&mut h, &read);
-                h.clock.advance(Duration::from_millis(10));
-                for (client, actions) in h.state.expire_keys() {
-                    h.state.act_on(client, actions).unwrap();
-                }
+            for rest in [
+                &b"\x1b"[..],
+                b"\x1b[1",
+                b"\xc3",
+                b"\x02\x1b",
+                b"\x02\x1b[1",
+                b"\x02\x1bO",
+                b"\x02\xc3",
+            ] {
+                let (mut h, _rx) = end_line_box_with(mode, rest);
+                pass_escape_time(&mut h);
                 type_keys(&mut h, b"[A");
                 assert_eq!(h.typed(0).concat(), b"[A", "{mode:?}: {rest:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_paste_begun_after_enter_and_completed_after_escape_time_reaches_the_pane_whole() {
+        for mode in DECODING_MODES {
+            for rest in [&b"\x1b"[..], b"\x1b[", b"\x1b[20"] {
+                let (mut h, _rx) = end_line_box_with(mode, rest);
+                pass_escape_time(&mut h);
+                let mut next = b"\x1b[200~".get(rest.len()..).unwrap().to_vec();
+                next.extend_from_slice(b"hello\x1b[201~");
+                type_keys(&mut h, &next);
+                assert_eq!(
+                    h.typed(0).concat(),
+                    b"\x1b[200~hello\x1b[201~",
+                    "{mode:?}: {rest:?}"
+                );
             }
         }
     }

@@ -261,6 +261,7 @@ impl PrefixDecoder {
             return (Vec::new(), false);
         }
         let mut out = Output::new(keys, now);
+        self.partial_due = None;
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
                 self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), &mut out);
@@ -336,32 +337,36 @@ impl PrefixDecoder {
     /// line of text at `now`, under `keys`: a key table or repeat mode in it
     /// is forgotten, and a key it left part way, decoded or forwarded as it
     /// is, has its rest swallowed too, when it arrives or when the key is
-    /// given up on, after `escape-time` for a root key. Its rest may still
-    /// begin a paste, which reaches the pane whole. A paste in progress, and
-    /// the rest of a start bracket held after its `ESC` ended as a key, are
-    /// left as they are.
+    /// given up on, after `escape-time`, also for a key typed after the
+    /// prefix. Its rest may still begin a paste, which reaches the pane
+    /// whole, even once the key is given up on. A paste in progress, and the
+    /// rest of a start bracket held after its `ESC` ended as a key, are left
+    /// as they are.
     pub(crate) fn discard(&mut self, now: Instant, keys: &KeyTable) {
         let tail = std::mem::take(&mut self.raw_tail);
+        let due = now + keys.escape_time().max(MIN_PARTIAL_HOLD);
         self.typed = None;
-        self.pending = Some(Pending::Swallowed);
         match std::mem::take(&mut self.state) {
             State::Normal | State::AwaitKey | State::Repeat { .. } => {
-                let due = now + keys.escape_time().max(MIN_PARTIAL_HOLD);
-                self.table = TableId::ROOT;
-                match tail.held(due) {
-                    Some(rest) => {
-                        self.state = rest;
-                        self.partial_due = Some(due);
-                    }
-                    None => self.pending = None,
-                }
+                let Some(rest) = tail.held(due) else {
+                    self.table = TableId::ROOT;
+                    self.pending = None;
+                    return;
+                };
+                self.state = rest;
             }
             paste @ State::Paste { .. } => {
                 self.state = paste;
                 self.pending = None;
+                return;
             }
             key => self.state = key,
         }
+        self.table = TableId::ROOT;
+        self.pending = Some(Pending::Swallowed);
+        self.partial_due = Some(due);
+        self.start_held |= self.paste_start.started()
+            && matches!(self.state, State::Esc { .. } | State::Csi { .. });
     }
 
     /// Decodes `byte`, following where the bytes forwarded as they are stop

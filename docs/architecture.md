@@ -410,10 +410,11 @@ cannot run a binding or reach the pane once the prompt has gone. A key the read
 leaves half typed, decoded or forwarded as it is, is swallowed to its end: the
 decoder (`PrefixDecoder::discard`) keeps where it is within the key, following
 bytes it forwards as they are for that, and its rest, in a later read, ends it
-without an action, as giving up on it after `escape-time` does; a mouse or
+without an action, as giving up on it after `escape-time` does, even for a key
+typed after the prefix; a mouse or
 focus report cut off there still passes. A prefix or
 repeat mode in the read is forgotten, and a paste that the key's rest turns out
-to begin reaches the pane whole. The prefix and the
+to begin reaches the pane whole, even when it completes after `escape-time`. The prefix and the
 key after it are swallowed, a paste is swallowed whole and the mouse passes, as
 for every box. The prompt remembers the id of the window or session it was
 opened for. Its answer is dispatched as `Command::RenameWindow` or
