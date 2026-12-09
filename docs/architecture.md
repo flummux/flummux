@@ -404,10 +404,13 @@ The third kind of box takes a line of text: the rename prompt, opened by
 run from a key). It is typed into at once: it has no answer guard, since it
 takes no key a person was already typing, and what reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
-invalid UTF-8. Enter answers it and Escape cancels it. The prefix and the key
-after it are swallowed, a paste is swallowed whole and the mouse passes, as for
-every box. The prompt remembers the id of the window or session it was opened
-for. Its answer is dispatched as `Command::RenameWindow` or
+invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
+same read after the Enter or the cancel are swallowed too, so a burst of typing
+cannot run a binding or reach the pane once the prompt has gone; a key the read
+leaves half typed is decoded with the read that finishes it. The prefix and the
+key after it are swallowed, a paste is swallowed whole and the mouse passes, as
+for every box. The prompt remembers the id of the window or session it was
+opened for. Its answer is dispatched as `Command::RenameWindow` or
 `Command::RenameSession` as the person at that client, as a bound
 `rename-window NAME` is, so every rule of a rename applies and a refusal shows
 on the message row as a failed key does. A command prompt in general would need

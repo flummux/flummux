@@ -8,7 +8,7 @@ use super::agent::AGENT_ONLY;
 use super::{Flow, StateMsg, UNATTACHED_SIZE};
 use crate::bindings::{Binding, command_for, rename_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
-use crate::floating::Renaming;
+use crate::floating::{ReadSoFar, Renaming};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus};
 use crate::outbox;
@@ -276,14 +276,15 @@ impl State {
     /// acted on before the rest is decoded, so that the rest is read in the
     /// table the client is then in. A read that held a paste, or began inside
     /// one, never lets a key in it answer or close a box, however it is
-    /// split.
+    /// split, and once its typing ends a box that takes a line of text, the
+    /// keys after it in every part are swallowed.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
-        let mut pasted = self.read_holds_paste(client, bytes);
+        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
         loop {
             let (actions, used) = self.feed_keys_until_switch(client, rest);
-            pasted |= holds_paste_action(&actions);
-            if let Err(err) = self.act_on_read(client, actions, pasted) {
+            read.pasted |= holds_paste_action(&actions);
+            if let Err(err) = self.act_on_read(client, actions, &mut read) {
                 tracing::debug!(%client, "key press failed: {err}");
             }
             rest = rest.get(used..).unwrap_or_default();
@@ -300,13 +301,15 @@ impl State {
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let pasted = holds_paste_action(&actions);
-        self.act_on_read(client, actions, pasted)
+        let mut read = ReadSoFar::new(holds_paste_action(&actions));
+        self.act_on_read(client, actions, &mut read)
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
-    /// after a detach go nowhere. `pasted` says whether the read they came
-    /// from held a paste, whatever part of it `actions` are.
+    /// after a detach go nowhere. `read` says what the boxes made of the read
+    /// they came from so far, whatever part of it `actions` are: whether it
+    /// held a paste, and whether typing ended a box that takes a line of
+    /// text, whose rest is then swallowed.
     ///
     /// Shows one failure per batch on the client's screen: the last bound
     /// key's failure, else a busy pane's refusal of typing. Returns that
@@ -316,7 +319,7 @@ impl State {
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
-        pasted: bool,
+        read: &mut ReadSoFar,
     ) -> Result<(), CommandError> {
         let mut failed_key = None;
         let mut refused = None;
@@ -325,7 +328,7 @@ impl State {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            if self.float_takes(client, &action, pasted) {
+            if self.float_takes(client, &action, read) {
                 continue;
             }
             if let InputAction::Mouse(event) = action {

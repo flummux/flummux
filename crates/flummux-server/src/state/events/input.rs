@@ -8,7 +8,7 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
-use crate::floating::{Content, Float, Opener, Take};
+use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, Focus, Message, PaneId};
@@ -85,18 +85,23 @@ impl State {
         }
     }
 
-    /// Whether a box on `client`'s screen took `action`, one of the actions
-    /// of a read that held a paste when `pasted`, ending the box if it
-    /// should. A paste is judged by where it began instead, as
-    /// [`State::paste_swallowed`] does. A key in a read that held a paste
-    /// never answers or closes a box, which swallows it: pasted text can
-    /// hold its own end and start brackets around a `y`.
+    /// Whether a box on `client`'s screen took `action`, the next action of
+    /// `read`, ending the box if it should. A paste is judged by where it
+    /// began instead, as [`State::paste_swallowed`] does. A key in a read
+    /// that held a paste never answers or closes a box, which swallows it:
+    /// pasted text can hold its own end and start brackets around a `y`.
+    /// Once typing has ended a box that takes a line of text, every key
+    /// after it in the read is swallowed; the mouse and host focus reports
+    /// still pass.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        pasted: bool,
+        read: &mut ReadSoFar,
     ) -> bool {
+        if read.typed_out {
+            return !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_));
+        }
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
@@ -104,18 +109,20 @@ impl State {
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let typed = if pasted {
+        let typed = if read.pasted {
             None
         } else {
             self.type_into_float(client, action, modes)
         };
-        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, pasted)) else {
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read.pasted))
+        else {
             return false;
         };
         match take {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
+                read.typed_out = typed.is_some();
                 self.end_shown_float(client, ending);
                 true
             }

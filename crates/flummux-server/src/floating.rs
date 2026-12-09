@@ -224,6 +224,30 @@ pub(crate) enum Take {
     End(Ending),
 }
 
+/// What the boxes on a client's screen have made of one read of its input
+/// so far, as [`State::float_takes`](crate::state::State::float_takes) is
+/// given its actions one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadSoFar {
+    /// Whether the read held a paste: none of its keys is typed into a box,
+    /// answers one or closes one.
+    pub(crate) pasted: bool,
+    /// Whether typing ended a box that takes a line of text: the rest of the
+    /// read was typed for it, so its keys are swallowed.
+    pub(crate) typed_out: bool,
+}
+
+impl ReadSoFar {
+    /// A read, which held a paste when `pasted`, none of whose actions a
+    /// box has seen yet.
+    pub(crate) fn new(pasted: bool) -> Self {
+        Self {
+            pasted,
+            typed_out: false,
+        }
+    }
+}
+
 impl Shown {
     /// What `action`, typed at `now` into a pane in `modes`, does to this box.
     ///
