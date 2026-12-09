@@ -329,6 +329,7 @@ impl TreeView {
     }
 
     /// Acts on `key` typed in a tree of `nodes` on a screen of `rows` lines.
+    /// A shortcut chooses its line only while that line is on the screen.
     pub(crate) fn press(&mut self, key: Key, nodes: &[Node], rows: usize) -> Press {
         let lines = self.settle(nodes, rows);
         let Some(action) = action(key) else {
@@ -353,6 +354,7 @@ impl TreeView {
             Action::Shortcut(index) => {
                 return lines
                     .get(index)
+                    .filter(|_| (self.top..self.top + rows).contains(&index))
                     .map_or(Press::Ignored, |line| Press::Choose(line.node.item));
             }
             Action::Unfold | Action::Fold => {

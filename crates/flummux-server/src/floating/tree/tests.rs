@@ -189,19 +189,35 @@ fn shortcut_chooses_its_line() {
     let nodes = wide(6);
     let mut view = TreeView::new(Collapsed::Nothing, p(0));
     let lines = view.settle(&nodes, 5);
-    assert!(lines.len() >= 11);
-    assert_eq!(
-        view.press(key("M-a"), &nodes, 5),
-        Press::Choose(lines[10].node.item)
-    );
+    assert_eq!(lines.len(), 13);
     assert_eq!(
         view.press(key("3"), &nodes, 5),
         Press::Choose(lines[3].node.item)
+    );
+    view.press(key("G"), &nodes, 5);
+    assert_eq!(view.top(), 8);
+    assert_eq!(
+        view.press(key("M-a"), &nodes, 5),
+        Press::Choose(lines[10].node.item)
     );
     let small = fixture();
     let mut view = TreeView::new(Collapsed::Sessions, p(0));
     view.settle(&small, 5);
     assert_eq!(view.press(key("5"), &small, 5), Press::Ignored);
+}
+
+#[test]
+fn shortcut_of_a_line_off_the_screen_does_nothing() {
+    let nodes = wide(6);
+    let mut view = TreeView::new(Collapsed::Nothing, p(0));
+    view.settle(&nodes, 5);
+    assert_eq!(view.top(), 0);
+    assert_eq!(view.press(key("M-a"), &nodes, 5), Press::Ignored);
+    assert_eq!(selected(&view, &nodes), p(0));
+    view.press(key("G"), &nodes, 5);
+    assert_eq!(view.top(), 8);
+    assert_eq!(view.press(key("3"), &nodes, 5), Press::Ignored);
+    assert_eq!(view.selected_at(), 12);
 }
 
 #[test]
