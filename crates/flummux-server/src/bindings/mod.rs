@@ -3,6 +3,7 @@
 //! `-t` targets in it, and the commands a binding stands for once it is aimed
 //! at where a client is looking.
 
+mod buffers;
 #[cfg(test)]
 mod compat_tests;
 mod lex;
@@ -27,6 +28,7 @@ use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{Focus, PaneId};
 use crate::settings::SettingsError;
+pub(crate) use buffers::BufferBinding;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -150,6 +152,9 @@ pub(crate) enum Binding {
         /// (`-e`).
         escapes: bool,
     },
+
+    /// A paste buffer command.
+    Buffer(BufferBinding),
 }
 
 impl Binding {
@@ -173,7 +178,9 @@ impl Binding {
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
-            Binding::CapturePane { target, .. } | Binding::DisplayMessage { target, .. } => {
+            Binding::CapturePane { target, .. }
+            | Binding::DisplayMessage { target, .. }
+            | Binding::Buffer(BufferBinding::Paste { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
             }
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
@@ -201,6 +208,7 @@ impl Binding {
             Binding::HasSession(_) => Some("has-session"),
             Binding::CapturePane { .. } => Some("capture-pane"),
             Binding::DisplayMessage { print: true, .. } => Some("display-message -p"),
+            Binding::Buffer(BufferBinding::List) => Some("list-buffers"),
             _ => None,
         }
     }
@@ -578,6 +586,7 @@ pub(crate) fn command_for(
         | Binding::HasSession(_)
         | Binding::CapturePane { .. }
         | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
+        Binding::Buffer(ref buffer) => return buffer.command(requester, Some(focus.pane)),
     };
     Some(command)
 }

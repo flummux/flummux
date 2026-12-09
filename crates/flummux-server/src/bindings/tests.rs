@@ -57,6 +57,17 @@ fn defaults_match_m2() {
     check("z", Binding::ZoomPane);
     check("d", Binding::Detach);
     check("C-b", Binding::SendPrefix { second: false });
+    check(
+        "]",
+        Binding::Buffer(BufferBinding::Paste {
+            name: None,
+            delete: false,
+            bracket: true,
+            separator: None,
+            target: None,
+        }),
+    );
+    check("-", Binding::Buffer(BufferBinding::Delete(None)));
     for (digit, n) in ('0'..='9').zip(0u32..) {
         check(
             &digit.to_string(),
@@ -77,7 +88,7 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), 33, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 35, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -90,7 +101,7 @@ fn defaults_match_m2() {
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
     for name in [
-        "x", "&", ",", "[", ":", "?", "Space", "{", "}", "!", "q", "w",
+        "x", "&", ",", "[", ":", "?", "Space", "{", "}", "!", "q", "w", "#", "=",
     ] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
@@ -106,7 +117,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 32);
+    assert_eq!(keys.len(), 34);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {
@@ -371,6 +382,95 @@ fn bindings_the_key_handler_owns_have_no_command() {
         command_for(&Binding::SendPrefix { second: false }, ATTACHED, focus),
         None
     );
+}
+
+#[test]
+fn list_buffers_cannot_be_bound() {
+    let err = build("C-b", vec![user("b", Some("list-buffers"))]).expect_err("a read");
+    assert_eq!(
+        err.message,
+        "list-buffers prints to the command line, so it cannot be bound to a key"
+    );
+}
+
+#[test]
+fn buffer_bindings_stand_for_buffer_commands() {
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    let set = |clipboard| {
+        Binding::Buffer(BufferBinding::Set {
+            name: Some("n".into()),
+            text: "x".into(),
+            append: true,
+            clipboard,
+        })
+    };
+    let sets = |clipboard| Command::SetBuffer {
+        name: Some("n".into()),
+        text: "x".into(),
+        append: true,
+        clipboard,
+        shown: None,
+        pin: None,
+    };
+    let paste = |separator: Option<&str>| {
+        Binding::Buffer(BufferBinding::Paste {
+            name: Some("n".into()),
+            delete: true,
+            bracket: true,
+            separator: separator.map(str::to_owned),
+            target: Some(PaneRef::Id(PaneId(99))),
+        })
+    };
+    let pastes = |separator: &str| Command::PasteBuffer {
+        pane: PaneId(3),
+        name: Some("n".into()),
+        delete: true,
+        bracket: true,
+        separator: separator.to_owned(),
+        shown: None,
+        pin: None,
+    };
+    let cli = Requester::Cli(ClientId(9));
+    let cases = [
+        (set(true), ATTACHED, sets(Some(ClientId(9)))),
+        (set(true), cli, sets(None)),
+        (set(false), ATTACHED, sets(None)),
+        (
+            Binding::Buffer(BufferBinding::Rename {
+                name: None,
+                new_name: "m".into(),
+            }),
+            cli,
+            Command::RenameBuffer {
+                name: None,
+                new_name: "m".into(),
+                pin: None,
+            },
+        ),
+        (
+            Binding::Buffer(BufferBinding::Delete(Some("n".into()))),
+            ATTACHED,
+            Command::DeleteBuffer {
+                name: Some("n".into()),
+                pin: None,
+            },
+        ),
+        (
+            Binding::Buffer(BufferBinding::List),
+            cli,
+            Command::ListBuffers,
+        ),
+        (paste(None), ATTACHED, pastes("\r")),
+        (paste(Some(", ")), cli, pastes(", ")),
+    ];
+    for (binding, requester, command) in cases {
+        let built = command_for(&binding, requester, focus);
+        assert_eq!(built, Some(command), "{binding:?}");
+    }
 }
 
 #[test]

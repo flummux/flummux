@@ -85,6 +85,9 @@ pub(crate) trait Screen: Send {
     /// The title the pane's program last set (OSC 0 or 2), at most
     /// `MAX_TITLE_BYTES` bytes; empty until it sets one.
     fn title(&self) -> &str;
+    /// The text the pane's program put on the clipboard (OSC 52) since the
+    /// last take, the newest if it set it more than once.
+    fn take_clipboard(&mut self) -> Option<String>;
     /// Whether the view is held back by a synchronized update that has not
     /// ended.
     fn sync_open(&self) -> bool;

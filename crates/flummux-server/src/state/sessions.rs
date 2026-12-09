@@ -20,7 +20,7 @@ const MAX_NAME_BYTES: usize = 64;
 /// listings, where a control character would be interpreted as an escape
 /// sequence and a bidi or zero-width character can make one name look like
 /// another.
-pub(super) fn is_safe_name(name: &str) -> bool {
+pub(crate) fn is_safe_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= MAX_NAME_BYTES && !name.chars().any(is_hidden)
 }
 

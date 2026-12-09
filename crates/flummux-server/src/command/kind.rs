@@ -9,11 +9,16 @@ use crate::policy::Access;
 /// Defines [`CommandKind`] from one table: each row is a kind's doc, its
 /// variant, its name and its default [`Access`] class. The variant names the
 /// [`Command`] variant of that kind, unless the row lists in parentheses the
-/// commands that share it.
+/// commands that share it. The rows after `@side:` are kinds no command has as
+/// its own, which are only ever checked beside a command's own kind.
 macro_rules! command_kinds {
     ($(
         $(#[doc = $doc:literal])*
         $kind:ident $(($($command:ident),+))? => $name:literal, $access:ident;
+    )*
+    @side: $(
+        $(#[doc = $side_doc:literal])*
+        $side:ident => $side_name:literal, $side_access:ident;
     )*) => {
         /// The capability a [`Command`] exercises, which the agent policy
         /// checks.
@@ -25,17 +30,19 @@ macro_rules! command_kinds {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum CommandKind {
             $($(#[doc = $doc])* $kind,)*
+            $($(#[doc = $side_doc])* $side,)*
         }
 
         impl CommandKind {
             /// Every kind, in declaration order.
-            pub const ALL: [CommandKind; [$(CommandKind::$kind,)*].len()] =
-                [$(CommandKind::$kind,)*];
+            pub const ALL: [CommandKind; [$(CommandKind::$kind,)* $(CommandKind::$side,)*].len()] =
+                [$(CommandKind::$kind,)* $(CommandKind::$side,)*];
 
             /// The name `[agents]`, denials and warnings use.
             const fn name(self) -> &'static str {
                 match self {
                     $(CommandKind::$kind => $name,)*
+                    $(CommandKind::$side => $side_name,)*
                 }
             }
 
@@ -44,6 +51,7 @@ macro_rules! command_kinds {
             pub(crate) const fn access(self) -> Access {
                 match self {
                     $(CommandKind::$kind => Access::$access,)*
+                    $(CommandKind::$side => Access::$side_access,)*
                 }
             }
         }
@@ -80,8 +88,9 @@ command_kinds! {
     DetachClient => "client.detach", Dangerous;
     /// [`Command::ResizeClient`].
     ResizeClient => "client.resize", Dangerous;
-    /// [`Command::SendInput`].
-    SendInput => "pane.input", Input;
+    /// Typing into a pane: [`Command::SendInput`] and
+    /// [`Command::PasteBuffer`].
+    SendInput(SendInput, PasteBuffer) => "pane.input", Input;
     /// [`Command::SplitPane`].
     SplitPane => "pane.split", Safe;
     /// [`Command::NewWindow`].
@@ -126,6 +135,17 @@ command_kinds! {
     CapturePane(CapturePane, WaitPane) => "pane.read", OwnPanes;
     /// [`Command::SwitchClient`].
     SwitchClient => "client.switch", Dangerous;
+    /// Changing a paste buffer: [`Command::SetBuffer`],
+    /// [`Command::RenameBuffer`] and [`Command::DeleteBuffer`]. Also checked
+    /// for a [`Command::PasteBuffer`] that deletes what it pasted.
+    BufferWrite(SetBuffer, RenameBuffer, DeleteBuffer) => "buffer.write", OwnPanes;
+    /// Reading paste buffers: [`Command::ListBuffers`], and the buffer a
+    /// [`Command::PasteBuffer`] types.
+    BufferRead(ListBuffers) => "buffer.read", OwnPanes;
+    @side:
+    /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
+    /// with a clipboard client does besides writing its buffer.
+    ClientClipboard => "client.clipboard", Dangerous;
 }
 
 impl CommandKind {
@@ -362,6 +382,83 @@ mod tests {
         };
         assert_eq!(wait.kind(), CommandKind::CapturePane);
         assert_eq!(wait.focus_kind(), None);
+    }
+
+    #[test]
+    fn buffer_commands_are_buffer_kinds_and_paste_is_input() {
+        let cases = [
+            (
+                Command::SetBuffer {
+                    name: None,
+                    text: "x".into(),
+                    append: false,
+                    clipboard: None,
+                    shown: None,
+                    pin: None,
+                },
+                CommandKind::BufferWrite,
+            ),
+            (
+                Command::RenameBuffer {
+                    name: None,
+                    new_name: "n".into(),
+                    pin: None,
+                },
+                CommandKind::BufferWrite,
+            ),
+            (
+                Command::DeleteBuffer {
+                    name: None,
+                    pin: None,
+                },
+                CommandKind::BufferWrite,
+            ),
+            (Command::ListBuffers, CommandKind::BufferRead),
+            (
+                Command::PasteBuffer {
+                    pane: PaneId(0),
+                    name: None,
+                    delete: false,
+                    bracket: true,
+                    separator: "\r".into(),
+                    shown: None,
+                    pin: None,
+                },
+                CommandKind::SendInput,
+            ),
+            (
+                Command::copy(ClientId(1), "x".into()),
+                CommandKind::BufferWrite,
+            ),
+        ];
+        for (cmd, kind) in cases {
+            assert_eq!(cmd.kind(), kind, "{cmd:?}");
+            assert_eq!(cmd.focus_kind(), None, "{cmd:?}");
+        }
+    }
+
+    #[test]
+    fn copy_is_a_new_automatic_buffer_for_the_clipboard() {
+        assert_eq!(
+            Command::copy(ClientId(4), "yank".into()),
+            Command::SetBuffer {
+                name: None,
+                text: "yank".into(),
+                append: false,
+                clipboard: Some(ClientId(4)),
+                shown: None,
+                pin: None,
+            }
+        );
+    }
+
+    #[test]
+    fn the_clipboard_kind_is_only_a_side_check() {
+        assert_eq!(
+            CommandKind::from_name("client.clipboard"),
+            Some(CommandKind::ClientClipboard)
+        );
+        assert!(CommandKind::ALL.contains(&CommandKind::ClientClipboard));
     }
 
     fn break_pane(focus: bool) -> Command {

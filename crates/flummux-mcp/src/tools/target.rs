@@ -1,5 +1,6 @@
 //! What the tools that take a `target` share: the trait that reads it, the
-//! macros that build such a tool and the list of routes.
+//! macros that build such a tool, the macro that builds a tool that takes
+//! nothing, and the list of routes.
 
 use crate::tools::{IdKind, InvalidParams};
 use rmcp::schemars::JsonSchema;
@@ -114,6 +115,35 @@ macro_rules! missing_target {
             $noun,
             " whose panes this agent created."
         )
+    };
+}
+
+/// Defines a tool that takes no arguments: its type, its name, its
+/// description, the reply it expects, its hints and the request it always
+/// makes.
+macro_rules! argless_tool {
+    (
+        $tool:ident, $name:literal, $description:expr,
+        reply: $reply:ident,
+        hints: $hints:ident,
+        request: $request:expr $(,)?
+    ) => {
+        #[doc = concat!("The `", $name, "` tool.")]
+        pub(crate) struct $tool;
+
+        impl crate::tools::Tool for $tool {
+            const NAME: &'static str = $name;
+            const DESCRIPTION: &'static str = $description;
+            const REPLY: crate::tools::ReplyKind = crate::tools::ReplyKind::$reply;
+            const HINTS: crate::tools::Hints = crate::tools::Hints::$hints;
+            type Params = crate::tools::NoArguments;
+
+            fn request(
+                _: crate::tools::NoArguments,
+            ) -> Result<flummux_protocol::AgentRequest, crate::tools::InvalidParams> {
+                Ok($request)
+            }
+        }
     };
 }
 

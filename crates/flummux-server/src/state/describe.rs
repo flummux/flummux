@@ -11,6 +11,9 @@ use crate::model::{PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
 
+/// The buffer a paste buffer command that names none uses.
+const NEWEST_BUFFER: &str = "the newest automatic buffer";
+
 /// What a zoom is said to do. It names no direction: the window may be
 /// zoomed or unzoomed by someone else before the person answers, and the
 /// command toggles whatever it finds.
@@ -121,6 +124,35 @@ impl State {
                 format!(" to {}", self.pane_choice(*origin, *target))
             }
             Command::ZoomPane { .. } => TOGGLES_ZOOM.to_owned(),
+            Command::PasteBuffer {
+                name,
+                delete,
+                bracket,
+                separator,
+                shown,
+                ..
+            } => {
+                let name = name.as_deref();
+                let text = shown.as_deref().unwrap_or_else(|| self.held_text(name));
+                pasting(name, text, *delete, *bracket, separator)
+            }
+            Command::SetBuffer {
+                name,
+                text,
+                append: true,
+                clipboard: Some(_),
+                shown,
+                ..
+            } => {
+                let name = name.as_deref();
+                let held = shown.as_deref().unwrap_or_else(|| self.held_text(name));
+                format!(
+                    " {}: appends {}, and sets the clipboard to {}",
+                    which_buffer(name),
+                    quoted(text),
+                    quoted(&format!("{held}{text}"))
+                )
+            }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
     }
@@ -203,9 +235,69 @@ fn arguments(cmd: &Command) -> Option<String> {
         } => " of every session".to_owned(),
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
+        _ => return buffer_detail(cmd),
+    };
+    Some(text)
+}
+
+/// What a set, rename or delete of a paste buffer carries, in words: the
+/// buffer it uses and the text it writes; `None` for any other command.
+fn buffer_detail(cmd: &Command) -> Option<String> {
+    let which = |name: &Option<String>| which_buffer(name.as_deref());
+    let text = match cmd {
+        Command::SetBuffer {
+            name,
+            text,
+            append,
+            clipboard,
+            ..
+        } => {
+            let set = match (name, append) {
+                (_, true) => format!(" {}: appends {}", which(name), quoted(text)),
+                (Some(name), false) => format!(" {} to {}", quoted(name), quoted(text)),
+                (None, false) => format!(" a new automatic buffer to {}", quoted(text)),
+            };
+            let copies = if clipboard.is_some() {
+                ", and sets the clipboard"
+            } else {
+                ""
+            };
+            format!("{set}{copies}")
+        }
+        Command::RenameBuffer { name, new_name, .. } => {
+            format!(" {}: renames it to {}", which(name), quoted(new_name))
+        }
+        Command::DeleteBuffer { name, .. } => format!(" {}", which(name)),
         _ => return None,
     };
     Some(text)
+}
+
+/// `: {buffer}, holding {text}` for a paste of the buffer `name` that types
+/// `text`, then how it types each newline, whether it brackets the paste
+/// and whether it deletes the buffer.
+fn pasting(name: Option<&str>, text: &str, delete: bool, bracket: bool, separator: &str) -> String {
+    let held = if text.is_empty() {
+        "nothing".to_owned()
+    } else {
+        quoted(text)
+    };
+    let bracketed = if bracket {
+        ", bracketed if the program asks"
+    } else {
+        ""
+    };
+    let deletes = if delete { ", then deletes it" } else { "" };
+    format!(
+        ": {}, holding {held}, each newline as {}{bracketed}{deletes}",
+        which_buffer(name),
+        quoted(separator)
+    )
+}
+
+/// The buffer `name`, quoted, or with no name the newest automatic one.
+fn which_buffer(name: Option<&str>) -> String {
+    name.map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
 }
 
 /// Whether `cmd` also makes what it creates or moves the active one.
@@ -295,7 +387,10 @@ fn tool(cmd: &Command) -> String {
         CommandKind::AttachClient => "attach-client",
         CommandKind::DetachClient => "detach-client",
         CommandKind::ResizeClient => "resize-client",
-        CommandKind::SendInput => "send-keys",
+        CommandKind::SendInput => match cmd {
+            Command::PasteBuffer { .. } => "paste-buffer",
+            _ => "send-keys",
+        },
         CommandKind::SplitPane => "split-window",
         CommandKind::NewWindow => "new-window",
         CommandKind::SelectPane => "select-pane",
@@ -325,6 +420,12 @@ fn tool(cmd: &Command) -> String {
             Command::WaitPane { .. } => "wait-for-output",
             _ => return kind.to_string(),
         },
+        CommandKind::BufferWrite => match cmd {
+            Command::DeleteBuffer { .. } => "delete-buffer",
+            _ => "set-buffer",
+        },
+        CommandKind::BufferRead => "list-buffers",
+        CommandKind::ClientClipboard => return kind.to_string(),
     };
     name.to_owned()
 }

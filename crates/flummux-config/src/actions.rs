@@ -152,6 +152,8 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         ),
         Entry::new("select-pane", Some("last"), "last-pane", false, &[";"]),
         Entry::new("resize-pane", Some("zoom"), "resize-pane -Z", false, &["z"]),
+        Entry::new("paste-buffer", None, "paste-buffer -p", false, &["]"]),
+        Entry::new("delete-buffer", None, "delete-buffer", false, &["-"]),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
@@ -321,7 +323,7 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 33);
+        assert_eq!(all.len(), 35);
         assert!(
             all.iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
@@ -355,6 +357,8 @@ mod tests {
             row("o", "select-pane -t :.+", false),
             row(";", "last-pane", false),
             row("z", "resize-pane -Z", false),
+            row("]", "paste-buffer -p", false),
+            row("-", "delete-buffer", false),
             row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);
@@ -544,7 +548,7 @@ mod tests {
             .expect("resolves");
         let text = |key: &str| {
             all.iter()
-                .find(|s| s.key == key)
+                .rfind(|s| s.key == key)
                 .expect("bound")
                 .origin
                 .to_string()

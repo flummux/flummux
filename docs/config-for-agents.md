@@ -92,6 +92,8 @@ TOML. Names are exact.
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
 | `pane-highlight-colour` | string | `"yellow"` | a colour; the border of a pane an agent created (steady) or is typing into (3 s) |
 | `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` keeps the border steady instead of pulsing |
+| `set-clipboard` | string | `"external"` | `"on"`, `"external"`, `"off"`: who may set the host terminal's clipboard with OSC 52. `"external"`: the user's `set-buffer -w`; `"on"`: also any program in a pane, whose OSC 52 becomes a paste buffer; `"off"`: nothing |
+| `buffer-limit` | integer | `50` | automatic paste buffers kept, from 1 to 1000; adding one past it deletes the oldest |
 
 ### `[actions]`
 
@@ -116,6 +118,8 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `resize-pane.up`, `.down`, `.left`, `.right` | `resize-pane -U\|-D\|-L\|-R` (1 cell, repeats) | `C-Up`, `C-Down`, `C-Left`, `C-Right` |
 | `resize-pane.up-fast`, `.down-fast`, `.left-fast`, `.right-fast` | `resize-pane -U 5` and so on (repeats) | `M-Up`, `M-Down`, `M-Left`, `M-Right` |
 | `resize-pane.zoom` | `resize-pane -Z` | `z` |
+| `paste-buffer` | `paste-buffer -p` | `]` |
+| `delete-buffer` | `delete-buffer` | `-` |
 
 Write the grouped ones as sub-tables:
 
@@ -266,11 +270,15 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `has-session [-t SESSION]` (`has`) | Prints nothing: its exit status is the answer; cannot be bound. Kind `server.list` |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Prints to the command line; cannot be bound. Kind `pane.read` |
 | `switch-client -T TABLE` (`switchc`) | Looks up the client's next key in `TABLE` (`prefix`, `root` or a `[key-tables]` table). `-T` is required. Only for keys: refused from the command line. Kind `client.switch`, denied to agents unless `[agents]` allows it |
+| `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Writes a paste buffer: `NAME`, or a new automatic one; `-a` appends; `-w` also sets the host clipboard. `set-buffer -n NEW [-b NAME]` renames, and takes neither `DATA`, `-a` nor `-w`. Kind `buffer.write`; `-w` also `client.clipboard` |
+| `delete-buffer [-b NAME]` (`deleteb`) | Deletes `NAME` or the newest automatic buffer. Kind `buffer.write` |
+| `list-buffers` (`lsb`) | Prints to the command line; cannot be bound; no `-F`. Kind `buffer.read` |
+| `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Types `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as `SEP` (default a carriage return; `-r`: a linefeed). `-p` brackets it when the program asked; `-d` deletes it once queued, and a paste that types nothing keeps it. Kind `pane.input`, plus `buffer.read`, and `buffer.write` with `-d` |
 
 Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
 `last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`,
-`capturep` and `switchc`.
+`capturep`, `switchc`, `setb`, `deleteb`, `lsb` and `pasteb`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -313,6 +321,8 @@ else its default.
 | `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
 | `pane.input` | set by `input`, not by the lists. Naming it in a list is an error. |
 | `config.reload` | denied. `request` (confirmed each time) and `deny` are accepted; `allow` is an error, because a reload can change the policy. |
+| `buffer.write`, `buffer.read` | allowed on paste buffers you wrote, denied on others. A new automatic buffer (`set-buffer` without a name) is not yours, since it is what the user's `prefix ]` pastes next: name your buffers. `list-buffers` needs every buffer to be yours. `paste-buffer` is `pane.input` and also needs `buffer.read` on the buffer, and `buffer.write` to delete it |
+| `client.clipboard` | denied: `set-buffer` with `clipboard` sets the user's system clipboard |
 
 Each of your tools is named after its command, plus `zoom-pane`,
 `scroll-pane` and `wait-for-output` (a `pane.read`). `source-file` always
@@ -361,7 +371,8 @@ What `input` means for you:
 Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
 `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
-`window.kill`, `session.rename` and `window.rename`), and `input = "any"`. The
+`window.kill`, `session.rename` and `window.rename`, and the own-buffer kinds
+`buffer.write` and `buffer.read`), and `input = "any"`. The
 warning is `warning = true` by default.
 
 Do not edit `[agents]` to widen access unless the user asked (rules 1 to 3).
@@ -384,6 +395,9 @@ and `$FLUMMUX_PANE` in its environment, so with a shell in a pane, or as the
 - Do not tell the user the policy makes something impossible when a shell, or
   a program you start in a pane, can do it. Say it is denied to your tools,
   and that what your shell may run is decided by your own permission system.
+- Do not print OSC 52 in a pane to set the user's clipboard or paste buffers.
+  Under `set-clipboard = "on"` any program in a pane can, unchecked by
+  `client.clipboard` or the buffer kinds.
 
 The user-facing version is in
 [configuration.md](configuration.md#what-the-policy-does-not-cover).
@@ -506,10 +520,12 @@ Do not write these. They are errors or do nothing.
   `remain-on-exit`, `bell-action`, `set-titles`,
   `pane-base-index`, and status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
+- `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
+  `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
 
 The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
-`capture-pane` and `display-message -p` exist for `flummux <command line>`,
-and all but `has-session` and `display-message -p` as agent tools, but cannot
-be bound. Do not bind them to a key, in an
+`capture-pane`, `display-message -p` and `list-buffers` exist for `flummux
+<command line>`, and all but `has-session` and `display-message -p` as agent
+tools, but cannot be bound. Do not bind them to a key, in an
 `if-pane-command` branch either: the config fails to load. `choose-tree`,
 `join-pane`, the status bar and copy mode are milestone 5.

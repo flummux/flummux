@@ -45,11 +45,11 @@ pub(crate) fn is_answered(msg: &ClientMessage) -> bool {
     }
 }
 
-/// Whether an agent's `request` is answered in turn: the reads, whose
-/// replies can carry megabytes. Nothing else is: a request whose reply
-/// waits, such as a split's for its new pane to start or a wait's for what
-/// it waits for, would hold up every request sent behind it, `Cancel`
-/// among them. A read the user is asked about does hold them up, until its
+/// Whether an agent's `request` is answered in turn: the reads, the paste
+/// buffer listing among them, whose replies can carry megabytes. Nothing
+/// else is: a request whose reply waits, such as a split's for its new
+/// pane to start or a wait's for what it waits for, would hold up every
+/// request sent behind it, `Cancel` among them. A read the user is asked about does hold them up, until its
 /// prompt ends: at the latest `[agents] confirm-timeout` after a client
 /// shows the prompt. A prompt waiting its turn, behind another prompt or a
 /// message box, is not yet timed.
@@ -60,6 +60,7 @@ pub(crate) fn is_answered_agent_request(request: &AgentRequest) -> bool {
             | AgentRequest::ListSessions
             | AgentRequest::ListWindows { .. }
             | AgentRequest::ListPanes { .. }
+            | AgentRequest::ListBuffers
     )
 }
 

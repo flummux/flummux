@@ -116,6 +116,7 @@ pub(super) fn answer(
             | AgentRequest::ListPanes { .. }
             | AgentRequest::WaitPane { .. }
             | AgentRequest::Cancel { .. }) => return unmapped(state, actor, origin, request),
+            request @ buffer_request!() => return unmapped(state, actor, origin, request),
         }
     };
     let made = cmd.as_ref().ok().map(|cmd| (cmd.kind(), cmd.target()));

@@ -28,7 +28,7 @@ impl State {
 mod tests {
     use super::super::harness::{Harness, P0, P2, P3};
     use super::*;
-    use crate::bindings::{PaneRef, SessionRef, WindowRef};
+    use crate::bindings::{BufferBinding, PaneRef, SessionRef, WindowRef};
     use crate::command::{Axis, CaptureRange};
     use crate::model::{PaneId, SessionId, WindowId};
 
@@ -184,6 +184,15 @@ mod tests {
         h.state.aim(binding, current).map_err(|e| e.to_string())
     }
 
+    /// Asserts that the binding `aimed_at` makes for a `-t` target aims at
+    /// the pane it names, `%3`, and fails for a pane that does not exist.
+    fn assert_aims_at_the_pane(h: &Harness, current: Focus, aimed_at: impl Fn(&str) -> Binding) {
+        let gone = aim_read(h, current, &aimed_at("%9"));
+        assert_eq!(gone, Err("can't find pane: %9".to_owned()));
+        let found = aim_read(h, current, &aimed_at("%3")).map(|focus| focus.pane);
+        assert_eq!(found, Ok(P3));
+    }
+
     #[test]
     fn reads_aim_at_what_their_targets_name() {
         let (h, current, second) = targets();
@@ -207,10 +216,17 @@ mod tests {
             range: CaptureRange::default(),
             escapes: false,
         };
-        let gone = aim_read(&h, current, &capture("%9"));
-        assert_eq!(gone, Err("can't find pane: %9".to_owned()));
-        let found = aim_read(&h, current, &capture("%3")).map(|focus| focus.pane);
-        assert_eq!(found, Ok(P3));
+        assert_aims_at_the_pane(&h, current, capture);
+        let paste = |target: &str| {
+            Binding::Buffer(BufferBinding::Paste {
+                name: None,
+                delete: false,
+                bracket: true,
+                separator: None,
+                target: Some(target.parse().unwrap()),
+            })
+        };
+        assert_aims_at_the_pane(&h, current, paste);
         let panes = Binding::ListPanes {
             all: false,
             session: false,

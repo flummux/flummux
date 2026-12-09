@@ -113,6 +113,33 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 `text` is typed exactly as given. `key` is one key by its tmux name, such as
 `Enter`, `C-c` or `Up`. The list is typed whole or not at all.
 
+### Paste buffers
+
+| Tool | Kind | Takes | By default |
+|---|---|---|---|
+| `set-buffer` | `buffer.write` | `name`, `text`, `append`, `clipboard`, `new_name` | Allowed on buffers the agent wrote and on a new buffer it names. Without `name` it adds the next automatic buffer, which your `prefix ]` pastes: denied. `clipboard` also needs `client.clipboard`, denied |
+| `paste-buffer` | `pane.input` | `target`, `name`, `delete`, `bracket`, `separator` | Governed by `input`: allowed on panes the agent created. Reading the buffer also needs `buffer.read`, and `delete` needs `buffer.write`: both allowed on buffers the agent wrote |
+| `delete-buffer` | `buffer.write` | `name` | Allowed on buffers the agent wrote |
+| `list-buffers` | `buffer.read` | none | Allowed when the agent wrote every buffer, or there is none |
+
+`new_name` renames a buffer instead of writing it, replacing any buffer
+already called that, and cannot be combined with `text`, `append` or
+`clipboard`. `set-buffer` returns the buffer's name (null when the text was
+empty and nothing changed) and whether its text was sent to the system
+clipboard: that of the attached client you used most recently, or of the
+client you confirm it on when you are asked, an error when none is attached.
+`true` means the message was queued for that client: its terminal does not
+acknowledge a clipboard write, and a newer one sent before the client writes
+it replaces it. `paste-buffer` types each linefeed as `separator`, a carriage
+return by default, and with `bracket` (the default) wraps the text as a
+bracketed paste when the pane's program asked for one. It returns whether
+anything was typed (`typed`): `false` when there was no buffer to paste, or
+nothing was left of the text once its linefeeds were replaced and, in a
+bracketed paste, its paste markers removed. Then nothing is typed, no
+bracket markers either, and the buffer is kept even with `delete`. A listing's samples
+show each control, bidirectional formatting and zero-width character as
+U+FFFD.
+
 ### Read and wait
 
 | Tool | Kind | Takes | By default |
@@ -178,7 +205,10 @@ server has, and type into, read, resize, scroll, break out, zoom and close the
 panes it created. It may rename or close a session or window only when it
 created every pane in it. It may not touch a pane it did not create, move
 your focus, show text on your screen, detach you, reload the config or stop
-the server. It may own 32 panes at once.
+the server. It may own 32 panes at once. It may write paste buffers it names
+and read, paste and delete the ones it wrote, but may not read or change
+yours, add the automatic buffer your `prefix ]` pastes next, or set your
+system clipboard.
 
 ### An agent that may read every pane
 
@@ -254,6 +284,7 @@ deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
   "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill",
   "window.kill", "session.rename", "window.rename",
+  "buffer.write",
 ]
 pane-limit = 0
 ```
@@ -286,6 +317,13 @@ An agent owns the panes it created, also after `break-pane` moves one and
 after a reload. A session or window is judged by every pane in it: one pane
 the agent did not create makes it someone else's. `pane-limit` counts a pane
 from its creation, per agent.
+
+A paste buffer belongs to the agent that wrote it. Replacing its text gives
+it to whoever replaced it, and an append by anyone else makes it no
+agent's. An agent's rename keeps its writer, and your rename makes the
+buffer yours, as your write does: the agent that wrote it can no longer read
+or change it as its own. Empty `text` changes nothing, the writer included.
+A buffer you or a pane's program wrote is never an agent's.
 
 One bridge connection is one agent. A restarted bridge is a new agent: it no
 longer owns its predecessor's panes, which keep running. The label shown in
@@ -342,8 +380,10 @@ bridge from a full build.
 The policy governs what an agent does through its tools. It does not govern
 the `flummux` command line, `$FLUMMUX_PANE` in every pane's environment, or
 what a program in a pane does, so an agent with a shell can run commands as
-you. Deny `flummux` in the agent's own permission system, and know that only
-a sandbox keeps a shell off the socket. See
+you. Under `set-clipboard = "on"`, that includes any program in a pane
+setting your clipboard and your next paste with OSC 52. Deny `flummux` in the
+agent's own permission system, and know that only a sandbox keeps a shell off
+the socket. See
 [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 
 ## Known limitations
@@ -352,8 +392,8 @@ a sandbox keeps a shell off the socket. See
 - `pane-limit` counts per connection, not per host.
 - Only stdio is served, not HTTP.
 - Tools take ids, not names or tmux targets.
-- No tool attaches a person's client. There are no paste buffers, no copy mode
-  and no status bar yet.
+- No tool attaches a person's client. There is no copy mode and no status bar
+  yet.
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

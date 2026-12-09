@@ -338,6 +338,33 @@ table whole. A colour written straight into a format doubles its `#`, as in
 `[options]`, such as `pane-active-border-style`, are not formats and do not
 read user options, so they name their colours themselves.
 
+### Copying and pasting
+
+flummux keeps paste buffers, as tmux does. `prefix ]` pastes the newest one
+into the active pane, as a bracketed paste when the program there asked for
+one, and `prefix -` deletes it. Copy mode is not built yet, so a buffer comes
+from `flummux set-buffer` (`-w` also puts the text on your terminal's
+clipboard) or, with this setting, from a program that copies with OSC 52:
+
+```toml
+[options]
+set-clipboard = "on"
+```
+
+Now when Neovim yanks to its `+` register with its OSC 52 clipboard, the text
+lands on your terminal's clipboard and in a new buffer, so `prefix ]` pastes
+it into another pane. Neovim may not detect OSC 52 through a multiplexer:
+`vim.g.clipboard = 'osc52'` in its config makes it use it. Neovim reads the
+clipboard back with an OSC 52 query, which flummux never answers, so paste
+into Neovim with `prefix ]` or your terminal's paste instead. The default,
+`"external"`, ignores OSC 52 from panes, and `"off"` never sets your
+terminal's clipboard.
+
+`"on"` has a cost: anything a pane shows can set your clipboard and what
+`prefix ]` pastes next, including a file you print and a remote host's output.
+After showing text you do not trust, check before you paste into a shell. See
+[Paste buffers and the clipboard](configuration.md#paste-buffers-and-the-clipboard).
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -595,4 +622,7 @@ These are deliberately not built yet.
   milestone 5.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).
+- `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
+  `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
+  is never answered.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

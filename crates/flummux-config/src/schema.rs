@@ -69,6 +69,10 @@ pub struct Options {
     /// Effects of the pulse that marks a pane an agent created or is typing
     /// into; an empty list keeps the border steady instead.
     pub pane_highlight_pulse: Vec<PulseEffect>,
+    /// Who may set the host terminal's clipboard.
+    pub set_clipboard: SetClipboard,
+    /// Automatic paste buffers kept; from 1 to 1000.
+    pub buffer_limit: u32,
 }
 
 impl Default for Options {
@@ -92,6 +96,8 @@ impl Default for Options {
             pane_border_lines: BorderLines::Single,
             pane_highlight_colour: "yellow".into(),
             pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
+            set_clipboard: SetClipboard::External,
+            buffer_limit: 50,
         }
     }
 }
@@ -118,6 +124,20 @@ pub enum PulseEffect {
     Colour,
     /// Brighten the pane.
     Brightness,
+}
+
+/// Who may set the host terminal's clipboard, with OSC 52.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SetClipboard {
+    /// A person's command and a program in a pane, which sets it by writing
+    /// OSC 52.
+    On,
+    /// A person's command only: OSC 52 from a pane's program is ignored.
+    #[default]
+    External,
+    /// Nothing: the host clipboard is never set.
+    Off,
 }
 
 /// Which panes an agent may type into.

@@ -84,9 +84,10 @@ impl State {
         }
     }
 
-    /// Feeds `bytes` to `pane`'s screen within the feed budget, and writes
-    /// the terminal's replies (such as cursor position reports) back to the
-    /// pane. Returns how many bytes were fed, or `None` if the pane is gone.
+    /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
+    /// terminal's replies (such as cursor position reports) back to the
+    /// pane, and takes what the pane's program put on the clipboard. Returns
+    /// how many bytes were fed, or `None` if the pane is gone.
     ///
     /// Only output in a session's active window changes what its clients
     /// see. A held update is drawn as it stood when it began, and has
@@ -103,6 +104,7 @@ impl State {
         let target = window.panes.get_mut(&pane)?;
         let epoch = target.screen.sync_epoch();
         let fed = target.screen.feed_within(bytes, budget);
+        let clipboard = target.screen.take_clipboard();
         let held = target.screen.sync_open();
         let began = target.screen.sync_epoch() != epoch;
         target.sync_since = match target.sync_since {
@@ -130,6 +132,9 @@ impl State {
                     tracing::debug!(%pane, "pane is gone; terminal reply dropped");
                 }
             }
+        }
+        if let Some(text) = clipboard {
+            self.pane_clipboard(pane, text);
         }
         Some(fed.consumed)
     }

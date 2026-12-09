@@ -5,7 +5,7 @@ use flummux_protocol::{DetachReason, ServerMessage, Size};
 
 use super::{Limits, StartReply, State};
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Axis, CommandError, CommandKind, Outcome, PaneTarget};
+use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget};
 use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
@@ -528,6 +528,14 @@ pub(super) fn denied_kind(result: &Result<Outcome, CommandError>) -> Option<Comm
     match result {
         Err(CommandError::Denied(Denied { kind, .. })) => Some(*kind),
         _ => None,
+    }
+}
+
+/// The ask `result` must be.
+pub(super) fn asked(result: Result<Outcome, CommandError>) -> Ask {
+    match result {
+        Err(CommandError::NeedsConfirmation(ask)) => *ask,
+        other => panic!("expected an ask, got {other:?}"),
     }
 }
 

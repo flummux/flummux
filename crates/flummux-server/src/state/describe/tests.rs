@@ -427,6 +427,130 @@ fn rows_waiting() -> Vec<Row> {
     ]
 }
 
+fn rows_setting_buffers() -> Vec<Row> {
+    let set = |name: Option<&str>, text: &str, append, clipboard| Command::SetBuffer {
+        name: name.map(str::to_owned),
+        text: text.to_owned(),
+        append,
+        clipboard,
+        shown: None,
+        pin: None,
+    };
+    let rename = |name: Option<&str>| Command::RenameBuffer {
+        name: name.map(str::to_owned),
+        new_name: "m".into(),
+        pin: None,
+    };
+    vec![
+        (
+            set(None, "x", false, None),
+            vec![],
+            "set-buffer a new automatic buffer to \"x\"",
+        ),
+        (
+            set(Some("n"), "a\nb", false, Some(ClientId(3))),
+            vec![CommandKind::ClientClipboard],
+            "set-buffer \"n\" to \"a^Jb\", and sets the clipboard, and needs client.clipboard",
+        ),
+        (
+            set(Some("n"), "c", true, None),
+            vec![],
+            "set-buffer \"n\": appends \"c\"",
+        ),
+        (
+            set(None, "c", true, None),
+            vec![],
+            "set-buffer the newest automatic buffer: appends \"c\"",
+        ),
+        (
+            rename(Some("n")),
+            vec![],
+            "set-buffer \"n\": renames it to \"m\"",
+        ),
+        (
+            rename(None),
+            vec![],
+            "set-buffer the newest automatic buffer: renames it to \"m\"",
+        ),
+    ]
+}
+
+/// `paste-buffer` of `name` into `pane`, which the person was shown typing
+/// `shown`; with `None`, a paste nobody was asked about.
+fn paste(
+    pane: PaneId,
+    name: Option<&str>,
+    (delete, bracket): (bool, bool),
+    separator: &str,
+    shown: Option<&str>,
+) -> Command {
+    Command::PasteBuffer {
+        pane,
+        name: name.map(str::to_owned),
+        delete,
+        bracket,
+        separator: separator.to_owned(),
+        shown: shown.map(str::to_owned),
+        pin: None,
+    }
+}
+
+fn rows_using_buffers() -> Vec<Row> {
+    vec![
+        (
+            Command::DeleteBuffer {
+                name: Some("n".into()),
+                pin: None,
+            },
+            vec![],
+            "delete-buffer \"n\"",
+        ),
+        (
+            Command::DeleteBuffer {
+                name: None,
+                pin: None,
+            },
+            vec![],
+            "delete-buffer the newest automatic buffer",
+        ),
+        (Command::ListBuffers, vec![], "list-buffers"),
+        (
+            paste(P1, Some("n"), (true, true), "\r", Some("ls\n")),
+            vec![CommandKind::BufferRead, CommandKind::BufferWrite],
+            "paste-buffer %1 (vim): \"n\", holding \"ls^J\", each newline as \"^M\", bracketed if the program asks, then deletes it, and needs buffer.read, and needs buffer.write",
+        ),
+        (
+            paste(P0, None, (false, false), "\n", Some("")),
+            vec![],
+            "paste-buffer %0 (zsh): the newest automatic buffer, holding nothing, each newline as \"^J\"",
+        ),
+        (
+            paste(P0, Some("gone"), (false, false), "\r", None),
+            vec![],
+            "paste-buffer %0 (zsh): \"gone\", holding nothing, each newline as \"^M\"",
+        ),
+    ]
+}
+
+#[test]
+fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
+    let mut h = setup();
+    let set = Command::SetBuffer {
+        name: Some("n".into()),
+        text: "ls\n".into(),
+        append: false,
+        clipboard: None,
+        shown: None,
+        pin: None,
+    };
+    h.run(human(0), set).unwrap();
+    let pasted = paste(P0, Some("n"), (false, false), "\r", None);
+    assert_eq!(
+        described(&h, &pasted, &[]),
+        "paste-buffer %0 (zsh): \"n\", holding \"ls^J\", each newline as \"^M\""
+    );
+}
+
 #[test]
 fn each_kind_is_described_in_one_shape() {
     let h = setup();
@@ -439,6 +563,8 @@ fn each_kind_is_described_in_one_shape() {
         rows_acting(),
         rows_reading(),
         rows_waiting(),
+        rows_setting_buffers(),
+        rows_using_buffers(),
     ]
     .concat();
     for (cmd, asks, line) in all {

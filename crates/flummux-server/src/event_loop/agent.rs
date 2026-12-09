@@ -4,7 +4,8 @@
 //! the id of a request still waiting, or sent while its agent has the most
 //! replies waiting, is refused, and `Cancel` is answered here. Any other is
 //! routed to the child module for its group (`input` types, `read` captures
-//! and lists, `actions` changes everything else), which runs it as a
+//! and lists, `buffers` keeps paste buffers, `actions` changes everything
+//! else), which runs it as a
 //! [`Command`] through [`State::dispatch`], as the agent, and gives one
 //! [`Reply`]. That reply is delivered here, carrying the request's id, now or
 //! later, through the registry: a split's, for example, once the pane it
@@ -12,7 +13,20 @@
 //! user about once the user has answered, and, if they allowed it, it has
 //! run.
 
+/// The paste buffer requests, as a pattern: [`State::route`] sends them to
+/// [`buffers::answer`], and [`actions::answer`] names them as not its own.
+macro_rules! buffer_request {
+    () => {
+        (AgentRequest::SetBuffer { .. }
+            | AgentRequest::RenameBuffer { .. }
+            | AgentRequest::PasteBuffer { .. }
+            | AgentRequest::DeleteBuffer { .. }
+            | AgentRequest::ListBuffers)
+    };
+}
+
 mod actions;
+mod buffers;
 mod input;
 mod read;
 
@@ -144,8 +158,9 @@ impl State {
     ///
     /// Every request has a group: typing (`SendKeys`) goes to
     /// [`input::answer`], the capture, the three listings and the wait
-    /// (`WaitPane`) to [`read::answer`], and every other request, the
-    /// actions, to [`actions::answer`], whose `match` names every request.
+    /// (`WaitPane`) to [`read::answer`], the paste buffer requests to
+    /// [`buffers::answer`], and every other request, the actions, to
+    /// [`actions::answer`], whose `match` names every request.
     /// `Cancel` never comes here: [`State::admit`] answers it. Each group
     /// maps every request it is handed, so none reaches [`unmapped`] through
     /// here.
@@ -157,6 +172,7 @@ impl State {
             | AgentRequest::ListWindows { .. }
             | AgentRequest::ListPanes { .. }
             | AgentRequest::WaitPane { .. }) => read::answer(self, actor, origin, request),
+            request @ buffer_request!() => buffers::answer(self, actor, origin, request),
             request => actions::answer(self, actor, origin, request),
         }
     }
