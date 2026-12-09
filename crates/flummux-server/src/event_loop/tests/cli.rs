@@ -233,6 +233,29 @@ async fn cli_display_message_shows_on_a_client_of_the_session() {
 }
 
 #[tokio::test]
+async fn display_message_t_shows_on_the_targets_session() {
+    let (rig, mut viewer, _pane, mut cli) = solo().await;
+    rig.request(2, new_detached("b")).await;
+    let created = ServerMessage::SessionCreated { name: "b".into() };
+    assert_eq!(recv(&mut cli).await, created);
+    let mut watcher = rig.connect_with(3, attach_session("b", SIZE)).await;
+    rig.settle().await;
+    frames(&mut viewer);
+    frames(&mut watcher);
+    let line = ["display-message", "-t", "%1", "#S:#D"];
+    assert_eq!(run(&rig, 2, &mut cli, &line, Some(0)).await, None);
+    let last_row = SIZE.rows - 1;
+    let on_bottom = |updates: Vec<FrameUpdate>, wanted: &str| {
+        updates
+            .iter()
+            .flat_map(|update| &update.runs)
+            .any(|run| run.row == last_row && text(run).starts_with(wanted))
+    };
+    assert!(on_bottom(frames(&mut watcher), "b:%1"), "on b's client");
+    assert!(frames(&mut viewer).is_empty(), "nothing on w's client");
+}
+
+#[tokio::test]
 async fn cli_display_message_without_an_attached_client_errors() {
     let (rig, viewer, _pane, mut cli) = solo().await;
     rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))

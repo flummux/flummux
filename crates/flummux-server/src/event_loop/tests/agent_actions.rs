@@ -637,6 +637,14 @@ fn display_message_reaches_every_client_of_the_session() {
 }
 
 #[test]
+fn an_agents_message_is_shown_as_written() {
+    let mut w = crowd("client.message");
+    let text = "#{pane_id} #[fg=red]";
+    assert_eq!(w.ask(message_to(Some(0), text)), Ok(AgentReply::Done));
+    assert!(shows(&mut w, PERSON, text), "client 1");
+}
+
+#[test]
 fn detach_client_detaches_every_client_of_the_session() {
     let mut w = crowd("client.detach");
     let detach = AgentRequest::DetachClient { session: Some(0) };

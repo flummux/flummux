@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::command::{Actor, Axis, Command};
-use crate::testing::fake_state_running;
+use crate::testing::{config_from, fake_state_running};
 
 /// A state with no session and command-line client 2 connected.
 fn empty_state(limits: Limits) -> State {
@@ -13,8 +13,13 @@ fn empty_state(limits: Limits) -> State {
 /// Like [`empty_state`], with every pane's foreground process named, and
 /// counted, by `foreground`.
 fn probed_state(limits: Limits, foreground: Foreground) -> State {
+    configured_state(test_config(), limits, foreground)
+}
+
+/// Like [`probed_state`], run by `config`.
+fn configured_state(config: ServerConfig, limits: Limits, foreground: Foreground) -> State {
     let (state, _spawned, _receivers, _clock) =
-        fake_state_running(test_config(), INPUT_BACKLOG, foreground);
+        fake_state_running(config, INPUT_BACKLOG, foreground);
     let mut state = state.with_limits(limits);
     let (tx, _outbox) = outbox::recording(OUTBOX);
     state.handle(StateMsg::ClientConnected {
@@ -188,6 +193,47 @@ fn split(state: &mut State, pane: u32) {
     };
     state.dispatch(&human, split).expect("the pane splits");
     state.start_queued_panes();
+}
+
+#[test]
+fn user_options_reach_formats_and_follow_a_reload() {
+    let config = config_from("[user-options]\nx = \"1\"");
+    let mut state = configured_state(config, Limits::default(), Foreground::default());
+    new_session(&mut state, "w");
+    new_session(&mut state, "v");
+    let line = ["list-sessions", "-F", "#{@x}"];
+    assert_eq!(printed(&mut state, &line, None), "1\n1\n");
+    state.apply_config(config_from("[user-options]\nx = \"2\""));
+    assert_eq!(printed(&mut state, &line, None), "2\n2\n");
+}
+
+#[test]
+fn display_p_prints_the_expansion() {
+    let mut state = one_session(Limits::default(), "w", b"");
+    split(&mut state, 0);
+    let line = ["display-message", "-p", "#S:#I.#P #{pane_id}"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "w:0.1 %1\n");
+    let line = ["display-message", "-p", "-t", "%0", "#S:#I.#P #{pane_id}"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "w:0.0 %0\n");
+    let missing = run(&mut state, &["display", "-p", "-t", "%9", "x"], None);
+    assert_eq!(missing, (Some("can't find pane: %9".into()), String::new()));
+    let line = ["display", "-p", "#{?pane_active,a,b}#[bold]"];
+    assert_eq!(printed(&mut state, &line, Some(1)), "a#[bold]\n");
+    assert_eq!(printed(&mut state, &line, Some(0)), "b#[bold]\n");
+}
+
+#[test]
+fn display_p_probes_the_command_only_when_shown() {
+    let foreground = Foreground::default();
+    *foreground.lock().unwrap() = Some("a\nb".into());
+    let mut state = probed_state(Limits::default(), foreground.clone());
+    new_session(&mut state, "w");
+    split(&mut state, 0);
+    printed(&mut state, &["display-message", "-p", "#{pane_id}"], None);
+    assert_eq!(foreground.lookups(), 0);
+    let line = ["display-message", "-p", "#{pane_current_command}"];
+    assert_eq!(printed(&mut state, &line, None), "a\\012b\n");
+    assert_eq!(foreground.lookups(), 1, "only the pane it prints");
 }
 
 #[test]

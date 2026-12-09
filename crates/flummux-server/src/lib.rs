@@ -27,9 +27,10 @@ mod testing;
 pub use bindings::TargetError;
 pub use command::{
     Actor, Ask, Axis, CaptureRange, Command, CommandError, CommandKind, CommandTarget, Direction,
-    ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget, Requester,
-    SessionRow, WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
+    DisplayText, ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget,
+    Requester, SessionRow, WaitFor, WaitPattern, WindowRow, WindowScope, WindowTarget,
 };
+pub use format::ExpandError;
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;
 pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};

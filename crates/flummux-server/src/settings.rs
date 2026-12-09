@@ -6,6 +6,7 @@ use std::time::Duration;
 use flummux_config::{Config, ConfigError, ConfigSource};
 
 use crate::bindings::KeyTable;
+use crate::format::UserOptions;
 use crate::policy::Policy;
 use crate::render::Look;
 
@@ -77,6 +78,8 @@ pub struct ServerConfig {
     /// How long a message stays on a client's screen; `None` keeps it
     /// until the client types a key.
     pub(crate) display_time: Option<Duration>,
+    /// The user options formats read.
+    pub(crate) user_options: UserOptions,
 }
 
 impl ServerConfig {
@@ -130,6 +133,7 @@ impl ServerConfig {
             panes: pane_defaults(options, shell_env)?,
             display_time: (options.display_time > 0)
                 .then(|| Duration::from_millis(u64::from(options.display_time))),
+            user_options: UserOptions::resolve(&config.user_options)?,
         })
     }
 

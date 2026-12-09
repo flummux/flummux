@@ -145,8 +145,10 @@ negative number counts into history, and `"-"` is the oldest history line for
 
 `display-message` shows on the bottom row of every client attached to the
 session, or in a box over the panes when the text is too long for the row.
-Control characters show as spaces, and bidirectional formatting and zero-width
-characters as U+FFFD, so the text cannot hide what it says. It and
+It shows its text exactly as written: no format is expanded and no style
+applied, so `#{session_name}` shows as `#{session_name}`. Control characters
+show as spaces, and bidirectional formatting and zero-width characters as
+U+FFFD, so the text cannot hide what it says. It and
 `detach-client` are errors when no client is attached.
 
 ## The [agents] policy

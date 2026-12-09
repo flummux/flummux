@@ -2,7 +2,7 @@
 //! the human's behalf before the binding becomes a command.
 
 use super::State;
-use crate::bindings::Binding;
+use crate::bindings::{Binding, BindingTarget};
 use crate::command::CommandError;
 use crate::model::Focus;
 
@@ -15,32 +15,11 @@ impl State {
     /// The [`CommandError`] naming the session, window or pane the target
     /// names that does not exist.
     pub(crate) fn aim(&self, binding: &Binding, current: Focus) -> Result<Focus, CommandError> {
-        match binding {
-            Binding::KillPane(Some(pane))
-            | Binding::CapturePane {
-                target: Some(pane), ..
-            } => pane.resolve(&self.sessions, current.session),
-            Binding::KillSession(Some(session))
-            | Binding::RenameSession {
-                target: Some(session),
-                ..
-            }
-            | Binding::ListWindows {
-                target: Some(session),
-                ..
-            }
-            | Binding::HasSession(Some(session)) => session.focus(&self.sessions),
-            Binding::SelectWindowAt(window)
-            | Binding::KillWindow(Some(window))
-            | Binding::RenameWindow {
-                target: Some(window),
-                ..
-            }
-            | Binding::ListPanes {
-                target: Some(window),
-                ..
-            } => window.resolve(&self.sessions, current.session),
-            _ => Ok(current),
+        match binding.target() {
+            Some(BindingTarget::Pane(pane)) => pane.resolve(&self.sessions, current.session),
+            Some(BindingTarget::Window(window)) => window.resolve(&self.sessions, current.session),
+            Some(BindingTarget::Session(session)) => session.focus(&self.sessions),
+            None => Ok(current),
         }
     }
 }

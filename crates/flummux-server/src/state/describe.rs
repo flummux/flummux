@@ -132,7 +132,7 @@ impl State {
             Command::RenameSession { name, .. } | Command::RenameWindow { name, .. } => {
                 format!(" to {}", quoted(name))
             }
-            Command::DisplayMessage { text, .. } => format!(": {}", quoted(text)),
+            Command::DisplayMessage { text, .. } => format!(": {}", quoted(text.source())),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),
             Command::SwitchClient { table, .. } => format!(" to key table {}", quoted(table)),
             _ => String::new(),

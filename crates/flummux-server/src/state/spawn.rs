@@ -357,10 +357,14 @@ mod tests {
 
     /// The message `client` shows, if any: on its bottom row, or in a box
     /// when it is too wide for the row.
-    fn message(h: &Harness, client: u64) -> Option<&str> {
+    fn message(h: &Harness, client: u64) -> Option<String> {
         let entry = &h.state.clients[&ClientId(client)];
-        let boxed = entry.floats.shown().map(|s| s.float.content.body.as_str());
-        entry.message.as_ref().map(|m| m.text.as_str()).or(boxed)
+        let boxed = entry.floats.shown().map(|s| s.float.content.body.clone());
+        entry
+            .message
+            .as_ref()
+            .map(crate::model::Message::text)
+            .or(boxed)
     }
 
     /// A [`Harness::viewing`] whose starts are held, with `%1` split off

@@ -390,7 +390,7 @@ mod tests {
     fn message_of_body(h: &Harness, chars: usize) -> Command {
         let shown = |text: String| Command::DisplayMessage {
             client: ClientId(1),
-            text,
+            text: text.into(),
         };
         let kinds = [CommandKind::DisplayMessage];
         let empty = h

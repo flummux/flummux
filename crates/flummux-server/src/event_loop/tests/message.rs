@@ -1,4 +1,4 @@
-use flummux_protocol::Attrs;
+use flummux_protocol::{Attrs, Color};
 
 use super::keys::cell_at;
 use super::reload::frames;
@@ -100,6 +100,23 @@ async fn key_clears_message() {
     assert_eq!(next_write(&mut pane).await, b"x");
     rig.settle().await;
     assert_message_gone(&latest(&mut rx).expect("the row was redrawn"));
+}
+
+#[tokio::test]
+async fn a_bound_message_expands_and_draws_its_styles() {
+    let rig = showing("'#[fg=red]#S#[default] x'");
+    let mut rx = rig.create(1).await;
+    rig.input(1, b"\x02m").await;
+    rig.settle().await;
+    let shown = latest(&mut rx).expect("the message was drawn");
+    let (row, reversed) = bottom(&shown).expect("the bottom row changed");
+    assert!(row.starts_with("w x "), "{row:?}");
+    assert!(reversed, "the row keeps its reverse video");
+    let cell = |col| cell_at(&shown, BOTTOM, col).expect("a drawn cell");
+    assert_eq!(cell(0).fg, Color::Indexed(1));
+    assert_eq!(cell(2).fg, Color::Default);
+    assert!(cell(0).attrs.contains(Attrs::REVERSE));
+    assert!(cell(2).attrs.contains(Attrs::REVERSE));
 }
 
 #[tokio::test]

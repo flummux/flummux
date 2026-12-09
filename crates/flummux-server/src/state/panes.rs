@@ -674,7 +674,7 @@ mod tests {
         h.state.clients[&ClientId(1)]
             .message
             .as_ref()
-            .map(|m| m.text.clone())
+            .map(crate::model::Message::text)
     }
 
     #[test]

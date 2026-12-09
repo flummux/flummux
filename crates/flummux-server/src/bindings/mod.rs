@@ -20,8 +20,8 @@ use flummux_config::BindingSpec;
 use flummux_protocol::TermModes;
 
 use crate::command::{
-    Axis, CaptureRange, Command, Direction, PaneFields, PaneScope, PaneTarget, Requester,
-    WindowScope, WindowTarget,
+    Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
+    Requester, WindowScope, WindowTarget,
 };
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
@@ -31,7 +31,7 @@ pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
-pub(crate) use target::{PaneRef, SessionRef, WindowRef};
+pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +85,17 @@ pub(crate) enum Binding {
         /// Whether to send `prefix2` instead of `prefix`.
         second: bool,
     },
-    /// Show this text on the client's bottom row, or in a box over its
-    /// panes when too wide.
-    DisplayMessage(String),
+    /// Show a message on the client's bottom row, or in a box over its
+    /// panes when too wide; or, with `print`, print it to the command line.
+    DisplayMessage {
+        /// The pane the message describes; the focused pane when `None`.
+        target: Option<PaneRef>,
+        /// The message, a format of the pane it describes.
+        message: Format,
+        /// Whether it is printed to the command line (`-p`), as a one-pane
+        /// `list-panes` with the message as its format.
+        print: bool,
+    },
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
@@ -145,12 +153,40 @@ pub(crate) enum Binding {
 }
 
 impl Binding {
-    /// The `-F` format of a listing, if one was given.
+    /// The format a read's output is written with: a listing's `-F`, if one
+    /// was given, or the message of `display-message -p`.
     pub(crate) fn format(&self) -> Option<&Format> {
         match self {
             Binding::ListSessions(format)
             | Binding::ListWindows { format, .. }
             | Binding::ListPanes { format, .. } => format.as_ref(),
+            Binding::DisplayMessage {
+                message,
+                print: true,
+                ..
+            } => Some(message),
+            _ => None,
+        }
+    }
+
+    /// The `-t` target the binding names, if it names one.
+    pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
+        match self {
+            Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
+            Binding::CapturePane { target, .. } | Binding::DisplayMessage { target, .. } => {
+                target.as_ref().map(BindingTarget::Pane)
+            }
+            Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
+            Binding::KillWindow(window) => window.as_ref().map(BindingTarget::Window),
+            Binding::RenameWindow { target, .. } | Binding::ListPanes { target, .. } => {
+                target.as_ref().map(BindingTarget::Window)
+            }
+            Binding::KillSession(session) | Binding::HasSession(session) => {
+                session.as_ref().map(BindingTarget::Session)
+            }
+            Binding::RenameSession { target, .. } | Binding::ListWindows { target, .. } => {
+                target.as_ref().map(BindingTarget::Session)
+            }
             _ => None,
         }
     }
@@ -164,6 +200,7 @@ impl Binding {
             Binding::ListPanes { .. } => Some("list-panes"),
             Binding::HasSession(_) => Some("has-session"),
             Binding::CapturePane { .. } => Some("capture-pane"),
+            Binding::DisplayMessage { print: true, .. } => Some("display-message -p"),
             _ => None,
         }
     }
@@ -506,29 +543,23 @@ pub(crate) fn command_for(
         Binding::ZoomPane => Command::ZoomPane {
             window: focus.window,
         },
-        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
-        Binding::KillSession(_) => Command::KillSession {
-            session: focus.session,
-        },
-        Binding::KillWindow(_) => Command::KillWindow {
-            window: focus.window,
-        },
-        Binding::RenameSession { ref name, .. } => Command::RenameSession {
-            session: focus.session,
-            name: name.clone(),
-        },
-        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
-            window: focus.window,
-            name: name.clone(),
-        },
+        Binding::KillPane(_)
+        | Binding::KillSession(_)
+        | Binding::KillWindow(_)
+        | Binding::RenameSession { .. }
+        | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
         Binding::KillServer => Command::KillServer,
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,
             focus: select,
         },
-        Binding::DisplayMessage(ref text) => Command::DisplayMessage {
+        Binding::DisplayMessage {
+            ref message,
+            print: false,
+            ..
+        } => Command::DisplayMessage {
             client,
-            text: text.clone(),
+            text: DisplayText::format(message.clone(), focus.pane),
         },
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
@@ -545,7 +576,32 @@ pub(crate) fn command_for(
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }
         | Binding::HasSession(_)
-        | Binding::CapturePane { .. } => return read_command(binding, focus),
+        | Binding::CapturePane { .. }
+        | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
+    };
+    Some(command)
+}
+
+/// The command a binding that kills or renames the pane, window or session
+/// of `focus` stands for, or `None` for any other binding.
+fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
+    let command = match *binding {
+        Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
+        Binding::KillSession(_) => Command::KillSession {
+            session: focus.session,
+        },
+        Binding::KillWindow(_) => Command::KillWindow {
+            window: focus.window,
+        },
+        Binding::RenameSession { ref name, .. } => Command::RenameSession {
+            session: focus.session,
+            name: name.clone(),
+        },
+        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
+            window: focus.window,
+            name: name.clone(),
+        },
+        _ => return None,
     };
     Some(command)
 }
@@ -583,9 +639,28 @@ fn read_command(binding: &Binding, focus: Focus) -> Option<Command> {
             range,
             escapes,
         },
+        Binding::DisplayMessage {
+            ref message,
+            print: true,
+            ..
+        } => Command::ListPanes {
+            scope: PaneScope::Pane(focus.pane),
+            fields: PaneFields::written_by(Some(message)),
+        },
         _ => return None,
     };
     Some(command)
+}
+
+/// The binding `display-message TEXT` parses to, for the tests.
+#[cfg(test)]
+pub(crate) fn display(text: &str) -> Binding {
+    Binding::DisplayMessage {
+        target: None,
+        message: Format::parse(text, crate::format::Scope::Pane, "display-message")
+            .expect("a message that parses"),
+        print: false,
+    }
 }
 
 #[cfg(test)]
