@@ -649,10 +649,12 @@ pub(super) fn asked(result: Result<Outcome, CommandError>) -> Ask {
 }
 
 /// Client 1 (80x24) viewing session `a` (`$0`, holding `%0`) under
-/// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`. The
-/// receiver is client 1's outbox.
+/// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`, with the
+/// status bar off. The receiver is client 1's outbox.
 pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxReceiver) {
-    let toml = format!("[options]\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n");
+    let toml = format!(
+        "[options]\nstatus = \"off\"\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n"
+    );
     Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
 }
 

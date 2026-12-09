@@ -210,10 +210,11 @@ impl State {
             return Vec::new();
         };
         let row = session_row(session, &self.attached_counts());
+        let base = self.config.windows.pane_base_index;
         by_index(session)
             .flat_map(|window| {
                 let window_row = window_row(&row, session, window);
-                pane_rows(&window_row, window, fields, Some(window.active))
+                pane_rows(&window_row, window, base, fields, Some(window.active))
             })
             .collect()
     }

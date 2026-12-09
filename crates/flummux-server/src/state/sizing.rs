@@ -462,10 +462,13 @@ mod tests {
         let smallest = [Size::new(80, 10), Size::new(40, 20)];
         assert_eq!(both_sizes(&h), smallest);
         h.state
-            .apply_config(config_from("[options]\nwindow-size = \"largest\"\n"));
+            .apply_config(config_from(
+                "[options]\nstatus = \"off\"\nwindow-size = \"largest\"\n",
+            ));
         assert_eq!(both_sizes(&h), [Size::new(100, 24), Size::new(70, 40)]);
         assert!(h.state.clients[&ClientId(1)].needs_full);
-        h.state.apply_config(config_from(""));
+        h.state
+            .apply_config(config_from("[options]\nstatus = \"off\"\n"));
         assert_eq!(both_sizes(&h), smallest);
     }
 

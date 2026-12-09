@@ -181,9 +181,10 @@ mod tests {
     }
 
     /// Client 1 (80x24) looking at session `a` of a server whose `[options]`
-    /// `edit` has changed.
+    /// `edit` has changed from the defaults with the status bar off.
     fn viewing_with(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
         let mut config = flummux_config::Config::default();
+        config.options.status = flummux_config::Status::Off;
         edit(&mut config.options);
         let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
         Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24))

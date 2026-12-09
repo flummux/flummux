@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use flummux_config::{Config, Options, Status, StatusPosition};
+use flummux_config::{Config, Options, Status, StatusPosition, WindowSize};
 use flummux_protocol::{ServerMessage, Size};
 
 use super::*;
@@ -221,8 +221,18 @@ fn each_client_draws_the_bar_at_its_own_bottom_row() {
     assert!(h.frame_row(1, 23).starts_with("[a] 0:"));
     assert!(h.frame_row(2, 29).starts_with("[a] 0:"));
     for row in 23..29 {
-        assert_eq!(h.frame_row(2, row).trim(), "", "row {row}");
+        let outside = h.frame_row(2, row);
+        assert!(outside.chars().all(|c| c == '·'), "row {row}: {outside:?}");
     }
+}
+
+#[test]
+fn the_largest_client_sizes_the_session_to_its_window_area() {
+    let config = resolved(|o| o.window_size = WindowSize::Largest);
+    let (mut h, _rxs) = Harness::viewed_twice_configured(config, Size::new(100, 30));
+    assert_eq!(h.session(0).size, Size::new(100, 29));
+    assert!(h.frame_row(1, 23).starts_with("[a] 0:"));
+    assert!(h.frame_row(2, 29).starts_with("[a] 0:"));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 //! The format engine: tmux's `#{…}` format language, for listings,
-//! `display-message`, `choose-tree` and, next, the status bar.
+//! `display-message`, `choose-tree` and the status bar.
 //!
 //! # The language
 //!
