@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use flummux_config::StatusPosition;
 use flummux_protocol::{Color, Size};
 
 use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human};
@@ -330,6 +331,22 @@ fn view_of_a_pane_in_copy_mode_shows_the_copy_marker_and_cursor() {
     h.state.pane_output(P0, b"\x1b[2Jnew");
     assert_eq!(drawn(&h).snapshot.cells, pane.snapshot.cells);
     assert_eq!(shown(&h)[0], "line");
+}
+
+#[test]
+fn a_pane_in_copy_mode_is_drawn_under_a_top_bar_and_pages_by_its_own_rows() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.status_position = StatusPosition::Top);
+    assert_eq!(h.pane(0).size.rows, 23);
+    h.print_lines(0, 100);
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "page-up")).unwrap();
+    let history = h.pane(0).copy.as_ref().unwrap().position(23).1;
+    assert!(h.frame_row(1, 0).starts_with("[a] 0:"));
+    let top = h.frame_row(1, 1);
+    assert!(
+        top.trim_end().ends_with(&format!("[21/{history}]")),
+        "{top:?}"
+    );
 }
 
 #[test]
