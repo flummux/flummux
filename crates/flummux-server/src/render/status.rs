@@ -1,0 +1,309 @@
+//! The status bar's row: a session's expanded status line laid out at one
+//! client's width, and the client's frame built around it.
+
+use std::iter::repeat;
+
+use flummux_config::StatusPosition;
+use flummux_protocol::{Cell, Size};
+
+use super::{BorderStyle, Grid, styled_cells};
+use crate::format::Span;
+use crate::screen::text_width;
+
+mod list;
+
+/// A session's status bar, expanded: each part as runs of styled text, for
+/// every client to lay out at its own width.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct StatusLine {
+    /// `status-left`.
+    pub(crate) left: Vec<Span>,
+    /// `status-right`.
+    pub(crate) right: Vec<Span>,
+    /// One entry per window of the session, by index.
+    pub(crate) windows: Vec<Vec<Span>>,
+    /// Which of `windows` is the session's current window.
+    pub(crate) current: Option<usize>,
+    /// What goes between two entries of `windows`.
+    pub(crate) separator: Vec<Span>,
+}
+
+/// A status line and how to lay it out.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bar<'a> {
+    /// What the bar shows.
+    pub(crate) line: &'a StatusLine,
+    /// The style of the cells the parts leave, and of the list's markers.
+    pub(crate) style: BorderStyle,
+    /// The most cells the left takes.
+    pub(crate) left_length: u16,
+    /// The most cells the right takes.
+    pub(crate) right_length: u16,
+    /// The row of the terminal the bar takes.
+    pub(crate) position: StatusPosition,
+}
+
+/// The bar's row at `cols` columns, exactly `cols` cells: the left cut to
+/// its length, the window list after it, and the right cut to its length
+/// in the columns the left leaves, ending at the last column. The left
+/// takes its columns first, then the right, and the list what is between.
+/// Every cell they leave is a space in the bar's style.
+pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
+    let line = bar.line;
+    let mut row = styled_cells(&line.left, bar.left_length.min(cols));
+    let rest = cols - width(&row);
+    let right = styled_cells(&line.right, bar.right_length.min(rest));
+    let list_cols = rest - width(&right);
+    let entries: Vec<Vec<Cell>> = line.windows.iter().map(|e| unbounded(e)).collect();
+    let separator = unbounded(&line.separator);
+    row.extend(list::list_cells(
+        &entries,
+        &separator,
+        line.current,
+        list_cols,
+        bar.style,
+    ));
+    let blank = Cell {
+        fg: bar.style.fg,
+        bg: bar.style.bg,
+        attrs: bar.style.attrs,
+        ..Cell::blank()
+    };
+    row.resize(usize::from(cols) - right.len(), blank);
+    row.extend(right);
+    row
+}
+
+/// The cells of `spans` as wide as their text, up to `u16::MAX`.
+fn unbounded(spans: &[Span]) -> Vec<Cell> {
+    let wide: usize = spans.iter().map(|span| text_width(&span.text)).sum();
+    styled_cells(spans, u16::try_from(wide).unwrap_or(u16::MAX))
+}
+
+/// The columns `cells` take, which are never more than a row's.
+fn width(cells: &[Cell]) -> u16 {
+    u16::try_from(cells.len()).unwrap_or(u16::MAX)
+}
+
+/// The part of a client's terminal of `client` that its window takes: all
+/// of it, or one row less when the bar is at `position` and the terminal
+/// has at least two rows.
+pub(crate) fn window_area(client: Size, position: Option<StatusPosition>) -> Size {
+    match bar_row(client, position) {
+        Some(_) => Size::new(client.cols, client.rows - 1),
+        None => client,
+    }
+}
+
+/// The row of a terminal of `client` the bar takes at `position`; `None`
+/// when the bar is off or the terminal has fewer than two rows.
+pub(crate) fn bar_row(client: Size, position: Option<StatusPosition>) -> Option<u16> {
+    match position? {
+        _ if client.rows < 2 => None,
+        StatusPosition::Top => Some(0),
+        StatusPosition::Bottom => Some(client.rows - 1),
+    }
+}
+
+/// A frame of `client`'s size with `cells` on `row` and `window`, a grid of
+/// the rest ([`window_area`]), on the other rows, its cursor moved with it.
+pub(crate) fn frame_with_status(window: Grid, client: Size, row: u16, cells: &[Cell]) -> Grid {
+    let cols = usize::from(client.cols);
+    let window_cols = usize::from(window.size.cols);
+    let mut source = window.cells.into_iter();
+    let mut frame = Vec::with_capacity(client.area());
+    for r in 0..client.rows {
+        if r == row {
+            frame.extend(
+                cells
+                    .iter()
+                    .cloned()
+                    .chain(repeat(Cell::blank()))
+                    .take(cols),
+            );
+        } else {
+            let line = source.by_ref().take(window_cols);
+            frame.extend(line.chain(repeat(Cell::blank())).take(cols));
+        }
+    }
+    let mut cursor = window.cursor;
+    cursor.row += u16::from(row == 0);
+    Grid {
+        size: client,
+        cells: frame,
+        cursor,
+        modes: window.modes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flummux_protocol::{Attrs, Color, Cursor};
+
+    use super::*;
+    use crate::render::overlay_message_at;
+    use crate::render::tests::{at, snapshot, text};
+    use crate::screen::line_cells;
+
+    const STYLE: BorderStyle = BorderStyle {
+        fg: Color::Indexed(0),
+        bg: Color::Indexed(2),
+        attrs: Attrs::EMPTY,
+    };
+
+    fn span(text: &str, style: BorderStyle) -> Span {
+        Span {
+            style,
+            text: text.to_owned(),
+        }
+    }
+
+    fn spans(text: &str) -> Vec<Span> {
+        vec![span(text, STYLE)]
+    }
+
+    fn line(left: &str, right: &str) -> StatusLine {
+        StatusLine {
+            left: spans(left),
+            right: spans(right),
+            ..StatusLine::default()
+        }
+    }
+
+    fn bar(line: &StatusLine, left_length: u16, right_length: u16) -> Bar<'_> {
+        Bar {
+            line,
+            style: STYLE,
+            left_length,
+            right_length,
+            position: StatusPosition::Bottom,
+        }
+    }
+
+    fn chars(cells: &[Cell]) -> String {
+        cells.iter().map(|c| c.ch).collect()
+    }
+
+    #[test]
+    fn left_and_right_are_cut_to_their_lengths() {
+        let line = line("[work] xyz", "12:00");
+        let cells = status_cells(&bar(&line, 4, 3), 20);
+        assert_eq!(cells.len(), 20);
+        assert_eq!(chars(&cells), "[wor             12:");
+    }
+
+    #[test]
+    fn the_right_side_ends_at_the_last_column() {
+        let line = line("", "ab");
+        let cells = status_cells(&bar(&line, 10, 40), 12);
+        assert_eq!(chars(&cells), "          ab");
+    }
+
+    #[test]
+    fn unused_cells_are_spaces_in_the_bar_style() {
+        let line = StatusLine {
+            left: vec![span("x", BorderStyle::PLAIN)],
+            ..StatusLine::default()
+        };
+        let cells = status_cells(&bar(&line, 10, 40), 5);
+        assert_eq!(cells[0].bg, Color::Default);
+        for cell in &cells[1..] {
+            assert_eq!((cell.ch, cell.fg, cell.bg), (' ', STYLE.fg, STYLE.bg));
+        }
+    }
+
+    #[test]
+    fn the_list_follows_the_left_with_separators_between() {
+        let line = StatusLine {
+            left: spans("[a] "),
+            windows: vec![spans("0:sh*"), spans("1:vi-")],
+            current: Some(0),
+            separator: spans(" "),
+            ..StatusLine::default()
+        };
+        let cells = status_cells(&bar(&line, 10, 40), 20);
+        assert_eq!(chars(&cells), "[a] 0:sh* 1:vi-     ");
+    }
+
+    #[test]
+    fn a_long_list_is_fitted_between_the_sides() {
+        let line = StatusLine {
+            left: spans("[a] "),
+            right: spans("R"),
+            windows: (0..10).map(|n| spans(&format!("{n}:w "))).collect(),
+            current: Some(9),
+            ..StatusLine::default()
+        };
+        let cells = status_cells(&bar(&line, 10, 40), 15);
+        assert_eq!(chars(&cells), "[a] < 8:w 9:w R");
+    }
+
+    #[test]
+    fn left_has_priority_over_right() {
+        let line = line("abcdefghijklmno", "0123456789");
+        let cells = status_cells(&bar(&line, 20, 40), 20);
+        assert_eq!(chars(&cells), "abcdefghijklmno01234");
+    }
+
+    #[test]
+    fn window_area_keeps_a_one_row_terminal_whole() {
+        let bottom = Some(StatusPosition::Bottom);
+        assert_eq!(window_area(Size::new(80, 1), bottom), Size::new(80, 1));
+        assert_eq!(bar_row(Size::new(80, 1), bottom), None);
+        assert_eq!(window_area(Size::new(80, 0), bottom), Size::new(80, 0));
+        assert_eq!(bar_row(Size::new(80, 0), bottom), None);
+        assert_eq!(window_area(Size::new(80, 24), None), Size::new(80, 24));
+        assert_eq!(bar_row(Size::new(80, 24), None), None);
+    }
+
+    #[test]
+    fn a_bar_takes_one_row() {
+        let size = Size::new(80, 24);
+        let top = Some(StatusPosition::Top);
+        let bottom = Some(StatusPosition::Bottom);
+        assert_eq!(window_area(size, top), Size::new(80, 23));
+        assert_eq!(window_area(size, bottom), Size::new(80, 23));
+        assert_eq!(bar_row(size, top), Some(0));
+        assert_eq!(bar_row(size, bottom), Some(23));
+    }
+
+    fn window() -> Grid {
+        let mut window = snapshot(Size::new(4, 2), &["ab", "cd"]);
+        window.cursor = Cursor {
+            row: 1,
+            col: 1,
+            visible: true,
+        };
+        window
+    }
+
+    #[test]
+    fn a_top_bar_moves_the_window_and_its_cursor_down() {
+        let frame = frame_with_status(window(), Size::new(4, 3), 0, &line_cells("BAR", 4));
+        assert_eq!(frame.size, Size::new(4, 3));
+        assert_eq!(text(&frame, 0), "BAR ");
+        assert_eq!(text(&frame, 1), "ab  ");
+        assert_eq!(text(&frame, 2), "cd  ");
+        assert_eq!((frame.cursor.row, frame.cursor.col), (2, 1));
+    }
+
+    #[test]
+    fn a_bottom_bar_is_the_last_row() {
+        let frame = frame_with_status(window(), Size::new(4, 3), 2, &line_cells("BAR", 4));
+        assert_eq!(text(&frame, 0), "ab  ");
+        assert_eq!(text(&frame, 1), "cd  ");
+        assert_eq!(text(&frame, 2), "BAR ");
+        assert_eq!(at(&frame, 2, 0).ch, 'B');
+        assert_eq!((frame.cursor.row, frame.cursor.col), (1, 1));
+    }
+
+    #[test]
+    fn a_message_can_take_the_first_row() {
+        let mut frame = snapshot(Size::new(4, 2), &["ab", "cd"]);
+        let size = frame.size;
+        overlay_message_at(&mut frame.cells, size, 0, &line_cells("hi", 4)[..2]);
+        assert_eq!(text(&frame, 0), "hi  ");
+        assert_eq!(at(&frame, 0, 3).attrs, Attrs::REVERSE);
+        assert_eq!(text(&frame, 1), "cd  ");
+    }
+}
