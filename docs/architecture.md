@@ -497,7 +497,7 @@ and 0.7–1.5 MB on the wire.
 **Terminal titles.** While `set-titles` is on, every render pass works out the
 title of each attached client's terminal from `set-titles-string`, for the
 pane the client is looking at, and queues `ServerMessage::Title` when it
-differs from the last one queued for that client (protocol 8). Like host
+differs from the last one queued for that client (protocol 11). Like host
 modes, a title the client's outbox refuses is offered again on the next pass.
 The server marks hidden characters and cuts the title to 1,024 bytes; the
 client drops every control character again before writing it with `OSC 0`,
