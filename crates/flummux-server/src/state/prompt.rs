@@ -13,7 +13,8 @@ const FOOTER: &str = "Enter renames, Escape cancels";
 
 impl State {
     /// Opens on `client` the prompt for a new name for what `renaming`
-    /// names, which starts as its current name. Opening a prompt is not a
+    /// names, which starts as its whole current name, even one a program set
+    /// longer than a name may be typed. Opening a prompt is not a
     /// command: only a person's key does it, and the rename it leads to runs
     /// as the person ([`State::rename_entered`]).
     ///
@@ -34,7 +35,7 @@ impl State {
             }
             Renaming::Session(session) => ("Rename session", self.session(session)?.name.clone()),
         };
-        let entry = LineEntry::new(&current, MAX_NAME_BYTES);
+        let entry = LineEntry::new(&current, MAX_NAME_BYTES.max(current.len()));
         let float = Float {
             content: Content::new(title, entry.text(), Some(FOOTER))
                 .wrapped_by_width()
@@ -79,7 +80,7 @@ mod tests {
 
     use crate::floating::Renaming;
     use crate::model::ClientId;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, human, row_message};
     use crate::testing::config_from;
 
     /// Longer than any `escape-time` a test sets.
@@ -252,6 +253,24 @@ mod tests {
                 "{read:?}: the next read's d is not a detach"
             );
         }
+    }
+
+    #[test]
+    fn a_program_s_long_name_is_offered_whole_and_refused_whole() {
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.allow_rename = true);
+        let long = "中".repeat(22);
+        h.state
+            .pane_output(P0, format!("\x1bk{long}\x1b\\").as_bytes());
+        assert_eq!(h.window_of(0).name, long);
+        press(&mut h, b"\x02,");
+        assert_eq!(h.state.floats_on(ClientId(1))[0].content.body, long);
+        press(&mut h, b"\r");
+        assert_eq!(h.window_of(0).name, long, "not renamed to a cut name");
+        assert!(
+            row_message(&h).is_some_and(|m| m.starts_with("invalid window name")),
+            "{:?}",
+            row_message(&h)
+        );
     }
 
     #[test]
