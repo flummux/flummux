@@ -153,7 +153,8 @@ pub(crate) enum Binding {
 }
 
 impl Binding {
-    /// The `-F` format of a listing, if one was given.
+    /// The format a read's output is written with: a listing's `-F`, if one
+    /// was given, or the message of `display-message -p`.
     pub(crate) fn format(&self) -> Option<&Format> {
         match self {
             Binding::ListSessions(format)
