@@ -11,6 +11,27 @@ fn keys() -> KeyTable {
     key_table("C-b", "none", 10, &[])
 }
 
+/// The default bindings and `Up` bound in the root table, so that every
+/// byte is decoded under it.
+fn with_root_up() -> KeyTable {
+    key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "Up", "new-window", false)],
+    )
+}
+
+/// The default bindings and `[` bound in `copy-mode-vi`.
+fn with_vi_bracket() -> KeyTable {
+    key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
+    )
+}
+
 /// A decoder whose base table is `copy-mode-vi`.
 fn in_vi() -> PrefixDecoder {
     let mut decoder = PrefixDecoder::default();
@@ -105,12 +126,7 @@ fn copy_tables_resolve_by_name() {
 
 #[test]
 fn a_key_begun_before_the_base_changes_ends_in_the_table_it_began_in() {
-    let keys = key_table(
-        "C-b",
-        "none",
-        10,
-        &[(Table::Root, "Up", "new-window", false)],
-    );
+    let keys = with_root_up();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x1b[", t0(), &keys), []);
     d.set_base(VI);
@@ -129,12 +145,7 @@ fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
     let mut d = after_escape(&keys);
     assert_eq!(d.feed(b"[z", ms(21), &keys), [], "nothing reaches the pane");
 
-    let keys = key_table(
-        "C-b",
-        "none",
-        10,
-        &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
-    );
+    let keys = with_vi_bracket();
     let mut d = after_escape(&keys);
     assert_eq!(
         d.feed(b"[j", ms(21), &keys),
@@ -144,12 +155,7 @@ fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
 
 #[test]
 fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
-    let keys = key_table(
-        "C-b",
-        "none",
-        10,
-        &[(Table::Root, "Up", "new-window", false)],
-    );
+    let keys = with_root_up();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\xc3", t0(), &keys), []);
     d.set_base(VI);
@@ -163,12 +169,7 @@ fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
 /// that forwarded a lone Escape under the root table before its base
 /// became `copy-mode-vi`.
 fn escape_forwarded_then_vi() -> (KeyTable, PrefixDecoder) {
-    let keys = key_table(
-        "C-b",
-        "none",
-        10,
-        &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
-    );
+    let keys = with_vi_bracket();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.feed(b"\x1b", t0(), &keys), [forward(b"\x1b")]);
     d.set_base(VI);
