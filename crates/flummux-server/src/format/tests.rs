@@ -454,6 +454,17 @@ fn e_errors_are_named() {
 }
 
 #[test]
+fn logic_stops_at_the_operand_that_decides() {
+    let expansion = |text: &str| expand_in(text, Scope::Pane, &sample(), &options());
+    assert_eq!(expansion("#{||:1,#{E:@loop}}"), Ok("1".into()));
+    assert_eq!(expansion("#{&&:0,#{E:@loop}}"), Ok("0".into()));
+    assert_eq!(
+        expansion("#{||:0,#{E:@loop}}"),
+        Err("E: expansions nested more than 8 deep".into())
+    );
+}
+
+#[test]
 fn a_fan_of_e_references_runs_out_of_steps() {
     let table = [
         ("a", "#{E:@b}".repeat(100)),
