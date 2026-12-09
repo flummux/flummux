@@ -125,11 +125,11 @@ mod tests {
     use flummux_protocol::ServerMessage;
 
     use super::super::harness::{
-        Command, Harness, INPUT_BACKLOG, P0, PaneRequest, WindowId, drain, human, side_by_side,
+        Command, Harness, INPUT_BACKLOG, P0, P1, PaneRequest, WindowId, drain, human, side_by_side,
         type_into,
     };
     use super::*;
-    use crate::command::{Outcome, WindowTarget};
+    use crate::command::{Axis, Outcome, WindowTarget};
     use crate::model::{ClientId, PaneId};
     use crate::outbox::OutboxReceiver;
     use crate::screen::new_screen;
@@ -323,16 +323,30 @@ mod tests {
     #[test]
     fn latest_follows_the_client_used_last() {
         let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Latest);
-        h.state.feed_keys(ClientId(1), b"x");
+        h.state.input(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(80, 24));
-        h.state.feed_keys(ClientId(2), b"x");
+        h.state.input(ClientId(2), b"x");
         assert_eq!(h.session(0).size, Size::new(100, 10));
         h.resize(1, Size::new(90, 20)).unwrap();
         assert_eq!(h.session(0).size, Size::new(100, 10), "a resize is no use");
-        h.state.feed_keys(ClientId(1), b"x");
+        h.state.input(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(90, 20));
         h.resize(1, SMALL).unwrap();
         assert_eq!(h.session(0).size, SMALL, "the latest client's resize");
+    }
+
+    #[test]
+    fn latest_places_a_click_before_it_refits_the_window() {
+        let (mut h, _outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Latest;
+            o.mouse = true;
+        });
+        h.state.input(ClientId(1), b"x");
+        h.split(0, Axis::LeftRight, false);
+        h.settle();
+        h.state.input(ClientId(2), b"\x1b[<0;46;3M");
+        assert_eq!(h.focus_of(0).0, P1, "column 45 showed %1");
+        assert_eq!(h.session(0).size, Size::new(100, 10));
     }
 
     #[test]
@@ -343,7 +357,7 @@ mod tests {
         });
         assert_eq!(h.session(0).size, Size::new(100, 30), "created at 80x24");
         h.resize(1, SMALL).unwrap();
-        h.state.feed_keys(ClientId(1), b"x");
+        h.state.input(ClientId(1), b"x");
         h.detach(2);
         assert_eq!(h.session(0).size, Size::new(100, 30));
         h.settle();

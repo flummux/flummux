@@ -24,7 +24,9 @@ const MESSAGE_FOOTER: &str = "any key closes";
 impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
     /// used most recently, decoding all of them before any key is acted on.
-    /// Empty for unknown clients.
+    /// Empty for unknown clients. Its session is not fitted to it here:
+    /// [`State::client_input`] does that once the actions have run, so that
+    /// a click is placed in the layout the client was shown.
     #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes);
@@ -58,7 +60,7 @@ impl State {
         client: ClientId,
         bytes: &[u8],
     ) -> (Vec<InputAction>, usize) {
-        self.touch_client(client);
+        self.mark_used(client);
         let now = self.clock.now();
         let (mut actions, used) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len()),

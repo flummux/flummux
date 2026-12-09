@@ -279,7 +279,10 @@ impl State {
     /// table the client is then in. A read that held a paste, or began inside
     /// one, never lets a key in it answer or close a box, however it is
     /// split, and once its typing ends a box that takes a line of text, the
-    /// keys after it in every part are swallowed.
+    /// keys after it in every part are swallowed. Under
+    /// `window-size = "latest"` its session is fitted to it only once every
+    /// part has been acted on: a click is placed in the layout the client
+    /// was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
@@ -294,6 +297,7 @@ impl State {
                 break;
             }
         }
+        self.fit_to_latest(client);
     }
 
     /// Acts on what `client`'s input decoded to, in order, as one read.

@@ -472,12 +472,24 @@ impl State {
     /// Marks `client` as the client used most recently, which under
     /// `window-size = "latest"` sizes the session it is attached to.
     fn touch_client(&mut self, client: ClientId) {
-        let Some(entry) = self.clients.get_mut(&client) else {
-            return;
-        };
-        self.touches += 1;
-        entry.touched = self.touches;
-        if let (WindowSize::Latest, Some(session)) = (self.config.sizing.mode, entry.attached) {
+        self.mark_used(client);
+        self.fit_to_latest(client);
+    }
+
+    /// Marks `client` as the client used most recently, without fitting its
+    /// session to it.
+    fn mark_used(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            self.touches += 1;
+            entry.touched = self.touches;
+        }
+    }
+
+    /// Under `window-size = "latest"`, fits the session `client` is attached
+    /// to to the client used most recently.
+    pub(crate) fn fit_to_latest(&mut self, client: ClientId) {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        if let (WindowSize::Latest, Some(session)) = (self.config.sizing.mode, attached) {
             self.recompute_size(session);
         }
     }
