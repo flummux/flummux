@@ -16,13 +16,15 @@ pub(crate) struct Template {
 impl Template {
     /// Checks `text` as a template: with each kind of id in place of the
     /// chosen item's, it parses as a command line that does not print to
-    /// the command line.
+    /// the command line and does not open `choose-tree` with a template of
+    /// its own.
     ///
     /// # Errors
     ///
-    /// [`CommandLineError::BadTemplate`] when it does not parse, and
-    /// [`CommandLineError::TemplatePrints`] when a command it can run
-    /// prints.
+    /// [`CommandLineError::BadTemplate`] when it does not parse,
+    /// [`CommandLineError::NestedTemplate`] when it opens `choose-tree` with
+    /// a template of its own, and [`CommandLineError::TemplatePrints`] when
+    /// a command it can run prints.
     pub(crate) fn parse(text: &str) -> Result<Template, CommandLineError> {
         let template = Template {
             source: text.to_owned(),
