@@ -1,0 +1,240 @@
+//! The status bar's options, resolved and checked.
+
+use std::time::Duration;
+
+use flummux_config::{Options, Status, StatusPosition};
+
+use crate::command::PaneFields;
+use crate::format::{Format, Variable};
+use crate::render::{BorderStyle, parse_style};
+use crate::settings::SettingsError;
+
+/// The most different `#(command)`s the status formats may hold together.
+pub(crate) const MAX_STATUS_COMMANDS: usize = 16;
+
+/// The longest `status-interval`, in seconds: a day.
+const MAX_STATUS_INTERVAL: u32 = 86_400;
+
+/// The longest `status-left-length` and `status-right-length`, in cells.
+const MAX_STATUS_LENGTH: u16 = 32_767;
+
+/// How the status bar looks and what it shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusOptions {
+    /// The row the bar takes; `None` when the bar is off.
+    pub(crate) position: Option<StatusPosition>,
+    /// Time between ticks; `None` ticks once only.
+    pub(crate) interval: Option<Duration>,
+    /// The style every part starts in, and of the cells the parts leave.
+    pub(crate) style: BorderStyle,
+    /// `status-left`.
+    pub(crate) left: Format,
+    /// The most cells `status-left` takes.
+    pub(crate) left_length: u16,
+    /// `status-right`.
+    pub(crate) right: Format,
+    /// The most cells `status-right` takes.
+    pub(crate) right_length: u16,
+    /// `window-status-format`, for every window but the current one.
+    pub(crate) window: Format,
+    /// `window-status-current-format`, for the current window.
+    pub(crate) current: Format,
+    /// `window-status-separator`, between two entries of the window list.
+    pub(crate) separator: Format,
+    /// Every different `#(command)` of the five formats, in the order they
+    /// first appear.
+    pub(crate) commands: Vec<String>,
+    /// The costly pane fields the five formats may show.
+    pub(crate) fields: PaneFields,
+}
+
+impl StatusOptions {
+    /// Resolves and checks the status options of `options`.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError`] naming the first status option that is invalid.
+    pub(crate) fn resolve(options: &Options) -> Result<StatusOptions, SettingsError> {
+        if options.status_interval > MAX_STATUS_INTERVAL {
+            return Err(SettingsError::option(
+                "status-interval",
+                format!("cannot exceed {MAX_STATUS_INTERVAL}"),
+            ));
+        }
+        let style = parse_style(&options.status_style)
+            .map_err(|message| SettingsError::option("status-style", message))?;
+        let mut commands = Vec::new();
+        let mut parse = |text: &str, name: &'static str| {
+            let format = Format::parse_status(text, name)
+                .map_err(|e| SettingsError::option(name, e.to_string()))?;
+            collect_commands(&format, name, &mut commands)?;
+            Ok::<Format, SettingsError>(format)
+        };
+        let left = parse(&options.status_left, "status-left")?;
+        let right = parse(&options.status_right, "status-right")?;
+        let window = parse(&options.window_status_format, "window-status-format")?;
+        let current = parse(
+            &options.window_status_current_format,
+            "window-status-current-format",
+        )?;
+        let separator = parse(&options.window_status_separator, "window-status-separator")?;
+        let fields = PaneFields {
+            current_command: [&left, &right, &window, &current, &separator]
+                .iter()
+                .any(|f| f.uses(Variable::PaneCurrentCommand)),
+        };
+        Ok(StatusOptions {
+            position: (options.status == Status::On).then_some(options.status_position),
+            interval: (options.status_interval > 0)
+                .then(|| Duration::from_secs(u64::from(options.status_interval))),
+            style,
+            left,
+            left_length: length(options.status_left_length, "status-left-length")?,
+            right,
+            right_length: length(options.status_right_length, "status-right-length")?,
+            window,
+            current,
+            separator,
+            commands,
+            fields,
+        })
+    }
+}
+
+/// Adds each `#(command)` of `format` that `commands` does not hold yet.
+///
+/// # Errors
+///
+/// [`SettingsError`] at `name` when that makes more than
+/// [`MAX_STATUS_COMMANDS`].
+fn collect_commands(
+    format: &Format,
+    name: &str,
+    commands: &mut Vec<String>,
+) -> Result<(), SettingsError> {
+    for command in format.commands() {
+        if commands.iter().any(|known| known == command) {
+            continue;
+        }
+        if commands.len() == MAX_STATUS_COMMANDS {
+            return Err(SettingsError::option(
+                name,
+                format!("at most {MAX_STATUS_COMMANDS} #() commands in the status formats"),
+            ));
+        }
+        commands.push(command.to_owned());
+    }
+    Ok(())
+}
+
+/// The cells a `*-length` option allows.
+///
+/// # Errors
+///
+/// [`SettingsError`] at `name` when `value` is over [`MAX_STATUS_LENGTH`].
+fn length(value: u32, name: &str) -> Result<u16, SettingsError> {
+    u16::try_from(value)
+        .ok()
+        .filter(|cells| *cells <= MAX_STATUS_LENGTH)
+        .ok_or_else(|| SettingsError::option(name, format!("cannot exceed {MAX_STATUS_LENGTH}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<StatusOptions, SettingsError> {
+        let mut options = Options::default();
+        edit(&mut options);
+        StatusOptions::resolve(&options)
+    }
+
+    fn error_with(edit: impl FnOnce(&mut Options)) -> String {
+        resolve_with(edit).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn defaults_resolve_to_a_bar_at_the_bottom() {
+        let status = resolve_with(|_| {}).unwrap();
+        assert_eq!(status.position, Some(StatusPosition::Bottom));
+        assert_eq!(status.interval, Some(Duration::from_secs(15)));
+        assert_eq!(status.style, parse_style("bg=green,fg=black").unwrap());
+        assert_eq!(status.commands, [] as [String; 0]);
+        assert!(!status.fields.current_command);
+    }
+
+    #[test]
+    fn off_has_no_position() {
+        let status = resolve_with(|o| o.status = Status::Off).unwrap();
+        assert_eq!(status.position, None);
+    }
+
+    #[test]
+    fn interval_zero_has_no_timer() {
+        let status = resolve_with(|o| o.status_interval = 0).unwrap();
+        assert_eq!(status.interval, None);
+    }
+
+    #[test]
+    fn each_bound_names_its_option() {
+        assert!(resolve_with(|o| o.status_interval = 86_400).is_ok());
+        assert_eq!(
+            error_with(|o| o.status_interval = 86_401),
+            "[options] status-interval: cannot exceed 86400"
+        );
+        assert!(resolve_with(|o| o.status_left_length = 32_767).is_ok());
+        assert_eq!(
+            error_with(|o| o.status_left_length = 32_768),
+            "[options] status-left-length: cannot exceed 32767"
+        );
+        assert_eq!(
+            error_with(|o| o.status_right_length = 32_768),
+            "[options] status-right-length: cannot exceed 32767"
+        );
+    }
+
+    #[test]
+    fn a_bad_format_names_its_option() {
+        assert_eq!(
+            error_with(|o| o.status_left = "#{nope}".into()),
+            "[options] status-left: unknown format variable: nope"
+        );
+        assert_eq!(
+            error_with(|o| o.window_status_separator = "%Q".into()),
+            "[options] window-status-separator: unknown time conversion %Q: write %% for a %"
+        );
+    }
+
+    #[test]
+    fn a_bad_style_names_its_option() {
+        let error = error_with(|o| o.status_style = "fg=grene".into());
+        assert!(error.starts_with("[options] status-style: "), "{error}");
+    }
+
+    #[test]
+    fn commands_are_collected_once() {
+        let status = resolve_with(|o| {
+            o.status_left = "#(a)#(b)".into();
+            o.status_right = "#(a)".into();
+        })
+        .unwrap();
+        assert_eq!(status.commands, ["a", "b"]);
+    }
+
+    #[test]
+    fn seventeen_commands_are_refused() {
+        let sixteen = (0..16).fold(String::new(), |text, n| text + &format!("#(c{n})"));
+        assert!(resolve_with(|o| o.status_right.clone_from(&sixteen)).is_ok());
+        assert_eq!(
+            error_with(|o| o.status_right = format!("{sixteen}#(c16)")),
+            "[options] status-right: at most 16 #() commands in the status formats"
+        );
+    }
+
+    #[test]
+    fn fields_follow_the_formats() {
+        let status =
+            resolve_with(|o| o.window_status_format = "#{pane_current_command}".into()).unwrap();
+        assert!(status.fields.current_command);
+    }
+}

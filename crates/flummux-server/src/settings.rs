@@ -18,6 +18,10 @@ mod size;
 
 pub(crate) use size::Sizing;
 
+mod status;
+
+pub(crate) use status::StatusOptions;
+
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";
 
@@ -166,6 +170,8 @@ pub struct ServerConfig {
     pub(crate) sizing: Sizing,
     /// How copy mode reads keys and words.
     pub(crate) copy: CopyOptions,
+    /// How the status bar looks and what it shows.
+    pub(crate) status: StatusOptions,
 }
 
 impl ServerConfig {
@@ -236,6 +242,7 @@ impl ServerConfig {
             picker: picker_options(options)?,
             sizing: size::sizing(options)?,
             copy: copy_options(options)?,
+            status: StatusOptions::resolve(options)?,
         })
     }
 
@@ -604,6 +611,10 @@ mod tests {
     fn defaults_resolve() {
         let resolved = ServerConfig::resolve(&Config::default(), Some("/bin/sh")).unwrap();
         assert_eq!(resolved, ServerConfig::defaults(Some("/bin/sh")));
+        assert_eq!(
+            resolved.status.position,
+            Some(flummux_config::StatusPosition::Bottom)
+        );
     }
 
     #[test]

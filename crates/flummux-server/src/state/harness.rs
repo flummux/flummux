@@ -20,7 +20,7 @@ use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
     test_config,
 };
-use flummux_config::{Config, InputMode, Options, WindowSize};
+use flummux_config::{Config, InputMode, Options, Status, WindowSize};
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -106,7 +106,8 @@ impl Harness {
         held.remove(0)
     }
 
-    /// A harness whose `[options]` table `edit` has changed from the defaults.
+    /// A harness whose `[options]` table `edit` has changed from the
+    /// defaults with the status bar off.
     pub(super) fn with_options(edit: impl FnOnce(&mut Options)) -> Harness {
         Harness::configured(options_config(edit), INPUT_BACKLOG)
     }
@@ -253,7 +254,7 @@ impl Harness {
     }
 
     /// Like [`Harness::viewing`], with the `[options]` table `edit` has
-    /// changed from the defaults.
+    /// changed from the defaults with the status bar off.
     pub(super) fn viewing_with_options(
         edit: impl FnOnce(&mut Options),
     ) -> (Harness, OutboxReceiver) {
@@ -734,9 +735,11 @@ pub(super) fn agent(n: u64) -> Actor {
     }
 }
 
-/// The built-in configuration with the `[options]` table `edit` has changed.
+/// The built-in configuration with the status bar off and the `[options]`
+/// table `edit` has changed.
 fn options_config(edit: impl FnOnce(&mut Options)) -> ServerConfig {
     let mut config = Config::default();
+    config.options.status = Status::Off;
     edit(&mut config.options);
     ServerConfig::resolve(&config, Some("/bin/sh")).unwrap()
 }
