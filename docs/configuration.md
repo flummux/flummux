@@ -165,7 +165,7 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on. With none of these, every byte goes to the
+`mouse` or `focus-events` is on, or a rename prompt is up. With none of these, every byte goes to the
 pane except the prefix, and outside a paste. With one, a key that is not bound
 still reaches the pane byte for byte, as typed. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
@@ -957,7 +957,9 @@ that pressed the key: a box titled `Rename window` or `Rename session`, holding
 the current name, with the cursor after it. Type to add characters (at most
 64 bytes; control, bidirectional and zero-width characters are never
 inserted), Backspace removes the last, `C-u` clears the line, Enter renames and
-Escape, `C-c` or `C-g` cancel. Keys that arrive in the same burst after the
+Escape, `C-c` or `C-g` cancel. While the prompt is up every key is decoded, so
+a key or character split across two reads still reaches it whole, and a lone
+Escape cancels once `escape-time` has passed. Keys that arrive in the same burst after the
 Enter or the cancel are dropped too, the rest of a key cut off at the end of
 that burst included. Arrow keys and other escape sequences are
 ignored. Nothing typed reaches a pane and no binding runs while the prompt is

@@ -327,6 +327,13 @@ impl Floats {
         ended
     }
 
+    /// Whether the box on screen takes a line of text.
+    pub(crate) fn takes_text(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.float.entry.is_some())
+    }
+
     /// What typing `action` does to the box on screen when it takes a line
     /// of text, which it does at once. `None` when no box is on screen or the
     /// one that is takes no text.

@@ -406,10 +406,15 @@ takes no key a person was already typing, and what reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
 same read after the Enter or the cancel are swallowed too, so a burst of typing
-cannot run a binding or reach the pane once the prompt has gone. A key the read
-leaves half typed, decoded or forwarded as it is, is swallowed to its end: the
-decoder (`PrefixDecoder::discard`) keeps where it is within the key, following
-bytes it forwards as they are for that, and its rest, in a later read, ends it
+cannot run a binding or reach the pane once the prompt has gone. While the
+prompt is up the decoder decodes every byte, whatever the bindings, mouse and
+focus settings (`PrefixDecoder::feed_decoding`), so the prompt is given only
+whole keys, whole characters and whole pastes however the input is split
+across reads, and a lone Escape cancels it once `escape-time` has passed, as
+in tmux. A key the read
+leaves half typed is swallowed to its end: the
+decoder (`PrefixDecoder::discard`) keeps where it is within the key,
+and its rest, in a later read, ends it
 without an action, as giving up on it after `escape-time` does, even for a key
 typed after the prefix; a mouse or
 focus report cut off there still passes. A prefix or

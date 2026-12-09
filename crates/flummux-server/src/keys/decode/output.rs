@@ -13,6 +13,9 @@ pub(super) struct Output<'a> {
     pub(super) keys: &'a KeyTable,
     /// When the input arrived.
     pub(super) now: Instant,
+    /// Whether every byte is decoded into keys, rather than only the prefix
+    /// bytes looked for.
+    pub(super) decodes_all: bool,
     actions: Vec<InputAction>,
     /// Bytes for the pane, not yet an action.
     pub(super) forward: Vec<u8>,
@@ -31,6 +34,7 @@ impl<'a> Output<'a> {
         Output {
             keys,
             now,
+            decodes_all: keys.decodes_all(),
             actions: Vec::new(),
             forward: Vec::new(),
             paste: Vec::new(),

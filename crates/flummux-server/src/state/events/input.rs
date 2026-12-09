@@ -48,8 +48,11 @@ impl State {
     /// used most recently, but only up to and including the first key whose
     /// binding can switch the key table. Returns the actions and how many of
     /// `bytes` they came from; the caller acts on them, then decodes the
-    /// rest, which is read in whatever table the client is then in. An
-    /// unknown client gets no actions and all of `bytes` used.
+    /// rest, which is read in whatever table the client is then in. While a
+    /// box that takes a line of text is on the client's screen every byte is
+    /// decoded, so the box is given whole keys and characters however the
+    /// input is split across reads. An unknown client gets no actions and all
+    /// of `bytes` used.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,
@@ -59,7 +62,12 @@ impl State {
         let now = self.clock.now();
         let (actions, used) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len()),
-            |entry| entry.keys.feed_until_switch(bytes, now, &self.config.keys),
+            |entry| {
+                let takes_text = entry.floats.takes_text();
+                entry
+                    .keys
+                    .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text)
+            },
         );
         self.clear_message_on_keys(client, &actions);
         (actions, used)
@@ -591,6 +599,68 @@ mod tests {
                     "{mode:?}: {rest:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_paste_whose_start_bracket_runs_on_after_escape_time_once_a_line_box_ended_is_whole() {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = end_line_box_with(mode, b"\x1b[20");
+            type_keys(&mut h, b"0");
+            pass_escape_time(&mut h);
+            type_keys(&mut h, b"~hello\x1b[201~");
+            assert_eq!(h.typed(0).concat(), b"\x1b[200~hello\x1b[201~", "{mode:?}");
+        }
+    }
+
+    /// Under each of [`DECODING_MODES`], client 1 types each of `reads` in
+    /// turn into a line box that starts as `sh`: the box is still up, holds
+    /// `body`, and nothing reached the pane.
+    fn assert_line_box_holds(reads: &[&[u8]], body: &str) {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = line_box_under(mode);
+            for read in reads {
+                type_keys(&mut h, read);
+            }
+            assert_eq!(
+                line_box_body(&h).as_deref(),
+                Some(body),
+                "{mode:?}: {reads:?}"
+            );
+            assert!(h.typed(0).is_empty(), "{mode:?}: {reads:?}");
+        }
+    }
+
+    #[test]
+    fn a_character_split_across_reads_reaches_a_line_box_whole() {
+        assert_line_box_holds(&[b"\x15caf\xc3", b"\xa9"], "café");
+        assert_line_box_holds(&[b"\xf0\x9f", b"\x99\x82"], "sh🙂");
+    }
+
+    #[test]
+    fn an_escape_sequence_split_across_reads_never_types_into_a_line_box() {
+        assert_line_box_holds(&[b"\x1b[", b"A"], "sh");
+        assert_line_box_holds(&[b"\x1b", b"[A"], "sh");
+        assert_line_box_holds(&[b"\x1b[1;", b"5C"], "sh");
+        assert_line_box_holds(&[b"\x1bO", b"P"], "sh");
+    }
+
+    #[test]
+    fn a_paste_split_after_its_escape_is_swallowed_by_a_line_box() {
+        assert_line_box_holds(&[b"\x1b", b"[200~hello\x1b[201~"], "sh");
+        assert_line_box_holds(&[b"x\x1b[2", b"00~hello\x1b[201~"], "shx");
+    }
+
+    #[test]
+    fn a_lone_escape_cancels_a_line_box_after_escape_time() {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = line_box_under(mode);
+            type_keys(&mut h, b"\x1b");
+            assert_eq!(line_box_body(&h).as_deref(), Some("sh"), "{mode:?}");
+            pass_escape_time(&mut h);
+            assert_eq!(line_box_body(&h), None, "{mode:?}");
+            type_keys(&mut h, b"x");
+            assert_eq!(h.typed(0).concat(), b"x", "{mode:?}");
         }
     }
 

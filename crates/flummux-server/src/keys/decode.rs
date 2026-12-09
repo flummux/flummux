@@ -11,12 +11,10 @@ use crate::bindings::{KeyTable, TableId};
 
 mod output;
 mod sequence;
-mod unfinished;
 
 use output::Output;
 pub(super) use sequence::{ESC, FINAL_KEYS, TILDE_KEYS};
 use sequence::{char_key, csi_key, lookup, utf8_need, with_meta};
-use unfinished::Unfinished;
 
 /// Most parameter bytes a control sequence may carry before it is abandoned.
 const MAX_CSI_LEN: usize = 16;
@@ -96,8 +94,9 @@ pub(crate) struct PrefixDecoder {
     /// whether they were decoded, forwarded or flushed.
     paste_start: Bracket,
     /// Whether the part of a start bracket seen so far was held as a key
-    /// typed after the prefix that a reset then forgot, so the pane has not
-    /// had it yet.
+    /// typed after the prefix that a reset then forgot, or as a key swallowed
+    /// after a box that takes a line of text ended, so the pane has not had
+    /// it yet. It lasts while the bytes after it carry the bracket on.
     start_held: bool,
     /// Whether the bytes held with `start_held` are those after the bracket's
     /// `ESC`, which ended as a key of its own, so they are the pane's if the
@@ -113,9 +112,6 @@ pub(crate) struct PrefixDecoder {
     /// [`PrefixDecoder::take_prefix_press`] was last called. A bare prefix
     /// yields no action, yet it is a key typed.
     prefix_pressed: bool,
-    /// Where the bytes last forwarded without being decoded stopped within
-    /// a key.
-    raw_tail: Unfinished,
 }
 
 impl PrefixDecoder {
@@ -150,11 +146,27 @@ impl PrefixDecoder {
         now: Instant,
         keys: &KeyTable,
     ) -> (Vec<InputAction>, usize) {
+        self.feed_until_switch_decoding(bytes, now, keys, false)
+    }
+
+    /// Decodes `bytes` as [`PrefixDecoder::feed_until_switch`] does,
+    /// decoding every byte into keys when `every_byte`, whatever `keys` say,
+    /// as while a box that takes a line of text is up: the box is then given
+    /// only whole keys and whole characters, and never part of a paste,
+    /// however the input is split across reads.
+    pub(crate) fn feed_until_switch_decoding(
+        &mut self,
+        bytes: &[u8],
+        now: Instant,
+        keys: &KeyTable,
+        every_byte: bool,
+    ) -> (Vec<InputAction>, usize) {
         let (mut actions, expired_switch) = self.expire_checked(now, keys);
         if expired_switch {
             return (actions, 0);
         }
         let mut out = Output::new(keys, now);
+        out.decodes_all |= every_byte;
         let mut used = 0;
         for &byte in bytes {
             self.step(byte, &mut out);
@@ -335,25 +347,20 @@ impl PrefixDecoder {
 
     /// Swallows the input decoded so far, which ended a box that takes a
     /// line of text at `now`, under `keys`: a key table or repeat mode in it
-    /// is forgotten, and a key it left part way, decoded or forwarded as it
-    /// is, has its rest swallowed too, when it arrives or when the key is
-    /// given up on, after `escape-time`, also for a key typed after the
-    /// prefix. Its rest may still begin a paste, which reaches the pane
-    /// whole, even once the key is given up on. A paste in progress, and the
-    /// rest of a start bracket held after its `ESC` ended as a key, are left
-    /// as they are.
+    /// is forgotten, and a key it left part way has its rest swallowed too,
+    /// when it arrives or when the key is given up on, after `escape-time`,
+    /// also for a key typed after the prefix. Its rest may still begin a
+    /// paste, which reaches the pane whole, even once the key is given up
+    /// on. A paste in progress, and the rest of a start bracket held after
+    /// its `ESC` ended as a key, are left as they are.
     pub(crate) fn discard(&mut self, now: Instant, keys: &KeyTable) {
-        let tail = std::mem::take(&mut self.raw_tail);
         let due = now + keys.escape_time().max(MIN_PARTIAL_HOLD);
         self.typed = None;
         match std::mem::take(&mut self.state) {
             State::Normal | State::AwaitKey | State::Repeat { .. } => {
-                let Some(rest) = tail.held(due) else {
-                    self.table = TableId::ROOT;
-                    self.pending = None;
-                    return;
-                };
-                self.state = rest;
+                self.table = TableId::ROOT;
+                self.pending = None;
+                return;
             }
             paste @ State::Paste { .. } => {
                 self.state = paste;
@@ -369,20 +376,7 @@ impl PrefixDecoder {
             && matches!(self.state, State::Esc { .. } | State::Csi { .. });
     }
 
-    /// Decodes `byte`, following where the bytes forwarded as they are stop
-    /// within a key.
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
-        let tail = std::mem::take(&mut self.raw_tail);
-        let undecoded = matches!(self.state, State::Normal)
-            && !out.keys.decodes_all()
-            && !out.keys.is_prefix(byte);
-        self.decode(byte, out);
-        if undecoded && matches!(self.state, State::Normal) {
-            self.raw_tail = tail.after(byte);
-        }
-    }
-
-    fn decode(&mut self, byte: u8, out: &mut Output<'_>) {
         let state = std::mem::take(&mut self.state);
         if !matches!(state, State::Paste { .. }) && self.watch_paste_start(&state, byte, out) {
             return;
@@ -426,7 +420,7 @@ impl PrefixDecoder {
             self.release_owed(seen, out);
             false
         } else {
-            self.start_held = false;
+            self.start_held &= continues;
             false
         }
     }
@@ -581,12 +575,12 @@ impl PrefixDecoder {
         self.prefix_pressed = true;
     }
 
-    /// A byte between keys. It is forwarded as it is unless a root key might
-    /// be bound, in which case it starts a key of the root table.
+    /// A byte between keys. It is forwarded as it is unless every byte is
+    /// decoded, in which case it starts a key of the root table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if out.keys.is_prefix(byte) {
             self.press_prefix();
-        } else if !out.keys.decodes_all() {
+        } else if !out.decodes_all {
             out.forward.push(byte);
         } else {
             self.table = TableId::ROOT;
