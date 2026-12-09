@@ -78,7 +78,9 @@ impl State {
             };
             let found = self.sessions.get_mut(&session);
             if let Some(window) = found.and_then(|entry| entry.windows.get_mut(&window)) {
-                window.name = visible_label(&command);
+                let name = visible_label(&command);
+                self.trees_stale |= window.name != name;
+                window.name = name;
             }
         }
     }
@@ -98,11 +100,14 @@ impl State {
         if name.is_empty() {
             found.automatic = true;
             found.named_for = None;
-        } else {
-            found.name = visible_label(name);
-            found.automatic = false;
-            found.name_due = None;
+            return;
         }
+        let name = visible_label(name);
+        let renamed = found.name != name;
+        found.name = name;
+        found.automatic = false;
+        found.name_due = None;
+        self.trees_stale |= renamed;
     }
 
     /// The earliest moment a window's name is checked.

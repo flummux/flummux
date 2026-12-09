@@ -9,6 +9,7 @@ use crate::model::{ClientId, PaneId, SessionId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, human};
+use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
 
 /// Client 1 viewing session `a` (`$0`) at `size`, run by `config`, with
@@ -164,6 +165,30 @@ fn a_renamed_session_elsewhere_shows_in_the_open_tree() {
     h.run(human(1), rename).unwrap();
     screen.take(&mut rx, &mut h);
     assert_eq!(body(&screen)[6], "(6) - c: 1 windows");
+}
+
+#[test]
+fn an_automatic_rename_of_a_window_not_shown_shows_in_the_open_tree() {
+    let (mut h, mut rx) = two_sessions();
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    *h.foreground.lock().unwrap() = Some("vim".to_owned());
+    h.state.pane_output(PaneId(2), b"x");
+    h.state.render_dirty();
+    h.clock.advance(RENAME_DELAY);
+    h.state.rename_due();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[4], "(4) └─> - 1: vim");
+}
+
+#[test]
+fn a_program_naming_a_window_not_shown_shows_in_the_open_tree() {
+    let config = config_from("[options]\nallow-rename = true\n");
+    let (mut h, mut rx) = viewing(config, Size::new(80, 24));
+    h.new_window(0, false);
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    h.state.pane_output(PaneId(1), b"\x1bkedit\x1b\\");
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[3], "(3) └─> - 1: edit");
 }
 
 #[test]
