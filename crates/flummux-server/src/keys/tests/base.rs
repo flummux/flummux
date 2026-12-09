@@ -158,3 +158,45 @@ fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
         [forward(b"\xc3"), key_in("j", VI)]
     );
 }
+
+/// The default bindings and `[` bound in `copy-mode-vi`, with a decoder
+/// that forwarded a lone Escape under the root table before its base
+/// became `copy-mode-vi`.
+fn escape_forwarded_then_vi() -> (KeyTable, PrefixDecoder) {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
+    );
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x1b", t0(), &keys), [forward(b"\x1b")]);
+    d.set_base(VI);
+    (keys, d)
+}
+
+#[test]
+fn the_rest_of_a_start_bracket_begun_under_the_root_is_read_as_keys_of_a_copy_base() {
+    let (keys, mut d) = escape_forwarded_then_vi();
+    assert_eq!(
+        d.feed(b"[j", ms(1), &keys),
+        [key_in("[", VI), key_in("j", VI)]
+    );
+
+    let (keys, mut d) = escape_forwarded_then_vi();
+    assert_eq!(d.feed(b"[", ms(1), &keys), [], "held until it is known");
+    assert_eq!(d.expire(ms(20), &keys), [key_in("[", VI)]);
+}
+
+#[test]
+fn a_start_bracket_begun_under_the_root_still_pastes_in_a_copy_base() {
+    let (keys, mut d) = escape_forwarded_then_vi();
+    let rest = b"[200~hi\x1b[201~";
+    assert_eq!(
+        d.feed(rest, ms(1), &keys),
+        [InputAction::Paste {
+            bytes: rest.to_vec(),
+            starts: true,
+        }]
+    );
+}
