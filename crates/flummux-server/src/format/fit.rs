@@ -16,12 +16,18 @@ pub(super) enum Fit {
 }
 
 /// `text` fitted as `fit` says. A wide character that would cross the limit
-/// of a cut is left out.
+/// of a cut is left out, and so are the combining marks of a character a cut
+/// leaves out.
 pub(super) fn fit(text: &str, fit: Fit) -> String {
     match fit {
         Fit::First(cells) => take(text.chars(), cells).collect(),
         Fit::Last(cells) => {
             let mut kept: Vec<char> = take(text.chars().rev(), cells).collect();
+            if kept.len() < text.chars().count() {
+                while kept.last().is_some_and(|&c| width(c) == 0) {
+                    kept.pop();
+                }
+            }
             kept.reverse();
             kept.into_iter().collect()
         }
@@ -64,6 +70,14 @@ mod tests {
     fn a_wide_character_never_crosses_the_limit() {
         assert_eq!(fit("a世b", Fit::First(2)), "a");
         assert_eq!(fit("a世b", Fit::Last(2)), "b");
+    }
+
+    #[test]
+    fn a_cut_keeps_combining_marks_with_their_base() {
+        assert_eq!(fit("ae\u{301}b", Fit::Last(1)), "b");
+        assert_eq!(fit("ae\u{301}b", Fit::Last(2)), "e\u{301}b");
+        assert_eq!(fit("ae\u{301}b", Fit::First(2)), "ae\u{301}");
+        assert_eq!(fit("\u{301}b", Fit::Last(1)), "\u{301}b");
     }
 
     #[test]
