@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output` and the three listings. Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -64,8 +64,8 @@ Everything that changes multiplexer state is a `Command`, dispatched through a
 **single** entry point in the server. That covers keybindings, CLI commands,
 config-driven actions and MCP tools.
 
-Reads are commands too: listing sessions, windows and panes and capturing a
-pane go through the same entry point, so the policy that governs what an agent
+Reads are commands too: listing sessions, windows, panes and paste buffers and
+capturing a pane go through the same entry point, so the policy that governs what an agent
 may read lives in the same place.
 
 Every command carries an **actor**:
@@ -177,6 +177,15 @@ go through `Screen`, and copy mode will.
 `flummux-term` replaced `alacritty_terminal`. Golden files, written from
 alacritty before it was removed, pin the behaviour they shared; the places
 where `flummux-term` deliberately differs are tested directly.
+
+**OSC strings.** vte keeps an OSC string in a buffer inline in its parser,
+with its `std` feature off so that the buffer cannot grow without bound. The
+bound is 64 KiB, so each pane holds 64 KiB for it. A smaller one would make
+OSC 52 useless: at 1 KiB it carries at most 765 bytes of clipboard text, at
+64 KiB 49,149. A string that fills the buffer may have been cut, so it never
+reaches the clipboard, and titles keep their own 1,024-byte bound. A
+program's clipboard is decoded in `flummux-term` (base64 by hand) and taken by
+the server after each feed; a query is never answered.
 
 **Bounded work per read.** Bounding one sequence was not enough. Most
 sequences that touch the whole screen (erases, DECALN, scrolls) share one
@@ -447,14 +456,29 @@ for them, take and give only bytes and protocol types, and reach no server or
 client state.
 
 The client paints on a dedicated thread that is the only writer to the host
-terminal. The loop that forwards input hands it two slots: the unpainted
+terminal. The loop that forwards input hands it three slots: the unpainted
 frame, into which newer frames are folded so it never holds more than one
-screen of cells, and the latest host modes. A terminal that stops reading
+screen of cells, the latest host modes and the latest clipboard text. A terminal that stops reading
 never holds up input or a detach, and the client's pending output stays
 bounded however long the stall lasts. One path is left as it is: after a stop
 signal, if the terminal never reads again, the paint thread stays blocked in
 its write and cannot be joined; the client restores the terminal's termios
 state and exits, and the thread ends with the process.
+
+**The host clipboard.** Setting the clipboard of the terminal a client runs in
+(`set-buffer -w`, and later copy mode) is one server message,
+`SetClipboard { text }`, sent only to an attached client, with at most a paste
+buffer's 1 MiB of text. The server sends text, never escape sequences: the
+client encodes it as OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`, base64 written by
+hand, no dependency) and its paint thread writes it before the next frame, so
+nothing else writes the host terminal. A newer text not yet written replaces
+an older one, and closing drops it. The `set-clipboard` option decides who may
+cause one: a person's command unless it is `off`, an agent's only with the
+dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
+under `on`. That last path is not a `Command`: like a title, it is a pane's
+output, with no actor, and the option is its only policy. Copy mode hands its
+text to `Command::copy`, which makes a new automatic buffer and sends it to
+the copying client.
 
 ### Concurrency: tokio, with an actor owning the state
 
@@ -788,12 +812,57 @@ killing a session.
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.kill`, `pane.read` (the
   `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
   `window.kill`, `session.rename` and `window.rename` on every pane inside (as
-  above). Dangerous: `client.attach`, `client.detach`, `client.resize`,
-  `client.switch`, `pane.focus`, `window.focus`, `client.message` and
-  `server.kill`. A `break-pane` that moves focus also needs `window.focus`.
-  Text on a human's screen could pass for flummux's own, so `client.message`
-  is dangerous.
+  above). Safe on paste buffers the agent wrote, dangerous on others:
+  `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
+  `client.detach`, `client.resize`, `client.switch`, `pane.focus`,
+  `window.focus`, `client.message`, `server.kill` and `client.clipboard`. A
+  `break-pane` that moves focus also needs `window.focus`. Text on a human's
+  screen could pass for flummux's own, so `client.message` is dangerous.
   `if-pane-command` has no kind: the branch that runs is checked.
+- **Paste buffers are owned like panes.** A buffer carries the agent that
+  wrote it, or none for a person or a pane's program. A new automatic buffer
+  counts as not the agent's, because a person's `prefix ]` pastes it, while a
+  new named one only adds, so by default an agent can write a buffer it names
+  and paste it into its own pane but cannot read a person's (it may hold a
+  password) or choose what the person pastes next. One agent may hold at
+  most a quarter of the named buffers, counted by writer, so that it cannot
+  take every name from people and other agents. A connection is a new
+  agent, so agents together, connected or not, may hold at most three
+  quarters, counted by whether an agent wrote a buffer last: an agent that
+  reconnects still leaves people a quarter of the names. A buffer belongs
+  to whoever last acted to keep it: a person's write or append of text, or
+  rename, makes it the person's (empty text is no write and changes
+  nothing), clearing both the writer the policy reads and the
+  mark the agents' count reads, so the agent loses it as its own and a
+  person's command never raises a count agents are held to. Every write
+  that changes who holds a named buffer is checked against both bounds in
+  one place, and only a write that raises a count past its bound is
+  refused, so the bounds hold over any sequence of writes.
+  `paste-buffer` is `pane.input`, governed by `input` like any typing, with `buffer.read` on the
+  buffer (and `buffer.write` with `-d`) checked beside it. `-d` deletes
+  the buffer only once its text is queued for the pane: a paste that types
+  nothing keeps it, and says so. A paste the
+  person is asked about carries the buffer it would type and that buffer's
+  text, so its prompt shows what is typed, and it is refused if the buffer
+  holds anything else when it runs, so an agent cannot get a yes for one
+  text and type another. `set-buffer -w`
+  also needs `client.clipboard`, since the system clipboard reaches every
+  program on the person's machine. With `-a` the clipboard gets the whole
+  buffer, so an append the person is asked about carries the buffer's text
+  too: its prompt shows everything the clipboard gets, and it is refused,
+  like a paste, if the buffer changed. A paste, append, rename or delete
+  asked about with no name is pinned to the newest automatic buffer of that
+  moment, or, when
+  there is none, refused if one appears before the person answers, so a
+  person who copies something before answering does not have the new copy
+  renamed, deleted or appended to. Every buffer has a serial that is never
+  reused, and a buffer command a person is asked about records the serial
+  of each buffer it names (a rename also that of the buffer it would
+  replace): it is refused if a name finds another buffer by the time the
+  person answers, so a buffer that took the name while the prompt was up is
+  not deleted, renamed, overwritten or pasted. A program in a pane sets the clipboard
+  only under `set-clipboard = "on"`; that is not checked against `[agents]`,
+  as the program could run `flummux set-buffer -w` as the person anyway.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
   socket, whatever pane it names, so it is not subject to `[agents]`. Every
   pane has `FLUMMUX` and `FLUMMUX_PANE` in its environment, so a process in a

@@ -33,8 +33,8 @@ pub(crate) enum Access {
     Safe,
     /// Denied unless the config allows it.
     Dangerous,
-    /// Allowed on panes the agent created, denied on others unless the config
-    /// allows it.
+    /// Allowed on panes the agent created (for the paste buffer kinds, on
+    /// buffers it wrote), denied on others unless the config allows it.
     OwnPanes,
     /// Governed by `[agents] input`, not by the lists.
     Input,
@@ -233,8 +233,9 @@ pub struct Denied {
     pub reason: &'static str,
 }
 
-/// The agent that created every pane a check is about. `None` when a person
-/// created one, two agents did, or the pane, window or session does not
+/// The agent that created every pane, or wrote every paste buffer, a check
+/// is about. `None` when a person (or, for a buffer, a pane's program) made
+/// one, two agents did, or the pane, window, session or buffer does not
 /// exist.
 ///
 /// A named type because `Option<Option<AgentId>>` trips
@@ -260,7 +261,8 @@ pub(crate) enum Verdict {
 /// not create under `[agents] input = "confirm"`, asks.
 ///
 /// `pane_owner` is `Some` for `SendInput` and every [`Access::OwnPanes`]
-/// kind, naming who created the panes the command is about.
+/// kind, naming who created the panes, or wrote the paste buffers, the
+/// command is about.
 pub(crate) fn check(
     policy: &Policy,
     actor: &Actor,
@@ -343,8 +345,8 @@ pub(crate) fn check_pane_limit(
     Ok(())
 }
 
-/// Why a dangerous kind, or an own-pane kind on a pane it did not create, is
-/// refused when the config did not allow it.
+/// Why a dangerous kind, or an own-pane kind on a pane or buffer the agent
+/// did not make, is refused when the config did not allow it.
 fn dangerous_reason(kind: CommandKind) -> &'static str {
     match kind {
         CommandKind::SelectPane | CommandKind::SelectWindow => {
@@ -374,6 +376,15 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::KillServer => {
             "agents may not stop the server unless allowed in [agents] allow"
         }
+        CommandKind::BufferWrite => {
+            "agents may only change paste buffers they wrote, and must name a new one with -b, unless allowed in [agents] allow"
+        }
+        CommandKind::BufferRead => {
+            "agents may not read a paste buffer they did not write unless allowed in [agents] allow"
+        }
+        CommandKind::ClientClipboard => {
+            "agents may not set the system clipboard unless allowed in [agents] allow"
+        }
         _ => "agents may not control clients unless allowed in [agents] allow",
     }
 }
@@ -385,7 +396,7 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 8] = [
+    const DANGEROUS_ONLY: [CommandKind; 9] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
@@ -394,6 +405,7 @@ mod tests {
         CommandKind::DisplayMessage,
         CommandKind::KillServer,
         CommandKind::SwitchClient,
+        CommandKind::ClientClipboard,
     ];
 
     const SAFE: [CommandKind; 4] = [
@@ -415,6 +427,15 @@ mod tests {
         CommandKind::RenameWindow,
         CommandKind::CapturePane,
     ];
+
+    /// The own-object kinds whose objects are paste buffers: allowed on the
+    /// buffers the agent wrote, which the check is told as their owner.
+    const OWN_BUFFERS: [CommandKind; 2] = [CommandKind::BufferWrite, CommandKind::BufferRead];
+
+    /// Every kind allowed on what the agent made and dangerous otherwise.
+    fn own_kinds() -> impl Iterator<Item = CommandKind> {
+        OWN_PANES.into_iter().chain(OWN_BUFFERS)
+    }
 
     /// Panes agent 1 created.
     const OWN: Option<PaneOwner> = Some(PaneOwner(Some(AgentId(1))));
@@ -459,7 +480,7 @@ mod tests {
         }
         for unrelated in SAFE
             .into_iter()
-            .chain(OWN_PANES)
+            .chain(own_kinds())
             .chain([CommandKind::SendInput])
         {
             let policy = dangerous(unrelated);
@@ -479,7 +500,7 @@ mod tests {
         for other in [None, Some(AgentId(2))] {
             let other = Some(PaneOwner(other));
             assert_denied_until_listed(kind, other);
-            for unrelated in OWN_PANES.into_iter().filter(|k| *k != kind) {
+            for unrelated in own_kinds().filter(|k| *k != kind) {
                 let result = check(&dangerous(kind), &agent(1), unrelated, other);
                 assert_eq!(result.map_err(|d| d.kind), Err(unrelated));
             }
@@ -493,9 +514,7 @@ mod tests {
     /// agent's and a person's.
     fn kinds_with_owners() -> impl Iterator<Item = (CommandKind, Option<PaneOwner>)> {
         let unowned = SAFE.into_iter().chain(DANGEROUS_ONLY).map(|k| (k, None));
-        let owned = OWN_PANES
-            .into_iter()
-            .flat_map(|k| [(k, OWN), (k, A_PERSONS)]);
+        let owned = own_kinds().flat_map(|k| [(k, OWN), (k, A_PERSONS)]);
         unowned.chain(owned)
     }
 
@@ -557,6 +576,7 @@ mod tests {
         agent_display_message_denied_by_default: DisplayMessage,
         agent_kill_server_denied_by_default_allowed_when_listed: KillServer,
         agent_switch_client_denied_by_default_allowed_when_listed: SwitchClient,
+        agent_client_clipboard_denied_by_default_allowed_when_listed: ClientClipboard,
     });
 
     kind_tests!(assert_own_panes_only {
@@ -574,6 +594,11 @@ mod tests {
         agent_rename_session_allowed_on_own_panes_denied_on_others_allowed_when_listed:
             RenameSession,
         agent_rename_window_allowed_on_own_panes_denied_on_others_allowed_when_listed: RenameWindow,
+    });
+
+    kind_tests!(assert_own_panes_only {
+        agent_buffer_write_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferWrite,
+        agent_buffer_read_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferRead,
     });
 
     #[test]
@@ -669,6 +694,44 @@ mod tests {
     }
 
     #[test]
+    fn buffer_and_clipboard_kinds_are_denied_with_their_own_reasons() {
+        assert_denied_on_a_persons(
+            &[CommandKind::BufferWrite],
+            "agents may only change paste buffers they wrote, and must name a new one with -b, unless allowed in [agents] allow",
+        );
+        assert_denied_on_a_persons(
+            &[CommandKind::BufferRead],
+            "agents may not read a paste buffer they did not write unless allowed in [agents] allow",
+        );
+        let denied = check(
+            &Policy::safe(),
+            &agent(1),
+            CommandKind::ClientClipboard,
+            None,
+        );
+        assert_eq!(
+            denied.map_err(|d| d.reason),
+            Err("agents may not set the system clipboard unless allowed in [agents] allow")
+        );
+    }
+
+    #[test]
+    fn allowing_a_buffer_or_clipboard_kind_warns() {
+        let policy = from_lists(
+            &["buffer.write", "buffer.read", "client.clipboard"],
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            policy.warnings(),
+            [
+                "agents may run dangerous actions: buffer.write, buffer.read, client.clipboard (set warning = false in [agents] to hide this)"
+            ]
+        );
+    }
+
+    #[test]
     fn deny_and_request_apply_to_own_panes_too() {
         let denied = from_lists(&[], &[], &["pane.kill"]).unwrap();
         let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
@@ -757,13 +820,16 @@ mod tests {
                 "server.list",
                 "pane.read",
                 "client.switch",
+                "buffer.write",
+                "buffer.read",
+                "client.clipboard",
             ]
         );
     }
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: client.attach, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
         )
     }
 

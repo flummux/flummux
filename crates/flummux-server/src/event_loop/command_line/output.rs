@@ -1,8 +1,11 @@
 //! What a command prints on the command line's stdout.
 
 use super::listing::{Listed, print};
-use crate::command::{CommandError, Outcome};
-use crate::format::{Format, UserOptions};
+use crate::command::{BufferRow, CommandError, Outcome};
+use crate::format::{Format, UserOptions, push_escaped};
+
+/// How to make a listing of paste buffers shorter.
+const FEWER_BUFFERS: &str = "delete buffers with delete-buffer";
 
 /// The text `outcome` sends to the stdout of the command line that ran it.
 /// A listing writes each row with `format`, or with its default line when
@@ -48,7 +51,11 @@ pub(super) fn output(
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
-        | Outcome::WaitStarted { .. } => Ok(String::new()),
+        | Outcome::WaitStarted { .. }
+        | Outcome::BufferSet { .. }
+        | Outcome::BufferRenamed
+        | Outcome::BufferDeleted
+        | Outcome::Pasted { .. } => Ok(String::new()),
 
         Outcome::SessionsListed { rows } => print(rows, Listed::Sessions, format, user, limit),
         Outcome::WindowsListed { scope, rows } => {
@@ -58,14 +65,45 @@ pub(super) fn output(
             print(rows, Listed::Panes(*scope), format, user, limit)
         }
 
+        Outcome::BuffersListed { rows } => buffer_listing(rows, limit),
         Outcome::PaneCaptured { lines } => Ok(lines.iter().flat_map(|line| [line, "\n"]).collect()),
     }
+}
+
+/// The line `list-buffers` prints for `row`, tmux's default:
+/// `NAME: SIZE bytes: "SAMPLE"`, the sample written as a listing writes a
+/// variable, each control character and backslash as backslash-octal.
+fn buffer_line(row: &BufferRow) -> String {
+    let mut line = format!("{}: {} bytes: \"", row.name, row.bytes);
+    push_escaped(&mut line, &row.sample);
+    line.push('"');
+    line
+}
+
+/// [`buffer_line`] of each of `rows`, each followed by a newline.
+///
+/// # Errors
+///
+/// [`CommandError::ListingTooLarge`] if the text would pass `limit` bytes.
+fn buffer_listing(rows: &[BufferRow], limit: usize) -> Result<String, CommandError> {
+    let mut text = String::new();
+    for row in rows {
+        text.push_str(&buffer_line(row));
+        text.push('\n');
+        if text.len() > limit {
+            return Err(CommandError::ListingTooLarge {
+                limit,
+                narrow: FEWER_BUFFERS,
+            });
+        }
+    }
+    Ok(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::MAX_OUTPUT_BYTES;
+    use crate::command::{BufferRow, MAX_OUTPUT_BYTES};
     use crate::model::{PaneId, SessionId, WindowId};
 
     #[test]
@@ -102,11 +140,59 @@ mod tests {
             Outcome::ServerKilled,
             Outcome::KeyTableSwitched,
             Outcome::SessionFound { session },
+            Outcome::BufferSet {
+                name: Some("buffer0".into()),
+                clipboard: true,
+            },
+            Outcome::BufferRenamed,
+            Outcome::BufferDeleted,
         ];
         for outcome in outcomes {
             let printed = output(&outcome, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
             assert_eq!(printed.ok().as_deref(), Some(""), "{outcome:?}");
         }
+    }
+
+    fn row(name: &str, bytes: usize, sample: &str) -> BufferRow {
+        BufferRow {
+            name: name.into(),
+            bytes,
+            automatic: true,
+            writer: None,
+            sample: sample.into(),
+        }
+    }
+
+    #[test]
+    fn buffer_line_escapes_the_sample() {
+        let line = buffer_line(&row("buffer0", 7, "a\tb\\c\n"));
+        assert_eq!(line, r#"buffer0: 7 bytes: "a\011b\134c\012""#);
+        let next_line = buffer_line(&row("n", 4, "é\u{85}"));
+        assert_eq!(next_line, r#"n: 4 bytes: "é\302\205""#);
+    }
+
+    #[test]
+    fn a_buffer_listing_prints_a_line_per_buffer_within_its_bound() {
+        let listed = Outcome::BuffersListed {
+            rows: vec![row("n", 1, "x"), row("buffer0", 2, "yz")],
+        };
+        let printed = output(&listed, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
+        let text = "n: 1 bytes: \"x\"\nbuffer0: 2 bytes: \"yz\"\n";
+        assert_eq!(printed.ok().as_deref(), Some(text));
+        let none = Outcome::BuffersListed { rows: Vec::new() };
+        assert_eq!(
+            output(&none, None, &UserOptions::default(), MAX_OUTPUT_BYTES)
+                .ok()
+                .as_deref(),
+            Some("")
+        );
+        let too_large = output(&listed, None, &UserOptions::default(), 20)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            too_large,
+            "listing too large: more than 20 bytes of text; delete buffers with delete-buffer"
+        );
     }
 
     #[test]

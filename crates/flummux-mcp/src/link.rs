@@ -217,6 +217,7 @@ fn kind(message: &ServerMessage) -> &'static str {
         ServerMessage::HostModes { .. } => "host modes",
         ServerMessage::AgentWelcome { .. } => "agent welcome",
         ServerMessage::AgentReply { .. } => "agent reply",
+        ServerMessage::SetClipboard { .. } => "set clipboard",
     }
 }
 

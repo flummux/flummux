@@ -256,6 +256,7 @@ fn handle_server(
             focus_events,
             motion,
         } => renderer.host_modes(mouse, focus_events, motion),
+        ServerMessage::SetClipboard { text } => renderer.clipboard(text),
         // After attaching, an error does not end the attachment by itself;
         // it is kept only to explain a session that ends right after it (a
         // first pane that failed to start). Key-press failures, refused
@@ -1173,6 +1174,15 @@ mod tests {
         assert_eq!(off.out.matches("\x1b[?1004l").count(), 2, "{:?}", off.out);
         let never = drive_script(vec![attached(), host(false), detach()]).await;
         assert!(!never.out.contains("\x1b[?1004h"), "{:?}", never.out);
+    }
+
+    #[tokio::test]
+    async fn a_clipboard_from_the_server_is_written_as_osc_52() {
+        let clipboard = ServerMessage::SetClipboard { text: "hi".into() };
+        let run = drive_painted(vec![clipboard, hi_frame()], vec![detach()]).await;
+        let written = run.out.find("\x1b]52;c;aGk=\x07");
+        assert!(written.is_some(), "{:?}", run.out);
+        assert!(written < run.out.find("hi"), "{:?}", run.out);
     }
 
     #[test]

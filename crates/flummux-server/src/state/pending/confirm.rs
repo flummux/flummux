@@ -14,7 +14,7 @@ use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, CommandKind, CommandTarget};
 use crate::floating::{Content, Ending, Float, MAX_BODY_CHARS, Opener};
 use crate::keys::{Key, KeyCode, Mods};
-use crate::model::{AgentId, ClientId, PaneId};
+use crate::model::{ClientId, PaneId};
 use crate::policy::Denied;
 use crate::state::State;
 use crate::state::authorize::Confirmed;
@@ -143,14 +143,6 @@ fn names(kinds: &[CommandKind]) -> String {
     names.join(", ")
 }
 
-/// The agent `actor` is, if it is one.
-fn agent_of(actor: &Actor) -> Option<AgentId> {
-    match actor {
-        Actor::Agent { id, .. } => Some(*id),
-        Actor::Human { .. } => None,
-    }
-}
-
 /// Logs that the confirmation of `kinds` for `actor`, asked of `client` if
 /// it was, ended as `how`.
 fn log_ended(
@@ -160,7 +152,7 @@ fn log_ended(
     how: &dyn fmt::Display,
 ) {
     tracing::info!(
-        agent = agent_of(actor).map(tracing::field::display),
+        agent = actor.agent().map(tracing::field::display),
         kinds = %names(kinds),
         client = client.map(tracing::field::display),
         how = %how,
@@ -282,7 +274,7 @@ impl State {
         if let Some(waiting) = self.pending.find_mut(|c: &Confirmation| c.prompt == prompt) {
             waiting.asked = Some(client);
         }
-        let agent = agent_of(&actor);
+        let agent = actor.agent();
         tracing::info!(
             agent = agent.map(tracing::field::display),
             label = agent.and_then(|agent| self.agent_label(agent)),
@@ -366,7 +358,7 @@ impl State {
     }
 
     /// The attached client used most recently: the one a prompt asks.
-    fn most_recent_client(&self) -> Option<ClientId> {
+    pub(crate) fn most_recent_client(&self) -> Option<ClientId> {
         self.clients
             .iter()
             .filter(|(_, entry)| entry.attached.is_some())
@@ -379,12 +371,16 @@ impl State {
 mod tests {
     use std::sync::{Arc, Mutex};
 
+    use flummux_protocol::Size;
+
     use super::{TOO_LONG, Then};
     use crate::command::{Command, CommandKind};
     use crate::floating::{Content, Ending, MAX_BODY_CHARS, Opener};
     use crate::model::{ClientId, PaneId};
-    use crate::state::harness::{Harness, INPUT_BACKLOG, P0, agent};
+    use crate::state::buffers::tests::{paste, set, writing};
+    use crate::state::harness::{Harness, INPUT_BACKLOG, P0, agent, asked};
     use crate::state::pending::Ticket;
+    use crate::testing::config_from;
 
     /// A message whose prompt body, asked by `7 agent`, is `chars` long.
     fn message_of_body(h: &Harness, chars: usize) -> Command {
@@ -442,6 +438,35 @@ mod tests {
             bytes: text.as_bytes().to_vec(),
             typed: true,
         }
+    }
+
+    #[test]
+    fn a_paste_too_long_to_show_is_denied_unasked() {
+        let typed = paste(0, Some("n"), false);
+        let config = "[agents]\ninput = \"confirm\"\n";
+        assert_denied_unasked_with_a_long_buffer(config, typed, CommandKind::SendInput);
+    }
+
+    #[test]
+    fn an_append_whose_clipboard_is_too_long_to_show_is_denied_unasked() {
+        let copied = writing(Some("n"), "y", true, Some(1));
+        let config = "[agents]\nrequest = [\"client.clipboard\"]\n";
+        assert_denied_unasked_with_a_long_buffer(config, copied, CommandKind::ClientClipboard);
+    }
+
+    /// Under `config`, agent 7 writes a buffer `n` too long for a prompt to
+    /// show, then runs `cmd`, which asks about `kind`; checks that the
+    /// person is not asked and the agent is told why.
+    fn assert_denied_unasked_with_a_long_buffer(config: &str, cmd: Command, kind: CommandKind) {
+        let size = Size::new(80, 24);
+        let (mut h, _rx) = Harness::viewing_configured(config_from(config), INPUT_BACKLOG, size);
+        let text = "x".repeat(MAX_BODY_CHARS);
+        h.run(agent(7), set(Some("n"), &text)).unwrap();
+        let ask = asked(h.run(agent(7), cmd));
+        let answers = Answers::default();
+        confirm(&mut h, &answers, 1, ask.command, kind);
+        let denied = Err(format!("{kind} denied: {TOO_LONG}"));
+        assert_eq!(*answers.lock().unwrap(), [denied]);
     }
 
     #[test]

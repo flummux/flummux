@@ -4,10 +4,11 @@
 use std::path::PathBuf;
 
 use super::{
-    Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
+    BufferRow, Command, CommandKind, ExitWatch, PaneRow, PaneScope, SessionRow, WaitFor, WindowRow,
     WindowScope,
 };
 use crate::bindings::TargetError;
+use crate::buffers::BufferError;
 use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
@@ -140,13 +141,41 @@ pub enum Outcome {
         /// The foreground it watches for an exit, when it ends on one.
         exit: Option<ExitWatch>,
     },
+
+    /// A paste buffer was written.
+    BufferSet {
+        /// The buffer's name; `None` when the text was empty and nothing
+        /// changed.
+        name: Option<String>,
+        /// Whether its text was queued for a client's host clipboard.
+        clipboard: bool,
+    },
+    /// A paste buffer was renamed.
+    BufferRenamed,
+    /// A paste buffer was deleted.
+    BufferDeleted,
+    /// The paste buffers.
+    BuffersListed {
+        /// One row per buffer, newest first.
+        rows: Vec<BufferRow>,
+    },
+    /// A paste buffer command for a pane ran.
+    Pasted {
+        /// Whether anything was queued for the pane: `false` when there was
+        /// no buffer to paste, or nothing was left of its text once its
+        /// linefeeds were replaced and, in a bracketed paste, its paste
+        /// markers removed. Then nothing was queued, no bracket markers
+        /// either, and the buffer was kept, even with `-d`.
+        typed: bool,
+    },
 }
 
 /// A command the policy asks the user about, and the kinds it asks for, in
 /// the order they are checked.
 #[derive(Debug)]
 pub struct Ask {
-    /// The command, as the actor asked for it.
+    /// The command, as the actor asked for it, except that a paste names
+    /// the buffer it would type and carries that buffer's text in `shown`.
     pub(crate) command: Command,
     /// The kinds whose check asked, in check order, without repeats.
     pub(crate) kinds: Vec<CommandKind>,
@@ -239,6 +268,12 @@ pub enum CommandError {
     /// A `-t` target's text names nothing.
     #[error(transparent)]
     Target(#[from] TargetError),
+    /// A paste buffer could not be found, named or written.
+    #[error(transparent)]
+    Buffer(#[from] BufferError),
+    /// The command needs an attached client and there is none.
+    #[error("no client attached")]
+    NoClient,
 
     /// A listing would have more than `limit` rows.
     #[error(

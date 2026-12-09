@@ -138,6 +138,13 @@ pub enum ServerMessage {
         /// The reply, or why the request failed.
         result: Result<AgentReply, String>,
     },
+    /// Write `text` to the host terminal's clipboard. Sent only to attached
+    /// clients, and `text` is at most 1 MiB. The client writes the escape
+    /// sequence itself: the server never sends one.
+    SetClipboard {
+        /// The text to put on the clipboard.
+        text: String,
+    },
 }
 
 /// Why a client was detached.
@@ -317,6 +324,15 @@ mod tests {
         assert_eq!(
             postcard::to_stdvec(&failed).unwrap(),
             [0x0a, 0x02, 0x01, 0x02, b'n', b'o']
+        );
+    }
+
+    #[test]
+    fn set_clipboard_encoding_is_frozen() {
+        let clipboard = ServerMessage::SetClipboard { text: "hi".into() };
+        assert_eq!(
+            postcard::to_stdvec(&clipboard).unwrap(),
+            [0x0b, 0x02, b'h', b'i']
         );
     }
 }

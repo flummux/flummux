@@ -2,7 +2,7 @@
 //! in display form (`%5`, `@2`, `$0`).
 
 use crate::tools::IdKind;
-use flummux_protocol::{AgentReply, PaneInfo, SessionInfo, WaitEnd, WindowInfo};
+use flummux_protocol::{AgentReply, BufferInfo, PaneInfo, SessionInfo, WaitEnd, WindowInfo};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 
@@ -44,6 +44,12 @@ reply_kinds! {
     Panes,
     /// [`AgentReply::Waited`].
     Waited,
+    /// [`AgentReply::BufferSet`].
+    BufferSet,
+    /// [`AgentReply::Buffers`].
+    Buffers,
+    /// [`AgentReply::Pasted`].
+    Pasted,
 }
 
 /// What a tool returns when the request succeeded and has nothing to say.
@@ -82,6 +88,13 @@ pub(crate) fn result(reply: AgentReply) -> Value {
         AgentReply::Waited { ended, text, cut } => {
             json!({ "ended": wait_end(ended), "text": text, "cut": cut })
         }
+        AgentReply::BufferSet { name, clipboard } => {
+            json!({ "name": name, "clipboard": clipboard })
+        }
+        AgentReply::Buffers { buffers } => {
+            json!({ "buffers": buffers.iter().map(buffer_row).collect::<Vec<_>>() })
+        }
+        AgentReply::Pasted { typed } => json!({ "typed": typed }),
     }
 }
 
@@ -142,6 +155,16 @@ fn pane_row(info: &PaneInfo) -> Value {
         "history": info.history,
         "agent": info.agent,
         "agent_label": info.agent_label,
+    })
+}
+
+fn buffer_row(info: &BufferInfo) -> Value {
+    json!({
+        "name": info.name,
+        "bytes": info.bytes,
+        "automatic": info.automatic,
+        "agent": info.agent,
+        "sample": info.sample,
     })
 }
 
@@ -305,6 +328,15 @@ mod tests {
             ),
             (AgentReply::Windows { windows: vec![] }, ReplyKind::Windows),
             (AgentReply::Panes { panes: vec![] }, ReplyKind::Panes),
+            (
+                AgentReply::BufferSet {
+                    name: None,
+                    clipboard: false,
+                },
+                ReplyKind::BufferSet,
+            ),
+            (AgentReply::Buffers { buffers: vec![] }, ReplyKind::Buffers),
+            (AgentReply::Pasted { typed: true }, ReplyKind::Pasted),
             (
                 AgentReply::Waited {
                     ended: WaitEnd::Timeout,

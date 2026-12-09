@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{Config, ConfigError, ConfigSource};
+use flummux_config::{Config, ConfigError, ConfigSource, SetClipboard};
 
 use crate::bindings::KeyTable;
 use crate::format::UserOptions;
@@ -21,6 +21,10 @@ const MAX_ESCAPE_TIME: u32 = 10_000;
 
 /// The highest `history-limit`: a million lines of history per pane.
 const MAX_HISTORY_LIMIT: u32 = 1_000_000;
+
+/// The highest `buffer-limit`. Each buffer holds at most 1 MiB, so this bounds
+/// the automatic buffers to about a gigabyte.
+pub(crate) const MAX_BUFFER_LIMIT: u32 = 1000;
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -49,6 +53,15 @@ pub(crate) struct WindowOptions {
     pub(crate) base_index: u32,
     /// Whether closing a window renumbers the rest from `base_index`.
     pub(crate) renumber: bool,
+}
+
+/// How paste buffers are kept and who may set the host clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BufferOptions {
+    /// Automatic buffers kept; adding one past it deletes the oldest.
+    pub(crate) limit: usize,
+    /// Who may set the host terminal's clipboard.
+    pub(crate) clipboard: SetClipboard,
 }
 
 /// What new panes run and the terminal they see.
@@ -80,6 +93,8 @@ pub struct ServerConfig {
     pub(crate) display_time: Option<Duration>,
     /// The user options formats read.
     pub(crate) user_options: UserOptions,
+    /// How paste buffers are kept and who may set the host clipboard.
+    pub(crate) buffers: BufferOptions,
 }
 
 impl ServerConfig {
@@ -134,6 +149,7 @@ impl ServerConfig {
             display_time: (options.display_time > 0)
                 .then(|| Duration::from_millis(u64::from(options.display_time))),
             user_options: UserOptions::resolve(&config.user_options)?,
+            buffers: buffer_options(options)?,
         })
     }
 
@@ -218,6 +234,20 @@ fn binding_error(error: ConfigError) -> SettingsError {
     }
 }
 
+/// How paste buffers are kept, with `buffer-limit` checked.
+fn buffer_options(options: &flummux_config::Options) -> Result<BufferOptions, SettingsError> {
+    if !(1..=MAX_BUFFER_LIMIT).contains(&options.buffer_limit) {
+        return Err(SettingsError::option(
+            "buffer-limit",
+            format!("must be from 1 to {MAX_BUFFER_LIMIT}"),
+        ));
+    }
+    Ok(BufferOptions {
+        limit: usize::try_from(options.buffer_limit).unwrap_or(usize::MAX),
+        clipboard: options.set_clipboard,
+    })
+}
+
 /// The command and `TERM` new panes get.
 fn pane_defaults(
     options: &flummux_config::Options,
@@ -251,7 +281,7 @@ fn pane_defaults(
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::{Config, ConfigSource, Options, PulseEffect};
+    use flummux_config::{Config, ConfigSource, Options, PulseEffect, SetClipboard};
 
     use std::time::Duration;
 
@@ -450,6 +480,30 @@ mod tests {
         assert_eq!(set.panes.history, 1_000_000);
         let err = resolve_with(|o| o.history_limit = 1_000_001).unwrap_err();
         assert_eq!(err.at, "[options] history-limit");
+    }
+
+    #[test]
+    fn buffer_options_default_to_tmux() {
+        let config = resolve_with(|_| {}).unwrap();
+        assert_eq!(config.buffers.limit, 50);
+        assert_eq!(config.buffers.clipboard, SetClipboard::External);
+        let off = resolve_with(|o| o.set_clipboard = SetClipboard::Off).unwrap();
+        assert_eq!(off.buffers.clipboard, SetClipboard::Off);
+    }
+
+    #[test]
+    fn buffer_limit_must_be_from_1_to_1000() {
+        for bad in [0, 1001] {
+            let err = resolve_with(|o| o.buffer_limit = bad).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "[options] buffer-limit: must be from 1 to 1000"
+            );
+        }
+        for good in [1, 1000] {
+            let config = resolve_with(|o| o.buffer_limit = good).unwrap();
+            assert_eq!(config.buffers.limit, usize::try_from(good).unwrap());
+        }
     }
 
     #[test]

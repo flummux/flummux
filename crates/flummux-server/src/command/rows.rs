@@ -97,3 +97,19 @@ pub struct PaneRow {
     /// The agent that created the pane; `None` for a person's pane.
     pub owner: Option<AgentId>,
 }
+
+/// One paste buffer, as a listing describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BufferRow {
+    /// The buffer's name.
+    pub name: String,
+    /// How many bytes of text it holds.
+    pub bytes: usize,
+    /// Whether the server named it, so that `buffer-limit` counts it.
+    pub automatic: bool,
+    /// The agent that holds it as its writer, or `None` when none does, as
+    /// when a person or a pane's program wrote it.
+    pub writer: Option<AgentId>,
+    /// Its first 50 characters, as they are.
+    pub sample: String,
+}

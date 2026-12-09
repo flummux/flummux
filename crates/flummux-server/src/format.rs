@@ -84,7 +84,7 @@ mod parse;
 mod user;
 mod variables;
 
-pub(crate) use expand::{Context, Span};
+pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
 pub(crate) use user::UserOptions;

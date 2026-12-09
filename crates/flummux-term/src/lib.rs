@@ -10,6 +10,7 @@
 mod alt;
 mod cell;
 mod charset;
+mod clipboard;
 mod cursor;
 mod edit;
 pub mod fuzz;

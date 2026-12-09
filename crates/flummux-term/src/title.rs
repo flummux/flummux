@@ -17,7 +17,7 @@
 //! - The title is at most [`MAX_TITLE_BYTES`] bytes, cut at a character
 //!   boundary.
 
-use crate::terminal::{Emulator, OSC_LIMIT};
+use crate::terminal::{Emulator, filled};
 
 /// The most bytes a title keeps.
 pub const MAX_TITLE_BYTES: usize = 1024;
@@ -27,11 +27,10 @@ pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
     if !matches!(params.first(), Some(&(b"0" | b"2"))) {
         return;
     }
-    let kept: usize = params.iter().map(|param| param.len()).sum();
     let text = params[1..].join(&b';');
     let mut title = match String::from_utf8(text) {
         Ok(title) => title,
-        Err(e) if kept == OSC_LIMIT && e.utf8_error().error_len().is_none() => e
+        Err(e) if filled(params) && e.utf8_error().error_len().is_none() => e
             .as_bytes()
             .utf8_chunks()
             .next()
@@ -49,6 +48,7 @@ pub(crate) fn osc(emu: &mut Emulator, params: &[&[u8]]) {
 #[cfg(test)]
 mod tests {
     use super::MAX_TITLE_BYTES;
+    use crate::terminal::OSC_LIMIT;
     use crate::{Config, Size, Terminal};
 
     fn terminal() -> Terminal {
@@ -76,27 +76,27 @@ mod tests {
         assert_eq!(title_after(&mut t, b"\x1b]2;a\tb\x07"), "ab");
     }
 
+    /// An OSC 2 setting the title to `text`, ended by BEL.
+    fn set_title(text: &[u8]) -> Vec<u8> {
+        let mut bytes = b"\x1b]2;".to_vec();
+        bytes.extend_from_slice(text);
+        bytes.push(7);
+        bytes
+    }
+
     #[test]
     fn a_hostile_title_is_bounded_or_ignored() {
         let mut t = terminal();
         assert_eq!(title_after(&mut t, b"\x1b]2;ok\x07"), "ok");
         assert_eq!(title_after(&mut t, b"\x1b]2;a\xffb\x07"), "ok");
 
-        let mut long = b"\x1b]2;".to_vec();
-        long.extend(std::iter::repeat_n(b'a', 2000));
-        long.push(7);
-        assert_eq!(title_after(&mut t, &long), "a".repeat(1023));
-
-        let mut cut = b"\x1b]2;".to_vec();
-        cut.extend(std::iter::repeat_n(b'a', 1022));
-        cut.extend("é".as_bytes());
-        cut.push(7);
-        assert_eq!(title_after(&mut t, &cut), "a".repeat(1022));
-        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x07"), "a".repeat(1022));
-        assert_eq!(
-            title_after(&mut t, b"\x1b]2;new\xc3\x1b\\"),
-            "a".repeat(1022)
-        );
+        let most = "a".repeat(MAX_TITLE_BYTES);
+        assert_eq!(title_after(&mut t, &set_title(most.as_bytes())), most);
+        let long = "a".repeat(2 * MAX_TITLE_BYTES);
+        assert_eq!(title_after(&mut t, &set_title(long.as_bytes())), most);
+        let split = format!("{}é", "a".repeat(MAX_TITLE_BYTES - 1));
+        let shorter = "a".repeat(MAX_TITLE_BYTES - 1);
+        assert_eq!(title_after(&mut t, &set_title(split.as_bytes())), shorter);
 
         let mut semicolons = b"\x1b]2;".to_vec();
         for _ in 0..1000 {
@@ -107,6 +107,22 @@ mod tests {
         assert!(title.len() <= MAX_TITLE_BYTES);
         assert_ne!(title, "");
         assert!("a;".repeat(1000).starts_with(&title));
+    }
+
+    #[test]
+    fn a_title_cut_by_the_osc_limit_keeps_its_whole_characters() {
+        let mut t = terminal();
+        let mut cut = vec![b'a'; OSC_LIMIT - b"2".len() - 1];
+        cut.extend("é".as_bytes());
+        let kept = "a".repeat((OSC_LIMIT - 2).min(MAX_TITLE_BYTES));
+        assert_eq!(title_after(&mut t, &set_title(&cut)), kept);
+        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x07"), kept);
+        assert_eq!(title_after(&mut t, b"\x1b]2;new\xc3\x1b\\"), kept);
+
+        let mut whole = vec![b'a'; MAX_TITLE_BYTES - 2];
+        whole.extend("é".as_bytes());
+        let title = String::from_utf8(whole.clone()).unwrap();
+        assert_eq!(title_after(&mut t, &set_title(&whole)), title);
     }
 
     #[test]

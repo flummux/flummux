@@ -62,12 +62,16 @@ pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
 pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
 pane-highlight-pulse = ["colour", "brightness"]
+set-clipboard = "external"           # on | external | off: who sets the host clipboard
+buffer-limit = 50                    # automatic paste buffers kept
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
 detach-client = "d"
 # send-prefix = …            # unset: follows whatever prefix is
 source-file = []
+paste-buffer = "]"                   # paste-buffer -p
+delete-buffer = "-"
 
 [actions.split-window]
 horizontal = "%"                     # split-window -h
@@ -368,21 +372,26 @@ a command line:
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Print a line for each pane of `WINDOW`, or of the current window, in layout order. `-s` lists every pane of the window's session, `-a` every pane. `-a` cannot be combined with `-s` or `-t` |
 | `has-session [-t SESSION]` (`has`) | Succeed if `SESSION`, or the current session, exists; else fail with `can't find session: SESSION`. Prints nothing |
-| `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required, since flummux has no paste buffers to capture into |
+| `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required: flummux cannot capture into a paste buffer yet |
 | `switch-client -T TABLE` (`switchc`) | Look up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). `-T` is required. Only for keys: it is refused from the command line. Unbound by default |
+| `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Write `DATA` to the paste buffer `NAME`, or to a new automatic buffer: see [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard). `-a` appends instead, without `-b` to the newest automatic buffer. `-w` also sends the buffer's text to the host terminal's clipboard. Empty `DATA` changes nothing. `set-buffer -n NEW [-b NAME]` renames `NAME`, or the newest automatic buffer, to `NEW`, replacing any buffer already called `NEW`; `-n` cannot be combined with `DATA`, `-a` or `-w` |
+| `delete-buffer [-b NAME]` (`deleteb`) | Delete the paste buffer `NAME`, or the newest automatic buffer |
+| `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
+| `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
-`capture-pane` are reads, and so is `display-message -p`. They answer to the
-command line (all print but `has-session`, which answers by its exit status),
-so they are for `flummux <command line>` only: a key bound to one, in either
+`capture-pane` are reads, and so are `display-message -p` and `list-buffers`.
+They answer to the command line (all print but `has-session`, which answers by
+its exit status), so they are for `flummux <command line>` only: a key bound
+to one, in either
 branch of an `if-pane-command` too, is an error and the config does not load
 (see "The command line").
 
 tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
-`lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep` and
-`switchc`.
+`lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep`,
+`switchc`, `setb`, `deleteb`, `lsb` and `pasteb`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -803,6 +812,8 @@ for at least 1 ms, as with `mouse`.
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |
 | `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
+| `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
+| `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -850,6 +861,120 @@ accent = "#89b4fa"
 where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 ```
 
+## Paste buffers and the clipboard
+
+The server keeps paste buffers, as tmux does: text waiting to be pasted into a
+pane. They are the server's, not a session's, so they survive detaching,
+reattaching and `source-file`, and go when the server stops. Copy mode, which
+will fill them from what you select, is not built yet: `set-buffer` writes
+them, and so, under `set-clipboard = "on"`, does a program in a pane.
+
+- A buffer is automatic, named `buffer0`, `buffer1` and so on in the order
+  they are added (skipping a name in use), or named with `-b` by whoever wrote
+  it. A name follows a window name's rules: 1 to 64 bytes, with no control,
+  bidirectional or zero-width character. A name that breaks them is refused
+  with `invalid buffer name: "..."`. `set-buffer -b buffer7 ...` makes a named
+  buffer, though its name looks automatic.
+- Buffers are ordered by their last write, newest first. A command that names
+  no buffer (`paste-buffer`, `delete-buffer`, `set-buffer -a` and
+  `set-buffer -n`) uses the newest automatic buffer. With none, `paste-buffer`
+  does nothing, `set-buffer -a` adds one, and the others fail with `no
+  buffer`. A name that is not a buffer's is `unknown buffer: NAME`, except to
+  `set-buffer` without `-n`, which makes it. Writing an automatic buffer's
+  text with `-b` keeps it automatic. Renaming makes a buffer a named one and
+  leaves its place in the order.
+- A buffer holds UTF-8 text of at most 1 MiB (1,048,576 bytes). A write or an
+  append past it fails with `buffer too large: N bytes, at most 1048576` and
+  changes nothing. At most `buffer-limit` automatic buffers are kept: adding
+  one past it deletes the oldest. Named buffers do not count, and there are
+  at most 256 of them: making the 257th fails with `too many named buffers:
+  at most 256; delete one with delete-buffer`. One agent may hold at most 64
+  of them, counted by the agent that wrote each: an agent's 65th fails with
+  `too many named buffers for one agent: an agent may hold at most 64;
+  delete one with delete-buffer`, so that no agent can take every name from
+  people and other agents. Agents together may hold at most 192 named
+  buffers written by an agent, counted over every agent that wrote one,
+  connected or not, so that 64 names are always left for people: an agent's
+  write past it fails with `too many named buffers written by agents: agents
+  may hold at most 192, the other 64 are kept for people; delete one with
+  delete-buffer`. A buffer counts as written by an agent until a person
+  writes text to it, set or appended, or renames it, and then it is the
+  person's (see [Policy](#kinds-and-their-defaults)), so a person's command
+  never adds to what agents hold. A write that raises neither count, such as an agent
+  rewriting its own buffer, never fails on them. A person's commands keep
+  the full 256.
+- `prefix ]` pastes the newest automatic buffer (`paste-buffer -p`) and
+  `prefix -` deletes it (`delete-buffer`). `list-buffers` is a read, so no
+  key can run it.
+
+**Pasting.** `paste-buffer` types the buffer as typing does: through the
+pane's input queue, so a pane whose queue cannot take all of it refuses it
+whole with `pane %N is busy`, keeping the buffer even with `-d`, and a pane
+scrolled back into its history returns to live output. A paste that would
+type nothing, such as a buffer of linefeeds pasted with an empty separator,
+or a bracketed paste of nothing but bracket markers, does nothing, sending
+no bracket markers either, and keeps the buffer even with `-d`: `-d`
+deletes only a buffer whose text was queued. Each linefeed is typed
+as a carriage return, the Enter key, unless `-s` or `-r` says otherwise. With
+`-p`, when the pane's program has turned on bracketed paste (mode 2004), the
+text is sent between `ESC [200~` and `ESC [201~`, so the program can tell a
+paste from typing. Every `ESC [200~` and `ESC [201~` inside the text is
+removed first, so a buffer cannot end the paste early and have the rest run as
+typed commands. Without `-p`, or when the program has not asked for it, the
+text is sent as it is.
+
+**The host clipboard.** flummux sets the clipboard of the terminal you run it
+in with OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`). Most terminals support it, some
+only once it is turned on in their settings, and one that does not ignores
+it. `set-clipboard` says who may set it:
+
+| `set-clipboard` | `set-buffer -w` | A program in a pane |
+|---|---|---|
+| `"external"` (the default) | sets it | is ignored |
+| `"on"` | sets it | sets it, and adds a buffer |
+| `"off"` | writes the buffer only | is ignored |
+
+`set-buffer -w` sends the buffer's whole text, after an append everything it
+holds. From a key it goes to the client that pressed the key, and from the
+command line to the client `display-message` would show on (none attached:
+nothing is sent, and the buffer is still written). An agent's goes to the
+attached client you used most recently, or, when you are asked to confirm it,
+to the client you confirm it on; it fails with `no client attached` when
+there is none, and needs `client.clipboard`, which is denied by default. When
+several reach a client faster than it can write them, it writes only the
+newest.
+
+Under `on`, a program in a pane sets the clipboard by writing
+`ESC ] 52 ; SEL ; BASE64`, ended by BEL or `ESC \`, as Neovim's OSC 52
+clipboard does. The
+text becomes the newest automatic buffer, written by nobody, so `prefix ]`
+pastes it, and goes to the host clipboard of every client attached to the
+pane's session whose current window holds the pane. `SEL` is accepted and not
+acted on: the host is always sent `c`. A query (`?`) is never answered, so a
+program cannot read what you copied. An empty payload, one that is not base64
+or not UTF-8, and one that fills the 64 KiB flummux reads of an OSC sequence,
+which may have been cut short, are ignored: at most 49,149 bytes of text get
+through. `on` lets anything a pane shows set your clipboard and what your next
+`prefix ]` pastes: a program you run, one an agent started, a file you print,
+a remote host's output. See
+[What the policy does not cover](#what-the-policy-does-not-cover).
+
+**Differences from tmux.**
+
+- A buffer name follows a window name's rules; tmux takes any string.
+- A buffer holds at most 1 MiB, and there are at most 256 named buffers.
+- `set-buffer -n` with `DATA`, `-a` or `-w` is an error naming the conflict,
+  not ignored.
+- A bracketed paste removes the bracket markers inside the text; tmux leaves
+  them in.
+- A paste that would type nothing sends nothing, not even bracket markers,
+  and `-d` keeps its buffer; tmux sends the markers around nothing and
+  deletes the buffer.
+- OSC 52 is always sent to the host: flummux reads no terminfo, so there is no
+  `Ms` capability to look up.
+- A program's OSC 52 query is never answered, and its selection parameter is
+  not passed on.
+
 ## Agent policy
 
 `[agents]` decides what AI agents may do through the agent interface, the MCP
@@ -858,7 +983,7 @@ command line: see
 [What the policy does not cover](#what-the-policy-does-not-cover).
 
 - A kind is a capability, spelled `object.verb`: the objects are `session`,
-  `window`, `pane`, `client`, `config` and `server` (`pane.zoom`,
+  `window`, `pane`, `client`, `config`, `server` and `buffer` (`pane.zoom`,
   `pane.focus`, `config.reload`, `server.list`). A kind is not a command
   line. A command, key, mouse action or agent tool exercises one kind, and
   sometimes a second as a side effect;
@@ -867,7 +992,9 @@ command line: see
   list it appears in (`allow`, `request` or `deny`), else its default: safe
   kinds are allowed, dangerous kinds (controlling a client, moving a human's
   focus, reading a pane the agent did not create, changing or closing such a
-  pane or a window or session holding one, stopping the server) are denied. So
+  pane or a window or session holding one, stopping the server, reading or
+  changing a paste buffer it did not write, setting the system clipboard) are
+  denied. So
   `request` and `deny` can also tighten safe kinds.
 - `flummux attach` without a name picks the session you created or attached to
   most recently. A session an agent creates counts as the least recent, so a
@@ -891,13 +1018,17 @@ command line: see
   and so does no answer within `confirm-timeout`. With no client attached the
   action is refused at once. Prompts come one at a time, in the
   order the agents asked. The action is checked again when it runs, so a reload
-  that now denies the kind, or a pane that has closed, refuses it. The agent is
+  that now denies the kind, or a pane that has closed, refuses it, and so does
+  a paste, or an append that sets your clipboard, whose buffer no longer holds
+  the text its prompt showed, and a buffer command whose buffer name now
+  names a different buffer (one that took the name while the prompt was
+  up). The agent is
   told only that you refused, did not answer, or could not be asked. A paste
   never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an
   error. `input` is `"own-panes"` (the default), `"confirm"` (own panes allowed,
   others put a confirmation prompt on your client, as `request` does) or
-  `"any"`. An agent types with the `send-keys` tool. One call is judged once and
+  `"any"`. An agent types with the `send-keys` and `paste-buffer` tools. One call is judged once and
   typed whole, or refused with nothing typed. A refusal names the setting, like
   `([agents] input = "own-panes")`. A call may hold only so many items, and
   the bytes it types may not exceed what a pane's input queue holds: the bound
@@ -928,7 +1059,8 @@ command line: see
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
   `pane.break`, `pane.kill`, `pane.read`, `session.kill`, `window.kill`,
-  `session.rename`, `window.rename`). For example `agents may run dangerous
+  `session.rename`, `window.rename`) and own-buffer kinds (`buffer.write`,
+  `buffer.read`). For example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
   this)`. `warning = false` turns it off. The client that starts the server
   prints it to stderr and carries on; the server logs it at start and on every
@@ -942,7 +1074,7 @@ command line: see
 | `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
-| `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
+| `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane | dangerous: denied | dangerous: denied |
@@ -962,6 +1094,9 @@ command line: see
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
+| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d` | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
+| `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
+| `client.clipboard` | `set-buffer -w` | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
@@ -993,6 +1128,23 @@ the denial a new wait would get. One it would ask about is ended without a
 prompt, with `pane.read denied:` and a reason telling the agent to call
 again.
 
+The buffer kinds treat paste buffers as the pane kinds treat panes. A buffer's
+writer is the agent that wrote it, or nobody when you or a pane's program
+did. Replacing a buffer's text makes it the replacer's, appending keeps it the
+agent's only when the same agent appends. An agent's rename keeps its
+writer, and your rename, like your write, makes the buffer yours: the agent
+that wrote it can no longer read or change it as its own. Empty text is no
+write: setting or appending it changes nothing, the writer included. A
+new automatic buffer counts as not the agent's, because it is what your
+`prefix ]` pastes next, while a new buffer the agent names with `-b` only adds
+one. So by default an agent can write a buffer it names and paste it into its
+own pane, but can neither read nor change yours, nor choose what you paste
+next. `set-buffer -n` is judged by both the buffer it renames and the one it
+would replace. A `delete-buffer` or `paste-buffer -b` of a buffer that does
+not exist is judged as one that is not the agent's. `paste-buffer` is typing, governed by `input`
+on the pane, and also needs `buffer.read` on the buffer it types, and
+`buffer.write` on it with `-d`. `set-buffer -w` also needs `client.clipboard`.
+
 ### What the policy does not cover
 
 `[agents]` governs what an agent does through the agent interface, its
@@ -1005,6 +1157,13 @@ your default shell (or `default-command`), or the program an agent names in
 `split-window`'s `command`. So an agent that may create panes, which the
 defaults allow, can run any program as you without typing a key.
 
+Nor does it govern what a pane prints. Under `set-clipboard = "on"`, a
+program in any pane, one an agent started included, sets your clipboard and
+the buffer your next `prefix ]` pastes by writing OSC 52, and so does any text
+it shows (a file it prints, a remote host's output). `client.clipboard` and
+the buffer kinds govern the agent's tools only. The default, `"external"`,
+ignores OSC 52 from panes.
+
 Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
 with a shell in a pane, such as its shell tool, or a program it started in a
 pane, can run the command line as you:
@@ -1013,6 +1172,8 @@ pane, can run the command line as you:
   create, which the policy denies it through the agent interface.
 - `FLUMMUX_PANE=%0 flummux send-keys ...`, which names any pane as its own and
   types into it.
+- `flummux set-buffer -w ...`, which sets your clipboard and what your next
+  `prefix ]` pastes, and `flummux list-buffers`, which shows what you copied.
 
 That includes `flummux source-file`, so the rule that agents never reload
 unconfirmed holds for the agent interface only.
@@ -1056,8 +1217,8 @@ attached client of the target session with the highest id (the session of its
 session, and exits 0 once the server has answered.
 
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
-`capture-pane` and `display-message -p`, print to stdout, so a script can read
-them: `flummux
+`capture-pane`, `display-message -p` and `list-buffers`, print to stdout, so a
+script can read them: `flummux
 has-session -t work` exits 1 with `can't find session: work` when there is no
 session `work`. They cannot be bound to a key: a binding to one, in either
 branch of an `if-pane-command` too, fails the config load with `list-panes
@@ -1066,6 +1227,13 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 `list-windows -a` and `list-panes -a`, which exit 0. The other reads there,
 `list-windows` and `list-panes` without `-a`, `has-session`, `capture-pane` and
 `display-message -p`, fail with `no sessions`.
+
+Paste buffers are the server's, so `set-buffer`, `delete-buffer` and
+`list-buffers` work with no session, except `set-buffer -w`, which needs a
+session for its clipboard, and `paste-buffer`, which needs a pane: both fail
+with `no sessions` there. `set-buffer -w` sends the text to the client
+`display-message` would show on; with none attached, it writes the buffer and
+sends nothing.
 
 ## Not supported yet
 
@@ -1076,3 +1244,7 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0
 - `automatic-rename`: a window keeps the name of the program it started with
   unless `rename-window` changes it
+- `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
+  `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
+  variables; reading the host clipboard (`get-clipboard`), so a program's OSC
+  52 query is never answered
