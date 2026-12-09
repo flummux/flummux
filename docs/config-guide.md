@@ -721,11 +721,12 @@ These are deliberately not built yet.
   `copy-mode-match-style`, `copy-mode-mark-style`, line numbers or position
   format. A resize does not reflow the copy: lines wider than the pane are cut
   on show until copy mode ends, though a copy still gives them whole.
-- A change that something other than the key just read makes in the middle
-  of a read (a focus change by another client or an agent, a pane closing)
-  is not seen by the keys that follow it in the same read; they are read
-  under the table the client was in. A key that enters or leaves copy mode
-  is seen. Issue #178 tracks reading one key at a time.
+- Only a key whose binding can switch the key table (a key that enters or
+  leaves copy mode, or a `switch-client`) is seen by the keys after it in the
+  same read. Any other change in the middle of a read is not, including a
+  focus change by the client's own key: in `C-b o x` arriving whole, `x` is
+  read under the table of the pane that had focus before `o`. Issue #178
+  tracks reading one key at a time.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and

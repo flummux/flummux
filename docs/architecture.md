@@ -105,8 +105,9 @@ then in, so the key after `C-b r` in one read is read in the table `r` entered,
 and the keys after `C-b s` reach the tree it opened.
 Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
 client's active pane is in copy mode, `State::base_table` makes the one
-`mode-keys` picks the decoder's **base table**, which takes the place of the
-root table: every byte is decoded, a key it does not bind is dropped rather
+`mode-keys` picks the decoder's **base table** (the root table while a box is
+shown, since a box takes keys before any binding), which takes the place of
+the root table: every byte is decoded, a key it does not bind is dropped rather
 than typed, the prefix still wins, and a repeat window or a one-shot table
 falls back to it. The base is set at the start of each decode, and every
 copy-mode command counts for `changes_key_table`, so a read stops after a key
