@@ -635,6 +635,15 @@ fn rows_arranging() -> Vec<Row> {
             "swap-pane %0 (zsh) with %1 (zsh)",
         ),
         (
+            Command::SwapPane {
+                pane: P0,
+                with: P0,
+                focus: true,
+            },
+            vec![CommandKind::SwapPane, CommandKind::ZoomPane],
+            "swap-pane %0 (zsh) with %0 (zsh), and unzooms its window",
+        ),
+        (
             Command::RotateWindow {
                 window,
                 down: false,

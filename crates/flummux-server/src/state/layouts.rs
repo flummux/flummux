@@ -89,7 +89,7 @@ impl State {
     }
 
     /// Exchanges the places of `pane` and `with`, and makes `pane` the active
-    /// pane if `focus`.
+    /// pane if `focus`. A swap of a pane with itself only unzooms its window.
     pub(super) fn swap_panes(
         &mut self,
         pane: PaneId,
@@ -102,7 +102,10 @@ impl State {
             return Err(CommandError::SeparateWindows(with, pane));
         }
         if pane == with {
-            return Ok(Outcome::PanesArranged);
+            if !self.window(window).is_some_and(|found| found.zoomed) {
+                return Ok(Outcome::PanesArranged);
+            }
+            return self.rearrange(window.window, |_, _| Ok(()));
         }
         self.rearrange(window.window, |found, _| {
             found.layout.swap(with, pane)?;
@@ -161,8 +164,8 @@ mod tests {
         Command, Harness, INPUT_BACKLOG, P0, P1, P2, Policy, WindowId, agent, denied_kind, human,
     };
     use crate::bindings::{Arrange, PaneRef, SwapSource, WindowRef};
-    use crate::command::{Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
-    use crate::layout::Rect;
+    use crate::command::{Actor, Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
+    use crate::layout::{Layout, Rect};
     use crate::model::{ClientId, PaneId};
     use crate::settings::ServerConfig;
 
@@ -227,6 +230,24 @@ mod tests {
         assert_eq!(h.focus_of(0), focus);
     }
 
+    /// [`three`] with `@0` zoomed, and the layout it had before.
+    fn zoomed_three() -> (Harness, OutboxReceiver, Layout) {
+        let (mut h, rx) = three();
+        let before = h.window_of(0).layout.clone();
+        zoom(&mut h);
+        (h, rx, before)
+    }
+
+    /// Asserts that `command`, run by `actor`, unzooms `@0` and leaves its
+    /// layout as `before` and `%0` active.
+    fn assert_only_unzooms(h: &mut Harness, actor: Actor, command: &Command, before: &Layout) {
+        let result = h.run(actor, command.clone());
+        assert_eq!(result.ok(), Some(Outcome::PanesArranged), "{command:?}");
+        assert!(!h.window_of(0).zoomed, "{command:?}");
+        assert_eq!(&h.window_of(0).layout, before, "{command:?}");
+        assert_eq!(h.focus_of(0), (P0, None), "{command:?}");
+    }
+
     #[test]
     fn select_layout_arranges_and_unzooms() {
         let (mut h, _rx) = three();
@@ -259,13 +280,8 @@ mod tests {
 
     #[test]
     fn reapply_with_no_preset_only_unzooms() {
-        let (mut h, _rx) = three();
-        let before = h.window_of(0).layout.clone();
-        zoom(&mut h);
-        let result = h.run(human(1), layout(LayoutChoice::Reapply));
-        assert_eq!(result.ok(), Some(Outcome::PanesArranged));
-        assert!(!h.window_of(0).zoomed);
-        assert_eq!(h.window_of(0).layout, before);
+        let (mut h, _rx, before) = zoomed_three();
+        assert_only_unzooms(&mut h, human(1), &layout(LayoutChoice::Reapply), &before);
     }
 
     #[test]
@@ -324,16 +340,14 @@ mod tests {
     }
 
     #[test]
-    fn swap_with_itself_or_in_one_pane_changes_nothing() {
-        let (mut h, _rx) = three();
-        zoom(&mut h);
-        let before = h.window_of(0).layout.clone();
-        let result = h.run(human(1), swap(P1, P1, true));
-        assert_eq!(result.ok(), Some(Outcome::PanesArranged));
-        assert!(h.window_of(0).zoomed);
-        assert_eq!(h.window_of(0).layout, before);
-        assert_eq!(h.focus_of(0), (P0, None));
+    fn swap_with_itself_only_unzooms_and_keeps_the_focus() {
+        let (mut h, _rx, before) = zoomed_three();
+        assert_only_unzooms(&mut h, human(1), &swap(P1, P1, true), &before);
+        assert_only_unzooms(&mut h, human(1), &swap(P2, P2, true), &before);
+    }
 
+    #[test]
+    fn swap_or_rearrange_in_one_pane_changes_nothing() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let before = h.window_of(0).layout.clone();
         for command in [
@@ -644,5 +658,23 @@ mod tests {
         );
         assert!(h.run(agent(7), layout(LayoutChoice::Reapply)).is_ok());
         assert!(!h.window_of(0).zoomed);
+    }
+
+    #[test]
+    fn an_agents_swap_of_a_pane_with_itself_is_checked_as_its_unzoom_alone() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let own = h.run(agent(7), swap(P1, P1, true));
+        assert_eq!(own.ok(), Some(Outcome::PanesArranged));
+        assert_eq!(h.focus_of(0), (P0, None));
+
+        zoom(&mut h);
+        let before = h.window_of(0).layout.clone();
+        let zoomed = h.run(agent(7), swap(P1, P1, true));
+        assert_eq!(denied_kind(&zoomed), Some(CommandKind::ZoomPane));
+        assert_eq!(zoomed.unwrap_err().to_string(), UNZOOM_DENIED);
+        assert!(h.window_of(0).zoomed);
+
+        allow(&mut h, [CommandKind::ZoomPane]);
+        assert_only_unzooms(&mut h, agent(7), &swap(P1, P1, true), &before);
     }
 }

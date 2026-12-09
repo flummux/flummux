@@ -311,24 +311,11 @@ fn which_buffer(name: Option<&str>) -> String {
     name.map_or_else(|| NEWEST_BUFFER.to_owned(), quoted)
 }
 
-/// Whether `cmd` also makes what it creates or moves the active one.
-fn focuses(cmd: &Command) -> bool {
-    matches!(
-        cmd,
-        Command::SplitPane { focus: true, .. }
-            | Command::NewWindow { focus: true, .. }
-            | Command::BreakPane { focus: true, .. }
-            | Command::JoinPane { focus: true, .. }
-            | Command::SwapPane { focus: true, .. }
-            | Command::RotateWindow { .. }
-    )
-}
-
 /// What `cmd` does beyond its own kind that its line names whether or not
 /// the policy asked about it: moving focus, and a join's unzooming.
 fn effects(cmd: &Command) -> Vec<String> {
     let mut kinds = Vec::new();
-    if focuses(cmd) {
+    if !cmd.focus_kinds().is_empty() {
         kinds.push(CommandKind::SelectPane);
     }
     if matches!(cmd, Command::JoinPane { .. }) {

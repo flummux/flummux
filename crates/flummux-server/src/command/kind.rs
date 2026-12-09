@@ -179,9 +179,14 @@ impl Command {
     #[must_use]
     pub fn focus_kinds(&self) -> &'static [CommandKind] {
         match self {
-            Command::SplitPane { focus: true, .. }
-            | Command::SwapPane { focus: true, .. }
-            | Command::RotateWindow { .. } => &[CommandKind::SelectPane],
+            Command::SwapPane {
+                pane,
+                with,
+                focus: true,
+            } if pane != with => &[CommandKind::SelectPane],
+            Command::SplitPane { focus: true, .. } | Command::RotateWindow { .. } => {
+                &[CommandKind::SelectPane]
+            }
             Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
                 &[CommandKind::SelectWindow]
             }
@@ -343,10 +348,16 @@ mod tests {
             window: WindowId(0),
             choice: LayoutChoice::Reapply,
         };
-        assert_eq!(swap(true).focus_kind(), Some(CommandKind::SelectPane));
-        assert_eq!(swap(false).focus_kind(), None);
-        assert_eq!(rotate.focus_kind(), Some(CommandKind::SelectPane));
-        assert_eq!(layout.focus_kind(), None);
+        assert_eq!(swap(true).focus_kinds(), [CommandKind::SelectPane]);
+        assert_eq!(swap(false).focus_kinds(), []);
+        let with_itself = Command::SwapPane {
+            pane: PaneId(1),
+            with: PaneId(1),
+            focus: true,
+        };
+        assert_eq!(with_itself.focus_kinds(), []);
+        assert_eq!(rotate.focus_kinds(), [CommandKind::SelectPane]);
+        assert_eq!(layout.focus_kinds(), []);
     }
 
     #[test]

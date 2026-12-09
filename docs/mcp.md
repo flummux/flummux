@@ -103,7 +103,7 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus` |
 | `join-pane` | `pane.join` | `target`, `beside`, `direction`, `focus` | Allowed on panes the agent created, beside any pane. `focus` also needs `pane.focus` and `window.focus` |
 | `select-layout` | `window.layout` | `target` (a window), `layout` (one of the seven layout names, `next` or `previous`) | Allowed when the agent created every pane in the window |
-| `swap-pane` | `pane.swap` | `target`, `with` (a pane id, `next` or `previous`), `focus` | Allowed when the agent created both panes. `focus` also needs `pane.focus` |
+| `swap-pane` | `pane.swap` | `target`, `with` (a pane id, `next` or `previous`), `focus` | Allowed when the agent created both panes. `focus` also needs `pane.focus`, unless `with` is the target itself, which only unzooms its window |
 | `rotate-window` | `window.layout` | `target` (a window), `direction` (`up` or `down`) | Denied until `pane.focus` is allowed, since it changes the active pane; then allowed when the agent created every pane in the window |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window |

@@ -752,6 +752,8 @@ pane wherever it moved; tmux's man page says that too, but tmux makes the other
 pane active when `-t` is the active one. `rotate-window` keeps the active
 place, as tmux does: the pane that arrives in it becomes active, whichever pane
 that is. When the active pane changes, the previous one becomes the last pane.
+A swap of a pane with itself, as in tmux, only unzooms its window: the active
+pane stays as it is, so it needs no `pane.focus`.
 `swap-pane` without `-s` uses the current pane, where tmux would use a marked
 pane.
 

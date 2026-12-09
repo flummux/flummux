@@ -306,7 +306,8 @@ pub enum Command {
         /// Which layout.
         choice: LayoutChoice,
     },
-    /// Exchange the places of two panes of one window, unzooming it.
+    /// Exchange the places of two panes of one window, unzooming it. A pane
+    /// swapped with itself only unzooms its window, whatever `focus` says.
     SwapPane {
         /// The pane that becomes the active one when `focus`: tmux's `-t`.
         pane: PaneId,
