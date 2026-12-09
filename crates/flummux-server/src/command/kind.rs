@@ -114,9 +114,9 @@ command_kinds! {
     BreakPane => "pane.break", OwnPanes;
     /// [`Command::ScrollPane`].
     ScrollPane => "pane.scroll", OwnPanes;
-    /// Drawing on a client's screen: [`Command::DisplayMessage`] and
-    /// [`Command::DisplayPanes`].
-    DisplayMessage(DisplayMessage, DisplayPanes) => "client.message", Dangerous;
+    /// Drawing on a client's screen: [`Command::DisplayMessage`],
+    /// [`Command::DisplayPanes`] and [`Command::ChooseTree`].
+    DisplayMessage(DisplayMessage, DisplayPanes, ChooseTree) => "client.message", Dangerous;
     /// [`Command::SourceFile`].
     SourceFile => "config.reload", ConfirmOnly;
     /// [`Command::KillSession`].
@@ -415,6 +415,11 @@ mod tests {
             client: ClientId(1),
         };
         assert_eq!(numbers.kind(), CommandKind::DisplayMessage);
+        let choose_tree = Command::ChooseTree {
+            client: ClientId(1),
+            options: crate::command::tree_options(None),
+        };
+        assert_eq!(choose_tree.kind(), CommandKind::DisplayMessage);
         let reload = Command::SourceFile {
             path: None,
             requester: None,

@@ -95,6 +95,8 @@ pub enum Outcome {
     PaneScrolled,
     /// A message, or the pane numbers, was put on a client's screen.
     MessageShown,
+    /// `choose-tree`'s tree was opened on a client's screen.
+    TreeShown,
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.
     ReloadQueued,

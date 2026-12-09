@@ -16,6 +16,9 @@ pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
 pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
+#[cfg(test)]
+pub(crate) use tree::tree_options;
+pub use tree::TreeOptions;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
 mod arrange;
@@ -24,6 +27,7 @@ mod kind;
 mod outcome;
 mod rows;
 mod target;
+mod tree;
 mod wait;
 
 /// How a split arranges its two panes.
@@ -391,6 +395,13 @@ pub enum Command {
     DisplayPanes {
         /// The client that shows them.
         client: ClientId,
+    },
+    /// Opens `choose-tree`'s tree on `client`, over its whole screen.
+    ChooseTree {
+        /// The client that shows it.
+        client: ClientId,
+        /// How it opens and what choosing does.
+        options: TreeOptions,
     },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.

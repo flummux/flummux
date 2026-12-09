@@ -10,7 +10,7 @@ use flummux_protocol::{Size, TermModes};
 use crate::bindings::TableId;
 use crate::keys::{InputAction, Key, encode_key};
 use crate::model::{SessionId, WindowId, is_hidden};
-use crate::render::{Panel, lay_out};
+use crate::render::{Panel, full_panel, lay_out};
 use crate::screen::Wrap;
 
 mod entry;
@@ -18,6 +18,7 @@ pub(crate) mod tree;
 
 pub(crate) use entry::LineEntry;
 use entry::Typed;
+use tree::Tree;
 
 /// The most boxes one client holds, counting the one on screen.
 pub(crate) const MAX_FLOATS: usize = 8;
@@ -129,6 +130,8 @@ pub(crate) enum Opener {
     /// The prompt for a new name, which renames what it names when Enter
     /// answers it.
     Rename(Renaming),
+    /// `choose-tree`, whose choice is handed back when it is made.
+    Tree,
 }
 
 /// What a rename prompt renames, fixed when the prompt opens.
@@ -154,13 +157,26 @@ pub(crate) struct Float {
     pub(crate) opener: Opener,
     /// The line of text it takes, if it takes one: its body shows the text.
     pub(crate) entry: Option<LineEntry>,
+    /// The tree it shows, for `choose-tree`: it fills the screen and takes
+    /// the keys typed without the prefix.
+    pub(crate) tree: Option<Box<Tree>>,
 }
 
 impl Float {
     /// Whether it asks: only its named keys answer it, or, when it takes a
-    /// line of text, Enter does.
+    /// line of text, Enter does, or it is a tree.
     pub(crate) fn asks(&self) -> bool {
-        !self.keys.is_empty() || self.entry.is_some()
+        !self.keys.is_empty() || self.entry.is_some() || self.tree.is_some()
+    }
+}
+
+/// `float` laid out for a client of `size`: a tree over the whole screen,
+/// any other box centred. `None` when it does not fit.
+fn panel_for(float: &Float, size: Size) -> Option<Panel> {
+    if float.tree.is_some() {
+        full_panel(&float.content, size)
+    } else {
+        lay_out(&float.content, size)
     }
 }
 
@@ -411,7 +427,7 @@ impl Floats {
         let Some(shown) = &mut self.shown else {
             return Ended::new();
         };
-        match lay_out(&shown.float.content, size) {
+        match panel_for(&shown.float, size) {
             Some(panel) => {
                 shown.panel = panel;
                 Ended::new()
@@ -459,6 +475,18 @@ impl Floats {
         self.shown.as_ref()
     }
 
+    /// Whether the box on screen is a tree.
+    pub(crate) fn shows_tree(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.float.tree.is_some())
+    }
+
+    /// The tree on screen, if the box on screen is one.
+    pub(crate) fn shown_tree_mut(&mut self) -> Option<&mut Tree> {
+        self.shown.as_mut()?.float.tree.as_deref_mut()
+    }
+
     /// Every box, the one on screen first, then those waiting, oldest first.
     #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Float> {
@@ -486,7 +514,7 @@ impl Floats {
             let Some(float) = self.waiting.pop_front() else {
                 return;
             };
-            match lay_out(&float.content, size) {
+            match panel_for(&float, size) {
                 Some(panel) => {
                     self.shown = Some(Shown {
                         due: float.lasts.map(|lasts| now + lasts),
@@ -561,6 +589,7 @@ pub(crate) mod tests {
             lasts,
             opener: Opener::Message,
             entry: None,
+            tree: None,
         }
     }
 
@@ -843,6 +872,7 @@ pub(crate) mod tests {
             lasts: None,
             opener: Opener::Message,
             entry: Some(LineEntry::new(prefill, 64)),
+            tree: None,
         }
     }
 

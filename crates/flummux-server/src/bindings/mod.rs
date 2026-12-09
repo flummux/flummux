@@ -13,6 +13,7 @@ mod pattern;
 mod scan;
 mod tables;
 mod target;
+mod template;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -37,6 +38,7 @@ pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
 pub use target::TargetError;
 pub(crate) use target::{BindingTarget, PaneRef, SessionRef, WindowRef};
+pub(crate) use template::Template;
 
 /// What a bound key does, before it is aimed at where a client is looking.
 #[derive(Debug, Clone, PartialEq, Eq)]

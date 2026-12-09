@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::command::Direction;
+use crate::command::{Actor, Direction, TreeOptions};
 use crate::keys::{Key, KeyCode, Mods};
 use crate::model::{PaneId, SessionId, WindowId};
 use crate::render::Glyphs;
@@ -401,6 +401,18 @@ impl TreeView {
         };
         self.toggled.clear();
     }
+}
+
+/// A tree on a client's screen: what the person sees of it, what it opened
+/// with, and who opened it, whom a choice runs as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Tree {
+    /// What the person sees.
+    pub(crate) view: TreeView,
+    /// What it opened with.
+    pub(crate) options: TreeOptions,
+    /// Who opened it.
+    pub(crate) actor: Actor,
 }
 
 #[cfg(test)]

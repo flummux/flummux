@@ -111,6 +111,24 @@ pub(crate) enum CommandLineError {
     /// A `-F` value is not a format the command's rows can answer.
     #[error(transparent)]
     Format(#[from] FormatError),
+    /// A `choose-tree` template is not a command line once an id is put in
+    /// it.
+    #[error("invalid template {template:?} for choose-tree: {reason}")]
+    BadTemplate {
+        /// The template as written.
+        template: String,
+        /// Why it was refused.
+        reason: Box<CommandLineError>,
+    },
+    /// A `choose-tree` template runs a command that prints to the command
+    /// line, which a chosen line has no command line to print to.
+    #[error("invalid template {template:?} for choose-tree: {command} prints to the command line")]
+    TemplatePrints {
+        /// The template as written.
+        template: String,
+        /// The command that prints.
+        command: &'static str,
+    },
     /// `capture-pane` without `-p`, which would capture into a paste buffer,
     /// which flummux does not do.
     #[error(

@@ -288,6 +288,7 @@ impl State {
             lasts: Some(self.config.policy.confirm_timeout()),
             opener: Opener::Confirm(prompt),
             entry: None,
+            tree: None,
         };
         self.open_float(client, float);
         true

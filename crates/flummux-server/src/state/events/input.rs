@@ -279,6 +279,7 @@ impl State {
             lasts: self.config.display_time,
             opener: Opener::Message,
             entry: None,
+            tree: None,
         };
         self.open_float(client, float);
         Ok(Outcome::MessageShown)
@@ -460,6 +461,7 @@ mod tests {
             lasts: None,
             opener: Opener::Message,
             entry: Some(LineEntry::new(prefill, 64)),
+            tree: None,
         };
         h.state.open_float(ClientId(1), float);
     }

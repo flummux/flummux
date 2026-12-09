@@ -1042,3 +1042,18 @@ fn a_reload_without_a_path_shows_the_servers_own_file() {
         "source-file \"/home/me/flummux.toml\""
     );
 }
+
+#[test]
+fn choose_tree_is_described_by_name() {
+    let h = setup();
+    let tree = |template| Command::ChooseTree {
+        client: ClientId(3),
+        options: crate::command::tree_options(template),
+    };
+    assert_eq!(described(&h, &tree(None), &[]), "choose-tree");
+    let template = crate::bindings::Template::parse("kill-pane -t '%%'").unwrap();
+    assert_eq!(
+        described(&h, &tree(Some(template)), &[]),
+        "choose-tree: runs \"kill-pane -t '%%'\""
+    );
+}

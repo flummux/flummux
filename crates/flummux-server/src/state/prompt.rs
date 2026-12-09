@@ -44,6 +44,7 @@ impl State {
             lasts: None,
             opener: Opener::Rename(renaming),
             entry: Some(entry),
+            tree: None,
         };
         self.open_float(client, float);
         Ok(())

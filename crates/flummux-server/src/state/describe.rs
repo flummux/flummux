@@ -54,7 +54,9 @@ impl State {
     fn target_text(&self, cmd: &Command) -> String {
         if matches!(
             cmd,
-            Command::DisplayMessage { .. } | Command::DisplayPanes { .. }
+            Command::DisplayMessage { .. }
+                | Command::DisplayPanes { .. }
+                | Command::ChooseTree { .. }
         ) {
             return String::new();
         }
@@ -182,6 +184,10 @@ impl State {
                 format!(" to {}", quoted(name))
             }
             Command::DisplayMessage { text, .. } => format!(": {}", quoted(text.source())),
+            Command::ChooseTree { options, .. } => options
+                .template()
+                .map(|template| format!(": runs {}", quoted(template.source())))
+                .unwrap_or_default(),
             Command::SourceFile { path, .. } => self.reload_path(path.as_deref()),
             Command::SwitchClient { table, .. } => format!(" to key table {}", quoted(table)),
             _ => String::new(),
@@ -452,6 +458,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::ScrollPane => "scroll-pane",
         CommandKind::DisplayMessage => match cmd {
             Command::DisplayPanes { .. } => "display-panes",
+            Command::ChooseTree { .. } => "choose-tree",
             _ => "display-message",
         },
         CommandKind::SourceFile => "source-file",

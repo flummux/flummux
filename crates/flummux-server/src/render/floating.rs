@@ -97,6 +97,53 @@ fn caret_after(rect: Rect, lines: &[String]) -> Option<(u16, u16)> {
     Some((row, col))
 }
 
+/// The smallest screen a full-screen box is laid out on.
+const MIN_FULL: Size = Size { cols: 12, rows: 3 };
+
+/// Lays `content`'s title and footer out on a frame over the whole of a
+/// client of `size`, with an empty body for [`Panel::with_body`] to fill.
+/// `None` below [`MIN_FULL`].
+pub(crate) fn full_panel(content: &Content, client: Size) -> Option<Panel> {
+    if client.cols < MIN_FULL.cols || client.rows < MIN_FULL.rows {
+        return None;
+    }
+    let label_cols = client.cols - SIDES - 2;
+    Some(Panel {
+        rect: Rect {
+            col: 0,
+            row: 0,
+            cols: client.cols,
+            rows: client.rows,
+        },
+        title: label(&content.title, label_cols),
+        body: Vec::new(),
+        footer: label(content.footer.as_deref().unwrap_or(""), label_cols),
+        caret: None,
+    })
+}
+
+impl Panel {
+    /// This panel with `body` inside its frame, one row of cells per line,
+    /// cut to [`Panel::body_size`].
+    pub(crate) fn with_body(self, mut body: Vec<Vec<Cell>>) -> Panel {
+        let size = self.body_size();
+        body.truncate(usize::from(size.rows));
+        for row in &mut body {
+            row.truncate(usize::from(size.cols));
+        }
+        Panel { body, ..self }
+    }
+
+    /// The columns and rows inside the frame and its blanks that the body
+    /// fills.
+    pub(crate) fn body_size(&self) -> Size {
+        Size::new(
+            self.rect.cols.saturating_sub(SIDES),
+            self.rect.rows.saturating_sub(2),
+        )
+    }
+}
+
 /// Whether `rows`, the cells laid out for `lines`, which wrapping `body`
 /// gave, show every character of `body` in order, but for its line breaks.
 fn shows_whole(body: &str, lines: &[String], rows: &[Vec<Cell>]) -> bool {
@@ -301,6 +348,24 @@ mod tests {
             .iter()
             .filter(|c| c.width == CellWidth::Wide)
             .count()
+    }
+
+    #[test]
+    fn a_full_panel_covers_the_screen_from_12_by_3() {
+        let content = Content::new("choose-tree", "", Some("Enter chooses, q quits"));
+        assert!(full_panel(&content, Size::new(11, 3)).is_none());
+        assert!(full_panel(&content, Size::new(12, 2)).is_none());
+        let panel = full_panel(&content, Size::new(12, 3)).unwrap();
+        assert_eq!((panel.rect.cols, panel.rect.rows), (12, 3));
+        assert_eq!(panel.body_size(), Size::new(8, 1));
+        let size = Size::new(30, 5);
+        let rows = vec![line_cells("a", 26), line_cells("b", 26), line_cells("c", 26), line_cells("d", 26)];
+        let panel = full_panel(&content, size).unwrap().with_body(rows);
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert_eq!(text(&g, 0), "╭─ choose-tree ──────────────╮");
+        assert_eq!(text(&g, 1), "│ a                          │");
+        assert_eq!(text(&g, 3), "│ c                          │");
+        assert_eq!(text(&g, 4), "╰─ Enter chooses, q quits ───╯");
     }
 
     #[test]

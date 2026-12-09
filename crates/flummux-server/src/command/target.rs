@@ -72,6 +72,7 @@ impl Command {
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. }
             | Self::SwitchClient { client, .. }
+            | Self::ChooseTree { client, .. }
             | Self::DisplayPanes { client } => Some(CommandTarget::Client(*client)),
             Self::ListWindows { scope } => scope.target(),
             Self::ListPanes { scope, .. } => scope.target(),
@@ -234,6 +235,13 @@ mod tests {
                 Some("client 3"),
             ),
             (
+                Command::ChooseTree {
+                    client,
+                    options: crate::command::tree_options(None),
+                },
+                Some("client 3"),
+            ),
+            (
                 Command::SourceFile {
                     path: None,
                     requester: None,
@@ -389,7 +397,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 42, "one case per command and scope");
+        assert_eq!(cases.len(), 43, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

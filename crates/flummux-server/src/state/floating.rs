@@ -107,6 +107,7 @@ impl State {
                         self.rename_entered(client, renaming, entry.text());
                     }
                 }
+                Opener::Tree => self.tree_ended(client, ending),
             }
         }
     }
@@ -339,6 +340,7 @@ mod tests {
             lasts: None,
             opener: Opener::Message,
             entry: None,
+            tree: None,
         };
         h.state.open_float(ClientId(1), asking);
         screen.take(&mut rx, &mut h);

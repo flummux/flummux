@@ -82,6 +82,7 @@ mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
+mod tree;
 mod windows;
 
 use capture::CAPTURE_CELLS;
@@ -367,6 +368,7 @@ impl State {
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::DisplayPanes { client } => self.display_panes(client),
+            Command::ChooseTree { client, options } => self.choose_tree(actor, client, options),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),
