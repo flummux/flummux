@@ -39,12 +39,8 @@ fn y_over_copy_mode_runs_the_command() {
 
 #[test]
 fn n_and_escape_over_copy_mode_deny_and_leave_copy_mode_as_it_was() {
-    let ways: [fn(&mut Scene); 2] = [|s| s.answer(PERSON, b"n"), |s| s.escape(PERSON)];
     for (keys, table) in MODE_KEYS {
-        for deny in ways {
-            let mut s = asking_over_copy_mode(keys, table);
-            deny(&mut s);
-            s.assert_settled(denied(1, REFUSED), true);
+        for s in refused_each_way(|| asking_over_copy_mode(keys, table)) {
             assert_eq!(s.base_table(), table, "{keys}: still in copy mode");
         }
     }

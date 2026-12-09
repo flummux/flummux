@@ -74,6 +74,15 @@ fn selecting(output: &[u8], moves: &[&str]) -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
+/// Client 1 viewing `%0` after `lines` lines of output, in copy mode at the
+/// bottom.
+fn entered_after(lines: usize) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, lines);
+    h.run(human(1), enter(P0)).unwrap();
+    (h, rx)
+}
+
 /// Client 1 viewing `%0` after 100 lines, put in copy mode a page up with
 /// `-e`.
 fn entered_with_e() -> (Harness, OutboxReceiver) {
@@ -206,9 +215,7 @@ fn a_command_on_a_pane_not_in_copy_mode_fails() {
 
 #[test]
 fn entering_again_keeps_the_selection_and_u_pages_up() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 100);
-    h.run(human(1), enter(P0)).unwrap();
+    let (mut h, _rx) = entered_after(100);
     acts(&mut h, P0, &["begin-selection"]);
     let page_up = Command::EnterCopyMode {
         pane: P0,
@@ -314,9 +321,7 @@ fn drawn(h: &Harness) -> PaneView {
 
 #[test]
 fn view_of_a_pane_in_copy_mode_shows_the_copy_marker_and_cursor() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 30);
-    h.run(human(1), enter(P0)).unwrap();
+    let (mut h, _rx) = entered_after(30);
     let history = h.pane(0).copy.as_ref().unwrap().position(24).1;
     assert!(history > 0);
     let pane = drawn(&h);
@@ -359,9 +364,7 @@ fn a_cursor_past_a_narrowed_pane_is_not_drawn() {
 
 #[test]
 fn scroll_pane_moves_the_copy_view_not_the_live_one() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 40);
-    h.run(human(1), enter(P0)).unwrap();
+    let (mut h, _rx) = entered_after(40);
     assert_eq!(
         h.run(human(1), Command::ScrollPane { pane: P0, lines: 3 })
             .ok(),
@@ -385,9 +388,7 @@ fn scrolling_down_to_the_bottom_leaves_copy_mode_with_e() {
 
 #[test]
 fn a_resize_keeps_the_view_at_the_bottom_and_the_cursor_on_show() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 100);
-    h.run(human(1), enter(P0)).unwrap();
+    let (mut h, _rx) = entered_after(100);
     for rows in [10, 40] {
         h.resize(1, Size::new(80, rows)).unwrap();
         h.state.render_dirty();

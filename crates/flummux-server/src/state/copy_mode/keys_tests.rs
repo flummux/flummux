@@ -13,14 +13,27 @@ fn viewing(config: &str) -> Harness {
     Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24)).0
 }
 
+/// The config text that sets `mode-keys = "vi"`.
+const VI: &str = "[options]\nmode-keys = \"vi\"\n";
+
 /// Client 1 viewing `%0` with `mode-keys = "vi"`.
 fn vi() -> Harness {
-    viewing("[options]\nmode-keys = \"vi\"\n")
+    viewing(VI)
 }
 
 /// The line of `%0`'s copy-mode cursor.
 fn cursor_line(h: &Harness) -> usize {
     h.pane(0).copy.as_ref().unwrap().cursor().line
+}
+
+/// Client 1 viewing `%0` under `config`'s text after 10 lines of output,
+/// put in copy mode with `prefix [`, and the line its cursor entered on.
+fn entered_by_keys(config: &str) -> (Harness, usize) {
+    let mut h = viewing(config);
+    h.print_lines(0, 10);
+    h.input(1, b"\x02[");
+    let entered = cursor_line(&h);
+    (h, entered)
 }
 
 /// Everything typed into `%pane` since the last look, as one text.
@@ -39,10 +52,7 @@ fn prefix_bracket_enters_and_q_leaves() {
 
 #[test]
 fn emacs_is_the_default_table() {
-    let mut h = viewing("");
-    h.print_lines(0, 10);
-    h.input(1, b"\x02[");
-    let entered = cursor_line(&h);
+    let (mut h, entered) = entered_by_keys("");
     h.input(1, b"k");
     assert_eq!(cursor_line(&h), entered, "k is not an emacs key");
     h.input(1, b"\x10");
@@ -140,12 +150,8 @@ fn page_up_action_enters_and_pages() {
 
 #[test]
 fn a_reload_keeps_copy_mode_and_changes_its_keys_at_the_next_key() {
-    let mut h = viewing("");
-    h.print_lines(0, 10);
-    h.input(1, b"\x02[");
-    let entered = cursor_line(&h);
-    h.state
-        .apply_config(config_from("[options]\nmode-keys = \"vi\"\n"));
+    let (mut h, entered) = entered_by_keys("");
+    h.state.apply_config(config_from(VI));
     assert!(h.pane(0).copy.is_some(), "still in copy mode");
     h.input(1, b"k");
     assert_eq!(cursor_line(&h), entered - 1, "k is a vi key now");
@@ -153,10 +159,7 @@ fn a_reload_keeps_copy_mode_and_changes_its_keys_at_the_next_key() {
 
 #[test]
 fn detaching_keeps_copy_mode_for_the_next_attach() {
-    let mut h = vi();
-    h.print_lines(0, 10);
-    h.input(1, b"\x02[");
-    let entered = cursor_line(&h);
+    let (mut h, entered) = entered_by_keys(VI);
     h.detach(1);
     assert!(h.pane(0).copy.is_some(), "kept while nobody looks");
     h.attach(1, None).unwrap();
