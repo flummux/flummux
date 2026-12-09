@@ -48,7 +48,7 @@ pub(super) fn list_cells(
     if offset + cols < all.len() {
         mark(&mut cells, cols - 1, '>', style);
     }
-    let blank = styled(' ', style);
+    let blank = style.cell(' ');
     if cells
         .first()
         .is_some_and(|c| c.width == CellWidth::WideSpacer)
@@ -70,20 +70,9 @@ fn mark(cells: &mut [Cell], at: usize, ch: char, style: BorderStyle) {
         CellWidth::Normal => None,
     };
     if let Some(cell) = partner.and_then(|p| cells.get_mut(p)) {
-        *cell = styled(' ', style);
+        *cell = style.cell(' ');
     }
-    cells[at] = styled(ch, style);
-}
-
-/// `ch` as a normal cell in `style`.
-fn styled(ch: char, style: BorderStyle) -> Cell {
-    Cell {
-        ch,
-        fg: style.fg,
-        bg: style.bg,
-        attrs: style.attrs,
-        ..Cell::blank()
-    }
+    cells[at] = style.cell(ch);
 }
 
 #[cfg(test)]

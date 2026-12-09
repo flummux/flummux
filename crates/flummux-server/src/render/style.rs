@@ -2,7 +2,7 @@
 //! draws with.
 
 use flummux_config::{BorderLines, Options, PulseEffect};
-use flummux_protocol::{Attrs, Color};
+use flummux_protocol::{Attrs, Cell, Color};
 
 use super::highlight::PulseOptions;
 use crate::settings::SettingsError;
@@ -25,6 +25,17 @@ impl BorderStyle {
         bg: Color::Default,
         attrs: Attrs::EMPTY,
     };
+
+    /// `ch` as a normal cell in this style.
+    pub(crate) fn cell(self, ch: char) -> Cell {
+        Cell {
+            ch,
+            fg: self.fg,
+            bg: self.bg,
+            attrs: self.attrs,
+            ..Cell::blank()
+        }
+    }
 }
 
 impl Default for BorderStyle {

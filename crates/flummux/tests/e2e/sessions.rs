@@ -2,7 +2,17 @@
 //! reach past the current session, renames, and kills seen by the clients
 //! attached to what was killed and to what was not.
 
-use crate::harness::{DETACH, Harness, READY_THEN_CAT};
+use crate::harness::{DETACH, Harness, READY_THEN_CAT, Terminal};
+
+/// Detaches `term` from `session`, then stops the server.
+async fn detach_and_stop(h: &Harness, mut term: Terminal, session: &str) {
+    term.write(DETACH).await;
+    term.read_until(&format!("[detached (from session {session})]"))
+        .await;
+    assert!(term.finish().await.success());
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
 
 /// Lists the windows of `session` by index and name.
 async fn windows_of(h: &Harness, session: &str) -> String {
@@ -48,12 +58,7 @@ async fn a_renamed_session_answers_to_its_new_name_only() {
 
     let mut term = h.run(&["attach-session", "-t", "new"], &[]);
     term.read_until("READY").await;
-    term.write(DETACH).await;
-    term.read_until("[detached (from session new)]").await;
-    assert!(term.finish().await.success());
-
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    detach_and_stop(&h, term, "new").await;
 }
 
 #[tokio::test]
@@ -84,12 +89,7 @@ async fn the_status_bar_shows_the_session() {
     let h = Harness::new("sb");
     let mut term = h.run(&["new", "-s", "work"], &[]);
     term.read_until("[work] 0:").await;
-    term.write(DETACH).await;
-    term.read_until("[detached (from session work)]").await;
-    assert!(term.finish().await.success());
-
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    detach_and_stop(&h, term, "work").await;
 }
 
 #[tokio::test]
