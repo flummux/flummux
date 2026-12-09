@@ -163,6 +163,9 @@ pub(crate) enum FormatError {
     /// A `#[` has no closing `]`.
     #[error("unclosed #[ in format")]
     UnclosedStyle,
+    /// A `#(` in a status format has no closing `)`.
+    #[error("unclosed #( in format")]
+    UnclosedJob,
     /// A `#[STYLE]` with no `#` in it does not parse; the reason why.
     #[error("invalid style in format: {0}")]
     Style(String),

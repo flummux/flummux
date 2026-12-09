@@ -909,7 +909,7 @@ the server's environment, else the system's own.
 command is the text up to the matching `)`, parentheses nesting, run as it is
 written: it is not expanded as a format or converted, and it may not hold a
 `#` (`a #(command) is run as written and cannot hold a #: #(…)`). `#()` is `a
-#() needs a command`. The five status formats hold at most 16 different
+#() needs a command`, and a `#(` with no `)` is `unclosed #( in format`. The five status formats hold at most 16 different
 commands together (`at most 16 #() commands in the status formats`, at the
 option where the 17th appears). A command's output is text, like any value: it
 is never read as a format or a style, and inside a `#[…]` it is an error, `#(…)

@@ -224,7 +224,7 @@ fn parse_hash<'t>(
             return Ok(&rest[end + 1..]);
         }
         '(' if rules.status => {
-            let end = closing_paren(rest).ok_or(FormatError::Unsupported("#(".into()))?;
+            let end = closing_paren(rest).ok_or(FormatError::UnclosedJob)?;
             nodes.push(parse_job(&rest[..end])?);
             return Ok(&rest[end + 1..]);
         }
