@@ -395,12 +395,9 @@ impl State {
             Command::ListPanes { scope, fields } => self.list_panes(scope, fields),
             Command::HasSession { session } => self.has_session(session),
 
-            Command::CapturePane {
-                pane,
-                range,
-                escapes,
-            } => self.capture_pane(pane, range, escapes),
-            Command::WaitPane { pane, until } => self.wait_pane(pane, until),
+            Command::CapturePane { pane, .. } | Command::WaitPane { pane, .. } => {
+                self.read_pane(pane, cmd)
+            }
 
             Command::SetBuffer { .. }
             | Command::RenameBuffer { .. }

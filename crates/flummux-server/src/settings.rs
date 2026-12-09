@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{
-    BellAction, Config, ConfigError, ConfigSource, ModeKeys, RemainOnExit, SetClipboard,
-    VisualBell,
+    BellAction, Config, ConfigError, ConfigSource, ModeKeys, RemainOnExit, SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
