@@ -414,6 +414,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
         append: true,
         clipboard,
         shown: None,
+        pin: None,
     };
     let paste = |separator: Option<&str>| {
         Binding::Buffer(BufferBinding::Paste {
@@ -431,6 +432,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
         bracket: true,
         separator: separator.to_owned(),
         shown: None,
+        pin: None,
     };
     let cli = Requester::Cli(ClientId(9));
     let cases = [
@@ -446,6 +448,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
             Command::RenameBuffer {
                 name: None,
                 new_name: "m".into(),
+                pin: None,
             },
         ),
         (
@@ -453,6 +456,7 @@ fn buffer_bindings_stand_for_buffer_commands() {
             ATTACHED,
             Command::DeleteBuffer {
                 name: Some("n".into()),
+                pin: None,
             },
         ),
         (

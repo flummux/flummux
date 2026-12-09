@@ -70,12 +70,17 @@ impl BufferBinding {
                     _ => None,
                 },
                 shown: None,
+                pin: None,
             },
             BufferBinding::Rename { name, new_name } => Command::RenameBuffer {
                 name: name.clone(),
                 new_name: new_name.clone(),
+                pin: None,
             },
-            BufferBinding::Delete(name) => Command::DeleteBuffer { name: name.clone() },
+            BufferBinding::Delete(name) => Command::DeleteBuffer {
+                name: name.clone(),
+                pin: None,
+            },
             BufferBinding::List => Command::ListBuffers,
             BufferBinding::Paste {
                 name,
@@ -90,6 +95,7 @@ impl BufferBinding {
                 bracket: *bracket,
                 separator: separator.as_deref().unwrap_or(PASTE_SEPARATOR).to_owned(),
                 shown: None,
+                pin: None,
             },
         };
         Some(command)

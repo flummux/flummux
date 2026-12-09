@@ -3,7 +3,10 @@
 //! grant a person's yes becomes, and running what it covers.
 
 use super::{Grant, State};
-use crate::command::{Actor, Ask, Command, CommandError, CommandKind, CommandTarget, Outcome};
+use crate::buffers::Buffer;
+use crate::command::{
+    Actor, Ask, BufferPin, Command, CommandError, CommandKind, CommandTarget, Outcome,
+};
 use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
 use crate::policy::{self, Denied, PaneOwner, Verdict};
 
@@ -49,10 +52,10 @@ impl State {
     /// the same path as [`Self::dispatch`]. Every check is made again: an ask
     /// is let through only for a kind the person was asked about, and a paste
     /// or an append that sets a clipboard only while its buffer holds the
-    /// text the person was shown, and a delete, rename or append of the
-    /// newest automatic buffer asked about while there was none only while
-    /// there still is none. A clipboard a command sets is that of the client
-    /// that confirmed it.
+    /// text the person was shown, and a command on paste buffers only while
+    /// each name it uses finds the buffer it found when the person was asked,
+    /// or none where it found none. A clipboard a command sets is that of the
+    /// client that confirmed it.
     ///
     /// # Errors
     ///
@@ -60,9 +63,8 @@ impl State {
     /// [`CommandError::Denied`] if the policy now refuses it, if it asks
     /// about a kind the person was not asked about, or if it is a paste or
     /// an append that sets a clipboard whose buffer changed since the person
-    /// was asked, or a delete, rename or append of the newest automatic
-    /// buffer asked about while there was none and run once there is one,
-    /// and any error [`Self::dispatch`] gives.
+    /// was asked, or a command on paste buffers whose name finds another
+    /// buffer than it found then, and any error [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
         confirmed: Confirmed,
@@ -83,18 +85,18 @@ impl State {
     /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
     /// every ask let through only if `grant` names its kind, and a paste or
     /// an append that sets a clipboard a person was asked about only while
-    /// its buffer holds what they were shown, and a delete, rename or append
-    /// of the newest automatic buffer asked about while there was none only
-    /// while there still is none.
+    /// its buffer holds what they were shown, and a command on paste buffers
+    /// a person was asked about only while each name it uses finds the
+    /// buffer it found then.
     ///
     /// # Errors
     ///
     /// [`Self::authorize`]'s denial; then [`CommandError::Denied`] for a
     /// paste or an append that sets a clipboard whose buffer changed since
     /// the person was asked; with a grant, [`CommandError::Denied`] for a
-    /// delete, rename or append of the newest automatic buffer asked about
-    /// while there was none and run once there is one, even if it no longer
-    /// asks anything; then, with no grant,
+    /// command on paste buffers whose name finds another buffer than it
+    /// found when the person was asked, even if it no longer asks anything;
+    /// then, with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
     /// if any check asked, and with one, [`CommandError::Denied`] for the
     /// first kind that asked and the grant does not name.
@@ -126,59 +128,93 @@ impl State {
 
     /// `cmd` as a person is asked about it. A command on the newest
     /// automatic buffer names the buffer that is now, so that it acts on the
-    /// buffer the person was asked about. A paste, and an append that sets
-    /// a clipboard, carry that buffer's text in `shown`, so that the prompt
-    /// shows what is typed or what the clipboard gets, and the command is
-    /// refused if the buffer changes before the person answers. Any other
-    /// command is as it is.
+    /// buffer the person was asked about. A command on an existing buffer
+    /// pins the buffer its name finds now, or that it finds none, so that it
+    /// is refused if the name finds another by the time the person answers.
+    /// A paste, and an append that sets a clipboard, carry that buffer's
+    /// text in `shown`, so that the prompt shows what is typed or what the
+    /// clipboard gets, and the command is refused if the buffer's text
+    /// changes before the person answers. Any other command is as it is.
     fn as_asked(&self, cmd: &Command) -> Command {
         let mut asked = cmd.clone();
         match &mut asked {
-            Command::PasteBuffer { name, shown, .. }
+            Command::PasteBuffer {
+                name, shown, pin, ..
+            }
             | Command::SetBuffer {
                 name,
                 append: true,
                 clipboard: Some(_),
                 shown,
+                pin,
                 ..
-            } => *shown = Some(self.pin_buffer(name).map_or_else(String::new, Clone::clone)),
-            Command::SetBuffer {
-                name, append: true, ..
+            } => {
+                let buffer = self.name_buffer(name);
+                *shown = Some(buffer.map_or_else(String::new, |b| b.text.clone()));
+                *pin = Some(BufferPin(buffer.map(|b| b.serial)));
             }
-            | Command::RenameBuffer { name, .. }
-            | Command::DeleteBuffer { name } => {
-                self.pin_buffer(name);
+            Command::SetBuffer {
+                name, append, pin, ..
+            } if name.is_some() || *append => *pin = Some(self.pin_buffer(name)),
+            Command::DeleteBuffer { name, pin } => *pin = Some(self.pin_buffer(name)),
+            Command::RenameBuffer {
+                name,
+                new_name,
+                pin,
+            } => {
+                let replaced = BufferPin(self.buffers.serial(Some(new_name)));
+                *pin = Some([self.pin_buffer(name), replaced]);
             }
             _ => {}
         }
         asked
     }
 
-    /// Names the buffer `name` uses now, when it names none and there is
-    /// an automatic buffer, and returns that buffer's text.
-    fn pin_buffer(&self, name: &mut Option<String>) -> Option<&String> {
+    /// Names the buffer `name` finds now, when it names none and there is
+    /// an automatic buffer, and returns that buffer.
+    fn name_buffer(&self, name: &mut Option<String>) -> Option<&Buffer> {
         let buffer = self.buffers.get(name.as_deref()).ok().flatten()?;
         *name = Some(buffer.name.clone());
-        Some(&buffer.text)
+        Some(buffer)
     }
 
-    /// Refuses a delete, a rename or an append of the newest automatic
-    /// buffer that a person was asked about while there was none, once
-    /// there is one: it would act on a buffer they were not asked about.
+    /// [`Self::name_buffer`], returning the pin of the buffer it finds.
+    fn pin_buffer(&self, name: &mut Option<String>) -> BufferPin {
+        BufferPin(self.name_buffer(name).map(|buffer| buffer.serial))
+    }
+
+    /// Refuses a command on paste buffers that a person was asked about
+    /// when a name it uses no longer finds the buffer it found then: a
+    /// buffer took the name, or a buffer appeared where there was none. It
+    /// would act on a buffer they were not asked about.
     fn check_pinned(&self, cmd: &Command) -> Result<(), CommandError> {
-        match cmd {
+        let holds = |name: Option<&str>, pin: &BufferPin| self.buffers.serial(name) == pin.0;
+        let same = match cmd {
             Command::SetBuffer {
-                name: None,
-                append: true,
+                name,
+                pin: Some(pin),
                 ..
             }
-            | Command::RenameBuffer { name: None, .. }
-            | Command::DeleteBuffer { name: None }
-                if self.buffers.newest_automatic().is_some() =>
-            {
-                Err(changed(cmd.kind()))
+            | Command::PasteBuffer {
+                name,
+                pin: Some(pin),
+                ..
             }
-            _ => Ok(()),
+            | Command::DeleteBuffer {
+                name,
+                pin: Some(pin),
+            } => holds(name.as_deref(), pin),
+            Command::RenameBuffer {
+                name,
+                new_name,
+                pin: Some([renamed, replaced]),
+            } => holds(name.as_deref(), renamed) && holds(Some(new_name), replaced),
+            _ => true,
+        };
+        if same {
+            Ok(())
+        } else {
+            Err(changed(cmd.kind()))
         }
     }
 
@@ -308,12 +344,12 @@ impl State {
             Command::SetBuffer {
                 name: None, append, ..
             } => self.writer_of(None).filter(|_| *append),
-            Command::RenameBuffer { name, new_name } => {
+            Command::RenameBuffer { name, new_name, .. } => {
                 let renamed = self.writer_of(name.as_deref());
                 let replaced = self.buffers.find(new_name).map_or(renamed, |b| b.writer);
                 renamed.filter(|_| replaced == renamed)
             }
-            Command::DeleteBuffer { name } => self.writer_of(name.as_deref()),
+            Command::DeleteBuffer { name, .. } => self.writer_of(name.as_deref()),
             Command::ListBuffers => actor
                 .agent()
                 .filter(|agent| self.buffers.iter().all(|b| b.writer == Some(*agent))),

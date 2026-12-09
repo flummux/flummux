@@ -840,7 +840,12 @@ killing a session.
   moment, or, when
   there is none, refused if one appears before the person answers, so a
   person who copies something before answering does not have the new copy
-  renamed, deleted or appended to. A program in a pane sets the clipboard
+  renamed, deleted or appended to. Every buffer has a serial that is never
+  reused, and a buffer command a person is asked about records the serial
+  of each buffer it names (a rename also that of the buffer it would
+  replace): it is refused if a name finds another buffer by the time the
+  person answers, so a buffer that took the name while the prompt was up is
+  not deleted, renamed, overwritten or pasted. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,
   as the program could run `flummux set-buffer -w` as the person anyway.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the

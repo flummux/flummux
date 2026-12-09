@@ -140,6 +140,13 @@ impl Default for CaptureRange {
     }
 }
 
+/// Which paste buffer a name found when a person was asked about a command
+/// on it, or that it found none. Only the server makes one; a command
+/// carrying one is refused if the name finds another buffer, or one where
+/// there was none, by the time it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BufferPin(pub(crate) Option<u64>);
+
 /// Who is asking for a state change or a read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
@@ -427,6 +434,10 @@ pub enum Command {
         /// buffer holds anything else when it runs. `None` for any other
         /// write.
         shown: Option<String>,
+        /// For a write to an existing buffer that a person is asked to
+        /// confirm, the buffer it writes as it was then. `None` for a write
+        /// nobody is asked about, and for a new automatic buffer.
+        pin: Option<BufferPin>,
     },
     /// Give a paste buffer a new name, replacing any buffer that has it.
     RenameBuffer {
@@ -434,11 +445,18 @@ pub enum Command {
         name: Option<String>,
         /// Its new name.
         new_name: String,
+        /// For a rename a person is asked to confirm, the buffer it renames
+        /// and the buffer called `new_name`, which it replaces, as they were
+        /// then. `None` for a rename nobody is asked about.
+        pin: Option<[BufferPin; 2]>,
     },
     /// Delete a paste buffer.
     DeleteBuffer {
         /// The buffer to delete; the newest automatic buffer when `None`.
         name: Option<String>,
+        /// For a delete a person is asked to confirm, the buffer it deletes
+        /// as it was then. `None` for a delete nobody is asked about.
+        pin: Option<BufferPin>,
     },
     /// List the paste buffers, newest first.
     ListBuffers,
@@ -461,6 +479,10 @@ pub enum Command {
         /// paste is refused if its buffer holds anything else when it runs.
         /// `None` for a paste nobody is asked about.
         shown: Option<String>,
+        /// For a paste a person is asked to confirm, the buffer it types,
+        /// and with `delete` deletes, as it was then. `None` for a paste
+        /// nobody is asked about.
+        pin: Option<BufferPin>,
     },
 }
 
@@ -476,6 +498,7 @@ impl Command {
             append: false,
             clipboard: Some(client),
             shown: None,
+            pin: None,
         }
     }
 }

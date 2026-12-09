@@ -27,6 +27,7 @@ mod testing;
 
 pub use bindings::TargetError;
 pub use buffers::BufferError;
+pub use command::BufferPin;
 pub use command::{
     Actor, Ask, Axis, BufferRow, CaptureRange, Command, CommandError, CommandKind, CommandTarget,
     Direction, DisplayText, ExitWatch, LineBound, Outcome, PaneFields, PaneRow, PaneScope, PaneTarget,

@@ -999,7 +999,9 @@ command line: see
   order the agents asked. The action is checked again when it runs, so a reload
   that now denies the kind, or a pane that has closed, refuses it, and so does
   a paste, or an append that sets your clipboard, whose buffer no longer holds
-  the text its prompt showed. The agent is
+  the text its prompt showed, and a buffer command whose buffer name now
+  names a different buffer (one that took the name while the prompt was
+  up). The agent is
   told only that you refused, did not answer, or could not be asked. A paste
   never answers a prompt.
 - `pane.input` is governed by `input`, not the lists; naming it in a list is an

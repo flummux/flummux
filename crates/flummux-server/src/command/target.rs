@@ -292,6 +292,7 @@ mod tests {
                     append: false,
                     clipboard: Some(ClientId(3)),
                     shown: None,
+                    pin: None,
                 },
                 None,
             ),
@@ -299,10 +300,17 @@ mod tests {
                 Command::RenameBuffer {
                     name: None,
                     new_name: "n".into(),
+                    pin: None,
                 },
                 None,
             ),
-            (Command::DeleteBuffer { name: None }, None),
+            (
+                Command::DeleteBuffer {
+                    name: None,
+                    pin: None,
+                },
+                None,
+            ),
             (Command::ListBuffers, None),
             (
                 Command::PasteBuffer {
@@ -312,6 +320,7 @@ mod tests {
                     bracket: true,
                     separator: "\r".into(),
                     shown: None,
+                    pin: None,
                 },
                 Some("%2"),
             ),

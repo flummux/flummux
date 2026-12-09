@@ -193,6 +193,7 @@ pub(super) mod tests {
             append,
             clipboard: copy_to.map(ClientId),
             shown: None,
+            pin: None,
         }
     }
 
@@ -213,6 +214,7 @@ pub(super) mod tests {
             bracket,
             separator: "\r".to_owned(),
             shown: None,
+            pin: None,
         }
     }
 
@@ -284,6 +286,7 @@ pub(super) mod tests {
             bracket: false,
             separator: ", ".into(),
             shown: None,
+            pin: None,
         };
         h.run(human(1), cmd).unwrap();
         assert_eq!(h.typed(0).concat(), b"a, b");
@@ -368,6 +371,7 @@ pub(super) mod tests {
             bracket: false,
             separator: "x".repeat(INPUT_BACKLOG),
             shown: None,
+            pin: None,
         };
         assert_refused_as_busy(&mut h, huge);
     }
@@ -535,11 +539,13 @@ pub(super) mod tests {
         let rename = Command::RenameBuffer {
             name: None,
             new_name: "kept".into(),
+            pin: None,
         };
         assert_eq!(h.run(human(1), rename).ok(), Some(Outcome::BufferRenamed));
         assert_eq!(names(&mut h), ["kept"]);
         let delete = Command::DeleteBuffer {
             name: Some("kept".into()),
+            pin: None,
         };
         assert_eq!(h.run(human(1), delete).ok(), Some(Outcome::BufferDeleted));
         assert_eq!(list(&mut h), []);
@@ -548,10 +554,18 @@ pub(super) mod tests {
     #[test]
     fn rename_and_delete_report_missing_buffers() {
         let mut h = Harness::safe();
-        assert_fails(&mut h, Command::DeleteBuffer { name: None }, "no buffer");
+        assert_fails(
+            &mut h,
+            Command::DeleteBuffer {
+                name: None,
+                pin: None,
+            },
+            "no buffer",
+        );
         let rename = Command::RenameBuffer {
             name: Some("x".into()),
             new_name: "y".into(),
+            pin: None,
         };
         assert_fails(&mut h, rename, "unknown buffer: x");
     }

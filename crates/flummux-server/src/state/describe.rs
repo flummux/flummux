@@ -142,6 +142,7 @@ impl State {
                 append: true,
                 clipboard: Some(_),
                 shown,
+                ..
             } => {
                 let name = name.as_deref();
                 let held = shown.as_deref().unwrap_or_else(|| self.held_text(name));
@@ -263,10 +264,10 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
             };
             format!("{set}{copies}")
         }
-        Command::RenameBuffer { name, new_name } => {
+        Command::RenameBuffer { name, new_name, .. } => {
             format!(" {}: renames it to {}", which(name), quoted(new_name))
         }
-        Command::DeleteBuffer { name } => format!(" {}", which(name)),
+        Command::DeleteBuffer { name, .. } => format!(" {}", which(name)),
         _ => return None,
     };
     Some(text)

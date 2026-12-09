@@ -434,10 +434,12 @@ fn rows_setting_buffers() -> Vec<Row> {
         append,
         clipboard,
         shown: None,
+        pin: None,
     };
     let rename = |name: Option<&str>| Command::RenameBuffer {
         name: name.map(str::to_owned),
         new_name: "m".into(),
+        pin: None,
     };
     vec![
         (
@@ -489,6 +491,7 @@ fn paste(
         bracket,
         separator: separator.to_owned(),
         shown: shown.map(str::to_owned),
+        pin: None,
     }
 }
 
@@ -497,12 +500,16 @@ fn rows_using_buffers() -> Vec<Row> {
         (
             Command::DeleteBuffer {
                 name: Some("n".into()),
+                pin: None,
             },
             vec![],
             "delete-buffer \"n\"",
         ),
         (
-            Command::DeleteBuffer { name: None },
+            Command::DeleteBuffer {
+                name: None,
+                pin: None,
+            },
             vec![],
             "delete-buffer the newest automatic buffer",
         ),
@@ -534,6 +541,7 @@ fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
         append: false,
         clipboard: None,
         shown: None,
+        pin: None,
     };
     h.run(human(0), set).unwrap();
     let pasted = paste(P0, Some("n"), (false, false), "\r", None);

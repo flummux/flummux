@@ -394,6 +394,7 @@ mod tests {
                     append: false,
                     clipboard: None,
                     shown: None,
+                    pin: None,
                 },
                 CommandKind::BufferWrite,
             ),
@@ -401,11 +402,15 @@ mod tests {
                 Command::RenameBuffer {
                     name: None,
                     new_name: "n".into(),
+                    pin: None,
                 },
                 CommandKind::BufferWrite,
             ),
             (
-                Command::DeleteBuffer { name: None },
+                Command::DeleteBuffer {
+                    name: None,
+                    pin: None,
+                },
                 CommandKind::BufferWrite,
             ),
             (Command::ListBuffers, CommandKind::BufferRead),
@@ -417,6 +422,7 @@ mod tests {
                     bracket: true,
                     separator: "\r".into(),
                     shown: None,
+                    pin: None,
                 },
                 CommandKind::SendInput,
             ),
@@ -441,6 +447,7 @@ mod tests {
                 append: false,
                 clipboard: Some(ClientId(4)),
                 shown: None,
+                pin: None,
             }
         );
     }

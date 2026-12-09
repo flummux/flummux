@@ -28,12 +28,14 @@ fn rename(name: Option<&str>, new_name: &str) -> Command {
     Command::RenameBuffer {
         name: name.map(str::to_owned),
         new_name: new_name.to_owned(),
+        pin: None,
     }
 }
 
 fn delete(name: Option<&str>) -> Command {
     Command::DeleteBuffer {
         name: name.map(str::to_owned),
+        pin: None,
     }
 }
 

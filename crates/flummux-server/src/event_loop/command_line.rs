@@ -226,6 +226,7 @@ mod tests {
             append: false,
             clipboard: None,
             shown: None,
+            pin: None,
         };
         let table = [
             (set(false), Some(sets)),
@@ -238,11 +239,15 @@ mod tests {
                 Some(Command::RenameBuffer {
                     name: None,
                     new_name: "n".into(),
+                    pin: None,
                 }),
             ),
             (
                 Binding::Buffer(BufferBinding::Delete(None)),
-                Some(Command::DeleteBuffer { name: None }),
+                Some(Command::DeleteBuffer {
+                    name: None,
+                    pin: None,
+                }),
             ),
             (
                 Binding::Buffer(BufferBinding::List),

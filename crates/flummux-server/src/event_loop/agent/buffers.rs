@@ -41,10 +41,13 @@ pub(super) fn answer(
             append,
             clipboard,
             shown: None,
+            pin: None,
         }),
-        AgentRequest::RenameBuffer { name, new_name } => {
-            Ok(Command::RenameBuffer { name, new_name })
-        }
+        AgentRequest::RenameBuffer { name, new_name } => Ok(Command::RenameBuffer {
+            name,
+            new_name,
+            pin: None,
+        }),
         AgentRequest::PasteBuffer {
             pane,
             name,
@@ -60,8 +63,9 @@ pub(super) fn answer(
                 bracket,
                 separator: separator.unwrap_or_else(|| PASTE_SEPARATOR.to_owned()),
                 shown: None,
+                pin: None,
             }),
-        AgentRequest::DeleteBuffer { name } => Ok(Command::DeleteBuffer { name }),
+        AgentRequest::DeleteBuffer { name } => Ok(Command::DeleteBuffer { name, pin: None }),
         AgentRequest::ListBuffers => Ok(Command::ListBuffers),
         request => return unmapped(state, actor, origin, request),
     };

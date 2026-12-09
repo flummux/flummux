@@ -39,6 +39,9 @@ pub(crate) struct Buffer {
     pub(crate) writer: Option<AgentId>,
     /// Whether the store named it, so that `buffer-limit` counts it.
     pub(crate) automatic: bool,
+    /// What tells it from every other buffer the store has held: never
+    /// reused, kept through a rename and a rewrite of its text.
+    pub(crate) serial: u64,
 }
 
 /// The server's paste buffers.
@@ -48,6 +51,8 @@ pub(crate) struct Buffers {
     list: Vec<Buffer>,
     /// The number the next automatic name tries first.
     next_auto: u64,
+    /// The serial the next new buffer gets.
+    next_serial: u64,
 }
 
 /// Why a paste buffer operation failed. A failed operation changes nothing.
@@ -93,6 +98,7 @@ impl Buffers {
         check_size(text.len())?;
         self.keep_automatic(limit.saturating_sub(1));
         let name = self.next_name();
+        let serial = self.next_serial();
         self.list.insert(
             0,
             Buffer {
@@ -100,6 +106,7 @@ impl Buffers {
                 text,
                 writer,
                 automatic: true,
+                serial,
             },
         );
         Ok(Some(name))
@@ -116,12 +123,15 @@ impl Buffers {
     ) -> Result<(), BufferError> {
         check_name(name)?;
         check_size(text.len())?;
-        let automatic = match self.position(name) {
-            Some(at) => self.list.remove(at).automatic,
+        let (automatic, serial) = match self.position(name) {
+            Some(at) => {
+                let replaced = self.list.remove(at);
+                (replaced.automatic, replaced.serial)
+            }
             None if self.named_count() >= MAX_NAMED_BUFFERS => {
                 return Err(BufferError::TooManyNamed);
             }
-            None => false,
+            None => (false, self.next_serial()),
         };
         self.list.insert(
             0,
@@ -130,6 +140,7 @@ impl Buffers {
                 text,
                 writer,
                 automatic,
+                serial,
             },
         );
         Ok(())
@@ -213,6 +224,12 @@ impl Buffers {
         }
     }
 
+    /// The serial of the buffer [`Buffers::get`] finds for `name`, if it
+    /// finds one.
+    pub(crate) fn serial(&self, name: Option<&str>) -> Option<u64> {
+        self.get(name).ok().flatten().map(|buffer| buffer.serial)
+    }
+
     /// The automatic buffer written last, if there is one.
     pub(crate) fn newest_automatic(&self) -> Option<&Buffer> {
         self.list.iter().find(|b| b.automatic)
@@ -260,6 +277,12 @@ impl Buffers {
                 true
             }
         });
+    }
+
+    fn next_serial(&mut self) -> u64 {
+        let serial = self.next_serial;
+        self.next_serial = self.next_serial.wrapping_add(1);
+        serial
     }
 
     fn next_name(&mut self) -> String {
@@ -498,6 +521,25 @@ mod tests {
         b.add("1".into(), None, 50).unwrap();
         assert_eq!(b.rename(None, "buffer0"), Err(BufferError::TooManyNamed));
         assert!(b.find("buffer0").unwrap().automatic);
+    }
+
+    #[test]
+    fn a_serial_follows_its_buffer_and_is_never_reused() {
+        let mut b = Buffers::default();
+        b.add("1".into(), None, 50).unwrap();
+        let first = b.serial(None).unwrap();
+        b.set("buffer0", "2".into(), None).unwrap();
+        b.append(Some("buffer0"), "3", None, 50).unwrap();
+        b.rename(None, "kept").unwrap();
+        assert_eq!(b.serial(Some("kept")), Some(first));
+        b.add("4".into(), None, 50).unwrap();
+        b.set("buffer0", "5".into(), None).unwrap();
+        b.delete(Some("kept")).unwrap();
+        b.set("kept", "6".into(), None).unwrap();
+        let serials = [b.serial(Some("buffer0")), b.serial(Some("kept"))];
+        assert!(serials.iter().all(|s| s.is_some_and(|s| s != first)));
+        assert_ne!(serials[0], serials[1]);
+        assert_eq!(b.serial(Some("gone")), None);
     }
 
     #[test]
