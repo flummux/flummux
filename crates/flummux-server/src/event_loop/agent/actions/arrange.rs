@@ -4,15 +4,9 @@
 use flummux_protocol::{LayoutStep, PresetLayout, SwapWith};
 
 use super::same_variants;
-use crate::command::{Command, CommandKind, LayoutChoice, Preset};
+use crate::command::{Command, LayoutChoice, Preset};
 use crate::model::{PaneId, WindowId};
 use crate::state::State;
-
-/// Whether `kind` is an arrangement of panes, whose reply says only that it
-/// was done.
-pub(super) fn is_arranging(kind: CommandKind) -> bool {
-    matches!(kind, CommandKind::WindowLayout | CommandKind::SwapPane)
-}
 
 /// The command that arranges `window` as `step` says.
 pub(super) fn layout(window: WindowId, step: LayoutStep) -> Command {

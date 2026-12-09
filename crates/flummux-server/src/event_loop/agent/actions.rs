@@ -303,10 +303,11 @@ fn reply_to(
             | CommandKind::RenameSession
             | CommandKind::RenameWindow
             | CommandKind::KillServer
-            | CommandKind::JoinPane,
+            | CommandKind::JoinPane
+            | CommandKind::WindowLayout
+            | CommandKind::SwapPane,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
-        (kind, _) if arrange::is_arranging(kind) => Reply::Now(Ok(AgentReply::Done)),
         (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),
         _ => return None,
     };

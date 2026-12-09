@@ -422,7 +422,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 11] = [
+    const OWN_PANES: [CommandKind; 13] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -434,9 +434,9 @@ mod tests {
         CommandKind::RenameSession,
         CommandKind::RenameWindow,
         CommandKind::CapturePane,
+        CommandKind::WindowLayout,
+        CommandKind::SwapPane,
     ];
-
-    const ARRANGING: [CommandKind; 2] = [CommandKind::WindowLayout, CommandKind::SwapPane];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
     /// buffers the agent wrote, which the check is told as their owner.
@@ -444,7 +444,7 @@ mod tests {
 
     /// Every kind allowed on what the agent made and dangerous otherwise.
     fn own_kinds() -> impl Iterator<Item = CommandKind> {
-        OWN_PANES.into_iter().chain(ARRANGING).chain(OWN_BUFFERS)
+        OWN_PANES.into_iter().chain(OWN_BUFFERS)
     }
 
     /// Panes agent 1 created.
