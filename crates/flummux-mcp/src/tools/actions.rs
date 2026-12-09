@@ -1,5 +1,26 @@
 //! The tools that change the multiplexer.
 
+/// Implements `From<$from> for $to`, for a choice the agent names that
+/// mirrors a choice of the protocol: each variant in brackets is the `$wrap`
+/// of the `$inner` variant of the same name, and each variant after them is
+/// the `$to` variant of the same name.
+macro_rules! steps_from {
+    (
+        $from:ident => $to:ident,
+        $wrap:ident($inner:ident) [$($wrapped:ident),+ $(,)?],
+        $($plain:ident),+ $(,)?
+    ) => {
+        impl From<$from> for $to {
+            fn from(value: $from) -> $to {
+                match value {
+                    $($from::$wrapped => $to::$wrap($inner::$wrapped),)+
+                    $($from::$plain => $to::$plain,)+
+                }
+            }
+        }
+    };
+}
+
 mod break_pane;
 mod detach_client;
 mod display_message;

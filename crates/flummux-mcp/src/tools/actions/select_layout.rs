@@ -43,30 +43,19 @@ enum Layout {
     Previous,
 }
 
-/// Implements `From<Layout> for LayoutStep`: each preset named is that preset
-/// of the protocol, and `next` and `previous` are the steps of the same name.
-macro_rules! layout_steps {
-    ($($preset:ident),+ $(,)?) => {
-        impl From<Layout> for LayoutStep {
-            fn from(layout: Layout) -> LayoutStep {
-                match layout {
-                    $(Layout::$preset => LayoutStep::Preset(PresetLayout::$preset),)+
-                    Layout::Next => LayoutStep::Next,
-                    Layout::Previous => LayoutStep::Previous,
-                }
-            }
-        }
-    };
-}
-
-layout_steps!(
-    EvenHorizontal,
-    EvenVertical,
-    MainHorizontal,
-    MainHorizontalMirrored,
-    MainVertical,
-    MainVerticalMirrored,
-    Tiled,
+steps_from!(
+    Layout => LayoutStep,
+    Preset(PresetLayout) [
+        EvenHorizontal,
+        EvenVertical,
+        MainHorizontal,
+        MainHorizontalMirrored,
+        MainVertical,
+        MainVerticalMirrored,
+        Tiled,
+    ],
+    Next,
+    Previous,
 );
 
 target_params!(Params => Window);

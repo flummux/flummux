@@ -40,19 +40,13 @@ enum Step {
     Last,
 }
 
-impl From<Step> for PaneStep {
-    fn from(step: Step) -> PaneStep {
-        match step {
-            Step::Up => PaneStep::Towards(PaneDirection::Up),
-            Step::Down => PaneStep::Towards(PaneDirection::Down),
-            Step::Left => PaneStep::Towards(PaneDirection::Left),
-            Step::Right => PaneStep::Towards(PaneDirection::Right),
-            Step::Next => PaneStep::Next,
-            Step::Previous => PaneStep::Previous,
-            Step::Last => PaneStep::Last,
-        }
-    }
-}
+steps_from!(
+    Step => PaneStep,
+    Towards(PaneDirection) [Up, Down, Left, Right],
+    Next,
+    Previous,
+    Last,
+);
 
 target_params!(Params => Pane);
 
