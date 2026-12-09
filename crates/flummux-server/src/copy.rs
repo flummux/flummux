@@ -102,11 +102,13 @@ impl CopyMode {
     }
 
     /// The cursor.
+    #[cfg(test)]
     pub(crate) fn cursor(&self) -> Pos {
         self.cursor
     }
 
     /// The copy's line on the view's top row.
+    #[cfg(test)]
     pub(crate) fn top(&self) -> usize {
         self.top
     }
@@ -133,18 +135,6 @@ impl CopyMode {
     pub(crate) fn move_to(&mut self, pos: Pos, ctx: &Ctx<'_>) {
         self.cursor = self.clamped(pos, Some(ctx.keys));
         self.fit(ctx.rows);
-    }
-
-    /// The place shown on row `row`, column `col` of the view, kept within
-    /// the copy.
-    pub(crate) fn pos_at(&self, row: u16, col: u16) -> Pos {
-        self.clamped(
-            Pos {
-                line: self.top + usize::from(row),
-                col,
-            },
-            None,
-        )
     }
 
     /// Moves the view's top as little as needed for the cursor's line to

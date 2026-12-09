@@ -167,7 +167,7 @@ mod tests {
     use flummux_config::ModeKeys;
 
     use super::Classes;
-    use crate::copy::tests::{copy_of, ctx};
+    use crate::copy::tests::{copy_of, ctx, vi_at_top};
     use crate::copy::{Ctx, Motion, Pos};
 
     /// The columns `motion` stops at, `n` times from `col` of line 0.
@@ -186,9 +186,7 @@ mod tests {
 
     #[test]
     fn next_word_stops_at_word_and_separator_runs_and_crosses_lines() {
-        let mut c = copy_of(20, 3, 0, b"foo.bar  baz\r\nqux");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"foo.bar  baz\r\nqux");
         let stops: Vec<u16> = (0..3)
             .map(|_| {
                 c.motion(Motion::NextWord, &vi);
@@ -218,9 +216,7 @@ mod tests {
 
     #[test]
     fn previous_word_crosses_back_to_the_line_above() {
-        let mut c = copy_of(20, 3, 0, b"one two\r\nthree");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"one two\r\nthree");
         c.move_to(Pos { line: 1, col: 0 }, &vi);
         c.motion(Motion::PreviousWord, &vi);
         assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
@@ -228,9 +224,7 @@ mod tests {
 
     #[test]
     fn a_word_wrapped_onto_the_next_row_is_one_word() {
-        let mut c = copy_of(4, 3, 0, b"ab abcdef gh");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(4, b"ab abcdef gh");
         c.motion(Motion::NextWord, &vi);
         c.motion(Motion::NextWord, &vi);
         assert_eq!(c.cursor(), Pos { line: 2, col: 2 });

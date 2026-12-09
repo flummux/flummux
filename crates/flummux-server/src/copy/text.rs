@@ -157,7 +157,7 @@ mod tests {
     use flummux_config::ModeKeys;
 
     use crate::buffers::MAX_BUFFER_BYTES as MAX;
-    use crate::copy::tests::{copy_of, ctx};
+    use crate::copy::tests::{copy_of, ctx, vi_at_top};
     use crate::copy::{Motion, Pos};
 
     #[test]
@@ -186,9 +186,7 @@ mod tests {
 
     #[test]
     fn wrapped_rows_join_without_a_newline() {
-        let mut c = copy_of(10, 3, 0, b"aaaaaaaaaabbbbbbbbbbcc");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(10, b"aaaaaaaaaabbbbbbbbbbcc");
         c.begin_selection();
         c.motion(Motion::CursorDown, &vi);
         c.motion(Motion::CursorDown, &vi);
@@ -197,9 +195,7 @@ mod tests {
 
     #[test]
     fn line_selection_ends_with_a_newline() {
-        let mut c = copy_of(10, 3, 0, b"aaaaaaaaaabbbbbbbbbbcc");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(10, b"aaaaaaaaaabbbbbbbbbbcc");
         c.motion(Motion::CursorDown, &vi);
         c.select_line();
         assert_eq!(
@@ -210,9 +206,7 @@ mod tests {
 
     #[test]
     fn line_selection_takes_every_line_between_and_wins_over_the_rectangle() {
-        let mut c = copy_of(20, 3, 0, b"one\r\ntwo\r\nthree");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"one\r\ntwo\r\nthree");
         c.motion(Motion::CursorRight, &vi);
         c.select_line();
         c.set_rect(true);
@@ -223,9 +217,7 @@ mod tests {
 
     #[test]
     fn rectangle_takes_columns_on_every_row() {
-        let mut c = copy_of(20, 3, 0, b"alpha\r\nomega\r\nlinen");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"alpha\r\nomega\r\nlinen");
         for _ in 0..2 {
             c.motion(Motion::CursorRight, &vi);
         }
@@ -241,9 +233,7 @@ mod tests {
 
     #[test]
     fn a_rectangle_trims_each_row() {
-        let mut c = copy_of(20, 3, 0, b"ab  cd\r\nx\r\nab  cd");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"ab  cd\r\nx\r\nab  cd");
         c.begin_selection();
         c.set_rect(true);
         c.move_to(Pos { line: 2, col: 3 }, &vi);
@@ -252,9 +242,7 @@ mod tests {
 
     #[test]
     fn blanks_past_the_text_are_dropped_and_inner_spaces_kept() {
-        let mut c = copy_of(20, 3, 0, b"ab   \r\ncd");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"ab   \r\ncd");
         c.begin_selection();
         c.move_to(Pos { line: 1, col: 1 }, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "ab\ncd");
@@ -269,9 +257,7 @@ mod tests {
 
     #[test]
     fn control_cells_become_spaces() {
-        let mut c = copy_of(20, 3, 0, b"a\tb");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"a\tb");
         c.begin_selection();
         c.move_to(Pos { line: 0, col: 8 }, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "a       b");
@@ -279,9 +265,7 @@ mod tests {
 
     #[test]
     fn a_wide_character_wrapped_by_padding_is_copied_once() {
-        let mut c = copy_of(4, 3, 0, "abc漢x".as_bytes());
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(4, "abc漢x".as_bytes());
         c.begin_selection();
         c.move_to(Pos { line: 1, col: 2 }, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "abc漢x");
@@ -289,9 +273,7 @@ mod tests {
 
     #[test]
     fn combining_marks_are_kept() {
-        let mut c = copy_of(20, 3, 0, "e\u{301}".as_bytes());
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, _) = vi_at_top(20, "e\u{301}".as_bytes());
         c.begin_selection();
         assert_eq!(c.selection_text(ModeKeys::Vi, MAX), "e\u{301}");
     }

@@ -74,7 +74,11 @@ fn a_reset_keeps_the_base() {
     let keys = keys();
     let mut d = in_vi();
     assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
-    assert_eq!(d.reset(), [], "what was typed of a copy-mode key is not typed");
+    assert_eq!(
+        d.reset(),
+        [],
+        "what was typed of a copy-mode key is not typed"
+    );
     assert_eq!(d.feed(b"j", t0(), &keys), [key_in("j", VI)]);
 }
 

@@ -233,7 +233,13 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         ),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
         Entry::new("copy-mode", None, "copy-mode", false, &["["]),
-        Entry::new("copy-mode", Some("page-up"), "copy-mode -u", false, &["PPage"]),
+        Entry::new(
+            "copy-mode",
+            Some("page-up"),
+            "copy-mode -u",
+            false,
+            &["PPage"],
+        ),
     ]);
     out
 }

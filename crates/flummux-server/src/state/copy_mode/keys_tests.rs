@@ -114,7 +114,11 @@ fn keys_follow_focus_out_of_copy_mode() {
     h.run(human(1), enter(P0)).unwrap();
     h.typed(1);
     h.input(1, b"x");
-    assert_eq!(h.typed(1), [b"x".to_vec()], "%1 is focused, not in copy mode");
+    assert_eq!(
+        h.typed(1),
+        [b"x".to_vec()],
+        "%1 is focused, not in copy mode"
+    );
     h.human_selects(0);
     h.typed(0);
     h.input(1, b"x");

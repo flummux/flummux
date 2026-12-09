@@ -10,6 +10,7 @@ use crate::buffers::{BufferError, MAX_BUFFER_BYTES};
 use crate::command::{Axis, CommandError, Outcome};
 use crate::copy::CopyAction;
 use crate::model::{ClientId, SessionId};
+use crate::outbox::OutboxReceiver;
 use crate::render::PaneView;
 use crate::testing::config_from;
 
@@ -62,6 +63,40 @@ fn shown(h: &Harness) -> Vec<String> {
         .collect()
 }
 
+/// Client 1 viewing `%0` after it printed `output`, in copy mode with a
+/// selection begun at the top of history and then `moves` made.
+fn selecting(output: &[u8], moves: &[&str]) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+    h.state.pane_output(P0, output);
+    h.run(human(1), enter(P0)).unwrap();
+    acts(&mut h, P0, &["history-top", "begin-selection"]);
+    acts(&mut h, P0, moves);
+    (h, rx)
+}
+
+/// Client 1 viewing `%0` after 100 lines, put in copy mode a page up with
+/// `-e`.
+fn entered_with_e() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+    h.print_lines(0, 100);
+    let enter_e = Command::EnterCopyMode {
+        pane: P0,
+        page_up: true,
+        exit_at_bottom: true,
+    };
+    h.run(human(1), enter_e).unwrap();
+    (h, rx)
+}
+
+/// What a copy-mode command that copied nothing and ended copy mode gives.
+fn left_without_a_copy() -> Outcome {
+    Outcome::CopyModeActed {
+        buffer: None,
+        clipboard: false,
+        left: true,
+    }
+}
+
 /// `n` lines, each `text` and its number.
 fn numbered(text: &str, n: usize) -> String {
     let mut lines = String::new();
@@ -98,14 +133,7 @@ fn entering_freezes_the_pane_until_cancel() {
 
 #[test]
 fn copy_selection_and_cancel_makes_a_buffer_and_leaves() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.state.pane_output(P0, b"first line\r\nsecond");
-    h.run(human(1), enter(P0)).unwrap();
-    acts(
-        &mut h,
-        P0,
-        &["history-top", "begin-selection", "end-of-line"],
-    );
+    let (mut h, _rx) = selecting(b"first line\r\nsecond", &["end-of-line"]);
     assert_eq!(
         h.run(human(1), act(P0, "copy-selection-and-cancel")).ok(),
         Some(Outcome::CopyModeActed {
@@ -120,14 +148,7 @@ fn copy_selection_and_cancel_makes_a_buffer_and_leaves() {
 
 #[test]
 fn copy_selection_clears_the_selection_and_no_clear_keeps_it() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.state.pane_output(P0, b"abc");
-    h.run(human(1), enter(P0)).unwrap();
-    acts(
-        &mut h,
-        P0,
-        &["history-top", "begin-selection", "cursor-right"],
-    );
+    let (mut h, _rx) = selecting(b"abc", &["cursor-right"]);
     acts(&mut h, P0, &["copy-selection-no-clear"]);
     assert!(h.pane(0).copy.as_ref().unwrap().selection().is_some());
     acts(&mut h, P0, &["copy-selection"]);
@@ -143,11 +164,7 @@ fn a_copy_with_no_selection_makes_no_buffer_and_still_cancels() {
     h.run(human(1), enter(P0)).unwrap();
     assert_eq!(
         h.run(human(1), act(P0, "copy-selection-and-cancel")).ok(),
-        Some(Outcome::CopyModeActed {
-            buffer: None,
-            clipboard: false,
-            left: true,
-        })
+        Some(left_without_a_copy())
     );
     assert_eq!(h.state.buffers.iter().count(), 0);
 }
@@ -218,41 +235,18 @@ fn entering_a_scrolled_pane_starts_at_its_offset_and_resets_it() {
 
 #[test]
 fn exit_at_bottom_leaves_when_scrolling_reaches_the_bottom() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 100);
-    let enter_e = Command::EnterCopyMode {
-        pane: P0,
-        page_up: true,
-        exit_at_bottom: true,
-    };
-    h.run(human(1), enter_e).unwrap();
+    let (mut h, _rx) = entered_with_e();
     assert_eq!(
         h.run(human(1), act(P0, "page-down")).ok(),
-        Some(Outcome::CopyModeActed {
-            buffer: None,
-            clipboard: false,
-            left: true,
-        })
+        Some(left_without_a_copy())
     );
     assert!(h.pane(0).copy.is_none());
 }
 
 #[test]
 fn resizing_keeps_cursor_selection_and_text() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.state
-        .pane_output(P0, numbered("a long line number ", 30).as_bytes());
-    h.run(human(1), enter(P0)).unwrap();
-    acts(
-        &mut h,
-        P0,
-        &[
-            "history-top",
-            "begin-selection",
-            "cursor-down",
-            "end-of-line",
-        ],
-    );
+    let lines = numbered("a long line number ", 30);
+    let (mut h, _rx) = selecting(lines.as_bytes(), &["cursor-down", "end-of-line"]);
     let before = h.pane(0).copy.as_ref().unwrap().cursor();
     h.resize(1, Size::new(10, 4)).unwrap();
     assert_eq!(h.pane(0).copy.as_ref().unwrap().cursor(), before);
@@ -380,14 +374,7 @@ fn scroll_pane_moves_the_copy_view_not_the_live_one() {
 
 #[test]
 fn scrolling_down_to_the_bottom_leaves_copy_mode_with_e() {
-    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.print_lines(0, 100);
-    let enter_e = Command::EnterCopyMode {
-        pane: P0,
-        page_up: true,
-        exit_at_bottom: true,
-    };
-    h.run(human(1), enter_e).unwrap();
+    let (mut h, _rx) = entered_with_e();
     let down = Command::ScrollPane {
         pane: P0,
         lines: -1000,

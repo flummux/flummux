@@ -50,6 +50,7 @@ pub struct CopyWhat {
 
 impl CopyWhat {
     /// The text copied.
+    #[cfg(test)]
     pub(crate) fn source(self) -> CopySource {
         self.source
     }
@@ -61,6 +62,7 @@ impl CopyWhat {
     }
 
     /// What happens after a copy that did not fail.
+    #[cfg(test)]
     pub(crate) fn then(self) -> AfterCopy {
         self.then
     }

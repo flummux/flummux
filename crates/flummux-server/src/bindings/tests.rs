@@ -737,7 +737,8 @@ fn root_and_prefix_tables_are_separate() {
         root("z", Some("resize-pane -Z")),
     ]);
     assert_eq!(
-        keys.root(&k("C-\\")).map(|b| b.binding.clone()),
+        keys.get(TableId::ROOT, &k("C-\\"))
+            .map(|b| b.binding.clone()),
         Some(Binding::SelectPane(PaneTarget::Last))
     );
     assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_none());
@@ -752,7 +753,10 @@ fn same_key_in_both_tables_is_not_a_clash() {
         user("C-\\", Some("select-pane -l")),
         root("C-\\", Some("select-pane -l")),
     ]);
-    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
+    assert!(
+        keys.get(TableId::PREFIX, &k("C-\\")).is_some()
+            && keys.get(TableId::ROOT, &k("C-\\")).is_some()
+    );
 }
 
 #[test]
@@ -978,7 +982,7 @@ fn named_table_keys_are_bound_in_their_table() {
         Some(Binding::NewWindow)
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
-    assert!(keys.root(&k("h")).is_none());
+    assert!(keys.get(TableId::ROOT, &k("h")).is_none());
     assert_eq!(keys.table_named("prefix"), Some(TableId::PREFIX));
     assert_eq!(keys.table_named("root"), Some(TableId::ROOT));
     assert_eq!(keys.table_named("u"), None);

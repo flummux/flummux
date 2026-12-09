@@ -588,15 +588,22 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
     let Some(direction) = direction_of(flag) else {
         return count.map_or(Ok(Binding::ZoomPane), |count| Err(spec.bad(count)));
     };
-    let cells = match count {
-        None => 1,
-        Some(count) => count
-            .parse()
-            .ok()
-            .filter(|cells| (1..=MAX_RESIZE).contains(cells))
-            .ok_or_else(|| spec.bad(count))?,
-    };
+    let cells = count_up_to(spec, count.map(String::as_str), MAX_RESIZE)?;
     Ok(Binding::ResizePane(direction, cells))
+}
+
+/// The count `text` gives, from 1 to `max`, or 1 when it is not given.
+pub(super) fn count_up_to<T>(spec: &Spec, text: Option<&str>, max: T) -> Result<T, CommandLineError>
+where
+    T: FromStr + PartialOrd + From<u8>,
+{
+    let Some(text) = text else {
+        return Ok(T::from(1));
+    };
+    text.parse()
+        .ok()
+        .filter(|count| (T::from(1)..=max).contains(count))
+        .ok_or_else(|| spec.bad(text))
 }
 
 /// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.

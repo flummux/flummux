@@ -5,9 +5,9 @@
 
 mod arrange;
 mod buffers;
-mod copy;
 #[cfg(test)]
 mod compat_tests;
+mod copy;
 mod lex;
 mod parse;
 mod pattern;
@@ -473,11 +473,6 @@ impl KeyTable {
     /// `[key-tables]`.
     pub(crate) fn table_named(&self, name: &str) -> Option<TableId> {
         tables::find(&self.names, name)
-    }
-
-    /// What `key`, typed without the prefix, is bound to.
-    pub(crate) fn root(&self, key: &Key) -> Option<&Bound> {
-        self.get(TableId::ROOT, key)
     }
 
     /// Whether every input byte must be decoded into keys, rather than only

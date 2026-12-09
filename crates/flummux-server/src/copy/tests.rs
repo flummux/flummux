@@ -29,6 +29,15 @@ pub(super) fn ctx(rows: u16, keys: ModeKeys) -> Ctx<'static> {
     }
 }
 
+/// A copy of `output` on a pane `cols` wide and 3 rows high, with no
+/// history kept, its cursor moved to the top under vi keys, and those keys.
+pub(super) fn vi_at_top(cols: u16, output: &[u8]) -> (CopyMode, Ctx<'static>) {
+    let mut c = copy_of(cols, 3, 0, output);
+    let vi = ctx(3, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    (c, vi)
+}
+
 /// The lines `0` to `n - 1`, one per row.
 pub(super) fn numbered(n: usize) -> Vec<u8> {
     (0..n)
@@ -117,9 +126,7 @@ fn back_to_indentation_finds_the_first_text_of_the_logical_line() {
 
 #[test]
 fn left_and_right_cross_row_ends_and_stop_at_the_copy_ends() {
-    let mut c = copy_of(10, 3, 0, b"ab\r\ncd");
-    let vi = ctx(3, ModeKeys::Vi);
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = vi_at_top(10, b"ab\r\ncd");
     c.motion(Motion::CursorLeft, &vi);
     assert_eq!(c.cursor(), Pos { line: 0, col: 0 });
     c.motion(Motion::CursorRight, &vi);
@@ -212,9 +219,7 @@ fn cursor_never_rests_on_the_right_half_of_a_wide_character() {
 
 #[test]
 fn a_wide_character_ending_a_line_is_its_last_place_under_vi() {
-    let mut c = copy_of(10, 3, 0, "ab漢".as_bytes());
-    let vi = ctx(3, ModeKeys::Vi);
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = vi_at_top(10, "ab漢".as_bytes());
     c.motion(Motion::EndOfLine, &vi);
     assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
     let e = ctx(3, ModeKeys::Emacs);

@@ -23,6 +23,7 @@ impl FrozenLines {
     }
 
     /// Lines of history at the front of the copy.
+    #[cfg(test)]
     pub(crate) fn history(&self) -> usize {
         self.0.history()
     }

@@ -9,7 +9,11 @@ const COPY_KEYS: &[(&str, &[&str], &[&str])] = &[
     ("begin-selection", &["C-Space"], &["Space"]),
     ("cancel", &["Escape", "q", "C-c"], &["q", "C-c"]),
     ("clear-selection", &["C-g"], &["Escape"]),
-    ("copy-selection-and-cancel", &["M-w", "C-w"], &["Enter", "C-j"]),
+    (
+        "copy-selection-and-cancel",
+        &["M-w", "C-w"],
+        &["Enter", "C-j"],
+    ),
     ("copy-end-of-line-and-cancel", &["C-k"], &["D"]),
     ("append-selection-and-cancel", &[], &["A"]),
     ("cursor-left", &["Left", "C-b"], &["h", "Left", "BSpace"]),

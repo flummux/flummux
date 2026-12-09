@@ -115,6 +115,7 @@ impl CopyMode {
     }
 
     /// The selection, if there is one.
+    #[cfg(test)]
     pub(crate) fn selection(&self) -> Option<Selection> {
         self.selection
     }
@@ -174,15 +175,13 @@ mod tests {
     use flummux_config::ModeKeys;
     use flummux_protocol::{Cell, Size, TermModes};
 
-    use crate::copy::tests::{copy_of, ctx};
+    use crate::copy::tests::{copy_of, ctx, vi_at_top};
     use crate::copy::{Motion, Pos};
     use crate::render::Look;
 
     #[test]
     fn begin_selection_anchors_at_the_cursor_and_starts_again() {
-        let mut c = copy_of(20, 3, 0, b"abcd\r\nabcd");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"abcd\r\nabcd");
         assert_eq!(c.selection(), None);
         c.begin_selection();
         c.motion(Motion::CursorRight, &vi);
@@ -206,9 +205,7 @@ mod tests {
 
     #[test]
     fn other_end_swaps_anchor_and_cursor() {
-        let mut c = copy_of(20, 3, 0, b"abcd\r\nabcd\r\nabcd");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"abcd\r\nabcd\r\nabcd");
         c.begin_selection();
         c.move_to(Pos { line: 2, col: 3 }, &vi);
         c.other_end(&vi);
@@ -219,9 +216,7 @@ mod tests {
 
     #[test]
     fn select_word_selects_the_run_under_the_cursor() {
-        let mut c = copy_of(20, 3, 0, b"foo bar.baz");
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
+        let (mut c, vi) = vi_at_top(20, b"foo bar.baz");
         c.move_to(Pos { line: 0, col: 5 }, &vi);
         c.select_word(&vi);
         let anchor = c.selection().map(|s| s.anchor);
