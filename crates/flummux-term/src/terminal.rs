@@ -188,6 +188,9 @@ pub(crate) struct Emulator {
     pub(crate) cells_written: u64,
     /// The title the program last set with OSC 0 or 2.
     pub(crate) title: String,
+    /// The text the program last put on the clipboard with OSC 52, until
+    /// it is taken.
+    pub(crate) clipboard: Option<String>,
 }
 
 /// Columns between the default tab stops.
@@ -227,6 +230,7 @@ impl Emulator {
             freezes: 0,
             cells_written: 0,
             title: String::new(),
+            clipboard: None,
         }
     }
 
@@ -290,9 +294,9 @@ impl Emulator {
         }
     }
 
-    /// RIS: everything but the character REP repeats, the title and the
-    /// replies not yet taken goes back to how a new terminal starts. It is
-    /// charged a screen of cell writes.
+    /// RIS: everything but the character REP repeats, the title, and the
+    /// replies and clipboard not yet taken goes back to how a new terminal
+    /// starts. It is charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         let size = self.size();
         self.wrote(usize::from(size.cols) * usize::from(size.rows));
@@ -303,16 +307,25 @@ impl Emulator {
             freezes: self.freezes,
             cells_written: self.cells_written,
             title: std::mem::take(&mut self.title),
+            clipboard: self.clipboard.take(),
             ..fresh
         };
     }
 }
 
-/// The most bytes of one OSC string the parser keeps; the rest are dropped.
-/// `Parser::new_with_size` exists only while vte's `std` feature is off, so
-/// turning it on anywhere in the build (which would buffer OSC strings
-/// without bound) fails to compile here.
-pub(crate) const OSC_LIMIT: usize = 1024;
+/// The most bytes of one OSC string the parser keeps, its `;` separators
+/// not counted; the rest are dropped. It holds an OSC 52 carrying 49,149
+/// bytes of text. The parser keeps this buffer inline, so every terminal
+/// holds 64 KiB for it. `Parser::new_with_size` exists only while vte's
+/// `std` feature is off, so turning it on anywhere in the build (which
+/// would buffer OSC strings without bound) fails to compile here.
+pub(crate) const OSC_LIMIT: usize = 65_536;
+
+/// Whether an OSC string, split at `;`, filled [`OSC_LIMIT`], so that its
+/// end may have been dropped.
+pub(crate) fn filled(params: &[&[u8]]) -> bool {
+    params.iter().map(|param| param.len()).sum::<usize>() >= OSC_LIMIT
+}
 
 /// A terminal: a screen, the cursor and modes, fed by a program's output.
 pub struct Terminal {
@@ -434,6 +447,13 @@ impl Terminal {
     /// screens share it.
     pub fn title(&self) -> &str {
         &self.emu.title
+    }
+
+    /// The text the program put on the clipboard with OSC 52 since the last
+    /// take, the newest if it set it more than once; `None` if it set none.
+    /// A reset keeps it until it is taken.
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.emu.clipboard.take()
     }
 
     /// The cursor as it should be drawn on the view: hidden while the view

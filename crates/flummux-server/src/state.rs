@@ -55,6 +55,7 @@ mod arrange;
 mod authorize;
 mod buffers;
 mod capture;
+mod clipboard;
 mod describe;
 mod events;
 mod floating;

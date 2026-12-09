@@ -135,7 +135,7 @@ impl State {
 mod policy_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use flummux_config::{InputMode, SetClipboard};
     use flummux_protocol::{ServerMessage, Size};
 
@@ -187,18 +187,18 @@ mod tests {
         pasting(pane, name, false, true)
     }
 
-    pub(super) fn list(h: &mut Harness) -> Vec<BufferRow> {
+    pub(in crate::state) fn list(h: &mut Harness) -> Vec<BufferRow> {
         match h.run(human(1), Command::ListBuffers) {
             Ok(Outcome::BuffersListed { rows }) => rows,
             other => panic!("not a listing: {other:?}"),
         }
     }
 
-    pub(super) fn names(h: &mut Harness) -> Vec<String> {
+    pub(in crate::state) fn names(h: &mut Harness) -> Vec<String> {
         list(h).into_iter().map(|row| row.name).collect()
     }
 
-    pub(super) fn clipboards(messages: Vec<ServerMessage>) -> Vec<String> {
+    pub(in crate::state) fn clipboards(messages: Vec<ServerMessage>) -> Vec<String> {
         messages
             .into_iter()
             .filter_map(|msg| match msg {

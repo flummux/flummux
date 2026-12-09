@@ -9,11 +9,11 @@
 
 use flummux_term::char_width;
 
-/// The longest feed composed. An OSC string longer than this is where
-/// flummux-term differs from the oracle the golden files were written from
-/// (X6), and no shorter feed can hold one. A feed that leaves one open is
-/// kept out too, so no OSC spans feeds. DCS strings may: neither emulator
-/// keeps their bytes.
+/// The longest feed composed. An OSC string longer than flummux-term keeps
+/// (64 KiB) is where it differs from the oracle the golden files were
+/// written from (X6), and no feed this short can hold one. A feed that
+/// leaves one open is kept out too, so no OSC spans feeds. DCS strings may:
+/// neither emulator keeps their bytes.
 const MAX_FEED: usize = 1024;
 
 /// Why `bytes` is kept out of composed streams, or `None` if it may go in.
