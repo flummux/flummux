@@ -1097,7 +1097,10 @@ fn choose_tree_parses_its_flags() {
 #[test]
 fn choose_tree_refuses_s_with_w() {
     let err = parse::parse_command("choose-tree -w -s").unwrap_err();
-    assert_eq!(err.to_string(), "-s cannot be combined with -w for choose-tree");
+    assert_eq!(
+        err.to_string(),
+        "-s cannot be combined with -w for choose-tree"
+    );
 }
 
 #[test]
@@ -1109,7 +1112,10 @@ fn choose_tree_refuses_a_bad_format() {
 #[test]
 fn choose_tree_refuses_a_second_template() {
     let err = parse::parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
-    assert_eq!(err.to_string(), "invalid argument \"kill-window\" for choose-tree");
+    assert_eq!(
+        err.to_string(),
+        "invalid argument \"kill-window\" for choose-tree"
+    );
     let err = parse::parse_command("choose-tree 'nope %%'").unwrap_err();
     assert!(err.to_string().starts_with("invalid template"), "{err}");
 }

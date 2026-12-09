@@ -217,8 +217,20 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         Entry::new("rename-window", None, "rename-window", false, &[","]),
         Entry::new("rename-session", None, "rename-session", false, &["$"]),
         Entry::new("display-panes", None, "display-panes", false, &["q"]),
-        Entry::new("choose-tree", Some("sessions"), "choose-tree -s", false, &["s"]),
-        Entry::new("choose-tree", Some("windows"), "choose-tree -w", false, &["w"]),
+        Entry::new(
+            "choose-tree",
+            Some("sessions"),
+            "choose-tree -s",
+            false,
+            &["s"],
+        ),
+        Entry::new(
+            "choose-tree",
+            Some("windows"),
+            "choose-tree -w",
+            false,
+            &["w"],
+        ),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out

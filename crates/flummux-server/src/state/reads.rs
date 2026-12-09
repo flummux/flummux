@@ -248,7 +248,10 @@ impl State {
 
 /// `session`, whose attached clients `attached` counts, as a listing
 /// describes it.
-pub(in crate::state) fn session_row(session: &Session, attached: &HashMap<SessionId, usize>) -> SessionRow {
+pub(in crate::state) fn session_row(
+    session: &Session,
+    attached: &HashMap<SessionId, usize>,
+) -> SessionRow {
     SessionRow {
         id: session.id,
         name: session.name.clone(),
@@ -266,7 +269,11 @@ pub(in crate::state) fn by_index(session: &Session) -> impl Iterator<Item = &Win
 
 /// `window`, of `session` whose row is `session_row`, as a listing describes
 /// it.
-pub(in crate::state) fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> WindowRow {
+pub(in crate::state) fn window_row(
+    session_row: &SessionRow,
+    session: &Session,
+    window: &Window,
+) -> WindowRow {
     WindowRow {
         session: session_row.clone(),
         id: window.id,

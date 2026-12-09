@@ -137,7 +137,10 @@ fn an_agents_tree_chooses_as_the_agent() {
     let (mut h, _rx) = two_sessions(config);
     open(&mut h, agent(7), Some("kill-pane -t '%%'"));
     h.input(1, b"3");
-    assert!(h.state.locate(PaneId(1)).is_some(), "the agent may not kill it");
+    assert!(
+        h.state.locate(PaneId(1)).is_some(),
+        "the agent may not kill it"
+    );
     let floats = h.state.floats_on(ClientId(1));
     let message = row_message(&h).or_else(|| Some(floats.first()?.content.body.clone()));
     assert!(message.unwrap().contains("pane.kill"));

@@ -1,9 +1,9 @@
 //! Running a line chosen in a `choose-tree` tree, as whoever opened it.
 
 use super::request::human;
+use crate::bindings::Template;
 use crate::command::{Actor, CommandError, Requester};
 use crate::floating::tree::Item;
-use crate::bindings::Template;
 use crate::model::ClientId;
 use crate::state::{Choice, State};
 

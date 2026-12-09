@@ -16,9 +16,9 @@ pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
 pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
+pub use tree::TreeOptions;
 #[cfg(test)]
 pub(crate) use tree::tree_options;
-pub use tree::TreeOptions;
 pub use wait::{ExitWatch, WaitFor, WaitPattern};
 
 mod arrange;

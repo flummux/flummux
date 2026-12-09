@@ -359,7 +359,12 @@ mod tests {
         assert_eq!((panel.rect.cols, panel.rect.rows), (12, 3));
         assert_eq!(panel.body_size(), Size::new(8, 1));
         let size = Size::new(30, 5);
-        let rows = vec![line_cells("a", 26), line_cells("b", 26), line_cells("c", 26), line_cells("d", 26)];
+        let rows = vec![
+            line_cells("a", 26),
+            line_cells("b", 26),
+            line_cells("c", 26),
+            line_cells("d", 26),
+        ];
         let panel = full_panel(&content, size).unwrap().with_body(rows);
         let g = drawn(size, &[], &panel, &Look::default());
         assert_eq!(text(&g, 0), "╭─ choose-tree ──────────────╮");

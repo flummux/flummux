@@ -2,7 +2,9 @@
 //! closing it.
 
 use crate::bindings::TableId;
-use crate::command::{Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget};
+use crate::command::{
+    Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
+};
 use crate::floating::tree::{Item, Press, Tree, TreeView};
 use crate::floating::{Content, Ending, Float, Opener};
 use crate::keys::{InputAction, Key};
@@ -154,7 +156,11 @@ impl State {
     ///
     /// [`CommandError::UnknownSession`], [`CommandError::WindowNotFound`] or
     /// [`CommandError::PaneNotFound`] if `item` does not exist.
-    pub(crate) fn steps_to(&self, client: ClientId, item: Item) -> Result<Vec<Command>, CommandError> {
+    pub(crate) fn steps_to(
+        &self,
+        client: ClientId,
+        item: Item,
+    ) -> Result<Vec<Command>, CommandError> {
         let (session, window, pane) = self.place_of(item)?;
         let mut steps = Vec::new();
         let attached = self.clients.get(&client).and_then(|entry| entry.attached);
