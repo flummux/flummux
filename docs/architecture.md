@@ -826,8 +826,13 @@ killing a session.
   and paste it into its own pane but cannot read a person's (it may hold a
   password) or choose what the person pastes next. One agent may hold at
   most a quarter of the named buffers, counted by writer, so that it cannot
-  take every name from people and other agents. `paste-buffer` is
-  `pane.input`, governed by `input` like any typing, with `buffer.read` on the
+  take every name from people and other agents. A connection is a new
+  agent, so agents together, connected or not, may hold at most three
+  quarters, counted by whether an agent wrote a buffer last: an agent that
+  reconnects still leaves people a quarter of the names. Every write that
+  changes who holds a named buffer is checked against both bounds in one
+  place, and only a write that raises a count past its bound is refused.
+  `paste-buffer` is `pane.input`, governed by `input` like any typing, with `buffer.read` on the
   buffer (and `buffer.write` with `-d`) checked beside it. A paste the
   person is asked about carries the buffer it would type and that buffer's
   text, so its prompt shows what is typed, and it is refused if the buffer

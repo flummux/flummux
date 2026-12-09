@@ -95,7 +95,11 @@ By default:
   `buffer-limit` automatic buffers and 256 named ones: with the default limit
   of 50, at most 306 MiB. One agent may hold at most 64 of the named
   buffers (64 MiB) as their writer, so that it cannot take every name from
-  you and other agents; your own commands keep the full 256.
+  you and other agents. Agents together, counted over every agent that wrote
+  one whether or not it is still connected, may hold at most 192 named
+  buffers written by an agent, so that an agent that reconnects under new
+  identities still leaves you 64 names. A buffer stays an agent's for this
+  count until you write its text. Your own commands keep the full 256.
   A lower limit after a reload takes effect when the
   next automatic buffer is added, so until then a higher earlier limit
   (up to 1000) bounds them.

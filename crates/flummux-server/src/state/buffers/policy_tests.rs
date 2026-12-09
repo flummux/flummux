@@ -307,3 +307,21 @@ fn one_agent_cannot_take_every_named_buffer() {
     }
     assert_eq!(names(&mut h).len(), 256);
 }
+
+#[test]
+fn agents_that_reconnect_cannot_take_the_names_kept_for_people() {
+    let mut h = with_agent_pane();
+    for n in 0..192 {
+        let writer = agent(n / 64 + 1);
+        h.run(writer, set(Some(&format!("a{n}")), "x")).unwrap();
+    }
+    let refused = h.run(agent(4), set(Some("over"), "x")).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "too many named buffers written by agents: agents may hold at most 192, the other 64 are kept for people; delete one with delete-buffer"
+    );
+    for n in 0..64 {
+        h.run(human(1), set(Some(&format!("p{n}")), "x")).unwrap();
+    }
+    assert_eq!(names(&mut h).len(), 256);
+}

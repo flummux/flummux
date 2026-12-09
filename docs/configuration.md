@@ -892,7 +892,15 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
   of them, counted by the agent that wrote each: an agent's 65th fails with
   `too many named buffers for one agent: an agent may hold at most 64;
   delete one with delete-buffer`, so that no agent can take every name from
-  people and other agents. A person's commands keep the full 256.
+  people and other agents. Agents together may hold at most 192 named
+  buffers written by an agent, counted over every agent that wrote one,
+  connected or not, so that 64 names are always left for people: an agent's
+  write past it fails with `too many named buffers written by agents: agents
+  may hold at most 192, the other 64 are kept for people; delete one with
+  delete-buffer`. A buffer counts as written by an agent until a person
+  writes its text. A write that raises neither count, such as an agent
+  rewriting its own buffer, never fails on them. A person's commands keep
+  the full 256.
 - `prefix ]` pastes the newest automatic buffer (`paste-buffer -p`) and
   `prefix -` deletes it (`delete-buffer`). `list-buffers` is a read, so no
   key can run it.

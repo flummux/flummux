@@ -21,6 +21,15 @@ pub(crate) const MAX_NAMED_BUFFERS: usize = 256;
 /// and other agents.
 pub(crate) const MAX_AGENT_NAMED_BUFFERS: usize = MAX_NAMED_BUFFERS / 4;
 
+/// The named buffers kept for people: however many agents have connected,
+/// they may not write these.
+pub(crate) const NAMED_BUFFERS_KEPT_FOR_PEOPLE: usize = MAX_NAMED_BUFFERS / 4;
+
+/// The most named buffers that agents may hold together, counted over every
+/// agent that wrote one, whether or not it is still connected.
+pub(crate) const MAX_AGENTS_NAMED_BUFFERS: usize =
+    MAX_NAMED_BUFFERS - NAMED_BUFFERS_KEPT_FOR_PEOPLE;
+
 /// What a paste types for each linefeed unless told otherwise: a carriage
 /// return, the Enter key, as tmux does.
 pub(crate) const PASTE_SEPARATOR: &str = "\r";
@@ -42,11 +51,36 @@ pub(crate) struct Buffer {
     /// did. By default an agent may read and change only the buffers it
     /// wrote.
     pub(crate) writer: Option<AgentId>,
+    /// Whether an agent wrote its text last, so that the named buffers
+    /// agents may hold together count it. It stays when that agent
+    /// disconnects, or another agent's append leaves it with no writer, and
+    /// goes when a person writes it.
+    by_agent: bool,
     /// Whether the store named it, so that `buffer-limit` counts it.
     pub(crate) automatic: bool,
     /// What tells it from every other buffer the store has held: never
     /// reused, kept through a rename and a rewrite of its text.
     pub(crate) serial: u64,
+}
+
+impl Buffer {
+    /// What the named-buffer limits count of it: nothing for an automatic
+    /// buffer.
+    fn holding(&self) -> Option<Holding> {
+        (!self.automatic).then_some(Holding {
+            writer: self.writer,
+            by_agent: self.by_agent,
+        })
+    }
+}
+
+/// A named buffer as the named-buffer limits count it.
+#[derive(Debug, Clone, Copy)]
+struct Holding {
+    /// The agent that holds it, if one does.
+    writer: Option<AgentId>,
+    /// Whether it counts among the named buffers agents hold together.
+    by_agent: bool,
 }
 
 /// The server's paste buffers.
@@ -85,13 +119,21 @@ pub enum BufferError {
         max = MAX_NAMED_BUFFERS
     )]
     TooManyNamed,
-    /// The agent writing a new named buffer already holds the 64 named
+    /// An agent's write would leave one agent holding more than the 64 named
     /// buffers one agent may hold.
     #[error(
         "too many named buffers for one agent: an agent may hold at most {max}; delete one with delete-buffer",
         max = MAX_AGENT_NAMED_BUFFERS
     )]
     TooManyNamedForAgent,
+    /// An agent's write would leave more than the 192 named buffers that
+    /// agents may hold together.
+    #[error(
+        "too many named buffers written by agents: agents may hold at most {max}, the other {kept} are kept for people; delete one with delete-buffer",
+        max = MAX_AGENTS_NAMED_BUFFERS,
+        kept = NAMED_BUFFERS_KEPT_FOR_PEOPLE
+    )]
+    TooManyNamedForAgents,
 }
 
 impl Buffers {
@@ -117,6 +159,7 @@ impl Buffers {
                 name: name.clone(),
                 text,
                 writer,
+                by_agent: writer.is_some(),
                 automatic: true,
                 serial,
             },
@@ -126,8 +169,9 @@ impl Buffers {
 
     /// Replaces the text of the buffer called `name`, or creates a named
     /// buffer `name`, and makes it the newest. `writer` becomes its writer;
-    /// a replaced automatic buffer stays automatic. An agent may create one
-    /// only while it holds fewer than [`MAX_AGENT_NAMED_BUFFERS`].
+    /// a replaced automatic buffer stays automatic. It fails, changing
+    /// nothing, when it would break a named-buffer limit
+    /// ([`Buffers::check_room`]).
     pub(crate) fn set(
         &mut self,
         name: &str,
@@ -136,12 +180,14 @@ impl Buffers {
     ) -> Result<(), BufferError> {
         check_name(name)?;
         check_size(text.len())?;
-        let (automatic, serial) = if let Some(at) = self.position(name) {
-            let replaced = self.list.remove(at);
-            (replaced.automatic, replaced.serial)
-        } else {
-            self.check_named_room(writer)?;
-            (false, self.next_serial())
+        let at = self.position(name);
+        let automatic = at.is_some_and(|at| self.list[at].automatic);
+        let by_agent = writer.is_some();
+        let new = (!automatic).then_some(Holding { writer, by_agent });
+        self.check_room(at.as_slice(), new, writer)?;
+        let serial = match at {
+            Some(at) => self.list.remove(at).serial,
+            None => self.next_serial(),
         };
         self.list.insert(
             0,
@@ -149,6 +195,7 @@ impl Buffers {
                 name: name.to_owned(),
                 text,
                 writer,
+                by_agent,
                 automatic,
                 serial,
             },
@@ -161,7 +208,9 @@ impl Buffers {
     /// created: a named one as [`Buffers::set`] does, an automatic one as
     /// [`Buffers::add`] does. An existing buffer keeps its writer only when
     /// `writer` is that writer, and is a person's otherwise. Returns the
-    /// buffer's name, or `None` when `text` is empty and nothing changed.
+    /// buffer's name, or `None` when `text` is empty and nothing changed. It
+    /// fails, changing nothing, when it would break a named-buffer limit
+    /// ([`Buffers::check_room`]).
     pub(crate) fn append(
         &mut self,
         name: Option<&str>,
@@ -181,11 +230,17 @@ impl Buffers {
             };
         };
         check_size(self.list[at].text.len() + text.len())?;
+        let kept = Some(self.list[at].writer).filter(|&kept| kept == writer);
+        let held = Holding {
+            writer: kept.flatten(),
+            by_agent: writer.is_some(),
+        };
+        let new = (!self.list[at].automatic).then_some(held);
+        self.check_room(&[at], new, writer)?;
         let mut buffer = self.list.remove(at);
         buffer.text.push_str(text);
-        if buffer.writer != writer {
-            buffer.writer = None;
-        }
+        buffer.writer = held.writer;
+        buffer.by_agent = held.by_agent;
         let name = buffer.name.clone();
         self.list.insert(0, buffer);
         Ok(Some(name))
@@ -194,8 +249,8 @@ impl Buffers {
     /// Renames the buffer called `from`, or with no name the newest automatic
     /// buffer, to `to`, as `by`. It becomes a named buffer and replaces any
     /// buffer already called `to`; its writer and its place stay. Returns
-    /// its old name. An agent may make its own automatic buffer a named one
-    /// only while it holds fewer than [`MAX_AGENT_NAMED_BUFFERS`].
+    /// its old name. It fails, changing nothing, when it would break a
+    /// named-buffer limit ([`Buffers::check_room`]).
     pub(crate) fn rename(
         &mut self,
         from: Option<&str>,
@@ -206,10 +261,12 @@ impl Buffers {
         check_name(to)?;
         let old = self.list[at].name.clone();
         let replaced = self.position(to).filter(|&r| r != at);
-        if self.list[at].automatic && replaced.is_none_or(|r| self.list[r].automatic) {
-            let writer = self.list[at].writer.filter(|&agent| Some(agent) == by);
-            self.check_named_room(writer)?;
-        }
+        let gone: Vec<usize> = std::iter::once(at).chain(replaced).collect();
+        let renamed = Holding {
+            writer: self.list[at].writer,
+            by_agent: self.list[at].by_agent,
+        };
+        self.check_room(&gone, Some(renamed), by)?;
         let at = match replaced {
             Some(r) => {
                 self.list.remove(r);
@@ -277,28 +334,58 @@ impl Buffers {
         }
     }
 
-    fn named_count(&self) -> usize {
-        self.list.iter().filter(|b| !b.automatic).count()
-    }
-
-    /// Refuses one more named buffer, written by `writer`, when the store,
-    /// or `writer` when it is an agent, already holds as many as it may.
-    fn check_named_room(&self, writer: Option<AgentId>) -> Result<(), BufferError> {
-        if self.named_count() >= MAX_NAMED_BUFFERS {
+    /// Refuses a write by `actor` that takes the buffers at `gone` out of
+    /// the store and puts a buffer counted as `new` in (`None` for an
+    /// automatic one) when it would raise a count of named buffers past its
+    /// limit: the store's [`MAX_NAMED_BUFFERS`], and for an agent's write
+    /// also the [`MAX_AGENT_NAMED_BUFFERS`] held by `new`'s writer and the
+    /// [`MAX_AGENTS_NAMED_BUFFERS`] agents hold together. Every write that
+    /// changes who holds a named buffer goes through it. A write that raises
+    /// no count is never refused, so an agent can always rewrite its own.
+    fn check_room(
+        &self,
+        gone: &[usize],
+        new: Option<Holding>,
+        actor: Option<AgentId>,
+    ) -> Result<(), BufferError> {
+        if self.grows_past(gone, new, MAX_NAMED_BUFFERS, |_| true) {
             return Err(BufferError::TooManyNamed);
         }
-        let Some(agent) = writer else {
+        if actor.is_none() {
             return Ok(());
-        };
-        let held = self
-            .list
-            .iter()
-            .filter(|b| !b.automatic && b.writer == Some(agent))
-            .count();
-        if held >= MAX_AGENT_NAMED_BUFFERS {
+        }
+        if let Some(agent) = new.and_then(|held| held.writer)
+            && self.grows_past(gone, new, MAX_AGENT_NAMED_BUFFERS, |held| {
+                held.writer == Some(agent)
+            })
+        {
             return Err(BufferError::TooManyNamedForAgent);
         }
+        if self.grows_past(gone, new, MAX_AGENTS_NAMED_BUFFERS, |held| held.by_agent) {
+            return Err(BufferError::TooManyNamedForAgents);
+        }
         Ok(())
+    }
+
+    /// Whether taking the buffers at `gone` out and putting `new` in raises
+    /// the number of named buffers that `counted` picks, and leaves it above
+    /// `max`.
+    fn grows_past(
+        &self,
+        gone: &[usize],
+        new: Option<Holding>,
+        max: usize,
+        counted: impl Fn(Holding) -> bool,
+    ) -> bool {
+        let count = |at: &mut dyn Iterator<Item = &Buffer>| {
+            at.filter_map(Buffer::holding)
+                .filter(|&held| counted(held))
+                .count()
+        };
+        let now = count(&mut self.list.iter());
+        let leaving = count(&mut gone.iter().map(|&at| &self.list[at]));
+        let after = now - leaving + usize::from(new.is_some_and(&counted));
+        after > max && after > now
     }
 
     /// Deletes the oldest automatic buffers until at most `keep` remain.
@@ -599,6 +686,182 @@ mod tests {
         b.set("p", "x".into(), None).unwrap();
     }
 
+    /// One write to a store, by whoever the write names.
+    type Write = fn(&mut Buffers) -> Result<(), BufferError>;
+
+    /// Runs each write on its own copy of `store`, checks its result, and
+    /// checks that a refused write changed nothing.
+    fn assert_writes(store: fn() -> Buffers, cases: &[(&str, Write, Result<(), BufferError>)]) {
+        for (what, write, expected) in cases {
+            let mut b = store();
+            let before: Vec<Buffer> = b.iter().cloned().collect();
+            assert_eq!(write(&mut b), *expected, "{what}");
+            if expected.is_err() {
+                assert_eq!(b.iter().cloned().collect::<Vec<_>>(), before, "{what}");
+            }
+        }
+    }
+
+    /// A store in which agent 1 holds as many named buffers as one agent
+    /// may, `a0` onwards, and the automatic buffer `buffer0`; a person holds
+    /// the named buffer `p` and agent 2 the named buffer `b`.
+    fn agent_1_at_its_limit() -> Buffers {
+        let mut b = Buffers::default();
+        for n in 0..MAX_AGENT_NAMED_BUFFERS {
+            b.set(&format!("a{n}"), "x".into(), Some(AgentId(1)))
+                .unwrap();
+        }
+        b.set("p", "x".into(), None).unwrap();
+        b.set("b", "x".into(), Some(AgentId(2))).unwrap();
+        b.add("x".into(), Some(AgentId(1)), 50).unwrap();
+        b
+    }
+
+    #[test]
+    fn no_write_takes_an_agent_past_its_named_buffers() {
+        const OVER: Result<(), BufferError> = Err(BufferError::TooManyNamedForAgent);
+        fn one(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
+            b.set(name, "y".into(), Some(AgentId(1)))
+        }
+        fn rename(b: &mut Buffers, from: Option<&str>, to: &str) -> Result<(), BufferError> {
+            b.rename(from, to, Some(AgentId(1))).map(drop)
+        }
+        fn append(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
+            b.append(Some(name), "y", Some(AgentId(1)), 50).map(drop)
+        }
+        assert_writes(
+            agent_1_at_its_limit,
+            &[
+                ("set new", |b| one(b, "new"), OVER),
+                ("set over own", |b| one(b, "a0"), Ok(())),
+                ("set over a person's", |b| one(b, "p"), OVER),
+                ("set over another agent's", |b| one(b, "b"), OVER),
+                ("set over own automatic", |b| one(b, "buffer0"), Ok(())),
+                ("append to new", |b| append(b, "new"), OVER),
+                ("append to own", |b| append(b, "a0"), Ok(())),
+                ("append to a person's", |b| append(b, "p"), Ok(())),
+                ("rename automatic to new", |b| rename(b, None, "new"), OVER),
+                (
+                    "rename automatic over a person's",
+                    |b| rename(b, None, "p"),
+                    OVER,
+                ),
+                (
+                    "rename automatic over another agent's",
+                    |b| rename(b, None, "b"),
+                    OVER,
+                ),
+                (
+                    "rename automatic over own",
+                    |b| rename(b, None, "a0"),
+                    Ok(()),
+                ),
+                (
+                    "rename named to new",
+                    |b| rename(b, Some("a0"), "new"),
+                    Ok(()),
+                ),
+                (
+                    "rename named over named",
+                    |b| rename(b, Some("a0"), "p"),
+                    Ok(()),
+                ),
+                (
+                    "a person's set new",
+                    |b| b.set("new", "y".into(), None),
+                    Ok(()),
+                ),
+            ],
+        );
+    }
+
+    /// A store in which agents 1 to 3 hold as many named buffers as agents
+    /// may together, `a1-0` onwards; agent 4 holds the automatic buffer
+    /// `buffer0`, and a person holds the named buffer `p`.
+    fn agents_at_their_limit() -> Buffers {
+        let mut b = Buffers::default();
+        for n in 0..MAX_AGENTS_NAMED_BUFFERS {
+            let agent = n / MAX_AGENT_NAMED_BUFFERS + 1;
+            let writer = Some(AgentId(u64::try_from(agent).unwrap()));
+            b.set(&format!("a{agent}-{n}"), "x".into(), writer).unwrap();
+        }
+        b.set("p", "x".into(), None).unwrap();
+        b.add("x".into(), Some(AgentId(4)), 50).unwrap();
+        b
+    }
+
+    #[test]
+    fn agents_together_leave_names_for_people() {
+        const OVER: Result<(), BufferError> = Err(BufferError::TooManyNamedForAgents);
+        fn four(b: &mut Buffers, name: &str) -> Result<(), BufferError> {
+            b.set(name, "y".into(), Some(AgentId(4)))
+        }
+        assert_writes(
+            agents_at_their_limit,
+            &[
+                ("set new", |b| four(b, "new"), OVER),
+                ("set over a person's", |b| four(b, "p"), OVER),
+                ("set over an agent's", |b| four(b, "a1-0"), Ok(())),
+                (
+                    "append to a person's",
+                    |b| b.append(Some("p"), "y", Some(AgentId(4)), 50).map(drop),
+                    OVER,
+                ),
+                (
+                    "rename automatic to new",
+                    |b| b.rename(None, "new", Some(AgentId(4))).map(drop),
+                    OVER,
+                ),
+                ("set over own automatic", |b| four(b, "buffer0"), Ok(())),
+                (
+                    "a person's set new",
+                    |b| b.set("new", "y".into(), None),
+                    Ok(()),
+                ),
+                (
+                    "a person's rename of an agent's automatic",
+                    |b| b.rename(None, "new", None).map(drop),
+                    Ok(()),
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_buffer_counts_as_an_agents_until_a_person_writes_it() {
+        let mut b = agents_at_their_limit();
+        let four = Some(AgentId(4));
+        b.append(Some("a1-0"), "y", Some(AgentId(2)), 50).unwrap();
+        assert_eq!(b.find("a1-0").unwrap().writer, None);
+        assert_eq!(
+            b.set("new", "y".into(), four),
+            Err(BufferError::TooManyNamedForAgents)
+        );
+        b.set("a1-0", "mine".into(), None).unwrap();
+        b.set("new", "y".into(), four).unwrap();
+        b.append(Some("a1-1"), "y", None, 50).unwrap();
+        b.set("newer", "y".into(), four).unwrap();
+        assert_eq!(
+            b.set("newest", "y".into(), four),
+            Err(BufferError::TooManyNamedForAgents)
+        );
+    }
+
+    #[test]
+    fn people_keep_their_share_of_the_named_buffers() {
+        assert_eq!(MAX_AGENTS_NAMED_BUFFERS, 192);
+        assert_eq!(NAMED_BUFFERS_KEPT_FOR_PEOPLE, 64);
+        assert_eq!(MAX_AGENT_NAMED_BUFFERS, 64);
+        let mut b = agents_at_their_limit();
+        for n in 1..NAMED_BUFFERS_KEPT_FOR_PEOPLE {
+            b.set(&format!("p{n}"), "x".into(), None).unwrap();
+        }
+        assert_eq!(
+            b.set("one-more", "x".into(), None),
+            Err(BufferError::TooManyNamed)
+        );
+    }
+
     #[test]
     fn delete_defaults_to_the_newest_automatic_buffer() {
         let mut b = Buffers::default();
@@ -684,6 +947,14 @@ mod tests {
             (
                 BufferError::TooManyNamed,
                 "too many named buffers: at most 256; delete one with delete-buffer",
+            ),
+            (
+                BufferError::TooManyNamedForAgent,
+                "too many named buffers for one agent: an agent may hold at most 64; delete one with delete-buffer",
+            ),
+            (
+                BufferError::TooManyNamedForAgents,
+                "too many named buffers written by agents: agents may hold at most 192, the other 64 are kept for people; delete one with delete-buffer",
             ),
         ];
         for (err, text) in cases {
