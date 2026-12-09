@@ -360,11 +360,13 @@ for a reply, at most 32 at once: cancel one or wait for one to be answered`.
 `quiet` (seconds with nothing printed), `until_exit` (the command in the
 foreground exits), and a `timeout` in seconds (default 30, at most 600).
 Give at least one of the first three. A command suspended with Ctrl+Z or
-sent to the background has not exited, so `until_exit` waits on. It returns `{ended, text, cut}`. `ended`
-is one of `pattern`, `quiet`, `exit`, `timeout` and `pane-closed`, and a
-timeout is an answer, not an error. A wait on a pane whose program exits ends
-`exit`, whatever it waited for, also when `remain-on-exit` keeps the pane. `text` is what the program printed after
-the call, at most 64 KiB, and `cut` says the start was dropped. Under
+sent to the background has not exited, so `until_exit` waits on. It returns
+`{ended, text, cut}`. `ended` is one of `pattern`, `quiet`, `exit`, `timeout`
+and `pane-closed`, and a timeout is an answer, not an error. A wait on a pane
+whose program exits while `remain-on-exit` keeps the pane ends `exit`,
+whatever it waited for; if the pane closes instead, it ends `pane-closed`.
+`text` is what the program printed after the call, at most 64 KiB, and `cut`
+says the start was dropped. Under
 `request = ["pane.read"]` a wait asks first and starts after your `y`. A
 reload keeps a running wait only if the new policy allows it outright.
 
