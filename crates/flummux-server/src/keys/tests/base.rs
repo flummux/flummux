@@ -96,3 +96,23 @@ fn copy_tables_resolve_by_name() {
     let builtin = [TableId::PREFIX, TableId::ROOT, TableId::COPY_MODE, VI];
     assert!(!builtin.contains(&t), "{t:?}");
 }
+
+#[test]
+fn a_key_begun_before_the_base_changes_ends_in_the_table_it_began_in() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "Up", "new-window", false)],
+    );
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x1b[", t0(), &keys), []);
+    d.set_base(VI);
+    assert_eq!(d.feed(b"A", ms(1), &keys), [key_in("Up", TableId::ROOT)]);
+    assert_eq!(d.feed(b"j", ms(2), &keys), [key_in("j", VI)]);
+
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[", t0(), &keys), []);
+    d.set_base(TableId::ROOT);
+    assert_eq!(d.feed(b"A", ms(1), &keys), [key_in("Up", VI)]);
+}

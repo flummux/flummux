@@ -94,6 +94,9 @@ pub(crate) struct PrefixDecoder {
     /// that are not a key bound there reach the pane only from the root
     /// table; any other base drops them.
     base: TableId,
+    /// The base table to take once the key being decoded, begun in the
+    /// base table, has ended.
+    next_base: Option<TableId>,
     /// When a root or repeat key that stopped part way is given up on and
     /// forwarded, or a paste that went quiet is over.
     partial_due: Option<Instant>,
@@ -157,6 +160,7 @@ impl Default for PrefixDecoder {
             state: State::default(),
             table: TableId::default(),
             base: TableId::ROOT,
+            next_base: None,
             partial_due: None,
             paste_start: Bracket::default(),
             start_held: false,
@@ -219,6 +223,7 @@ impl PrefixDecoder {
         keys: &KeyTable,
         every_byte: bool,
     ) -> (Vec<InputAction>, usize) {
+        self.take_next_base();
         let (mut actions, expired_switch) = self.expire_checked(now, keys);
         if actions.iter().any(InputAction::is_typed) {
             self.next_key_taken = false;
@@ -231,6 +236,7 @@ impl PrefixDecoder {
         let mut used = 0;
         for &byte in bytes {
             self.step(byte, &mut out);
+            self.take_next_base();
             used += 1;
             if out.stopped() {
                 break;
@@ -304,7 +310,23 @@ impl PrefixDecoder {
     /// in from the next key on. A key in progress keeps the table it began
     /// in.
     pub(crate) fn set_base(&mut self, base: TableId) {
-        self.base = base;
+        let in_base_key = self.typed.is_some() && self.table == self.base;
+        if in_base_key && base != self.base {
+            self.next_base = Some(base);
+        } else {
+            self.base = base;
+            self.next_base = None;
+        }
+    }
+
+    /// Takes the base table [`PrefixDecoder::set_base`] put off, once no
+    /// key is being decoded.
+    fn take_next_base(&mut self) {
+        if self.typed.is_none()
+            && let Some(base) = self.next_base.take()
+        {
+            self.base = base;
+        }
     }
 
     /// Whether the prefix was pressed since the last call. Pressing it yields
@@ -404,6 +426,7 @@ impl PrefixDecoder {
             }
             _ => self.dropped(&mut out),
         }
+        self.take_next_base();
         let switches = out.stopped();
         let actions = out.finish();
         self.note_use(&actions);
@@ -435,6 +458,7 @@ impl PrefixDecoder {
         *self = PrefixDecoder {
             base,
             root_keys: self.root_keys,
+            next_base: self.next_base,
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
@@ -444,6 +468,7 @@ impl PrefixDecoder {
         if let Some(typed) = typed {
             self.give_back(typed, &mut bytes);
         }
+        self.take_next_base();
         (!bytes.is_empty())
             .then_some(InputAction::Forward(bytes))
             .into_iter()
