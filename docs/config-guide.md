@@ -325,9 +325,6 @@ written once:
 accent = "#89b4fa"
 where = "#[fg=#{@accent},bold]#S#[default] #I.#P"
 
-[options]
-pane-active-border-style = "fg=#89b4fa"
-
 [bindings]
 "m" = "display-message '#{E:@where}'"
 "M" = "display-message '#{E:@where} #{pane_current_command}'"
@@ -336,7 +333,10 @@ pane-active-border-style = "fg=#89b4fa"
 `#{@accent}` is the text `#89b4fa`; `#{E:@where}` expands `where` as a format
 for the pane the message is about. A user option that is not a valid format
 (such as `accent` alone) is fine until an `E:` uses it. A reload replaces the
-table whole.
+table whole. A colour written straight into a format doubles its `#`, as in
+`#[fg=##89b4fa]`, since a `#` there starts a sequence. The styles of
+`[options]`, such as `pane-active-border-style`, are not formats and do not
+read user options, so they name their colours themselves.
 
 ## Coming from tmux.conf
 

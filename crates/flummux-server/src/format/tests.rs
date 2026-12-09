@@ -396,6 +396,23 @@ fn bad_styles_are_named() {
 }
 
 #[test]
+fn a_hex_colour_in_a_style_doubles_its_hash() {
+    assert_eq!(
+        expand("#[fg=##89b4fa]x", Scope::Pane),
+        Ok("#[fg=#89b4fa]x".into())
+    );
+    let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
+    assert_eq!(
+        error("#[fg=#89b4fa]x"),
+        "unknown format sequence #8: write ## for a #"
+    );
+    assert_eq!(
+        error("#[bg=#FFFFFF]x"),
+        "invalid style #[bg=*ZFFFFF]: unknown colour \"*ZFFFFF\""
+    );
+}
+
+#[test]
 fn a_value_is_never_read_as_a_format() {
     let mut row = sample();
     row.title = "#[fg=red]#{pane_id}#(id)".into();

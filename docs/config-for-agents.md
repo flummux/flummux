@@ -280,7 +280,12 @@ Errors read like tmux's, for example `unknown command: split-windw` and
 Words separated by commas or spaces: `fg=C`, `bg=C`, `default`, `none`,
 `bold`, `dim`, `italics`, `underscore`, `blink`, `reverse`, `hidden`,
 `strikethrough`, and `no` before an attribute word to clear it (`noreverse`).
-Unknown words are errors. A format's `#[STYLE]` takes the same words.
+Unknown words are errors. A format's `#[STYLE]` takes the same words, but a
+`#` in a format starts a sequence: write a hex colour there as `##rrggbb`
+(`#[fg=##89b4fa]`), or take it from a user option (`#[fg=#{@accent}]`).
+`#[fg=#89b4fa]` is an error (`unknown format sequence #8`), and
+`#[bg=#FFFFFF]` is accepted but reads `#F` as the window's flags and fails
+each time it is expanded.
 
 A colour `C` is one of:
 
@@ -288,7 +293,7 @@ A colour `C` is one of:
 - `black red green yellow blue magenta cyan white`
 - `bright` followed by one of those eight (`brightblack`)
 - `colourN` or `colorN`, with N from 0 to 255
-- `#rrggbb`
+- `#rrggbb` (`##rrggbb` inside a format)
 
 ## The policy, from your side
 

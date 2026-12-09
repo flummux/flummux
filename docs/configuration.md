@@ -516,7 +516,9 @@ the answer is known. `#{!:A}` is `1` when `A` is false, else `0`, and
 
 **Styles.** `#[STYLE]` sets the colours and attributes of the text after it,
 with the words of [Styles](#styles): `#[fg=red,bold]`, `#[noreverse]`,
-`#[default]`. On the message row, `#[default]` returns to the row's own
+`#[default]`. A `#` in a format starts a sequence, so a `#rrggbb` colour is
+written `##rrggbb` there, `#[fg=##89b4fa]`, or comes from a user option,
+`#[fg=#{@accent}]`. On the message row, `#[default]` returns to the row's own
 reverse video, and `#[none]` or `#[noreverse]` leaves it. Text output (the
 listings and `display-message -p`) prints a style back as `#[STYLE]`, as
 `tmux display -p` does, so a script can pass it on. A style is checked when the
@@ -591,6 +593,12 @@ and the longest expansion about 0.4 ms (Apple M2, release build).
 - An unknown `#x` is an error that says how to write a `#`, not text printed as
   it is: `display-message "PR #29"` fails with `unknown format sequence #2:
   write ## for a #`.
+- A `#rrggbb` colour in a format's `#[STYLE]` is written `##rrggbb`, as in
+  `#[fg=##89b4fa]`. tmux's `#[fg=#89b4fa]` fails with `unknown format sequence
+  #8`, and a colour that starts with a letter of an alias reads the alias:
+  `#[bg=#FFFFFF]` holds `#F`, the window's flags, and fails once it is
+  expanded, with an error such as `invalid style #[bg=*FFFFF]: unknown colour
+  "*FFFFF"`.
 - An unknown variable is an error, `unknown format variable: NAME`, not empty
   text.
 - A variable of a narrower object than the listing's rows (a pane variable in
@@ -806,7 +814,8 @@ Comma- or space-separated words, as in tmux: `fg=C`, `bg=C`, `default`,
 `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`), `bright<name>`,
 `colourN` or `colorN` (0 to 255), or `#rrggbb`. An unknown word is an error.
 `no` before an attribute word clears it (`noreverse`, `nobold`). The same words
-make a format's `#[STYLE]` (see [Formats](#formats)).
+make a format's `#[STYLE]` (see [Formats](#formats)), where a `#` starts a
+sequence: a `#rrggbb` colour is written `##rrggbb` there.
 
 ### Border lines
 
