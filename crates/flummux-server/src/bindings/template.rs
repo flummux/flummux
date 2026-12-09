@@ -39,7 +39,16 @@ impl Template {
                     reason: Box::new(reason),
                 }
             })?;
-            if let Some(command) = binding.leaves().iter().find_map(|leaf| leaf.prints()) {
+            let leaves = binding.leaves();
+            if leaves
+                .iter()
+                .any(|leaf| leaf.opens_a_tree_with_a_template())
+            {
+                return Err(CommandLineError::NestedTemplate {
+                    template: text.to_owned(),
+                });
+            }
+            if let Some(command) = leaves.iter().find_map(|leaf| leaf.prints()) {
                 return Err(CommandLineError::TemplatePrints {
                     template: text.to_owned(),
                     command,
@@ -147,6 +156,37 @@ mod tests {
         );
         let nested = "if-pane-command vim 'kill-pane -t %%' 'list-sessions'";
         assert!(Template::parse(nested).is_err());
+    }
+
+    /// `choose-tree` with a template, nested `depth` times around
+    /// `kill-pane`.
+    fn nested_tree(depth: usize) -> String {
+        (1..=depth).fold("kill-pane -t '%%'".to_owned(), |line, _| {
+            format!("choose-tree {}", super::super::lex::quote(&line))
+        })
+    }
+
+    #[test]
+    fn a_template_may_not_open_a_tree_with_a_template() {
+        assert!(parse_command(&nested_tree(1)).is_ok());
+        assert!(Template::parse("choose-tree -w").is_ok());
+        let err = Template::parse("choose-tree 'kill-pane -t %%'").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid template \"choose-tree 'kill-pane -t %%'\" for choose-tree: \
+             a template cannot open choose-tree with a template of its own"
+        );
+        let nested = "if-pane-command vim 'choose-tree kill-pane' kill-pane";
+        assert!(matches!(
+            Template::parse(nested),
+            Err(CommandLineError::NestedTemplate { .. })
+        ));
+    }
+
+    #[test]
+    fn a_deeply_nested_template_is_refused_without_checking_every_level() {
+        let err = parse_command(&nested_tree(16)).unwrap_err();
+        assert!(matches!(err, CommandLineError::BadTemplate { .. }), "{err}");
     }
 
     #[test]

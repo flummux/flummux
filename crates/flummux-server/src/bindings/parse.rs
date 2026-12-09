@@ -132,6 +132,15 @@ pub(crate) enum CommandLineError {
         /// The command that prints.
         command: &'static str,
     },
+    /// A `choose-tree` template opens `choose-tree` with a template of its
+    /// own, which would make checking it grow threefold with each level.
+    #[error(
+        "invalid template {template:?} for choose-tree: a template cannot open choose-tree with a template of its own"
+    )]
+    NestedTemplate {
+        /// The template as written.
+        template: String,
+    },
     /// `capture-pane` without `-p`, which would capture into a paste buffer,
     /// which flummux does not do.
     #[error(

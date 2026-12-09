@@ -255,6 +255,11 @@ impl Binding {
         }
     }
 
+    /// Whether it is a `choose-tree` that runs a template on its choice.
+    pub(crate) fn opens_a_tree_with_a_template(&self) -> bool {
+        matches!(self, Binding::ChooseTree(options) if options.template().is_some())
+    }
+
     /// Whether running it can change what takes the keys typed after it: a
     /// key table switch, or a tree that takes them. That is a
     /// `switch-client`, a `choose-tree`, or an `if-pane-command` with one in
