@@ -314,7 +314,10 @@ typed into the pane (it is logged at debug level). The prefix still wins, and
 prefix bindings run as usual. A repeat window falls back to the base table
 for a key it does not repeat. A table entered with `switch-client -T` does
 not: as in rule 3 above, a key it does not bind does nothing. A
-paste still reaches the pane. Which base table applies is worked out from the
+paste still reaches the pane. If a command enters copy mode just after an
+Escape reached the program, the bytes after it that could still make it the
+start of a paste reach the program too, and copy mode reads from the first
+byte that cannot. Which base table applies is worked out from the
 client's active pane at the start of each read, so a reload that changes
 `mode-keys` takes effect at the next key, and keys follow focus out of a pane
 in copy mode.

@@ -3,6 +3,7 @@
 
 use super::paste::pasted;
 use super::*;
+use crate::keys::paste::PASTE_START;
 use crate::testing::key_table;
 
 const VI: TableId = TableId::COPY_MODE_VI;
@@ -168,7 +169,7 @@ fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
 
 /// The default bindings and `[` bound in `copy-mode-vi`, with a decoder
 /// that forwarded a lone Escape under the root table before its base
-/// became `copy-mode-vi`.
+/// was set to `copy-mode-vi`.
 fn escape_forwarded_then_vi() -> (KeyTable, PrefixDecoder) {
     let keys = with_vi_bracket();
     let mut d = PrefixDecoder::default();
@@ -178,66 +179,228 @@ fn escape_forwarded_then_vi() -> (KeyTable, PrefixDecoder) {
 }
 
 #[test]
-fn the_rest_of_a_start_bracket_begun_under_the_root_is_read_as_keys_of_a_copy_base() {
+fn the_rest_of_a_start_bracket_begun_under_the_root_reaches_the_pane_in_a_copy_base() {
     let (keys, mut d) = escape_forwarded_then_vi();
     assert_eq!(
         d.feed(b"[j", ms(1), &keys),
-        [key_in("[", VI), key_in("j", VI)]
+        [forward(b"["), key_in("j", VI)],
+        "the byte that breaks the bracket off is the first read in copy mode"
     );
 
     let (keys, mut d) = escape_forwarded_then_vi();
-    assert_eq!(d.feed(b"[", ms(1), &keys), [], "held until it is known");
-    assert_eq!(d.expire(ms(20), &keys), [key_in("[", VI)]);
+    assert_eq!(d.feed(b"[", ms(1), &keys), [forward(b"[")]);
+    assert_eq!(d.expire(ms(20), &keys), []);
+    assert_eq!(d.feed(b"j", ms(21), &keys), [key_in("j", VI)]);
 }
 
-/// [`escape_forwarded_then_vi`], with the bracket's `[` held and then read
-/// as a key of `copy-mode-vi` when its `escape-time` ran out.
-fn bracket_keyed_on_timeout() -> (KeyTable, PrefixDecoder) {
+/// [`escape_forwarded_then_vi`], with the bracket's `[` fed at 1 ms and
+/// `escape-time` run out at 20 ms.
+fn bracket_waits() -> (KeyTable, PrefixDecoder) {
     let (keys, mut d) = escape_forwarded_then_vi();
-    assert_eq!(d.feed(b"[", ms(1), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), [key_in("[", VI)]);
+    assert_eq!(d.feed(b"[", ms(1), &keys), [forward(b"[")]);
+    assert_eq!(d.expire(ms(20), &keys), []);
     (keys, d)
 }
 
 #[test]
-fn a_start_bracket_read_as_keys_on_a_timeout_still_gives_the_pane_what_it_lacks() {
-    let (keys, mut d) = bracket_keyed_on_timeout();
+fn a_start_bracket_begun_under_the_root_pastes_after_a_timeout_in_a_copy_base() {
+    let (keys, mut d) = bracket_waits();
     assert_eq!(
         d.feed(b"200~hi\x1b[201~", ms(21), &keys),
-        [pasted(b"[200~hi\x1b[201~")]
+        [pasted(b"200~hi\x1b[201~")]
     );
+    assert_eq!(d.feed(b"j", ms(22), &keys), [key_in("j", VI)]);
 }
 
 #[test]
-fn a_start_bracket_withheld_once_stays_withheld_after_the_base_returns_to_the_root() {
-    let (keys, mut d) = bracket_keyed_on_timeout();
+fn a_start_bracket_begun_under_the_root_reaches_the_pane_whole_after_two_timeouts() {
+    let (keys, mut d) = bracket_waits();
     d.set_base(TableId::ROOT);
-    assert_eq!(d.feed(b"20", ms(21), &keys), [], "held until it is known");
+    assert_eq!(d.feed(b"2", ms(21), &keys), [forward(b"2")]);
+    assert_eq!(d.expire(ms(40), &keys), []);
     assert_eq!(
-        d.feed(b"0~hi\x1b[201~", ms(22), &keys),
-        [pasted(b"[200~hi\x1b[201~")]
+        d.feed(b"00~hi\x1b[201~", ms(41), &keys),
+        [pasted(b"00~hi\x1b[201~")]
     );
 }
 
 #[test]
-fn a_start_bracket_byte_read_as_a_key_is_not_read_again_when_the_bracket_breaks() {
-    let (keys, mut d) = bracket_keyed_on_timeout();
+fn a_start_bracket_begun_under_the_root_completes_after_a_timeout_in_a_copy_base() {
+    let (keys, mut d) = escape_forwarded_then_vi();
+    assert_eq!(d.feed(b"[200", ms(1), &keys), [forward(b"[200")]);
+    assert_eq!(d.expire(ms(20), &keys), []);
+    assert_eq!(
+        d.feed(b"~hi\x1b[201~", ms(21), &keys),
+        [pasted(b"~hi\x1b[201~")]
+    );
+}
+
+#[test]
+fn a_start_bracket_begun_under_the_root_and_broken_off_is_not_read_again() {
+    let (keys, mut d) = bracket_waits();
     assert_eq!(
         d.feed(b"2j", ms(21), &keys),
-        [key_in("j", VI)],
-        "the unbound `2` is dropped and `[` is not read twice"
+        [forward(b"2"), key_in("j", VI)]
     );
+}
+
+#[test]
+fn a_start_bracket_read_as_keys_of_a_copy_base_is_not_completed_after_it() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[200", t0(), &keys), []);
+    d.set_base(TableId::ROOT);
+    assert_eq!(d.expire(ms(20), &keys), [], "dropped as a copy-mode key");
+    assert_eq!(
+        d.feed(b"~hi", ms(21), &keys),
+        [forward(b"~hi")],
+        "no paste begins without the bracket the pane never had"
+    );
+}
+
+#[test]
+fn a_start_bracket_after_an_escape_key_is_typed_text_once_its_rest_times_out() {
+    let keys = keys();
+    let mut d = after_escape(&keys);
+    d.set_base(TableId::ROOT);
+    assert_eq!(d.feed(b"[", ms(21), &keys), [], "held until it is known");
+    let due = d.deadline().expect("the held byte has a deadline");
+    assert_eq!(d.expire(due, &keys), [forward(b"[")]);
+    let rest = b"200~hi\x1b[201~";
+    assert_eq!(d.feed(rest, due, &keys), [forward(rest)], "no paste begins");
 }
 
 #[test]
 fn a_start_bracket_begun_under_the_root_still_pastes_in_a_copy_base() {
     let (keys, mut d) = escape_forwarded_then_vi();
     let rest = b"[200~hi\x1b[201~";
-    assert_eq!(
-        d.feed(rest, ms(1), &keys),
-        [InputAction::Paste {
-            bytes: rest.to_vec(),
-            starts: true,
-        }]
-    );
+    assert_eq!(d.feed(rest, ms(1), &keys), [pasted(rest)]);
+}
+
+#[test]
+fn an_escape_before_a_paste_in_a_copy_base_is_not_typed() {
+    let paste = b"\x1b[200~hi\x1b[201~";
+    let mut input = b"\x1b".to_vec();
+    input.extend(paste);
+    assert_eq!(in_vi().feed(&input, t0(), &keys()), [pasted(paste)]);
+}
+
+/// The input every enumerated run feeds: a paste with its brackets.
+const RUN: &[u8] = b"\x1b[200~hi\x1b[201~";
+
+/// [`RUN`] cut into reads after each byte of its start bracket whose bit is
+/// set in `cuts`, the start bracket's first byte being bit 0.
+fn cut_run(cuts: u32) -> Vec<&'static [u8]> {
+    let mut reads = Vec::new();
+    let mut from = 0;
+    for end in 1..PASTE_START.len() {
+        if cuts & (1 << (end - 1)) != 0 {
+            reads.push(&RUN[from..end]);
+            from = end;
+        }
+    }
+    reads.push(&RUN[from..]);
+    reads
+}
+
+/// The base table read `read` of a run is fed under: `copy-mode-vi` when
+/// its bit is set in `vi`.
+fn base_of(vi: u32, read: usize) -> TableId {
+    if vi & (1 << read) == 0 {
+        TableId::ROOT
+    } else {
+        VI
+    }
+}
+
+/// Feeds `reads` to a fresh decoder, 1 ms apart, setting the base table
+/// before each as `vi` says, and running `escape-time` out after each whose
+/// bit is set in `waits`. Returns every action and the decoder.
+fn feed_run(
+    keys: &KeyTable,
+    reads: &[&[u8]],
+    vi: u32,
+    waits: u32,
+) -> (Vec<InputAction>, PrefixDecoder) {
+    let mut d = PrefixDecoder::default();
+    let mut now = t0();
+    let mut actions = Vec::new();
+    for (read, bytes) in reads.iter().enumerate() {
+        d.set_base(base_of(vi, read));
+        actions.extend(d.feed(bytes, now, keys));
+        if waits & (1 << read) != 0 {
+            now += Duration::from_millis(20);
+            actions.extend(d.expire(now, keys));
+        }
+        now += Duration::from_millis(1);
+    }
+    (actions, d)
+}
+
+/// Every way of cutting [`RUN`] and of setting the base before each read,
+/// with the cuts and the base bits, under a table whose root binds nothing
+/// and one whose root binds a key, so that every byte is decoded.
+fn every_run(check: impl Fn(&KeyTable, &[&[u8]], u32, String)) {
+    for keys in [keys(), with_root_up()] {
+        for cuts in 0..1 << (PASTE_START.len() - 1) {
+            let reads = cut_run(cuts);
+            for vi in 0..1 << reads.len() {
+                let what = format!(
+                    "decodes all: {}, reads {reads:?}, vi {vi:b}",
+                    keys.decodes_all()
+                );
+                check(&keys, &reads, vi, what);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_paste_whose_reads_come_within_escape_time_reaches_the_pane_whole() {
+    every_run(|keys, reads, vi, what| {
+        let (actions, mut d) = feed_run(keys, reads, vi, 0);
+        let pane: Vec<u8> = actions
+            .iter()
+            .flat_map(|action| match action {
+                InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => bytes.clone(),
+                other => panic!("{what}: {other:?} is not for the pane"),
+            })
+            .collect();
+        assert_eq!(pane, RUN, "{what}");
+        let last = base_of(vi, reads.len() - 1);
+        d.set_base(last);
+        let after = if last == VI {
+            key_in("j", VI)
+        } else {
+            forward(b"j")
+        };
+        assert_eq!(d.feed(b"j", ms(50), keys), [after], "{what}");
+    });
+}
+
+#[test]
+fn the_pane_has_every_paste_start_bracket_whole_whatever_the_timeouts() {
+    every_run(|keys, reads, vi, what| {
+        for waits in 0..1 << reads.len() {
+            let (actions, _) = feed_run(keys, reads, vi, waits);
+            let mut pane = Vec::new();
+            for action in &actions {
+                match action {
+                    InputAction::Forward(bytes) => pane.extend(bytes),
+                    InputAction::Paste { bytes, starts } => {
+                        let whole = (0..PASTE_START.len()).any(|had| {
+                            pane.ends_with(&PASTE_START[..had])
+                                && bytes.starts_with(&PASTE_START[had..])
+                        });
+                        assert!(
+                            !*starts || whole,
+                            "{what}, waits {waits:b}: {pane:?} then {bytes:?}"
+                        );
+                        pane.extend(bytes);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
 }

@@ -113,6 +113,18 @@ falls back to it (a one-shot table does not: its unbound key does nothing). The 
 copy-mode command counts for `changes_key_table`, so a read stops after a key
 that enters or leaves copy mode. A change made by anything else in the middle
 of a read is not seen by the rest of it (issue #178).
+A new base takes effect only between sequences, so every byte is read in the
+table its sequence began in. A key begun in the old base ends there. A start
+bracket begun under the root table, whose bytes were forwarded as they came,
+keeps the root table until it completes, when the pane has it whole (typed,
+then pasted), or a byte breaks it off; that byte is the first read in the new
+base. A bracket held because its `ESC` was a key has reached nothing, so it
+goes whole to the pane as a paste or whole to the base in force when it is
+given back; once given back it can no longer complete. A bracket whose bytes
+were read as keys of a copy table is over when that key ends. The cost: copy
+mode entered by a command (the command line, MCP) while the client's latest
+input is the forwarded start of a bracket, most often a lone Escape, leaves
+the bytes that carry that bracket on to the program.
 
 ## Workspace layout
 

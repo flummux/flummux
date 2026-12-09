@@ -94,8 +94,11 @@ pub(crate) struct PrefixDecoder {
     /// that are not a key bound there reach the pane only from the root
     /// table; any other base drops them.
     base: TableId,
-    /// The base table to take once the key being decoded, begun in the
-    /// base table, has ended.
+    /// The base table to take once the decoder is between sequences: no
+    /// key begun in the base table is being decoded, and no start bracket
+    /// whose bytes were read as they came is in progress (see
+    /// [`PrefixDecoder::reads_start`]). Until then every byte is read in the
+    /// table the sequence began in, so the pane never gets part of one.
     next_base: Option<TableId>,
     /// When a root or repeat key that stopped part way is given up on and
     /// forwarded, or a paste that went quiet is over.
@@ -109,24 +112,10 @@ pub(crate) struct PrefixDecoder {
     /// it yet. It lasts while the bytes after it carry the bracket on.
     start_held: bool,
     /// Whether the bytes held with `start_held` are those after the bracket's
-    /// `ESC`, which ended as a key of its own, after the bytes of it that
-    /// reached the pane before the base table stopped being the root table,
-    /// or after bytes of it already read as keys, so they are the pane's, or
-    /// keys of the base table, if the bracket does not complete.
+    /// `ESC`, which ended as a key of its own, so they are the pane's, or
+    /// keys of a base table other than the root table, if the bracket does
+    /// not complete.
     start_owed: bool,
-    /// Where the pane's share of the start bracket in progress ends, once a
-    /// byte of it has been withheld from the pane: the pane had the bytes
-    /// before it, and is given the bracket from there on if it completes.
-    /// `None` while no byte of the bracket was withheld. It is fixed by the
-    /// first byte withheld (see [`PrefixDecoder::withhold_start`]) and kept
-    /// until the bracket completes or breaks off, whatever the bytes after
-    /// it are read as, so the pane is never given a byte twice or not at
-    /// all.
-    start_sent: Option<usize>,
-    /// How many of the start bracket's bytes were read as keys, which a
-    /// bracket that breaks off does not read again. Kept as long as
-    /// `start_sent`.
-    start_keyed: usize,
     /// The bytes of a key typed in repeat mode or without the prefix, kept so
     /// that a key that is not a binding can still reach the pane as it was
     /// typed.
@@ -180,8 +169,6 @@ impl Default for PrefixDecoder {
             paste_start: Bracket::default(),
             start_held: false,
             start_owed: false,
-            start_sent: None,
-            start_keyed: 0,
             typed: None,
             pending: None,
             activity: Activity::default(),
@@ -324,11 +311,14 @@ impl PrefixDecoder {
     }
 
     /// Makes `base` the table keys typed without the prefix are looked up
-    /// in from the next key on. A key in progress keeps the table it began
-    /// in.
+    /// in from the next sequence on. A key in progress keeps the table it
+    /// began in, and so does a start bracket whose bytes were read as they
+    /// came: begun under the root table, it reaches the pane whole, typed
+    /// and then pasted, and the first byte that does not carry it on is
+    /// read in `base`.
     pub(crate) fn set_base(&mut self, base: TableId) {
         let in_base_key = self.typed.is_some() && self.table == self.base;
-        if in_base_key && base != self.base {
+        if base != self.base && (in_base_key || self.reads_start()) {
             self.next_base = Some(base);
         } else {
             self.base = base;
@@ -336,9 +326,26 @@ impl PrefixDecoder {
         }
     }
 
-    /// Takes the base table [`PrefixDecoder::set_base`] put off, once no
-    /// key is being decoded.
+    /// Whether a start bracket is in progress whose bytes so far were read
+    /// as they came, forwarded under the root table or read as keys under
+    /// another base, rather than held. A held bracket is not: its bytes
+    /// reached nothing yet, and go whole to the pane as a paste, or whole
+    /// to whichever base is in force when they are given back.
+    fn reads_start(&self) -> bool {
+        self.paste_start.started() && !self.start_held
+    }
+
+    /// Takes the base table [`PrefixDecoder::set_base`] put off, once the
+    /// decoder is between sequences.
     fn take_next_base(&mut self) {
+        if !self.reads_start() {
+            self.take_next_base_after_key();
+        }
+    }
+
+    /// Takes the base table [`PrefixDecoder::set_base`] put off, once no
+    /// key is being decoded, whatever start bracket the next byte begins.
+    fn take_next_base_after_key(&mut self) {
         if self.typed.is_none()
             && let Some(base) = self.next_base.take()
         {
@@ -430,10 +437,7 @@ impl PrefixDecoder {
                 // start bracket's first byte: the pane must get the bracket
                 // whole, so the rest is held until it completes or fails.
                 self.start_owed = self.paste_start.started() && out.forward.is_empty();
-                if self.start_owed {
-                    self.start_keyed = 1;
-                    self.withhold_start(0);
-                }
+                self.start_held |= self.start_owed;
             }
             State::Paste { .. } => {
                 tracing::debug!(
@@ -443,6 +447,9 @@ impl PrefixDecoder {
             }
             State::Normal if self.start_owed => {
                 self.release_owed(self.paste_start.seen(), &mut out);
+                // The pane never had the bracket's `ESC`, which was a key:
+                // the bytes after these cannot complete it.
+                self.paste_start = Bracket::default();
             }
             _ => self.dropped(&mut out),
         }
@@ -482,13 +489,8 @@ impl PrefixDecoder {
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
-            start_sent: self.start_sent,
-            start_keyed: self.start_keyed,
             ..kept
         };
-        if start_held {
-            self.withhold_start(0);
-        }
         let mut bytes = Vec::new();
         if let Some(typed) = typed {
             self.give_back(typed, &mut bytes);
@@ -546,10 +548,8 @@ impl PrefixDecoder {
         self.table = TableId::ROOT;
         self.pending = Some(Pending::Swallowed);
         self.partial_due = Some(due);
-        if self.paste_start.started() && matches!(self.state, State::Esc { .. } | State::Csi { .. })
-        {
-            self.withhold_start(0);
-        }
+        self.start_held |= self.paste_start.started()
+            && matches!(self.state, State::Esc { .. } | State::Csi { .. });
     }
 
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
@@ -578,11 +578,13 @@ impl PrefixDecoder {
     /// that closes the bracket starts the paste instead. Returns whether
     /// `byte` was used up: it started a paste, or it carries on a bracket
     /// whose earlier bytes were already forwarded, flushed or held through a
-    /// reset, so it is not decoded whatever the decoding mode, but forwarded
-    /// or held as [`PrefixDecoder::carry_start`] says. A bracket held
+    /// reset, so it is not decoded whatever the decoding mode, but forwarded,
+    /// or held when its earlier bytes were. A bracket held
     /// after its `ESC` ended as a key and then broken off gives the pane the
-    /// bytes held, before `byte` is decoded.
+    /// bytes held, before `byte` is decoded. A byte that breaks a bracket off
+    /// begins a new sequence, read in the base table put off until then.
     fn watch_paste_start(&mut self, state: &State, byte: u8, out: &mut Output<'_>) -> bool {
+        self.forget_keyed_start(state);
         let seen = self.paste_start.seen();
         let continues = self.paste_start.extends(PASTE_START, byte);
         if self.paste_start.advance(PASTE_START, byte) {
@@ -590,7 +592,7 @@ impl PrefixDecoder {
             true
         } else if continues && matches!(state, State::Normal) {
             if !self.start_held {
-                self.carry_start(seen, byte, out);
+                out.forward.push(byte);
             }
             true
         } else {
@@ -600,56 +602,34 @@ impl PrefixDecoder {
                 self.start_held &= continues;
             }
             if !continues {
-                self.start_sent = None;
-                self.start_keyed = 0;
+                self.take_next_base_after_key();
             }
             false
         }
     }
 
-    /// Carries on a start bracket, `seen` bytes of which were seen, with
-    /// `byte`: the pane is given it under the root table while it has had
-    /// every byte of the bracket, so that it has the bracket whole if it
-    /// completes. Otherwise, under any other base, which the base became
-    /// after those bytes, or once a byte of the bracket was withheld, it is
-    /// withheld with the rest, and given back if the bracket does not
-    /// complete.
-    fn carry_start(&mut self, seen: usize, byte: u8, out: &mut Output<'_>) {
-        if self.base == TableId::ROOT && self.start_sent.is_none() {
-            out.forward.push(byte);
-        } else {
-            self.start_owed = true;
-            self.withhold_start(seen);
+    /// Forgets the start bracket in progress, between keys in `state`, if
+    /// its bytes so far were read as keys of a base other than the root
+    /// table: the pane has none of them, so the bytes after them are keys,
+    /// not the rest of a bracket. Under the root table those bytes reached
+    /// the pane, which is given the rest of the bracket.
+    fn forget_keyed_start(&mut self, state: &State) {
+        if matches!(state, State::Normal) && self.reads_start() && self.base != TableId::ROOT {
+            self.paste_start = Bracket::default();
         }
     }
 
-    /// Withholds from the pane the bytes of the start bracket in progress
-    /// from here on, the pane having had the first `sent` of them unless an
-    /// earlier byte of the bracket was already withheld, which fixed where
-    /// the pane's share ends.
-    fn withhold_start(&mut self, sent: usize) {
-        self.start_held = true;
-        self.start_sent.get_or_insert(sent);
-    }
-
-    /// Gives back the withheld bytes of a start bracket, `seen` bytes into
-    /// it, that were not yet read as keys and did not complete it: to the
+    /// Gives back the bytes of a start bracket held after its `ESC` ended as
+    /// a key, `seen` bytes into the bracket, which did not complete: to the
     /// pane under the root table, and as keys of any other base table, which
-    /// never types into the pane. The pane's share of the bracket stays
-    /// where it was, so that if the bracket still completes, the pane is
-    /// given what it has not had.
+    /// never types into the pane.
     fn release_owed(&mut self, seen: usize, out: &mut Output<'_>) {
         self.start_owed = false;
         self.start_held = false;
-        let sent = self.start_sent.unwrap_or_default();
-        let owed = PASTE_START
-            .get(sent.max(self.start_keyed)..seen)
-            .unwrap_or_default();
+        let owed = PASTE_START.get(1..seen).unwrap_or_default();
         if self.base == TableId::ROOT {
             out.forward.extend_from_slice(owed);
-            self.start_sent = None;
         } else {
-            self.start_keyed = self.start_keyed.max(seen);
             for &byte in owed {
                 self.normal(byte, out);
             }
@@ -715,16 +695,14 @@ impl PrefixDecoder {
     ) -> Vec<u8> {
         self.start_owed = false;
         let typed = self.typed.take();
-        let sent = self.start_sent.take().unwrap_or_default();
-        self.start_keyed = 0;
         if std::mem::take(&mut self.start_held) {
-            return PASTE_START.get(sent..).unwrap_or_default().to_vec();
+            return PASTE_START.to_vec();
         }
         let mut bracket = match (interrupted, typed) {
             (State::Csi { .. }, None) => return PASTE_START.to_vec(),
             (State::Csi { .. }, Some(mut typed)) => {
                 let bracket = typed.split_off(typed.len().saturating_sub(seen));
-                out.forward.extend(typed);
+                self.give_back(typed, &mut out.forward);
                 bracket
             }
             _ => out
@@ -791,7 +769,7 @@ impl PrefixDecoder {
             typed.pop();
             self.give_back(typed, &mut out.forward);
         }
-        self.take_next_base();
+        self.take_next_base_after_key();
         self.normal(byte, out);
     }
 
