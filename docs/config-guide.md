@@ -376,9 +376,41 @@ read user options, so they name their colours themselves.
 
 flummux keeps paste buffers, as tmux does. `prefix ]` pastes the newest one
 into the active pane, as a bracketed paste when the program there asked for
-one, and `prefix -` deletes it. Copy mode is not built yet, so a buffer comes
-from `flummux set-buffer` (`-w` also puts the text on your terminal's
-clipboard) or, with this setting, from a program that copies with OSC 52:
+one, and `prefix -` deletes it.
+
+Copy mode fills them from what a pane shows and has shown:
+
+1. `prefix [` puts the active pane in copy mode. It stops showing new output
+   and shows a frozen copy of its history and screen instead, with
+   `[offset/total]` in its top-right corner. `prefix PageUp` does the same
+   and moves a page up.
+2. Move with the arrow keys, `PageUp` and `PageDown`, or the emacs keys
+   (`C-f`, `C-b`, `M-f`, `M-v`, `M-<`, …).
+3. `C-Space` starts a selection, and moving the cursor grows it. `R` makes
+   it a rectangle.
+4. `M-w` copies the selection into a new paste buffer and onto your
+   terminal's clipboard, and leaves copy mode. `q` or `Escape` leaves
+   without copying.
+5. `prefix ]` pastes it.
+
+For vi keys, set `mode-keys`. Then `Space` starts a selection, `v` makes it a
+rectangle, `V` selects whole lines and `Enter` copies. Copy mode's keys live
+in the `copy-mode` and `copy-mode-vi` tables, which you add to and change like
+any key table. This makes `y` copy, as in Vim:
+
+```toml
+[options]
+mode-keys = "vi"
+
+[key-tables.copy-mode-vi]
+y = "send-keys -X copy-selection-and-cancel"
+```
+
+Output that arrives while a pane is in copy mode appears when copy mode ends,
+and the selection stays on its text whatever the pane prints meanwhile. A
+buffer also comes from `flummux set-buffer` (`-w` also puts the text on your
+terminal's clipboard) or, with this setting, from a program that copies with
+OSC 52:
 
 ```toml
 [options]
@@ -480,6 +512,8 @@ r = "source-file"
 | `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. In flummux `\;` is a literal semicolon, not a separator, so tmux's `\;` chaining does not carry over (here `source-file` would be given extra arguments and fail). There is no need for it, because a reload reports itself: it shows `Reloaded PATH`, or the error |
 | the `tpm` plugin lines (commented out) | Nothing. flummux has no plugins |
 | `status-*` and `window-status-*` lines | Not supported yet: the status bar arrives in milestone 5 |
+| `setw -g mode-keys vi`, `bind -T copy-mode-vi y send -X copy-selection-and-cancel` | `mode-keys = "vi"` in `[options]`, and `y = "send-keys -X copy-selection-and-cancel"` under `[key-tables.copy-mode-vi]` |
+| `bind -T copy-mode-vi y send -X copy-pipe-and-cancel "pbcopy"` | Not supported: `copy-pipe` runs no command. A copy already reaches your terminal's clipboard unless `set-clipboard = "off"`, so `copy-selection-and-cancel` does the job |
 
 The `[root-bindings]` line turns on key decoding for as long as it is there.
 With `mouse` and `focus-events` on, which also need decoding, an Escape is held
@@ -671,14 +705,26 @@ ignored.
 
 These are deliberately not built yet.
 
-- Status bar and copy-mode
-  options: the features do not exist.
-- The status bar and copy mode arrive in milestone 5.
+- Status bar options: the features do not exist.
+- The status bar arrives in milestone 5.
 - Keys typed in the same read as the key that closes `choose-tree`'s tree
   (Enter, a shortcut, `q`), after it, are swallowed: they run no binding,
   reach no box or pane numbers that come up and are not given to the pane.
   A read is decoded whole before its keys act (issue #178). Keys after
   `C-b s` in one read do reach the new tree.
+- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no mouse
+  selection, no marks, brackets, paragraphs, `goto-line` or `scroll-middle`,
+  no digit counts (`5j`: use `send-keys -X -N 5 cursor-down`), no
+  `refresh-from-pane`, `stop-selection`, `pipe` or `copy-pipe` with a
+  command, no `copy-mode -q`, `-H`, `-M`, `-S`, `-d` or `-s`, and no
+  `copy-mode-match-style`, `copy-mode-mark-style`, line numbers or position
+  format. A resize does not reflow the copy: lines wider than the pane are cut
+  on show until copy mode ends, though a copy still gives them whole.
+- A change that something other than the key just read makes in the middle
+  of a read (a focus change by another client or an agent, a pane closing)
+  is not seen by the keys that follow it in the same read; they are read
+  under the table the client was in. A key that enters or leaves copy mode
+  is seen. Issue #178 tracks reading one key at a time.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and

@@ -110,6 +110,9 @@ TOML. Names are exact.
 | `default-size` | string | `"80x24"` | `COLSxROWS`, 1 to 512 columns and 1 to 256 rows; the size of a session created detached (every new session under `window-size = "manual"`) |
 | `window-size` | string | `"smallest"` | `smallest`, `largest`, `latest`, `manual`; which attached clients a session's size follows |
 | `aggressive-resize` | boolean | `true` | only `true`; `false` is an error |
+| `mode-keys` | string | `"emacs"` | `"emacs"` or `"vi"`: which built-in table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from |
+| `mode-style` | string | `"bg=yellow,fg=black"` | a style: the selection in copy mode |
+| `word-separators` | string | ``"!\"#$%&'()*+,-./:;<=>?@[\\]^`{\|}~"`` | the characters, besides blanks, that end a word for copy mode's word movements; at most 256 bytes |
 
 ### `[actions]`
 
@@ -146,6 +149,8 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `display-panes` | `display-panes` | `q` |
 | `choose-tree.sessions` | `choose-tree -s` | `s` |
 | `choose-tree.windows` | `choose-tree -w` | `w` |
+| `copy-mode` | `copy-mode` | `[` |
+| `copy-mode.page-up` | `copy-mode -u` | `PPage`. Write it as `[actions.copy-mode]` `page-up = "PPage"`; TOML cannot hold that table and `copy-mode = "["` at once, so change the other one with `[bindings]` |
 
 Write the grouped ones as sub-tables:
 
@@ -180,7 +185,13 @@ with is held for `escape-time`.
 ### `[key-tables.NAME]`
 
 A key table of your own (tmux's `bind-key -T NAME`), with the same value forms
-as `[bindings]`. Nothing enters it by itself: bind a key to `switch-client -T
+as `[bindings]`. Two names are reserved for built-in tables with keys of their
+own: `copy-mode` and `copy-mode-vi`, copy mode's keys under `mode-keys =
+"emacs"` and `"vi"` (the defaults are listed under Copy mode in
+`docs/configuration.md`). `[key-tables.copy-mode]` and
+`[key-tables.copy-mode-vi]` lay keys over those defaults, `"none"` unbinds
+one, and a key a pane in copy mode does not bind there is dropped, never
+typed. Nothing enters it by itself: bind a key to `switch-client -T
 NAME` in `[bindings]` or `[root-bindings]` (or in another key table), and the
 next key typed is looked up in `NAME`.
 
@@ -283,6 +294,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `-p`. Kind `window.layout` |
 | `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchanges the places of the `-t` pane and the `-s` pane (each defaults to the current pane), or of the `-t` pane and the one after (`-D`) or before (`-U`) it, within one window. The `-t` pane becomes active unless `-d`; a pane swapped with itself only unzooms its window. Kind `pane.swap` |
 | `rotate-window [-D\|-U] [-t WINDOW]` (`rotatew`) | Moves every pane one place back (`-U`, the default) or on in layout order; the pane that arrives in the active place becomes active. Kind `window.layout` |
+| `send-keys -X NAME [-N COUNT]` (`send`) | Runs the copy-mode command `NAME` (tmux's names: `cursor-up`, `begin-selection`, `copy-selection-and-cancel`, …; see Copy mode in `docs/configuration.md`) on the active pane, which must be in copy mode. `-N` from 1 to 65535 repeats a movement. Kind `pane.scroll`; a copy also `buffer.write` (a new automatic buffer) and `client.clipboard` |
+| `copy-mode [-eu] [-t PANE]` | Puts `PANE` or the active pane in copy mode; `-u` moves a page up, `-e` leaves at the bottom. Kind `pane.scroll` |
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
@@ -556,7 +569,10 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- Status bar and copy-mode options.
+- Status bar options.
+- In copy mode: search, jumps, marks, mouse selection, digit counts (use
+  `send-keys -X -N`), `copy-pipe` with a command, and `copy-mode` flags other
+  than `-e`, `-u` and `-t`.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
@@ -566,4 +582,4 @@ The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 <command line>`, and all but `has-session` and `display-message -p` as agent
 tools, but cannot be bound. Do not bind them to a key, in an
 `if-pane-command` branch either: the config fails to load. The status bar
-and copy mode are milestone 5.
+is milestone 5.

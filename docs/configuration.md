@@ -80,6 +80,9 @@ display-panes-active-colour = "red"
 default-size = "80x24"               # COLSxROWS of a session created detached
 window-size = "smallest"             # smallest | largest | latest | manual
 aggressive-resize = true             # must be true
+mode-keys = "emacs"                  # emacs | vi: copy mode's key table
+mode-style = "bg=yellow,fg=black"    # the selection in copy mode
+word-separators = "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~"  # what ends a word in copy mode
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -91,6 +94,7 @@ delete-buffer = "-"
 rename-window = ","
 rename-session = "$"
 display-panes = "q"
+copy-mode = "["                      # copy-mode; [actions.copy-mode] page-up = "PPage" is copy-mode -u
 
 [actions.split-window]
 horizontal = "%"                     # split-window -h
@@ -149,6 +153,9 @@ windows = "w"                        # choose-tree -w
 
 # [key-tables.NAME]                  # more key tables; switch-client -T NAME enters one
 # h = "select-pane -L"
+
+# [key-tables.copy-mode]             # built in, as is copy-mode-vi: copy mode's keys (see Copy mode)
+# y = "send-keys -X copy-selection"  # laid over the defaults; "none" unbinds one
 
 [agents]
 allow = []
@@ -224,7 +231,10 @@ NAME`. It takes the same values as `[bindings]`: a command line, `{ command =
 "...", repeat = true }` and `"none"`. Nothing enters it by itself. A key bound
 to `switch-client -T NAME` makes the next key typed be looked up in `NAME`.
 The tables `prefix` and `root` always exist and are written `[bindings]` and
-`[root-bindings]`.
+`[root-bindings]`. So do copy mode's tables, `copy-mode` (emacs keys) and
+`copy-mode-vi`, which come with keys of their own (see [Copy mode](#copy-mode)):
+`[key-tables.copy-mode]` and `[key-tables.copy-mode-vi]` lay your keys over
+those, and `"none"` unbinds one of them.
 
 ```toml
 [bindings]
@@ -257,8 +267,8 @@ A table is declared by these rules:
   spellings of one key count as twice: `[key-tables.resize] "Tab": key "Tab"
   is already bound by [key-tables.resize] "C-i"`. The same key in different
   tables is fine.
-- A `switch-client -T` that names a table that is not `prefix`, `root` or
-  declared is an error when the config loads, in an `if-pane-command` branch
+- A `switch-client -T` that names a table that is not `prefix`, `root`,
+  `copy-mode`, `copy-mode-vi` or declared is an error when the config loads, in an `if-pane-command` branch
   too: `can't find key table: NAME`.
 
 While a client is in a table `T` of your own, the next key it types is read
@@ -296,13 +306,31 @@ to the root table, except after a repeatable key: as after the prefix, that
 key still opens the repeat window, so a repeatable key of the table typed
 within `repeat-time` runs its binding.
 
+While the client's active pane is in copy mode, its **base table**, the one
+keys typed without the prefix are looked up in, is `copy-mode`, or
+`copy-mode-vi` under `mode-keys = "vi"`, instead of the root table. Every key
+is then decoded, and a key the table does not bind does nothing: it is never
+typed into the pane (it is logged at debug level). The prefix still wins, and
+prefix bindings run as usual. A repeat window or a table entered with
+`switch-client -T` falls back to the base table for a key it does not bind. A
+paste still reaches the pane. Which base table applies is worked out from the
+client's active pane at the start of each read, so a reload that changes
+`mode-keys` takes effect at the next key, and keys follow focus out of a pane
+in copy mode.
+
 Keys that arrive in one read are read in order. A chord such as `C-b r h`
 that arrives whole (over SSH, or from a fast typist) reads `h` in the table
 `r` entered, as tmux does. So the server decodes a read only up to a key whose
 binding can change what takes the keys after it, a `switch-client`, a
-`choose-tree`, or an `if-pane-command` with one in a branch, acts on it, then
-decodes the rest under the table the client is then in, or by the tree it
-opened. Splitting a read this way does not change what a paste does:
+`choose-tree`, a copy-mode command (`copy-mode`, `send-keys -X`) or an
+`if-pane-command` with one in a branch, acts on it, then decodes the rest
+under the table the client is then in, or by the tree it opened: in
+`C-b [ k k` both `k` are copy mode's, and in `C-b [ q x` the `x` reaches the
+pane. A change that something other than the key just read makes in the
+middle of a read (a focus change by another client or an agent, a pane
+closing) is not seen by the keys that follow it in the same read; they are
+read under the table the client was in. Issue #178 tracks reading one key at
+a time. Splitting a read this way does not change what a paste does:
 in a read that holds a paste, or that begins inside one, no key answers or
 closes a box, however the read is split.
 
@@ -395,6 +423,7 @@ a command line:
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
+| `send-keys -X NAME [-N COUNT]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
@@ -430,6 +459,7 @@ a command line:
 | `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Write `DATA` to the paste buffer `NAME`, or to a new automatic buffer: see [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard). `-a` appends instead, without `-b` to the newest automatic buffer. `-w` also sends the buffer's text to the host terminal's clipboard. Empty `DATA` changes nothing. `set-buffer -n NEW [-b NAME]` renames `NAME`, or the newest automatic buffer, to `NEW`, replacing any buffer already called `NEW`; `-n` cannot be combined with `DATA`, `-a` or `-w` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Delete the paste buffer `NAME`, or the newest automatic buffer |
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
+| `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor and selection. `-u` then moves a page up, and `-e` ends copy mode when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing |
 | `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. A failure shows on the bottom row, which is drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on a client attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
@@ -461,6 +491,123 @@ the panes instead, for `display-time` or until a key, and that key does
 nothing else. Other clients attached to the session see nothing.
 A command line run as `flummux ...` prints its error instead (see "The command
 line").
+
+### Copy mode
+
+Copy mode shows a frozen copy of a pane's history and screen, moves a cursor
+and a selection over it, and copies text into a paste buffer. It is a state of
+the pane, as in tmux: every client showing the pane sees it, and any of them
+can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
+(`prefix PageUp`) enters it a page up.
+
+- **The copy.** Entering takes a copy of the history and the screen as they
+  stand. Output that arrives meanwhile goes to the pane as usual and shows when
+  copy mode ends, so the selection stays on its text whatever the pane prints,
+  scrolls out of its history or clears. On the alternate screen the copy holds
+  the screen alone. The pane's top-right corner shows `[offset/total]` all the
+  while. A pane whose view the wheel or `scroll-pane` had scrolled back enters
+  at that same place.
+- **Resizing.** A resize keeps the copy's width: lines wider than the pane are
+  cut on show and narrower ones padded, and the cursor, the selection and the
+  text a copy gives do not change.
+- **Keys.** While the client's active pane is in copy mode, keys typed without
+  the prefix are looked up in `copy-mode`, or in `copy-mode-vi` under
+  `mode-keys = "vi"`, instead of the root table; see [Key tables](#key-tables).
+- **The mouse.** The wheel over a pane in copy mode scrolls the copy, also on
+  the alternate screen and when the program asked for the mouse. No mouse
+  report reaches the program, and a click still selects the pane.
+- **Selecting.** `begin-selection` sets an anchor at the cursor, and the
+  selection runs from it to the cursor: under vi keys it holds the cell under
+  the cursor, under emacs keys it stops before it, as in tmux.
+  `select-line` selects whole lines, a wrapped line counting as one, and
+  `rectangle-toggle` makes the selection the rectangle between the anchor and
+  the cursor; that setting lasts until copy mode ends. `other-end` swaps the
+  anchor and the cursor.
+- **Copying.** A copy makes a new automatic paste buffer, the one `prefix ]`
+  pastes next, and sends it to the host clipboard of the client that typed the
+  key (from the command line, the client `display-message` would show on),
+  unless `set-clipboard = "off"`. Rows joined by wrapping are joined without a
+  newline, blanks past the end of a line are left out, and a wide character is
+  written once. A line selection ends with a newline; a rectangle's rows are
+  joined by newlines, with none at the end. A copy with no selection makes no
+  buffer. More than a buffer's 1 MiB is refused (`buffer too large`), and copy
+  mode stays on.
+- **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so does
+  the pane closing. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
+  from your terminal) reaches the program and leaves copy mode on.
+
+`send-keys -X NAME [-N COUNT]` runs the copy-mode command `NAME` on the active
+pane, or fails with `pane %N is not in copy mode`. `-N`, from 1 to 65535,
+repeats a movement; a selection or copy ignores it. The names are tmux's:
+
+- moving: `cursor-left`, `cursor-right`, `cursor-up`, `cursor-down`,
+  `start-of-line`, `end-of-line`, `back-to-indentation`, `next-word`,
+  `next-word-end`, `previous-word`, `next-space`, `next-space-end`,
+  `previous-space`, `top-line`, `middle-line`, `bottom-line`, `scroll-up`,
+  `scroll-down`, `page-up`, `page-down`, `halfpage-up`, `halfpage-down`,
+  `history-top`, `history-bottom`. `start-of-line` and `end-of-line` cross
+  wrapped rows, and words are runs of characters that are not blank, split
+  where `word-separators` say;
+- selecting: `begin-selection`, `clear-selection`, `select-line`,
+  `select-word`, `rectangle-toggle`, `rectangle-on`, `rectangle-off`,
+  `other-end`, `cancel`;
+- copying: `copy-selection` (clears the selection), `copy-selection-no-clear`,
+  `copy-selection-and-cancel`, `append-selection` (to the newest automatic
+  buffer), `append-selection-and-cancel`, `copy-end-of-line` (from the cursor,
+  no newline), `copy-end-of-line-and-cancel`, `copy-line` (the cursor's line
+  and a newline) and `copy-line-and-cancel`. The `copy-pipe` names are
+  accepted for the matching copy, without a command: `copy-pipe`,
+  `copy-pipe-no-clear`, `copy-pipe-and-cancel`, `copy-pipe-end-of-line`,
+  `copy-pipe-end-of-line-and-cancel`, `copy-pipe-line` and
+  `copy-pipe-line-and-cancel`. A command after one is an error (`invalid
+  argument "pbcopy" for send-keys`): the host clipboard is reached through
+  `set-clipboard` instead.
+
+The built-in tables bind these keys, each to `send-keys -X` and the command:
+
+| Command | `copy-mode` keys | `copy-mode-vi` keys |
+|---|---|---|
+| `begin-selection` | `C-Space` | `Space` |
+| `cancel` | `Escape`, `q`, `C-c` | `q`, `C-c` |
+| `clear-selection` | `C-g` | `Escape` |
+| `copy-selection-and-cancel` | `M-w`, `C-w` | `Enter`, `C-j` |
+| `copy-end-of-line-and-cancel` | `C-k` | `D` |
+| `append-selection-and-cancel` | | `A` |
+| `cursor-left` | `Left`, `C-b` | `h`, `Left`, `BSpace` |
+| `cursor-right` | `Right`, `C-f` | `l`, `Right` |
+| `cursor-up` | `Up`, `C-p` | `k`, `Up` |
+| `cursor-down` | `Down`, `C-n` | `j`, `Down` |
+| `start-of-line` | `C-a`, `Home` | `0`, `Home` |
+| `end-of-line` | `C-e`, `End` | `$`, `End` |
+| `back-to-indentation` | `M-m` | `^` |
+| `next-word` | | `w` |
+| `next-word-end` | `M-f` | `e` |
+| `previous-word` | `M-b` | `b` |
+| `next-space` | | `W` |
+| `next-space-end` | | `E` |
+| `previous-space` | | `B` |
+| `top-line` | `M-R` | `H` |
+| `middle-line` | `M-r` | `M` |
+| `bottom-line` | | `L` |
+| `scroll-up` | `C-Up` | `C-y`, `C-Up`, `K` |
+| `scroll-down` | `C-Down` | `C-e`, `C-Down`, `J` |
+| `page-up` | `M-v`, `PPage` | `C-b`, `PPage` |
+| `page-down` | `C-v`, `NPage`, `Space` | `C-f`, `NPage` |
+| `halfpage-up` | `M-Up` | `C-u` |
+| `halfpage-down` | `M-Down` | `C-d` |
+| `history-top` | `M-<` | `g` |
+| `history-bottom` | `M->` | `G` |
+| `select-line` | | `V` |
+| `rectangle-toggle` | `R` | `v`, `C-v` |
+| `other-end` | | `o` |
+
+As in tmux, the prefix key always wins, so with the default prefix vi's `C-b`
+is reached only after the prefix is changed.
+
+Copy mode has no search, jumps, marks or mouse selection yet: see
+[Not supported yet](#not-supported-yet). A pane in copy mode holds its copy as
+well as its live history, so it can take up to twice its history's memory
+while output streams in.
 
 ### Targets
 
@@ -962,6 +1109,9 @@ for at least 1 ms, as with `mouse`.
 | `default-size` | Size of a session created detached (`flummux new -d`, the agent `new-session` tool), and of every new session under `window-size = "manual"`, as `COLSxROWS`: 1 to 512 columns and 1 to 256 rows (default `80x24`). A session created attached starts at its client's size. It applies to sessions created after it is set |
 | `window-size` | How a session's size follows the clients attached to it, per dimension: `smallest` (default) the smallest of them, `largest` the largest, `latest` the client used or attached last (a key, the prefix, a paste or a mouse button is a use; a focus report or pointer motion is not), `manual` never. A client smaller than the session sees the part around the active pane's cursor, and its mouse follows that part; a client larger than it sees `·` in `pane-border-style` beyond the window's edge. A reload that changes it refits every session |
 | `aggressive-resize` | Accepted only as `true` (the default), which is what flummux always does: a window is fitted only while it is on show, and only to the clients that show it. `false` is an error |
+| `mode-keys` | `"emacs"` (the default) or `"vi"`: which table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from, and whether the cursor may rest one cell past a line's end (emacs) or on its last character (vi). Any other value is an error naming both. See [Copy mode](#copy-mode) |
+| `mode-style` | The style of the selection in copy mode (default `"bg=yellow,fg=black"`): its colours and attributes replace the cells' own. An invalid style is an error naming `mode-style` |
+| `word-separators` | The characters that end a word for copy mode's word movements, besides blanks (default tmux's, ``!"#$%&'()*+,-./:;<=>?@[\]^`{\|}~``); at most 256 bytes |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1071,8 +1221,8 @@ where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 
 The server keeps paste buffers, as tmux does: text waiting to be pasted into a
 pane. They are the server's, not a session's, so they survive detaching,
-reattaching and `source-file`, and go when the server stops. Copy mode, which
-will fill them from what you select, is not built yet: `set-buffer` writes
+reattaching and `source-file`, and go when the server stops. Copy mode fills
+them from what you select (see [Copy mode](#copy-mode)), `set-buffer` writes
 them, and so, under `set-clipboard = "on"`, does a program in a pane.
 
 - A buffer is automatic, named `buffer0`, `buffer1` and so on in the order
@@ -1290,7 +1440,7 @@ command line: see
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
-| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
@@ -1301,13 +1451,13 @@ command line: see
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
-| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d` | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
+| `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d`, a copy in copy mode | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
 | `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
 | `pane.join` | `join-pane` (`joinp`), `move-pane` (`movep`) | safe: allowed, beside any pane (focusing the moved pane also needs `pane.focus` and `window.focus`) | dangerous: denied |
 | `window.layout` | `select-layout` (`selectl`), `next-layout` (`nextl`), `previous-layout` (`prevl`), `rotate-window` (`rotatew`), the `select-layout` and `rotate-window` actions, the `select-layout` and `rotate-window` agent tools | safe: allowed when the agent created every pane in the window (`rotate-window` also needs `pane.focus`, and unzooming a pane the agent did not create also needs `pane.zoom`) | dangerous: denied |
 | `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
-| `client.clipboard` | `set-buffer -w` | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
+| `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
 "Reached by" column says what an agent's tool would be doing. An agent tool has
@@ -1361,6 +1511,10 @@ would replace. A `delete-buffer` or `paste-buffer -b` of a buffer that does
 not exist is judged as one that is not the agent's. `paste-buffer` is typing, governed by `input`
 on the pane, and also needs `buffer.read` on the buffer it types, and
 `buffer.write` on it with `-d`. `set-buffer -w` also needs `client.clipboard`.
+A copy in copy mode (`send-keys -X copy-selection` and the other copies) is
+also checked as `buffer.write` on a new automatic buffer, or on the newest one
+for an append, and as `client.clipboard` when it goes to a client. A denied
+copy changes nothing, and the pane stays in copy mode.
 
 ### What the policy does not cover
 
@@ -1461,8 +1615,14 @@ sends nothing.
 
 ## Not supported yet
 
-- Status-bar and copy-mode
-  options (the features are not built)
+- Status-bar options (the features are not built)
+- In copy mode: search and jumps (`search-*`, `jump-*`), mouse selection,
+  marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
+  `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
+  `stop-selection`, `pipe`, `copy-pipe` with a command, `copy-mode -q`,
+  `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`, `copy-mode-match-style`,
+  `copy-mode-mark-style`, line numbers and the position indicator's format.
+  A resize does not reflow the copy
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC
