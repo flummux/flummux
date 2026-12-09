@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use super::panes::withdraw;
+use super::join::take_out;
 use super::spawn::Launch;
 use super::{PaneLoc, State, move_focus};
 use crate::command::{Actor, CommandError, Outcome, WindowTarget};
-use crate::layout::{Removal, cycle};
+use crate::layout::cycle;
 use crate::model::{PaneId, Session, SessionId, Window, WindowId};
 
 impl State {
@@ -44,13 +44,8 @@ impl State {
         pane: PaneId,
         focus: bool,
     ) -> Result<Outcome, CommandError> {
-        let loc = self.locate(pane).ok_or(CommandError::PaneNotFound(pane))?;
-        let old = self.window(loc).ok_or(CommandError::PaneNotFound(pane))?;
-        let in_layout = old.layout.panes();
-        if !old.panes.contains_key(&pane) || !in_layout.contains(&pane) {
-            return Err(CommandError::PaneNotFound(pane));
-        }
-        if in_layout.len() < 2 {
+        let (loc, count) = self.laid_out(pane)?;
+        if count < 2 {
             return Err(CommandError::OnlyPane);
         }
         let session = self.session(loc.session)?;
@@ -60,13 +55,7 @@ impl State {
         let old = self
             .window_mut(loc)
             .ok_or(CommandError::PaneNotFound(pane))?;
-        let taken = match withdraw(old, pane) {
-            (Removal::Removed, Some(taken)) => taken,
-            (removal, _) => {
-                tracing::error!(%pane, ?removal, "a pane that was checked is not in its window");
-                return Err(CommandError::PaneNotFound(pane));
-            }
-        };
+        let (taken, _) = take_out(old, pane)?;
         let window = self.take_window_id();
         let session = self.session_mut(loc.session)?;
         let mut broken = Window::new(window, index, taken);

@@ -278,6 +278,36 @@ fn rows_moving() -> Vec<Row> {
     ]
 }
 
+fn rows_joining() -> Vec<Row> {
+    let join = |axis, focus| Command::JoinPane {
+        pane: P1,
+        beside: P0,
+        axis,
+        focus,
+    };
+    vec![
+        (
+            join(Axis::TopBottom, false),
+            vec![],
+            "join-pane %1 (vim) below %0 (vim), and unzooms the window of each pane if it is zoomed; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
+        ),
+        (
+            join(Axis::LeftRight, true),
+            vec![
+                CommandKind::JoinPane,
+                CommandKind::SelectPane,
+                CommandKind::SelectWindow,
+            ],
+            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus, and unzooms the window of each pane if it is zoomed; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
+        ),
+        (
+            join(Axis::TopBottom, false),
+            vec![CommandKind::JoinPane, CommandKind::ZoomPane],
+            "join-pane %1 (vim) below %0 (vim), and unzooms the window of each pane if it is zoomed; if %1 is its window's only pane, that window closes, and if that was its session's last window, the session ends and its clients are detached",
+        ),
+    ]
+}
+
 fn rows_acting() -> Vec<Row> {
     let (client, session, window) = (ClientId(3), SessionId(0), WindowId(0));
     vec![
@@ -560,6 +590,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_selecting_windows(),
         rows_selecting_panes(),
         rows_moving(),
+        rows_joining(),
         rows_acting(),
         rows_reading(),
         rows_waiting(),
@@ -569,6 +600,66 @@ fn each_kind_is_described_in_one_shape() {
     .concat();
     for (cmd, asks, line) in all {
         assert_eq!(described(&h, &cmd, &asks), line, "{cmd:?}");
+    }
+}
+
+/// Every effect a join can have, named in its prompt whichever kinds the
+/// policy asked about: approving the join approves all of them.
+#[test]
+fn a_join_names_every_effect_whatever_was_asked() {
+    let h = setup();
+    let subsets = |kinds: &[CommandKind]| {
+        (0..1_usize << kinds.len())
+            .map(|bits| {
+                let picked = kinds
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| bits & (1 << i) != 0);
+                picked.map(|(_, kind)| *kind).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let focus_kinds = [CommandKind::SelectPane, CommandKind::SelectWindow];
+    for focus in [false, true] {
+        let join = Command::JoinPane {
+            pane: P1,
+            beside: P0,
+            axis: Axis::TopBottom,
+            focus,
+        };
+        let focus_asks = if focus {
+            subsets(&focus_kinds)
+        } else {
+            vec![vec![]]
+        };
+        for own in subsets(&[CommandKind::JoinPane, CommandKind::ZoomPane]) {
+            for extra in &focus_asks {
+                let asks = [own.clone(), extra.clone()].concat();
+                let line = described(&h, &join, &asks);
+                let times = |clause: &str| line.matches(clause).count();
+                assert_eq!(
+                    times(", and moves your focus"),
+                    usize::from(focus),
+                    "{line}"
+                );
+                assert_eq!(
+                    times(", and unzooms the window of each pane if it is zoomed"),
+                    1,
+                    "{line}"
+                );
+                assert_eq!(
+                    times("if %1 is its window's only pane, that window closes"),
+                    1,
+                    "{line}"
+                );
+                assert_eq!(
+                    times("the session ends and its clients are detached"),
+                    1,
+                    "{line}"
+                );
+                assert!(!line.contains("needs"), "{line}");
+            }
+        }
     }
 }
 

@@ -136,9 +136,9 @@ By default:
   shows the file's full path.
 - A dangerous grant (a kind in `allow` that is dangerous on any pane, meaning
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
-  `pane.scroll`, `pane.break`, `pane.kill`, `pane.read`, `session.kill`,
-  `window.kill`, `session.rename` and `window.rename`, and the own-buffer kinds
-  `buffer.write` and `buffer.read`, or `input = "any"`)
+  `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
+  `session.kill`, `window.kill`, `session.rename` and `window.rename`, and the
+  own-buffer kinds `buffer.write` and `buffer.read`, or `input = "any"`)
   produces a warning each time the config is loaded, unless `warning = false`.
 
 The kinds and their defaults are listed in

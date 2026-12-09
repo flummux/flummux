@@ -33,17 +33,17 @@ impl State {
         let mut line = tool(cmd);
         line.push_str(&self.target_text(cmd));
         line.push_str(&self.detail(cmd));
-        let mut extras: Vec<String> = focuses(cmd)
-            .then(|| also(CommandKind::SelectPane))
-            .into_iter()
-            .collect();
+        let mut extras = effects(cmd);
         for ask in asks.iter().filter(|ask| **ask != kind) {
-            let extra = also(*ask);
+            let extra = also(cmd, *ask);
             if !extras.contains(&extra) {
                 extras.push(extra);
             }
         }
         line.extend(extras);
+        if let Command::JoinPane { pane, .. } = cmd {
+            line.push_str(&empties(*pane));
+        }
         line
     }
 
@@ -116,7 +116,7 @@ impl State {
                 axis, command, cwd, ..
             } => {
                 let spawned = spawn(command.as_deref(), cwd.as_deref());
-                format!(" with a new pane {}{spawned}", new_pane_side(*axis))
+                format!(" with a new pane {}{spawned}", side(*axis).0)
             }
             Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
             Command::SelectWindow { target, .. } => format!(" to {}", self.window_choice(*target)),
@@ -152,6 +152,9 @@ impl State {
                     quoted(text),
                     quoted(&format!("{held}{text}"))
                 )
+            }
+            Command::JoinPane { beside, axis, .. } => {
+                format!(" {} {}", side(*axis).1, self.pane_text(*beside))
             }
             _ => arguments(cmd).unwrap_or_else(|| self.named_text(cmd)),
         }
@@ -307,6 +310,31 @@ fn focuses(cmd: &Command) -> bool {
         Command::SplitPane { focus: true, .. }
             | Command::NewWindow { focus: true, .. }
             | Command::BreakPane { focus: true, .. }
+            | Command::JoinPane { focus: true, .. }
+    )
+}
+
+/// What `cmd` does beyond its own kind that its line names whether or not
+/// the policy asked about it: moving focus, and a join's unzooming.
+fn effects(cmd: &Command) -> Vec<String> {
+    let mut kinds = Vec::new();
+    if focuses(cmd) {
+        kinds.push(CommandKind::SelectPane);
+    }
+    if matches!(cmd, Command::JoinPane { .. }) {
+        kinds.push(CommandKind::ZoomPane);
+    }
+    kinds.into_iter().map(|kind| also(cmd, kind)).collect()
+}
+
+/// What moving `pane` out of its window ends when it is the last pane
+/// there. It is said as a condition, not as what the layout shows now: a
+/// pane may close, or be moved, before the person answers.
+fn empties(pane: PaneId) -> String {
+    format!(
+        "; if {} is its window's only pane, that window closes, and if that was \
+         its session's last window, the session ends and its clients are detached",
+        CommandTarget::Pane(pane)
     )
 }
 
@@ -315,11 +343,12 @@ fn dimensions(size: Size) -> String {
     format!("{}x{}", size.cols, size.rows)
 }
 
-/// Where a split along `axis` puts the new pane.
-fn new_pane_side(axis: Axis) -> &'static str {
+/// Where a pane put along `axis` lies: on its own (`below`), and as a phrase
+/// that goes before the pane it lies beside (`to the right of`).
+fn side(axis: Axis) -> (&'static str, &'static str) {
     match axis {
-        Axis::LeftRight => "to the right",
-        Axis::TopBottom => "below",
+        Axis::LeftRight => ("to the right", "to the right of"),
+        Axis::TopBottom => ("below", "below"),
     }
 }
 
@@ -399,6 +428,7 @@ fn tool(cmd: &Command) -> String {
         CommandKind::ZoomPane => "zoom-pane",
         CommandKind::KillPane => "kill-pane",
         CommandKind::BreakPane => "break-pane",
+        CommandKind::JoinPane => "join-pane",
         CommandKind::ScrollPane => "scroll-pane",
         CommandKind::DisplayMessage => "display-message",
         CommandKind::SourceFile => "source-file",
@@ -456,12 +486,20 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
     line
 }
 
-/// What `ask` adds to a command that is not itself of that kind.
-fn also(ask: CommandKind) -> String {
-    match ask {
-        CommandKind::SelectPane | CommandKind::SelectWindow => ", and moves your focus".to_owned(),
-        CommandKind::ZoomPane => ", and unzooms its window".to_owned(),
-        other => format!(", and needs {other}"),
+/// What `ask` adds to `cmd` when `cmd` is not itself of that kind. A join
+/// unzooms the windows of both panes it names, not one, and says so as a
+/// condition: either window may be zoomed or unzoomed before the person
+/// answers.
+fn also(cmd: &Command, ask: CommandKind) -> String {
+    match (ask, cmd) {
+        (CommandKind::SelectPane | CommandKind::SelectWindow, _) => {
+            ", and moves your focus".to_owned()
+        }
+        (CommandKind::ZoomPane, Command::JoinPane { .. }) => {
+            ", and unzooms the window of each pane if it is zoomed".to_owned()
+        }
+        (CommandKind::ZoomPane, _) => ", and unzooms its window".to_owned(),
+        (other, _) => format!(", and needs {other}"),
     }
 }
 

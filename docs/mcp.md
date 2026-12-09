@@ -101,6 +101,7 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `zoom-pane` | `pane.zoom` | `target` (a window) | Allowed when the agent created every pane the zoom hides, or the zoomed pane when zooming out |
 | `scroll-pane` | `pane.scroll` | `target`, `lines` | Allowed on panes the agent created |
 | `break-pane` | `pane.break` | `target`, `focus` | Allowed on panes the agent created. `focus` also needs `window.focus` |
+| `join-pane` | `pane.join` | `target`, `beside`, `direction`, `focus` | Allowed on panes the agent created, beside any pane. `focus` also needs `pane.focus` and `window.focus` |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window |
 
@@ -282,8 +283,8 @@ another prompt or a message box is not timed until it shows.
 [agents]
 deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
-  "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill",
-  "window.kill", "session.rename", "window.rename",
+  "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read",
+  "session.kill", "window.kill", "session.rename", "window.rename",
   "buffer.write",
 ]
 pane-limit = 0
@@ -313,8 +314,8 @@ allow = ["config.reload"]
 
 ## Ownership
 
-An agent owns the panes it created, also after `break-pane` moves one and
-after a reload. A session or window is judged by every pane in it: one pane
+An agent owns the panes it created, also after `break-pane` or `join-pane`
+moves one and after a reload. A session or window is judged by every pane in it: one pane
 the agent did not create makes it someone else's. `pane-limit` counts a pane
 from its creation, per agent.
 

@@ -2,8 +2,8 @@
 //! `command` and paths.
 
 use crate::tools::InvalidParams;
-use flummux_protocol::PaneDirection;
 use flummux_protocol::excerpt;
+use flummux_protocol::{PaneDirection, SplitAxis};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -89,4 +89,26 @@ pub(crate) enum Towards {
     Left,
     /// Towards the right.
     Right,
+}
+
+/// How two panes are arranged, as the agent names it.
+#[derive(Default, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SplitDirection {
+    /// Below the other pane.
+    #[default]
+    Vertical,
+    /// To the right of the other pane.
+    Horizontal,
+}
+
+impl SplitDirection {
+    /// The axis this direction names.
+    pub(crate) fn axis(self) -> SplitAxis {
+        match self {
+            SplitDirection::Vertical => SplitAxis::TopBottom,
+            SplitDirection::Horizontal => SplitAxis::LeftRight,
+        }
+    }
 }

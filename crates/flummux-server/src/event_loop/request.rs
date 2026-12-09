@@ -364,7 +364,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a bound key whose `-t` target names nothing.
+    /// The [`CommandError`] of a bound key whose `-t` or `-s` target names
+    /// nothing.
     fn command_for_action(
         &self,
         client: ClientId,
@@ -400,13 +401,14 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of a `-t` target that names nothing.
+    /// The [`CommandError`] of a `-t` or `-s` target that names nothing.
     pub(crate) fn command_for_binding(
         &self,
         binding: &Binding,
         requester: Requester,
         focus: Focus,
     ) -> Result<Option<Command>, CommandError> {
+        let current = focus;
         let focus = self.aim(binding, focus)?;
         let pane = focus.pane;
         Ok(match binding {
@@ -425,6 +427,17 @@ impl State {
             Binding::SendKeys(keys) => self
                 .pane_modes(pane)
                 .and_then(|modes| send_keys_command(pane, keys, modes)),
+            Binding::JoinPane {
+                source,
+                axis,
+                focus: select,
+                ..
+            } => Some(Command::JoinPane {
+                pane: self.source_pane(source.as_ref(), current)?,
+                beside: pane,
+                axis: *axis,
+                focus: *select,
+            }),
             binding => command_for(binding, requester, focus),
         })
     }

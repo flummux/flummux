@@ -238,12 +238,12 @@ impl State {
 
     /// Asks the policy about `cmd` for `actor`: its own kind on the panes or
     /// paste buffers it alters (every pane inside a session or window it
-    /// kills or renames), then the focus move it makes, then the unzoom that
-    /// splitting, resizing, killing or breaking out a pane causes, then what
-    /// it does with paste buffers and the clipboard besides, then the panes
-    /// it adds. Returns the kinds whose check asks the user, in that order
-    /// and without repeats; empty when every check allows. The only place
-    /// the server asks `policy`.
+    /// kills or renames), then the focus moves it makes, then the unzoom that
+    /// splitting, resizing, killing, breaking out or joining a pane causes in
+    /// each window it unzooms, then what it does with paste buffers and the
+    /// clipboard besides, then the panes it adds. Returns the kinds whose
+    /// check asks the user, in that order and without repeats; empty when
+    /// every check allows. The only place the server asks `policy`.
     ///
     /// # Errors
     ///
@@ -255,24 +255,24 @@ impl State {
         cmd: &Command,
     ) -> Result<Vec<CommandKind>, CommandError> {
         let policy = &self.config.policy;
-        let checks = [
-            Some((
-                cmd.kind(),
-                policy::check(policy, actor, cmd.kind(), self.target_owner(actor, cmd)),
-            )),
-            cmd.focus_kind()
-                .map(|kind| (kind, policy::check(policy, actor, kind, None))),
-            self.unzoom_owner(cmd).map(|zoomed| {
-                let verdict = policy::check_unzoom(policy, actor, zoomed);
-                (CommandKind::ZoomPane, verdict)
-            }),
-        ];
+        let own = (
+            cmd.kind(),
+            policy::check(policy, actor, cmd.kind(), self.target_owner(actor, cmd)),
+        );
+        let focus = cmd
+            .focus_kinds()
+            .iter()
+            .map(|&kind| (kind, policy::check(policy, actor, kind, None)));
+        let unzoom = self.unzoom_owners(cmd).into_iter().map(|zoomed| {
+            let verdict = policy::check_unzoom(policy, actor, zoomed);
+            (CommandKind::ZoomPane, verdict)
+        });
         let side = self
             .buffer_side_checks(cmd)
             .into_iter()
             .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
         let mut asked = Vec::new();
-        for (kind, verdict) in checks.into_iter().flatten().chain(side) {
+        for (kind, verdict) in std::iter::once(own).chain(focus).chain(unzoom).chain(side) {
             if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
                 asked.push(kind);
             }
@@ -286,18 +286,34 @@ impl State {
         Ok(asked)
     }
 
-    /// Who created the zoomed pane `cmd` would unzoom: the commands that
-    /// unzoom their window, in a window that is zoomed.
-    fn unzoom_owner(&self, cmd: &Command) -> Option<PaneOwner> {
-        let (Command::SplitPane { pane, .. }
-        | Command::ResizePane { pane, .. }
-        | Command::KillPane { pane }
-        | Command::BreakPane { pane, .. }) = cmd
-        else {
-            return None;
+    /// Who created the zoomed pane of each window `cmd` would unzoom: the
+    /// commands that unzoom their window, in the windows that are zoomed. A
+    /// join unzooms the window of the pane it moves and the one of the pane
+    /// it goes beside, which count once if they are the same window.
+    fn unzoom_owners(&self, cmd: &Command) -> Vec<PaneOwner> {
+        let (pane, beside) = match cmd {
+            Command::SplitPane { pane, .. }
+            | Command::ResizePane { pane, .. }
+            | Command::KillPane { pane }
+            | Command::BreakPane { pane, .. } => (*pane, None),
+            Command::JoinPane { pane, beside, .. } => (*pane, Some(*beside)),
+            _ => return Vec::new(),
         };
-        let window = self.window(self.locate(*pane)?)?;
-        window.zoomed.then(|| self.owner_of(window.active))
+        let mut windows = Vec::new();
+        for loc in std::iter::once(pane)
+            .chain(beside)
+            .filter_map(|pane| self.locate(pane))
+        {
+            if !windows.contains(&loc) {
+                windows.push(loc);
+            }
+        }
+        windows
+            .into_iter()
+            .filter_map(|loc| self.window(loc))
+            .filter(|window| window.zoomed)
+            .map(|window| self.owner_of(window.active))
+            .collect()
     }
 
     /// Who created every pane `cmd` alters, or wrote every paste buffer it

@@ -9,7 +9,7 @@ use super::wire::Wire;
 use super::*;
 use crate::pty::SpawnError;
 
-/// Why an agent may not resize, zoom, scroll or break another's pane.
+/// Why an agent may not resize, zoom, scroll, break or join another's pane.
 const CHANGE: &str =
     "agents may not change a pane they did not create unless allowed in [agents] allow";
 /// Why an agent may not close another's pane.
@@ -174,7 +174,7 @@ fn own_rows() -> impl Iterator<Item = OwnPanes> {
 }
 
 /// The own-panes kinds' requests that aim at a pane.
-fn pane_rows() -> [OwnPanes; 4] {
+fn pane_rows() -> [OwnPanes; 5] {
     [
         OwnPanes {
             kind: "pane.resize",
@@ -212,6 +212,18 @@ fn pane_rows() -> [OwnPanes; 4] {
             },
             own: 2,
             made: AgentReply::WindowCreated { window: 2, pane: 2 },
+            reason: CHANGE,
+        },
+        OwnPanes {
+            kind: "pane.join",
+            on: |pane| AgentRequest::JoinPane {
+                pane: Some(pane),
+                beside: 1,
+                axis: SplitAxis::TopBottom,
+                focus: false,
+            },
+            own: 2,
+            made: AgentReply::Done,
             reason: CHANGE,
         },
     ]
@@ -376,7 +388,7 @@ fn missing_ids_read_like_a_persons_where_policy_answers_first() {
 
 /// Every targeted action request with a `None` target: those that aim at a
 /// pane, then those that aim at a window or a session.
-fn untargeted() -> ([AgentRequest; 5], [AgentRequest; 9]) {
+fn untargeted() -> ([AgentRequest; 6], [AgentRequest; 9]) {
     let panes = [
         AgentRequest::SelectPane {
             pane: None,
@@ -396,6 +408,12 @@ fn untargeted() -> ([AgentRequest; 5], [AgentRequest; 9]) {
             focus: false,
         },
         AgentRequest::KillPane { pane: None },
+        AgentRequest::JoinPane {
+            pane: None,
+            beside: 1,
+            axis: SplitAxis::LeftRight,
+            focus: false,
+        },
     ];
     let windows_and_sessions = [
         new_window_of(None, None),
