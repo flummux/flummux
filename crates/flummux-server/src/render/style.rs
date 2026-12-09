@@ -44,6 +44,8 @@ pub(crate) struct Look {
     pub(crate) lines: BorderLines,
     /// The highlight pulse.
     pub(crate) pulse: PulseOptions,
+    /// The style of the selection in copy mode.
+    pub(crate) mode: BorderStyle,
 }
 
 impl Default for Look {
@@ -56,6 +58,11 @@ impl Default for Look {
             },
             lines: BorderLines::Single,
             pulse: PulseOptions::default(),
+            mode: BorderStyle {
+                fg: Color::Indexed(0),
+                bg: Color::Indexed(3),
+                ..BorderStyle::PLAIN
+            },
         }
     }
 }
@@ -85,6 +92,7 @@ impl Look {
                 brightness: pulse_has(PulseEffect::Brightness),
                 highlight,
             },
+            mode: style("mode-style", &options.mode_style)?,
         })
     }
 }

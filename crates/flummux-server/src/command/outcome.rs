@@ -180,6 +180,18 @@ pub enum Outcome {
         /// either, and the buffer was kept, even with `-d`.
         typed: bool,
     },
+    /// A pane went into copy mode, or paged up in it.
+    CopyModeEntered,
+    /// A copy-mode command ran.
+    CopyModeActed {
+        /// The paste buffer a copy wrote; `None` when nothing was copied.
+        buffer: Option<String>,
+        /// Whether the copied text was queued for a client's host
+        /// clipboard.
+        clipboard: bool,
+        /// Whether copy mode ended.
+        left: bool,
+    },
 }
 
 /// A command the policy asks the user about, and the kinds it asks for, in
@@ -385,6 +397,9 @@ pub enum CommandError {
     /// A format could not be expanded.
     #[error(transparent)]
     Format(#[from] ExpandError),
+    /// A copy-mode command was run on a pane that is not in copy mode.
+    #[error("pane {0} is not in copy mode")]
+    NotInCopyMode(PaneId),
 }
 
 #[cfg(test)]

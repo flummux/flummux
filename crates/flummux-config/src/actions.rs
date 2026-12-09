@@ -231,6 +231,14 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
             false,
             &["w"],
         ),
+        Entry::new("copy-mode", None, "copy-mode", false, &["["]),
+        Entry::new(
+            "copy-mode",
+            Some("page-up"),
+            "copy-mode -u",
+            false,
+            &["PPage"],
+        ),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
@@ -325,6 +333,8 @@ fn variant_entries(
 }
 
 /// Turns the user's `[actions]` table into entries holding the user's keys.
+/// An action whose first entry has no variant takes a key there, or its
+/// variants as a table: `copy-mode` and `[actions.copy-mode] page-up`.
 pub(crate) fn user_entries(
     actions: &toml::Table,
     table: &[Entry],
@@ -340,7 +350,10 @@ pub(crate) fn user_entries(
                 ),
             ));
         };
-        if first.variant.is_some() {
+        let has_variants = table
+            .iter()
+            .any(|e| e.action == first.action && e.variant.is_some());
+        if first.variant.is_some() || (has_variants && value.is_table()) {
             out.extend(variant_entries(first.action, value, table)?);
             continue;
         }
@@ -367,12 +380,14 @@ mod tests {
 
     type Row = (String, Option<String>, bool);
 
+    /// The bindings `text` gives outside the built-in copy-mode tables.
     fn specs(text: &str) -> Vec<Row> {
         parse(text)
             .expect("parses")
             .bindings()
             .expect("resolves")
             .into_iter()
+            .filter(|s| !matches!(s.table, Table::CopyMode | Table::CopyModeVi))
             .map(|s| (s.key, s.command, s.repeat))
             .collect()
     }
@@ -400,11 +415,14 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 52);
+        let prefix: Vec<_> = all.iter().filter(|s| s.table == Table::Prefix).collect();
+        assert_eq!(prefix.len(), 54);
         assert!(
-            all.iter()
+            prefix
+                .iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
         );
+        assert!(all.iter().all(|s| !s.origin.is_user()));
         let mut expected: Vec<Row> = vec![
             row("c", "new-window", false),
             row("d", "detach-client", false),
@@ -453,6 +471,8 @@ mod tests {
             row("q", "display-panes", false),
             row("s", "choose-tree -s", false),
             row("w", "choose-tree -w", false),
+            row("[", "copy-mode", false),
+            row("PPage", "copy-mode -u", false),
             row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);
@@ -470,6 +490,21 @@ mod tests {
             "rename-session",
             false
         ));
+    }
+
+    #[test]
+    fn copy_mode_has_a_plain_key_and_a_page_up_variant() {
+        let list = specs("[actions.copy-mode]\npage-up = \"u\"");
+        assert!(has(&list, "u", "copy-mode -u", false));
+        assert!(has(&list, "[", "copy-mode", false));
+        assert!(!list.iter().any(|(k, ..)| k == "PPage"));
+        let list = specs("[actions]\ncopy-mode = \"y\"");
+        assert!(has(&list, "y", "copy-mode", false));
+        assert!(has(&list, "PPage", "copy-mode -u", false));
+        assert!(!list.iter().any(|(k, ..)| k == "["));
+        let (at, message) = invalid("[actions.copy-mode]\nnope = \"u\"");
+        assert_eq!(at, "[actions.copy-mode] nope");
+        assert!(message.contains("valid variants: page-up"), "{message}");
     }
 
     #[test]
@@ -548,7 +583,10 @@ mod tests {
             ]
         );
         assert_eq!(all[all.len() - 1].origin.to_string(), "[bindings] \"|\"");
-        let user_action = all.iter().rfind(|s| s.key == "w").expect("bound");
+        let user_action = all
+            .iter()
+            .rfind(|s| s.table == Table::Prefix && s.key == "w")
+            .expect("bound");
         assert_eq!(user_action.origin.to_string(), "[actions] new-window");
     }
 

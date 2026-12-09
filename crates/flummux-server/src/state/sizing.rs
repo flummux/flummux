@@ -33,6 +33,9 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
     }
     pane.size = size;
     pane.screen.resize(size);
+    if let Some(copy) = &mut pane.copy {
+        copy.fit(size.rows);
+    }
     if !pane.screen.sync_open() {
         pane.sync_since = None;
     }

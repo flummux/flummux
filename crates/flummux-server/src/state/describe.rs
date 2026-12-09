@@ -265,6 +265,23 @@ fn arguments(cmd: &Command) -> Option<String> {
         }
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
+        Command::EnterCopyMode {
+            page_up,
+            exit_at_bottom,
+            ..
+        } => {
+            let up = if *page_up { " -u" } else { "" };
+            let exit = if *exit_at_bottom { " -e" } else { "" };
+            format!(": copy-mode{up}{exit}")
+        }
+        Command::CopyModeAction { action, count, .. } => {
+            let repeat = if *count > 1 {
+                format!(" -N {count}")
+            } else {
+                String::new()
+            };
+            format!(": send-keys -X {}{repeat}", action.name())
+        }
         _ => return buffer_detail(cmd),
     };
     Some(text)

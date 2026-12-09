@@ -428,7 +428,9 @@ impl State {
     /// [`Command::PasteBuffer`] `buffer.read` on the buffer it types, and
     /// `buffer.write` on it too when it deletes it. A paste with no buffer
     /// named and none to paste types nothing, so needs neither; a named
-    /// buffer that does not exist is a person's.
+    /// buffer that does not exist is a person's. A copy-mode copy needs
+    /// what a `set-buffer` of its text into a new automatic buffer, or
+    /// appended to the newest, needs.
     fn buffer_side_checks(&self, cmd: &Command) -> Vec<(CommandKind, Option<PaneOwner>)> {
         match cmd {
             Command::SetBuffer {
@@ -444,6 +446,21 @@ impl State {
                 if *delete {
                     checks.push((CommandKind::BufferWrite, owner));
                 }
+                checks
+            }
+            Command::CopyModeAction {
+                action, clipboard, ..
+            } => {
+                let Some(what) = action.copies() else {
+                    return Vec::new();
+                };
+                let owner = self.writer_of(None).filter(|_| what.append());
+                let mut checks = vec![(CommandKind::BufferWrite, Some(PaneOwner(owner)))];
+                checks.extend(self.buffer_side_checks(&Command::copy(
+                    *clipboard,
+                    String::new(),
+                    what.append(),
+                )));
                 checks
             }
             _ => Vec::new(),

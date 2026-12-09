@@ -10,6 +10,7 @@ use crate::grid::{self, Grid, History, Row};
 use crate::modes::DecModes;
 use crate::reflow;
 use crate::rename::NameString;
+use crate::scrollback::Scrollback;
 use crate::sync::Frozen;
 
 mod feed;
@@ -499,6 +500,27 @@ impl Terminal {
             visible: cursor.visible && self.view().1 == 0,
             ..cursor
         }
+    }
+
+    /// A frozen copy of the lines: the history, unless the alternate screen
+    /// is on show, followed by the live screen (never the view held for a
+    /// synchronized update), with the live cursor. Later output, eviction
+    /// from history and clears do not change it.
+    #[must_use]
+    pub fn scrollback(&self) -> Scrollback {
+        let emu = &self.emu;
+        let history = if emu.modes.alt_screen {
+            None
+        } else {
+            Some(emu.history.rows().iter().cloned())
+        };
+        let cursor = emu.cursor_shown();
+        Scrollback::new(
+            history.into_iter().flatten(),
+            emu.grid.shared_rows(),
+            emu.grid.cols(),
+            (cursor.row, cursor.col),
+        )
     }
 
     /// The modes the program has set.

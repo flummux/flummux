@@ -1,0 +1,290 @@
+//! Copy mode: a cursor and a selection over a frozen copy of a pane's lines.
+//!
+//! Positions are lines of the copy, numbered from its oldest line of
+//! history, and columns. The copy never changes, so a position stays on its
+//! character whatever the pane's program writes meanwhile.
+
+mod action;
+mod motion;
+mod select;
+#[cfg(test)]
+mod tests;
+mod text;
+mod words;
+
+use std::ops::Range;
+
+use flummux_config::ModeKeys;
+use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
+
+pub(crate) use action::Acted;
+pub use action::{AfterCopy, CopyAction, CopySource, CopyWhat, RectChange};
+pub use motion::Motion;
+pub(crate) use select::Selection;
+
+use self::select::Span;
+use crate::render::BorderStyle;
+use crate::screen::{FrozenLines, Snapshot};
+
+/// A place in the copy: a line, numbered from the oldest line of history,
+/// and a column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Pos {
+    /// The line.
+    pub(crate) line: usize,
+    /// The column.
+    pub(crate) col: u16,
+}
+
+/// What a copy-mode step needs to know besides the copy.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ctx<'a> {
+    /// The pane's rows: the height of the view.
+    pub(crate) rows: u16,
+    /// Which keys are in use, which decides where the cursor may rest.
+    pub(crate) keys: ModeKeys,
+    /// The characters that end a word.
+    pub(crate) separators: &'a str,
+}
+
+/// A pane in copy mode: the frozen copy, the view onto it and the cursor.
+#[derive(Debug, Clone)]
+pub(crate) struct CopyMode {
+    lines: FrozenLines,
+    /// The copy's line on the view's top row.
+    top: usize,
+    cursor: Pos,
+    selection: Option<Selection>,
+    rect: bool,
+    exit_at_bottom: bool,
+}
+
+/// Whether `cell` shows nothing: a space, a tab's blank or an empty cell.
+/// The right half of a wide character belongs to its left half, so it is
+/// not blank.
+fn is_blank(cell: &Cell) -> bool {
+    cell.width != CellWidth::WideSpacer && matches!(cell.ch, ' ' | '\t' | '\0')
+}
+
+impl CopyMode {
+    /// Copy mode over `lines` on a pane of `rows` rows, its view `offset`
+    /// lines back from the bottom. At the bottom the cursor is where the
+    /// pane's was; further back it is on the view's last row, at column 0.
+    /// With `exit_at_bottom`, moving the view back to the bottom ends it.
+    pub(crate) fn new(
+        lines: FrozenLines,
+        offset: usize,
+        rows: u16,
+        exit_at_bottom: bool,
+    ) -> CopyMode {
+        let max_top = lines.len().saturating_sub(usize::from(rows));
+        let top = max_top - offset.min(max_top);
+        let cursor = if top == max_top {
+            let (line, col) = lines.cursor();
+            Pos { line, col }
+        } else {
+            Pos {
+                line: top + usize::from(rows) - 1,
+                col: 0,
+            }
+        };
+        let mut copy = CopyMode {
+            lines,
+            top,
+            cursor,
+            selection: None,
+            rect: false,
+            exit_at_bottom,
+        };
+        copy.cursor = copy.clamped(copy.cursor, None);
+        copy.fit(rows);
+        copy
+    }
+
+    /// The cursor.
+    #[cfg(test)]
+    pub(crate) fn cursor(&self) -> Pos {
+        self.cursor
+    }
+
+    /// The copy's line on the view's top row.
+    #[cfg(test)]
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
+    /// The numbers of the scroll marker: how many lines the view is back
+    /// from the bottom, and the most it can be back.
+    pub(crate) fn position(&self, rows: u16) -> (usize, usize) {
+        let max_top = self.max_top(rows);
+        (max_top.saturating_sub(self.top), max_top)
+    }
+
+    /// Whether the view is at the bottom of the copy.
+    pub(crate) fn at_bottom(&self, rows: u16) -> bool {
+        self.top >= self.max_top(rows)
+    }
+
+    /// Whether moving the view back to the bottom ends copy mode.
+    pub(crate) fn exit_at_bottom(&self) -> bool {
+        self.exit_at_bottom
+    }
+
+    /// Moves the cursor to `pos`, kept within the copy and where the cursor
+    /// may rest, and moves the view as little as needed to show it.
+    pub(crate) fn move_to(&mut self, pos: Pos, ctx: &Ctx<'_>) {
+        self.cursor = self.clamped(pos, Some(ctx.keys));
+        self.fit(ctx.rows);
+    }
+
+    /// Moves the view's top as little as needed for the cursor's line to
+    /// show on a view of `rows` rows, with no blank rows below the copy's
+    /// end: after a move, or after the pane is resized.
+    pub(crate) fn fit(&mut self, rows: u16) {
+        let rows = usize::from(rows.max(1));
+        self.top = self.top.min(self.max_top_rows(rows));
+        if self.cursor.line < self.top {
+            self.top = self.cursor.line;
+        } else if self.cursor.line >= self.top + rows {
+            self.top = self.cursor.line + 1 - rows;
+        }
+    }
+
+    /// The view as a pane of `size` shows it: each row cut or padded to the
+    /// pane's width, the selection under `keys` drawn in `style`, and the
+    /// cursor, drawn only where the pane shows it. A cursor resting past
+    /// the copy's last column is drawn on that column.
+    pub(crate) fn snapshot(
+        &self,
+        size: Size,
+        modes: TermModes,
+        style: &BorderStyle,
+        keys: ModeKeys,
+    ) -> Snapshot {
+        let cols = usize::from(size.cols);
+        let span = self.span(keys);
+        let mut cells = Vec::with_capacity(size.area());
+        for row in 0..usize::from(size.rows) {
+            let line = self.top + row;
+            let shown = self.lines.cells(line);
+            let shown = &shown[..shown.len().min(cols)];
+            let start = cells.len();
+            cells.extend_from_slice(shown);
+            cells.resize(start + cols, Cell::blank());
+            if let Some(last) = cells.last_mut().filter(|c| c.width == CellWidth::Wide) {
+                *last = Cell::blank();
+            }
+            if let Some(span) = &span {
+                self.paint(&mut cells[start..], line, span, style);
+            }
+        }
+        let row = self.cursor.line.checked_sub(self.top);
+        let row = row.and_then(|row| u16::try_from(row).ok());
+        let row = row.filter(|&row| row < size.rows);
+        let col = self.cursor.col.min(self.lines.cols().saturating_sub(1));
+        Snapshot {
+            size,
+            cells,
+            cursor: Cursor {
+                row: row.unwrap_or(0),
+                col,
+                visible: row.is_some() && col < size.cols,
+            },
+            modes,
+        }
+    }
+
+    /// Draws the cells of `row`, line `line` of the copy, that `span`
+    /// selects in `style`. The right half of a wide character goes with its
+    /// left half.
+    fn paint(&self, row: &mut [Cell], line: usize, span: &Span, style: &BorderStyle) {
+        for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
+            let col = self.off_spacer(line, col);
+            if span.contains(Pos { line, col }) {
+                cell.fg = style.fg;
+                cell.bg = style.bg;
+                cell.attrs = style.attrs;
+            }
+        }
+    }
+
+    /// The highest top: the view's top when it is at the bottom.
+    fn max_top(&self, rows: u16) -> usize {
+        self.max_top_rows(usize::from(rows))
+    }
+
+    fn max_top_rows(&self, rows: usize) -> usize {
+        self.lines.len().saturating_sub(rows)
+    }
+
+    /// The copy's last line.
+    fn last_line(&self) -> usize {
+        self.lines.len().saturating_sub(1)
+    }
+
+    /// The columns of `line` up to the end of its text: just past its last
+    /// cell that is not blank.
+    fn text_len(&self, line: usize) -> u16 {
+        let cells = self.lines.cells(line);
+        let len = cells
+            .iter()
+            .rposition(|c| !is_blank(c))
+            .map_or(0, |i| i + 1);
+        u16::try_from(len).unwrap_or(u16::MAX)
+    }
+
+    /// The last column the cursor may rest on in `line`: on the last
+    /// character under vi keys, one past it under emacs keys. Past the
+    /// copy's last column only under emacs keys on a line its text fills
+    /// that does not wrap, so the line's last character can be selected:
+    /// on a row that wraps, the next row's start is that place.
+    fn last_col(&self, line: usize, keys: ModeKeys) -> u16 {
+        let len = self.text_len(line);
+        let cols = self.lines.cols();
+        match keys {
+            ModeKeys::Vi => len.saturating_sub(1),
+            ModeKeys::Emacs if self.lines.wraps(line) => len.min(cols.saturating_sub(1)),
+            ModeKeys::Emacs => len.min(cols),
+        }
+    }
+
+    /// `col` moved off the right half of a wide character onto its left.
+    fn off_spacer(&self, line: usize, col: u16) -> u16 {
+        let cells = self.lines.cells(line);
+        let on_spacer = cells
+            .get(usize::from(col))
+            .is_some_and(|c| c.width == CellWidth::WideSpacer);
+        if on_spacer {
+            col.saturating_sub(1)
+        } else {
+            col
+        }
+    }
+
+    /// `pos` kept within the copy, off the right half of a wide character,
+    /// and, given the keys, no further right than the cursor may rest.
+    fn clamped(&self, pos: Pos, keys: Option<ModeKeys>) -> Pos {
+        let line = pos.line.min(self.last_line());
+        let last = keys.map_or(self.lines.cols().saturating_sub(1), |keys| {
+            self.last_col(line, keys)
+        });
+        Pos {
+            line,
+            col: self.off_spacer(line, pos.col.min(last)),
+        }
+    }
+
+    /// The lines of the logical line `line` is on: the run of lines joined
+    /// by wrapping.
+    fn logical(&self, line: usize) -> Range<usize> {
+        let mut start = line.min(self.last_line());
+        while start > 0 && self.lines.wraps(start - 1) {
+            start -= 1;
+        }
+        let mut end = line.min(self.last_line());
+        while end < self.last_line() && self.lines.wraps(end) {
+            end += 1;
+        }
+        start..end + 1
+    }
+}

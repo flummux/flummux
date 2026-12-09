@@ -224,7 +224,8 @@ impl State {
         }
     }
 
-    /// Where the wheel is routed: to the program under the pointer if it
+    /// Where the wheel is routed: into the copy view of a pane in copy
+    /// mode; else to the program under the pointer if it
     /// asked for the mouse; else, on the alternate screen, as arrow keys
     /// (which is how full-screen programs without mouse support are
     /// scrolled) unless the program reset alternate scroll (1007), when it
@@ -233,6 +234,16 @@ impl State {
         let Hit::Pane(pane, _) = self.hit(focus, &event) else {
             return;
         };
+        let back = event.kind == MouseKind::WheelUp;
+        let lines = i32::from(WHEEL_LINES);
+        let scroll = Command::ScrollPane {
+            pane,
+            lines: if back { lines } else { -lines },
+        };
+        if self.in_copy_mode(pane) {
+            self.mouse_command(client, scroll);
+            return;
+        }
         let Some(modes) = self.pane_input_modes(pane) else {
             return;
         };
@@ -240,7 +251,6 @@ impl State {
             self.forward_mouse(client, focus, pane, event);
             return;
         }
-        let back = event.kind == MouseKind::WheelUp;
         let command = if modes.alt_screen {
             if !modes.alternate_scroll {
                 return;
@@ -251,11 +261,7 @@ impl State {
                 typed: false,
             }
         } else {
-            let lines = i32::from(WHEEL_LINES);
-            Command::ScrollPane {
-                pane,
-                lines: if back { lines } else { -lines },
-            }
+            scroll
         };
         self.mouse_command(client, command);
     }
@@ -264,6 +270,9 @@ impl State {
     /// that kind, with the pointer placed inside the pane. A pane that is no
     /// longer on show ends the grab on it.
     fn forward_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
+        if self.in_copy_mode(pane) {
+            return;
+        }
         let rect = self.focused_window(focus).and_then(|window| {
             let shown = window.visible_rects();
             shown
@@ -672,6 +681,40 @@ mod tests {
         h.mouse(MouseKind::WheelUp, 50, 5);
         assert_eq!(h.typed(1), [b"\x1b[<64;10;6M".to_vec()]);
         assert_eq!(scrolled(&h, 1), 0, "the app scrolls, not flummux");
+    }
+
+    /// Puts `%1` in copy mode, once its program has asked for the mouse.
+    fn copy_mode_over_a_program_that_wants_the_mouse(h: &mut Harness) {
+        h.print_lines(1, 60);
+        h.wants_mouse(P1);
+        let enter = Command::EnterCopyMode {
+            pane: P1,
+            page_up: false,
+            exit_at_bottom: false,
+        };
+        h.run(human(1), enter).unwrap();
+        h.typed(1);
+    }
+
+    #[test]
+    fn wheel_over_a_pane_in_copy_mode_scrolls_the_copy_even_when_the_program_wants_the_mouse() {
+        let (mut h, _rx) = side_by_side();
+        copy_mode_over_a_program_that_wants_the_mouse(&mut h);
+        h.mouse(MouseKind::WheelUp, 50, 5);
+        let pane = h.pane(1);
+        assert_eq!(pane.copy.as_ref().unwrap().position(pane.size.rows).0, 3);
+        assert_eq!(h.typed(1), nothing());
+    }
+
+    #[test]
+    fn no_mouse_report_reaches_a_pane_in_copy_mode() {
+        let (mut h, _rx) = side_by_side();
+        copy_mode_over_a_program_that_wants_the_mouse(&mut h);
+        h.mouse(PRESS, 50, 5);
+        h.mouse(DRAG, 51, 5);
+        h.mouse(RELEASE, 51, 5);
+        assert_eq!(h.typed(1), nothing());
+        assert_eq!(h.focus_of(0).0, P1, "the click still selects the pane");
     }
 
     #[test]

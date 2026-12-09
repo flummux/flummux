@@ -5,7 +5,7 @@ use std::ops::Range;
 use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
-use super::{Fed, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
+use super::{Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
 
 /// The most bytes of a title a pane keeps.
 #[cfg(test)]
@@ -121,6 +121,10 @@ impl Screen for TermScreen {
 
     fn release_sync(&mut self) {
         self.term.release_sync();
+    }
+
+    fn freeze(&self) -> FrozenLines {
+        FrozenLines::new(self.term.scrollback())
     }
 
     fn title(&self) -> &str {

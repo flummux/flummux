@@ -112,8 +112,9 @@ command_kinds! {
     KillPane => "pane.kill", OwnPanes;
     /// [`Command::BreakPane`].
     BreakPane => "pane.break", OwnPanes;
-    /// [`Command::ScrollPane`].
-    ScrollPane => "pane.scroll", OwnPanes;
+    /// [`Command::ScrollPane`], and copy mode: [`Command::EnterCopyMode`]
+    /// and [`Command::CopyModeAction`].
+    ScrollPane(ScrollPane, EnterCopyMode, CopyModeAction) => "pane.scroll", OwnPanes;
     /// Drawing on a client's screen: [`Command::DisplayMessage`],
     /// [`Command::DisplayPanes`] and [`Command::ChooseTree`].
     DisplayMessage(DisplayMessage, DisplayPanes, ChooseTree) => "client.message", Dangerous;
@@ -290,6 +291,33 @@ mod tests {
         ];
         for (command, kind) in cases {
             assert_eq!(command.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn copy_mode_is_scrolling_a_pane() {
+        let cases = [
+            (
+                Command::EnterCopyMode {
+                    pane: PaneId(0),
+                    page_up: false,
+                    exit_at_bottom: false,
+                },
+                CommandKind::ScrollPane,
+            ),
+            (
+                Command::CopyModeAction {
+                    pane: PaneId(0),
+                    action: crate::copy::CopyAction::Cancel,
+                    count: 1,
+                    clipboard: None,
+                },
+                CommandKind::ScrollPane,
+            ),
+        ];
+        for (command, kind) in cases {
+            assert_eq!(command.kind(), kind, "{command:?}");
+            assert_eq!(kind.to_string(), "pane.scroll");
         }
     }
 
@@ -530,7 +558,7 @@ mod tests {
                 CommandKind::SendInput,
             ),
             (
-                Command::copy(ClientId(1), "x".into()),
+                Command::copy(Some(ClientId(1)), "x".into(), false),
                 CommandKind::BufferWrite,
             ),
         ];
@@ -543,7 +571,7 @@ mod tests {
     #[test]
     fn copy_is_a_new_automatic_buffer_for_the_clipboard() {
         assert_eq!(
-            Command::copy(ClientId(4), "yank".into()),
+            Command::copy(Some(ClientId(4)), "yank".into(), false),
             Command::SetBuffer {
                 name: None,
                 text: "yank".into(),

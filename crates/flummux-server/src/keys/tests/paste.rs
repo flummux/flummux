@@ -46,7 +46,7 @@ fn forwarded(actions: &[InputAction]) -> Vec<u8> {
 }
 
 /// Bytes of a paste that hold its start bracket.
-fn pasted(bytes: &[u8]) -> InputAction {
+pub(super) fn pasted(bytes: &[u8]) -> InputAction {
     InputAction::Paste {
         bytes: bytes.to_vec(),
         starts: true,

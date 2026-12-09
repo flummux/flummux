@@ -328,6 +328,49 @@ fn rows_joining() -> Vec<Row> {
     ]
 }
 
+fn rows_copy_mode() -> Vec<Row> {
+    vec![
+        (
+            Command::EnterCopyMode {
+                pane: P0,
+                page_up: false,
+                exit_at_bottom: false,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): copy-mode",
+        ),
+        (
+            Command::EnterCopyMode {
+                pane: P1,
+                page_up: true,
+                exit_at_bottom: true,
+            },
+            vec![],
+            "scroll-pane %1 (vim): copy-mode -u -e",
+        ),
+        (
+            Command::CopyModeAction {
+                pane: P0,
+                action: crate::copy::CopyAction::Move(crate::copy::Motion::CursorUp),
+                count: 3,
+                clipboard: None,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X cursor-up -N 3",
+        ),
+        (
+            Command::CopyModeAction {
+                pane: P0,
+                action: crate::copy::CopyAction::from_name("copy-selection").unwrap(),
+                count: 1,
+                clipboard: None,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X copy-selection",
+        ),
+    ]
+}
+
 fn rows_acting() -> Vec<Row> {
     let (client, session, window) = (ClientId(3), SessionId(0), WindowId(0));
     vec![
@@ -689,6 +732,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_selecting_panes(),
         rows_moving(),
         rows_joining(),
+        rows_copy_mode(),
         rows_acting(),
         rows_reading(),
         rows_waiting(),

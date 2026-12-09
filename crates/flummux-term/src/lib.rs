@@ -21,6 +21,7 @@ mod print;
 mod reflow;
 mod rename;
 mod reply;
+mod scrollback;
 mod sgr;
 mod sync;
 mod terminal;
@@ -30,6 +31,7 @@ mod title;
 mod utf8;
 mod width;
 
+pub use scrollback::Scrollback;
 pub use terminal::{Config, Cursor, Fed, Modes, MouseMode, Size, Terminal};
 pub use title::MAX_TITLE_BYTES;
 pub use width::char_width;

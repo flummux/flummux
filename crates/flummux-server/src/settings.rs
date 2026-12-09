@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use flummux_config::{
-    BellAction, Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard, VisualBell,
+    BellAction, Config, ConfigError, ConfigSource, ModeKeys, RemainOnExit, SetClipboard, VisualBell,
 };
 use flummux_protocol::Color;
 
@@ -33,6 +33,9 @@ const MAX_HISTORY_LIMIT: u32 = 1_000_000;
 /// The highest `buffer-limit`. Each buffer holds at most 1 MiB, so this bounds
 /// the automatic buffers to about a gigabyte.
 pub(crate) const MAX_BUFFER_LIMIT: u32 = 1000;
+
+/// The most bytes `word-separators` may hold.
+pub(crate) const MAX_WORD_SEPARATORS: usize = 256;
 
 /// Why a setting cannot be used, and where in the configuration it was set.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,6 +75,15 @@ pub(crate) struct BufferOptions {
     pub(crate) limit: usize,
     /// Who may set the host terminal's clipboard.
     pub(crate) clipboard: SetClipboard,
+}
+
+/// How copy mode reads keys and words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CopyOptions {
+    /// Which table a pane in copy mode looks keys up in.
+    pub(crate) keys: ModeKeys,
+    /// The characters that end a word for the word movements.
+    pub(crate) separators: String,
 }
 
 /// What new panes run and the terminal they see.
@@ -152,6 +164,8 @@ pub struct ServerConfig {
     pub(crate) picker: PickerOptions,
     /// How sessions are sized.
     pub(crate) sizing: Sizing,
+    /// How copy mode reads keys and words.
+    pub(crate) copy: CopyOptions,
 }
 
 impl ServerConfig {
@@ -221,6 +235,7 @@ impl ServerConfig {
             },
             picker: picker_options(options)?,
             sizing: size::sizing(options)?,
+            copy: copy_options(options)?,
         })
     }
 
@@ -360,6 +375,20 @@ fn picker_options(options: &flummux_config::Options) -> Result<PickerOptions, Se
     })
 }
 
+/// How copy mode reads keys and words, with `word-separators` checked.
+fn copy_options(options: &flummux_config::Options) -> Result<CopyOptions, SettingsError> {
+    if options.word_separators.len() > MAX_WORD_SEPARATORS {
+        return Err(SettingsError::option(
+            "word-separators",
+            format!("at most {MAX_WORD_SEPARATORS} bytes"),
+        ));
+    }
+    Ok(CopyOptions {
+        keys: options.mode_keys,
+        separators: options.word_separators.clone(),
+    })
+}
+
 /// The command and `TERM` new panes get, and whether they stay once their
 /// process exits.
 fn pane_defaults(
@@ -416,7 +445,8 @@ fn main_pane(options: &flummux_config::Options) -> Result<MainPane, SettingsErro
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::{Config, ConfigSource, Options, PulseEffect, SetClipboard};
+    use flummux_config::{Config, ConfigSource, ModeKeys, Options, PulseEffect, SetClipboard};
+    use flummux_protocol::Color;
 
     use std::time::Duration;
 
@@ -707,6 +737,43 @@ mod tests {
         assert_eq!(config.buffers.clipboard, SetClipboard::External);
         let off = resolve_with(|o| o.set_clipboard = SetClipboard::Off).unwrap();
         assert_eq!(off.buffers.clipboard, SetClipboard::Off);
+    }
+
+    #[test]
+    fn copy_options_are_resolved_and_checked() {
+        let cfg = resolve_with(|o| {
+            o.mode_keys = ModeKeys::Vi;
+            o.word_separators = " -".into();
+        })
+        .unwrap();
+        assert_eq!(cfg.copy.keys, ModeKeys::Vi);
+        assert_eq!(cfg.copy.separators, " -");
+        assert_eq!(
+            resolve_with(|o| o.word_separators = "-".repeat(256))
+                .unwrap()
+                .copy
+                .separators
+                .len(),
+            256
+        );
+        let err = resolve_with(|o| o.word_separators = "-".repeat(257)).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("word-separators: at most 256 bytes"),
+            "{err}"
+        );
+        let err = resolve_with(|o| o.mode_style = "bg=nope".into()).unwrap_err();
+        assert!(err.to_string().contains("mode-style"), "{err}");
+    }
+
+    #[test]
+    fn the_default_mode_style_is_black_on_yellow() {
+        let cfg = resolve_with(|_| {}).unwrap();
+        assert_eq!(cfg.look.mode, Look::default().mode);
+        assert_eq!(
+            (cfg.look.mode.fg, cfg.look.mode.bg),
+            (Color::Indexed(0), Color::Indexed(3))
+        );
     }
 
     #[test]

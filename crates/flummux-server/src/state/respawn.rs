@@ -71,7 +71,7 @@ impl State {
     }
 
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
-    /// at the pane's size, with a new handle. Output of the old process not
+    /// at the pane's size, out of copy mode, with a new handle. Output of the old process not
     /// yet fed is dropped, so none of it reaches the new screen, and a
     /// button held in the pane is let go, so the new program hears no drag
     /// or release of a press it never had.
@@ -90,6 +90,7 @@ impl State {
         let (handle, io) = PaneHandle::starting(found.size, backlog);
         found.handle = handle;
         found.screen = new_screen(found.size, history);
+        found.copy = None;
         found.sync_since = None;
         found.life = Life::Live;
         found.starting = true;
@@ -205,11 +206,18 @@ mod tests {
         (spec.argv, spec.cwd)
     }
 
-    #[test]
-    fn respawning_a_dead_pane_runs_its_command_again() {
-        let (mut h, _rx) = viewing_remaining("on", "");
+    /// A client viewing `%0`, whose program wrote `old` and exited, kept
+    /// by `remain-on-exit`.
+    fn dead_p0() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_remaining("on", "");
         h.state.pane_output(P0, b"old");
         assert!(!h.state.process_exited(P0, PaneExit::Status(1)));
+        (h, rx)
+    }
+
+    #[test]
+    fn respawning_a_dead_pane_runs_its_command_again() {
+        let (mut h, _rx) = dead_p0();
         let respawned = h.run(human(1), respawn(P0, false));
         assert_eq!(respawned.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
         assert_eq!(spawns(&h), 2);
@@ -220,6 +228,20 @@ mod tests {
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
         assert!(blank(&h, 0), "a fresh screen, without the dead line");
         assert_runs(&h, 0);
+    }
+
+    #[test]
+    fn respawning_a_pane_in_copy_mode_ends_copy_mode() {
+        let (mut h, _rx) = dead_p0();
+        let enter = Command::EnterCopyMode {
+            pane: P0,
+            page_up: false,
+            exit_at_bottom: false,
+        };
+        assert!(h.run(human(1), enter).is_ok());
+        assert!(h.pane(0).copy.is_some());
+        assert!(h.run(human(1), respawn(P0, false)).is_ok());
+        assert!(h.pane(0).copy.is_none(), "the old text is not left to copy");
     }
 
     #[test]

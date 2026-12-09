@@ -63,9 +63,19 @@ impl Row {
     /// Whether the row continues on the next: its last cell wrapped.
     #[cfg(test)]
     pub(crate) fn wraps(&self) -> bool {
+        self.last_has(End::Wrap)
+    }
+
+    /// Whether the row's last cell is padding, left for a wide character
+    /// that starts the next row.
+    pub(crate) fn pads_last(&self) -> bool {
+        self.last_has(End::Padding)
+    }
+
+    fn last_has(&self, end: End) -> bool {
         let last = self.cells.len().checked_sub(1);
         let last = last.and_then(|col| u16::try_from(col).ok());
-        last.is_some_and(|col| self.has(col, End::Wrap))
+        last.is_some_and(|col| self.has(col, end))
     }
 
     /// Whether cell `col` carries `end`.
@@ -327,6 +337,11 @@ impl Grid {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
+    }
+
+    /// The rows, top first, each shared rather than copied.
+    pub(crate) fn shared_rows(&self) -> impl Iterator<Item = Arc<Row>> + '_ {
+        self.rows.iter().cloned()
     }
 
     /// Takes every row out, top first, leaving the screen empty.

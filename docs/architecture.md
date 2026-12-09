@@ -103,7 +103,32 @@ whose binding can change what takes the keys after it
 acts on the keys so far, then decodes the rest under the table the client is
 then in, so the key after `C-b r` in one read is read in the table `r` entered,
 and the keys after `C-b s` reach the tree it opened.
-Copy mode's tables will join the same mechanism.
+Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
+client's active pane is in copy mode, `State::base_table` makes the one
+`mode-keys` picks the decoder's **base table** (the root table while a box is
+shown, since a box takes keys before any binding; a `choose-tree` tree is a
+box, and its keys-only decoding makes every key typed without the prefix a
+root key for it, so it comes before the copy table of the pane under it),
+which takes the place of
+the root table: every byte is decoded, a key it does not bind is dropped rather
+than typed, the prefix still wins, and a repeat window
+falls back to it (a one-shot table does not: its unbound key does nothing). The base is set at the start of each decode, and every
+copy-mode command counts for `changes_key_table`, so a read stops after a key
+that enters or leaves copy mode. A change made by anything else in the middle
+of a read is not seen by the rest of it (issue #178).
+A new base takes effect only between sequences, so every byte is read in the
+table its sequence began in. A key begun in the old base ends there. A start
+bracket begun under the root table, whose bytes were forwarded as they came,
+keeps the root table until it completes, when the pane has it whole (typed,
+then pasted), or a byte breaks it off; that byte is the first read in the new
+base. A bracket held because its `ESC` was a key has reached nothing, so it
+goes whole to the pane as a paste or, once given back, is decoded as if typed
+then, in the base in force and in the state each byte leaves, and can no
+longer complete. A bracket whose bytes
+were read as keys of a copy table is over when that key ends. The cost: copy
+mode entered by a command (the command line, MCP) while the client's latest
+input is the forwarded start of a bracket, most often a lone Escape, leaves
+the bytes that carry that bracket on to the program.
 
 ## Workspace layout
 
@@ -174,7 +199,13 @@ history, cost O(history). The server
 wraps it in an internal `Screen` trait: **no `vte` type appears outside
 `flummux-term`, and no `flummux-term` type outside the server's `screen`
 module**. The renderer and `capture-pane` (from the command line or an agent)
-go through `Screen`, and copy mode will.
+go through `Screen`, and so does copy mode, through `Screen::freeze`: a frozen
+copy of the history and screen (`FrozenLines`, wrapping `flummux-term`'s
+`Scrollback`) whose rows are shared with the terminal through `Arc` until the
+terminal writes to one. Copy mode's own logic, in the server's `copy` module,
+sees only `FrozenLines` and protocol cells. Positions in it are lines of the
+copy, so a selection stays on its text whatever the pane prints, evicts or
+clears, and a resize does not reflow it.
 
 `flummux-term` replaced `alacritty_terminal`. Golden files, written from
 alacritty before it was removed, pin the behaviour they shared; the places
@@ -575,7 +606,7 @@ its write and cannot be joined; the client restores the terminal's termios
 state and exits, and the thread ends with the process.
 
 **The host clipboard.** Setting the clipboard of the terminal a client runs in
-(`set-buffer -w`, and later copy mode) is one server message,
+(`set-buffer -w`, and copy mode) is one server message,
 `SetClipboard { text }`, sent only to an attached client, with at most a paste
 buffer's 1 MiB of text. The server sends text, never escape sequences: the
 client encodes it as OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`, base64 written by
@@ -586,8 +617,10 @@ cause one: a person's command unless it is `off`, an agent's only with the
 dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
 under `on`. That last path is not a `Command`: like a title, it is a pane's
 output, with no actor, and the option is its only policy. Copy mode hands its
-text to `Command::copy`, which makes a new automatic buffer and sends it to
-the copying client.
+text to `Command::copy`, which makes a new automatic buffer (or, for an
+append, adds to the newest one) and sends it to the clipboard of the client
+the copy was made from: the person's own, or from the command line the
+session's latest client.
 
 ### Layouts: tmux's presets as chains of the binary tree
 

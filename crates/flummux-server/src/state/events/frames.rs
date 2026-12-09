@@ -3,12 +3,13 @@
 
 use std::collections::HashMap;
 
-use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
+use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Session, SessionId};
 use crate::outbox::FrameDelivery;
 use crate::render::{
     Look, Numbered, PaneView, Panel, Pulse, View, compose_window, diff, fit_window, overlay_float,
     overlay_message, overlay_pane_numbers,
 };
+use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
 use crate::state::State;
 
@@ -63,11 +64,11 @@ impl State {
             if id == window.active {
                 active = panes.len();
             }
-            let (offset, history) = pane.screen.scroll_position();
+            let (snapshot, scroll) = self.pane_shown(pane);
             panes.push(PaneView {
                 rect,
-                snapshot: pane.screen.snapshot(),
-                scroll: (offset > 0).then_some((offset, history)),
+                snapshot,
+                scroll,
                 border: pane.highlight_age(self.tick).map(|age| Pulse {
                     options: self.config.look.pulse,
                     age,
@@ -80,6 +81,21 @@ impl State {
             active,
             size: window.layout.size(),
         })
+    }
+
+    /// What `pane` shows and its scroll marker: in copy mode, the copy with
+    /// its selection and cursor and a marker even at the bottom; otherwise
+    /// the live screen, with a marker only when scrolled back.
+    fn pane_shown(&self, pane: &Pane) -> (Snapshot, Option<(usize, usize)>) {
+        if let Some(copy) = &pane.copy {
+            let modes = pane.screen.pane_modes().term;
+            let (look, keys) = (&self.config.look, self.config.copy.keys);
+            let snapshot = copy.snapshot(pane.size, modes, &look.mode, keys);
+            return (snapshot, Some(copy.position(pane.size.rows)));
+        }
+        let (offset, history) = pane.screen.scroll_position();
+        let scroll = (offset > 0).then_some((offset, history));
+        (pane.screen.snapshot(), scroll)
     }
 
     /// The panes on show in `session`'s active window, only the zoomed pane

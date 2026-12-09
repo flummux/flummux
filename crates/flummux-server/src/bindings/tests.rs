@@ -104,6 +104,18 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
+    assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
+    for (key, bound) in keys.table(TableId::PREFIX) {
+        let resizes = matches!(bound.binding, Binding::ResizePane(..));
+        assert_eq!(bound.repeat, resizes, "{key:?}");
+    }
+    assert_eq!(keys.repeat_time, Duration::from_millis(500));
+    assert_eq!(keys.escape_time(), Duration::from_millis(10));
+}
+
+#[test]
+fn defaults_open_trees_and_copy_mode() {
+    let keys = KeyTable::defaults();
     for (key, collapsed) in [("s", Collapsed::Sessions), ("w", Collapsed::Windows)] {
         let tree = bound(&keys, key);
         assert!(
@@ -111,13 +123,14 @@ fn defaults_match_m2() {
             "{key}: {tree:?}"
         );
     }
-    assert_eq!(keys.len(), 52, "no bindings beyond the defaults");
-    for (key, bound) in keys.table(TableId::PREFIX) {
-        let resizes = matches!(bound.binding, Binding::ResizePane(..));
-        assert_eq!(bound.repeat, resizes, "{key:?}");
+    for (key, page_up) in [("[", false), ("PPage", true)] {
+        let enter = Binding::Copy(CopyBinding::Enter {
+            target: None,
+            page_up,
+            exit_at_bottom: false,
+        });
+        assert_eq!(bound(&keys, key), Some(enter), "{key:?}");
     }
-    assert_eq!(keys.repeat_time, Duration::from_millis(500));
-    assert_eq!(keys.escape_time(), Duration::from_millis(10));
 }
 
 #[test]
@@ -164,7 +177,7 @@ fn defaults_arrange_panes_with_tmuxs_keys() {
 #[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in ["x", "&", "[", ":", "?", "!", "#", "="] {
+    for name in ["x", "&", ":", "?", "!", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }
@@ -179,7 +192,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 51);
+    assert_eq!(keys.len(), 53);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {
@@ -667,6 +680,21 @@ fn prefix_c_warns_new_window() {
 }
 
 #[test]
+fn prefix_bracket_warns_copy_mode() {
+    let keys = build("[", vec![]).expect("valid");
+    assert_eq!(
+        bound(&keys, "["),
+        Some(Binding::SendPrefix { second: false })
+    );
+    assert_eq!(
+        keys.warnings(),
+        [
+            r#"prefix "[" is also the default key of [actions] copy-mode, so pressing it twice sends the prefix; set [actions] copy-mode to keep it"#
+        ]
+    );
+}
+
+#[test]
 fn user_binding_beats_send_prefix_default() {
     let config =
         flummux_config::parse("[options]\nprefix = \"n\"\n[actions.select-window]\nnext = \"n\"\n")
@@ -727,7 +755,8 @@ fn root_and_prefix_tables_are_separate() {
         root("z", Some("resize-pane -Z")),
     ]);
     assert_eq!(
-        keys.root(&k("C-\\")).map(|b| b.binding.clone()),
+        keys.get(TableId::ROOT, &k("C-\\"))
+            .map(|b| b.binding.clone()),
         Some(Binding::SelectPane(PaneTarget::Last))
     );
     assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_none());
@@ -742,7 +771,10 @@ fn same_key_in_both_tables_is_not_a_clash() {
         user("C-\\", Some("select-pane -l")),
         root("C-\\", Some("select-pane -l")),
     ]);
-    assert!(keys.get(TableId::PREFIX, &k("C-\\")).is_some() && keys.root(&k("C-\\")).is_some());
+    assert!(
+        keys.get(TableId::PREFIX, &k("C-\\")).is_some()
+            && keys.get(TableId::ROOT, &k("C-\\")).is_some()
+    );
 }
 
 #[test]
@@ -968,7 +1000,7 @@ fn named_table_keys_are_bound_in_their_table() {
         Some(Binding::NewWindow)
     );
     assert!(keys.get(TableId::PREFIX, &k("h")).is_none());
-    assert!(keys.root(&k("h")).is_none());
+    assert!(keys.get(TableId::ROOT, &k("h")).is_none());
     assert_eq!(keys.table_named("prefix"), Some(TableId::PREFIX));
     assert_eq!(keys.table_named("root"), Some(TableId::ROOT));
     assert_eq!(keys.table_named("u"), None);
