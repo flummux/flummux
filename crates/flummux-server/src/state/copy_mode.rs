@@ -118,7 +118,7 @@ impl State {
             Acted::Left => return Ok(acted_outcome(None, false, true)),
             Acted::Copied { text, append, then } => (text, append, then),
         };
-        let (buffer, sent) = match self.set_buffer(actor, None, text, append, clipboard)? {
+        let (buffer, sent) = match self.execute_buffer(actor, Command::copy(clipboard, text, append))? {
             Outcome::BufferSet { name, clipboard } => (name, clipboard),
             _ => (None, false),
         };

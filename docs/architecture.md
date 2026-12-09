@@ -600,8 +600,10 @@ cause one: a person's command unless it is `off`, an agent's only with the
 dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
 under `on`. That last path is not a `Command`: like a title, it is a pane's
 output, with no actor, and the option is its only policy. Copy mode hands its
-text to `Command::copy`, which makes a new automatic buffer and sends it to
-the copying client.
+text to `Command::copy`, which makes a new automatic buffer (or, for an
+append, adds to the newest one) and sends it to the clipboard of the client
+the copy was made from: the person's own, or from the command line the
+session's latest client.
 
 ### Layouts: tmux's presets as chains of the binary tree
 
