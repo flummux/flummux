@@ -5,6 +5,7 @@
 
 mod arrange;
 mod buffers;
+mod copy;
 #[cfg(test)]
 mod compat_tests;
 mod lex;
@@ -33,6 +34,7 @@ use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
+pub(crate) use copy::CopyBinding;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -195,6 +197,9 @@ pub(crate) enum Binding {
 
     /// A paste buffer command.
     Buffer(BufferBinding),
+
+    /// A copy-mode command: entering copy mode, or `send-keys -X`.
+    Copy(CopyBinding),
 }
 
 impl Binding {
@@ -222,7 +227,8 @@ impl Binding {
             | Binding::JoinPane { target, .. }
             | Binding::RespawnPane { target, .. }
             | Binding::DisplayMessage { target, .. }
-            | Binding::Buffer(BufferBinding::Paste { target, .. }) => {
+            | Binding::Buffer(BufferBinding::Paste { target, .. })
+            | Binding::Copy(CopyBinding::Enter { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
             }
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),
@@ -280,12 +286,13 @@ impl Binding {
     }
 
     /// Whether running it can change what takes the keys typed after it: a
-    /// key table switch, or a tree that takes them. That is a
-    /// `switch-client`, a `choose-tree`, or an `if-pane-command` with one in
-    /// a branch. The key that enters copy mode will join them.
+    /// key table switch, a tree that takes them, or a change of base table.
+    /// That is a `switch-client`, a `choose-tree`, a copy-mode command
+    /// (which can enter or end copy mode, and so change the base table), or
+    /// an `if-pane-command` with one in a branch.
     pub(crate) fn changes_key_table(&self) -> bool {
         match self {
-            Binding::SwitchClient(_) | Binding::ChooseTree(_) => true,
+            Binding::SwitchClient(_) | Binding::ChooseTree(_) | Binding::Copy(_) => true,
             Binding::IfPaneCommand {
                 then, otherwise, ..
             } => {
@@ -687,6 +694,7 @@ pub(crate) fn command_for(
         | Binding::CapturePane { .. }
         | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
         Binding::Buffer(ref buffer) => return buffer.command(requester, Some(focus.pane)),
+        Binding::Copy(ref copy) => copy.command(requester, focus.pane),
     };
     Some(command)
 }

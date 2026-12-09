@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 mod buffers;
+mod copy;
 
 use super::scan::Scanned;
 use super::target::TargetError;
@@ -263,7 +264,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 37] = [
+const SPECS: [Spec; 38] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -368,7 +369,8 @@ const SPECS: [Spec; 37] = [
     aliased(
         "send",
         Spec {
-            switches: &["-l"],
+            switches: &["-l", "-X"],
+            valued: &["-N"],
             positionals: usize::MAX,
             ..plain("send-keys", Build::Fallible(build_send_keys))
         },
@@ -485,6 +487,11 @@ const SPECS: [Spec; 37] = [
         positionals: 1,
         ..plain("choose-tree", Build::Fallible(build_choose_tree))
     },
+    Spec {
+        switches: &["-e", "-u"],
+        valued: &["-t"],
+        ..plain("copy-mode", Build::Fallible(copy::build_copy_mode))
+    },
 ];
 
 /// The direction `flag` stands for.
@@ -593,7 +600,14 @@ fn build_resize(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineEr
 }
 
 /// `send-keys [-l] KEY...`: arguments that name keys are keys unless `-l`.
+/// With `-X`, it is `send-keys -X NAME [-N COUNT]`, a copy-mode command.
 fn build_send_keys(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    if scanned.has("-X") {
+        return copy::build_copy_command(spec, scanned);
+    }
+    if scanned.has("-N") {
+        return Err(spec.needs("-X"));
+    }
     if scanned.positional.is_empty() {
         return Err(spec.needs("KEY"));
     }
