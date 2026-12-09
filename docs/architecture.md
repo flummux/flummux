@@ -452,6 +452,12 @@ overlay drawn over the window's panes, before the window is fitted to the
 client, so they sit over the panes they name. The client's next key goes to
 them (a box on show takes keys first): a lone digit selects that pane through
 the dispatch, and any key takes them down and does nothing else.
+Known limitation: a read is decoded whole before its keys are acted on, so
+the decoder learns whether the numbers are up only between reads. When the key
+that opens the numbers shares a read with the keys after it, a repeatable key
+typed after the prefix in that read still opens its repeat window, so
+`C-b q C-b C-Right C-Right` in one read resizes twice. Closing it means acting on
+each key before the next is decoded.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
