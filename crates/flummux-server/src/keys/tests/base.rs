@@ -141,3 +141,20 @@ fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
         [key_in("[", VI), key_in("j", VI)]
     );
 }
+
+#[test]
+fn a_byte_that_cuts_off_a_root_key_is_read_in_the_base_set_meanwhile() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "Up", "new-window", false)],
+    );
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\xc3", t0(), &keys), []);
+    d.set_base(VI);
+    assert_eq!(
+        d.feed(b"j", ms(1), &keys),
+        [forward(b"\xc3"), key_in("j", VI)]
+    );
+}

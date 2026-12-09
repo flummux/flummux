@@ -717,12 +717,14 @@ impl PrefixDecoder {
         }
     }
 
-    /// A key cut short by `byte`, which is then read as ordinary input.
+    /// A key cut short by `byte`, which is then read as ordinary input, in
+    /// the base table set while the key was being decoded.
     fn abort(&mut self, byte: u8, out: &mut Output<'_>) {
         if let Some(mut typed) = self.end_key() {
             typed.pop();
             self.give_back(typed, &mut out.forward);
         }
+        self.take_next_base();
         self.normal(byte, out);
     }
 
