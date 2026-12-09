@@ -137,3 +137,31 @@ fn page_up_action_enters_and_pages() {
     let pane = h.pane(0);
     assert!(pane.copy.as_ref().unwrap().position(pane.size.rows).0 > 0);
 }
+
+#[test]
+fn a_reload_keeps_copy_mode_and_changes_its_keys_at_the_next_key() {
+    let mut h = viewing("");
+    h.print_lines(0, 10);
+    h.input(1, b"\x02[");
+    let entered = cursor_line(&h);
+    h.state
+        .apply_config(config_from("[options]\nmode-keys = \"vi\"\n"));
+    assert!(h.pane(0).copy.is_some(), "still in copy mode");
+    h.input(1, b"k");
+    assert_eq!(cursor_line(&h), entered - 1, "k is a vi key now");
+}
+
+#[test]
+fn detaching_keeps_copy_mode_for_the_next_attach() {
+    let mut h = vi();
+    h.print_lines(0, 10);
+    h.input(1, b"\x02[");
+    let entered = cursor_line(&h);
+    h.detach(1);
+    assert!(h.pane(0).copy.is_some(), "kept while nobody looks");
+    h.attach(1, None).unwrap();
+    h.typed(0);
+    h.input(1, b"k");
+    assert_eq!(cursor_line(&h), entered - 1);
+    assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+}
