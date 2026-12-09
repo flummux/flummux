@@ -77,6 +77,9 @@ pane-base-index = 0
 display-panes-time = 1000           # ms the pane numbers stay; 0 keeps them until a key
 display-panes-colour = "blue"
 display-panes-active-colour = "red"
+default-size = "80x24"               # COLSxROWS of a session created detached
+window-size = "smallest"             # smallest | largest | latest | manual
+aggressive-resize = true             # must be true
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -944,6 +947,9 @@ for at least 1 ms, as with `mouse`.
 | `pane-base-index` | Number of the first pane of each window, in layout order (at most 2147483647; default 0): what `pane_index` and `display-panes` show |
 | `display-panes-time` | Milliseconds `display-panes` keeps the numbers up unless the client types a key first (default 1000); `0` keeps them until a key |
 | `display-panes-colour`, `display-panes-active-colour` | Colours of the numbers `display-panes` draws over the other panes (default `blue`) and the active pane (default `red`); a colour as in [Styles](#styles). A pane at least 5 rows tall and wide enough shows its number in big digits painted in the colour, a smaller one in plain digits |
+| `default-size` | Size of a session created detached (`flummux new -d`, the agent `new-session` tool), and of every new session under `window-size = "manual"`, as `COLSxROWS`: 1 to 512 columns and 1 to 256 rows (default `80x24`). A session created attached starts at its client's size. It applies to sessions created after it is set |
+| `window-size` | How a session's size follows the clients attached to it, per dimension: `smallest` (default) the smallest of them, `largest` the largest, `latest` the client typed into or attached last, `manual` never. A client smaller than the session sees the part around the active pane's cursor, and its mouse follows that part; a client larger than it sees `·` in `pane-border-style` beyond the window's edge. A reload that changes it refits every session |
+| `aggressive-resize` | Accepted only as `true` (the default), which is what flummux always does: a window is fitted only while it is on show, and only to the clients that show it. `false` is an error |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1438,8 +1444,6 @@ sends nothing.
 
 ## Not supported yet
 
-- `default-size` (detached sessions are sized by the attaching client),
-  `window-size`, `aggressive-resize`
 - Status-bar and copy-mode
   options (the features are not built)
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,

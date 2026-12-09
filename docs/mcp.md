@@ -84,7 +84,7 @@ the section above.
 
 | Tool | Kind | Takes | By default |
 |---|---|---|---|
-| `new-session` | `session.new` | `name`, `command`, `cwd` | Allowed. Starts a detached session of 80 by 24 and returns its ids |
+| `new-session` | `session.new` | `name`, `command`, `cwd` | Allowed. Starts a detached session of `default-size`, 80 by 24 unless configured, and returns its ids |
 | `new-window` | `window.new` | `target` (a session), `command`, `cwd`, `focus` | Allowed. `focus` also needs `window.focus`, denied by default |
 | `split-window` | `pane.split` | `target`, `direction` (`vertical` or `horizontal`), `command`, `cwd`, `focus` | Allowed. `focus` also needs `pane.focus`, denied by default |
 

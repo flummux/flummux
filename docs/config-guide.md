@@ -671,8 +671,6 @@ ignored.
 
 These are deliberately not built yet.
 
-- `default-size`, `window-size`, `aggressive-resize`: sizes come from the
-  attaching client.
 - Status bar and copy-mode
   options: the features do not exist.
 - `choose-tree`, the status bar and copy mode arrive in milestone 5.

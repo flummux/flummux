@@ -270,6 +270,13 @@ batch therefore reflows each pane once, to its final size, and the program is
 told that size once. Output that arrives before that render is fed at the size
 its program was last told, because the program wrote it for that size.
 
+A session's size follows its attached clients by `window-size`, per
+dimension: the smallest of them (the default), the largest, the one typed
+into or attached last, or none (`manual`). With no client attached it keeps
+its size. A session created detached starts at `default-size`, as does every
+new session under `manual`. A reload that changes `window-size` refits every
+session at once.
+
 `settle_sizes` fits only each session's active window. The panes of a hidden
 window keep their size, program and screen alike, until the window is shown,
 and are then fitted once, to the size their layout gives them by then. They
@@ -368,6 +375,16 @@ box at the front of its queue) into a cell grid and sends only the cells that
 changed since the last frame. The client turns those cells into escape
 sequences for the host terminal with `crossterm`. Clients stay thin and hold
 no layout logic.
+
+The window is composed at its own size, then fitted to each client. A client
+smaller than the window, in either dimension, sees the part around the active
+pane's cursor, by tmux's rule per axis: from the window's start while the
+cursor is within the client's extent of it, at its end once the cursor is
+within that of the end, else with the cursor in the middle. Its mouse events
+are moved by the same offset, so a click lands on the pane drawn under the
+pointer. A client larger than the window sees `·` in `pane-border-style`
+beyond the window's edge, as tmux fills it. Messages and floating boxes are
+drawn after the fit, in the client's own coordinates.
 
 **Floating boxes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn

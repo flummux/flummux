@@ -107,6 +107,9 @@ TOML. Names are exact.
 | `display-panes-time` | integer | `1000` | milliseconds `display-panes` shows the pane numbers; `0` keeps them until a key |
 | `display-panes-colour` | string | `"blue"` | a colour; the numbers of panes other than the active one |
 | `display-panes-active-colour` | string | `"red"` | a colour; the active pane's number |
+| `default-size` | string | `"80x24"` | `COLSxROWS`, 1 to 512 columns and 1 to 256 rows; the size of a session created detached (every new session under `window-size = "manual"`) |
+| `window-size` | string | `"smallest"` | `smallest`, `largest`, `latest`, `manual`; which attached clients a session's size follows |
+| `aggressive-resize` | boolean | `true` | only `true`; `false` is an error |
 
 ### `[actions]`
 
@@ -550,8 +553,7 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- `default-size`, `window-size`, `aggressive-resize`,
-  and status bar and copy-mode options.
+- Status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
