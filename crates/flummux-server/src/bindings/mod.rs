@@ -25,6 +25,7 @@ use crate::command::{
     Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
     Requester, WindowScope, WindowTarget,
 };
+use crate::floating::Renaming;
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{Focus, PaneId};
@@ -68,15 +69,17 @@ pub(crate) enum Binding {
     RenameSession {
         /// The session; the client's when `None`.
         target: Option<SessionRef>,
-        /// Its new name.
-        name: String,
+        /// Its new name; `None`: ask the client for it, which only a key
+        /// can do.
+        name: Option<String>,
     },
     /// Rename the window a `-t` target names, or the client's active one.
     RenameWindow {
         /// The window; the client's active one when `None`.
         target: Option<WindowRef>,
-        /// Its new name.
-        name: String,
+        /// Its new name; `None`: ask the client for it, which only a key can
+        /// do.
+        name: Option<String>,
     },
     /// Stop the server.
     KillServer,
@@ -523,6 +526,16 @@ pub(crate) fn typed_bytes(keys: &[SendKey], modes: TermModes) -> Vec<u8> {
         .collect()
 }
 
+/// What a rename `binding` that has no name asks the client for, when it is
+/// aimed at `focus` (`State::aim`); `None` for any other binding.
+pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming> {
+    match binding {
+        Binding::RenameSession { name: None, .. } => Some(Renaming::Session(focus.session)),
+        Binding::RenameWindow { name: None, .. } => Some(Renaming::Window(focus.window)),
+        _ => None,
+    }
+}
+
 /// The command `binding` stands for when `requester` is looking at `focus`,
 /// or `None` for bindings the key handler deals with itself. A binding with a
 /// `-t` target acts on `focus`, so it must already be aimed at the focus its
@@ -612,7 +625,8 @@ pub(crate) fn command_for(
 }
 
 /// The command a binding that kills or renames the pane, window or session
-/// of `focus` stands for, or `None` for any other binding.
+/// of `focus` stands for, or `None` for a rename with no name, which asks for
+/// one ([`rename_prompt`]), and for any other binding.
 fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
     let command = match *binding {
         Binding::KillPane(_) => Command::KillPane { pane: focus.pane },
@@ -622,11 +636,17 @@ fn kill_or_rename_command(binding: &Binding, focus: Focus) -> Option<Command> {
         Binding::KillWindow(_) => Command::KillWindow {
             window: focus.window,
         },
-        Binding::RenameSession { ref name, .. } => Command::RenameSession {
+        Binding::RenameSession {
+            name: Some(ref name),
+            ..
+        } => Command::RenameSession {
             session: focus.session,
             name: name.clone(),
         },
-        Binding::RenameWindow { ref name, .. } => Command::RenameWindow {
+        Binding::RenameWindow {
+            name: Some(ref name),
+            ..
+        } => Command::RenameWindow {
             window: focus.window,
             name: name.clone(),
         },

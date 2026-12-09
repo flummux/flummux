@@ -31,6 +31,9 @@ pub(crate) struct Panel {
     body: Vec<Vec<Cell>>,
     /// The footer's cells, without trailing blanks.
     footer: Vec<Cell>,
+    /// Where the cursor shows, for a box that takes a line of text: the
+    /// client's row and column just after its last character.
+    pub(crate) caret: Option<(u16, u16)>,
 }
 
 /// Lays `content` out for a client of `size`, centred. `None` when the box
@@ -69,17 +72,29 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
     }
     let cols = text_cols + SIDES;
     let label_cols = text_cols.saturating_sub(2);
+    let rect = Rect {
+        col: (client.cols - cols) / 2,
+        row: (client.rows - rows) / 2,
+        cols,
+        rows,
+    };
+    let caret = content.caret.then(|| caret_after(rect, &lines)).flatten();
     Some(Panel {
-        rect: Rect {
-            col: (client.cols - cols) / 2,
-            row: (client.rows - rows) / 2,
-            cols,
-            rows,
-        },
+        rect,
         title: label(&content.title, label_cols),
         body,
         footer: label(footer, label_cols),
+        caret,
     })
+}
+
+/// The client's row and column just after the last of `lines`, which are
+/// drawn inside `rect`.
+fn caret_after(rect: Rect, lines: &[String]) -> Option<(u16, u16)> {
+    let last = lines.last()?;
+    let row = rect.row + 1 + u16::try_from(lines.len() - 1).ok()?;
+    let col = rect.col + 2 + u16::try_from(text_width(last)).ok()?;
+    Some((row, col))
 }
 
 /// Whether `rows`, the cells laid out for `lines`, which wrapping `body`
@@ -105,8 +120,9 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
 }
 
 /// Draws `panel` over `grid`, a grid of the client's size, and hides the
-/// cursor and asks the host to bracket pastes, so a paste cannot pass for a
-/// key while the box is up. A wide character cut by the box's left or right
+/// cursor, or for a box that takes a line of text puts it after the text,
+/// and asks the host to bracket pastes, so a paste cannot pass for a key
+/// while the box is up. A wide character cut by the box's left or right
 /// edge is blanked, so no half is left beneath it. A panel that does not fit
 /// the grid, as when the client has shrunk since it was laid out, is not
 /// drawn, yet the cursor is still hidden and pastes are still bracketed.
@@ -130,6 +146,11 @@ pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
         draw_body(grid, rect, &panel.body);
     }
     grid.cursor.visible = false;
+    if let Some((row, col)) = panel.caret.filter(|_| fits) {
+        grid.cursor.row = row;
+        grid.cursor.col = col;
+        grid.cursor.visible = true;
+    }
     grid.modes.bracketed_paste = true;
 }
 
@@ -307,6 +328,60 @@ mod tests {
         assert_eq!(at(&g, 3, 5).ch, 'a');
         assert_eq!(at(&g, 3, 5).fg, Color::Indexed(2));
         assert!(!at(&g, 3, 5).attrs.contains(Attrs::BOLD));
+    }
+
+    #[test]
+    fn a_caret_box_shows_the_cursor_after_its_text() {
+        let size = Size::new(80, 24);
+        let content = Content::new(
+            "Rename window",
+            "vim",
+            Some("Enter renames, Escape cancels"),
+        )
+        .wrapped_by_width()
+        .with_caret();
+        let panel = lay_out(&content, size).unwrap();
+        let g = drawn(size, &[], &panel, &Look::default());
+        assert!(g.cursor.visible);
+        assert_eq!(
+            (g.cursor.row, g.cursor.col),
+            (panel.rect.row + 1, panel.rect.col + 2 + 3)
+        );
+        let empty = lay_out(&content.with_body(""), size).unwrap();
+        assert_eq!(empty.caret, Some((empty.rect.row + 1, empty.rect.col + 2)));
+        let plain = lay_out(&Content::new("", "hi", None), Size::new(10, 3)).unwrap();
+        assert_eq!(plain.caret, None);
+        let g = drawn(Size::new(10, 3), &[], &plain, &Look::default());
+        assert!(!g.cursor.visible);
+    }
+
+    #[test]
+    fn the_caret_follows_the_last_wrapped_line_and_hides_with_the_box() {
+        let size = Size::new(20, 8);
+        let content = Content::new("T", &"x".repeat(20), None)
+            .wrapped_by_width()
+            .with_caret();
+        let panel = lay_out(&content, size).unwrap();
+        assert_eq!(panel.rect.cols, 14 + SIDES);
+        assert_eq!(
+            panel.caret,
+            Some((panel.rect.row + 2, panel.rect.col + 2 + 6)),
+            "twenty characters in fourteen columns end six into the second line"
+        );
+        let mut g = compose(size, &View::single(snapshot(size, &[])), &Look::default());
+        let smaller = Size::new(4, 4);
+        let mut small = compose(
+            smaller,
+            &View::single(snapshot(smaller, &[])),
+            &Look::default(),
+        );
+        overlay_float(&mut small, &panel, &Look::default());
+        assert!(
+            !small.cursor.visible,
+            "a box that does not fit shows no cursor"
+        );
+        overlay_float(&mut g, &panel, &Look::default());
+        assert!(g.cursor.visible);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::time::Duration;
 use flummux_config::{Config, ConfigError, ConfigSource, SetClipboard};
 
 use crate::bindings::KeyTable;
-use crate::format::UserOptions;
+use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
 use crate::render::Look;
@@ -76,6 +76,18 @@ pub(crate) struct PaneDefaults {
     pub(crate) history: usize,
 }
 
+/// How windows get their names and what a client's terminal title says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamingOptions {
+    /// `automatic-rename`.
+    pub(crate) automatic_rename: bool,
+    /// `allow-rename`.
+    pub(crate) allow_rename: bool,
+    /// `set-titles-string`, parsed, while `set-titles` is on; `None` while it
+    /// is off.
+    pub(crate) titles: Option<Format>,
+}
+
 /// Everything the server takes from the configuration, resolved and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -98,6 +110,8 @@ pub struct ServerConfig {
     pub(crate) user_options: UserOptions,
     /// How paste buffers are kept and who may set the host clipboard.
     pub(crate) buffers: BufferOptions,
+    /// How windows are named and titles are set.
+    pub(crate) naming: NamingOptions,
 }
 
 impl ServerConfig {
@@ -154,6 +168,7 @@ impl ServerConfig {
                 .then(|| Duration::from_millis(u64::from(options.display_time))),
             user_options: UserOptions::resolve(&config.user_options)?,
             buffers: buffer_options(options)?,
+            naming: naming_options(options)?,
         })
     }
 
@@ -249,6 +264,26 @@ fn buffer_options(options: &flummux_config::Options) -> Result<BufferOptions, Se
     Ok(BufferOptions {
         limit: usize::try_from(options.buffer_limit).unwrap_or(usize::MAX),
         clipboard: options.set_clipboard,
+    })
+}
+
+/// The naming options, with `set-titles-string` parsed and checked whether or
+/// not `set-titles` is on.
+fn naming_options(options: &flummux_config::Options) -> Result<NamingOptions, SettingsError> {
+    const OPTION: &str = "set-titles-string";
+    let format = Format::parse(&options.set_titles_string, Scope::Pane, OPTION)
+        .map_err(|error| SettingsError::option(OPTION, error.to_string()))?;
+    if format.uses(Variable::PaneCurrentCommand) {
+        return Err(SettingsError::option(
+            OPTION,
+            "pane_current_command is not available in set-titles-string: with \
+             automatic-rename on, #{window_name} follows the active pane's command",
+        ));
+    }
+    Ok(NamingOptions {
+        automatic_rename: options.automatic_rename,
+        allow_rename: options.allow_rename,
+        titles: options.set_titles.then_some(format),
     })
 }
 
@@ -393,6 +428,36 @@ mod tests {
         );
         let pulse = config.look.pulse;
         assert!(!pulse.colour && pulse.brightness);
+    }
+
+    #[test]
+    fn set_titles_string_is_a_pane_format_without_the_current_command() {
+        let resolve = |text: &str| {
+            ServerConfig::resolve(&flummux_config::parse(text).unwrap(), Some("/bin/sh"))
+        };
+        assert_eq!(resolve("").unwrap().naming.titles, None);
+        assert!(
+            resolve("[options]\nset-titles = true")
+                .unwrap()
+                .naming
+                .titles
+                .is_some()
+        );
+        let bad = resolve("[options]\nset-titles-string = \"#{nope}\"").unwrap_err();
+        assert_eq!(
+            bad.to_string(),
+            "[options] set-titles-string: unknown format variable: nope"
+        );
+        let costly =
+            resolve("[options]\nset-titles-string = \"#{pane_current_command}\"").unwrap_err();
+        assert_eq!(
+            costly.to_string(),
+            "[options] set-titles-string: pane_current_command is not available in set-titles-string: with automatic-rename on, #{window_name} follows the active pane's command"
+        );
+        let off = resolve("[options]\nautomatic-rename = false\nallow-rename = true")
+            .unwrap()
+            .naming;
+        assert!(!off.automatic_rename && off.allow_rename);
     }
 
     #[test]

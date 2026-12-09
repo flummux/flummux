@@ -375,7 +375,7 @@ into that client's frame alone. It is not in the layout, has no PTY and needs
 no change to the wire protocol. Each client has a queue of at most 8 boxes. One
 is shown at a time, oldest first. Past the bound the oldest waiting box that
 only shows is dropped; when every waiting box asks, the new box is refused, and
-whoever opened it is told. A box either shows or asks. One that shows closes on
+whoever opened it is told. A box shows, asks or takes text. One that shows closes on
 any key, or on the key after the prefix (the prefix alone leaves it up), or when
 its time runs out, and that key does nothing else. One that asks is answered
 only by one decoded key that is one of its keys: a run of typed bytes that is
@@ -399,6 +399,36 @@ its length is bounded. Opening a box is not a `Command`: it is how a command's
 effect, or a question from the policy, reaches a person. Closing one is a
 client's key, decided where its input is acted on.
 
+The third kind of box takes a line of text: the rename prompt, opened by
+`prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
+run from a key). It is typed into at once: it has no answer guard, since it
+takes no key a person was already typing, and what reaches it goes through a
+byte parser (`LineEntry`) that edits one line and ignores escape sequences and
+invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
+same read after the Enter or the cancel are swallowed too, in every part of a
+read split at a key that switches the key table, so a burst of typing
+cannot run a binding or reach the pane once the prompt has gone. While the
+prompt is up the decoder decodes every byte, whatever the bindings, mouse and
+focus settings (`PrefixDecoder::feed_until_switch_decoding`), so the prompt is given only
+whole keys, whole characters and whole pastes however the input is split
+across reads, and a lone Escape cancels it once `escape-time` has passed, as
+in tmux. A key the read
+leaves half typed is swallowed to its end: the
+decoder (`PrefixDecoder::discard`) keeps where it is within the key,
+and its rest, in a later read, ends it
+without an action, as giving up on it after `escape-time` does, even for a key
+typed after the prefix; a mouse or
+focus report cut off there still passes. A key table or
+repeat mode in the read is forgotten, and a paste that the key's rest turns out
+to begin reaches the pane whole, even when it completes after `escape-time`. The prefix and the
+key after it, or a key of any table a `switch-client -T` entered, are swallowed, a paste is swallowed whole and the mouse passes, as
+for every box. The prompt remembers the id of the window or session it was
+opened for. Its answer is dispatched as `Command::RenameWindow` or
+`Command::RenameSession` as the person at that client, as a bound
+`rename-window NAME` is, so every rule of a rename applies and a refusal shows
+on the message row as a failed key does. A command prompt in general would need
+a cursor, history and completion, which this does not have, so it is not built.
+
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
 that does not fit drops the client, and refused host modes are sent again once
@@ -411,6 +441,18 @@ server holds at most one frame per client waiting in the slot, besides the one
 being written. A full frame is 24 bytes a cell in memory (about 240 KB at
 200×50 and 2.4 MB at 500×200) and, depending on colour and script, 70–150 KB
 and 0.7–1.5 MB on the wire.
+
+**Terminal titles.** While `set-titles` is on, every render pass works out the
+title of each attached client's terminal from `set-titles-string`, for the
+pane the client is looking at, and queues `ServerMessage::Title` when it
+differs from the last one queued for that client (protocol 8). Like host
+modes, a title the client's outbox refuses is offered again on the next pass.
+The server marks hidden characters and cuts the title to 1,024 bytes; the
+client drops every control character again before writing it with `OSC 0`,
+saving the terminal's own title before the first and restoring it when it
+leaves, with xterm's title stack (`CSI 22 ; 0 t`, `CSI 23 ; 0 t`), which a
+terminal without one ignores. The client holds only the latest title it has
+not written.
 
 **Skipping unchanged rows: measured 2026-12-05, not needed yet.** The
 profile was taken on a release build on an Apple M2 (8 cores) under macOS,
@@ -642,7 +684,8 @@ the cost of not rewriting the tree.
   p99 of 13.3 ms (200×60) and 17.6 ms (500×200). This is a documented
   requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
-  150 ms) are checked before each step of a batch (a turn and a message),
+  150 ms, a window's name check 500 ms after its active pane prints or
+  changes) are checked before each step of a batch (a turn and a message),
   ahead of the 16 ms frame gap. A due one is acted on there, and the batch
   ends and renders. So a timer is acted on at most one step late: the turn
   and the message under way when it came due (a turn is at most about

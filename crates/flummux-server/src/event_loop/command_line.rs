@@ -80,6 +80,7 @@ impl State {
         pane: Option<u32>,
     ) -> Result<Option<(Outcome, Option<Format>)>, CommandLineFailure> {
         let binding = parse_args(args)?;
+        needs_a_name(&binding)?;
         if let Some(cmd) = unaimed(&binding, client) {
             let outcome = self.dispatch(&human(client), cmd)?;
             return Ok(Some((outcome, binding.format().cloned())));
@@ -88,6 +89,7 @@ impl State {
         let Some(binding) = self.resolve_binding(&binding, focus) else {
             return Ok(None);
         };
+        needs_a_name(binding)?;
         if let Some(name) = refused(binding) {
             return Err(CommandLineFailure::Refused(name));
         }
@@ -150,6 +152,20 @@ fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
         }
         _ => None,
     }
+}
+
+/// An error when `binding` is a rename with no `NAME`: only a key can ask
+/// the person for one.
+fn needs_a_name(binding: &Binding) -> Result<(), CommandLineError> {
+    let command = match binding {
+        Binding::RenameSession { name: None, .. } => "rename-session",
+        Binding::RenameWindow { name: None, .. } => "rename-window",
+        _ => return Ok(()),
+    };
+    Err(CommandLineError::MissingArgument {
+        command,
+        flag: "NAME",
+    })
 }
 
 /// The name of the command `binding` is, if it only makes sense for an

@@ -66,9 +66,11 @@ mod join;
 mod kill;
 mod layouts;
 mod mouse;
+mod naming;
 mod output;
 mod panes;
 mod pending;
+mod prompt;
 mod reads;
 mod reload;
 mod rename;
@@ -388,6 +390,7 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
+                title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
                 floats: Floats::default(),

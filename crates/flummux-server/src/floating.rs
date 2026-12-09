@@ -9,9 +9,14 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::keys::{InputAction, Key, encode_key};
-use crate::model::is_hidden;
+use crate::model::{SessionId, WindowId, is_hidden};
 use crate::render::{Panel, lay_out};
 use crate::screen::Wrap;
+
+mod entry;
+
+pub(crate) use entry::LineEntry;
+use entry::Typed;
 
 /// The most boxes one client holds, counting the one on screen.
 pub(crate) const MAX_FLOATS: usize = 8;
@@ -39,6 +44,9 @@ pub(crate) struct Content {
     pub(crate) footer: Option<String>,
     /// How the body breaks a line too long for the box.
     pub(crate) wrap: Wrap,
+    /// Whether the terminal cursor is shown just after the last character
+    /// of the body, as for a line being typed.
+    pub(crate) caret: bool,
 }
 
 impl Content {
@@ -51,6 +59,24 @@ impl Content {
             body: safe(body, MAX_BODY_CHARS, true),
             footer: footer.map(|f| safe(f, MAX_FOOTER_CHARS, false)),
             wrap: Wrap::Words,
+            caret: false,
+        }
+    }
+
+    /// This content with the cursor shown after its body.
+    pub(crate) fn with_caret(self) -> Content {
+        Content {
+            caret: true,
+            ..self
+        }
+    }
+
+    /// This content with `body` in place of its own, made safe as
+    /// [`Content::new`] does.
+    pub(crate) fn with_body(&self, body: &str) -> Content {
+        Content {
+            body: safe(body, MAX_BODY_CHARS, true),
+            ..self.clone()
         }
     }
 
@@ -99,6 +125,18 @@ pub(crate) enum Opener {
     /// The confirmation prompt with this number, which settles the
     /// confirmation waiting for it.
     Confirm(u64),
+    /// The prompt for a new name, which renames what it names when Enter
+    /// answers it.
+    Rename(Renaming),
+}
+
+/// What a rename prompt renames, fixed when the prompt opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Renaming {
+    /// This window.
+    Window(WindowId),
+    /// This session.
+    Session(SessionId),
 }
 
 /// A box to show one client: what it says and what ends it.
@@ -107,18 +145,21 @@ pub(crate) struct Float {
     /// What it says.
     pub(crate) content: Content,
     /// The keys that answer it; empty: it only shows, and any key, or the
-    /// key after the prefix, closes it.
+    /// key after the prefix, closes it, unless it takes a line of text.
     pub(crate) keys: Vec<Key>,
     /// How long it stays once shown; `None`: until a key.
     pub(crate) lasts: Option<Duration>,
     /// Who is told how it ended.
     pub(crate) opener: Opener,
+    /// The line of text it takes, if it takes one: its body shows the text.
+    pub(crate) entry: Option<LineEntry>,
 }
 
 impl Float {
-    /// Whether it asks: only its named keys answer it.
+    /// Whether it asks: only its named keys answer it, or, when it takes a
+    /// line of text, Enter does.
     pub(crate) fn asks(&self) -> bool {
-        !self.keys.is_empty()
+        !self.keys.is_empty() || self.entry.is_some()
     }
 }
 
@@ -140,6 +181,8 @@ pub(crate) enum Ending {
     CannotShow,
     /// Its opener took it back.
     Withdrawn,
+    /// Enter answered a box that takes a line of text.
+    Entered,
 }
 
 impl fmt::Display for Ending {
@@ -152,6 +195,7 @@ impl fmt::Display for Ending {
             Ending::Displaced => f.write_str("displaced"),
             Ending::CannotShow => f.write_str("cannot show"),
             Ending::Withdrawn => f.write_str("withdrawn"),
+            Ending::Entered => f.write_str("entered"),
         }
     }
 }
@@ -178,6 +222,30 @@ pub(crate) enum Take {
     Swallow,
     /// The box takes the action, which does nothing else, and ends as this.
     End(Ending),
+}
+
+/// What the boxes on a client's screen have made of one read of its input
+/// so far, as [`State::float_takes`](crate::state::State::float_takes) is
+/// given its actions one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadSoFar {
+    /// Whether the read held a paste: none of its keys is typed into a box,
+    /// answers one or closes one.
+    pub(crate) pasted: bool,
+    /// Whether typing ended a box that takes a line of text: the rest of the
+    /// read was typed for it, so its keys are swallowed.
+    pub(crate) typed_out: bool,
+}
+
+impl ReadSoFar {
+    /// A read, which held a paste when `pasted`, none of whose actions a
+    /// box has seen yet.
+    pub(crate) fn new(pasted: bool) -> Self {
+        Self {
+            pasted,
+            typed_out: false,
+        }
+    }
 }
 
 impl Shown {
@@ -257,6 +325,63 @@ impl Floats {
         self.waiting.push_back(float);
         self.bring_forward(size, now, &mut ended);
         ended
+    }
+
+    /// Whether the box on screen takes a line of text.
+    pub(crate) fn takes_text(&self) -> bool {
+        self.shown
+            .as_ref()
+            .is_some_and(|shown| shown.float.entry.is_some())
+    }
+
+    /// What typing `action` does to the box on screen when it takes a line
+    /// of text, which it does at once. `None` when no box is on screen or the
+    /// one that is takes no text.
+    ///
+    /// The mouse and host focus reports and pastes pass. A key of any table
+    /// but the root one (after the prefix or a switch to a named table) is
+    /// swallowed. Other keys are typed as the bytes the pane's
+    /// modes give them: Enter answers, Escape, `C-c` and `C-g` cancel. The
+    /// box is laid out again for the new text, and ends when it no longer
+    /// fits `size`.
+    pub(crate) fn type_into(
+        &mut self,
+        action: &InputAction,
+        modes: TermModes,
+        size: Size,
+    ) -> Option<Take> {
+        let shown = self.shown.as_mut()?;
+        let entry = shown.float.entry.as_mut()?;
+        let encoded;
+        let bytes = match action {
+            InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. } => {
+                return Some(Take::Pass);
+            }
+            InputAction::Key {
+                key,
+                table: TableId::ROOT,
+            } => {
+                encoded = encode_key(*key, modes);
+                encoded.as_slice()
+            }
+            InputAction::Key { .. } => return Some(Take::Swallow),
+            InputAction::Forward(bytes) => bytes.as_slice(),
+        };
+        Some(match entry.type_bytes(bytes) {
+            Typed::Entered => Take::End(Ending::Entered),
+            Typed::Cancelled => Take::End(Ending::Dismissed),
+            Typed::Unchanged => Take::Swallow,
+            Typed::Changed => {
+                shown.float.content = shown.float.content.with_body(entry.text());
+                match lay_out(&shown.float.content, size) {
+                    Some(panel) => {
+                        shown.panel = panel;
+                        Take::Swallow
+                    }
+                    None => Take::End(Ending::CannotShow),
+                }
+            }
+        })
     }
 
     /// Ends the box on screen as `ending`, and shows the next.
@@ -434,6 +559,7 @@ pub(crate) mod tests {
             keys: keys.to_vec(),
             lasts,
             opener: Opener::Message,
+            entry: None,
         }
     }
 
@@ -642,6 +768,7 @@ pub(crate) mod tests {
             (Ending::Displaced, "displaced"),
             (Ending::CannotShow, "cannot show"),
             (Ending::Withdrawn, "withdrawn"),
+            (Ending::Entered, "entered"),
         ];
         for (ending, text) in read {
             assert_eq!(ending.to_string(), text);
@@ -703,6 +830,80 @@ pub(crate) mod tests {
             row: 12,
             mods: NO_MODS,
         })
+    }
+
+    /// A box with a line of text, which `prefill` starts.
+    fn entry_float(prefill: &str) -> Float {
+        Float {
+            content: Content::new("Rename", prefill, Some("Enter renames"))
+                .wrapped_by_width()
+                .with_caret(),
+            keys: Vec::new(),
+            lasts: None,
+            opener: Opener::Message,
+            entry: Some(LineEntry::new(prefill, 64)),
+        }
+    }
+
+    #[test]
+    fn a_box_with_a_line_takes_keys_as_text() {
+        let mut f = Floats::default();
+        f.open(entry_float("sh"), SIZE, Instant::now());
+        assert_eq!(
+            f.type_into(&forward(b"ell"), MODES, SIZE),
+            Some(Take::Swallow)
+        );
+        assert_eq!(f.shown().unwrap().float.content.body, "shell");
+        assert_eq!(
+            f.type_into(&prefix_key('d'), MODES, SIZE),
+            Some(Take::Swallow)
+        );
+        assert_eq!(f.type_into(&mouse_press(), MODES, SIZE), Some(Take::Pass));
+        assert_eq!(f.type_into(&root_key(Y), MODES, SIZE), Some(Take::Swallow));
+        assert_eq!(f.shown().unwrap().float.content.body, "shelly");
+        assert_eq!(
+            f.type_into(&forward(b"\r"), MODES, SIZE),
+            Some(Take::End(Ending::Entered))
+        );
+        assert_eq!(
+            f.type_into(&forward(b"\x1b"), MODES, SIZE),
+            Some(Take::End(Ending::Dismissed))
+        );
+        let mut plain = Floats::default();
+        plain.open(float("q", &[Y], None), SIZE, Instant::now());
+        assert_eq!(plain.type_into(&forward(b"y"), MODES, SIZE), None);
+        assert_eq!(
+            Floats::default().type_into(&forward(b"y"), MODES, SIZE),
+            None
+        );
+    }
+
+    #[test]
+    fn a_box_with_a_line_follows_its_text_and_ends_when_it_cannot_show_it() {
+        let mut f = Floats::default();
+        f.open(entry_float(""), SMALL, Instant::now());
+        let rows = |f: &Floats| f.shown().unwrap().panel.rect.rows;
+        assert_eq!(rows(&f), 3);
+        let sixteen = forward(b"abcdefghijklmnop");
+        assert_eq!(f.type_into(&sixteen, MODES, SMALL), Some(Take::Swallow));
+        assert_eq!(rows(&f), 4, "the text wraps onto a second line");
+        let thirty_two = forward(b"abcdefghijklmnopqrstuvwxyzabcdef");
+        assert_eq!(
+            f.type_into(&thirty_two, MODES, SMALL),
+            Some(Take::End(Ending::CannotShow))
+        );
+    }
+
+    #[test]
+    fn a_box_with_a_line_asks_and_so_never_closes_on_any_key() {
+        assert!(entry_float("x").asks());
+        let mut f = Floats::default();
+        f.open(entry_float("x"), SIZE, Instant::now());
+        let shown = f.shown().unwrap();
+        assert_eq!(
+            shown.takes(&forward(b"z"), MODES, shown.since + ANSWER_GUARD),
+            Take::Swallow
+        );
     }
 
     #[test]

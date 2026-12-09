@@ -66,6 +66,10 @@ set-clipboard = "external"           # on | external | off: who sets the host cl
 buffer-limit = 50                    # automatic paste buffers kept
 main-pane-width = 80                 # columns of the main pane in main-vertical layouts
 main-pane-height = 24                # rows of the main pane in main-horizontal layouts
+automatic-rename = true              # a window follows its active pane's command
+allow-rename = false                 # let programs name their window with ESC k
+set-titles = false                   # set the terminal's title
+set-titles-string = "#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -74,6 +78,8 @@ detach-client = "d"
 source-file = []
 paste-buffer = "]"                   # paste-buffer -p
 delete-buffer = "-"
+rename-window = ","
+rename-session = "$"
 
 [actions.split-window]
 horizontal = "%"                     # split-window -h
@@ -159,7 +165,7 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on. With none of these, every byte goes to the
+`mouse` or `focus-events` is on, or a rename prompt is up. With none of these, every byte goes to the
 pane except the prefix, and outside a paste. With one, a key that is not bound
 still reaches the pane byte for byte, as typed. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
@@ -393,8 +399,8 @@ a command line:
 | `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
-| `rename-session [-t SESSION] NAME` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches |
-| `rename-window [-t WINDOW] NAME` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows` |
+| `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
+| `rename-window [-t WINDOW] [NAME]` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows`. Naming a window turns `automatic-rename` off for it for good, unless `allow-rename` is on and a program sends an empty `ESC k` name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-window needs NAME`. Bound to `,` by default |
 | `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered. A newer `flummux` whose protocol differs cannot reach an older server, so cannot stop it: see "Upgrading" in the [config guide](config-guide.md#the-basics) |
 | `list-sessions [-F FORMAT]` (`ls`) | Print a line for each session, in name order. See [Formats](#formats) |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
@@ -494,7 +500,7 @@ active pane is, such as `work:1.0`.
 | `session_attached` | How many clients are attached to the session |
 | `window_index` | The window's index in its session |
 | `window_id` | The window's id, `@N` |
-| `window_name` | The window's name: the program its first pane started (`unnamed` if that has no name), until `rename-window` changes it |
+| `window_name` | The window's name: the program its first pane started (`unnamed` if that has no name), then, while `automatic-rename` is on, its active pane's foreground command (made visible, at most 32 characters), until `rename-window` or a program's `ESC k` names it |
 | `window_active` | `1` for the session's active window, else `0` |
 | `window_flags` | `*` for the active window, else `-` for the session's last window, then `Z` if a pane is zoomed |
 | `window_panes` | How many panes the window has |
@@ -914,6 +920,10 @@ for at least 1 ms, as with `mouse`.
 | `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
 | `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
 | `main-pane-width`, `main-pane-height` | Columns of the main pane of the `main-vertical` layouts (default 80) and rows of the main pane of the `main-horizontal` layouts (default 24): integers from 1 to 65535, read each time a layout is applied. A string such as tmux's `"60%"` is an error |
+| `automatic-rename` | Whether a window nobody has named takes the name of its active pane's foreground command (default `true`). See [Window names and titles](#window-names-and-titles) |
+| `allow-rename` | Whether a program in a pane may name its window with `ESC k` (default `false`) |
+| `set-titles` | Whether each client's terminal title is set (default `false`) |
+| `set-titles-string` | The format the title is made from (default `#{session_name}:#{window_index}:#{window_name} - "#{pane_title}"`). It is a [format](#formats) with pane scope, checked at every load whether or not `set-titles` is on: an invalid one fails the load at `[options] set-titles-string`, and so does one that names `#{pane_current_command}`, since with `automatic-rename` on `#{window_name}` follows the active pane's command |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -923,6 +933,64 @@ while its own pane takes as many turns as it needs. The program is held back by
 its terminal: at most one read (64 KiB) per pane waits to be fed. Memory stays
 bounded. See
 [terminal emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait).
+
+### Window names and titles
+
+A window is named after the program its first pane started. While
+`automatic-rename` is on, a window nobody has named then takes the name of its
+active pane's foreground command (what `pane_current_command` reads), made
+visible: letters, digits, ASCII punctuation and spaces stay, every other
+character becomes U+FFFD, and the name is at most 32 characters. A name that
+cannot be read, or is empty, leaves the window's name as it is. The command is
+looked up 500 ms after the window's active pane prints or the active pane
+changes, and again at most every 500 ms while it keeps printing; while nothing
+prints the server does no work for this. `rename-window`, from a key, the
+command line or an agent, turns it off for that window for good, unless
+`allow-rename` is on and a program sends an empty `ESC k` name (below), and
+`automatic-rename = false` stops every window changing name by itself. A
+reload that turns it on again resumes it for the windows nobody named.
+
+`prefix ,` and `prefix $` (or any key bound to `rename-window` or
+`rename-session` with no `NAME`, in `[actions]`, `[bindings]`,
+`[root-bindings]` or an `if-pane-command` branch) open a prompt on the client
+that pressed the key: a box titled `Rename window` or `Rename session`, holding
+the current name, with the cursor after it. Type to add characters (at most
+64 bytes; control, bidirectional and zero-width characters are never
+inserted), Backspace removes the last, `C-u` clears the line, Enter renames and
+Escape, `C-c` or `C-g` cancel. While the prompt is up every key is decoded, so
+a key or character split across two reads still reaches it whole, and a lone
+Escape cancels once `escape-time` has passed. Keys that arrive in the same burst after the
+Enter or the cancel are dropped too, the rest of a key cut off at the end of
+that burst included. Arrow keys and other escape sequences are
+ignored. Nothing typed reaches a pane and no binding runs while the prompt is
+up, a paste is swallowed whole, and the mouse and focus reports pass as for
+every box. The prompt has no time limit and ends, renaming nothing, when its
+client detaches or the screen has no room for it. Enter with text renames the
+window or session the prompt was opened for (what `-t` named, or what the
+client was looking at), as you, even if the window you are looking at has
+changed since; a refusal (a duplicate or invalid session name, a target that
+has gone) shows on the message row. Enter with an empty line renames nothing.
+This is the only prompt flummux has; there is no general `command-prompt`.
+
+`allow-rename = true` lets a program name its window: `ESC k NAME ESC \` (or
+ended by BEL) renames the window of the pane that wrote it, made visible as
+above, and turns `automatic-rename` off for it; an empty name turns it back on.
+Whatever `allow-rename` says, flummux never prints a name string (a divergence
+from the alacritty baseline: see [terminal
+emulation](architecture.md#terminal-emulation-flummux-term-behind-our-own-trait)),
+and at most 1,024 bytes of one are kept. A stray `ESC k` with no end hides the
+output after it until the next escape sequence. `OSC 0` and `OSC 2` set only
+the pane's title (`#{pane_title}`), never the window's name.
+
+`set-titles = true` has the server send each attached client the title its
+terminal should show: `set-titles-string` for the pane that client is looking
+at, with values escaped as `-F` escapes them, every bidirectional or zero-width
+character made U+FFFD, and at most 1,024 bytes. It is sent when it changes. The
+client saves the terminal's own title (`CSI 22 ; 0 t`) before setting the
+first, sets titles with `OSC 0`, and restores the saved one (`CSI 23 ; 0 t`)
+when it leaves. Saving and restoring use xterm's title stack: a terminal that
+keeps none ignores both, and the last title flummux set stays. A client that is
+never sent a title touches none of this.
 
 ### Styles
 
@@ -1189,8 +1257,8 @@ command line: see
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
-| `session.rename` | `rename-session` (`rename`) | safe: allowed when the agent created every pane in the session | dangerous: denied |
-| `window.rename` | `rename-window` (`renamew`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
+| `session.rename` | `rename-session` (`rename`), the `rename-session` action | safe: allowed when the agent created every pane in the session | dangerous: denied |
+| `window.rename` | `rename-window` (`renamew`), the `rename-window` action | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
 | `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
@@ -1270,6 +1338,12 @@ it shows (a file it prints, a remote host's output). `client.clipboard` and
 the buffer kinds govern the agent's tools only. The default, `"external"`,
 ignores OSC 52 from panes.
 
+`allow-rename = true` lets any program in a pane rename its window by writing
+`ESC k NAME ESC \`. That is not an agent request, so `[agents]` never sees it
+and cannot refuse it: a program an agent started in a pane can name its window
+whatever it likes (the name is made visible, at most 32 characters). It is off
+by default.
+
 Every pane has `$FLUMMUX` and `$FLUMMUX_PANE` in its environment. So an agent
 with a shell in a pane, such as its shell tool, or a program it started in a
 pane, can run the command line as you:
@@ -1345,11 +1419,9 @@ sends nothing.
 
 - `default-size` (detached sessions are sized by the attaching client),
   `window-size`, `aggressive-resize`
-- `remain-on-exit`, `bell-action`, `set-titles`, and status-bar and copy-mode
+- `remain-on-exit`, `bell-action`, and status-bar and copy-mode
   options (the features are not built)
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0
-- `automatic-rename`: a window keeps the name of the program it started with
-  unless `rename-window` changes it
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC
@@ -1358,3 +1430,11 @@ sends nothing.
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `other-pane-width` and `other-pane-height`
 - `swap-pane` between windows, and marked panes
+- `automatic-rename-format`: a window is named after its active pane's command
+  alone
+- Per-window `automatic-rename`: it is one option for every window; only
+  `rename-window` or a program's `ESC k` stops one window following its pane
+- `allow-set-title`: a program's `OSC 0` and `OSC 2` always set the pane's
+  title, which only listings and `set-titles-string` show
+- A general `command-prompt`: the rename prompt is the only prompt, and takes
+  a single line with no cursor movement, history or completion

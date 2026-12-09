@@ -13,7 +13,8 @@
 //!   or of history;
 //! - the cursor, as tracked and as drawn, is inside the screen;
 //! - the view is no further back than history goes;
-//! - the title is at most [`MAX_TITLE_BYTES`] bytes;
+//! - the title, and a name string open or finished, are at most
+//!   [`MAX_TITLE_BYTES`] bytes;
 //! - a budgeted feed takes at most the bytes it is given, stops early only
 //!   once its budget is spent, and never takes nothing twice in a row, so
 //!   feeding always gets through its input.
@@ -22,6 +23,7 @@ use flummux_protocol::Cell;
 use flummux_protocol::fuzz::FuzzInput;
 
 use crate::grid::{Grid, orphan_at};
+use crate::rename::NameString;
 use crate::{Config, MAX_TITLE_BYTES, Size, Terminal};
 
 /// The op that resizes the terminal; two bytes follow.
@@ -66,7 +68,8 @@ const UNLIMITED: u8 = 0xFC;
 /// - E5, work: a feed takes more bytes than it is given, stops before
 ///   writing as many cells as its budget (at least 1), or takes nothing
 ///   twice in a row;
-/// - E6, title: the title is longer than `MAX_TITLE_BYTES`.
+/// - E6, title: the title, or a name string `ESC k` opened or finished, is
+///   longer than `MAX_TITLE_BYTES`.
 pub fn feed(data: &[u8]) {
     let mut input = FuzzInput::new(data);
     let cols = 1 + u16::from(input.byte() % 64);
@@ -129,7 +132,8 @@ fn feed_all(t: &mut Terminal, bytes: &[u8], budget: usize) {
     }
 }
 
-/// Checks the sizes, pairs, cursor, view and title of `t` (E1 to E4, E6).
+/// Checks the sizes, pairs, cursor, view, title and name strings of `t` (E1
+/// to E4, E6).
 fn check(t: &Terminal) {
     let emu = t.emulator();
     let size = t.size();
@@ -159,6 +163,12 @@ fn check(t: &Terminal) {
         t.title().len() <= MAX_TITLE_BYTES,
         "E6: the title is {} bytes",
         t.title().len()
+    );
+    let name_bytes = emu.naming.as_ref().map_or(0, NameString::bytes);
+    let finished = emu.window_name.as_ref().map_or(0, String::len);
+    assert!(
+        name_bytes.max(finished) <= MAX_TITLE_BYTES,
+        "E6: a name string is {name_bytes} or {finished} bytes"
     );
 }
 

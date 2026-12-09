@@ -38,6 +38,8 @@ impl State {
             return Err(CommandError::InvalidWindowName(name));
         }
         found.name = name;
+        found.automatic = false;
+        found.name_due = None;
         Ok(Outcome::WindowRenamed)
     }
 }

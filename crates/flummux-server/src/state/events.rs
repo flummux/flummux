@@ -19,6 +19,7 @@ mod deadlines;
 mod frames;
 mod input;
 mod switch;
+mod titles;
 
 /// How long a synchronized update may hold its pane's frames. The release
 /// is acted on within one step of the state task after that, or once the
@@ -38,10 +39,13 @@ pub(super) fn offer(client: ClientId, tx: &OutboxSender, msg: ServerMessage) -> 
 /// Like [`offer`], marking `msg` as the answer to a counted request
 /// ([`crate::outbox::is_answered`]) if `answer`.
 fn offer_as(client: ClientId, tx: &OutboxSender, msg: ServerMessage, answer: bool) -> Delivery {
-    // Owed host modes are offered again on every pass; their caller logs
-    // only when the client starts falling behind, so they are not logged
-    // here.
-    let quiet = matches!(msg, ServerMessage::HostModes { .. });
+    // Owed host modes and titles are offered again on every pass, so a full
+    // outbox would be logged on every one. A host modes caller logs when the
+    // client starts falling behind.
+    let quiet = matches!(
+        msg,
+        ServerMessage::HostModes { .. } | ServerMessage::Title { .. }
+    );
     let delivery = if answer {
         tx.send_answer(msg)
     } else {

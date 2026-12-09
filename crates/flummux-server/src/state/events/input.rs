@@ -4,9 +4,11 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
+use flummux_protocol::TermModes;
+
 use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
-use crate::floating::{Content, Float, Opener, Take};
+use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, Focus, Message, PaneId};
@@ -46,8 +48,11 @@ impl State {
     /// used most recently, but only up to and including the first key whose
     /// binding can switch the key table. Returns the actions and how many of
     /// `bytes` they came from; the caller acts on them, then decodes the
-    /// rest, which is read in whatever table the client is then in. An
-    /// unknown client gets no actions and all of `bytes` used.
+    /// rest, which is read in whatever table the client is then in. While a
+    /// box that takes a line of text is on the client's screen every byte is
+    /// decoded, so the box is given whole keys and characters however the
+    /// input is split across reads. An unknown client gets no actions and all
+    /// of `bytes` used.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,
@@ -57,7 +62,12 @@ impl State {
         let now = self.clock.now();
         let (actions, used) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len()),
-            |entry| entry.keys.feed_until_switch(bytes, now, &self.config.keys),
+            |entry| {
+                let takes_text = entry.floats.takes_text();
+                entry
+                    .keys
+                    .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text)
+            },
         );
         self.clear_message_on_keys(client, &actions);
         (actions, used)
@@ -83,42 +93,97 @@ impl State {
         }
     }
 
-    /// Whether a box on `client`'s screen took `action`, one of the actions
-    /// of a read that held a paste when `pasted`, ending the box if it
-    /// should. A paste is judged by where it began instead, as
-    /// [`State::paste_swallowed`] does. A key in a read that held a paste
-    /// never answers or closes a box, which swallows it: pasted text can
-    /// hold its own end and start brackets around a `y`.
+    /// Whether a box on `client`'s screen took `action`, the next action of
+    /// `read`, ending the box if it should. A paste is judged by where it
+    /// began instead, as [`State::paste_swallowed`] does. A key in a read
+    /// that held a paste never answers or closes a box, which swallows it:
+    /// pasted text can hold its own end and start brackets around a `y`.
+    /// Once typing has ended a box that takes a line of text, every key
+    /// after it in the read is swallowed; the mouse and host focus reports
+    /// still pass.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        pasted: bool,
+        read: &mut ReadSoFar,
     ) -> bool {
+        if read.typed_out {
+            return !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_));
+        }
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
-        let Some(shown) = self.clients.get(&client).and_then(|c| c.floats.shown()) else {
-            return false;
-        };
         let modes = self
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let now = self.clock.now();
-        let take = match shown.takes(action, modes, now) {
-            Take::Pass => Take::Pass,
-            _ if pasted => Take::Swallow,
-            take => take,
+        let typed = if read.pasted {
+            None
+        } else {
+            self.type_into_float(client, action, modes)
+        };
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read.pasted))
+        else {
+            return false;
         };
         match take {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
+                read.typed_out = typed.is_some();
+                if read.typed_out {
+                    self.forget_typed_rest(client);
+                }
                 self.end_shown_float(client, ending);
                 true
             }
         }
+    }
+
+    /// Swallows, in `client`'s decoder, the rest of the read whose typing
+    /// ended a box: a prefix or repeat mode in it is forgotten, and a key it
+    /// left part way has its rest, in later reads, swallowed too, as
+    /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
+    fn forget_typed_rest(&mut self, client: ClientId) {
+        let now = self.clock.now();
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.discard(now, &self.config.keys);
+        }
+    }
+
+    /// What the box on `client`'s screen does with `action` by its keys, for
+    /// a box that is not typed into. `None` when no box is up. A key in a
+    /// read that held a paste (`pasted`) is swallowed.
+    fn judge_float(
+        &self,
+        client: ClientId,
+        action: &InputAction,
+        modes: TermModes,
+        pasted: bool,
+    ) -> Option<Take> {
+        let shown = self.clients.get(&client)?.floats.shown()?;
+        Some(match shown.takes(action, modes, self.clock.now()) {
+            Take::Pass => Take::Pass,
+            _ if pasted => Take::Swallow,
+            take => take,
+        })
+    }
+
+    /// Types `action` into the box on `client`'s screen if it takes a line of
+    /// text, and has the client redrawn when the box swallowed it. `None`
+    /// when no such box is up.
+    fn type_into_float(
+        &mut self,
+        client: ClientId,
+        action: &InputAction,
+        modes: TermModes,
+    ) -> Option<Take> {
+        let entry = self.clients.get_mut(&client)?;
+        let take = entry.floats.type_into(action, modes, entry.size)?;
+        if take == Take::Swallow {
+            self.redraw_client(client);
+        }
+        Some(take)
     }
 
     /// Whether bytes of `client`'s paste are swallowed: all of a paste that
@@ -197,6 +262,7 @@ impl State {
             keys: Vec::new(),
             lasts: self.config.display_time,
             opener: Opener::Message,
+            entry: None,
         };
         self.open_float(client, float);
         Ok(Outcome::MessageShown)
@@ -340,11 +406,263 @@ mod tests {
 
     use super::*;
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Shown};
+    use crate::floating::{ANSWER_GUARD, LineEntry, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
+
+    /// Opens a box taking a line of text, which starts as `prefill`, on
+    /// client 1.
+    fn open_line_box(h: &mut Harness, prefill: &str) {
+        let float = Float {
+            content: Content::new("Rename", prefill, None)
+                .wrapped_by_width()
+                .with_caret(),
+            keys: Vec::new(),
+            lasts: None,
+            opener: Opener::Message,
+            entry: Some(LineEntry::new(prefill, 64)),
+        };
+        h.state.open_float(ClientId(1), float);
+    }
+
+    /// Has client 1 type `bytes`, as the event loop acts on them.
+    fn type_keys(h: &mut Harness, bytes: &[u8]) {
+        let actions = h.state.feed_keys(ClientId(1), bytes);
+        h.state.act_on(ClientId(1), actions).unwrap();
+    }
+
+    fn line_box_body(h: &Harness) -> Option<String> {
+        let shown = h.state.clients[&ClientId(1)].floats.shown()?;
+        Some(shown.float.content.body.clone())
+    }
+
+    #[test]
+    fn a_box_with_a_line_takes_typing_but_not_a_paste_and_nothing_reaches_the_pane() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        open_line_box(&mut h, "sh");
+        type_keys(&mut h, b"ell");
+        assert_eq!(line_box_body(&h).as_deref(), Some("shell"));
+        type_keys(&mut h, b"\x02d");
+        type_keys(&mut h, b"\x1b[200~xyz\x1b[201~");
+        type_keys(&mut h, b"!\x1b[200~xyz\x1b[201~");
+        assert_eq!(line_box_body(&h).as_deref(), Some("shell"));
+        assert!(h.state.clients[&ClientId(1)].attached.is_some());
+        type_keys(&mut h, b"\x15ok\r");
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        assert!(h.typed(0).is_empty(), "nothing reached the pane");
+    }
+
+    /// Has `h`'s client 1 end a line box with Enter in a read that then
+    /// starts a paste's start bracket, and finish the paste in the next
+    /// read: the pane gets the paste whole, its start bracket included.
+    fn assert_paste_after_enter_reaches_the_pane_whole(mut h: Harness) {
+        open_line_box(&mut h, "sh");
+        type_keys(&mut h, b"\r\x1b[20");
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        type_keys(&mut h, b"0~hello\x1b[201~");
+        assert_eq!(h.typed(0).concat(), b"\x1b[200~hello\x1b[201~");
+    }
+
+    #[test]
+    fn a_paste_begun_in_the_read_that_ended_a_line_box_reaches_the_pane_whole() {
+        let (h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        assert_paste_after_enter_reaches_the_pane_whole(h);
+        let (h, _rx) = showing_message(Harness::with_options(|o| o.focus_events = true));
+        assert_paste_after_enter_reaches_the_pane_whole(h);
+    }
+
+    /// Options that forward keys as they are typed, and options under which
+    /// every key is decoded, with `M-h` bound at the root.
+    const DECODING_MODES: [&str; 2] = ["", ROOT_BOUND];
+
+    /// Client 1 viewing a session under `config_text`, with a line box up.
+    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+        let config = flummux_config::parse(config_text).unwrap();
+        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+        let (mut h, rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        open_line_box(&mut h, "sh");
+        (h, rx)
+    }
+
+    /// Client 1 under `config_text`, having ended a line box with Enter in
+    /// a read that goes on with `rest`.
+    fn end_line_box_with(config_text: &str, rest: &[u8]) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = line_box_under(config_text);
+        let mut read = b"\r".to_vec();
+        read.extend_from_slice(rest);
+        type_keys(&mut h, &read);
+        assert_eq!(line_box_body(&h), None, "Enter ends the box");
+        (h, rx)
+    }
+
+    /// Under each of [`DECODING_MODES`], Enter ends a line box in a read
+    /// that goes on with `rest`, and `next` follows in a read of its own:
+    /// the pane gets `pane`, and no binding runs.
+    fn assert_rest_after_enter(rest: &[u8], next: &[u8], pane: &[u8]) {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = end_line_box_with(mode, rest);
+            type_keys(&mut h, next);
+            assert_eq!(
+                h.typed(0).concat(),
+                pane,
+                "{mode:?}: {rest:?} then {next:?}"
+            );
+            assert_eq!(windows(&h), 1, "{mode:?}: {rest:?} then {next:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_finished_after_enter_reaches_nothing_and_the_next_one_reaches_the_pane() {
+        assert_rest_after_enter(b"", b"x", b"x");
+        assert_rest_after_enter(b"ab", b"x", b"x");
+        assert_rest_after_enter(b"\x02", b"\x1b[A", b"\x1b[A");
+    }
+
+    #[test]
+    fn the_rest_of_an_escape_sequence_begun_after_enter_is_swallowed() {
+        for (rest, next) in [
+            (&b"\x1b"[..], &b"[Ax"[..]),
+            (b"\x1b", b"hx"),
+            (b"\x1b[1", b";5Ax"),
+            (b"\x1b[1;", b"5~x"),
+            (b"\x1bO", b"Px"),
+            (b"\x02\x1b[1", b";5Ax"),
+        ] {
+            assert_rest_after_enter(rest, next, b"x");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_character_begun_after_enter_is_swallowed() {
+        assert_rest_after_enter(b"\xc3", b"\xa9x", b"x");
+        assert_rest_after_enter(b"\xf0\x9f", b"\x99\x82x", b"x");
+        assert_rest_after_enter(b"\x1b\xc3", b"\xa9x", b"x");
+    }
+
+    #[test]
+    fn a_start_bracket_that_breaks_off_after_a_line_box_ended_stays_swallowed() {
+        assert_rest_after_enter(b"\x1b[20", b"5~x", b"x");
+        assert_rest_after_enter(b"\x1b[20", b"5x", b"");
+    }
+
+    #[test]
+    fn a_mouse_report_begun_after_enter_reaches_no_pane_as_text() {
+        let mouse = "[options]\nmouse = true\n";
+        let (mut h, _rx) = line_box_under(mouse);
+        type_keys(&mut h, b"\r\x1b[<0;5");
+        type_keys(&mut h, b";5mx");
+        assert_eq!(h.typed(0).concat(), b"x");
+    }
+
+    /// Lets `escape-time` pass, and acts on the keys given up on.
+    fn pass_escape_time(h: &mut Harness) {
+        h.clock.advance(Duration::from_millis(10));
+        for (client, actions) in h.state.expire_keys() {
+            h.state.act_on(client, actions).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_key_begun_after_enter_that_never_finishes_is_given_up_after_escape_time() {
+        for mode in DECODING_MODES {
+            for rest in [
+                &b"\x1b"[..],
+                b"\x1b[1",
+                b"\xc3",
+                b"\x02\x1b",
+                b"\x02\x1b[1",
+                b"\x02\x1bO",
+                b"\x02\xc3",
+            ] {
+                let (mut h, _rx) = end_line_box_with(mode, rest);
+                pass_escape_time(&mut h);
+                type_keys(&mut h, b"[A");
+                assert_eq!(h.typed(0).concat(), b"[A", "{mode:?}: {rest:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_paste_begun_after_enter_and_completed_after_escape_time_reaches_the_pane_whole() {
+        for mode in DECODING_MODES {
+            for rest in [&b"\x1b"[..], b"\x1b[", b"\x1b[20"] {
+                let (mut h, _rx) = end_line_box_with(mode, rest);
+                pass_escape_time(&mut h);
+                let mut next = b"\x1b[200~".get(rest.len()..).unwrap().to_vec();
+                next.extend_from_slice(b"hello\x1b[201~");
+                type_keys(&mut h, &next);
+                assert_eq!(
+                    h.typed(0).concat(),
+                    b"\x1b[200~hello\x1b[201~",
+                    "{mode:?}: {rest:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_paste_whose_start_bracket_runs_on_after_escape_time_once_a_line_box_ended_is_whole() {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = end_line_box_with(mode, b"\x1b[20");
+            type_keys(&mut h, b"0");
+            pass_escape_time(&mut h);
+            type_keys(&mut h, b"~hello\x1b[201~");
+            assert_eq!(h.typed(0).concat(), b"\x1b[200~hello\x1b[201~", "{mode:?}");
+        }
+    }
+
+    /// Under each of [`DECODING_MODES`], client 1 types each of `reads` in
+    /// turn into a line box that starts as `sh`: the box is still up, holds
+    /// `body`, and nothing reached the pane.
+    fn assert_line_box_holds(reads: &[&[u8]], body: &str) {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = line_box_under(mode);
+            for read in reads {
+                type_keys(&mut h, read);
+            }
+            assert_eq!(
+                line_box_body(&h).as_deref(),
+                Some(body),
+                "{mode:?}: {reads:?}"
+            );
+            assert!(h.typed(0).is_empty(), "{mode:?}: {reads:?}");
+        }
+    }
+
+    #[test]
+    fn a_character_split_across_reads_reaches_a_line_box_whole() {
+        assert_line_box_holds(&[b"\x15caf\xc3", b"\xa9"], "café");
+        assert_line_box_holds(&[b"\xf0\x9f", b"\x99\x82"], "sh🙂");
+    }
+
+    #[test]
+    fn an_escape_sequence_split_across_reads_never_types_into_a_line_box() {
+        assert_line_box_holds(&[b"\x1b[", b"A"], "sh");
+        assert_line_box_holds(&[b"\x1b", b"[A"], "sh");
+        assert_line_box_holds(&[b"\x1b[1;", b"5C"], "sh");
+        assert_line_box_holds(&[b"\x1bO", b"P"], "sh");
+    }
+
+    #[test]
+    fn a_paste_split_after_its_escape_is_swallowed_by_a_line_box() {
+        assert_line_box_holds(&[b"\x1b", b"[200~hello\x1b[201~"], "sh");
+        assert_line_box_holds(&[b"x\x1b[2", b"00~hello\x1b[201~"], "shx");
+    }
+
+    #[test]
+    fn a_lone_escape_cancels_a_line_box_after_escape_time() {
+        for mode in DECODING_MODES {
+            let (mut h, _rx) = line_box_under(mode);
+            type_keys(&mut h, b"\x1b");
+            assert_eq!(line_box_body(&h).as_deref(), Some("sh"), "{mode:?}");
+            pass_escape_time(&mut h);
+            assert_eq!(line_box_body(&h), None, "{mode:?}");
+            type_keys(&mut h, b"x");
+            assert_eq!(h.typed(0).concat(), b"x", "{mode:?}");
+        }
+    }
 
     #[test]
     fn display_message_replaces_the_one_showing_and_needs_a_known_client() {

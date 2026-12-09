@@ -3,7 +3,7 @@
 use vte::Params;
 
 use crate::terminal::Emulator;
-use crate::{charset, clipboard, cursor, edit, modes, print, reply, sgr, title};
+use crate::{charset, clipboard, cursor, edit, modes, print, rename, reply, sgr, title};
 
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
@@ -29,11 +29,17 @@ impl vte::Perform for Performer<'_> {
     }
 
     fn print(&mut self, c: char) {
+        if rename::collect(self.emu, c) {
+            return;
+        }
         self.emu.preceding = Some(c);
         print::input(self.emu, c);
     }
 
     fn execute(&mut self, byte: u8) {
+        if rename::control(self.emu, byte) {
+            return;
+        }
         match byte {
             BS => cursor::backspace(self.emu),
             HT => cursor::tab(self.emu),
@@ -44,6 +50,7 @@ impl vte::Perform for Performer<'_> {
     }
 
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        rename::end(self.emu);
         if ignore || intermediates.len() > MAX_INTERMEDIATES {
             return;
         }
@@ -63,13 +70,20 @@ impl vte::Perform for Performer<'_> {
     }
 
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
+        rename::end(self.emu);
         title::osc(self.emu, params);
         clipboard::osc(self.emu, params);
     }
 
+    fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
+        rename::end(self.emu);
+    }
+
     fn esc_dispatch(&mut self, intermediates: &[u8], _ignore: bool, byte: u8) {
         let emu = &mut *self.emu;
+        rename::end(emu);
         match (intermediates, byte) {
+            ([], b'k') => rename::start(emu),
             ([], b'H') => cursor::set_tab_stop(emu),
             ([], b'D') => edit::linefeed(emu),
             ([], b'E') => {

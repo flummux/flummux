@@ -732,6 +732,7 @@ mod keys;
 mod kill;
 mod lifecycle;
 mod message;
+mod naming;
 mod paste;
 mod pending;
 mod pulse;
