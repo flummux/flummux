@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, Options, PulseEffect,
-    RemainOnExit, SetClipboard, load, locate, parse,
+    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys, Options,
+    PulseEffect, RemainOnExit, SetClipboard, load, locate, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -341,4 +341,16 @@ fn main_pane_options_parse_and_reject_percentages() {
         panic!("expected Syntax, got {err:?}");
     };
     assert!(message.contains("main-pane-width"), "{message}");
+}
+
+#[test]
+fn copy_mode_options_default_and_parse() {
+    let d = Config::default().options;
+    assert_eq!(d.mode_keys, ModeKeys::Emacs);
+    assert_eq!(d.mode_style, "bg=yellow,fg=black");
+    assert_eq!(d.word_separators, "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~");
+    let c: Config = toml::from_str("[options]\nmode-keys = \"vi\"").unwrap();
+    assert_eq!(c.options.mode_keys, ModeKeys::Vi);
+    let err = toml::from_str::<Config>("[options]\nmode-keys = \"vim\"").unwrap_err();
+    assert!(err.to_string().contains("emacs") && err.to_string().contains("vi"));
 }

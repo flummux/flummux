@@ -13,9 +13,9 @@ use std::ops::Range;
 use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
 
 use crate::model::is_hidden;
+pub(crate) use frozen::FrozenLines;
 #[cfg(test)]
 pub(crate) use frozen::frozen_lines;
-pub(crate) use frozen::FrozenLines;
 #[cfg(test)]
 pub(crate) use term::MAX_TITLE_BYTES;
 use term::TermScreen;

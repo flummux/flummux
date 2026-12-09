@@ -17,6 +17,7 @@ pub use bindings::{BindingSpec, MAX_TABLE_NAME, Origin, Table};
 pub use load::{ConfigError, load, parse};
 pub use locate::{ConfigSource, locate};
 pub use schema::{
-    Agents, BorderLines, Config, InputMode, Options, PulseEffect, RemainOnExit, SetClipboard,
+    Agents, BorderLines, Config, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit,
+    SetClipboard,
 };
 pub use schema::{BellAction, VisualBell, WindowSize};

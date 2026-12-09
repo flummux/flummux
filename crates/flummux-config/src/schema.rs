@@ -117,6 +117,14 @@ pub struct Options {
     /// Whether a window is sized only by the clients that show it; flummux
     /// always does so, and `false` is refused.
     pub aggressive_resize: bool,
+    /// Which key table copy mode looks keys up in: `copy-mode` (emacs) or
+    /// `copy-mode-vi`.
+    pub mode_keys: ModeKeys,
+    /// Style of the selection in copy mode.
+    pub mode_style: String,
+    /// Characters that end a word for copy mode's word movements; at most
+    /// 256 bytes.
+    pub word_separators: String,
 }
 
 impl Default for Options {
@@ -159,6 +167,9 @@ impl Default for Options {
             default_size: "80x24".into(),
             window_size: WindowSize::Smallest,
             aggressive_resize: true,
+            mode_keys: ModeKeys::Emacs,
+            mode_style: "bg=yellow,fg=black".into(),
+            word_separators: "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~".into(),
         }
     }
 }
@@ -258,6 +269,17 @@ pub enum SetClipboard {
     External,
     /// Nothing: the host clipboard is never set.
     Off,
+}
+
+/// Which keys copy mode uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModeKeys {
+    /// Emacs keys: the `copy-mode` table.
+    #[default]
+    Emacs,
+    /// Vi keys: the `copy-mode-vi` table.
+    Vi,
 }
 
 /// Which panes an agent may type into.
