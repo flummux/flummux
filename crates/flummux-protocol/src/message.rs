@@ -24,7 +24,8 @@ pub enum ClientMessage {
         command: Option<Vec<String>>,
         /// Working directory for the command.
         cwd: Option<PathBuf>,
-        /// The client's terminal size.
+        /// The client's terminal size. Ignored when `attach` is false: the
+        /// session then starts at the server's `default-size`.
         size: Size,
         /// Whether to attach the sending client.
         attach: bool,
@@ -151,6 +152,8 @@ pub enum ServerMessage {
         /// The title, with no control character.
         title: String,
     },
+    /// A pane of the client's session rang its bell: ring the host terminal.
+    Bell,
 }
 
 /// Why a client was detached.
@@ -320,6 +323,11 @@ mod tests {
             postcard::to_stdvec(&title).unwrap(),
             [0x0c, 0x02, b'h', b'i']
         );
+    }
+
+    #[test]
+    fn bell_encoding_is_frozen() {
+        assert_eq!(postcard::to_stdvec(&ServerMessage::Bell).unwrap(), [0x0d]);
     }
 
     #[test]

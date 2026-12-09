@@ -168,7 +168,7 @@ async fn a_pane_killed_before_it_starts_answers_its_command_line_with_why() {
 async fn a_process_that_exits_before_its_start_is_reported_still_answers_success() {
     let mut s = HeldSplit::new().await;
     let pane = PaneId(1);
-    s.rig.send(StateMsg::Pane(PaneEvent::Exited { pane })).await;
+    s.rig.send(process_exit(pane)).await;
     s.release();
     assert_eq!(result(&mut s.cli).await, None);
 }

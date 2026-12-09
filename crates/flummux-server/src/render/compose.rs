@@ -1,4 +1,5 @@
-//! Composes a window's panes and the borders between them into one grid.
+//! Composes a window's panes and the borders between them into one grid,
+//! and fits that grid to a client's screen.
 
 use flummux_protocol::{Cell, CellWidth, Cursor, Size};
 
@@ -32,18 +33,21 @@ pub(crate) struct View {
     pub(crate) separators: Vec<Separator>,
     /// The index in `panes` of the pane that has focus.
     pub(crate) active: usize,
+    /// The size of the window, which the panes and borders are laid out in.
+    pub(crate) size: Size,
 }
 
 impl View {
-    /// A window of one pane drawn at the origin, with no borders.
+    /// A window of one pane, the size of its snapshot, with no borders.
     pub(crate) fn single(snapshot: Snapshot) -> Self {
+        let size = snapshot.size;
         Self {
             panes: vec![PaneView {
                 rect: Rect {
                     col: 0,
                     row: 0,
-                    cols: snapshot.size.cols,
-                    rows: snapshot.size.rows,
+                    cols: size.cols,
+                    rows: size.rows,
                 },
                 snapshot,
                 border: None,
@@ -51,31 +55,150 @@ impl View {
             }],
             separators: Vec::new(),
             active: 0,
+            size,
         }
     }
 }
 
-/// Draws `view` into a `client`-sized grid.
-///
-/// Panes are clipped to their rectangle and to the client, and cells their
-/// snapshot does not cover are blank. Borders are drawn as `look` says. The
-/// cursor is the active pane's, hidden when it falls outside its pane or the
-/// client.
+/// What a cell of a client's screen outside the window shows: a `·` in the
+/// border style, as tmux fills it.
+const OUTSIDE: char = '\u{b7}';
+
+/// Where a `client`-sized screen starts in a `window`-sized window whose
+/// active pane's cursor is at `cursor`, column then row, by tmux's rule for
+/// each axis: from the window's start while the cursor is within the
+/// client's extent of it, at its end once the cursor is within that of the
+/// end, else with the cursor in the middle.
+pub(crate) fn window_offset(client: Size, window: Size, cursor: (u16, u16)) -> (u16, u16) {
+    let axis = |client: u16, window: u16, cursor: u16| {
+        if window <= client || cursor < client {
+            0
+        } else if cursor > window - client {
+            window - client
+        } else {
+            cursor - client / 2
+        }
+    };
+    (
+        axis(client.cols, window.cols, cursor.0),
+        axis(client.rows, window.rows, cursor.1),
+    )
+}
+
+/// Draws `view` into a `client`-sized grid: the window
+/// ([`compose_window`]), fitted to the client around its cursor
+/// ([`fit_window`]).
 pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
-    let mut cells = vec![Cell::blank(); client.area()];
+    fit_window(compose_window(view, look), client, look).0
+}
+
+/// Draws `view` into a grid the size of its window.
+///
+/// Panes are clipped to their rectangle and to the window, and cells their
+/// snapshot does not cover are blank. Borders are drawn as `look` says. The
+/// cursor is the active pane's, in window coordinates, hidden when it falls
+/// outside its pane or the window.
+pub(crate) fn compose_window(view: &View, look: &Look) -> Grid {
+    let size = view.size;
+    let mut cells = vec![Cell::blank(); size.area()];
     for pane in &view.panes {
-        blit_pane(&mut cells, client, pane);
+        blit_pane(&mut cells, size, pane);
         if let Some((offset, history)) = pane.scroll {
-            overlay_scroll_marker(&mut cells, client, pane.rect, offset, history);
+            overlay_scroll_marker(&mut cells, size, pane.rect, offset, history);
         }
     }
     let active = view.panes.get(view.active);
-    draw_borders(&mut cells, client, view, look);
+    draw_borders(&mut cells, size, view, look);
+    Grid {
+        size,
+        cells,
+        cursor: active.map_or_else(hidden_cursor, |p| pane_cursor(size, p)),
+        modes: active.map(|p| p.snapshot.modes).unwrap_or_default(),
+    }
+}
+
+/// Fits a window's grid to a `client`-sized screen at the offset
+/// [`window_offset`] gives for the window's cursor, returning the fitted
+/// grid and that offset.
+pub(crate) fn fit_window(window: Grid, client: Size, look: &Look) -> (Grid, (u16, u16)) {
+    let cursor = (window.cursor.col, window.cursor.row);
+    let offset = window_offset(client, window.size, cursor);
+    (fit_to_client(window, client, offset, look), offset)
+}
+
+/// The `client`-sized part of `window` that starts at `offset`, its cells
+/// moved out of `window`. Cells past the window's edge are [`OUTSIDE`] in
+/// `look`'s border style; half of a wide character cut by the client's edge
+/// is blank. The cursor moves with the window and is hidden outside the
+/// client.
+pub(crate) fn fit_to_client(
+    mut window: Grid,
+    client: Size,
+    offset: (u16, u16),
+    look: &Look,
+) -> Grid {
+    if window.size == client && offset == (0, 0) {
+        return window;
+    }
+    let outside = outside_cell(look);
+    let mut cells = Vec::with_capacity(client.area());
+    for row in 0..client.rows {
+        let start = cells.len();
+        for col in 0..client.cols {
+            let (col, row) = (col.saturating_add(offset.0), row.saturating_add(offset.1));
+            let cell = if col < window.size.cols && row < window.size.rows {
+                let index = usize::from(row) * usize::from(window.size.cols) + usize::from(col);
+                std::mem::take(&mut window.cells[index])
+            } else {
+                outside.clone()
+            };
+            cells.push(cell);
+        }
+        blank_cut_halves(&mut cells[start..]);
+    }
     Grid {
         size: client,
         cells,
-        cursor: active.map_or_else(hidden_cursor, |p| pane_cursor(client, p)),
-        modes: active.map(|p| p.snapshot.modes).unwrap_or_default(),
+        cursor: shifted_cursor(window.cursor, client, offset),
+        modes: window.modes,
+    }
+}
+
+/// A cell outside the window.
+fn outside_cell(look: &Look) -> Cell {
+    Cell {
+        ch: OUTSIDE,
+        fg: look.border.fg,
+        bg: look.border.bg,
+        attrs: look.border.attrs,
+        ..Cell::blank()
+    }
+}
+
+/// Blanks the half of a wide character that lost its partner to an edge
+/// of `row`; the protocol requires the halves together.
+fn blank_cut_halves(row: &mut [Cell]) {
+    if let Some(first) = row.first_mut().filter(|c| c.width == CellWidth::WideSpacer) {
+        *first = Cell::blank();
+    }
+    if let Some(last) = row.last_mut().filter(|c| c.width == CellWidth::Wide) {
+        *last = Cell::blank();
+    }
+}
+
+/// `cursor`, in window coordinates, on a `client`-sized screen that starts
+/// at `offset` in the window: hidden when it falls outside it.
+fn shifted_cursor(cursor: Cursor, client: Size, offset: (u16, u16)) -> Cursor {
+    match (
+        cursor.col.checked_sub(offset.0),
+        cursor.row.checked_sub(offset.1),
+    ) {
+        (Some(col), Some(row)) => Cursor {
+            row,
+            col,
+            visible: cursor.visible && col < client.cols && row < client.rows,
+        },
+        _ => hidden_cursor(),
     }
 }
 
@@ -88,8 +211,9 @@ fn hidden_cursor() -> Cursor {
     }
 }
 
-/// The pane's cursor in window coordinates.
-fn pane_cursor(client: Size, pane: &PaneView) -> Cursor {
+/// The pane's cursor in the coordinates of a `window`-sized window, shown
+/// only inside the pane and the window.
+fn pane_cursor(window: Size, pane: &PaneView) -> Cursor {
     let local = pane.snapshot.cursor;
     let row = pane.rect.row.saturating_add(local.row);
     let col = pane.rect.col.saturating_add(local.col);
@@ -97,8 +221,8 @@ fn pane_cursor(client: Size, pane: &PaneView) -> Cursor {
         && local.col < pane.rect.cols
         && local.row < pane.snapshot.size.rows
         && local.col < pane.snapshot.size.cols
-        && row < client.rows
-        && col < client.cols;
+        && row < window.rows
+        && col < window.cols;
     Cursor {
         row,
         col,
@@ -106,23 +230,24 @@ fn pane_cursor(client: Size, pane: &PaneView) -> Cursor {
     }
 }
 
-/// Copies the part of a pane's snapshot that fits its rectangle and the client.
-fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
+/// Copies the part of a pane's snapshot that fits its rectangle and a
+/// `window`-sized grid.
+fn blit_pane(cells: &mut [Cell], window: Size, pane: &PaneView) {
     let (rect, snap) = (pane.rect, &pane.snapshot);
-    let client_cols = usize::from(client.cols);
+    let window_cols = usize::from(window.cols);
     let snap_cols = usize::from(snap.size.cols);
-    let visible_cols = client.cols.saturating_sub(rect.col);
+    let visible_cols = window.cols.saturating_sub(rect.col);
     let width = usize::from(rect.cols.min(snap.size.cols).min(visible_cols));
     let height = rect
         .rows
         .min(snap.size.rows)
-        .min(client.rows.saturating_sub(rect.row));
+        .min(window.rows.saturating_sub(rect.row));
     if width == 0 {
         return;
     }
     for row in 0..usize::from(height) {
         let src = &snap.cells[row * snap_cols..row * snap_cols + width];
-        let start = (usize::from(rect.row) + row) * client_cols + usize::from(rect.col);
+        let start = (usize::from(rect.row) + row) * window_cols + usize::from(rect.col);
         let dst = &mut cells[start..start + width];
         dst.clone_from_slice(src);
         // A `Wide` in the last copied column lost its spacer; the protocol
@@ -135,11 +260,11 @@ fn blit_pane(cells: &mut [Cell], client: Size, pane: &PaneView) {
 
 /// Draws every separator cell in the active style when it belongs to the
 /// active pane and the ordinary style otherwise.
-fn draw_borders(cells: &mut [Cell], client: Size, view: &View, look: &Look) {
+fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
     for sep in &view.separators {
-        for row in sep.rect.row..sep.rect.bottom().min(client.rows) {
-            for col in sep.rect.col..sep.rect.right().min(client.cols) {
-                let index = usize::from(row) * usize::from(client.cols) + usize::from(col);
+        for row in sep.rect.row..sep.rect.bottom().min(window.rows) {
+            for col in sep.rect.col..sep.rect.right().min(window.cols) {
+                let index = usize::from(row) * usize::from(window.cols) + usize::from(col);
                 let mut cell = Cell::blank();
                 cell.ch = border_glyph(&view.separators, look, sep.axis, col, row);
                 let mut style = if is_active_border(view, sep.axis, col, row) {
@@ -301,22 +426,25 @@ mod tests {
                 sep(r(4, 2, 3, 1), Axis::TopBottom),
             ],
             active,
+            size: Size::new(7, 5),
         }
     }
 
-    fn one(rect: Rect, snapshot: Snapshot) -> View {
+    /// A `window`-sized window holding one pane, at `rect`.
+    fn one(window: Size, rect: Rect, snapshot: Snapshot) -> View {
         View {
             panes: vec![pane(rect, snapshot)],
             separators: Vec::new(),
             active: 0,
+            size: window,
         }
     }
 
     #[test]
     fn one_pane_view_pads_and_clips_like_m1() {
         let g = draw(Size::new(6, 3), &View::single(snap(4, 2, &["ab"])));
-        assert_eq!(text(&g, 0), "ab    ");
-        assert!((0..6).all(|c| *at(&g, 2, c) == Cell::blank()));
+        assert_eq!(text(&g, 0), "ab  ··");
+        assert_eq!(text(&g, 2), "······");
 
         let mut pane = snap(8, 4, &[]);
         pane.cursor = Cursor {
@@ -324,8 +452,13 @@ mod tests {
             col: 6,
             visible: true,
         };
-        let hidden = draw(Size::new(4, 4), &View::single(pane.clone()));
-        assert!(!hidden.cursor.visible);
+        let panned = draw(Size::new(4, 4), &View::single(pane.clone()));
+        let at_the_cursor = Cursor {
+            row: 1,
+            col: 2,
+            visible: true,
+        };
+        assert_eq!(panned.cursor, at_the_cursor, "the view pans to the cursor");
         assert!(draw(Size::new(8, 4), &View::single(pane)).cursor.visible);
 
         let mut pane = snap(4, 1, &[]);
@@ -369,6 +502,7 @@ mod tests {
             ],
             separators: vec![sep(r(5, 0, 1, 2), Axis::LeftRight)],
             active: 0,
+            size: Size::new(10, 2),
         };
         let g = draw(Size::new(10, 2), &view);
         assert_eq!(text(&g, 0), "ab   │cd  ");
@@ -385,10 +519,11 @@ mod tests {
 
     #[test]
     fn isolated_separator_cell_uses_its_axis() {
-        let mut view = one(r(0, 0, 1, 1), snap(1, 1, &[]));
+        let mut view = one(Size::new(3, 1), r(0, 0, 1, 1), snap(1, 1, &[]));
         view.separators = vec![sep(r(1, 0, 1, 1), Axis::LeftRight)];
         assert_eq!(at(&draw(Size::new(3, 1), &view), 0, 1).ch, '│');
         view.separators = vec![sep(r(0, 1, 1, 1), Axis::TopBottom)];
+        view.size = Size::new(1, 3);
         assert_eq!(at(&draw(Size::new(1, 3), &view), 1, 0).ch, '─');
     }
 
@@ -417,6 +552,7 @@ mod tests {
             ],
             separators: vec![sep(r(0, 2, 7, 1), Axis::TopBottom)],
             active,
+            size: Size::new(7, 5),
         }
     }
 
@@ -484,6 +620,7 @@ mod tests {
             ],
             separators: vec![sep(r(3, 0, 1, 5), Axis::LeftRight)],
             active: 0,
+            size: Size::new(7, 5),
         };
         view.panes[0].border = left;
         view.panes[1].border = right;
@@ -557,7 +694,7 @@ mod tests {
             col: 2,
             visible: true,
         };
-        let g = draw(Size::new(7, 5), &one(r(4, 0, 3, 5), s));
+        let g = draw(Size::new(7, 5), &one(Size::new(7, 5), r(4, 0, 3, 5), s));
         assert_eq!(
             g.cursor,
             Cursor {
@@ -576,7 +713,7 @@ mod tests {
             col: 4,
             visible: true,
         };
-        let mut view = one(r(0, 0, 3, 2), s);
+        let mut view = one(Size::new(6, 2), r(0, 0, 3, 2), s);
         view.separators = vec![sep(r(3, 0, 1, 2), Axis::LeftRight)];
         let g = draw(Size::new(6, 2), &view);
         assert_eq!(text(&g, 0), "abc│  ");
@@ -589,7 +726,7 @@ mod tests {
         s.cells[2].ch = '世';
         s.cells[2].width = CellWidth::Wide;
         s.cells[3].width = CellWidth::WideSpacer;
-        let mut view = one(r(0, 0, 3, 1), s);
+        let mut view = one(Size::new(4, 1), r(0, 0, 3, 1), s);
         view.separators = vec![sep(r(3, 0, 1, 1), Axis::LeftRight)];
         let g = draw(Size::new(4, 1), &view);
         assert_eq!(*at(&g, 0, 2), Cell::blank());
@@ -598,7 +735,10 @@ mod tests {
 
     #[test]
     fn snapshot_smaller_than_rect_is_padded() {
-        let g = draw(Size::new(4, 2), &one(r(0, 0, 4, 2), snap(2, 1, &["ab"])));
+        let g = draw(
+            Size::new(4, 2),
+            &one(Size::new(4, 2), r(0, 0, 4, 2), snap(2, 1, &["ab"])),
+        );
         assert_eq!(*at(&g, 0, 2), Cell::blank());
         assert_eq!(*at(&g, 1, 0), Cell::blank());
         assert_eq!(at(&g, 0, 1).ch, 'b');
@@ -618,6 +758,7 @@ mod tests {
             ],
             separators: vec![sep(r(2, 0, 1, 1), Axis::LeftRight)],
             active: 0,
+            size: Size::new(5, 1),
         };
         assert!(!draw(Size::new(5, 1), &view).modes.app_cursor);
     }
@@ -670,7 +811,11 @@ mod tests {
     #[test]
     fn scroll_marker_drawn() {
         let rect = r(2, 1, 12, 3);
-        let view = scrolled(one(rect, snap(12, 3, &["abcdefghijkl"])), 7, 120);
+        let view = scrolled(
+            one(Size::new(20, 5), rect, snap(12, 3, &["abcdefghijkl"])),
+            7,
+            120,
+        );
         let grid = draw(Size::new(20, 5), &view);
         assert_eq!(&text(&grid, 1)[2..14], "abcde[7/120]");
         assert!((7..14).all(|col| at(&grid, 1, col).attrs == Attrs::REVERSE));
@@ -684,12 +829,13 @@ mod tests {
 
     #[test]
     fn scroll_marker_is_cut_to_the_pane_and_the_client() {
-        let narrow = scrolled(one(r(0, 0, 4, 2), snap(4, 2, &[])), 7, 120);
-        assert_eq!(text(&draw(Size::new(10, 2), &narrow), 0), "[7/1      ");
-        let clipped = scrolled(one(r(6, 0, 8, 2), snap(8, 2, &[])), 7, 120);
-        assert_eq!(text(&draw(Size::new(10, 2), &clipped), 0), "      [7/1");
-        let outside = scrolled(one(r(0, 5, 4, 2), snap(4, 2, &[])), 7, 120);
-        assert_eq!(text(&draw(Size::new(10, 2), &outside), 0), " ".repeat(10));
+        const WIDE: Size = Size { cols: 10, rows: 2 };
+        let narrow = scrolled(one(WIDE, r(0, 0, 4, 2), snap(4, 2, &[])), 7, 120);
+        assert_eq!(text(&draw(WIDE, &narrow), 0), "[7/1      ");
+        let clipped = scrolled(one(WIDE, r(6, 0, 8, 2), snap(8, 2, &[])), 7, 120);
+        assert_eq!(text(&draw(WIDE, &clipped), 0), "      [7/1");
+        let outside = scrolled(one(WIDE, r(0, 5, 4, 2), snap(4, 2, &[])), 7, 120);
+        assert_eq!(text(&draw(WIDE, &outside), 0), " ".repeat(10));
     }
 
     #[test]
@@ -698,9 +844,88 @@ mod tests {
         pane.cells[2].ch = '世';
         pane.cells[2].width = CellWidth::Wide;
         pane.cells[3].width = CellWidth::WideSpacer;
-        let grid = draw(Size::new(8, 1), &scrolled(one(r(0, 0, 8, 1), pane), 1, 2));
+        let window = Size::new(8, 1);
+        let grid = draw(window, &scrolled(one(window, r(0, 0, 8, 1), pane), 1, 2));
         assert_eq!(text(&grid, 0).trim(), "[1/2]");
         assert_eq!(at(&grid, 0, 2).width, CellWidth::Normal);
         assert_eq!(at(&grid, 0, 3).width, CellWidth::Normal);
+    }
+
+    #[test]
+    fn the_offset_follows_tmux() {
+        let (client, window) = (Size::new(10, 5), Size::new(30, 20));
+        assert_eq!(window_offset(client, window, (3, 2)), (0, 0));
+        assert_eq!(window_offset(client, window, (15, 10)), (10, 8));
+        assert_eq!(window_offset(client, window, (29, 19)), (20, 15));
+        assert_eq!(window_offset(Size::new(40, 30), window, (29, 19)), (0, 0));
+    }
+
+    #[test]
+    fn a_larger_client_sees_dots_outside_the_window() {
+        let look = Look {
+            border: BorderStyle {
+                bg: Color::Indexed(7),
+                ..BorderStyle::PLAIN
+            },
+            ..Look::default()
+        };
+        let window = View::single(snap(4, 2, &["abcd", "efgh"]));
+        let g = compose(Size::new(6, 3), &window, &look);
+        let rows = [text(&g, 0), text(&g, 1), text(&g, 2)];
+        assert_eq!(rows, ["abcd··", "efgh··", "······"]);
+        for (row, col) in [(0, 4), (0, 5), (1, 5), (2, 0), (2, 5)] {
+            let cell = at(&g, row, col);
+            assert_eq!(
+                (cell.fg, cell.bg, cell.attrs),
+                (Color::Default, Color::Indexed(7), Attrs::EMPTY)
+            );
+        }
+        assert_eq!(
+            at(&g, 1, 3).bg,
+            Color::Default,
+            "the window keeps its own colours"
+        );
+    }
+
+    #[test]
+    fn a_smaller_client_sees_the_window_around_the_cursor() {
+        let mut pane = snap(10, 6, &["", "", "", "0123456789", "abcdefghij"]);
+        pane.cursor = Cursor {
+            row: 4,
+            col: 8,
+            visible: true,
+        };
+        let g = draw(Size::new(4, 2), &View::single(pane));
+        assert_eq!([text(&g, 0), text(&g, 1)], ["6789", "ghij"], "from (6, 3)");
+        let cursor = Cursor {
+            row: 1,
+            col: 2,
+            visible: true,
+        };
+        assert_eq!(g.cursor, cursor);
+    }
+
+    #[test]
+    fn a_wide_character_cut_by_the_viewport_is_blank() {
+        let mut pane = snap(8, 1, &[]);
+        for col in [2, 5] {
+            pane.cells[col].ch = '世';
+            pane.cells[col].width = CellWidth::Wide;
+            pane.cells[col + 1].width = CellWidth::WideSpacer;
+        }
+        pane.cells[4].ch = 'x';
+        pane.cursor.col = 4;
+        let g = draw(Size::new(3, 1), &View::single(pane));
+        assert_eq!(
+            *at(&g, 0, 0),
+            Cell::blank(),
+            "its character is left of the view"
+        );
+        assert_eq!(at(&g, 0, 1).ch, 'x', "the view starts at column 3");
+        assert_eq!(
+            *at(&g, 0, 2),
+            Cell::blank(),
+            "its spacer is right of the view"
+        );
     }
 }

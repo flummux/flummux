@@ -108,10 +108,25 @@ pub(crate) struct PrefixDecoder {
     typed: Option<Vec<u8>>,
     /// What the key being decoded cut into.
     pending: Option<Pending>,
+    /// What the client did that its callers ask about.
+    activity: Activity,
+    /// Whether the next key typed is taken by something that runs no
+    /// binding, as the pane numbers take it: a key typed after the prefix
+    /// then opens no repeat window, so the keys after it need the prefix.
+    next_key_taken: bool,
+}
+
+/// What a client did since its decoder's callers last asked, which they
+/// take one flag at a time.
+#[derive(Debug, Default)]
+struct Activity {
     /// Whether the prefix was pressed since
     /// [`PrefixDecoder::take_prefix_press`] was last called. A bare prefix
     /// yields no action, yet it is a key typed.
     prefix_pressed: bool,
+    /// Whether the client used its input since [`PrefixDecoder::take_use`]
+    /// was last called.
+    used: bool,
 }
 
 impl PrefixDecoder {
@@ -162,6 +177,9 @@ impl PrefixDecoder {
         every_byte: bool,
     ) -> (Vec<InputAction>, usize) {
         let (mut actions, expired_switch) = self.expire_checked(now, keys);
+        if actions.iter().any(InputAction::is_typed) {
+            self.next_key_taken = false;
+        }
         if expired_switch {
             return (actions, 0);
         }
@@ -179,6 +197,7 @@ impl PrefixDecoder {
             self.settle(&mut out);
         }
         actions.extend(out.finish());
+        self.note_use(&actions);
         (actions, used)
     }
 
@@ -189,6 +208,12 @@ impl PrefixDecoder {
             || bytes
                 .windows(PASTE_START.len())
                 .any(|window| window == PASTE_START)
+    }
+
+    /// Notes whether `actions`, decoded from input, hold a use of the
+    /// client.
+    fn note_use(&mut self, actions: &[InputAction]) {
+        self.activity.used |= actions.iter().any(InputAction::is_use);
     }
 
     /// What to do with a key left part way at the end of a read. A root key,
@@ -225,7 +250,31 @@ impl PrefixDecoder {
     /// no action until the key after it, so this is how a caller learns that
     /// the client typed.
     pub(crate) fn take_prefix_press(&mut self) -> bool {
-        std::mem::take(&mut self.prefix_pressed)
+        std::mem::take(&mut self.activity.prefix_pressed)
+    }
+
+    /// Whether the client used its input since the last call: it pressed the
+    /// prefix, or its input decoded to an action that
+    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
+    /// until they decode to one, in a later read or when their deadline
+    /// passes, so a focus report or pointer motion split across reads is
+    /// never taken for one.
+    pub(crate) fn take_use(&mut self) -> bool {
+        std::mem::take(&mut self.activity.used)
+    }
+
+    /// Says whether the next key typed is taken by something that runs no
+    /// binding, the pane numbers: if it is a key typed after the prefix, it
+    /// opens no repeat window. Callers say so before each read and each
+    /// deadline, since what is on the client's screen changes between them.
+    pub(crate) fn set_next_key_taken(&mut self, taken: bool) {
+        self.next_key_taken = taken;
+    }
+
+    /// Whether the prefix was the last key typed and nothing of the key
+    /// after it has arrived.
+    pub(crate) fn awaits_key_after_prefix(&self) -> bool {
+        matches!(self.state, State::AwaitKey) && self.table == TableId::PREFIX
     }
 
     /// How many input bytes the decoder holds: those typed of a key in
@@ -295,7 +344,9 @@ impl PrefixDecoder {
             _ => self.dropped(&mut out),
         }
         let switches = out.stopped();
-        (out.finish(), switches)
+        let actions = out.finish();
+        self.note_use(&actions);
+        (actions, switches)
     }
 
     /// Forgets a half-typed key and any repeat in progress, returning the
@@ -530,13 +581,14 @@ impl PrefixDecoder {
             }
             return;
         }
+        let taken = self.next_key_taken && !out.typed();
         let repeats = out.keys.repeats(table, &key);
         match typed {
             Some(_) if !repeats && out.keys.root(&key).is_some() => out.key(key, TableId::ROOT),
             Some(typed) if !repeats => out.forward.extend(typed),
             _ => out.key(key, table),
         }
-        if repeats {
+        if repeats && !taken {
             self.state = State::Repeat {
                 until: out.now + out.keys.repeat_time(),
                 table,
@@ -572,7 +624,8 @@ impl PrefixDecoder {
     fn press_prefix(&mut self) {
         self.table = TableId::PREFIX;
         self.state = State::AwaitKey;
-        self.prefix_pressed = true;
+        self.activity.prefix_pressed = true;
+        self.activity.used = true;
     }
 
     /// A byte between keys. It is forwarded as it is unless every byte is

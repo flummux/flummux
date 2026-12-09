@@ -373,10 +373,14 @@ mod tests {
             row < new.row || row >= new.row + new.rows || col < new.col || col >= new.col + new.cols
         };
         assert!(outside(old.row, old.col));
+        let fill = Cell {
+            ch: '·',
+            ..Cell::blank()
+        };
         assert_eq!(
             screen.row(old.row)[usize::from(old.col)],
-            Cell::blank(),
-            "nothing left at the old place"
+            fill,
+            "nothing left at the old place, outside the 40x10 window"
         );
     }
 

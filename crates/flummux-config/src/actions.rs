@@ -216,6 +216,7 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         Entry::new("delete-buffer", None, "delete-buffer", false, &["-"]),
         Entry::new("rename-window", None, "rename-window", false, &[","]),
         Entry::new("rename-session", None, "rename-session", false, &["$"]),
+        Entry::new("display-panes", None, "display-panes", false, &["q"]),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
@@ -385,7 +386,7 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 49);
+        assert_eq!(all.len(), 50);
         assert!(
             all.iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
@@ -435,6 +436,7 @@ mod tests {
             row("-", "delete-buffer", false),
             row(",", "rename-window", false),
             row("$", "rename-session", false),
+            row("q", "display-panes", false),
             row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);

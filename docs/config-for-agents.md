@@ -100,6 +100,16 @@ TOML. Names are exact.
 | `allow-rename` | boolean | `false` | programs may name their window with `ESC k name ESC \`; any program in a pane can, and `[agents]` does not govern it |
 | `set-titles` | boolean | `false` | set each client's terminal title from `set-titles-string` |
 | `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, because `#{window_name}` already follows the active pane's command |
+| `remain-on-exit` | string | `"off"` | `off`, `on`, `failed`, `key`, `failed-key`; whether a pane whose program exits stays, dead (`failed`: only when it did not exit with status 0; `key`, `failed-key`: a person's typing then closes it) |
+| `bell-action` | string | `"any"` | `any`, `none`, `current`, `other`; which windows' bells alert the session's clients (`current`: only the active window's; `other`: all but it) |
+| `visual-bell` | string | `"off"` | `off` (ring the terminal), `on` (show `Bell in ...` on the bottom row instead), `both` |
+| `pane-base-index` | integer | `0` | an integer from 0 to 2147483647; the number of a window's first pane |
+| `display-panes-time` | integer | `1000` | milliseconds `display-panes` shows the pane numbers; `0` keeps them until a key |
+| `display-panes-colour` | string | `"blue"` | a colour; the numbers of panes other than the active one |
+| `display-panes-active-colour` | string | `"red"` | a colour; the active pane's number |
+| `default-size` | string | `"80x24"` | `COLSxROWS`, 1 to 512 columns and 1 to 256 rows; the size of a session created detached (every new session under `window-size = "manual"`) |
+| `window-size` | string | `"smallest"` | `smallest`, `largest`, `latest`, `manual`; which attached clients a session's size follows |
+| `aggressive-resize` | boolean | `true` | only `true`; `false` is an error |
 
 ### `[actions]`
 
@@ -133,6 +143,7 @@ A value is one key (string) or a list of keys. `[]` unbinds.
 | `select-layout.previous` | `previous-layout` | none |
 | `swap-pane.up`, `.down` | `swap-pane -U`, `swap-pane -D` | `{`, `}` |
 | `rotate-window.up`, `.down` | `rotate-window`, `rotate-window -D` | `C-o`, `M-o` |
+| `display-panes` | `display-panes` | `q` |
 
 Write the grouped ones as sub-tables:
 
@@ -275,6 +286,8 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `break-pane [-d]` (`breakp`) | Moves the active pane to a new window; `-d` keeps the selection |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Moves `-s` (default the active pane) beside `-t` (default the active pane); `-d` keeps the selection; unbound by default. Kind `pane.join` |
 | `display-message [-p] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-p` prints it to the command line; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
+| `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is absolute; a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
+| `display-panes` (`displayp`) | Shows each pane's number until a key; a digit typed then selects that pane. Kind `client.message` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
 | `kill-session [-t SESSION]` | Closes `SESSION` or the current session; unbound by default |
@@ -297,7 +310,8 @@ Short names also work: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `send`, `display`,
 `last`, `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`,
-`capturep`, `switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp` and `movep`.
+`capturep`, `switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp`, `movep`,
+`respawnp` and `displayp`.
 
 Errors read like tmux's, for example `unknown command: split-windw` and
 `unknown flag -x for split-window`.
@@ -335,7 +349,7 @@ else its default.
 | Kind | Default for agents |
 |---|---|
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
-| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
+| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
 | `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |
@@ -539,9 +553,7 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- `default-size`, `window-size`, `aggressive-resize`,
-  `remain-on-exit`, `bell-action`,
-  `pane-base-index`, and status bar and copy-mode options.
+- Status bar and copy-mode options.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.

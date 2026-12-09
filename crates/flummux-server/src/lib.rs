@@ -37,7 +37,7 @@ pub use command::{
 pub use format::ExpandError;
 pub use listener::{ServeError, ServeOptions, ServeOutcome, serve};
 pub use lone_pane::LonePane;
-pub use model::{AgentId, ClientId, PaneId, SessionId, WindowId};
+pub use model::{AgentId, ClientId, PaneExit, PaneId, SessionId, WindowId};
 pub use policy::Denied;
 pub use pty::SpawnError;
 pub use settings::{LoadError, ServerConfig, SettingsError, load_server_config};

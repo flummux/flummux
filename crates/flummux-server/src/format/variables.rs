@@ -65,6 +65,9 @@ variables! {
     PanePid => "pane_pid", Pane;
     PaneTitle => "pane_title", Pane;
     HistorySize => "history_size", Pane;
+    PaneDead => "pane_dead", Pane;
+    PaneDeadStatus => "pane_dead_status", Pane;
+    PaneDeadSignal => "pane_dead_signal", Pane;
 }
 
 impl Variable {

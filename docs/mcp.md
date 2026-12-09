@@ -84,7 +84,7 @@ the section above.
 
 | Tool | Kind | Takes | By default |
 |---|---|---|---|
-| `new-session` | `session.new` | `name`, `command`, `cwd` | Allowed. Starts a detached session of 80 by 24 and returns its ids |
+| `new-session` | `session.new` | `name`, `command`, `cwd` | Allowed. Starts a detached session of `default-size`, 80 by 24 unless configured, and returns its ids |
 | `new-window` | `window.new` | `target` (a session), `command`, `cwd`, `focus` | Allowed. `focus` also needs `window.focus`, denied by default |
 | `split-window` | `pane.split` | `target`, `direction` (`vertical` or `horizontal`), `command`, `cwd`, `focus` | Allowed. `focus` also needs `pane.focus`, denied by default |
 
@@ -158,6 +158,10 @@ The listings show every session, window and pane, a person's included: ids,
 names, sizes, titles, how many clients are attached to each session,
 foreground command names, process ids, history sizes and the agent that
 created each pane. They do not show what a pane displays.
+A `list-panes` row also says whether the pane is dead (`dead`, kept after its
+program exited under `remain-on-exit`) and how that program ended
+(`dead_status`, the exit status, or `dead_signal`, the signal; `null`
+otherwise).
 `capture-pane` takes lines as tmux does: 0 is the screen's first row, a
 negative number counts into history, and `"-"` is the oldest history line for
 `start` or the last row for `end`.
@@ -167,6 +171,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | Tool | Kind | Takes | By default |
 |---|---|---|---|
 | `kill-pane` | `pane.kill` | `target` | Allowed on panes the agent created |
+| `respawn-pane` | `pane.respawn` | `target`, `kill`, `command`, `cwd` | Allowed on panes the agent created; `kill` on a pane whose program runs also needs `pane.kill` |
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |
@@ -355,10 +360,13 @@ for a reply, at most 32 at once: cancel one or wait for one to be answered`.
 `quiet` (seconds with nothing printed), `until_exit` (the command in the
 foreground exits), and a `timeout` in seconds (default 30, at most 600).
 Give at least one of the first three. A command suspended with Ctrl+Z or
-sent to the background has not exited, so `until_exit` waits on. It returns `{ended, text, cut}`. `ended`
-is one of `pattern`, `quiet`, `exit`, `timeout` and `pane-closed`, and a
-timeout is an answer, not an error. `text` is what the program printed after
-the call, at most 64 KiB, and `cut` says the start was dropped. Under
+sent to the background has not exited, so `until_exit` waits on. It returns
+`{ended, text, cut}`. `ended` is one of `pattern`, `quiet`, `exit`, `timeout`
+and `pane-closed`, and a timeout is an answer, not an error. A wait on a pane
+whose program exits while `remain-on-exit` keeps the pane ends `exit`,
+whatever it waited for; if the pane closes instead, it ends `pane-closed`.
+`text` is what the program printed after the call, at most 64 KiB, and `cut`
+says the start was dropped. Under
 `request = ["pane.read"]` a wait asks first and starts after your `y`. A
 reload keeps a running wait only if the new policy allows it outright.
 

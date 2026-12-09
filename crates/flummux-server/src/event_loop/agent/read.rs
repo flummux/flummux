@@ -23,7 +23,7 @@ use crate::command::{
     Actor, CaptureRange, Command, CommandError, LineBound, Outcome, PaneFields, PaneRow, PaneScope,
     SessionRow, WaitFor, WindowRow, WindowScope,
 };
-use crate::model::{Focus, PaneId, SessionId, WindowId, hidden_marked};
+use crate::model::{Focus, PaneExit, PaneId, SessionId, WindowId, hidden_marked};
 use crate::state::State;
 
 /// The reply to `request`, a read from `actor`, whose origin pane is
@@ -212,6 +212,11 @@ fn pane_info(state: &State, row: PaneRow) -> PaneInfo {
         .owner
         .and_then(|agent| state.agent_label(agent))
         .map(str::to_owned);
+    let (dead_status, dead_signal) = match row.exit {
+        Some(PaneExit::Status(status)) => (Some(status), None),
+        Some(PaneExit::Signal(signal)) => (None, Some(signal)),
+        Some(PaneExit::Unknown) | None => (None, None),
+    };
     PaneInfo {
         id: row.id.0,
         window: row.window.id.0,
@@ -224,6 +229,9 @@ fn pane_info(state: &State, row: PaneRow) -> PaneInfo {
         history: count(row.history),
         agent: row.owner.map(|agent| agent.0),
         agent_label: label,
+        dead: row.exit.is_some(),
+        dead_status,
+        dead_signal,
     }
 }
 
@@ -291,6 +299,9 @@ mod tests {
             history: u32::MAX,
             agent: Some(u64::MAX),
             agent_label: Some(text(128)),
+            dead: true,
+            dead_status: Some(i32::MIN),
+            dead_signal: Some(i32::MIN),
         };
         written(AgentReply::Panes {
             panes: vec![pane; rows],

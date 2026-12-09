@@ -1,6 +1,8 @@
-use flummux_protocol::PROTOCOL_VERSION;
+use flummux_protocol::{AgentRequest, PROTOCOL_VERSION};
 
+use super::wire::Wire;
 use super::*;
+use crate::testing::config_from;
 
 #[tokio::test]
 async fn new_session_attach_replies_and_sends_full_frame() {
@@ -10,6 +12,31 @@ async fn new_session_attach_replies_and_sends_full_frame() {
     assert_eq!(first.runs.len(), usize::from(SIZE.rows));
     // The pane starts at the client's size, not `UNATTACHED_SIZE`.
     assert_eq!(rig.spawns(1).await[0].2, SIZE);
+}
+
+#[test]
+fn detached_sessions_start_at_default_size() {
+    let default = Size::new(100, 30);
+    for (mode, attached) in [("smallest", SIZE), ("latest", SIZE), ("manual", default)] {
+        let toml = format!("[options]\ndefault-size = \"100x30\"\nwindow-size = \"{mode}\"\n");
+        let mut wire = Wire::connect(config_from(&toml), INPUT_BACKLOG, 3);
+        wire.request(1, new_detached("d"));
+        wire.request(2, new_session(true));
+        wire.state.start_queued_panes();
+        wire.hello(3, None);
+        wire.queued(3);
+        let agents = AgentRequest::NewSession {
+            name: None,
+            command: None,
+            cwd: None,
+        };
+        assert!(wire.ask(3, 1, agents).is_ok(), "{mode}");
+        assert_eq!(
+            wire.start_sizes(),
+            [default, attached, default],
+            "new -d, new, and an agent's new-session under {mode}"
+        );
+    }
 }
 
 #[tokio::test]

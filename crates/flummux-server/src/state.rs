@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
-use flummux_config::ConfigSource;
+use flummux_config::{ConfigSource, WindowSize};
 use flummux_protocol::Size;
 
 use crate::buffers::Buffers;
@@ -13,7 +13,8 @@ use crate::floating::Floats;
 use crate::format::UserOptions;
 use crate::keys::PrefixDecoder;
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, PaneId, Session, SessionId, Window, WindowId,
+    ClientEntry, ClientId, FrameOffsets, HostModesSent, Pane, PaneId, Session, SessionId, Window,
+    WindowId,
 };
 use crate::outbox::OutboxSender;
 use crate::pty::{INPUT_BACKLOG, PaneSpawner, PaneStart, ProcessProbe};
@@ -53,9 +54,11 @@ mod agents;
 mod aim;
 mod arrange;
 mod authorize;
+mod bells;
 mod buffers;
 mod capture;
 mod clipboard;
+mod dead;
 mod describe;
 mod events;
 mod floating;
@@ -70,10 +73,12 @@ mod naming;
 mod output;
 mod panes;
 mod pending;
+mod picker;
 mod prompt;
 mod reads;
 mod reload;
 mod rename;
+mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
@@ -86,6 +91,7 @@ pub(crate) use pending::Probe;
 pub(crate) use pending::{
     Awaiting, Matcher, PendingReplies, Reload, Start, StartReply, Then, Ticket, WaitReport,
 };
+pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
@@ -189,6 +195,9 @@ pub(crate) struct State {
     listing_rows: usize,
     /// The paste buffers, which outlive every session and client.
     buffers: Buffers,
+    /// The windows whose panes rang a bell since the last render, each once,
+    /// with their sessions.
+    rung: Vec<(SessionId, WindowId)>,
 }
 
 impl State {
@@ -231,6 +240,7 @@ impl State {
             capture_cells: CAPTURE_CELLS,
             listing_rows: MAX_LISTING_ROWS,
             buffers: Buffers::default(),
+            rung: Vec::new(),
         }
     }
 
@@ -311,7 +321,7 @@ impl State {
             Command::AttachClient { client, target } => self.attach_client(client, target),
             Command::DetachClient { client } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
-            Command::SendInput { pane, bytes, typed } => self.type_input(actor, pane, bytes, typed),
+            Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),
             Command::SplitPane {
                 pane,
                 axis,
@@ -348,8 +358,15 @@ impl State {
                 axis,
                 focus,
             } => self.join_pane(pane, beside, axis, focus),
+            Command::RespawnPane {
+                pane,
+                kill,
+                command,
+                cwd,
+            } => self.respawn_pane(pane, kill, command, cwd),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
+            Command::DisplayPanes { client } => self.display_panes(client),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),
@@ -390,10 +407,12 @@ impl State {
                 needs_full: true,
                 host_modes: HostModesSent::Current { motion: false },
                 last_frame: None,
+                offsets: FrameOffsets::default(),
                 title: None,
                 keys: PrefixDecoder::default(),
                 message: None,
                 floats: Floats::default(),
+                picker: None,
                 grab: None,
                 host_focused: true,
                 swallow_paste: false,
@@ -431,15 +450,16 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached, their floating boxes closed;
-    /// telling them is the caller's job because only it knows why the
-    /// session went.
+    /// were attached to it are left unattached, their floating boxes closed
+    /// and their pane numbers taken down; telling them is the caller's job
+    /// because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
         let mut unattached = Vec::new();
         for (&client, entry) in &mut self.clients {
             if entry.attached == Some(id) {
                 entry.attached = None;
+                entry.picker = None;
                 unattached.push(client);
             }
         }
@@ -450,11 +470,28 @@ impl State {
         self.usage.retain(|used| *used != id);
     }
 
-    /// Marks `client` as the client used most recently.
+    /// Marks `client` as the client used most recently, which under
+    /// `window-size = "latest"` sizes the session it is attached to.
     fn touch_client(&mut self, client: ClientId) {
+        self.mark_used(client);
+        self.fit_to_latest(client);
+    }
+
+    /// Marks `client` as the client used most recently, without fitting its
+    /// session to it.
+    fn mark_used(&mut self, client: ClientId) {
         if let Some(entry) = self.clients.get_mut(&client) {
             self.touches += 1;
             entry.touched = self.touches;
+        }
+    }
+
+    /// Under `window-size = "latest"`, fits the session `client` is attached
+    /// to to the client used most recently.
+    pub(crate) fn fit_to_latest(&mut self, client: ClientId) {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        if let (WindowSize::Latest, Some(session)) = (self.config.sizing.mode, attached) {
+            self.recompute_size(session);
         }
     }
 

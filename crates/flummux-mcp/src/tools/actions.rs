@@ -35,6 +35,7 @@ mod params;
 mod rename_session;
 mod rename_window;
 mod resize_pane;
+mod respawn_pane;
 mod rotate_window;
 mod scroll_pane;
 mod select_layout;
@@ -59,6 +60,7 @@ use new_window::NewWindow;
 use rename_session::RenameSession;
 use rename_window::RenameWindow;
 use resize_pane::ResizePane;
+use respawn_pane::RespawnPane;
 use rotate_window::RotateWindow;
 use scroll_pane::ScrollPane;
 use select_layout::SelectLayout;
@@ -94,6 +96,7 @@ pub(super) fn routes() -> Vec<Route> {
         SelectLayout,
         SwapPane,
         RotateWindow,
+        RespawnPane,
     ]
 }
 
@@ -108,7 +111,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 22] = [
+    const TOOLS: [&str; 23] = [
         "new-session",
         "new-window",
         "split-window",
@@ -131,6 +134,7 @@ mod tests {
         "select-layout",
         "swap-pane",
         "rotate-window",
+        "respawn-pane",
     ];
 
     fn the_route(name: &str) -> Route {
@@ -566,6 +570,7 @@ mod tests {
             ("new-session", "cwd"),
             ("new-window", "cwd"),
             ("split-window", "cwd"),
+            ("respawn-pane", "cwd"),
             ("source-file", "path"),
         ] {
             let args = json!({ param: text });
@@ -689,6 +694,7 @@ mod tests {
             ("join-pane", "pane.focus"),
             ("join-pane", "window.focus"),
             ("kill-pane", "pane.kill"),
+            ("respawn-pane", "pane.respawn"),
             ("display-message", "client.message"),
             ("detach-client", "client.detach"),
             ("kill-session", "session.kill"),

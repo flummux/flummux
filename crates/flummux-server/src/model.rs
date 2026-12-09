@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
+use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use flummux_protocol::{Cell, Size};
@@ -114,6 +116,36 @@ id_type!(
     "agent "
 );
 
+/// How a pane's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaneExit {
+    /// It exited with this status.
+    Status(i32),
+    /// This signal killed it.
+    Signal(i32),
+    /// Its status could not be read.
+    Unknown,
+}
+
+impl PaneExit {
+    /// How the process whose wait gave `wait` ended.
+    pub(crate) fn of(wait: &std::io::Result<ExitStatus>) -> PaneExit {
+        let Ok(status) = wait else {
+            return PaneExit::Unknown;
+        };
+        status
+            .code()
+            .map(PaneExit::Status)
+            .or_else(|| status.signal().map(PaneExit::Signal))
+            .unwrap_or(PaneExit::Unknown)
+    }
+
+    /// Whether the process failed: anything but an exit with status 0.
+    pub(crate) fn failed(self) -> bool {
+        self != PaneExit::Status(0)
+    }
+}
+
 /// A pane: a process on a PTY and the screen its output builds.
 pub(crate) struct Pane {
     /// This pane's id.
@@ -143,6 +175,49 @@ pub(crate) struct Pane {
     /// The name of the program the pane was started with, as [`Window::new`]
     /// names a window.
     pub(crate) program: String,
+    /// Whether its process runs or has exited.
+    pub(crate) life: Life,
+    /// What its process was started with: what a respawn that names no
+    /// command or directory runs again.
+    pub(crate) launch: Launched,
+    /// Whether the result of its process's start has yet to come back. A
+    /// pane kept dead can be waiting for it too: its process can exit before
+    /// its start is reported.
+    pub(crate) starting: bool,
+    /// Whether `respawn-pane` started its process. Such a start that fails
+    /// keeps the pane dead rather than closing it: a respawn never removes
+    /// a pane.
+    pub(crate) respawned: bool,
+}
+
+/// What a pane's process was started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Launched {
+    /// The program and its arguments, as run.
+    pub(crate) argv: Vec<String>,
+    /// The working directory; the server's when `None`.
+    pub(crate) cwd: Option<PathBuf>,
+}
+
+/// Whether a pane's process runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Life {
+    /// It runs, or is starting.
+    Live,
+    /// It exited and `remain-on-exit` kept the pane.
+    Dead(Dead),
+    /// `respawn-pane` hung it up: this starts in the pane once it has
+    /// exited.
+    Respawning(Launched),
+}
+
+/// A pane kept after its process exited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dead {
+    /// How the process ended.
+    pub(crate) exit: PaneExit,
+    /// Whether a person typing into the pane closes it.
+    pub(crate) closes_on_key: bool,
 }
 
 /// The shortest time between two log lines about one pane's dropped replies.
@@ -199,6 +274,25 @@ impl Drop for DroppedReplies {
 }
 
 impl Pane {
+    /// Whether its process exited and the pane was kept.
+    pub(crate) fn is_dead(&self) -> bool {
+        self.exit().is_some()
+    }
+
+    /// Whether its process runs or is starting: what a respawn with `kill`
+    /// would stop.
+    pub(crate) fn runs(&self) -> bool {
+        matches!(self.life, Life::Live)
+    }
+
+    /// How its process ended, if it has and the pane was kept.
+    pub(crate) fn exit(&self) -> Option<PaneExit> {
+        match &self.life {
+            Life::Dead(dead) => Some(dead.exit),
+            Life::Live | Life::Respawning(_) => None,
+        }
+    }
+
     /// The age of the highlight on show at state tick `tick`: `Some` while
     /// the pane is highlighted and either an agent owns it or its pulse
     /// still runs, `None` otherwise.
@@ -304,6 +398,13 @@ impl Window {
         }
     }
 
+    /// Each pane in layout order with its number: its position in that
+    /// order counted from `base` (`pane-base-index`), held at `u32::MAX`.
+    pub(crate) fn numbered_panes(&self, base: u32) -> Vec<(u32, PaneId)> {
+        let numbers = (0..).map(|position: u32| base.saturating_add(position));
+        numbers.zip(self.layout.panes()).collect()
+    }
+
     /// The size each pane should be: its rectangle, or the whole window for
     /// a zoomed active pane.
     pub(crate) fn pane_sizes(&self) -> Vec<(PaneId, Size)> {
@@ -383,6 +484,36 @@ pub(crate) enum HostModesSent {
     },
 }
 
+/// Where a client's frames start in the window they show, column then row.
+/// A frame handed to the outbox is not on the client's screen until the
+/// client takes it, and one replaced before that never is, so a mouse event
+/// is placed from the offset of the frame taken last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FrameOffsets {
+    /// The offset of the last frame the client took.
+    taken: (u16, u16),
+    /// The offset of the last frame handed to the outbox.
+    queued: (u16, u16),
+}
+
+impl FrameOffsets {
+    /// Records a frame at `offset` handed to the outbox. `replaced` says
+    /// whether it replaced a frame the client never took; otherwise the
+    /// frame queued before it was taken.
+    pub(crate) fn queue(&mut self, offset: (u16, u16), replaced: bool) {
+        if !replaced {
+            self.taken = self.queued;
+        }
+        self.queued = offset;
+    }
+
+    /// The offset of the frame on the client's screen: the one queued last
+    /// unless it is still `waiting` to be taken.
+    pub(crate) fn shown(self, waiting: bool) -> (u16, u16) {
+        if waiting { self.taken } else { self.queued }
+    }
+}
+
 /// A connected client as the state sees it.
 pub(crate) struct ClientEntry {
     /// Where messages for this client go. Never waits.
@@ -400,6 +531,9 @@ pub(crate) struct ClientEntry {
     /// The last frame handed to its outbox, which the next one is diffed
     /// against once the client has taken it.
     pub(crate) last_frame: Option<Grid>,
+    /// Where its frames start in the window they show: its mouse events are
+    /// placed from the offset of the frame it took last.
+    pub(crate) offsets: FrameOffsets,
     /// The last terminal title queued for it; `None` until one is.
     pub(crate) title: Option<String>,
     /// Its prefix key state, kept between reads.
@@ -408,12 +542,14 @@ pub(crate) struct ClientEntry {
     pub(crate) message: Option<Message>,
     /// The floating boxes shown over its panes, and those waiting.
     pub(crate) floats: Floats,
+    /// The pane numbers `display-panes` put on its screen, while they show.
+    pub(crate) picker: Option<Picker>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
     /// Whether the paste in progress began while a floating box was on its
-    /// screen, so that all of it is swallowed.
+    /// screen, or closed its pane numbers, so that all of it is swallowed.
     pub(crate) swallow_paste: bool,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
@@ -422,6 +558,16 @@ pub(crate) struct ClientEntry {
     /// state's count of uses: the attached client with the highest is the
     /// one a confirmation prompt asks.
     pub(crate) touched: u64,
+}
+
+/// The pane numbers on a client's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Picker {
+    /// The window whose panes are numbered: the client's active window when
+    /// they were put up.
+    pub(crate) window: WindowId,
+    /// The moment they go away by themselves, if they do.
+    pub(crate) until: Option<Instant>,
 }
 
 /// What the server knows of the agent behind a connection.
@@ -499,6 +645,14 @@ mod tests {
             dropped.record(6, t0 + REPLY_DROP_LOG_EVERY + Duration::from_secs(1)),
             None
         );
+    }
+
+    #[test]
+    fn only_a_zero_status_is_not_a_failure() {
+        assert!(!PaneExit::Status(0).failed());
+        for exit in [PaneExit::Status(1), PaneExit::Signal(9), PaneExit::Unknown] {
+            assert!(exit.failed(), "{exit:?}");
+        }
     }
 
     #[test]

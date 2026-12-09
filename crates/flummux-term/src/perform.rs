@@ -5,6 +5,7 @@ use vte::Params;
 use crate::terminal::Emulator;
 use crate::{charset, clipboard, cursor, edit, modes, print, rename, reply, sgr, title};
 
+const BEL: u8 = 0x07;
 const BS: u8 = 0x08;
 const HT: u8 = 0x09;
 const LF: u8 = 0x0a;
@@ -41,6 +42,7 @@ impl vte::Perform for Performer<'_> {
             return;
         }
         match byte {
+            BEL => self.emu.bells = self.emu.bells.wrapping_add(1),
             BS => cursor::backspace(self.emu),
             HT => cursor::tab(self.emu),
             LF | VT | FF => edit::linefeed(self.emu),

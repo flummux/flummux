@@ -513,9 +513,7 @@ fn the_pane_closing_answers_pane_closed_with_the_text_so_far() {
     w.hold(wait_ok(2, exits));
     w.print(exits, b"bye");
     let pane = PaneId(exits);
-    w.wire
-        .state
-        .handle(StateMsg::Pane(PaneEvent::Exited { pane }));
+    w.wire.state.handle(process_exit(pane));
     w.ends(&[waited(2, WaitEnd::PaneClosed, "bye", false)]);
 }
 

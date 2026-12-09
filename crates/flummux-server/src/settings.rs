@@ -3,19 +3,26 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use flummux_config::{Config, ConfigError, ConfigSource, SetClipboard};
+use flummux_config::{
+    BellAction, Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard, VisualBell,
+};
+use flummux_protocol::Color;
 
 use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
-use crate::render::Look;
+use crate::render::{Look, parse_colour};
+
+mod size;
+
+pub(crate) use size::Sizing;
 
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";
 
 /// The highest `base-index`, as in tmux, which keeps window indices from
-/// overflowing.
+/// overflowing; also the highest `pane-base-index`.
 const MAX_BASE_INDEX: u32 = i32::MAX.unsigned_abs();
 /// The highest `escape-time` in milliseconds, as in tmux.
 const MAX_ESCAPE_TIME: u32 = 10_000;
@@ -47,13 +54,15 @@ impl SettingsError {
     }
 }
 
-/// How windows are numbered.
+/// How windows, and the panes in them, are numbered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WindowOptions {
     /// The index of a session's first window, and the lowest any window takes.
     pub(crate) base_index: u32,
     /// Whether closing a window renumbers the rest from `base_index`.
     pub(crate) renumber: bool,
+    /// The number of a window's first pane in layout order.
+    pub(crate) pane_base_index: u32,
 }
 
 /// How paste buffers are kept and who may set the host clipboard.
@@ -70,10 +79,15 @@ pub(crate) struct BufferOptions {
 pub(crate) struct PaneDefaults {
     /// The program and arguments of a pane that names no command.
     pub(crate) command: Vec<String>,
+    /// The shell that runs a command given as one line (`default-shell`,
+    /// else `$SHELL`, else `/bin/sh`).
+    pub(crate) shell: String,
     /// `TERM` in every pane.
     pub(crate) term: String,
     /// Lines of scrollback a new pane keeps.
     pub(crate) history: usize,
+    /// Whether a pane stays once its process exits.
+    pub(crate) remain: RemainOnExit,
 }
 
 /// How windows get their names and what a client's terminal title says.
@@ -86,6 +100,26 @@ pub(crate) struct NamingOptions {
     /// `set-titles-string`, parsed, while `set-titles` is on; `None` while it
     /// is off.
     pub(crate) titles: Option<Format>,
+}
+
+/// How the bells panes ring alert the clients viewing them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Bells {
+    /// Which windows' bells alert their session's clients.
+    pub(crate) action: BellAction,
+    /// Whether an alert rings the host terminal, shows a message, or both.
+    pub(crate) visual: VisualBell,
+}
+
+/// How `display-panes` shows the pane numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PickerOptions {
+    /// How long the numbers stay; `None` keeps them until a key.
+    pub(crate) time: Option<Duration>,
+    /// The colour of the numbers over panes other than the active one.
+    pub(crate) colour: Color,
+    /// The colour of the number over the active pane.
+    pub(crate) active: Color,
 }
 
 /// Everything the server takes from the configuration, resolved and checked.
@@ -112,6 +146,12 @@ pub struct ServerConfig {
     pub(crate) buffers: BufferOptions,
     /// How windows are named and titles are set.
     pub(crate) naming: NamingOptions,
+    /// How bells alert clients.
+    pub(crate) bells: Bells,
+    /// How `display-panes` shows the pane numbers.
+    pub(crate) picker: PickerOptions,
+    /// How sessions are sized.
+    pub(crate) sizing: Sizing,
 }
 
 impl ServerConfig {
@@ -128,6 +168,12 @@ impl ServerConfig {
         if options.base_index > MAX_BASE_INDEX {
             return Err(SettingsError::option(
                 "base-index",
+                format!("cannot exceed {MAX_BASE_INDEX}"),
+            ));
+        }
+        if options.pane_base_index > MAX_BASE_INDEX {
+            return Err(SettingsError::option(
+                "pane-base-index",
                 format!("cannot exceed {MAX_BASE_INDEX}"),
             ));
         }
@@ -161,14 +207,20 @@ impl ServerConfig {
             windows: WindowOptions {
                 base_index: options.base_index,
                 renumber: options.renumber_windows,
+                pane_base_index: options.pane_base_index,
             },
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
-            display_time: (options.display_time > 0)
-                .then(|| Duration::from_millis(u64::from(options.display_time))),
+            display_time: lasting(options.display_time),
             user_options: UserOptions::resolve(&config.user_options)?,
             buffers: buffer_options(options)?,
             naming: naming_options(options)?,
+            bells: Bells {
+                action: options.bell_action,
+                visual: options.visual_bell,
+            },
+            picker: picker_options(options)?,
+            sizing: size::sizing(options)?,
         })
     }
 
@@ -287,7 +339,29 @@ fn naming_options(options: &flummux_config::Options) -> Result<NamingOptions, Se
     })
 }
 
-/// The command and `TERM` new panes get.
+/// How long something shown for `millis` milliseconds lasts: `None`, until
+/// a key, for 0.
+fn lasting(millis: u32) -> Option<Duration> {
+    (millis > 0).then(|| Duration::from_millis(u64::from(millis)))
+}
+
+/// How `display-panes` shows the pane numbers.
+fn picker_options(options: &flummux_config::Options) -> Result<PickerOptions, SettingsError> {
+    let colour = |option: &str, text: &str| {
+        parse_colour(text).map_err(|message| SettingsError::option(option, message))
+    };
+    Ok(PickerOptions {
+        time: lasting(options.display_panes_time),
+        colour: colour("display-panes-colour", &options.display_panes_colour)?,
+        active: colour(
+            "display-panes-active-colour",
+            &options.display_panes_active_colour,
+        )?,
+    })
+}
+
+/// The command and `TERM` new panes get, and whether they stay once their
+/// process exits.
 fn pane_defaults(
     options: &flummux_config::Options,
     shell_env: Option<&str>,
@@ -307,14 +381,20 @@ fn pane_defaults(
     .unwrap_or(FALLBACK_SHELL)
     .to_owned();
     let command = if options.default_command.is_empty() {
-        vec![shell]
+        vec![shell.clone()]
     } else {
-        vec![shell, "-c".to_owned(), options.default_command.clone()]
+        vec![
+            shell.clone(),
+            "-c".to_owned(),
+            options.default_command.clone(),
+        ]
     };
     Ok(PaneDefaults {
         command,
+        shell,
         term: options.default_terminal.clone(),
         history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
+        remain: options.remain_on_exit,
     })
 }
 
@@ -344,7 +424,10 @@ mod tests {
 
     type Edit = fn(&mut Options);
 
-    fn resolve_with(edit: impl FnOnce(&mut Options)) -> Result<ServerConfig, SettingsError> {
+    /// The default config with the options `edit` sets, resolved.
+    pub(super) fn resolve_with(
+        edit: impl FnOnce(&mut Options),
+    ) -> Result<ServerConfig, SettingsError> {
         let mut config = Config::default();
         edit(&mut config.options);
         ServerConfig::resolve(&config, Some("/bin/sh"))
@@ -378,6 +461,16 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_is_the_default_commands_shell() {
+        let bash = resolve_with(|o| o.default_shell = "/bin/bash".into()).unwrap();
+        assert_eq!(bash.panes.shell, "/bin/bash");
+        let env = ServerConfig::resolve(&Config::default(), Some("/bin/zsh")).unwrap();
+        assert_eq!(env.panes.shell, "/bin/zsh");
+        let fallback = ServerConfig::resolve(&Config::default(), None).unwrap();
+        assert_eq!(fallback.panes.shell, "/bin/sh");
+    }
+
+    #[test]
     fn empty_default_terminal_is_an_error() {
         let err = resolve_with(|o| o.default_terminal.clear()).unwrap_err();
         assert_eq!(err.at, "[options] default-terminal");
@@ -387,7 +480,7 @@ mod tests {
 
     #[test]
     fn errors_carry_location() {
-        let cases: [(&str, Edit); 3] = [
+        let cases: [(&str, Edit); 5] = [
             ("[options] pane-border-style", |o| {
                 o.pane_border_style = "fg=grene".into();
             }),
@@ -396,6 +489,12 @@ mod tests {
             }),
             ("[options] pane-highlight-colour", |o| {
                 o.pane_highlight_colour = "#12".into();
+            }),
+            ("[options] display-panes-colour", |o| {
+                o.display_panes_colour = "bleu".into();
+            }),
+            ("[options] display-panes-active-colour", |o| {
+                o.display_panes_active_colour = "colour256".into();
             }),
         ];
         for (at, edit) in cases {
@@ -416,6 +515,7 @@ mod tests {
         let config = resolve_with(|o| {
             o.base_index = 3;
             o.renumber_windows = true;
+            o.pane_base_index = 2;
             o.pane_highlight_pulse = vec![PulseEffect::Brightness];
         })
         .unwrap();
@@ -423,7 +523,8 @@ mod tests {
             config.windows,
             WindowOptions {
                 base_index: 3,
-                renumber: true
+                renumber: true,
+                pane_base_index: 2,
             }
         );
         let pulse = config.look.pulse;
@@ -505,8 +606,9 @@ mod tests {
 
     #[test]
     fn load_server_config_reads_and_resolves() {
-        let (_, loaded) = load_text("[options]\nbase-index = 1\n");
-        assert_eq!(loaded.unwrap().windows.base_index, 1);
+        let (_, loaded) = load_text("[options]\nbase-index = 1\npane-base-index = 2\n");
+        let windows = loaded.unwrap().windows;
+        assert_eq!((windows.base_index, windows.pane_base_index), (1, 2));
     }
 
     #[test]
@@ -534,11 +636,18 @@ mod tests {
     }
 
     #[test]
-    fn base_index_above_i32_max_is_rejected() {
-        let at_limit = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs());
-        assert!(at_limit.is_ok());
-        let err = resolve_with(|o| o.base_index = i32::MAX.unsigned_abs() + 1).unwrap_err();
-        assert_eq!(err.at, "[options] base-index");
+    fn base_index_and_pane_base_index_above_i32_max_are_rejected() {
+        type SetIndex = fn(&mut Options, u32);
+        let cases: [(&str, SetIndex); 2] = [
+            ("[options] base-index", |o, n| o.base_index = n),
+            ("[options] pane-base-index", |o, n| o.pane_base_index = n),
+        ];
+        for (at, set) in cases {
+            let at_limit = resolve_with(|o| set(o, i32::MAX.unsigned_abs()));
+            assert!(at_limit.is_ok(), "{at}");
+            let err = resolve_with(|o| set(o, i32::MAX.unsigned_abs() + 1)).unwrap_err();
+            assert_eq!(err.at, at);
+        }
     }
 
     #[test]
@@ -549,6 +658,30 @@ mod tests {
         assert_eq!(set.display_time, Some(Duration::from_millis(2000)));
         let until_key = resolve_with(|o| o.display_time = 0).unwrap();
         assert_eq!(until_key.display_time, None);
+    }
+
+    #[test]
+    fn display_panes_options_reach_the_picker() {
+        let default = resolve_with(|_| {}).unwrap().picker;
+        let expected = PickerOptions {
+            time: Some(Duration::from_millis(1000)),
+            colour: Color::Indexed(4),
+            active: Color::Indexed(1),
+        };
+        assert_eq!(default, expected);
+        let set = resolve_with(|o| {
+            o.display_panes_time = 0;
+            o.display_panes_colour = "#102030".into();
+            o.display_panes_active_colour = "brightgreen".into();
+        })
+        .unwrap()
+        .picker;
+        let expected = PickerOptions {
+            time: None,
+            colour: Color::Rgb(0x10, 0x20, 0x30),
+            active: Color::Indexed(10),
+        };
+        assert_eq!(set, expected);
     }
 
     #[test]

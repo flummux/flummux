@@ -51,6 +51,7 @@ impl Command {
             | Self::BreakPane { pane, .. }
             | Self::JoinPane { pane, .. }
             | Self::SwapPane { pane, .. }
+            | Self::RespawnPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
@@ -70,7 +71,8 @@ impl Command {
             | Self::DetachClient { client }
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. }
-            | Self::SwitchClient { client, .. } => Some(CommandTarget::Client(*client)),
+            | Self::SwitchClient { client, .. }
+            | Self::DisplayPanes { client } => Some(CommandTarget::Client(*client)),
             Self::ListWindows { scope } => scope.target(),
             Self::ListPanes { scope, .. } => scope.target(),
             Self::NewSession { .. }
@@ -140,6 +142,7 @@ mod tests {
                 Some("client 3"),
             ),
             (Command::DetachClient { client }, Some("client 3")),
+            (Command::DisplayPanes { client }, Some("client 3")),
             (
                 Command::ResizeClient {
                     client,
@@ -238,6 +241,18 @@ mod tests {
                 None,
             ),
         ]
+    }
+
+    fn respawn_cases() -> Cases {
+        vec![(
+            Command::RespawnPane {
+                pane: PaneId(2),
+                kill: false,
+                command: None,
+                cwd: None,
+            },
+            Some("%2"),
+        )]
     }
 
     fn kill_and_rename_cases() -> Cases {
@@ -367,13 +382,14 @@ mod tests {
         let cases = [
             client_and_session_cases(),
             pane_and_window_cases(),
+            respawn_cases(),
             kill_and_rename_cases(),
             arrange_cases(),
             read_cases(),
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 40, "one case per command and scope");
+        assert_eq!(cases.len(), 42, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

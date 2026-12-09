@@ -7,7 +7,7 @@ use crate::command::{
     Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice, LineBound,
     PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
-use crate::model::{PaneId, WindowId};
+use crate::model::{Pane, PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
 
@@ -49,9 +49,13 @@ impl State {
 
     /// ` {target}` in display form, with a pane's foreground command or a
     /// session's or window's name; empty for a command with no target, and
-    /// for a message, whose client is only where it shows.
+    /// for a message or the pane numbers, whose client is only where they
+    /// show.
     fn target_text(&self, cmd: &Command) -> String {
-        if matches!(cmd, Command::DisplayMessage { .. }) {
+        if matches!(
+            cmd,
+            Command::DisplayMessage { .. } | Command::DisplayPanes { .. }
+        ) {
             return String::new();
         }
         match cmd.target() {
@@ -119,6 +123,15 @@ impl State {
                 format!(" with a new pane {}{spawned}", side(*axis).0)
             }
             Command::NewWindow { command, cwd, .. } => spawn(command.as_deref(), cwd.as_deref()),
+            Command::RespawnPane {
+                pane,
+                kill,
+                command,
+                cwd,
+            } => {
+                let stops = *kill && self.pane(*pane).is_some_and(Pane::runs);
+                respawned(stops, command.as_deref(), cwd.as_deref())
+            }
             Command::SelectWindow { target, .. } => format!(" to {}", self.window_choice(*target)),
             Command::SelectPane { origin, target, .. } => {
                 format!(" to {}", self.pane_choice(*origin, *target))
@@ -437,7 +450,10 @@ fn tool(cmd: &Command) -> String {
         CommandKind::BreakPane => "break-pane",
         CommandKind::JoinPane => "join-pane",
         CommandKind::ScrollPane => "scroll-pane",
-        CommandKind::DisplayMessage => "display-message",
+        CommandKind::DisplayMessage => match cmd {
+            Command::DisplayPanes { .. } => "display-panes",
+            _ => "display-message",
+        },
         CommandKind::SourceFile => "source-file",
         CommandKind::KillSession => "kill-session",
         CommandKind::KillWindow => "kill-window",
@@ -450,6 +466,7 @@ fn tool(cmd: &Command) -> String {
             _ => "select-layout",
         },
         CommandKind::SwapPane => "swap-pane",
+        CommandKind::RespawnPane => "respawn-pane",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",
@@ -494,6 +511,19 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
     if let Some(cwd) = cwd {
         line.push_str(" in ");
         line.push_str(&quoted(&cwd.to_string_lossy()));
+    }
+    line
+}
+
+/// What a respawn runs, where, and whether it stops a running program
+/// first.
+fn respawned(stops: bool, argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
+    let mut line = match argv {
+        Some(argv) => spawn(Some(argv), cwd),
+        None => format!(": runs its last command again{}", spawn(None, cwd)),
+    };
+    if stops {
+        line.push_str(", stopping the program running there first");
     }
     line
 }

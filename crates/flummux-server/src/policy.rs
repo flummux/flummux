@@ -371,6 +371,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::CapturePane => {
             "agents may not read a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::RespawnPane => {
+            "agents may not start a program in a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
         }
@@ -422,7 +425,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 13] = [
+    const OWN_PANES: [CommandKind; 14] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -436,6 +439,7 @@ mod tests {
         CommandKind::CapturePane,
         CommandKind::WindowLayout,
         CommandKind::SwapPane,
+        CommandKind::RespawnPane,
     ];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
@@ -758,6 +762,15 @@ mod tests {
     }
 
     #[test]
+    fn agent_respawn_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed() {
+        assert_own_panes_only(CommandKind::RespawnPane);
+        assert_denied_on_a_persons(
+            &[CommandKind::RespawnPane],
+            "agents may not start a program in a pane they did not create unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
     fn deny_and_request_apply_to_own_panes_too() {
         let denied = from_lists(&[], &[], &["pane.kill"]).unwrap();
         let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
@@ -851,6 +864,7 @@ mod tests {
                 "pane.join",
                 "window.layout",
                 "pane.swap",
+                "pane.respawn",
                 "client.clipboard",
             ]
         );
@@ -858,7 +872,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

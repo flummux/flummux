@@ -141,5 +141,24 @@ pub(crate) enum InputAction {
     Focus(bool),
 }
 
+impl InputAction {
+    /// Whether this is a use of the client: a key, bytes typed, a paste or a
+    /// mouse event other than the pointer moving with no button held. A
+    /// focus report and pointer motion are the client's terminal reporting
+    /// on its own.
+    pub(crate) fn is_use(&self) -> bool {
+        match self {
+            Self::Focus(_) => false,
+            Self::Mouse(event) => event.kind != MouseKind::Move,
+            Self::Forward(_) | Self::Paste { .. } | Self::Key { .. } => true,
+        }
+    }
+
+    /// Whether it is typed: anything but a mouse or focus report.
+    pub(crate) fn is_typed(&self) -> bool {
+        !matches!(self, Self::Mouse(_) | Self::Focus(_))
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -1,12 +1,14 @@
 //! A state with fake panes, and shorthands for driving it in tests.
 
 use crate::outbox::{self, OutboxReceiver};
-use flummux_protocol::{DetachReason, ServerMessage, Size};
+use std::time::Duration;
 
-use super::{Limits, StartReply, State};
+use flummux_protocol::{AgentReply, DetachReason, ServerMessage, Size, WaitEnd};
+
+use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
-use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget};
-use crate::model::{AgentId, ClientId, Pane, Session, SessionId, Window};
+use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget, WaitFor};
+use crate::model::{AgentId, ClientId, Pane, PaneExit, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
@@ -15,9 +17,10 @@ use crate::pty::{PaneStart, SpawnSpec};
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
-    Foreground, ManualClock, Receivers, Spawned, cannot_start, fake_state_running, test_config,
+    Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
+    test_config,
 };
-use flummux_config::{Config, InputMode, Options};
+use flummux_config::{Config, InputMode, Options, WindowSize};
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -174,6 +177,24 @@ impl Harness {
         h.splits(splits);
         h.settle();
         (h, rx)
+    }
+
+    /// Under the options `edit` sets, clients 1 and 2, of `sizes`, attached
+    /// in that order to session `a` (`$0`), with nothing fitted yet.
+    pub(super) fn viewed_by(
+        edit: impl FnOnce(&mut Options),
+        sizes: [Size; 2],
+    ) -> (Harness, [OutboxReceiver; 2]) {
+        let mut h = Harness::with_options(edit);
+        let [one, two] = sizes;
+        let outboxes = [
+            h.client(1, one.cols, one.rows),
+            h.client(2, two.cols, two.rows),
+        ];
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.attach(2, Some("a")).unwrap();
+        (h, outboxes)
     }
 
     /// Clients 1 (80x24) and 2 (`second`) both attached to session `a`.
@@ -412,6 +433,35 @@ impl Harness {
         self.spawned.lock().unwrap().last().cloned().unwrap()
     }
 
+    /// Holds agent request 9 of client `n`, a new 80x24 client, waiting up
+    /// to 30 s on `pane`'s output. The receiver is client `n`'s outbox.
+    pub(super) fn agent_waiting_on(&mut self, pane: PaneId, n: u64) -> OutboxReceiver {
+        let rx = self.client(n, 80, 24);
+        let until = WaitFor {
+            pattern: None,
+            quiet: None,
+            until_exit: false,
+            timeout: Duration::from_secs(30),
+        };
+        let entry = self.state.wait_entry(&agent(1), pane, until, None);
+        self.state
+            .pending
+            .hold(Ticket::agent(ClientId(n), 9), entry);
+        rx
+    }
+
+    /// The message client `n` shows, if any: on its bottom row, or in a box
+    /// when it is too wide for the row.
+    pub(super) fn shown(&self, n: u64) -> Option<String> {
+        let entry = &self.state.clients[&ClientId(n)];
+        let boxed = entry.floats.shown().map(|s| s.float.content.body.clone());
+        entry
+            .message
+            .as_ref()
+            .map(crate::model::Message::text)
+            .or(boxed)
+    }
+
     /// Asserts agent `n` may type into `%pane` and agent `n + 1` may not.
     pub(super) fn assert_agent_owns(&mut self, n: u64, pane: u32) {
         assert!(self.run(agent(n), type_into(pane)).is_ok());
@@ -565,6 +615,68 @@ pub(super) fn asked(result: Result<Outcome, CommandError>) -> Ask {
     }
 }
 
+/// Client 1 (80x24) viewing session `a` (`$0`, holding `%0`) under
+/// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`. The
+/// receiver is client 1's outbox.
+pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxReceiver) {
+    let toml = format!("[options]\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n");
+    Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
+}
+
+/// `%1`, split off `%0` and kept dead under `remain-on-exit = "{mode}"`,
+/// with client 1 viewing them. The receiver is client 1's outbox.
+pub(super) fn dead_split(mode: &str) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing_remaining(mode, "");
+    assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+    h.state.process_exited(P1, PaneExit::Status(0));
+    (h, rx)
+}
+
+/// `%1`, split off `%0` under `remain-on-exit = "on"` with every start
+/// from then on held, with client 1 viewing them. The receiver is client
+/// 1's outbox.
+pub(super) fn held_split() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing_remaining("on", "");
+    h.holding_starts();
+    assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+    (h, rx)
+}
+
+/// A [`held_split`] whose `%1` exited, and was kept dead, before its start
+/// was reported.
+pub(super) fn dead_before_its_start() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = held_split();
+    h.state.process_exited(P1, PaneExit::Status(0));
+    (h, rx)
+}
+
+/// What `result`'s error says; it must be an error.
+pub(super) fn failure(result: Result<Outcome, CommandError>) -> String {
+    match result {
+        Err(err) => err.to_string(),
+        Ok(outcome) => panic!("expected a failure, got {outcome:?}"),
+    }
+}
+
+/// Under `window-size = "largest"`, clients 1 (80x24) and 2 (40x24) viewing
+/// `%0` (columns 0 to 39) and the active `%1` (columns 41 to 79), with a
+/// border on column 40: `%1`'s cursor is past the middle of the window, so
+/// client 2 is shown it from column 40.
+pub(super) fn panned() -> (Harness, [OutboxReceiver; 2]) {
+    let (mut h, outboxes) = viewed_by_largest([Size::new(80, 24), Size::new(40, 24)]);
+    h.split(0, Axis::LeftRight, true);
+    h.settle();
+    h.state.render_dirty();
+    (h, outboxes)
+}
+
+/// Under `window-size = "largest"`, clients 1 and 2, of `sizes`, viewing
+/// session `a`.
+pub(super) fn viewed_by_largest(sizes: [Size; 2]) -> (Harness, [OutboxReceiver; 2]) {
+    let largest = |o: &mut Options| o.window_size = WindowSize::Largest;
+    Harness::viewed_by(largest, sizes)
+}
+
 /// Client 1 looking at `%0` (columns 0 to 39, active) and `%1` (columns 41
 /// to 79) with a border on column 40, and every request so far drained.
 pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
@@ -587,6 +699,19 @@ pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
 pub(super) fn row_message(h: &Harness) -> Option<String> {
     let message = h.state.clients[&ClientId(1)].message.as_ref();
     message.map(crate::model::Message::text)
+}
+
+/// The reply to agent request 9 for a wait that ended `exited` with `text`.
+pub(super) fn wait_exited(text: &str) -> ServerMessage {
+    let waited = AgentReply::Waited {
+        ended: WaitEnd::Exited,
+        text: text.to_owned(),
+        cut: false,
+    };
+    ServerMessage::AgentReply {
+        id: 9,
+        result: Ok(waited),
+    }
 }
 
 /// Every message queued for a client so far.

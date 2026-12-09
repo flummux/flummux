@@ -397,8 +397,7 @@ fn the_asked_client_going_denies_and_the_next_asks_the_next_client() {
             s.wire.state.handle(StateMsg::ClientGone { client });
         },
         |s| {
-            let exited = PaneEvent::Exited { pane: PANE };
-            s.wire.state.handle(StateMsg::Pane(exited));
+            s.wire.state.handle(process_exit(PANE));
         },
     ];
     for (way, go) in ways.into_iter().enumerate() {

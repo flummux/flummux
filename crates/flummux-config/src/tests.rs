@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
-    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, PulseEffect, SetClipboard,
-    load, locate, parse,
+    Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, Options, PulseEffect,
+    RemainOnExit, SetClipboard, load, locate, parse,
 };
+use crate::{BellAction, VisualBell, WindowSize};
 
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| {
@@ -60,6 +61,77 @@ fn set_option_overrides_only_itself() {
     let config = parse("[options]\nrepeat-time = 0").expect("parses");
     assert_eq!(config.options.repeat_time, 0);
     assert_eq!(config.options.prefix, "C-b");
+}
+
+/// Asserts that `[options] option` parses each of `words` into the value
+/// `read` takes from the options, and that another word or a boolean is an
+/// error naming the option.
+fn assert_parses_words<T: PartialEq + std::fmt::Debug>(
+    option: &str,
+    words: &[(&str, T)],
+    read: fn(&Options) -> T,
+) {
+    for (word, value) in words {
+        let config = parse(&format!("[options]\n{option} = \"{word}\""));
+        assert_eq!(read(&config.expect(word).options), *value, "{word}");
+    }
+    for bad in ["\"never\"", "true"] {
+        let err = parse(&format!("[options]\n{option} = {bad}")).expect_err(bad);
+        assert!(err.to_string().contains(option), "{err}");
+    }
+}
+
+#[test]
+fn remain_on_exit_parses_its_words() {
+    assert_eq!(Options::default().remain_on_exit, RemainOnExit::Off);
+    let words = [
+        ("off", RemainOnExit::Off),
+        ("on", RemainOnExit::On),
+        ("failed", RemainOnExit::Failed),
+        ("key", RemainOnExit::Key),
+        ("failed-key", RemainOnExit::FailedKey),
+    ];
+    assert_parses_words("remain-on-exit", &words, |options| options.remain_on_exit);
+}
+
+#[test]
+fn bell_options_parse_their_words() {
+    let defaults = Options::default();
+    assert_eq!(defaults.bell_action, BellAction::Any);
+    assert_eq!(defaults.visual_bell, VisualBell::Off);
+    let actions = [
+        ("any", BellAction::Any),
+        ("none", BellAction::Ignored),
+        ("current", BellAction::Current),
+        ("other", BellAction::Other),
+    ];
+    assert_parses_words("bell-action", &actions, |options| options.bell_action);
+    let visuals = [
+        ("off", VisualBell::Off),
+        ("on", VisualBell::On),
+        ("both", VisualBell::Both),
+    ];
+    assert_parses_words("visual-bell", &visuals, |options| options.visual_bell);
+}
+
+#[test]
+fn sizing_options_parse() {
+    let defaults = Options::default();
+    assert_eq!(defaults.default_size, "80x24");
+    assert_eq!(defaults.window_size, WindowSize::Smallest);
+    assert!(defaults.aggressive_resize);
+    let modes = [
+        ("smallest", WindowSize::Smallest),
+        ("largest", WindowSize::Largest),
+        ("latest", WindowSize::Latest),
+        ("manual", WindowSize::Manual),
+    ];
+    assert_parses_words("window-size", &modes, |options| options.window_size);
+    let set = parse("[options]\ndefault-size = \"100x30\"\naggressive-resize = false")
+        .expect("parses")
+        .options;
+    assert_eq!(set.default_size, "100x30");
+    assert!(!set.aggressive_resize);
 }
 
 #[test]

@@ -3,10 +3,9 @@
 
 use std::path::PathBuf;
 
-use flummux_protocol::SplitAxis;
+use flummux_protocol::{Size, SplitAxis};
 
 use crate::command::{Axis, Command};
-use crate::event_loop::UNATTACHED_SIZE;
 use crate::model::{PaneId, SessionId};
 
 /// The command that splits `pane` along `axis`, starting `command` in `cwd`
@@ -35,18 +34,19 @@ pub(super) fn along(axis: SplitAxis) -> Axis {
     }
 }
 
-/// The command that starts session `name` detached, at the size a client
-/// has until it attaches, running `command` in `cwd`.
+/// The command that starts session `name` detached, at `size`, running
+/// `command` in `cwd`.
 pub(super) fn new_session(
     name: Option<String>,
     command: Option<Vec<String>>,
     cwd: Option<PathBuf>,
+    size: Size,
 ) -> Command {
     Command::NewSession {
         name,
         command,
         cwd,
-        size: UNATTACHED_SIZE,
+        size,
     }
 }
 

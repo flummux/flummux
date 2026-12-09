@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -270,6 +270,13 @@ batch therefore reflows each pane once, to its final size, and the program is
 told that size once. Output that arrives before that render is fed at the size
 its program was last told, because the program wrote it for that size.
 
+A session's size follows its attached clients by `window-size`, per
+dimension: the smallest of them (the default), the largest, the one typed
+into or attached last, or none (`manual`). With no client attached it keeps
+its size. A session created detached starts at `default-size`, as does every
+new session under `manual`. A reload that changes `window-size` refits every
+session at once.
+
 `settle_sizes` fits only each session's active window. The panes of a hidden
 window keep their size, program and screen alike, until the window is shown,
 and are then fitted once, to the size their layout gives them by then. They
@@ -369,6 +376,17 @@ changed since the last frame. The client turns those cells into escape
 sequences for the host terminal with `crossterm`. Clients stay thin and hold
 no layout logic.
 
+The window is composed at its own size, then fitted to each client. A client
+smaller than the window, in either dimension, sees the part around the active
+pane's cursor, by tmux's rule per axis: from the window's start while the
+cursor is within the client's extent of it, at its end once the cursor is
+within that of the end, else with the cursor in the middle. Its mouse events
+are moved by the offset of the last frame it took from its outbox, not of one
+still waiting there, so a click lands on the pane drawn under the pointer. A
+client larger than the window sees `·` in `pane-border-style`
+beyond the window's edge, as tmux fills it. Messages and floating boxes are
+drawn after the fit, in the client's own coordinates.
+
 **Floating boxes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
@@ -428,6 +446,18 @@ opened for. Its answer is dispatched as `Command::RenameWindow` or
 `rename-window NAME` is, so every rule of a rename applies and a refusal shows
 on the message row as a failed key does. A command prompt in general would need
 a cursor, history and completion, which this does not have, so it is not built.
+
+**Pane numbers.** `display-panes` is not a box: the numbers are a per-client
+overlay drawn over the window's panes, before the window is fitted to the
+client, so they sit over the panes they name. The client's next key goes to
+them (a box on show takes keys first): a lone digit selects that pane through
+the dispatch, and any key takes them down and does nothing else.
+Known limitation: a read is decoded whole before its keys are acted on, so
+the decoder learns whether the numbers are up only between reads. When the key
+that opens the numbers shares a read with the keys after it, a repeatable key
+typed after the prefix in that read still opens its repeat window, so
+`C-b q C-b C-Right C-Right` in one read resizes twice. Closing it means acting on
+each key before the next is decoded.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
@@ -833,8 +863,8 @@ killing a session.
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
-  `pane.join`, `pane.swap`, `pane.kill` and `pane.read` are allowed on a pane
-  the agent created (`pane.swap` on both panes it swaps) and are
+  `pane.join`, `pane.swap`, `pane.kill`, `pane.read` and `pane.respawn` are
+  allowed on a pane the agent created (`pane.swap` on both panes it swaps) and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `window.layout`,
   `session.rename` and `window.rename` are judged by every pane inside: allowed when the agent
@@ -854,6 +884,11 @@ killing a session.
   `join-pane`, `select-layout`, `swap-pane` or `rotate-window` that would
   unzoom a window is checked as `pane.zoom` on the zoomed pane, for each
   window it unzooms.
+- An agent's `respawn-pane` with `kill` of a pane whose program runs is also
+  checked as `pane.kill` on that pane: it stops that program, and an owner who
+  denies `pane.kill` has said an agent may not. `pane.respawn` alone only
+  starts a program in a dead pane. A respawn whose program cannot start never
+  removes the pane: it stays dead, with the start error on it.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
@@ -864,7 +899,8 @@ killing a session.
   `config.reload`), separate from command names because several sources share
   one kind: `select-pane`, `last-pane`, a click and a focusing split all need
   `pane.focus`. An MCP tool maps to a `Command`, and so to its kind and its
-  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check).
+  side-effect kinds (`Command::kind`, `Command::focus_kinds`, the unzoom check,
+  the respawn's kill check).
   A new command reuses a kind when it exercises the same capability; otherwise
   it adds an `object.verb` and a row to the table in
   [configuration.md](configuration.md#kinds-and-their-defaults). Safe:
@@ -872,7 +908,7 @@ killing a session.
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
-  `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
+  `capture-pane` read and a wait on output), `pane.respawn` and `pane.zoom`, and `session.kill`,
   `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,

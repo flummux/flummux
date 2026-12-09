@@ -68,8 +68,7 @@ fn an_entry_whose_pane_exits_is_ended() {
     };
     let ticket = Ticket::agent(ClientId(AGENT), 3);
     wire.state.pending.hold(ticket, Box::new(probe));
-    wire.state
-        .handle(StateMsg::Pane(PaneEvent::Exited { pane: PANE }));
+    wire.state.handle(process_exit(PANE));
     let ended = ServerMessage::AgentReply {
         id: 3,
         result: Err("probe: %0 closed".to_owned()),

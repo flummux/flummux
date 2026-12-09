@@ -240,10 +240,12 @@ impl State {
     /// paste buffers it alters (every pane inside a session or window it
     /// kills or renames), then the focus moves it makes, then the unzoom that
     /// splitting, resizing, killing, breaking out or joining a pane, or
-    /// rearranging panes, causes in each window it unzooms, then what it does with paste buffers and the
-    /// clipboard besides, then the panes it adds. Returns the kinds whose
-    /// check asks the user, in that order and without repeats; empty when
-    /// every check allows. The only place the server asks `policy`.
+    /// rearranging panes, causes in each window it unzooms, then `pane.kill`
+    /// on a pane whose running program a respawn stops, then what it does
+    /// with paste buffers and the clipboard besides, then the panes it adds.
+    /// Returns the kinds whose check asks the user, in that order and
+    /// without repeats; empty when every check allows. The only place the
+    /// server asks `policy`.
     ///
     /// # Errors
     ///
@@ -271,8 +273,17 @@ impl State {
             .buffer_side_checks(cmd)
             .into_iter()
             .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
+        let stopped = self.stopped_owner(cmd).map(|stopped| {
+            let kind = CommandKind::KillPane;
+            (kind, policy::check(policy, actor, kind, Some(stopped)))
+        });
         let mut asked = Vec::new();
-        for (kind, verdict) in std::iter::once(own).chain(focus).chain(unzoom).chain(side) {
+        let all = std::iter::once(own)
+            .chain(focus)
+            .chain(unzoom)
+            .chain(stopped)
+            .chain(side);
+        for (kind, verdict) in all {
             if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
                 asked.push(kind);
             }
@@ -331,6 +342,20 @@ impl State {
     /// Who created the active pane of `window`, if it is zoomed on it.
     fn zoomed_owner(&self, window: &Window) -> Option<PaneOwner> {
         window.zoomed.then(|| self.owner_of(window.active))
+    }
+
+    /// Who created the pane whose running program `cmd` stops: a respawn
+    /// with `kill` of a pane whose process runs or is starting. Stopping
+    /// it is what `kill-pane` does to the program, so it is judged as
+    /// `pane.kill` too.
+    fn stopped_owner(&self, cmd: &Command) -> Option<PaneOwner> {
+        let Command::RespawnPane {
+            pane, kill: true, ..
+        } = cmd
+        else {
+            return None;
+        };
+        self.pane(*pane)?.runs().then(|| self.owner_of(*pane))
     }
 
     /// Who created every pane `cmd` alters, or wrote every paste buffer it

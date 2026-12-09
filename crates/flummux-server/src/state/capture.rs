@@ -89,6 +89,7 @@ mod tests {
     };
     use super::*;
     use crate::command::{Actor, Axis, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
+    use crate::model::PaneExit;
     use crate::state::Limits;
 
     fn capture(pane: PaneId, range: CaptureRange, escapes: bool) -> Command {
@@ -268,7 +269,7 @@ mod tests {
         let mut h = Harness::with_session();
         h.split(0, Axis::LeftRight, false);
         let cmd = capture(P1, CaptureRange::default(), false);
-        h.state.process_exited(P1);
+        h.state.process_exited(P1, PaneExit::Status(0));
         let error = h.run(human(1), cmd).unwrap_err();
         assert_eq!(error.to_string(), "can't find pane: %1");
     }

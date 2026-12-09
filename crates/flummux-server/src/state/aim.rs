@@ -192,10 +192,32 @@ mod tests {
             Binding::KillPane(None),
             Binding::ZoomPane,
             Binding::NewWindow,
+            respawn(None),
         ] {
             let aimed = h.state.aim(&binding, current);
             assert_eq!(aimed.ok(), Some(current), "{binding:?}");
         }
+    }
+
+    /// `respawn-pane`, with `-t target` when there is one.
+    fn respawn(target: Option<&str>) -> Binding {
+        Binding::RespawnPane {
+            target: target.map(|text| text.parse().expect("a pane target")),
+            kill: false,
+            cwd: None,
+            words: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn respawn_aims_at_the_pane_its_target_names() {
+        let (h, current, _) = targets();
+        let aimed = |target| {
+            let aimed = h.state.aim(&respawn(Some(target)), current);
+            aimed.map(|focus| focus.pane).map_err(|e| e.to_string())
+        };
+        assert_eq!(aimed("%3"), Ok(P3));
+        assert_eq!(aimed("%9"), Err("can't find pane: %9".to_owned()));
     }
 
     /// Where `binding` aims from `current`, or the error it gives.

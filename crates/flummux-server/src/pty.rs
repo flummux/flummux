@@ -16,7 +16,7 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
-use crate::model::PaneId;
+use crate::model::{PaneExit, PaneId};
 
 pub(crate) mod input;
 
@@ -263,6 +263,8 @@ pub(crate) enum PaneEvent {
     Exited {
         /// The pane that ended.
         pane: PaneId,
+        /// How its process ended.
+        exit: PaneExit,
     },
 }
 
@@ -584,11 +586,13 @@ async fn read_task<R: PaneReader>(
     // hung up on rather than waited for forever.
     drop(reader);
     let pending_hangup = (!cancelled).then_some(&mut hangup);
-    if let Err(err) = reap(&mut child, pending_hangup).await {
+    let reaped = reap(&mut child, pending_hangup).await;
+    if let Err(err) = &reaped {
         tracing::warn!(%pane, %err, "waiting for the pane's process failed");
     }
+    let exit = PaneExit::of(&reaped);
     // The receiver being gone means the server is shutting down.
-    let _ = events.send(PaneEvent::Exited { pane }).await;
+    let _ = events.send(PaneEvent::Exited { pane, exit }).await;
 }
 
 /// Waits for the pane's process. Once the pane is cancelled nobody wants its
@@ -729,7 +733,7 @@ mod tests {
                     assert!(bytes.len() <= MAX_CHUNK);
                     out.push_str(&String::from_utf8_lossy(&bytes));
                 }
-                PaneEvent::Exited { pane } => {
+                PaneEvent::Exited { pane, .. } => {
                     assert_eq!(pane, PANE);
                     return out;
                 }
@@ -740,6 +744,31 @@ mod tests {
 
     async fn collect_until_exit(rx: &mut mpsc::Receiver<PaneEvent>) -> String {
         collect(rx, None).await
+    }
+
+    /// Reads events until `Exited` and returns how the process ended.
+    async fn exit_of(rx: &mut mpsc::Receiver<PaneEvent>) -> PaneExit {
+        loop {
+            match next(rx).await.expect("channel open until Exited") {
+                PaneEvent::Output { .. } => {}
+                PaneEvent::Exited { pane, exit } => {
+                    assert_eq!(pane, PANE);
+                    return exit;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_exit_status_is_reported() {
+        let (_handle, mut rx) = start(sh("exit 3"));
+        assert_eq!(exit_of(&mut rx).await, PaneExit::Status(3));
+    }
+
+    #[tokio::test]
+    async fn a_signal_is_reported() {
+        let (_handle, mut rx) = start(sh("kill -9 $$"));
+        assert_eq!(exit_of(&mut rx).await, PaneExit::Signal(9));
     }
 
     #[tokio::test]
@@ -1155,7 +1184,7 @@ mod tests {
             }
         };
         let last = timeout(GUARD, after_output).await.expect("the pane exits");
-        assert!(matches!(last, Some(PaneEvent::Exited { pane: PANE })));
+        assert!(matches!(last, Some(PaneEvent::Exited { pane: PANE, .. })));
     }
 
     /// A reader that always has four bytes ready and counts its reads.
@@ -1300,7 +1329,10 @@ mod tests {
         const OTHER: PaneId = PaneId(9);
         let (events, mut rx) = mpsc::channel(1);
         events
-            .try_send(PaneEvent::Exited { pane: OTHER })
+            .try_send(PaneEvent::Exited {
+                pane: OTHER,
+                exit: PaneExit::Status(0),
+            })
             .expect("the inbox has room");
         let mut pane = Draining::start(events).await;
 
@@ -1309,7 +1341,7 @@ mod tests {
         tokio::time::advance(EXIT_DRAIN * 2).await;
         assert!(matches!(
             rx.try_recv(),
-            Ok(PaneEvent::Exited { pane: OTHER })
+            Ok(PaneEvent::Exited { pane: OTHER, .. })
         ));
 
         assert!(pane.poll().is_pending(), "sent, and waiting to be fed");
@@ -1339,7 +1371,7 @@ mod tests {
             .expect("the process is killed, not waited for");
         assert!(matches!(
             rx.try_recv(),
-            Ok(PaneEvent::Exited { pane: PANE })
+            Ok(PaneEvent::Exited { pane: PANE, .. })
         ));
     }
 
