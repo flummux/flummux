@@ -111,7 +111,13 @@ impl Harness {
     /// exiting. A PTY drops what was written once its last writer closes
     /// before the master side is read, which happens under load.
     pub(crate) fn run_held(&self, args: &[&str]) -> Terminal {
-        self.run_under_shell("\"$@\"; status=$?", args)
+        self.run_held_with(args, &[])
+    }
+
+    /// Like [`Harness::run_held`], with `extra` variables added to the
+    /// environment.
+    pub(crate) fn run_held_with(&self, args: &[&str], extra: &[(&str, &str)]) -> Terminal {
+        self.run_under_shell("\"$@\"; status=$?", args, extra)
     }
 
     /// Like [`Harness::run_held`], but `flummux` runs beside the shell, not
@@ -124,18 +130,19 @@ impl Harness {
         let start = format!(
             "exec 3<&0; \"$@\" <&3 3<&- & printf '%s{BESIDE}' \"$!\"; wait \"$!\"; status=$?"
         );
-        self.run_under_shell(&start, args)
+        self.run_under_shell(&start, args, &[])
     }
 
     /// Runs the shell script `start`, which runs `flummux` as its `"$@"`
     /// and leaves how it exited in `status`, then prints [`HELD`], waits for
-    /// a line and exits with that status.
-    fn run_under_shell(&self, start: &str, args: &[&str]) -> Terminal {
+    /// a line and exits with that status. `extra` variables are added to the
+    /// environment.
+    fn run_under_shell(&self, start: &str, args: &[&str], extra: &[(&str, &str)]) -> Terminal {
         let script = format!("{start}; printf '{HELD}'; read _; exit $status");
         let mut shell: Vec<OsString> =
             vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into()];
         shell.extend(self.command_line(args));
-        self.run_on_terminal(shell, &[])
+        self.run_on_terminal(shell, extra)
     }
 
     fn run_on_terminal(&self, argv: Vec<OsString>, extra: &[(&str, &str)]) -> Terminal {

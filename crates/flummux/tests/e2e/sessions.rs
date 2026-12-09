@@ -4,12 +4,12 @@
 
 use crate::harness::{DETACH, Harness, READY_THEN_CAT, Terminal};
 
-/// Detaches `term` from `session`, then stops the server.
+/// Detaches `term`, held ([`Harness::run_held`]) so its last words survive
+/// it exiting, from `session`, then stops the server.
 async fn detach_and_stop(h: &Harness, mut term: Terminal, session: &str) {
     term.write(DETACH).await;
-    term.read_until(&format!("[detached (from session {session})]"))
+    term.release_after(&format!("[detached (from session {session})]"))
         .await;
-    assert!(term.finish().await.success());
     h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
 }
@@ -56,7 +56,7 @@ async fn a_renamed_session_answers_to_its_new_name_only() {
     assert_eq!(stderr, "flummux: can't find session: old\n");
     assert_eq!(h.script_ok(&["has-session", "-t", "new"]).await, "");
 
-    let mut term = h.run(&["attach-session", "-t", "new"], &[]);
+    let mut term = h.run_held(&["attach-session", "-t", "new"]);
     term.read_until("READY").await;
     detach_and_stop(&h, term, "new").await;
 }
@@ -87,7 +87,7 @@ async fn kill_session_ends_only_the_killed_sessions_client() {
 #[tokio::test]
 async fn the_status_bar_shows_the_session() {
     let h = Harness::new("sb");
-    let mut term = h.run(&["new", "-s", "work"], &[]);
+    let mut term = h.run_held(&["new", "-s", "work"]);
     term.read_until("[work] 0:").await;
     detach_and_stop(&h, term, "work").await;
 }
@@ -98,7 +98,7 @@ async fn the_status_bar_shows_the_session() {
 async fn bar_shows(socket: &str, status_right: &str, env: &[(&str, &str)], needle: &str) {
     let h = Harness::new(socket);
     h.write_default_config(&format!("[options]\nstatus-right = \"{status_right}\"\n"));
-    let mut term = h.run(&["new"], env);
+    let mut term = h.run_held_with(&["new"], env);
     term.read_until(needle).await;
     detach_and_stop(&h, term, "0").await;
 }
