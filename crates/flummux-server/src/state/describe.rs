@@ -34,11 +34,11 @@ impl State {
         line.push_str(&self.target_text(cmd));
         line.push_str(&self.detail(cmd));
         let mut extras: Vec<String> = focuses(cmd)
-            .then(|| also(CommandKind::SelectPane))
+            .then(|| also(cmd, CommandKind::SelectPane))
             .into_iter()
             .collect();
         for ask in asks.iter().filter(|ask| **ask != kind) {
-            let extra = also(*ask);
+            let extra = also(cmd, *ask);
             if !extras.contains(&extra) {
                 extras.push(extra);
             }
@@ -462,12 +462,18 @@ fn spawn(argv: Option<&[String]>, cwd: Option<&std::path::Path>) -> String {
     line
 }
 
-/// What `ask` adds to a command that is not itself of that kind.
-fn also(ask: CommandKind) -> String {
-    match ask {
-        CommandKind::SelectPane | CommandKind::SelectWindow => ", and moves your focus".to_owned(),
-        CommandKind::ZoomPane => ", and unzooms its window".to_owned(),
-        other => format!(", and needs {other}"),
+/// What `ask` adds to `cmd` when `cmd` is not itself of that kind. A join
+/// unzooms the windows of both panes it names, not one.
+fn also(cmd: &Command, ask: CommandKind) -> String {
+    match (ask, cmd) {
+        (CommandKind::SelectPane | CommandKind::SelectWindow, _) => {
+            ", and moves your focus".to_owned()
+        }
+        (CommandKind::ZoomPane, Command::JoinPane { .. }) => {
+            ", and unzooms the window of each pane".to_owned()
+        }
+        (CommandKind::ZoomPane, _) => ", and unzooms its window".to_owned(),
+        (other, _) => format!(", and needs {other}"),
     }
 }
 

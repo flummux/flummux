@@ -263,30 +263,6 @@ fn rows_moving() -> Vec<Row> {
             "break-pane %1 (vim), and moves your focus",
         ),
         (
-            Command::JoinPane {
-                pane: P1,
-                beside: P0,
-                axis: Axis::TopBottom,
-                focus: false,
-            },
-            vec![],
-            "join-pane %1 (vim) below %0 (vim)",
-        ),
-        (
-            Command::JoinPane {
-                pane: P1,
-                beside: P0,
-                axis: Axis::LeftRight,
-                focus: true,
-            },
-            vec![
-                CommandKind::JoinPane,
-                CommandKind::SelectPane,
-                CommandKind::SelectWindow,
-            ],
-            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus",
-        ),
-        (
             Command::ScrollPane { pane: P0, lines: 3 },
             vec![],
             "scroll-pane %0 (zsh): 3 lines up",
@@ -298,6 +274,36 @@ fn rows_moving() -> Vec<Row> {
             },
             vec![],
             "scroll-pane %0 (zsh): 1 line down",
+        ),
+    ]
+}
+
+fn rows_joining() -> Vec<Row> {
+    let join = |axis, focus| Command::JoinPane {
+        pane: P1,
+        beside: P0,
+        axis,
+        focus,
+    };
+    vec![
+        (
+            join(Axis::TopBottom, false),
+            vec![],
+            "join-pane %1 (vim) below %0 (vim)",
+        ),
+        (
+            join(Axis::LeftRight, true),
+            vec![
+                CommandKind::JoinPane,
+                CommandKind::SelectPane,
+                CommandKind::SelectWindow,
+            ],
+            "join-pane %1 (vim) to the right of %0 (vim), and moves your focus",
+        ),
+        (
+            join(Axis::TopBottom, false),
+            vec![CommandKind::JoinPane, CommandKind::ZoomPane],
+            "join-pane %1 (vim) below %0 (vim), and unzooms the window of each pane",
         ),
     ]
 }
@@ -584,6 +590,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_selecting_windows(),
         rows_selecting_panes(),
         rows_moving(),
+        rows_joining(),
         rows_acting(),
         rows_reading(),
         rows_waiting(),
