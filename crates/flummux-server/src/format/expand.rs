@@ -196,6 +196,7 @@ impl Evaluator<'_> {
                 }
                 Node::Expand(name) => self.expand_option(name, sink)?,
                 Node::Time(conversion) => self.time(*conversion, sink)?,
+                Node::Job(command) => self.job(command, sink)?,
                 Node::Fit { fit, inner } => {
                     let text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
                     let written = sink.value(&fit::fit(&text, *fit));
@@ -373,6 +374,20 @@ impl Evaluator<'_> {
         let mut text = String::new();
         conversion.write(time, &mut text);
         let written = sink.literal(&text);
+        self.spend(written)
+    }
+
+    /// Writes the output of the `#(command)` `command`, if it has one. The
+    /// output comes from outside, so it is never written into a style run.
+    fn job(&mut self, command: &str, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        if self.in_style {
+            return Err(ExpandError::JobInStyle);
+        }
+        let written = self
+            .ctx
+            .row
+            .job_output(command)
+            .map_or(0, |text| sink.value(text));
         self.spend(written)
     }
 

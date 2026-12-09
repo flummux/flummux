@@ -16,8 +16,11 @@
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
 //! `N` cells and `#{p-N:name}` on the left. In a status format
 //! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
-//! row's [`Fields::local_time`] and `%%` is a `%`. Everything else
-//! is literal and written as it is. Other modifiers, `#(command)` and other
+//! row's [`Fields::local_time`] and `%%` is a `%`; `#(command)` inserts
+//! the row's [`Fields::job_output`] for the command, which is the text up to
+//! the matching `)`, run as written, so it cannot hold a `#`. Everything else
+//! is literal and written as it is. Other modifiers, `#(command)` outside
+//! a status format and other
 //! `#` sequences are errors that name what is not supported, never silently
 //! empty.
 //!
@@ -139,6 +142,13 @@ pub(crate) trait Fields {
     fn local_time(&self) -> Option<&LocalTime> {
         None
     }
+
+    /// The last line of the latest run of the status format command
+    /// `command`, which a `#(command)` inserts; `None`, the default, inserts
+    /// nothing. Only the status bar's rows answer it.
+    fn job_output(&self, _command: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// Why a format was refused.
@@ -207,6 +217,13 @@ pub(crate) enum FormatError {
     /// A status format ends with a single `%`.
     #[error("format ends with a lone %; write %% for a %")]
     LonePercent,
+    /// A `#(command)` holding a `#`, which it would run as written; the
+    /// command.
+    #[error("a #(command) is run as written and cannot hold a #: #({0})")]
+    JobHash(String),
+    /// A `#()` with no command.
+    #[error("a #() needs a command")]
+    EmptyJob,
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -249,6 +266,10 @@ pub enum ExpandError {
     /// together than it holds, though this one is within its own bound.
     #[error("format expansions take more steps together than their budget")]
     BudgetSpent,
+    /// A `#(command)`'s output, which comes from outside flummux, would be
+    /// written into a `#[STYLE]`.
+    #[error("#(…) output is text, which a style cannot hold")]
+    JobInStyle,
 }
 
 /// Steps that several expansions share, so that a consumer expanding a
@@ -333,6 +354,14 @@ impl Format {
             source: text.to_owned(),
             nodes,
         })
+    }
+
+    /// The command of every `#(command)` in the format, in order, repeats
+    /// included.
+    pub(crate) fn commands(&self) -> Vec<&str> {
+        let mut commands = Vec::new();
+        parse::commands(&self.nodes, &mut commands);
+        commands
     }
 
     /// The text the format was parsed from.

@@ -161,3 +161,106 @@ fn a_time_uses_no_variable() {
     let format = Format::parse_status("%H", "status-right").unwrap();
     assert!(!Variable::ALL.iter().any(|&variable| format.uses(variable)));
 }
+
+/// [`sample`], with the outputs of two `#()` commands.
+struct Jobbed(PaneRow);
+
+impl Fields for Jobbed {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        self.0.value(var)
+    }
+
+    fn job_output(&self, command: &str) -> Option<&str> {
+        match command {
+            "uptime" => Some("up 3 days"),
+            "styled" => Some("#[fg=red]x"),
+            _ => None,
+        }
+    }
+}
+
+/// [`status_in`] against [`Jobbed`].
+fn jobbed(text: &str) -> Result<String, String> {
+    status_in(text, &Jobbed(sample()))
+}
+
+/// The `#()` commands of the status format `text`.
+fn commands(text: &str) -> Vec<String> {
+    let format = Format::parse_status(text, "status-right").unwrap();
+    format.commands().into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn a_command_inserts_its_output() {
+    assert_eq!(jobbed("[#(uptime)]"), Ok("[up 3 days]".into()));
+    assert_eq!(jobbed("[#(never)]"), Ok("[]".into()));
+}
+
+#[test]
+fn a_command_ends_at_its_matching_parenthesis() {
+    assert_eq!(commands("#(echo (a))x"), ["echo (a)"]);
+    assert_eq!(commands("#(a)#{?pane_active,#(b),}#(a)"), ["a", "b", "a"]);
+    assert_eq!(
+        jobbed("#(echo (a)"),
+        Err("not supported in a format: #(".into())
+    );
+}
+
+#[test]
+fn a_command_is_run_as_written() {
+    assert_eq!(
+        jobbed("#(echo #{pane_id})"),
+        Err("a #(command) is run as written and cannot hold a #: #(echo #{pane_id})".into())
+    );
+    assert_eq!(jobbed("#()"), Err("a #() needs a command".into()));
+    assert_eq!(commands("#(date +%s)"), ["date +%s"]);
+}
+
+#[test]
+fn an_output_is_text() {
+    assert_eq!(jobbed("#(styled)"), Ok("#[fg=red]x".into()));
+    assert_eq!(
+        jobbed("#[fg=#(uptime)]"),
+        Err("#(…) output is text, which a style cannot hold".into())
+    );
+}
+
+#[test]
+fn a_command_is_only_in_a_status_format() {
+    assert_eq!(
+        plain("#(uptime)"),
+        Err("not supported in a format: #(".into())
+    );
+}
+
+#[test]
+fn status_line_style_words_are_named_as_not_supported() {
+    for word in [
+        "align=right",
+        "fill=red",
+        "list=on",
+        "range=left",
+        "norange",
+        "nolist",
+        "push-default",
+        "pop-default",
+    ] {
+        assert_eq!(
+            jobbed(&format!("#[{word}]")),
+            Err(format!("invalid style in format: {word} is not supported")),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn a_styled_expansion_takes_its_steps_from_a_budget() {
+    let format = Format::parse("#S#S#S#S", Scope::Pane, "x").unwrap();
+    let (row, user) = (sample(), UserOptions::default());
+    let ctx = Context {
+        row: &row,
+        user: &user,
+    };
+    let spent = format.expand_styled_within(&ctx, BorderStyle::default(), &mut Budget::new(3));
+    assert_eq!(spent, Err(ExpandError::BudgetSpent));
+}

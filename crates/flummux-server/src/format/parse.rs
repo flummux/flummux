@@ -43,6 +43,9 @@ pub(super) enum Node {
     /// `#{E:@name}`: the value of the user option `name`, expanded as a
     /// format.
     Expand(String),
+    /// `#(command)` of a status format: the last line of the command's
+    /// latest run, inserted as a value.
+    Job(String),
     /// A `%` conversion of a status format: the local time, written as it
     /// says.
     Time(Conversion),
@@ -220,6 +223,11 @@ fn parse_hash<'t>(
             nodes.push(parse_style_run(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
+        '(' if rules.status => {
+            let end = closing_paren(rest).ok_or(FormatError::Unsupported("#(".into()))?;
+            nodes.push(parse_job(&rest[..end])?);
+            return Ok(&rest[end + 1..]);
+        }
         '(' | 'H' | 'h' => return Err(FormatError::Unsupported(format!("#{next}"))),
         alias => {
             let variable =
@@ -228,6 +236,32 @@ fn parse_hash<'t>(
         }
     }
     Ok(rest)
+}
+
+/// The byte index in `text` of the `)` that closes a `#(` whose command
+/// starts at `text`, counting nested parentheses.
+fn closing_paren(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return Some(at),
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses the `command` of a `#(command)`, which is run as written.
+fn parse_job(command: &str) -> Result<Node, FormatError> {
+    if command.is_empty() {
+        return Err(FormatError::EmptyJob);
+    }
+    if command.contains('#') {
+        return Err(FormatError::JobHash(command.into()));
+    }
+    Ok(Node::Job(command.to_owned()))
 }
 
 /// Parses the `body` of a `#{body}`.
@@ -551,6 +585,7 @@ impl Node {
     fn uses(&self, variable: Variable) -> bool {
         match self {
             Node::Literal(_)
+            | Node::Job(_)
             | Node::Time(_)
             | Node::Style(StyleRun::Fixed { .. })
             | Node::User(_) => false,
@@ -565,6 +600,37 @@ impl Node {
             Node::Logic { operands, .. } => operands.iter().any(|operand| uses(operand, variable)),
             Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable),
             Node::Fit { inner, .. } => inner.uses(variable),
+        }
+    }
+}
+
+/// Appends the command of every `#(command)` in `nodes` to `out`, in order.
+pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
+    for node in nodes {
+        match node {
+            Node::Job(command) => out.push(command),
+            Node::Choose { arms, otherwise } => {
+                for (condition, value) in arms {
+                    if let Condition::Format(nodes) = condition {
+                        commands(nodes, out);
+                    }
+                    commands(value, out);
+                }
+                commands(otherwise, out);
+            }
+            Node::Compare { left, right, .. } => {
+                commands(left, out);
+                commands(right, out);
+            }
+            Node::Logic { operands, .. } => operands.iter().for_each(|nodes| commands(nodes, out)),
+            Node::Style(StyleRun::Dynamic(nodes)) => commands(nodes, out),
+            Node::Literal(_)
+            | Node::Variable(_)
+            | Node::Style(StyleRun::Fixed { .. })
+            | Node::User(_)
+            | Node::Expand(_)
+            | Node::Time(_)
+            | Node::Fit { .. } => {}
         }
     }
 }

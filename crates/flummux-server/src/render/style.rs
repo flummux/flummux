@@ -163,7 +163,9 @@ fn parse_style_word(word: &str) -> Result<StyleWord, String> {
             .find(|(candidate, _)| *candidate == name)
             .map(|(_, attr)| *attr)
     };
-    if let Some(colour) = word.strip_prefix("fg=") {
+    if is_status_line_word(word) {
+        Err(format!("{word} is not supported"))
+    } else if let Some(colour) = word.strip_prefix("fg=") {
         parse_colour(colour).map(StyleWord::Fg)
     } else if let Some(colour) = word.strip_prefix("bg=") {
         parse_colour(colour).map(StyleWord::Bg)
@@ -178,6 +180,15 @@ fn parse_style_word(word: &str) -> Result<StyleWord, String> {
     } else {
         Err(format!("unknown style \"{word}\""))
     }
+}
+
+/// Whether `word` is one of tmux's status line style words, which flummux
+/// does not have.
+fn is_status_line_word(word: &str) -> bool {
+    ["align=", "fill=", "list=", "range="]
+        .iter()
+        .any(|prefix| word.starts_with(prefix))
+        || ["norange", "nolist", "push-default", "pop-default"].contains(&word)
 }
 
 /// `style` with `words` applied in order, where `default` returns to `base`.
