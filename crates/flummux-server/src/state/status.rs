@@ -169,12 +169,7 @@ impl State {
     /// bar is off, no client is attached or the timer is idle, and `now`
     /// while the timer is unarmed.
     pub(super) fn status_due(&self, now: Instant) -> Option<Instant> {
-        self.config.status.position?;
-        if !self
-            .clients
-            .values()
-            .any(|client| client.attached.is_some())
-        {
+        if !self.status_shown() {
             return None;
         }
         match self.status.timer {
@@ -210,9 +205,23 @@ impl State {
         self.start_deferred();
     }
 
+    /// Whether the bar is on and a client is attached, so that the bar is
+    /// on some screen and its `#(command)`s may run.
+    fn status_shown(&self) -> bool {
+        self.config.status.position.is_some()
+            && self
+                .clients
+                .values()
+                .any(|client| client.attached.is_some())
+    }
+
     /// Starts the deferred `#(command)`s, in order, while fewer than
-    /// [`MAX_STATUS_COMMANDS`] runs go on.
+    /// [`MAX_STATUS_COMMANDS`] runs go on, the bar is on and a client is
+    /// attached; otherwise they wait for the next tick.
     fn start_deferred(&mut self) {
+        if !self.status_shown() {
+            return;
+        }
         let free = MAX_STATUS_COMMANDS.saturating_sub(self.status.running.len());
         let count = free.min(self.status.deferred.len());
         for command in self.status.deferred.drain(..count) {
