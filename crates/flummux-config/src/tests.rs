@@ -6,7 +6,7 @@ use crate::{
     Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, Options, PulseEffect,
     RemainOnExit, SetClipboard, load, locate, parse,
 };
-use crate::{BellAction, VisualBell};
+use crate::{BellAction, VisualBell, WindowSize};
 
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| {
@@ -112,6 +112,26 @@ fn bell_options_parse_their_words() {
         ("both", VisualBell::Both),
     ];
     assert_parses_words("visual-bell", &visuals, |options| options.visual_bell);
+}
+
+#[test]
+fn sizing_options_parse() {
+    let defaults = Options::default();
+    assert_eq!(defaults.default_size, "80x24");
+    assert_eq!(defaults.window_size, WindowSize::Smallest);
+    assert!(defaults.aggressive_resize);
+    let modes = [
+        ("smallest", WindowSize::Smallest),
+        ("largest", WindowSize::Largest),
+        ("latest", WindowSize::Latest),
+        ("manual", WindowSize::Manual),
+    ];
+    assert_parses_words("window-size", &modes, |options| options.window_size);
+    let set = parse("[options]\ndefault-size = \"100x30\"\naggressive-resize = false")
+        .expect("parses")
+        .options;
+    assert_eq!(set.default_size, "100x30");
+    assert!(!set.aggressive_resize);
 }
 
 #[test]

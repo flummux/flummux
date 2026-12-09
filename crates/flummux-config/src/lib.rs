@@ -19,4 +19,4 @@ pub use locate::{ConfigSource, locate};
 pub use schema::{
     Agents, BorderLines, Config, InputMode, Options, PulseEffect, RemainOnExit, SetClipboard,
 };
-pub use schema::{BellAction, VisualBell};
+pub use schema::{BellAction, VisualBell, WindowSize};

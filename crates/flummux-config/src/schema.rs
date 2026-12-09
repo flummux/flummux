@@ -110,6 +110,13 @@ pub struct Options {
     pub display_panes_colour: String,
     /// Colour of the number `display-panes` shows over the active pane.
     pub display_panes_active_colour: String,
+    /// Size of a session created without a client to fit, as `COLSxROWS`.
+    pub default_size: String,
+    /// Which of a session's attached clients its size follows.
+    pub window_size: WindowSize,
+    /// Whether a window is sized only by the clients that show it; flummux
+    /// always does so, and `false` is refused.
+    pub aggressive_resize: bool,
 }
 
 impl Default for Options {
@@ -149,6 +156,9 @@ impl Default for Options {
             display_panes_time: 1000,
             display_panes_colour: "blue".into(),
             display_panes_active_colour: "red".into(),
+            default_size: "80x24".into(),
+            window_size: WindowSize::Smallest,
+            aggressive_resize: true,
         }
     }
 }
@@ -209,6 +219,20 @@ pub enum VisualBell {
     On,
     /// Both.
     Both,
+}
+
+/// Which of a session's attached clients its size follows, per dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowSize {
+    /// The smallest of them, so every client shows the whole window.
+    Smallest,
+    /// The largest of them.
+    Largest,
+    /// The one typed into or attached most recently.
+    Latest,
+    /// None: the session keeps the size it was created at.
+    Manual,
 }
 
 /// One effect of the pane highlight pulse.

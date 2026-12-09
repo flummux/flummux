@@ -26,9 +26,9 @@ pub enum AgentRequest {
         /// Whether the new pane becomes the window's active pane.
         focus: bool,
     },
-    /// Starts a new session, detached, at the unattached size of 80 by 24
-    /// (tmux `new-session -d`). The server refuses a `name` that breaks the
-    /// session-name rules.
+    /// Starts a new session, detached, at the server's `default-size`, 80 by
+    /// 24 unless configured (tmux `new-session -d`). The server refuses a
+    /// `name` that breaks the session-name rules.
     NewSession {
         /// The session's name: not empty, at most 64 bytes, and free of
         /// control, bidirectional and zero-width characters. The server

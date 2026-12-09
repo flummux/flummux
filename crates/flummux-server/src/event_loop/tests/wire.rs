@@ -201,6 +201,13 @@ impl Wire {
         self.spawned.lock().unwrap().len()
     }
 
+    /// The size each pane the fake spawner started was given, in the order
+    /// they started.
+    pub(super) fn start_sizes(&self) -> Vec<Size> {
+        let spawned = self.spawned.lock().unwrap();
+        spawned.iter().map(|(_, _, size)| *size).collect()
+    }
+
     /// Connects client `n`, which must be the next one.
     fn join(&mut self, n: u64) {
         assert_eq!(index_of(n), self.outboxes.len(), "client {n}");

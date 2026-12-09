@@ -14,6 +14,10 @@ use crate::layout::MainPane;
 use crate::policy::Policy;
 use crate::render::{Look, parse_colour};
 
+mod size;
+
+pub(crate) use size::Sizing;
+
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";
 
@@ -146,6 +150,8 @@ pub struct ServerConfig {
     pub(crate) bells: Bells,
     /// How `display-panes` shows the pane numbers.
     pub(crate) picker: PickerOptions,
+    /// How sessions are sized.
+    pub(crate) sizing: Sizing,
 }
 
 impl ServerConfig {
@@ -214,6 +220,7 @@ impl ServerConfig {
                 visual: options.visual_bell,
             },
             picker: picker_options(options)?,
+            sizing: size::sizing(options)?,
         })
     }
 

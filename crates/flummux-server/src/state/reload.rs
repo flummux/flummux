@@ -8,7 +8,7 @@ use flummux_protocol::ServerMessage;
 
 use super::{Effect, State};
 use crate::command::{CommandError, Outcome, Requester};
-use crate::model::ClientId;
+use crate::model::{ClientId, SessionId};
 use crate::settings::{LoadError, ServerConfig};
 
 /// The reload in force: who asked for it and what it reads.
@@ -156,13 +156,19 @@ impl State {
     }
 
     /// Runs on `config` from now on. Windows and panes that exist keep their
-    /// indices and owners; clients start over with the new keys and redraw.
+    /// indices and owners, and every session is fitted to its clients under
+    /// the new `window-size`; clients start over with the new keys and
+    /// redraw.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
         for warning in config.warnings() {
             tracing::warn!("{warning}");
         }
         self.config = config;
         self.rejudge_waits();
+        let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
+        for session in sessions {
+            self.recompute_size(session);
+        }
         let mouse_on = self.config.keys.mouse();
         let mut held = Vec::new();
         for (&id, client) in &mut self.clients {

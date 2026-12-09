@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use flummux_config::WindowSize;
 use flummux_protocol::{DetachReason, Size};
 
 use super::State;
@@ -25,6 +26,8 @@ pub(crate) fn is_safe_name(name: &str) -> bool {
 }
 
 impl State {
+    /// Creates a session at `size`, or at `default-size` under
+    /// `window-size = "manual"`, where no client sizes a session.
     pub(super) fn new_session(
         &mut self,
         actor: &Actor,
@@ -37,7 +40,10 @@ impl State {
             Some(name) => self.validate_name(name)?,
             None => self.default_name(),
         };
-        let size = Size::new(size.cols, size.rows);
+        let size = match self.config.sizing.mode {
+            WindowSize::Manual => self.default_size(),
+            _ => Size::new(size.cols, size.rows),
+        };
         let pane = self.spawn_pane(actor, command, cwd.clone(), size)?;
         let pane_id = pane.id;
         let id = SessionId(self.next_session);

@@ -118,7 +118,7 @@ fn command(
                 focus,
             } => pane_id(pane).map(|pane| create::split(pane, axis, command, cwd, focus)),
             AgentRequest::NewSession { name, command, cwd } => {
-                Ok(create::new_session(name, command, cwd))
+                Ok(create::new_session(name, command, cwd, state.default_size()))
             }
             AgentRequest::NewWindow {
                 session,

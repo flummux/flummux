@@ -205,10 +205,11 @@ impl State {
         }
     }
 
-    /// Creates a session and, if asked, attaches the client to it. The reply
-    /// is `Attached`, at once, when attaching. Otherwise the client is owed
-    /// `SessionCreated`, or the error, once the session's first pane has
-    /// started or failed to.
+    /// Creates a session and, if asked, attaches the client to it. The
+    /// session starts at the client's `size` when attaching, else at
+    /// `default-size`. The reply is `Attached`, at once, when attaching.
+    /// Otherwise the client is owed `SessionCreated`, or the error, once the
+    /// session's first pane has started or failed to.
     fn new_session_request(
         &mut self,
         client: ClientId,
@@ -223,7 +224,7 @@ impl State {
             name,
             command,
             cwd,
-            size,
+            size: if attach { size } else { self.default_size() },
         };
         let outcome = self.dispatch(&human(client), cmd)?;
         let Outcome::SessionCreated {

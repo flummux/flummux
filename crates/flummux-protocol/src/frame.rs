@@ -54,6 +54,15 @@ impl Size {
         }
     }
 
+    /// The per-dimension maximum of two sizes.
+    #[must_use]
+    pub fn max(self, other: Size) -> Size {
+        Size {
+            cols: self.cols.max(other.cols),
+            rows: self.rows.max(other.rows),
+        }
+    }
+
     /// Number of cells covered.
     pub fn area(self) -> usize {
         usize::from(self.cols) * usize::from(self.rows)
@@ -519,6 +528,11 @@ mod tests {
     #[test]
     fn size_min_is_per_dimension() {
         assert_eq!(Size::new(80, 10).min(Size::new(40, 50)), Size::new(40, 10));
+    }
+
+    #[test]
+    fn size_max_is_per_dimension() {
+        assert_eq!(Size::new(80, 10).max(Size::new(40, 50)), Size::new(80, 50));
     }
 
     #[test]

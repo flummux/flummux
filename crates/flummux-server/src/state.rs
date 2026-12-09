@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
-use flummux_config::ConfigSource;
+use flummux_config::{ConfigSource, WindowSize};
 use flummux_protocol::Size;
 
 use crate::buffers::Buffers;
@@ -468,11 +468,16 @@ impl State {
         self.usage.retain(|used| *used != id);
     }
 
-    /// Marks `client` as the client used most recently.
+    /// Marks `client` as the client used most recently, which under
+    /// `window-size = "latest"` sizes the session it is attached to.
     fn touch_client(&mut self, client: ClientId) {
-        if let Some(entry) = self.clients.get_mut(&client) {
-            self.touches += 1;
-            entry.touched = self.touches;
+        let Some(entry) = self.clients.get_mut(&client) else {
+            return;
+        };
+        self.touches += 1;
+        entry.touched = self.touches;
+        if let (WindowSize::Latest, Some(session)) = (self.config.sizing.mode, entry.attached) {
+            self.recompute_size(session);
         }
     }
 

@@ -24,7 +24,8 @@ pub enum ClientMessage {
         command: Option<Vec<String>>,
         /// Working directory for the command.
         cwd: Option<PathBuf>,
-        /// The client's terminal size.
+        /// The client's terminal size. Ignored when `attach` is false: the
+        /// session then starts at the server's `default-size`.
         size: Size,
         /// Whether to attach the sending client.
         attach: bool,

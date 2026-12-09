@@ -7,6 +7,7 @@
 //! Only the window on show is fitted: a hidden window's panes keep their size
 //! until it is shown.
 
+use flummux_config::WindowSize;
 use flummux_protocol::Size;
 
 use super::State;
@@ -38,19 +39,37 @@ fn offer_resize(pane: &mut Pane, size: Size) -> Resize {
 }
 
 impl State {
-    /// Fits a session's layouts to the smallest client attached to it, like
-    /// tmux, so every attached terminal can show the whole window, and marks
-    /// it for a full redraw when that changes its size. The panes of its
-    /// active window are fitted at the next render, those of a hidden window
-    /// when it is next shown. Unchanged when nobody is attached, so the panes
-    /// keep their last good size.
+    /// The size of a session created without a client to fit
+    /// (`default-size`).
+    pub(crate) fn default_size(&self) -> Size {
+        self.config.sizing.default
+    }
+
+    /// The size the clients attached to session `id` give it under
+    /// `window-size`: the smallest or the largest of them per dimension, so
+    /// under `smallest`, the default, every attached terminal can show the
+    /// whole window, or the size of the one used last. `None` under `manual`
+    /// and when nobody is attached.
+    fn fitted_size(&self, id: SessionId) -> Option<Size> {
+        let attached = self.clients.iter().filter(|(_, c)| c.attached == Some(id));
+        match self.config.sizing.mode {
+            WindowSize::Smallest => attached.map(|(_, c)| c.size).reduce(Size::min),
+            WindowSize::Largest => attached.map(|(_, c)| c.size).reduce(Size::max),
+            WindowSize::Latest => attached
+                .max_by_key(|(client, c)| (c.touched, **client))
+                .map(|(_, c)| c.size),
+            WindowSize::Manual => None,
+        }
+    }
+
+    /// Fits a session's layouts to the size its attached clients give it
+    /// ([`State::fitted_size`]), and marks it for a full redraw when that
+    /// changes its size. The panes of its active window are fitted at the
+    /// next render, those of a hidden window when it is next shown.
+    /// Unchanged when nobody is attached, so the panes keep their last good
+    /// size, and under `manual`.
     pub(super) fn recompute_size(&mut self, id: SessionId) {
-        let size = self
-            .clients
-            .values()
-            .filter(|c| c.attached == Some(id))
-            .map(|c| c.size)
-            .reduce(Size::min);
+        let size = self.fitted_size(id);
         let (Some(size), Some(session)) = (size, self.sessions.get_mut(&id)) else {
             return;
         };
@@ -102,6 +121,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use flummux_config::Options;
     use flummux_protocol::ServerMessage;
 
     use super::super::harness::{
@@ -111,7 +131,9 @@ mod tests {
     use super::*;
     use crate::command::{Outcome, WindowTarget};
     use crate::model::{ClientId, PaneId};
+    use crate::outbox::OutboxReceiver;
     use crate::screen::new_screen;
+    use crate::testing::config_from;
 
     const SMALL: Size = Size { cols: 30, rows: 5 };
     /// What a pane was told when it was told nothing.
@@ -262,6 +284,80 @@ mod tests {
         assert!(matches!(h.resize(1, SMALL), Ok(Outcome::Resized)));
         h.settle();
         assert_eq!(h.requests(0), [PaneRequest::Resize(SMALL)]);
+    }
+
+    /// Under the options `edit` sets, clients 1 (80x24) and 2 (100x10), in
+    /// that order, attached to session `a` (`$0`).
+    fn viewed_by_two(edit: impl FnOnce(&mut Options)) -> (Harness, [OutboxReceiver; 2]) {
+        let mut h = Harness::with_options(edit);
+        let outboxes = [h.client(1, 80, 24), h.client(2, 100, 10)];
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        h.attach(2, Some("a")).unwrap();
+        (h, outboxes)
+    }
+
+    /// The sizes of sessions `$0` and `$1`.
+    fn both_sizes(h: &Harness) -> [Size; 2] {
+        [h.session(0).size, h.session(1).size]
+    }
+
+    #[test]
+    fn largest_takes_the_largest_per_dimension() {
+        let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Largest);
+        assert_eq!(h.session(0).size, Size::new(100, 24));
+        h.settle();
+        assert_eq!(h.requests(0), [PaneRequest::Resize(Size::new(100, 24))]);
+        h.detach(2);
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+    }
+
+    #[test]
+    fn latest_follows_the_client_used_last() {
+        let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Latest);
+        assert_eq!(h.session(0).size, Size::new(100, 10), "attached last");
+        h.state.feed_keys(ClientId(1), b"x");
+        assert_eq!(h.session(0).size, Size::new(80, 24));
+        h.state.feed_keys(ClientId(2), b"x");
+        assert_eq!(h.session(0).size, Size::new(100, 10));
+        h.resize(1, Size::new(90, 20)).unwrap();
+        assert_eq!(h.session(0).size, Size::new(100, 10), "a resize is no use");
+        h.state.feed_keys(ClientId(1), b"x");
+        assert_eq!(h.session(0).size, Size::new(90, 20));
+        h.resize(1, SMALL).unwrap();
+        assert_eq!(h.session(0).size, SMALL, "the latest client's resize");
+    }
+
+    #[test]
+    fn manual_never_follows_clients() {
+        let (mut h, _outboxes) = viewed_by_two(|o| {
+            o.window_size = WindowSize::Manual;
+            o.default_size = "100x30".into();
+        });
+        assert_eq!(h.session(0).size, Size::new(100, 30), "created at 80x24");
+        h.resize(1, SMALL).unwrap();
+        h.state.feed_keys(ClientId(1), b"x");
+        h.detach(2);
+        assert_eq!(h.session(0).size, Size::new(100, 30));
+        h.settle();
+        assert_eq!(h.pane(0).size, Size::new(100, 30));
+    }
+
+    #[test]
+    fn a_reload_that_changes_window_size_refits_every_session() {
+        let (mut h, _outboxes) = viewed_by_two(|_| {});
+        let _more = [h.client(3, 70, 20), h.client(4, 40, 40)];
+        h.create(Some("b"));
+        h.attach(3, Some("b")).unwrap();
+        h.attach(4, Some("b")).unwrap();
+        let smallest = [Size::new(80, 10), Size::new(40, 20)];
+        assert_eq!(both_sizes(&h), smallest);
+        h.state
+            .apply_config(config_from("[options]\nwindow-size = \"largest\"\n"));
+        assert_eq!(both_sizes(&h), [Size::new(100, 24), Size::new(70, 40)]);
+        assert!(h.state.clients[&ClientId(1)].needs_full);
+        h.state.apply_config(config_from(""));
+        assert_eq!(both_sizes(&h), smallest);
     }
 
     #[test]
