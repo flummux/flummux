@@ -111,7 +111,8 @@ By default:
   the whole text your clipboard gets. Either is refused if its buffer holds
   anything else by the time you answer. A prompt about the newest automatic
   buffer names the buffer that is newest then, and `y` acts on that one even
-  if you copy something newer before answering. `y` allows that action once. An action too
+  if you copy something newer before answering; asked while there is none, it
+  is refused if you copy something before answering. `y` allows that action once. An action too
   long to show in full in a prompt, or a prompt that does not fit your
   screen, is refused without asking. `n` or Escape refuses it, and so does no
   answer within `[agents] confirm-timeout`, timed from when the prompt shows.

@@ -836,7 +836,8 @@ killing a session.
   buffer, so an append the person is asked about carries the buffer's text
   too: its prompt shows everything the clipboard gets, and it is refused,
   like a paste, if the buffer changed. Any buffer command asked about with
-  no name is pinned to the newest automatic buffer of that moment, so a
+  no name is pinned to the newest automatic buffer of that moment, or, when
+  there is none, refused if one appears before the person answers, so a
   person who copies something before answering does not have the new copy
   renamed, deleted or appended to. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,

