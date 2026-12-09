@@ -184,6 +184,9 @@ pub(crate) struct Emulator {
     /// How many freezes of the view have begun. A reset keeps it, so it
     /// never repeats a value a reader has seen.
     pub(crate) freezes: u64,
+    /// How many bells the program rang. A reset keeps it, so it never
+    /// repeats a value a reader has seen.
+    pub(crate) bells: u64,
     /// Cells written since the terminal was made: what a feed's budget is
     /// charged.
     pub(crate) cells_written: u64,
@@ -233,6 +236,7 @@ impl Emulator {
             replies: Vec::new(),
             frozen: None,
             freezes: 0,
+            bells: 0,
             cells_written: 0,
             title: String::new(),
             clipboard: None,
@@ -301,9 +305,10 @@ impl Emulator {
         }
     }
 
-    /// RIS: everything but the character REP repeats, the title, and the
-    /// replies, clipboard and window name not yet taken goes back to how a
-    /// new terminal starts. It is charged a screen of cell writes.
+    /// RIS: everything but the character REP repeats, the title, the
+    /// replies, clipboard and window name not yet taken and the counts of
+    /// freezes, bells and cell writes goes back to how a new terminal
+    /// starts. It is charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         let size = self.size();
         self.wrote(usize::from(size.cols) * usize::from(size.rows));
@@ -312,6 +317,7 @@ impl Emulator {
             preceding: self.preceding,
             replies: std::mem::take(&mut self.replies),
             freezes: self.freezes,
+            bells: self.bells,
             cells_written: self.cells_written,
             title: std::mem::take(&mut self.title),
             clipboard: self.clipboard.take(),
@@ -442,6 +448,14 @@ impl Terminal {
     /// open, and any update that was open before has ended.
     pub fn sync_epoch(&self) -> u64 {
         self.emu.freezes
+    }
+
+    /// How many bells the program rang, wrapping: each BEL (0x07) it sent as
+    /// a control. A BEL that ends an OSC string is not one. A reset keeps
+    /// the count, so a caller that sees it change across a feed knows bells
+    /// rang in it.
+    pub fn bells(&self) -> u64 {
+        self.emu.bells
     }
 
     /// The emulator, for tests and the fuzz body that look inside it.
@@ -868,6 +882,17 @@ mod tests {
             let t = term(80, 24, bytes);
             assert_eq!(t.emu.cells_written, 80 * 24, "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn a_bel_rings_and_one_ending_an_osc_does_not() {
+        let mut t = Terminal::new(Size::new(10, 2), CONFIG);
+        t.feed(b"a\x07b\x07");
+        assert_eq!(t.bells(), 2);
+        t.feed(b"\x1b]2;title\x07");
+        assert_eq!(t.bells(), 2);
+        t.feed(b"\x07\x1bc");
+        assert_eq!(t.bells(), 3, "a reset keeps the count");
     }
 
     #[test]
