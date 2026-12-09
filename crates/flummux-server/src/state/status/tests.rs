@@ -578,12 +578,14 @@ fn a_run_a_reload_dropped_holds_its_command_until_it_ends() {
     report_up_then_rerun(&mut h);
 }
 
+/// A format that runs the 16 commands `{prefix}0` to `{prefix}15`.
+fn all(prefix: char) -> String {
+    let commands: Vec<String> = (0..16).map(|n| format!("#({prefix}{n})")).collect();
+    commands.concat()
+}
+
 #[test]
 fn runs_a_reload_dropped_count_toward_the_limit() {
-    let all = |prefix: char| {
-        let commands: Vec<String> = (0..16).map(|n| format!("#({prefix}{n})")).collect();
-        commands.concat()
-    };
     let mut h = ticked(&all('c'));
     h.state
         .apply_config(resolved(|o| o.status_right = all('d')));
@@ -622,4 +624,20 @@ fn a_click_before_the_moved_bar_is_taken_hits_what_was_drawn() {
     click(&mut h, LEFT_PRESS, lower_first);
     assert_eq!(h.typed(1), [b"\x1b[<0;1;1M".to_vec()]);
     assert_eq!(grab(&h), Some(Grab::Pane(PaneId(1))));
+}
+
+#[test]
+fn a_command_the_one_tick_deferred_starts_when_a_run_ends() {
+    let mut h = ticked(&all('c'));
+    h.state.apply_config(resolved(|o| {
+        o.status_right = all('d');
+        o.status_interval = 0;
+    }));
+    h.state.status_tick();
+    assert_eq!(runs(&mut h), [] as [String; 0], "16 runs go on");
+    assert_eq!(h.state.status_deadline(), None, "the one tick is done");
+    h.state.status_report(job("c0", None));
+    assert_eq!(runs(&mut h), ["d0"]);
+    h.state.status_report(job("d0", Some("up")));
+    assert_eq!(runs(&mut h), ["d1"], "d0 is not run again");
 }

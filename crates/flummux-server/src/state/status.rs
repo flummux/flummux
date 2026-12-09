@@ -35,13 +35,18 @@ pub(super) struct StatusState {
     /// The `#(command)`s with a run started and not yet reported, those a
     /// reload dropped included.
     pub(super) running: HashSet<String>,
+    /// The `#(command)`s the latest tick could not start because
+    /// [`MAX_STATUS_COMMANDS`] runs went on, in the order the formats name
+    /// them. Each starts once a run ends and frees a place.
+    pub(super) deferred: Vec<String>,
 }
 
 impl StatusState {
-    /// Forgets the outputs of every command not in `commands`. Their runs
-    /// still going stay counted until they end.
+    /// Forgets the outputs, and the deferred starts, of every command not in
+    /// `commands`. Their runs still going stay counted until they end.
     pub(super) fn keep_only(&mut self, commands: &[String]) {
         self.outputs.retain(|command, _| commands.contains(command));
+        self.deferred.retain(|command| commands.contains(command));
     }
 }
 
@@ -181,8 +186,9 @@ impl State {
 
     /// Ticks the status bar if its tick is due: reads the local time,
     /// starts a run of each `#(command)` that is not running while fewer
-    /// than [`MAX_STATUS_COMMANDS`] runs go on, and sets the next tick
-    /// `status-interval` from now, or none when the interval is 0.
+    /// than [`MAX_STATUS_COMMANDS`] runs go on, defers the rest until runs
+    /// end, and sets the next tick `status-interval` from now, or none when
+    /// the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
         if self.status_due(now).is_none_or(|due| due > now) {
@@ -193,13 +199,26 @@ impl State {
             None => Timer::Idle,
         };
         self.effects.push(Effect::Status(StatusWork::ReadClock));
-        for command in &self.config.status.commands {
-            if self.status.running.len() >= MAX_STATUS_COMMANDS {
-                break;
-            }
+        self.status.deferred = self
+            .config
+            .status
+            .commands
+            .iter()
+            .filter(|command| !self.status.running.contains(*command))
+            .cloned()
+            .collect();
+        self.start_deferred();
+    }
+
+    /// Starts the deferred `#(command)`s, in order, while fewer than
+    /// [`MAX_STATUS_COMMANDS`] runs go on.
+    fn start_deferred(&mut self) {
+        let free = MAX_STATUS_COMMANDS.saturating_sub(self.status.running.len());
+        let count = free.min(self.status.deferred.len());
+        for command in self.status.deferred.drain(..count) {
             if self.status.running.insert(command.clone()) {
                 let start = JobStart {
-                    command: command.clone(),
+                    command,
                     env: self.pane_env.clone(),
                 };
                 self.effects.push(Effect::Status(StatusWork::Run(start)));
@@ -209,7 +228,8 @@ impl State {
 
     /// Takes in what status work reports. A reading of the clock, and a
     /// run's line if it printed one, are shown from the next render; the
-    /// line of a command no format names any more is ignored.
+    /// line of a command no format names any more is ignored. A run that
+    /// ends frees its place for a deferred command.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
             StatusReport::Clock(time) => {
@@ -217,8 +237,11 @@ impl State {
                 self.status.stale = true;
             }
             StatusReport::Job { command, output } => {
-                let named = self.config.status.commands.contains(&command);
-                if !self.status.running.remove(&command) || !named {
+                if !self.status.running.remove(&command) {
+                    return;
+                }
+                self.start_deferred();
+                if !self.config.status.commands.contains(&command) {
                     return;
                 }
                 if let Some(output) = output {

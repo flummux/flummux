@@ -944,6 +944,8 @@ first run ends it inserts nothing, and a run that printed no line keeps the
 output of the run before it. A run whose command a reload dropped goes on to
 its end, and its line is ignored; until then its command does not start
 again, and it counts toward the 16 runs that can go on at once.
+A command that a tick cannot start because 16 runs are going on starts as
+soon as one of them ends, even with `status-interval = 0`.
 
 ```toml
 [options]
