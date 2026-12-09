@@ -266,6 +266,17 @@ mod tests {
     }
 
     #[test]
+    fn a_key_of_a_named_table_does_not_answer_a_box() {
+        let (mut h, _rx) = in_table_after("[key-tables.a]\ny = \"new-window\"\n");
+        switch(&mut h, "a").unwrap();
+        h.state.open_float(ClientId(1), float("q", &[Y], None));
+        h.clock.advance(ANSWER_GUARD);
+        h.press(1, b"y");
+        assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
+        assert_state(&h, 1, 0, &[]);
+    }
+
+    #[test]
     fn a_click_ends_a_table_and_motion_does_not() {
         let (mut h, _rx) = in_table_after("[options]\nmouse = true\n");
         enter(
