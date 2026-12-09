@@ -111,6 +111,16 @@ fn defaults_match_m2() {
             "{key}: {tree:?}"
         );
     }
+    for (key, page_up) in [("[", false), ("PPage", true)] {
+        check(
+            key,
+            Binding::Copy(CopyBinding::Enter {
+                target: None,
+                page_up,
+                exit_at_bottom: false,
+            }),
+        );
+    }
     assert_eq!(keys.len(), 52, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
@@ -164,7 +174,7 @@ fn defaults_arrange_panes_with_tmuxs_keys() {
 #[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in ["x", "&", "[", ":", "?", "!", "#", "="] {
+    for name in ["x", "&", ":", "?", "!", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }

@@ -308,6 +308,14 @@ pub(crate) fn key_table(
         let origin = match table {
             Table::Prefix => Origin::Binding { key: key.clone() },
             Table::Root => Origin::RootBinding { key: key.clone() },
+            Table::CopyMode | Table::CopyModeVi => Origin::KeyTable {
+                table: if *table == Table::CopyMode {
+                    "copy-mode".into()
+                } else {
+                    "copy-mode-vi".into()
+                },
+                key: key.clone(),
+            },
             Table::Named(name) => {
                 if !tables.contains(name) {
                     tables.push(name.clone());

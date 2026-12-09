@@ -7,6 +7,7 @@
 
 mod actions;
 mod bindings;
+mod copy_mode;
 mod load;
 mod locate;
 mod schema;

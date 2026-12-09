@@ -51,8 +51,9 @@ impl State {
     /// Runs `bytes` through `client`'s prefix decoder, marking it the client
     /// used most recently if its decoder says it was used, as
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
-    /// does, but only up to and including the first key whose binding can
-    /// change what takes the keys after it (see
+    /// does, with the base table [`State::base_table`] gives at the start of
+    /// the pass, but only up to and including the first key whose binding
+    /// can change what takes the keys after it (see
     /// [`Binding::changes_key_table`]). Returns the actions and how many of
     /// `bytes` they came from; the caller acts on them, then decodes the
     /// rest, which is read in whatever table the client is then in, or by
@@ -69,9 +70,11 @@ impl State {
     ) -> (Vec<InputAction>, usize) {
         let now = self.clock.now();
         self.picker_takes_next_key(client);
+        let base = self.base_table(client);
         let (mut actions, used, took_use) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len(), false),
             |entry| {
+                entry.keys.set_base(base);
                 let takes_text = entry.floats.takes_text();
                 entry.keys.set_keys_only(entry.floats.shows_tree());
                 let (actions, used) = entry.keys.feed_until_switch_decoding(

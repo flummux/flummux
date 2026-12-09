@@ -120,6 +120,8 @@ fn default_command_lines_keep_their_meaning() {
         let table = match &spec.table {
             Table::Prefix => TableId::PREFIX,
             Table::Root => TableId::ROOT,
+            Table::CopyMode => TableId::COPY_MODE,
+            Table::CopyModeVi => TableId::COPY_MODE_VI,
             Table::Named(name) => defaults.table_named(name).expect("a default table"),
         };
         let bound = defaults

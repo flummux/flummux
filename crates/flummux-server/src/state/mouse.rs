@@ -302,14 +302,6 @@ impl State {
         );
     }
 
-    /// Whether `pane` is in copy mode, where the mouse never reaches its
-    /// program.
-    fn in_copy_mode(&self, pane: PaneId) -> bool {
-        self.locate(pane)
-            .and_then(|loc| self.window(loc)?.panes.get(&pane))
-            .is_some_and(|target| target.copy.is_some())
-    }
-
     fn mouse_command(&mut self, client: ClientId, command: Command) {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => {}

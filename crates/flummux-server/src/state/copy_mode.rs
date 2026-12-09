@@ -1,12 +1,17 @@
 //! Copy mode on a pane: entering it over a frozen copy of the pane's lines,
 //! and running its commands.
 
+use flummux_config::ModeKeys;
+
 use super::State;
+use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{Acted, AfterCopy, CopyAction, CopyMode, Ctx, Motion};
 use crate::model::{ClientId, PaneId};
 
+#[cfg(test)]
+mod keys_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
@@ -141,6 +146,27 @@ impl State {
         }
         self.mark_dirty(session);
         Some(Ok(Outcome::PaneScrolled))
+    }
+
+    /// The table `client`'s keys typed without the prefix are looked up in:
+    /// copy mode's table for `mode-keys` while the client's focused pane is
+    /// in copy mode, and the root table otherwise.
+    pub(crate) fn base_table(&self, client: ClientId) -> TableId {
+        let in_copy_mode = self
+            .focus(client)
+            .is_some_and(|focus| self.in_copy_mode(focus.pane));
+        match (in_copy_mode, self.config.copy.keys) {
+            (false, _) => TableId::ROOT,
+            (true, ModeKeys::Emacs) => TableId::COPY_MODE,
+            (true, ModeKeys::Vi) => TableId::COPY_MODE_VI,
+        }
+    }
+
+    /// Whether `pane` is in copy mode.
+    pub(super) fn in_copy_mode(&self, pane: PaneId) -> bool {
+        self.locate(pane)
+            .and_then(|loc| self.window(loc)?.panes.get(&pane))
+            .is_some_and(|target| target.copy.is_some())
     }
 
     /// Puts `copy` back as `pane`'s copy mode, if the pane is still there.

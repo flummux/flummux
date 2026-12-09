@@ -5,6 +5,7 @@ use std::fmt;
 use serde::Deserialize;
 
 use crate::actions::{self, Entry};
+use crate::copy_mode;
 use crate::load::ConfigError;
 use crate::schema::Config;
 
@@ -35,6 +36,13 @@ pub enum Origin {
         /// The key as written.
         key: String,
     },
+    /// Built into one of the copy-mode tables.
+    CopyModeDefault {
+        /// The table: `copy-mode` or `copy-mode-vi`.
+        table: &'static str,
+        /// The copy-mode command the key runs.
+        command: &'static str,
+    },
     /// A table the user declared as `[key-tables.NAME]`.
     KeyTable {
         /// The table's name.
@@ -48,7 +56,7 @@ impl Origin {
     /// Whether the user wrote this binding.
     #[must_use]
     pub fn is_user(&self) -> bool {
-        !matches!(self, Self::Default { .. })
+        !matches!(self, Self::Default { .. } | Self::CopyModeDefault { .. })
     }
 }
 
@@ -69,6 +77,9 @@ impl fmt::Display for Origin {
             } => write!(f, "[actions] {action}"),
             Self::Binding { key } => write!(f, "[bindings] {key:?}"),
             Self::RootBinding { key } => write!(f, "[root-bindings] {key:?}"),
+            Self::CopyModeDefault { table, command } => {
+                write!(f, "default binding in {table} for {command}")
+            }
             Self::KeyTable { table, key } => write!(f, "[key-tables.{table}] {key:?}"),
         }
     }
@@ -87,6 +98,22 @@ pub enum Table {
     Root,
     /// A table declared as `[key-tables.NAME]`, by its name.
     Named(String),
+    /// Copy mode's keys under `mode-keys = "emacs"`: `[key-tables.copy-mode]`
+    /// laid over the built-in defaults.
+    CopyMode,
+    /// Copy mode's keys under `mode-keys = "vi"`:
+    /// `[key-tables.copy-mode-vi]` laid over the built-in defaults.
+    CopyModeVi,
+}
+
+/// The built-in table `[key-tables.NAME]` lays the user's keys over, if
+/// `name` is one.
+fn builtin_table(name: &str) -> Option<Table> {
+    match name {
+        "copy-mode" => Some(Table::CopyMode),
+        "copy-mode-vi" => Some(Table::CopyModeVi),
+        _ => None,
+    }
 }
 
 /// One key bound to one command line. The names are not yet checked.
@@ -139,13 +166,16 @@ fn entry_specs(entry: &Entry, user: bool) -> impl Iterator<Item = BindingSpec> +
 }
 
 fn raw_spec(key: &str, value: &toml::Value, table: Table) -> Result<BindingSpec, ConfigError> {
+    let declared = |name: &str| Origin::KeyTable {
+        table: name.into(),
+        key: key.into(),
+    };
     let origin = match &table {
         Table::Prefix => Origin::Binding { key: key.into() },
         Table::Root => Origin::RootBinding { key: key.into() },
-        Table::Named(name) => Origin::KeyTable {
-            table: name.clone(),
-            key: key.into(),
-        },
+        Table::Named(name) => declared(name),
+        Table::CopyMode => declared("copy-mode"),
+        Table::CopyModeVi => declared("copy-mode-vi"),
     };
     let at = || origin.to_string();
     let (command, repeat) = match value {
@@ -223,7 +253,9 @@ impl Config {
             .collect()
     }
 
-    /// The names of the tables declared under `[key-tables]`, in name order.
+    /// The names of the tables declared under `[key-tables]`, in name order,
+    /// leaving out the built-in copy-mode tables, which a declaration only
+    /// adds keys to.
     ///
     /// # Errors
     ///
@@ -235,13 +267,15 @@ impl Config {
         Ok(self
             .declared_tables()?
             .into_iter()
+            .filter(|(name, _)| builtin_table(name).is_none())
             .map(|(name, _)| name.to_string())
             .collect())
     }
 
     /// Every binding layer as one list: defaults not replaced by the user,
-    /// then the user's `[actions]`, then `[bindings]`, then `[root-bindings]`,
-    /// then each table of `[key-tables]`.
+    /// then the copy-mode tables' defaults, then the user's `[actions]`,
+    /// then `[bindings]`, then `[root-bindings]`, then each table of
+    /// `[key-tables]`.
     ///
     /// # Errors
     ///
@@ -255,6 +289,7 @@ impl Config {
             .filter(|e| !user.iter().any(|u| u.same_slot(e)))
             .flat_map(|e| entry_specs(e, false))
             .collect();
+        specs.extend(copy_mode::default_specs());
         specs.extend(user.iter().flat_map(|e| entry_specs(e, true)));
         for (key, value) in &self.bindings {
             specs.push(raw_spec(key, value, Table::Prefix)?);
@@ -264,7 +299,8 @@ impl Config {
         }
         for (name, keys) in self.declared_tables()? {
             for (key, value) in keys {
-                specs.push(raw_spec(key, value, Table::Named(name.into()))?);
+                let table = builtin_table(name).unwrap_or_else(|| Table::Named(name.into()));
+                specs.push(raw_spec(key, value, table)?);
             }
         }
         Ok(specs)

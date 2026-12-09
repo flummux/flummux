@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::load::read_regular_file;
 use crate::{
     Agents, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys, Options,
-    PulseEffect, RemainOnExit, SetClipboard, load, locate, parse,
+    PulseEffect, RemainOnExit, SetClipboard, Table, load, locate, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -353,4 +353,53 @@ fn copy_mode_options_default_and_parse() {
     assert_eq!(c.options.mode_keys, ModeKeys::Vi);
     let err = toml::from_str::<Config>("[options]\nmode-keys = \"vim\"").unwrap_err();
     assert!(err.to_string().contains("emacs") && err.to_string().contains("vi"));
+}
+
+#[test]
+fn copy_mode_tables_have_defaults_the_user_can_override_and_unbind() {
+    let config = parse(
+        "[key-tables.copy-mode-vi]\ny = \"send-keys -X copy-selection-and-cancel\"\nv = \"none\"\n",
+    )
+    .unwrap();
+    let specs = config.bindings().unwrap();
+    let vi = |key: &str| {
+        specs
+            .iter()
+            .rfind(|s| s.table == Table::CopyModeVi && s.key == key)
+            .cloned()
+            .unwrap()
+    };
+    let y = vi("y");
+    assert_eq!(
+        y.command.as_deref(),
+        Some("send-keys -X copy-selection-and-cancel")
+    );
+    assert!(y.origin.is_user());
+    assert_eq!(vi("v").command, None);
+    let j = vi("j");
+    assert_eq!(j.command.as_deref(), Some("send-keys -X cursor-down"));
+    assert!(!j.origin.is_user());
+    assert_eq!(
+        j.origin.to_string(),
+        "default binding in copy-mode-vi for cursor-down"
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|s| s.table == Table::CopyMode && s.key == "C-Space")
+    );
+    assert_eq!(config.key_tables().unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn copy_mode_actions_bind_bracket_and_page_up() {
+    let specs = parse("").unwrap().bindings().unwrap();
+    let prefix = |key: &str| {
+        specs
+            .iter()
+            .find(|s| s.table == Table::Prefix && s.key == key)
+            .and_then(|s| s.command.clone())
+    };
+    assert_eq!(prefix("[").as_deref(), Some("copy-mode"));
+    assert_eq!(prefix("PPage").as_deref(), Some("copy-mode -u"));
 }

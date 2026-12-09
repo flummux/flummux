@@ -1,0 +1,94 @@
+//! Keys decoded while the client's base table is one of copy mode's, which
+//! takes the place of the root table.
+
+use super::*;
+use crate::testing::key_table;
+
+const VI: TableId = TableId::COPY_MODE_VI;
+
+/// The default bindings, with an `escape-time` of 10 ms.
+fn keys() -> KeyTable {
+    key_table("C-b", "none", 10, &[])
+}
+
+/// A decoder whose base table is `copy-mode-vi`.
+fn in_vi() -> PrefixDecoder {
+    let mut decoder = PrefixDecoder::default();
+    decoder.set_base(VI);
+    decoder
+}
+
+#[test]
+fn a_key_bound_in_the_base_is_a_key_of_the_base() {
+    let keys = keys();
+    assert_eq!(in_vi().feed(b"j", t0(), &keys), [key_in("j", VI)]);
+    assert_eq!(in_vi().feed(b"\x1b[A", t0(), &keys), [key_in("Up", VI)]);
+}
+
+#[test]
+fn an_unbound_key_in_a_copy_base_is_dropped() {
+    let keys = keys();
+    assert_eq!(in_vi().feed(b"z", t0(), &keys), []);
+    assert_eq!(in_vi().feed(b"\x1b[24~", t0(), &keys), [], "F12");
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), [], "a key cut off is not typed");
+}
+
+#[test]
+fn the_prefix_still_wins_in_a_copy_base() {
+    assert_eq!(in_vi().feed(b"\x02c", t0(), &keys()), [key("c")]);
+}
+
+#[test]
+fn a_held_escape_is_a_key_of_the_base() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
+}
+
+#[test]
+fn a_paste_in_a_copy_base_reaches_the_pane() {
+    let paste = b"\x1b[200~hi\x1b[201~";
+    assert_eq!(
+        in_vi().feed(paste, t0(), &keys()),
+        [InputAction::Paste {
+            bytes: paste.to_vec(),
+            starts: true,
+        }]
+    );
+}
+
+#[test]
+fn a_repeat_window_falls_back_to_the_base() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x02\x1b[1;5A", t0(), &keys), [key("C-Up")]);
+    assert_eq!(d.feed(b"j", ms(1), &keys), [key_in("j", VI)]);
+    assert_eq!(d.feed(b"z", ms(2), &keys), []);
+}
+
+#[test]
+fn a_reset_keeps_the_base() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
+    assert_eq!(d.reset(), [], "what was typed of a copy-mode key is not typed");
+    assert_eq!(d.feed(b"j", t0(), &keys), [key_in("j", VI)]);
+}
+
+#[test]
+fn copy_tables_resolve_by_name() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Named("t".into()), "h", "new-window", false)],
+    );
+    assert_eq!(keys.table_named("copy-mode"), Some(TableId::COPY_MODE));
+    assert_eq!(keys.table_named("copy-mode-vi"), Some(VI));
+    let t = keys.table_named("t").expect("declared");
+    let builtin = [TableId::PREFIX, TableId::ROOT, TableId::COPY_MODE, VI];
+    assert!(!builtin.contains(&t), "{t:?}");
+}

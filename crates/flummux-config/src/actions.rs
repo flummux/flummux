@@ -232,6 +232,8 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
             &["w"],
         ),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
+        Entry::new("copy-mode", None, "copy-mode", false, &["["]),
+        Entry::new("copy-mode", Some("page-up"), "copy-mode -u", false, &["PPage"]),
     ]);
     out
 }
@@ -367,12 +369,14 @@ mod tests {
 
     type Row = (String, Option<String>, bool);
 
+    /// The bindings `text` gives outside the built-in copy-mode tables.
     fn specs(text: &str) -> Vec<Row> {
         parse(text)
             .expect("parses")
             .bindings()
             .expect("resolves")
             .into_iter()
+            .filter(|s| !matches!(s.table, Table::CopyMode | Table::CopyModeVi))
             .map(|s| (s.key, s.command, s.repeat))
             .collect()
     }
@@ -400,11 +404,14 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 52);
+        let prefix: Vec<_> = all.iter().filter(|s| s.table == Table::Prefix).collect();
+        assert_eq!(prefix.len(), 54);
         assert!(
-            all.iter()
+            prefix
+                .iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
         );
+        assert!(all.iter().all(|s| !s.origin.is_user()));
         let mut expected: Vec<Row> = vec![
             row("c", "new-window", false),
             row("d", "detach-client", false),
@@ -454,6 +461,8 @@ mod tests {
             row("s", "choose-tree -s", false),
             row("w", "choose-tree -w", false),
             row("C-b", "send-prefix", false),
+            row("[", "copy-mode", false),
+            row("PPage", "copy-mode -u", false),
         ]);
         assert_eq!(specs(""), expected);
     }
@@ -548,7 +557,10 @@ mod tests {
             ]
         );
         assert_eq!(all[all.len() - 1].origin.to_string(), "[bindings] \"|\"");
-        let user_action = all.iter().rfind(|s| s.key == "w").expect("bound");
+        let user_action = all
+            .iter()
+            .rfind(|s| s.table == Table::Prefix && s.key == "w")
+            .expect("bound");
         assert_eq!(user_action.origin.to_string(), "[actions] new-window");
     }
 

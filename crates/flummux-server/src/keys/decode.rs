@@ -84,11 +84,16 @@ enum Pending {
 
 /// Decodes one client's input. Terminals deliver keys in arbitrary chunks, so
 /// a key may start in one read and end in the next.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct PrefixDecoder {
     state: State,
     /// The table the key being decoded is looked up in.
     table: TableId,
+    /// The table a key typed without the prefix is looked up in: the root
+    /// table, or copy mode's while the client's pane is in copy mode. Bytes
+    /// that are not a key bound there reach the pane only from the root
+    /// table; any other base drops them.
+    base: TableId,
     /// When a root or repeat key that stopped part way is given up on and
     /// forwarded, or a paste that went quiet is over.
     partial_due: Option<Instant>,
@@ -143,6 +148,26 @@ enum RootKeys {
     /// Always as keys, bound or not: something on the client's screen takes
     /// them.
     AsKeys,
+}
+
+impl Default for PrefixDecoder {
+    /// A decoder between keys, whose base table is the root table.
+    fn default() -> PrefixDecoder {
+        PrefixDecoder {
+            state: State::default(),
+            table: TableId::default(),
+            base: TableId::ROOT,
+            partial_due: None,
+            paste_start: Bracket::default(),
+            start_held: false,
+            start_owed: false,
+            typed: None,
+            pending: None,
+            activity: Activity::default(),
+            next_key_taken: false,
+            root_keys: RootKeys::default(),
+        }
+    }
 }
 
 impl PrefixDecoder {
@@ -264,7 +289,7 @@ impl PrefixDecoder {
             self.partial_due = Some(out.now + out.keys.escape_time().max(MIN_PARTIAL_HOLD));
             return;
         }
-        if self.table != TableId::ROOT && self.typed.is_none() {
+        if self.table != self.base && self.typed.is_none() {
             return;
         }
         match self.state {
@@ -273,6 +298,13 @@ impl PrefixDecoder {
             }
             _ => {}
         }
+    }
+
+    /// Makes `base` the table keys typed without the prefix are looked up
+    /// in from the next key on. A key in progress keeps the table it began
+    /// in.
+    pub(crate) fn set_base(&mut self, base: TableId) {
+        self.base = base;
     }
 
     /// Whether the prefix was pressed since the last call. Pressing it yields
@@ -386,6 +418,7 @@ impl PrefixDecoder {
     /// given all of it, or turns out to be a key, which is forgotten. One
     /// held after its `ESC` ended as a key stays owed to the pane.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
+        let base = self.base;
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
         let start_held = self.start_held
             || (typed.is_none()
@@ -400,13 +433,21 @@ impl PrefixDecoder {
             _ => PrefixDecoder::default(),
         };
         *self = PrefixDecoder {
+            base,
             root_keys: self.root_keys,
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
             ..kept
         };
-        typed.map(InputAction::Forward).into_iter().collect()
+        let mut bytes = Vec::new();
+        if let Some(typed) = typed {
+            self.give_back(typed, &mut bytes);
+        }
+        (!bytes.is_empty())
+            .then_some(InputAction::Forward(bytes))
+            .into_iter()
+            .collect()
     }
 
     /// Makes the next key typed be looked up in `table`, as after the prefix
@@ -594,20 +635,22 @@ impl PrefixDecoder {
 
     /// A finished key: a command key, or the bytes typed if the key is not
     /// one that fires. After the prefix, only repeat mode keeps the bytes, and
-    /// there a key that does not repeat falls through to the root table, as in
-    /// tmux. A root key that is not bound is typed text, whatever it decoded
-    /// to.
+    /// there a key that does not repeat falls through to the base table, as
+    /// in tmux. A key of the base table that is not bound is typed text,
+    /// whatever it decoded to, when the base is the root table, and is
+    /// dropped under any other base.
     fn emit(&mut self, key: Key, out: &mut Output<'_>) {
         if matches!(self.pending, Some(Pending::Swallowed)) {
             self.end_key();
             return;
         }
         let table = self.table;
+        let base = self.base;
         let typed = self.end_key();
-        if table == TableId::ROOT {
+        if table == base {
             match typed {
-                Some(typed) if !out.keys_only && out.keys.root(&key).is_none() => {
-                    out.forward.extend(typed);
+                Some(typed) if !out.keys_only && out.keys.get(base, &key).is_none() => {
+                    self.give_back(typed, &mut out.forward);
                 }
                 _ => out.key(key, table),
             }
@@ -616,10 +659,10 @@ impl PrefixDecoder {
         let taken = self.next_key_taken && !out.typed();
         let repeats = out.keys.repeats(table, &key);
         match typed {
-            Some(_) if !repeats && (out.keys_only || out.keys.root(&key).is_some()) => {
-                out.key(key, TableId::ROOT);
+            Some(_) if !repeats && (out.keys_only || out.keys.get(base, &key).is_some()) => {
+                out.key(key, base);
             }
-            Some(typed) if !repeats => out.forward.extend(typed),
+            Some(typed) if !repeats => self.give_back(typed, &mut out.forward),
             _ => out.key(key, table),
         }
         if repeats && !taken {
@@ -631,10 +674,11 @@ impl PrefixDecoder {
     }
 
     /// A key that ended without being one: what was typed of it reaches the
-    /// pane when it was typed in repeat mode.
+    /// pane when it was typed in repeat mode or without the prefix, as
+    /// [`PrefixDecoder::give_back`] allows.
     fn dropped(&mut self, out: &mut Output<'_>) {
         if let Some(typed) = self.end_key() {
-            out.forward.extend(typed);
+            self.give_back(typed, &mut out.forward);
         }
     }
 
@@ -642,9 +686,21 @@ impl PrefixDecoder {
     fn abort(&mut self, byte: u8, out: &mut Output<'_>) {
         if let Some(mut typed) = self.end_key() {
             typed.pop();
-            out.forward.extend(typed);
+            self.give_back(typed, &mut out.forward);
         }
         self.normal(byte, out);
+    }
+
+    /// Gives the pane `typed`, the bytes of a key that fired nothing, by
+    /// adding them to `forward`, when the base table is the root table.
+    /// Under any other base they are dropped: in copy mode, typing never
+    /// reaches the pane.
+    fn give_back(&self, typed: Vec<u8>, forward: &mut Vec<u8>) {
+        if self.base == TableId::ROOT {
+            forward.extend(typed);
+        } else if !typed.is_empty() {
+            tracing::debug!(table = ?self.base, "dropped a key the base table does not bind");
+        }
     }
 
     /// Ends the key being decoded, returning the bytes typed of it if they
@@ -662,15 +718,16 @@ impl PrefixDecoder {
         self.activity.used = true;
     }
 
-    /// A byte between keys. It is forwarded as it is unless every byte is
-    /// decoded, in which case it starts a key of the root table.
+    /// A byte between keys. It is forwarded as it is when the base table is
+    /// the root table and not every byte is decoded; otherwise it starts a
+    /// key of the base table.
     fn normal(&mut self, byte: u8, out: &mut Output<'_>) {
         if out.keys.is_prefix(byte) {
             self.press_prefix();
-        } else if !out.decodes_all {
+        } else if self.base == TableId::ROOT && !out.decodes_all {
             out.forward.push(byte);
         } else {
-            self.table = TableId::ROOT;
+            self.table = self.base;
             self.typed = Some(vec![byte]);
             self.prefix(byte, out);
         }
@@ -714,7 +771,7 @@ impl PrefixDecoder {
                 need,
                 meta,
             };
-        } else if byte.is_ascii() || self.table != TableId::ROOT {
+        } else if byte.is_ascii() || self.table != self.base {
             self.emit(char_key(char::from(byte), meta), out);
         } else {
             self.dropped(out);

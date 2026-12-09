@@ -72,7 +72,7 @@ fn numbered(text: &str, n: usize) -> String {
 }
 
 /// The text of the newest automatic buffer.
-fn newest(h: &Harness) -> Option<String> {
+pub(super) fn newest(h: &Harness) -> Option<String> {
     h.state
         .buffers
         .newest_automatic()

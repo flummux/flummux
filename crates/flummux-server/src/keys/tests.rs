@@ -7,6 +7,7 @@ use super::*;
 use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
 
+mod base;
 mod focus;
 mod keys_only;
 mod mouse;
