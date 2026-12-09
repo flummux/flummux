@@ -4,6 +4,7 @@
 //! history, and columns. The copy never changes, so a position stays on its
 //! character whatever the pane's program writes meanwhile.
 
+mod action;
 mod motion;
 mod select;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use std::ops::Range;
 use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
 
+pub(crate) use action::{Acted, AfterCopy, CopyAction, CopySource, CopyWhat, RectChange};
 pub(crate) use motion::Motion;
 pub(crate) use select::Selection;
 

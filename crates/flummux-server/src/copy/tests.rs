@@ -1,7 +1,8 @@
 use flummux_config::ModeKeys;
 use flummux_protocol::{Size, TermModes};
 
-use super::{CopyMode, Ctx, Motion, Pos};
+use super::action::{ALIASES, NAMES};
+use super::{Acted, AfterCopy, CopyAction, CopyMode, CopySource, Ctx, Motion, Pos, RectChange};
 use crate::render::Look;
 use crate::screen::frozen_lines;
 
@@ -277,4 +278,123 @@ fn a_wide_character_cut_by_a_narrow_pane_is_not_drawn_half() {
     );
     assert_eq!(row_text(&snapshot, 0), "abcd");
     assert_eq!(snapshot.cells[4].width, flummux_protocol::CellWidth::Normal);
+}
+
+const MAX: usize = crate::buffers::MAX_BUFFER_BYTES;
+
+#[test]
+fn every_name_round_trips_and_aliases_map_to_copies() {
+    for &(name, action) in NAMES {
+        assert_eq!(CopyAction::from_name(name), Some(action), "{name}");
+        assert_eq!(action.name(), name);
+    }
+    assert_eq!(NAMES.len(), 42);
+    assert_eq!(
+        CopyAction::from_name("copy-pipe-and-cancel"),
+        CopyAction::from_name("copy-selection-and-cancel")
+    );
+    assert_eq!(
+        CopyAction::from_name("copy-pipe-line"),
+        CopyAction::from_name("copy-line")
+    );
+    for &(alias, name) in ALIASES {
+        assert!(CopyAction::from_name(name).is_some(), "{alias} -> {name}");
+        assert_eq!(CopyAction::from_name(alias), CopyAction::from_name(name));
+    }
+    assert_eq!(CopyAction::from_name("search-forward"), None);
+}
+
+#[test]
+fn copies_say_what_they_copy_and_what_follows() {
+    let what = |name| CopyAction::from_name(name).and_then(CopyAction::copies);
+    let parts = |name| what(name).map(|w| (w.source(), w.append(), w.then()));
+    assert_eq!(
+        parts("copy-selection-no-clear"),
+        Some((CopySource::Selection, false, AfterCopy::Keep))
+    );
+    assert_eq!(
+        parts("append-selection-and-cancel"),
+        Some((CopySource::Selection, true, AfterCopy::Cancel))
+    );
+    assert_eq!(
+        parts("copy-end-of-line"),
+        Some((CopySource::EndOfLine, false, AfterCopy::Clear))
+    );
+    assert_eq!(
+        parts("copy-line-and-cancel"),
+        Some((CopySource::Line, false, AfterCopy::Cancel))
+    );
+    assert_eq!(what("cursor-up"), None);
+}
+
+#[test]
+fn a_count_repeats_a_motion_and_stops_when_nothing_moves() {
+    let mut c = copy_of(10, 5, 100, &numbered(20));
+    let e = ctx(5, ModeKeys::Emacs);
+    assert_eq!(
+        c.act(CopyAction::Move(Motion::CursorUp), 3, &e, MAX),
+        Acted::Stayed
+    );
+    assert_eq!(c.cursor().line, 16);
+    c.act(CopyAction::Move(Motion::CursorUp), 65_535, &e, MAX);
+    assert_eq!(c.cursor().line, 0);
+}
+
+#[test]
+fn copy_and_cancel_returns_the_text_and_what_follows() {
+    let mut c = copy_of(20, 3, 0, b"abcdef");
+    let vi = ctx(3, ModeKeys::Vi);
+    c.act(CopyAction::Move(Motion::HistoryTop), 1, &vi, MAX);
+    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    c.act(CopyAction::Move(Motion::CursorRight), 2, &vi, MAX);
+    let copy = CopyAction::from_name("copy-selection-and-cancel").unwrap();
+    assert_eq!(
+        c.act(copy, 5, &vi, MAX),
+        Acted::Copied {
+            text: "abc".to_owned(),
+            append: false,
+            then: AfterCopy::Cancel
+        }
+    );
+    let line = CopyAction::from_name("copy-line").unwrap();
+    assert_eq!(
+        c.act(line, 1, &vi, MAX),
+        Acted::Copied {
+            text: "abcdef\n".to_owned(),
+            append: false,
+            then: AfterCopy::Clear
+        }
+    );
+}
+
+#[test]
+fn cancel_leaves_and_exit_at_bottom_leaves_on_reaching_it() {
+    let e = ctx(3, ModeKeys::Emacs);
+    for (exit_at_bottom, after) in [(true, Acted::Left), (false, Acted::Stayed)] {
+        let lines = frozen_lines(Size { cols: 10, rows: 3 }, 100, &numbered(20));
+        let mut c = CopyMode::new(lines, 0, 3, exit_at_bottom);
+        c.act(CopyAction::Move(Motion::PageUp), 1, &e, MAX);
+        assert_eq!(
+            c.act(CopyAction::Move(Motion::CursorUp), 1, &e, MAX),
+            Acted::Stayed
+        );
+        assert_eq!(c.act(CopyAction::Move(Motion::PageDown), 1, &e, MAX), after);
+    }
+    let mut c = copy_of(10, 3, 0, b"x");
+    assert_eq!(c.act(CopyAction::Cancel, 1, &e, MAX), Acted::Left);
+}
+
+#[test]
+fn rect_changes_toggle_on_and_off() {
+    let mut c = copy_of(10, 3, 0, b"x");
+    let e = ctx(3, ModeKeys::Emacs);
+    let mut rect = |change| {
+        c.act(CopyAction::Rect(change), 1, &e, MAX);
+        c.rect()
+    };
+    assert!(rect(RectChange::Toggle));
+    assert!(!rect(RectChange::Toggle));
+    assert!(rect(RectChange::On));
+    assert!(rect(RectChange::On));
+    assert!(!rect(RectChange::Off));
 }
