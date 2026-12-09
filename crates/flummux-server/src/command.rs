@@ -385,6 +385,13 @@ pub enum Command {
         /// What it says.
         text: DisplayText,
     },
+    /// Show the number of each pane on show over it on a client's screen,
+    /// until `display-panes-time` passes or the client types a key. A single
+    /// digit typed picks the pane with that number.
+    DisplayPanes {
+        /// The client that shows them.
+        client: ClientId,
+    },
     /// Reload the configuration from a file. The file is read afterwards,
     /// off the state loop, and applied whole once it is loaded.
     SourceFile {

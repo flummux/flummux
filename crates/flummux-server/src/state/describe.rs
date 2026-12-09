@@ -49,9 +49,13 @@ impl State {
 
     /// ` {target}` in display form, with a pane's foreground command or a
     /// session's or window's name; empty for a command with no target, and
-    /// for a message, whose client is only where it shows.
+    /// for a message or the pane numbers, whose client is only where they
+    /// show.
     fn target_text(&self, cmd: &Command) -> String {
-        if matches!(cmd, Command::DisplayMessage { .. }) {
+        if matches!(
+            cmd,
+            Command::DisplayMessage { .. } | Command::DisplayPanes { .. }
+        ) {
             return String::new();
         }
         match cmd.target() {
@@ -440,7 +444,10 @@ fn tool(cmd: &Command) -> String {
         CommandKind::BreakPane => "break-pane",
         CommandKind::JoinPane => "join-pane",
         CommandKind::ScrollPane => "scroll-pane",
-        CommandKind::DisplayMessage => "display-message",
+        CommandKind::DisplayMessage => match cmd {
+            Command::DisplayPanes { .. } => "display-panes",
+            _ => "display-message",
+        },
         CommandKind::SourceFile => "source-file",
         CommandKind::KillSession => "kill-session",
         CommandKind::KillWindow => "kill-window",

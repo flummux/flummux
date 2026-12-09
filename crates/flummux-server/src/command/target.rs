@@ -71,7 +71,8 @@ impl Command {
             | Self::DetachClient { client }
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. }
-            | Self::SwitchClient { client, .. } => Some(CommandTarget::Client(*client)),
+            | Self::SwitchClient { client, .. }
+            | Self::DisplayPanes { client } => Some(CommandTarget::Client(*client)),
             Self::ListWindows { scope } => scope.target(),
             Self::ListPanes { scope, .. } => scope.target(),
             Self::NewSession { .. }
@@ -141,6 +142,7 @@ mod tests {
                 Some("client 3"),
             ),
             (Command::DetachClient { client }, Some("client 3")),
+            (Command::DisplayPanes { client }, Some("client 3")),
             (
                 Command::ResizeClient {
                     client,
@@ -383,7 +385,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 41, "one case per command and scope");
+        assert_eq!(cases.len(), 42, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

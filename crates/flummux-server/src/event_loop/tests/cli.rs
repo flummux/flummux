@@ -257,14 +257,26 @@ async fn display_message_t_shows_on_the_targets_session() {
 }
 
 #[tokio::test]
-async fn cli_display_message_without_an_attached_client_errors() {
-    let (rig, viewer, _pane, mut cli) = solo().await;
-    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
-        .await;
-    rig.settle().await;
-    let error = run(&rig, 2, &mut cli, &["display-message", "hello"], None).await;
-    assert_eq!(error.as_deref(), Some("no client attached"));
-    drop(viewer);
+async fn cli_display_panes_takes_the_next_key_of_a_client_of_the_session() {
+    let (rig, _viewer, mut pane, mut cli) = solo().await;
+    let shown = run(&rig, 2, &mut cli, &["display-panes"], None).await;
+    assert_eq!(shown, None);
+    rig.input(1, b"x").await;
+    rig.input(1, b"y").await;
+    assert_eq!(next_write(&mut pane).await, b"y", "the numbers took the x");
+}
+
+#[tokio::test]
+async fn cli_display_message_and_display_panes_without_an_attached_client_error() {
+    for line in [&["display-message", "hello"][..], &["display-panes"]] {
+        let (rig, viewer, _pane, mut cli) = solo().await;
+        rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
+            .await;
+        rig.settle().await;
+        let error = run(&rig, 2, &mut cli, line, None).await;
+        assert_eq!(error.as_deref(), Some("no client attached"), "{line:?}");
+        drop(viewer);
+    }
 }
 
 #[tokio::test]

@@ -228,6 +228,12 @@ impl PrefixDecoder {
         std::mem::take(&mut self.prefix_pressed)
     }
 
+    /// Whether the prefix was the last key typed and nothing of the key
+    /// after it has arrived.
+    pub(crate) fn awaits_key_after_prefix(&self) -> bool {
+        matches!(self.state, State::Prefix)
+    }
+
     /// How many input bytes the decoder holds: those typed of a key in
     /// progress, a control sequence's parameters and a character's bytes so
     /// far. The `keys` fuzz target checks it stays within [`MAX_PENDING`].

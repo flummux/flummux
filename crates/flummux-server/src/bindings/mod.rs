@@ -132,6 +132,8 @@ pub(crate) enum Binding {
         /// `list-panes` with the message as its format.
         print: bool,
     },
+    /// Show each pane's number over it on the client's screen.
+    DisplayPanes,
     /// Reload the configuration, from this file or the default one.
     SourceFile(Option<PathBuf>),
     /// Type these keys and text into the active pane.
@@ -616,6 +618,7 @@ pub(crate) fn command_for(
             client,
             text: DisplayText::format(message.clone(), focus.pane),
         },
+        Binding::DisplayPanes => Command::DisplayPanes { client },
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),

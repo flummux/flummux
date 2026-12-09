@@ -114,8 +114,9 @@ command_kinds! {
     BreakPane => "pane.break", OwnPanes;
     /// [`Command::ScrollPane`].
     ScrollPane => "pane.scroll", OwnPanes;
-    /// [`Command::DisplayMessage`].
-    DisplayMessage => "client.message", Dangerous;
+    /// Drawing on a client's screen: [`Command::DisplayMessage`] and
+    /// [`Command::DisplayPanes`].
+    DisplayMessage(DisplayMessage, DisplayPanes) => "client.message", Dangerous;
     /// [`Command::SourceFile`].
     SourceFile => "config.reload", ConfirmOnly;
     /// [`Command::KillSession`].
@@ -410,6 +411,10 @@ mod tests {
             text: String::new().into(),
         };
         assert_eq!(message.kind(), CommandKind::DisplayMessage);
+        let numbers = Command::DisplayPanes {
+            client: ClientId(1),
+        };
+        assert_eq!(numbers.kind(), CommandKind::DisplayMessage);
         let reload = Command::SourceFile {
             path: None,
             requester: None,

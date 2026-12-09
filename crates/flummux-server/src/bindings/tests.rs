@@ -70,6 +70,7 @@ fn defaults_match_m2() {
             name: None,
         },
     );
+    check("q", Binding::DisplayPanes);
     check("C-b", Binding::SendPrefix { second: false });
     check(
         "]",
@@ -102,7 +103,7 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), 49, "no bindings beyond the defaults");
+    assert_eq!(keys.len(), 50, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -155,7 +156,7 @@ fn defaults_arrange_panes_with_tmuxs_keys() {
 #[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in ["x", "&", "[", ":", "?", "!", "q", "w", "#", "="] {
+    for name in ["x", "&", "[", ":", "?", "!", "w", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }
@@ -170,7 +171,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 48);
+    assert_eq!(keys.len(), 49);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {

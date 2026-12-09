@@ -499,12 +499,14 @@ pub(crate) struct ClientEntry {
     pub(crate) message: Option<Message>,
     /// The floating boxes shown over its panes, and those waiting.
     pub(crate) floats: Floats,
+    /// The pane numbers `display-panes` put on its screen, while they show.
+    pub(crate) picker: Option<Picker>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
     /// Whether the paste in progress began while a floating box was on its
-    /// screen, so that all of it is swallowed.
+    /// screen, or closed its pane numbers, so that all of it is swallowed.
     pub(crate) swallow_paste: bool,
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
@@ -513,6 +515,16 @@ pub(crate) struct ClientEntry {
     /// state's count of uses: the attached client with the highest is the
     /// one a confirmation prompt asks.
     pub(crate) touched: u64,
+}
+
+/// The pane numbers on a client's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Picker {
+    /// The window whose panes are numbered: the client's active window when
+    /// they were put up.
+    pub(crate) window: WindowId,
+    /// The moment they go away by themselves, if they do.
+    pub(crate) until: Option<Instant>,
 }
 
 /// What the server knows of the agent behind a connection.

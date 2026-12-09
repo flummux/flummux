@@ -93,7 +93,7 @@ pub enum Outcome {
     },
     /// A pane's view was moved.
     PaneScrolled,
-    /// A message was put on a client's screen.
+    /// A message, or the pane numbers, was put on a client's screen.
     MessageShown,
     /// A configuration reload was queued; the result is applied when the
     /// file has been read.

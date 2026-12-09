@@ -11,7 +11,7 @@ use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
-use crate::model::{ClientId, Focus, Message, PaneId};
+use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
 use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
 use crate::state::State;
@@ -60,7 +60,7 @@ impl State {
     ) -> (Vec<InputAction>, usize) {
         self.touch_client(client);
         let now = self.clock.now();
-        let (actions, used) = self.clients.get_mut(&client).map_or_else(
+        let (mut actions, used) = self.clients.get_mut(&client).map_or_else(
             || (Vec::new(), bytes.len()),
             |entry| {
                 let takes_text = entry.floats.takes_text();
@@ -70,6 +70,8 @@ impl State {
             },
         );
         self.clear_message_on_keys(client, &actions);
+        let forgotten = self.picker_takes_prefix(client, &actions);
+        actions.extend(forgotten);
         (actions, used)
     }
 
@@ -287,11 +289,27 @@ impl State {
         spans: Vec<Span>,
     ) -> Result<Outcome, CommandError> {
         let expiry = self.config.display_time.map(|time| self.clock.now() + time);
+        self.show_on_client(client, |entry| {
+            entry.message = Some(Message::new(spans, entry.size.cols, expiry));
+        })
+    }
+
+    /// Changes what `client` shows over its panes with `show`, and has its
+    /// session redrawn.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(in crate::state) fn show_on_client(
+        &mut self,
+        client: ClientId,
+        show: impl FnOnce(&mut ClientEntry),
+    ) -> Result<Outcome, CommandError> {
         let entry = self
             .clients
             .get_mut(&client)
             .ok_or(CommandError::ClientNotFound(client))?;
-        entry.message = Some(Message::new(spans, entry.size.cols, expiry));
+        show(entry);
         self.redraw_client(client);
         Ok(Outcome::MessageShown)
     }

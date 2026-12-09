@@ -72,6 +72,7 @@ mod naming;
 mod output;
 mod panes;
 mod pending;
+mod picker;
 mod prompt;
 mod reads;
 mod reload;
@@ -89,6 +90,7 @@ pub(crate) use pending::Probe;
 pub(crate) use pending::{
     Awaiting, Matcher, PendingReplies, Reload, Start, StartReply, Then, Ticket, WaitReport,
 };
+pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
@@ -363,6 +365,7 @@ impl State {
             } => self.respawn_pane(pane, kill, command, cwd),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
+            Command::DisplayPanes { client } => self.display_panes(client),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),
@@ -407,6 +410,7 @@ impl State {
                 keys: PrefixDecoder::default(),
                 message: None,
                 floats: Floats::default(),
+                picker: None,
                 grab: None,
                 host_focused: true,
                 swallow_paste: false,
@@ -444,15 +448,16 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached, their floating boxes closed;
-    /// telling them is the caller's job because only it knows why the
-    /// session went.
+    /// were attached to it are left unattached, their floating boxes closed
+    /// and their pane numbers taken down; telling them is the caller's job
+    /// because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
         let mut unattached = Vec::new();
         for (&client, entry) in &mut self.clients {
             if entry.attached == Some(id) {
                 entry.attached = None;
+                entry.picker = None;
                 unattached.push(client);
             }
         }

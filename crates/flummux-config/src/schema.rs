@@ -102,6 +102,14 @@ pub struct Options {
     /// The number of a window's first pane in layout order, as `pane_index`
     /// shows it. At most 2147483647.
     pub pane_base_index: u32,
+    /// Milliseconds `display-panes` shows the pane numbers unless a key is
+    /// typed first; 0 keeps them until a key is typed.
+    pub display_panes_time: u32,
+    /// Colour of the numbers `display-panes` shows over panes other than the
+    /// active one.
+    pub display_panes_colour: String,
+    /// Colour of the number `display-panes` shows over the active pane.
+    pub display_panes_active_colour: String,
 }
 
 impl Default for Options {
@@ -138,6 +146,9 @@ impl Default for Options {
             bell_action: BellAction::Any,
             visual_bell: VisualBell::Off,
             pane_base_index: 0,
+            display_panes_time: 1000,
+            display_panes_colour: "blue".into(),
+            display_panes_active_colour: "red".into(),
         }
     }
 }

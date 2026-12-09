@@ -6,12 +6,13 @@ use std::time::Duration;
 use flummux_config::{
     BellAction, Config, ConfigError, ConfigSource, RemainOnExit, SetClipboard, VisualBell,
 };
+use flummux_protocol::Color;
 
 use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
-use crate::render::Look;
+use crate::render::{Look, parse_colour};
 
 /// The shell used when neither `default-shell` nor `$SHELL` names one.
 const FALLBACK_SHELL: &str = "/bin/sh";
@@ -106,6 +107,17 @@ pub(crate) struct Bells {
     pub(crate) visual: VisualBell,
 }
 
+/// How `display-panes` shows the pane numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PickerOptions {
+    /// How long the numbers stay; `None` keeps them until a key.
+    pub(crate) time: Option<Duration>,
+    /// The colour of the numbers over panes other than the active one.
+    pub(crate) colour: Color,
+    /// The colour of the number over the active pane.
+    pub(crate) active: Color,
+}
+
 /// Everything the server takes from the configuration, resolved and checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -132,6 +144,8 @@ pub struct ServerConfig {
     pub(crate) naming: NamingOptions,
     /// How bells alert clients.
     pub(crate) bells: Bells,
+    /// How `display-panes` shows the pane numbers.
+    pub(crate) picker: PickerOptions,
 }
 
 impl ServerConfig {
@@ -191,8 +205,7 @@ impl ServerConfig {
             },
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
-            display_time: (options.display_time > 0)
-                .then(|| Duration::from_millis(u64::from(options.display_time))),
+            display_time: lasting(options.display_time),
             user_options: UserOptions::resolve(&config.user_options)?,
             buffers: buffer_options(options)?,
             naming: naming_options(options)?,
@@ -200,6 +213,7 @@ impl ServerConfig {
                 action: options.bell_action,
                 visual: options.visual_bell,
             },
+            picker: picker_options(options)?,
         })
     }
 
@@ -315,6 +329,27 @@ fn naming_options(options: &flummux_config::Options) -> Result<NamingOptions, Se
         automatic_rename: options.automatic_rename,
         allow_rename: options.allow_rename,
         titles: options.set_titles.then_some(format),
+    })
+}
+
+/// How long something shown for `millis` milliseconds lasts: `None`, until
+/// a key, for 0.
+fn lasting(millis: u32) -> Option<Duration> {
+    (millis > 0).then(|| Duration::from_millis(u64::from(millis)))
+}
+
+/// How `display-panes` shows the pane numbers.
+fn picker_options(options: &flummux_config::Options) -> Result<PickerOptions, SettingsError> {
+    let colour = |option: &str, text: &str| {
+        parse_colour(text).map_err(|message| SettingsError::option(option, message))
+    };
+    Ok(PickerOptions {
+        time: lasting(options.display_panes_time),
+        colour: colour("display-panes-colour", &options.display_panes_colour)?,
+        active: colour(
+            "display-panes-active-colour",
+            &options.display_panes_active_colour,
+        )?,
     })
 }
 
@@ -435,7 +470,7 @@ mod tests {
 
     #[test]
     fn errors_carry_location() {
-        let cases: [(&str, Edit); 3] = [
+        let cases: [(&str, Edit); 5] = [
             ("[options] pane-border-style", |o| {
                 o.pane_border_style = "fg=grene".into();
             }),
@@ -444,6 +479,12 @@ mod tests {
             }),
             ("[options] pane-highlight-colour", |o| {
                 o.pane_highlight_colour = "#12".into();
+            }),
+            ("[options] display-panes-colour", |o| {
+                o.display_panes_colour = "bleu".into();
+            }),
+            ("[options] display-panes-active-colour", |o| {
+                o.display_panes_active_colour = "colour256".into();
             }),
         ];
         for (at, edit) in cases {
@@ -607,6 +648,30 @@ mod tests {
         assert_eq!(set.display_time, Some(Duration::from_millis(2000)));
         let until_key = resolve_with(|o| o.display_time = 0).unwrap();
         assert_eq!(until_key.display_time, None);
+    }
+
+    #[test]
+    fn display_panes_options_reach_the_picker() {
+        let default = resolve_with(|_| {}).unwrap().picker;
+        let expected = PickerOptions {
+            time: Some(Duration::from_millis(1000)),
+            colour: Color::Indexed(4),
+            active: Color::Indexed(1),
+        };
+        assert_eq!(default, expected);
+        let set = resolve_with(|o| {
+            o.display_panes_time = 0;
+            o.display_panes_colour = "#102030".into();
+            o.display_panes_active_colour = "brightgreen".into();
+        })
+        .unwrap()
+        .picker;
+        let expected = PickerOptions {
+            time: None,
+            colour: Color::Rgb(0x10, 0x20, 0x30),
+            active: Color::Indexed(10),
+        };
+        assert_eq!(set, expected);
     }
 
     #[test]

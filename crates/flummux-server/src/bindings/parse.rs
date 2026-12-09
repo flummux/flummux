@@ -233,7 +233,7 @@ const fn renaming(
 }
 
 /// Every command a binding may name.
-const SPECS: [Spec; 35] = [
+const SPECS: [Spec; 36] = [
     aliased("detach", fixed("detach-client", |_| Binding::Detach)),
     aliased("neww", fixed("new-window", |_| Binding::NewWindow)),
     Spec {
@@ -444,6 +444,10 @@ const SPECS: [Spec; 35] = [
             positionals: usize::MAX,
             ..plain("respawn-pane", Build::Fallible(build_respawn))
         },
+    ),
+    aliased(
+        "displayp",
+        fixed("display-panes", |_| Binding::DisplayPanes),
     ),
 ];
 
@@ -834,6 +838,7 @@ mod tests {
             ),
             ("  detach-client  ", Detach),
             ("kill-server", Binding::KillServer),
+            ("display-panes", Binding::DisplayPanes),
         ];
         for (line, binding) in table {
             assert_eq!(parse_command(line), Ok(binding), "{line:?}");
@@ -998,6 +1003,10 @@ mod tests {
         assert_eq!(message("kill-session -t $x"), "invalid id in target \"$x\"");
         assert_eq!(message("kill-window -a"), "unknown flag -a for kill-window");
         assert_eq!(
+            message("display-panes -d 5"),
+            "unknown flag -d for display-panes"
+        );
+        assert_eq!(
             parse_command("source-file 'a"),
             Err(CommandLineError::UnterminatedQuote)
         );
@@ -1067,6 +1076,7 @@ mod tests {
             ("next", "next-window"),
             ("prev", "previous-window"),
             ("detach", "detach-client"),
+            ("displayp", "display-panes"),
         ];
         assert_aliases(&pairs);
     }
