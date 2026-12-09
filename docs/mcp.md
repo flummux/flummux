@@ -158,6 +158,10 @@ The listings show every session, window and pane, a person's included: ids,
 names, sizes, titles, how many clients are attached to each session,
 foreground command names, process ids, history sizes and the agent that
 created each pane. They do not show what a pane displays.
+A `list-panes` row also says whether the pane is dead (`dead`, kept after its
+program exited under `remain-on-exit`) and how that program ended
+(`dead_status`, the exit status, or `dead_signal`, the signal; `null`
+otherwise).
 `capture-pane` takes lines as tmux does: 0 is the screen's first row, a
 negative number counts into history, and `"-"` is the oldest history line for
 `start` or the last row for `end`.
@@ -358,7 +362,8 @@ foreground exits), and a `timeout` in seconds (default 30, at most 600).
 Give at least one of the first three. A command suspended with Ctrl+Z or
 sent to the background has not exited, so `until_exit` waits on. It returns `{ended, text, cut}`. `ended`
 is one of `pattern`, `quiet`, `exit`, `timeout` and `pane-closed`, and a
-timeout is an answer, not an error. `text` is what the program printed after
+timeout is an answer, not an error. A wait on a pane whose program exits ends
+`exit`, whatever it waited for, also when `remain-on-exit` keeps the pane. `text` is what the program printed after
 the call, at most 64 KiB, and `cut` says the start was dropped. Under
 `request = ["pane.read"]` a wait asks first and starts after your `y`. A
 reload keeps a running wait only if the new policy allows it outright.

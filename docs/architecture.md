@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -833,8 +833,8 @@ killing a session.
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
-  `pane.join`, `pane.swap`, `pane.kill` and `pane.read` are allowed on a pane
-  the agent created (`pane.swap` on both panes it swaps) and are
+  `pane.join`, `pane.swap`, `pane.kill`, `pane.read` and `pane.respawn` are
+  allowed on a pane the agent created (`pane.swap` on both panes it swaps) and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `window.layout`,
   `session.rename` and `window.rename` are judged by every pane inside: allowed when the agent
@@ -872,7 +872,7 @@ killing a session.
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
-  `capture-pane` read and a wait on output) and `pane.zoom`, and `session.kill`,
+  `capture-pane` read and a wait on output), `pane.respawn` and `pane.zoom`, and `session.kill`,
   `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,

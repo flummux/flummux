@@ -283,6 +283,21 @@ New windows count from 1, so the `1` key selects the first window. When a
 window closes, the rest are renumbered in order from `base-index`, so there are
 no gaps.
 
+### Keep a pane after its program exits
+
+```toml
+[options]
+remain-on-exit = "failed"
+
+[bindings]
+R = "respawn-pane -k"
+```
+
+A pane whose program fails stays, dead, with `Pane is dead (status N)` on its
+last row, so you can read what it printed; one that exits with status 0
+closes as before. `C-b R` starts the pane's program again in the same place,
+hanging up whatever still runs there first.
+
 ### Unbind a key
 
 To take a key away from an action, set the action to `[]`:
@@ -658,7 +673,7 @@ These are deliberately not built yet.
 
 - `default-size`, `window-size`, `aggressive-resize`: sizes come from the
   attaching client.
-- `remain-on-exit`, `bell-action`, and status bar and copy-mode
+- `bell-action`, and status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
 - `choose-tree`, the status bar and copy mode arrive in milestone 5.
