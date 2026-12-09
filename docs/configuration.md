@@ -245,7 +245,9 @@ back to the root table:
 For a box over the panes, a key typed in a table is like one typed after the
 prefix: it closes a box that only shows, without running its binding, and
 never answers a box that asks. Such a box swallows it, and the client returns
-to the root table.
+to the root table, except after a repeatable key: as after the prefix, that
+key still opens the repeat window, so a repeatable key of the table typed
+within `repeat-time` runs its binding.
 
 Keys that arrive in one read are read in order. A chord such as `C-b r h`
 that arrives whole (over SSH, or from a fast typist) reads `h` in the table
