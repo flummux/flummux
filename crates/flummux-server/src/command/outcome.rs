@@ -8,8 +8,8 @@ use super::{
     WindowScope,
 };
 use crate::bindings::TargetError;
-use crate::format::ExpandError;
 use crate::buffers::BufferError;
+use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;

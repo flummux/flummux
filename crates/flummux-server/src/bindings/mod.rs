@@ -178,10 +178,9 @@ impl Binding {
     pub(crate) fn target(&self) -> Option<BindingTarget<'_>> {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
-            Binding::CapturePane { target, .. } | Binding::DisplayMessage { target, .. } => {
-                target.as_ref().map(BindingTarget::Pane)
-            }
-            Binding::Buffer(BufferBinding::Paste { target, .. }) => {
+            Binding::CapturePane { target, .. }
+            | Binding::DisplayMessage { target, .. }
+            | Binding::Buffer(BufferBinding::Paste { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
             }
             Binding::SelectWindowAt(window) => Some(BindingTarget::Window(window)),

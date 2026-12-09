@@ -176,15 +176,19 @@ mod tests {
         let listed = Outcome::BuffersListed {
             rows: vec![row("n", 1, "x"), row("buffer0", 2, "yz")],
         };
-        let printed = output(&listed, None, MAX_OUTPUT_BYTES);
+        let printed = output(&listed, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
         let text = "n: 1 bytes: \"x\"\nbuffer0: 2 bytes: \"yz\"\n";
         assert_eq!(printed.ok().as_deref(), Some(text));
         let none = Outcome::BuffersListed { rows: Vec::new() };
         assert_eq!(
-            output(&none, None, MAX_OUTPUT_BYTES).ok().as_deref(),
+            output(&none, None, &UserOptions::default(), MAX_OUTPUT_BYTES)
+                .ok()
+                .as_deref(),
             Some("")
         );
-        let too_large = output(&listed, None, 20).unwrap_err().to_string();
+        let too_large = output(&listed, None, &UserOptions::default(), 20)
+            .unwrap_err()
+            .to_string();
         assert_eq!(
             too_large,
             "listing too large: more than 20 bytes of text; delete buffers with delete-buffer"

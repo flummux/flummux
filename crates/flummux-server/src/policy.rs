@@ -396,7 +396,7 @@ mod tests {
     use crate::model::{ClientId, PaneId};
     use flummux_config::Agents;
 
-    const DANGEROUS_ONLY: [CommandKind; 8] = [
+    const DANGEROUS_ONLY: [CommandKind; 9] = [
         CommandKind::AttachClient,
         CommandKind::DetachClient,
         CommandKind::ResizeClient,
