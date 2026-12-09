@@ -127,61 +127,18 @@ impl State {
 mod tests {
     use std::time::Duration;
 
-    use flummux_protocol::{Cell, ServerMessage, Size};
+    use flummux_protocol::{Cell, Size};
 
     use crate::floating::tests::{N, Y, float};
     use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Opener, Shown};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, drain, human, row_message};
+    use crate::state::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, Painted, drain, human, row_message,
+    };
 
     const ONE_SECOND: Duration = Duration::from_secs(1);
-
-    /// What a client's terminal shows, built only from the frames it was sent.
-    #[derive(Debug, Clone, PartialEq)]
-    struct Painted {
-        size: Size,
-        cells: Vec<Cell>,
-    }
-
-    impl Painted {
-        fn new(size: Size) -> Painted {
-            let count = usize::from(size.cols) * usize::from(size.rows);
-            Painted {
-                size,
-                cells: vec![Cell::blank(); count],
-            }
-        }
-
-        /// Renders what is dirty and paints every frame `rx` was sent.
-        fn take(&mut self, rx: &mut OutboxReceiver, h: &mut Harness) {
-            h.state.render_dirty();
-            for msg in drain(rx) {
-                let ServerMessage::Frame(update) = msg else {
-                    continue;
-                };
-                if update.size != self.size {
-                    *self = Painted::new(update.size);
-                }
-                for run in update.runs {
-                    let start =
-                        usize::from(run.row) * usize::from(self.size.cols) + usize::from(run.col);
-                    self.cells[start..start + run.cells.len()].clone_from_slice(&run.cells);
-                }
-            }
-        }
-
-        fn row(&self, row: u16) -> &[Cell] {
-            let cols = usize::from(self.size.cols);
-            let start = usize::from(row) * cols;
-            &self.cells[start..start + cols]
-        }
-
-        fn row_text(&self, row: u16) -> String {
-            self.row(row).iter().map(|cell| cell.ch).collect()
-        }
-    }
 
     /// The cells client 1 would see of session `a` with no box up.
     fn composed_without_a_box(h: &Harness) -> Vec<Cell> {

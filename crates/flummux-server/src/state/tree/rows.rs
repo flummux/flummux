@@ -1,0 +1,228 @@
+//! Drawing `choose-tree`'s tree: the rows it lists, read fresh from the
+//! state on every frame, and the lines they make.
+
+use std::collections::HashMap;
+
+use flummux_protocol::Cell;
+
+use crate::command::{PaneFields, PaneRow, SessionRow, WindowRow};
+use crate::floating::tree::{Item, Line, Node, nodes, shortcut_label};
+use crate::format::{Budget, Context, Fields, Format, Span, Variable};
+use crate::model::ClientId;
+use crate::pty::ProcessProbe;
+use crate::render::{BorderStyle, Glyphs, MESSAGE_STYLE, Panel, line_cells};
+use crate::state::State;
+use crate::state::reads::{by_index, pane_rows, session_row, window_row};
+
+/// The steps the lines of one tree may take, together, to expand its line
+/// format for one frame.
+const TREE_STEPS: usize = 1 << 19;
+
+/// One row of a tree: a session, a window or a pane, as a listing describes
+/// it.
+pub(crate) enum TreeRow {
+    /// A session.
+    Session(SessionRow),
+    /// A window.
+    Window(WindowRow),
+    /// A pane.
+    Pane(PaneRow),
+}
+
+impl TreeRow {
+    /// The item the row lists.
+    pub(crate) fn item(&self) -> Item {
+        match self {
+            TreeRow::Session(row) => Item::Session(row.id),
+            TreeRow::Window(row) => Item::Window(row.id),
+            TreeRow::Pane(row) => Item::Pane(row.id),
+        }
+    }
+
+    /// The item the row's item hangs off, `None` for a session.
+    pub(crate) fn parent(&self) -> Option<Item> {
+        match self {
+            TreeRow::Session(_) => None,
+            TreeRow::Window(row) => Some(Item::Session(row.session.id)),
+            TreeRow::Pane(row) => Some(Item::Window(row.window.id)),
+        }
+    }
+
+    /// The row as a format reads it.
+    pub(crate) fn fields(&self) -> &dyn Fields {
+        match self {
+            TreeRow::Session(row) => row,
+            TreeRow::Window(row) => row,
+            TreeRow::Pane(row) => row,
+        }
+    }
+
+    /// The name its line shows: the session's name, the window's index or
+    /// the pane's index.
+    pub(crate) fn name(&self) -> String {
+        match self {
+            TreeRow::Session(row) => row.name.clone(),
+            TreeRow::Window(row) => row.index.to_string(),
+            TreeRow::Pane(row) => row.index.to_string(),
+        }
+    }
+}
+
+/// The nodes of `rows`, which are in tree order.
+pub(crate) fn tree_nodes(rows: &[TreeRow]) -> Vec<Node> {
+    let items: Vec<(Item, Option<Item>)> =
+        rows.iter().map(|row| (row.item(), row.parent())).collect();
+    nodes(&items)
+}
+
+/// What every line of one frame of a tree is drawn with.
+struct Drawing<'a> {
+    /// The branches' glyphs.
+    glyphs: Glyphs,
+    /// The text after each line's name.
+    format: &'a Format,
+    /// Whether the format reads a pane's foreground process.
+    current_command: bool,
+    /// The columns a line has.
+    cols: u16,
+    /// The columns every shortcut label is padded to.
+    label_cols: usize,
+}
+
+impl State {
+    /// Every session, by name, each followed by its windows, by index, each
+    /// followed by its panes, in layout order: a tree's rows. No pane's
+    /// foreground process is read.
+    pub(in crate::state) fn tree_rows(&self) -> Vec<TreeRow> {
+        let attached = self.attached_counts();
+        let mut rows = Vec::new();
+        for session in self.sessions_by_name() {
+            let session_row = session_row(session, &attached);
+            let windows: Vec<_> = by_index(session).collect();
+            rows.push(TreeRow::Session(session_row.clone()));
+            for window in windows {
+                let window_row = window_row(&session_row, session, window);
+                let panes = pane_rows(&window_row, window, PaneFields::NONE, None);
+                rows.push(TreeRow::Window(window_row));
+                rows.extend(panes.into_iter().map(TreeRow::Pane));
+            }
+        }
+        rows
+    }
+
+    /// The tree on `client`'s screen laid out for this frame, if it shows
+    /// one: its view settled on the state as it is now, and the lines on
+    /// screen drawn in its body.
+    pub(in crate::state) fn refresh_tree(&mut self, client: ClientId) -> Option<Panel> {
+        if !self.clients.get(&client)?.floats.shows_tree() {
+            return None;
+        }
+        let rows = self.tree_rows();
+        let nodes = tree_nodes(&rows);
+        let floats = &mut self.clients.get_mut(&client)?.floats;
+        let panel = floats.shown()?.panel.clone();
+        let size = panel.body_size();
+        let view = &mut floats.shown_tree_mut()?.view;
+        let lines = view.settle(&nodes, usize::from(size.rows));
+        let (top, at) = (view.top(), view.selected_at());
+        let tree = self
+            .clients
+            .get(&client)?
+            .floats
+            .shown()?
+            .float
+            .tree
+            .as_deref()?;
+        let format = tree.options.format();
+        let draw = Drawing {
+            glyphs: Glyphs::for_lines(self.config.look.lines),
+            format,
+            current_command: format.uses(Variable::PaneCurrentCommand),
+            cols: size.cols,
+            label_cols: label_cols(lines.len()),
+        };
+        let by_item: HashMap<Item, &TreeRow> = rows.iter().map(|row| (row.item(), row)).collect();
+        let mut budget = Budget::new(TREE_STEPS);
+        let body = lines
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(usize::from(size.rows))
+            .filter_map(|(index, line)| {
+                let row = by_item.get(&line.node.item)?;
+                Some(self.tree_line(&draw, index, row, line, index == at, &mut budget))
+            })
+            .collect();
+        Some(panel.with_body(body))
+    }
+
+    /// The cells of line `index` of a tree, `line`, which lists `row`:
+    /// its shortcut label, its branches and fold mark, the row's name, and
+    /// the format's expansion, or the error that stopped it, taken out of
+    /// `budget`.
+    fn tree_line(
+        &self,
+        draw: &Drawing<'_>,
+        index: usize,
+        row: &TreeRow,
+        line: &Line,
+        selected: bool,
+        budget: &mut Budget,
+    ) -> Vec<Cell> {
+        let label = shortcut_label(index).unwrap_or_default();
+        let prefix = format!(
+            "{label:<width$}{}{}: ",
+            line.prefix(&draw.glyphs),
+            row.name(),
+            width = draw.label_cols
+        );
+        let base = if selected {
+            MESSAGE_STYLE
+        } else {
+            BorderStyle::default()
+        };
+        let filled;
+        let fields = match row {
+            TreeRow::Pane(pane) if draw.current_command => {
+                filled = self.with_command(pane);
+                &filled
+            }
+            _ => row.fields(),
+        };
+        let ctx = Context {
+            row: fields,
+            user: self.user_options(),
+        };
+        let spans = draw
+            .format
+            .expand_styled_within(&ctx, base, budget)
+            .unwrap_or_else(|err| {
+                vec![Span {
+                    style: base,
+                    text: err.to_string(),
+                }]
+            });
+        line_cells(&prefix, spans, draw.cols, selected)
+    }
+
+    /// `pane` with its foreground process read.
+    fn with_command(&self, pane: &PaneRow) -> PaneRow {
+        let probe = self.pane(pane.id).and_then(|p| p.handle.probe.as_deref());
+        PaneRow {
+            command: probe.and_then(ProcessProbe::command),
+            ..pane.clone()
+        }
+    }
+}
+
+/// The columns of the widest shortcut label a tree of `lines` lines shows.
+fn label_cols(lines: usize) -> usize {
+    (0..lines)
+        .map_while(shortcut_label)
+        .map(|label| label.len())
+        .max()
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests;

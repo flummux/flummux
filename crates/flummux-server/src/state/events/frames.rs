@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::model::{ClientEntry, ClientId, HostModesSent, Session, SessionId};
 use crate::outbox::FrameDelivery;
 use crate::render::{
-    Look, Numbered, PaneView, Pulse, View, compose_window, diff, fit_window, overlay_float,
+    Look, Numbered, PaneView, Panel, Pulse, View, compose_window, diff, fit_window, overlay_float,
     overlay_message, overlay_pane_numbers,
 };
 use crate::settings::PickerOptions;
@@ -138,13 +138,15 @@ impl State {
             self.send_host_modes(id);
         }
         self.send_titles();
+        let trees_stale = self.trees_stale || self.sessions.values().any(|s| s.dirty);
         let wanted: Vec<(ClientId, SessionId)> = self
             .clients
             .iter()
             .filter_map(|(&id, client)| {
                 let session = client.attached?;
                 let dirty = self.sessions.get(&session)?.dirty;
-                (dirty || client.needs_full).then_some((id, session))
+                let tree = trees_stale && client.floats.shows_tree();
+                (dirty || client.needs_full || tree).then_some((id, session))
             })
             .collect();
         // One view per session per pass, shared by all its viewers.
@@ -152,24 +154,31 @@ impl State {
         let (look, picker) = (self.config.look, self.config.picker);
         for (id, session) in wanted {
             let numbers = self.numbers_shown(id, session);
+            let tree = self.refresh_tree(id);
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
             };
-            if send_frame(id, client, view, &look, (&numbers, picker)) == FrameDelivery::Closed {
+            let numbered = (numbers.as_slice(), picker);
+            if send_frame(id, client, view, tree.as_ref(), &look, numbered) == FrameDelivery::Closed
+            {
                 self.gone.push(id);
             }
         }
         for session in self.sessions.values_mut() {
             session.dirty = false;
         }
+        self.trees_stale = false;
     }
 }
 
 /// Composes `view` for `client`, with the pane `numbers` over the window in
 /// the colours `picker` gives, then fits the window to the client and
-/// draws the client's own message and floating box over it, and offers it
-/// the difference from its last frame.
+/// draws over it `tree`, the tree on its screen laid out for this frame, if
+/// it shows one, then the client's own message and any other floating box,
+/// and offers it the difference from its last frame. The message row is
+/// drawn over a tree, so a message shows while the tree is up, and under
+/// any other box.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
@@ -179,16 +188,20 @@ fn send_frame(
     id: ClientId,
     client: &mut ClientEntry,
     view: &View,
+    tree: Option<&Panel>,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
 ) -> FrameDelivery {
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, client.size, look);
+    if let Some(tree) = tree {
+        overlay_float(&mut grid, tree, look);
+    }
     if let Some(message) = &client.message {
         overlay_message(&mut grid.cells, grid.size, &message.cells);
     }
-    if let Some(shown) = client.floats.shown() {
+    if let (None, Some(shown)) = (tree, client.floats.shown()) {
         overlay_float(&mut grid, &shown.panel, look);
     }
     let waiting = client.tx.frame_waiting();

@@ -6,6 +6,8 @@ use crate::floating::{Content, Ending, Float, Opener};
 use crate::model::ClientId;
 use crate::state::State;
 
+mod rows;
+
 /// The title on the tree's frame.
 const TREE_TITLE: &str = "choose-tree";
 /// The footer on the tree's frame.

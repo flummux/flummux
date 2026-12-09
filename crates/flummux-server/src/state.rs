@@ -199,6 +199,9 @@ pub(crate) struct State {
     /// The windows whose panes rang a bell since the last render, each once,
     /// with their sessions.
     rung: Vec<(SessionId, WindowId)>,
+    /// Whether a command ran or a session ended since the last render, so
+    /// every tree on show is drawn again, even when no session is dirty.
+    pub(crate) trees_stale: bool,
 }
 
 impl State {
@@ -242,6 +245,7 @@ impl State {
             listing_rows: MAX_LISTING_ROWS,
             buffers: Buffers::default(),
             rung: Vec::new(),
+            trees_stale: false,
         }
     }
 
@@ -297,6 +301,7 @@ impl State {
         grant: Option<Grant<'_>>,
     ) -> Result<Outcome, CommandError> {
         let audit = self.audit(actor, &cmd, grant.map(|grant| grant.by));
+        self.trees_stale = true;
         let result = self.tracking_focus(|state| state.execute(actor, cmd, grant));
         if let Some(audit) = audit {
             audit.log(&result);
@@ -457,6 +462,7 @@ impl State {
     /// because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
+        self.trees_stale = true;
         let mut unattached = Vec::new();
         for (&client, entry) in &mut self.clients {
             if entry.attached == Some(id) {

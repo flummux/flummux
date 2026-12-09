@@ -1,0 +1,255 @@
+//! Tests of drawing `choose-tree`'s tree.
+
+use flummux_protocol::{Attrs, CellWidth, Size};
+
+use crate::bindings::{Binding, parse_args};
+use crate::command::{Axis, Command};
+use crate::floating::tree::{Collapsed, Item, TreeView};
+use crate::model::{ClientId, PaneId, SessionId};
+use crate::outbox::OutboxReceiver;
+use crate::settings::ServerConfig;
+use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, human};
+use crate::testing::config_from;
+
+/// Client 1 viewing session `a` (`$0`) at `size`, run by `config`, with
+/// every pane running `sh`.
+fn viewing(config: ServerConfig, size: Size) -> (Harness, OutboxReceiver) {
+    let (h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
+    *h.foreground.lock().unwrap() = Some("sh".to_owned());
+    (h, rx)
+}
+
+/// Client 1 viewing session `a` (`$0`): `@0` split into `%0` and `%1`, and
+/// `@1` with `%2`; and session `b` (`$1`), `@2` with `%3`.
+fn two_sessions() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = viewing(config_from(""), Size::new(80, 24));
+    h.split(0, Axis::LeftRight, false);
+    h.new_window(0, false);
+    h.create(Some("b"));
+    h.settle();
+    (h, rx)
+}
+
+/// Opens a tree on client 1 as its person, from the command line
+/// `choose-tree` with `args`.
+fn open(h: &mut Harness, args: &[&str]) {
+    let args: Vec<String> = std::iter::once("choose-tree")
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect();
+    let Ok(Binding::ChooseTree(options)) = parse_args(&args) else {
+        panic!("{args:?} is a choose-tree");
+    };
+    let cmd = Command::ChooseTree {
+        client: ClientId(1),
+        options,
+    };
+    h.run(human(1), cmd).unwrap();
+}
+
+/// Selects `item` in client 1's tree, which is drawn again on the next
+/// frame.
+fn select(h: &mut Harness, item: Item) {
+    let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
+    entry.floats.shown_tree_mut().unwrap().view = TreeView::new(Collapsed::Nothing, item);
+    h.state.trees_stale = true;
+}
+
+/// The line on which client 1's tree has its selection.
+fn selected_at(h: &mut Harness) -> usize {
+    let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
+    entry.floats.shown_tree_mut().unwrap().view.selected_at()
+}
+
+/// The text of each body row of a full-screen box on `screen`, without
+/// trailing blanks.
+fn body(screen: &Painted) -> Vec<String> {
+    let cols = usize::from(screen.size.cols);
+    (1..screen.size.rows - 1)
+        .map(|row| {
+            let text: String = screen.row(row)[2..cols - 2].iter().map(|c| c.ch).collect();
+            text.trim_end().to_owned()
+        })
+        .collect()
+}
+
+/// Whether every body cell of body row `line` on `screen` is in reverse.
+fn reversed(screen: &Painted, line: usize) -> bool {
+    let cols = usize::from(screen.size.cols);
+    let row = u16::try_from(line + 1).unwrap();
+    screen.row(row)[2..cols - 2]
+        .iter()
+        .all(|cell| cell.attrs.contains(Attrs::REVERSE))
+}
+
+/// Opens a tree with `args` on `h` and paints it.
+fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
+    open(h, args);
+    let mut screen = Painted::new(h.state.clients[&ClientId(1)].size);
+    screen.take(rx, h);
+    screen
+}
+
+#[test]
+fn the_tree_lists_sessions_windows_and_panes() {
+    let (mut h, mut rx) = two_sessions();
+    let screen = painted(&mut h, &mut rx, &[]);
+    let lines = body(&screen);
+    assert_eq!(
+        lines[..9],
+        [
+            "(0) - a: 2 windows (attached)",
+            "(1) ├─> - 0: sh*",
+            "(2) │   ├─> 0: sh*",
+            "(3) │   └─> 1: sh",
+            "(4) └─> - 1: sh",
+            "(5)     └─> 0: sh*",
+            "(6) - b: 1 windows",
+            "(7) └─> - 0: sh*",
+            "(8)     └─> 0: sh*",
+        ]
+    );
+    assert!(lines[9..].iter().all(String::is_empty), "{lines:?}");
+}
+
+#[test]
+fn the_selected_line_is_reverse_across_the_width() {
+    let (mut h, mut rx) = two_sessions();
+    let screen = painted(&mut h, &mut rx, &[]);
+    assert!(reversed(&screen, 2), "the client's active pane, %0");
+    assert!(
+        !(0..9)
+            .filter(|&line| line != 2)
+            .any(|line| reversed(&screen, line))
+    );
+}
+
+#[test]
+fn simple_border_lines_draw_ascii_glyphs() {
+    let config = config_from("[options]\npane-border-lines = \"simple\"\n");
+    let (mut h, mut rx) = viewing(config, Size::new(80, 24));
+    h.split(0, Axis::LeftRight, false);
+    let lines = body(&painted(&mut h, &mut rx, &[]));
+    assert_eq!(lines[1], "(1) `-> - 0: sh*");
+    assert_eq!(lines[2], "(2)     |-> 0: sh*");
+    assert_eq!(lines[3], "(3)     `-> 1: sh");
+}
+
+#[test]
+fn a_new_window_shows_in_the_open_tree() {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    assert_eq!(body(&screen)[3], "");
+    h.new_window(0, false);
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[3], "(3) └─> - 1: sh");
+    assert!(reversed(&screen, 2), "the selection stays on %0");
+}
+
+#[test]
+fn a_renamed_session_elsewhere_shows_in_the_open_tree() {
+    let (mut h, mut rx) = two_sessions();
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    let rename = Command::RenameSession {
+        session: SessionId(1),
+        name: "c".to_owned(),
+    };
+    h.run(human(1), rename).unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(body(&screen)[6], "(6) - c: 1 windows");
+}
+
+#[test]
+fn a_killed_selected_item_moves_the_selection() {
+    let (mut h, mut rx) = two_sessions();
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    select(&mut h, Item::Pane(PaneId(1)));
+    screen.take(&mut rx, &mut h);
+    h.run(human(1), Command::KillPane { pane: PaneId(1) })
+        .unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(selected_at(&mut h), 3, "the same line, now @1's");
+    assert!(reversed(&screen, 3));
+    select(&mut h, Item::Pane(PaneId(3)));
+    screen.take(&mut rx, &mut h);
+    h.run(
+        human(1),
+        Command::KillSession {
+            session: SessionId(1),
+        },
+    )
+    .unwrap();
+    screen.take(&mut rx, &mut h);
+    assert_eq!(selected_at(&mut h), 4, "the last line, %2's");
+    assert_eq!(body(&screen)[4], "(4)     └─> 0: sh*");
+    assert!(reversed(&screen, 4));
+}
+
+#[test]
+fn the_tree_scrolls_to_the_selection() {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 10));
+    for _ in 0..29 {
+        h.new_window(0, false);
+    }
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    assert!(body(&screen)[0].starts_with("(0)   - a: 30 windows"));
+    select(&mut h, Item::Pane(PaneId(29)));
+    screen.take(&mut rx, &mut h);
+    let lines = body(&screen);
+    assert_eq!(lines[7], "          └─> 0: sh*", "{lines:?}");
+    assert!(reversed(&screen, 7));
+}
+
+#[test]
+fn a_format_error_shows_in_its_row() {
+    let config = config_from("[user-options]\nloop = \"#{E:@loop}\"\n");
+    let (mut h, mut rx) = viewing(config, Size::new(80, 24));
+    let lines = body(&painted(
+        &mut h,
+        &mut rx,
+        &["-F", "#{?pane_format,#{E:@loop},ok}"],
+    ));
+    assert_eq!(
+        lines[..3],
+        [
+            "(0) - a: ok",
+            "(1) └─> - 0: ok",
+            "(2)     └─> 0: E: expansions nested more than 8 deep",
+        ]
+    );
+}
+
+#[test]
+fn control_characters_in_a_name_draw_as_spaces() {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
+    *h.foreground.lock().unwrap() = Some("a\x1b[31mb\x07".to_owned());
+    let screen = painted(&mut h, &mut rx, &[]);
+    assert!(screen.cells.iter().all(|cell| !cell.ch.is_control()));
+    assert_eq!(body(&screen)[2], "(2)     └─> 0: a [31mb *");
+}
+
+#[test]
+fn a_narrow_screen_cuts_a_line_without_splitting_a_wide_character() {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(16, 5));
+    let rename = Command::RenameSession {
+        session: SessionId(0),
+        name: "x日本語".to_owned(),
+    };
+    h.run(human(1), rename).unwrap();
+    let screen = painted(&mut h, &mut rx, &[]);
+    let row = screen.row(1);
+    let wide = row.iter().filter(|c| c.width == CellWidth::Wide).count();
+    assert_eq!(wide, 2, "日 and 本 fit; 語 does not");
+    assert_ne!(row[13].width, CellWidth::Wide);
+}
+
+#[test]
+fn a_message_shows_over_the_tree() {
+    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
+    let mut screen = painted(&mut h, &mut rx, &[]);
+    h.state
+        .display_message(ClientId(1), "hello".to_owned())
+        .unwrap();
+    screen.take(&mut rx, &mut h);
+    assert!(screen.row_text(23).starts_with("hello"));
+}

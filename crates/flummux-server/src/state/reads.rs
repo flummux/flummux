@@ -229,7 +229,7 @@ impl State {
     }
 
     /// Every session, ordered by name.
-    fn sessions_by_name(&self) -> Vec<&Session> {
+    pub(in crate::state) fn sessions_by_name(&self) -> Vec<&Session> {
         let mut sessions: Vec<&Session> = self.sessions.values().collect();
         sessions.sort_by(|a, b| a.name.cmp(&b.name));
         sessions
@@ -237,7 +237,7 @@ impl State {
 
     /// How many clients are attached to each session that has any, in one
     /// pass over the clients.
-    fn attached_counts(&self) -> HashMap<SessionId, usize> {
+    pub(in crate::state) fn attached_counts(&self) -> HashMap<SessionId, usize> {
         let mut counts = HashMap::new();
         for session in self.clients.values().filter_map(|client| client.attached) {
             *counts.entry(session).or_insert(0) += 1;
@@ -248,7 +248,7 @@ impl State {
 
 /// `session`, whose attached clients `attached` counts, as a listing
 /// describes it.
-fn session_row(session: &Session, attached: &HashMap<SessionId, usize>) -> SessionRow {
+pub(in crate::state) fn session_row(session: &Session, attached: &HashMap<SessionId, usize>) -> SessionRow {
     SessionRow {
         id: session.id,
         name: session.name.clone(),
@@ -258,7 +258,7 @@ fn session_row(session: &Session, attached: &HashMap<SessionId, usize>) -> Sessi
 }
 
 /// The windows of `session`, ordered by index.
-fn by_index(session: &Session) -> impl Iterator<Item = &Window> {
+pub(in crate::state) fn by_index(session: &Session) -> impl Iterator<Item = &Window> {
     let mut windows: Vec<&Window> = session.windows.values().collect();
     windows.sort_by_key(|window| window.index);
     windows.into_iter()
@@ -266,7 +266,7 @@ fn by_index(session: &Session) -> impl Iterator<Item = &Window> {
 
 /// `window`, of `session` whose row is `session_row`, as a listing describes
 /// it.
-fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> WindowRow {
+pub(in crate::state) fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> WindowRow {
     WindowRow {
         session: session_row.clone(),
         id: window.id,
@@ -283,7 +283,7 @@ fn window_row(session_row: &SessionRow, session: &Session, window: &Window) -> W
 /// The panes of `window`, whose row is `window_row`, in layout order and
 /// numbered from `base`, or only the pane `only` when there is one, with the
 /// costly `fields` filled in.
-fn pane_rows(
+pub(in crate::state) fn pane_rows(
     window_row: &WindowRow,
     window: &Window,
     base: u32,

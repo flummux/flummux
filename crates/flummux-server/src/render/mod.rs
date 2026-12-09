@@ -30,7 +30,7 @@ pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
 pub(crate) use style::{StyleWord, apply_style, parse_style_words};
-pub(crate) use tree::Glyphs;
+pub(crate) use tree::{Glyphs, line_cells};
 
 /// A client-sized picture of what that client's terminal should show.
 ///
