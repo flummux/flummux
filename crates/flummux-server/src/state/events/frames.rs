@@ -202,11 +202,12 @@ impl State {
 /// Composes `view` for `client`, with the pane `numbers` over the window in
 /// the colours `picker` gives, then fits the window to the client's window
 /// area, puts `bar` on its row when the client's terminal has room for it,
-/// draws over it `tree`, the tree on its screen laid out for this frame, if
-/// it shows one, then the client's own message and any other floating box,
-/// and offers it the difference from its last frame. A message takes the
-/// bar's row while there is one, else the last; it is drawn over a tree, so
-/// a message shows while the tree is up, and under any other box.
+/// draws over it `tree`, the tree on its screen laid out for this frame in
+/// the rows the bar leaves, if it shows one, then the client's own message
+/// and any other floating box, and offers it the difference from its last
+/// frame. A message takes the bar's row while there is one, else the last;
+/// it is drawn over a tree, so a message shows while the tree is up, and
+/// under any other box.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
@@ -234,12 +235,10 @@ fn send_frame(
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
     }
-    match (bar.is_some(), bar_at, message) {
-        (true, Some(row), Some(message)) => {
-            overlay_message_at(&mut grid.cells, grid.size, row, message);
-        }
-        (_, _, Some(message)) => overlay_message(&mut grid.cells, grid.size, message),
-        (_, _, None) => {}
+    match (bar_at, message) {
+        (Some(row), Some(message)) => overlay_message_at(&mut grid.cells, grid.size, row, message),
+        (None, Some(message)) => overlay_message(&mut grid.cells, grid.size, message),
+        (_, None) => {}
     }
     if let (None, Some(shown)) = (tree, client.floats.shown()) {
         overlay_float(&mut grid, &shown.panel, look);

@@ -502,9 +502,13 @@ each key before the next is decoded.
 
 `choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
 a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
-client's screen rather than being centred, with the message row drawn over its
-bottom edge, and is never displaced from a full queue: a new tree on a client
-replaces the one it has. It keeps the queue, the paste rule, the forced
+client's screen rather than being centred, but for the status bar's row, as
+tmux's tree fills a pane and leaves its status line: the bar stays in sight
+and keeps ticking, and the 12x3 minimum counts the rows the bar leaves. A
+message shows on the bar's row, or with the bar off on the bottom row, drawn
+over the tree's bottom edge. Centred boxes stay centred on the whole terminal.
+A tree is never displaced from a full queue: a new tree on a client replaces
+the one it has. It keeps the queue, the paste rule, the forced
 bracketed paste, the close on detach or session loss and the resize handling
 of every box, and closes with a message when the screen is too small for it.
 While it is the box on screen, the client's decoder runs in keys-only mode

@@ -117,6 +117,49 @@ fn too_small_a_screen_closes_the_tree_with_a_message() {
 }
 
 #[test]
+fn the_bar_s_row_counts_against_the_tree_s_smallest_screen() {
+    let bar_on = || config_from("[options]\nstatus = \"on\"\n");
+    let (mut h, _rx) = Harness::viewing_configured(bar_on(), INPUT_BACKLOG, Size::new(12, 3));
+    choose(&mut h, human(1)).unwrap();
+    assert_eq!(trees(&h), 0, "the bar leaves 12x2");
+    assert_eq!(row_message(&h).as_deref(), Some(TOO_SMALL));
+    let (mut h, _rx) = Harness::viewing_configured(bar_on(), INPUT_BACKLOG, Size::new(12, 4));
+    choose(&mut h, human(1)).unwrap();
+    assert_eq!(trees(&h), 1, "the bar leaves 12x3");
+}
+
+/// Where client 1's tree is laid out.
+fn tree_rect(h: &Harness) -> Rect {
+    h.state.clients[&ClientId(1)]
+        .floats
+        .shown()
+        .unwrap()
+        .panel
+        .rect
+}
+
+#[test]
+fn a_reload_that_moves_the_bar_lays_the_tree_out_again_in_the_rows_it_leaves() {
+    let (mut h, _rx) = tree_on_one_pane();
+    let rows = |row, rows| Rect {
+        col: 0,
+        row,
+        cols: 80,
+        rows,
+    };
+    assert_eq!(tree_rect(&h), rows(0, 24));
+    h.state
+        .apply_config(config_from("[options]\nstatus-position = \"top\"\n"));
+    assert_eq!(tree_rect(&h), rows(1, 23));
+    h.state
+        .apply_config(config_from("[options]\nstatus-position = \"bottom\"\n"));
+    assert_eq!(tree_rect(&h), rows(0, 23));
+    h.state
+        .apply_config(config_from("[options]\nstatus = \"off\"\n"));
+    assert_eq!(tree_rect(&h), rows(0, 24));
+}
+
+#[test]
 fn shrinking_under_the_tree_closes_it() {
     let (mut h, _rx) = tree_on_one_pane();
     h.resize(1, Size::new(80, 2)).unwrap();

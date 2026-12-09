@@ -1,10 +1,13 @@
 //! A client's floating boxes: opening them, ending them, and telling each
 //! box's opener how it ended.
 
+use flummux_config::StatusPosition;
 use flummux_protocol::Size;
 
-use crate::floating::{Ended, Ending, Float, Floats, Opener};
+use crate::floating::{Ended, Ending, Float, Floats, Opener, Screen};
+use crate::layout::Rect;
 use crate::model::ClientId;
+use crate::render::{bar_row, window_area};
 use crate::state::State;
 
 impl State {
@@ -12,7 +15,7 @@ impl State {
     /// client that is unknown or attached to no session cannot see it, so
     /// the box ends [`Ending::Gone`].
     pub(crate) fn open_float(&mut self, client: ClientId, float: Float) {
-        let now = self.clock.now();
+        let (now, position) = (self.clock.now(), self.config.status.position);
         let Some(entry) = self
             .clients
             .get_mut(&client)
@@ -22,7 +25,9 @@ impl State {
             return;
         };
         let was_showing = entry.floats.shown().is_some();
-        let ended = entry.floats.open(float, entry.size, now);
+        let ended = entry
+            .floats
+            .open(float, screen_of(entry.size, position), now);
         let shows = entry.floats.shown().is_some();
         self.floats_changed(client, ended, shows && !was_showing);
     }
@@ -48,14 +53,14 @@ impl State {
         self.with_floats(client, |floats, _| floats.close_all());
     }
 
-    /// Lays `client`'s box out again for its new size, ending it when it no
-    /// longer fits.
+    /// Lays `client`'s box out again for its new size or status bar, ending
+    /// it when it no longer fits.
     pub(in crate::state) fn resize_floats(&mut self, client: ClientId) {
-        let now = self.clock.now();
+        let (now, position) = (self.clock.now(), self.config.status.position);
         let Some(entry) = self.clients.get_mut(&client) else {
             return;
         };
-        let ended = entry.floats.resize(entry.size, now);
+        let ended = entry.floats.resize(screen_of(entry.size, position), now);
         let shows = entry.floats.shown().is_some();
         self.floats_changed(client, ended, shows);
     }
@@ -68,13 +73,14 @@ impl State {
         self.with_floats(client, |floats, size| floats.withdraw(wanted, size, now));
     }
 
-    /// Runs `change` on `client`'s boxes and its size, then hands back what
-    /// ended. Nothing for an unknown client.
-    fn with_floats(&mut self, client: ClientId, change: impl FnOnce(&mut Floats, Size) -> Ended) {
+    /// Runs `change` on `client`'s boxes and its screen, then hands back
+    /// what ended. Nothing for an unknown client.
+    fn with_floats(&mut self, client: ClientId, change: impl FnOnce(&mut Floats, Screen) -> Ended) {
+        let position = self.config.status.position;
         let Some(entry) = self.clients.get_mut(&client) else {
             return;
         };
-        let ended = change(&mut entry.floats, entry.size);
+        let ended = change(&mut entry.floats, screen_of(entry.size, position));
         self.floats_changed(client, ended, false);
     }
 
@@ -120,6 +126,21 @@ impl State {
             .get(&client)
             .map(|entry| entry.floats.iter().collect())
             .unwrap_or_default()
+    }
+}
+
+/// A client's terminal of `size` with the status bar at `position`, as its
+/// boxes are laid out on it.
+fn screen_of(size: Size, position: Option<StatusPosition>) -> Screen {
+    let window = window_area(size, position);
+    Screen {
+        size,
+        window: Rect {
+            col: 0,
+            row: u16::from(bar_row(size, position) == Some(0)),
+            cols: window.cols,
+            rows: window.rows,
+        },
     }
 }
 
