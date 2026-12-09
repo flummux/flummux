@@ -24,6 +24,9 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
+    /// Whether `actions` holds anything typed, recorded as each is added so
+    /// that asking costs nothing however many reports came before.
+    typed_actions: bool,
     /// Whether a key was decoded whose binding can switch the key table, so
     /// that what follows it must be decoded after it has run.
     stop: bool,
@@ -39,6 +42,7 @@ impl<'a> Output<'a> {
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
+            typed_actions: false,
             stop: false,
         }
     }
@@ -53,6 +57,7 @@ impl<'a> Output<'a> {
 
     pub(super) fn key(&mut self, key: Key, table: TableId) {
         self.flush();
+        self.typed_actions = true;
         self.stop |= self.keys.changes_table(table, &key);
         self.actions.push(InputAction::Key { key, table });
     }
@@ -75,12 +80,13 @@ impl<'a> Output<'a> {
     /// Whether anything typed was decoded so far: anything but a mouse or
     /// focus report.
     pub(super) fn typed(&self) -> bool {
-        !self.forward.is_empty()
-            || !self.paste.is_empty()
-            || self.actions.iter().any(InputAction::is_typed)
+        !self.forward.is_empty() || !self.paste.is_empty() || self.typed_actions
     }
 
     pub(super) fn flush(&mut self) {
+        if !self.forward.is_empty() || !self.paste.is_empty() {
+            self.typed_actions = true;
+        }
         if !self.forward.is_empty() {
             self.actions
                 .push(InputAction::Forward(std::mem::take(&mut self.forward)));
@@ -98,3 +104,6 @@ impl<'a> Output<'a> {
         self.actions
     }
 }
+
+#[cfg(test)]
+mod tests;
