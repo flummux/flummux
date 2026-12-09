@@ -403,3 +403,63 @@ fn rect_changes_toggle_on_and_off() {
     assert!(rect(RectChange::On));
     assert!(!rect(RectChange::Off));
 }
+
+/// A line that fills a 20-column copy, and a line after it.
+const FULL_LINE: &[u8] = b"abcdefghijklmnopqrst\r\nnext";
+
+#[test]
+fn emacs_selects_the_last_character_of_a_full_line() {
+    let emacs = ctx(3, ModeKeys::Emacs);
+    let moves: [fn(&mut CopyMode, &Ctx<'_>); 3] = [
+        |c, k| c.motion(Motion::EndOfLine, k),
+        |c, k| c.motion(Motion::NextWordEnd, k),
+        |c, k| {
+            for _ in 0..20 {
+                c.motion(Motion::CursorRight, k);
+            }
+        },
+    ];
+    for (i, end) in moves.into_iter().enumerate() {
+        let mut c = copy_of(20, 3, 0, FULL_LINE);
+        c.motion(Motion::HistoryTop, &emacs);
+        c.begin_selection();
+        end(&mut c, &emacs);
+        assert_eq!(c.cursor(), Pos { line: 0, col: 20 }, "move {i}");
+        let text = c.selection_text(ModeKeys::Emacs, MAX);
+        assert_eq!(text, "abcdefghijklmnopqrst", "move {i}");
+    }
+    let mut c = copy_of(20, 3, 0, FULL_LINE);
+    c.motion(Motion::HistoryTop, &emacs);
+    c.select_word(&emacs);
+    assert_eq!(
+        c.selection_text(ModeKeys::Emacs, MAX),
+        "abcdefghijklmnopqrst"
+    );
+    c.motion(Motion::CursorRight, &emacs);
+    assert_eq!(c.cursor(), Pos { line: 1, col: 0 });
+}
+
+#[test]
+fn an_emacs_cursor_past_a_full_line_is_drawn_on_its_last_column() {
+    let mut c = copy_of(20, 3, 0, FULL_LINE);
+    let emacs = ctx(3, ModeKeys::Emacs);
+    c.motion(Motion::HistoryTop, &emacs);
+    c.motion(Motion::EndOfLine, &emacs);
+    let snapshot = c.snapshot(
+        Size::new(20, 3),
+        TermModes::default(),
+        &Look::default().mode,
+        ModeKeys::Emacs,
+    );
+    let cursor = snapshot.cursor;
+    assert_eq!((cursor.row, cursor.col, cursor.visible), (0, 19, true));
+}
+
+#[test]
+fn an_emacs_cursor_stays_within_a_row_that_wraps() {
+    let mut c = copy_of(10, 3, 0, b"aaaaaaaaaabb");
+    let emacs = ctx(3, ModeKeys::Emacs);
+    c.motion(Motion::HistoryTop, &emacs);
+    c.move_to(Pos { line: 0, col: 10 }, &emacs);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 9 });
+}

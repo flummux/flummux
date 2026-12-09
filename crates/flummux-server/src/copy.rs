@@ -152,7 +152,8 @@ impl CopyMode {
 
     /// The view as a pane of `size` shows it: each row cut or padded to the
     /// pane's width, the selection under `keys` drawn in `style`, and the
-    /// cursor, drawn only where the pane shows it.
+    /// cursor, drawn only where the pane shows it. A cursor resting past
+    /// the copy's last column is drawn on that column.
     pub(crate) fn snapshot(
         &self,
         size: Size,
@@ -180,13 +181,14 @@ impl CopyMode {
         let row = self.cursor.line.checked_sub(self.top);
         let row = row.and_then(|row| u16::try_from(row).ok());
         let row = row.filter(|&row| row < size.rows);
+        let col = self.cursor.col.min(self.lines.cols().saturating_sub(1));
         Snapshot {
             size,
             cells,
             cursor: Cursor {
                 row: row.unwrap_or(0),
-                col: self.cursor.col,
-                visible: row.is_some() && self.cursor.col < size.cols,
+                col,
+                visible: row.is_some() && col < size.cols,
             },
             modes,
         }
@@ -232,15 +234,18 @@ impl CopyMode {
     }
 
     /// The last column the cursor may rest on in `line`: on the last
-    /// character under vi keys, one past it under emacs keys, and never
-    /// past the copy's last column.
+    /// character under vi keys, one past it under emacs keys. Past the
+    /// copy's last column only under emacs keys on a line its text fills
+    /// that does not wrap, so the line's last character can be selected:
+    /// on a row that wraps, the next row's start is that place.
     fn last_col(&self, line: usize, keys: ModeKeys) -> u16 {
         let len = self.text_len(line);
-        let last = match keys {
+        let cols = self.lines.cols();
+        match keys {
             ModeKeys::Vi => len.saturating_sub(1),
-            ModeKeys::Emacs => len,
-        };
-        last.min(self.lines.cols().saturating_sub(1))
+            ModeKeys::Emacs if self.lines.wraps(line) => len.min(cols.saturating_sub(1)),
+            ModeKeys::Emacs => len.min(cols),
+        }
     }
 
     /// `col` moved off the right half of a wide character onto its left.
