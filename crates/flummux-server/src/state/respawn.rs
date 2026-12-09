@@ -206,11 +206,18 @@ mod tests {
         (spec.argv, spec.cwd)
     }
 
-    #[test]
-    fn respawning_a_dead_pane_runs_its_command_again() {
-        let (mut h, _rx) = viewing_remaining("on", "");
+    /// A client viewing `%0`, whose program wrote `old` and exited, kept
+    /// by `remain-on-exit`.
+    fn dead_p0() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_remaining("on", "");
         h.state.pane_output(P0, b"old");
         assert!(!h.state.process_exited(P0, PaneExit::Status(1)));
+        (h, rx)
+    }
+
+    #[test]
+    fn respawning_a_dead_pane_runs_its_command_again() {
+        let (mut h, _rx) = dead_p0();
         let respawned = h.run(human(1), respawn(P0, false));
         assert_eq!(respawned.ok(), Some(Outcome::PaneRespawned { pane: P0 }));
         assert_eq!(spawns(&h), 2);
@@ -225,9 +232,7 @@ mod tests {
 
     #[test]
     fn respawning_a_pane_in_copy_mode_ends_copy_mode() {
-        let (mut h, _rx) = viewing_remaining("on", "");
-        h.state.pane_output(P0, b"old");
-        assert!(!h.state.process_exited(P0, PaneExit::Status(1)));
+        let (mut h, _rx) = dead_p0();
         let enter = Command::EnterCopyMode {
             pane: P0,
             page_up: false,

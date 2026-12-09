@@ -40,12 +40,18 @@ fn the_prefix_still_wins_in_a_copy_base() {
     assert_eq!(in_vi().feed(b"\x02c", t0(), &keys()), [key("c")]);
 }
 
+/// A decoder in `copy-mode-vi` after a lone Escape, held for
+/// `escape-time`, ended as a key at 20 ms.
+fn after_escape(keys: &KeyTable) -> PrefixDecoder {
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b", t0(), keys), []);
+    assert_eq!(d.expire(ms(20), keys), [key_in("Escape", VI)]);
+    d
+}
+
 #[test]
 fn a_held_escape_is_a_key_of_the_base() {
-    let keys = keys();
-    let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
+    after_escape(&keys());
 }
 
 #[test]
@@ -120,9 +126,7 @@ fn a_key_begun_before_the_base_changes_ends_in_the_table_it_began_in() {
 #[test]
 fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
     let keys = keys();
-    let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
+    let mut d = after_escape(&keys);
     assert_eq!(d.feed(b"[z", ms(21), &keys), [], "nothing reaches the pane");
 
     let keys = key_table(
@@ -131,8 +135,9 @@ fn the_rest_of_a_broken_start_bracket_is_read_as_keys_of_a_copy_base() {
         10,
         &[(Table::CopyModeVi, "[", "send -X cursor-up", false)],
     );
-    let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b", t0(), &keys), []);
-    assert_eq!(d.expire(ms(20), &keys), [key_in("Escape", VI)]);
-    assert_eq!(d.feed(b"[j", ms(21), &keys), [key_in("[", VI), key_in("j", VI)]);
+    let mut d = after_escape(&keys);
+    assert_eq!(
+        d.feed(b"[j", ms(21), &keys),
+        [key_in("[", VI), key_in("j", VI)]
+    );
 }
