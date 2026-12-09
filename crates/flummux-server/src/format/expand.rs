@@ -27,7 +27,8 @@ pub(crate) struct Span {
 /// What an expansion may still spend.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
-    /// Steps: each node visited is one.
+    /// Steps: each node visited, each condition tested and each operand
+    /// judged is one.
     pub(super) steps: usize,
     /// Bytes written to a sink.
     pub(super) bytes: usize,
@@ -169,11 +170,7 @@ impl Evaluator<'_> {
     /// Expands `nodes` into `sink`.
     fn run(&mut self, nodes: &[Node], sink: &mut dyn Sink) -> Result<(), ExpandError> {
         for node in nodes {
-            self.left.steps = self
-                .left
-                .steps
-                .checked_sub(1)
-                .ok_or(ExpandError::TooManySteps)?;
+            self.step()?;
             match node {
                 Node::Literal(text) => {
                     let written = sink.literal(text);
@@ -239,6 +236,7 @@ impl Evaluator<'_> {
         sink: &mut dyn Sink,
     ) -> Result<(), ExpandError> {
         for (condition, value) in arms {
+            self.step()?;
             if self.holds(condition)? {
                 return self.run(value, sink);
             }
@@ -298,6 +296,7 @@ impl Evaluator<'_> {
     /// operands are expanded in order, up to the first that decides.
     fn first(&mut self, operands: &[Vec<Node>], wanted: bool) -> Result<bool, ExpandError> {
         for operand in operands {
+            self.step()?;
             if self.truth(operand)? == wanted {
                 return Ok(wanted);
             }
@@ -335,6 +334,16 @@ impl Evaluator<'_> {
             None => 0,
         };
         self.spend(written)
+    }
+
+    /// Counts one step against the bound.
+    fn step(&mut self) -> Result<(), ExpandError> {
+        self.left.steps = self
+            .left
+            .steps
+            .checked_sub(1)
+            .ok_or(ExpandError::TooManySteps)?;
+        Ok(())
     }
 
     /// Counts `bytes` written against the bound.
@@ -390,16 +399,17 @@ mod tests {
     use crate::format::parse::{Rules, parse_nodes};
     use crate::format::{Scope, UserOptions};
 
-    #[test]
-    fn every_node_costs_a_step() {
+    /// The expansion of `text`, parsed for panes, against the sample row
+    /// and no user options, with `steps` steps to spend.
+    fn within(text: &str, steps: usize) -> Result<String, ExpandError> {
         let rules = Rules {
             scope: Scope::Pane,
             command: "x",
         };
-        let nodes = parse_nodes("#S#S#S#S", rules, 0).unwrap();
+        let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();
         let limits = Limits {
-            steps: 3,
+            steps,
             bytes: Limits::DEFAULT.bytes,
         };
         let sink = &mut TextSink {
@@ -407,42 +417,29 @@ mod tests {
             escape: true,
         };
         let (row, user) = (super::super::tests::sample(), UserOptions::default());
-        assert_eq!(
-            expand(
-                &nodes,
-                &Context {
-                    row: &row,
-                    user: &user
-                },
-                limits,
-                sink
-            ),
-            Err(ExpandError::TooManySteps)
-        );
-    }
-
-    #[test]
-    fn only_the_chosen_branch_costs_steps() {
-        let rules = Rules {
-            scope: Scope::Pane,
-            command: "x",
-        };
-        let nodes = parse_nodes("#{?pane_active,x,#S#S#S#S#S}", rules, 0).unwrap();
-        let mut out = String::new();
-        let limits = Limits {
-            steps: 4,
-            bytes: Limits::DEFAULT.bytes,
-        };
-        let (row, user) = (super::super::tests::sample(), UserOptions::default());
-        let sink = &mut TextSink {
-            out: &mut out,
-            escape: true,
-        };
         let ctx = Context {
             row: &row,
             user: &user,
         };
-        assert_eq!(expand(&nodes, &ctx, limits, sink), Ok(()));
-        assert_eq!(out, "x");
+        expand(&nodes, &ctx, limits, sink)?;
+        Ok(out)
+    }
+
+    #[test]
+    fn every_node_costs_a_step() {
+        assert_eq!(within("#S#S#S#S", 3), Err(ExpandError::TooManySteps));
+    }
+
+    #[test]
+    fn only_the_chosen_branch_costs_steps() {
+        assert_eq!(within("#{?pane_active,x,#S#S#S#S#S}", 4), Ok("x".into()));
+    }
+
+    #[test]
+    fn every_condition_tested_and_operand_judged_costs_a_step() {
+        assert_eq!(within("#{||:,,,,}", 6), Ok("0".into()));
+        assert_eq!(within("#{||:,,,,}", 5), Err(ExpandError::TooManySteps));
+        assert_eq!(within("#{?@x,,@x,,@x,}", 4), Ok(String::new()));
+        assert_eq!(within("#{?@x,,@x,,@x,}", 3), Err(ExpandError::TooManySteps));
     }
 }

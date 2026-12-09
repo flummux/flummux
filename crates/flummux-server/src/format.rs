@@ -40,11 +40,11 @@
 //! up only then.
 //!
 //! An expansion is bounded, so a hostile format cannot hold the state task:
-//! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits
-//! is one) and writes at most [`MAX_EXPANDED_BYTES`] bytes, operands
-//! included, or fails whole with an [`ExpandError`] and writes nothing. A
-//! format is at most [`MAX_FORMAT_BYTES`] long and nests at most
-//! [`MAX_NESTING`] deep.
+//! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits,
+//! each condition it tests and each operand it judges is one) and writes at
+//! most [`MAX_EXPANDED_BYTES`] bytes, operands included, or fails whole with
+//! an [`ExpandError`] and writes nothing. A format is at most
+//! [`MAX_FORMAT_BYTES`] long and nests at most [`MAX_NESTING`] deep.
 //!
 //! A value is only ever text: it is never read as a format or a style, so a
 //! program that sets its pane's title cannot restyle or rewrite what shows
@@ -91,8 +91,8 @@ pub(crate) const MAX_FORMAT_BYTES: usize = 1024;
 /// The deepest a construct may sit inside others.
 const MAX_NESTING: usize = 16;
 
-/// The most steps one expansion takes: each piece of the format it visits
-/// is one.
+/// The most steps one expansion takes: each piece of the format it visits,
+/// each condition it tests and each operand it judges is one.
 pub(crate) const MAX_STEPS: usize = 16_384;
 
 /// The most bytes one expansion writes.
