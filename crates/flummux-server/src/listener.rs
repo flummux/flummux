@@ -21,8 +21,10 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::event_loop::{
-    INBOX, OUTBOX, Pending, PendingGuard, StateMsg, pty_state, run_state, tick_while_animating,
+    INBOX, OUTBOX, Outlet, Pending, PendingGuard, StateMsg, pty_state, run_state,
+    tick_while_animating,
 };
+use crate::job::{RunsStop, runs};
 use crate::model::ClientId;
 use crate::outbox::{self, OutboxReceiver};
 use crate::pty::TEARDOWN_GRACE;
@@ -35,8 +37,8 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long to pause after a failed `accept`.
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 /// How long a stopping server waits, all told, for its connections to write
-/// their last messages and its panes' processes to be reaped. Both waits run
-/// together against it. Bounded so a stuck peer or a process that cannot be
+/// their last messages, its panes' processes to be reaped and its status
+/// commands to be stopped. The waits run together against it. Bounded so a stuck peer or a process that cannot be
 /// killed cannot keep a dead server alive; longer than [`TEARDOWN_GRACE`], so
 /// a pane that ignores the hang-up is still killed in time.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -100,8 +102,8 @@ pub enum ServeError {
 
 /// Runs a server on `opts.paths` until no sessions or clients remain, until
 /// SIGTERM or SIGINT, or until a kill-server. SIGHUP is ignored. Before returning it waits, for
-/// at most 2 s in all, for its clients to be told and its panes' processes to
-/// be reaped.
+/// at most 2 s in all, for its clients to be told, its panes' processes to
+/// be reaped and its status commands' process groups to be killed.
 ///
 /// Only one server runs per set of paths: the lock file decides which, and
 /// only its holder touches the socket.
@@ -154,8 +156,13 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
     let pending = Pending::default();
     let (live, drained) = mpsc::channel(1);
+    let (stop_runs, runs) = runs();
+    let outlet = Outlet {
+        inbox: inbox.downgrade(),
+        runs,
+    };
     tokio::select! {
-        () = run_state(state, rx, pending.clone(), animating, inbox.downgrade()) => {}
+        () = run_state(state, rx, pending.clone(), animating, outlet) => {}
         () = accept_loop(&listener, inbox, &pending, &live) => {}
     }
     signals.abort();
@@ -165,7 +172,8 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
     tokio::join!(
         drain(live, drained, deadline),
-        panes_reaped(panes, deadline)
+        panes_reaped(panes, deadline),
+        status_runs_stopped(stop_runs, deadline)
     );
     tracing::info!("server finished");
     Ok(ServeOutcome::Finished)
@@ -193,6 +201,16 @@ async fn drain(live: mpsc::Sender<()>, drained: mpsc::Receiver<()>, deadline: In
 async fn panes_reaped(panes: mpsc::Receiver<()>, deadline: Instant) {
     if !ended_by(panes, deadline).await {
         tracing::warn!("pane processes still running after the shutdown grace period");
+    }
+}
+
+/// Stops the status runs, and waits until `deadline` at most for each one to
+/// have ended, its process group killed. The runtime drops the tasks of a
+/// server that has stopped without waiting for them, so a run still going
+/// when the process exited would leave its group running.
+async fn status_runs_stopped(stop: RunsStop, deadline: Instant) {
+    if !stop.stop_by(deadline).await {
+        tracing::warn!("status commands still running after the shutdown grace period");
     }
 }
 

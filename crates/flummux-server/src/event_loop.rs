@@ -176,9 +176,8 @@ enum Flow {
 /// registrations already in the inbox, since those clients are about to
 /// appear in the state.
 ///
-/// `inbox` is where the results of [`Effect`](crate::state::Effect)s are
-/// posted. It is weak, so work still running off the state task (a load, a
-/// pane's start) cannot keep the loop's own channel open.
+/// `outlet` is where the results of [`Effect`](crate::state::Effect)s are
+/// posted, and what the status runs they start watch to know when to stop.
 ///
 /// Messages are handled in batches: the first one that arrives, then those
 /// already queued behind it, until a frame is due or a deadline is (see
@@ -202,7 +201,7 @@ pub(crate) async fn run_state(
     mut rx: mpsc::Receiver<StateMsg>,
     pending: Pending,
     animating: watch::Sender<bool>,
-    inbox: mpsc::WeakSender<StateMsg>,
+    outlet: Outlet,
 ) {
     // Remembered across wake-ups: a removal emptied the state, and the server
     // is waiting for pending connections to decide whether to exit.
@@ -213,15 +212,15 @@ pub(crate) async fn run_state(
         let mut flow = match msg {
             // `drain_queued` takes this turn, so that a message comes next.
             StateMsg::Turn => Flow::Continue,
-            msg => handle_one(&mut state, msg, &inbox),
+            msg => handle_one(&mut state, msg, &outlet),
         };
         if flow != Flow::Stop && !deadline {
-            flow = flow.max(drain_queued(&mut state, &mut rx, &inbox, started));
+            flow = flow.max(drain_queued(&mut state, &mut rx, &outlet, started));
         }
         if render(&mut state, flow, &mut candidate) == Flow::Stop {
             return;
         }
-        if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate, &inbox) {
+        if candidate && may_exit(&mut state, &mut rx, &pending, &mut candidate, &outlet) {
             return;
         }
         let now = state.is_animating();
@@ -302,20 +301,15 @@ pub(crate) async fn tick_while_animating(
 
 /// Handles one message, starts the work it queued, and renders. Sets
 /// `candidate` if it emptied the state.
-fn apply(
-    state: &mut State,
-    msg: StateMsg,
-    candidate: &mut bool,
-    inbox: &mpsc::WeakSender<StateMsg>,
-) -> Flow {
-    let flow = handle_one(state, msg, inbox);
+fn apply(state: &mut State, msg: StateMsg, candidate: &mut bool, outlet: &Outlet) -> Flow {
+    let flow = handle_one(state, msg, outlet);
     render(state, flow, candidate)
 }
 
 /// Handles one message and starts the work it queued, without rendering.
-fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMsg>) -> Flow {
+fn handle_one(state: &mut State, msg: StateMsg, outlet: &Outlet) -> Flow {
     let flow = state.handle(msg);
-    run_effects(state, inbox);
+    run_effects(state, outlet);
     flow
 }
 
@@ -333,7 +327,7 @@ fn handle_one(state: &mut State, msg: StateMsg, inbox: &mpsc::WeakSender<StateMs
 fn drain_queued(
     state: &mut State,
     rx: &mut mpsc::Receiver<StateMsg>,
-    inbox: &mpsc::WeakSender<StateMsg>,
+    outlet: &Outlet,
     started: std::time::Instant,
 ) -> Flow {
     let mut flow = Flow::Continue;
@@ -341,7 +335,7 @@ fn drain_queued(
         // The deadline comes before the frame gap: when both are up, the
         // render that ends this batch must show the timer's effect.
         if state.deadline_due() {
-            flow = flow.max(handle_one(state, StateMsg::Deadline, inbox));
+            flow = flow.max(handle_one(state, StateMsg::Deadline, outlet));
             break;
         }
         if state.frame_due(started) {
@@ -350,13 +344,13 @@ fn drain_queued(
         let turned = state.has_backlog();
         if turned {
             state.take_turn();
-            run_effects(state, inbox);
+            run_effects(state, outlet);
             if state.deadline_due() {
                 continue;
             }
         }
         match rx.try_recv() {
-            Ok(msg) => flow = flow.max(handle_one(state, msg, inbox)),
+            Ok(msg) => flow = flow.max(handle_one(state, msg, outlet)),
             Err(_) if turned => {}
             Err(_) => break,
         }
@@ -390,7 +384,7 @@ fn may_exit(
     rx: &mut mpsc::Receiver<StateMsg>,
     pending: &Pending,
     candidate: &mut bool,
-    inbox: &mpsc::WeakSender<StateMsg>,
+    outlet: &Outlet,
 ) -> bool {
     loop {
         if !state.is_empty() {
@@ -403,7 +397,7 @@ fn may_exit(
         let Ok(msg) = rx.try_recv() else {
             return true;
         };
-        if apply(state, msg, candidate, inbox) == Flow::Stop {
+        if apply(state, msg, candidate, outlet) == Flow::Stop {
             return true;
         }
     }
@@ -415,6 +409,7 @@ mod command_line;
 mod effects;
 mod request;
 
+pub(crate) use effects::Outlet;
 pub(crate) use effects::pty_state;
 use effects::run_effects;
 

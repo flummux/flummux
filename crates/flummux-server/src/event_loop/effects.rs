@@ -9,22 +9,33 @@ use tokio::task::JoinError;
 
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
-use crate::job::{JobLimits, run_job};
+use crate::job::{JobLimits, Runs};
 use crate::local_time;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
 use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
 
+/// Where the work the state starts goes.
+#[derive(Debug, Clone)]
+pub(crate) struct Outlet {
+    /// Where its results are posted. Weak, so work still running off the
+    /// state task (a load, a pane's start) cannot keep the loop's own
+    /// channel open.
+    pub(crate) inbox: mpsc::WeakSender<StateMsg>,
+    /// What its status runs watch to know when to stop.
+    pub(crate) runs: Runs,
+}
+
 /// Starts the work the state queued. Nothing here waits: each load, each
-/// pane's start and each search runs on a blocking thread and posts its
-/// result to the inbox.
-pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
+/// pane's start and each search runs on a blocking thread, each status run
+/// as a task, and posts its result to the outlet's inbox.
+pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
-        if inbox.upgrade().is_none() {
+        if outlet.inbox.upgrade().is_none() {
             tracing::debug!("the server is stopping; queued work dropped");
             return;
         }
-        let inbox = inbox.clone();
+        let inbox = outlet.inbox.clone();
         match effect {
             Effect::LoadConfig { seq, source } => {
                 let shell = state.shell_env();
@@ -62,9 +73,13 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
                 tokio::spawn(off_the_state_task(local_time::now, report, inbox));
             }
             Effect::Status(StatusWork::Run(start)) => {
+                let runs = outlet.runs.clone();
                 tokio::spawn(async move {
                     let command = start.command.clone();
-                    let output = run_job(start, JobLimits::DEFAULT).await;
+                    let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
+                        tracing::debug!("a status command was stopped with the server");
+                        return;
+                    };
                     let report = StatusReport::Job { command, output };
                     if !post(&inbox, StateMsg::Status(report)).await {
                         tracing::debug!("the server stopped before a status command ended");

@@ -9,6 +9,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdout, Command};
+use tokio::sync::watch;
 use tokio::time::{Instant, timeout_at};
 
 /// What to run.
@@ -39,6 +40,51 @@ impl JobLimits {
         read: 65_536,
         kept: 1024,
     };
+}
+
+/// Ends every status run made with one of its [`Runs`]: each one still
+/// going is dropped, which kills its process group.
+#[derive(Debug)]
+pub(crate) struct RunsStop(watch::Sender<()>);
+
+/// What status runs watch to know when to stop. Each run holds a clone
+/// until it has ended, its process group killed if it had to be.
+#[derive(Debug, Clone)]
+pub(crate) struct Runs(watch::Receiver<()>);
+
+/// A run that its [`RunsStop`] ended before it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Stopped;
+
+/// A [`RunsStop`] and the [`Runs`] it stops.
+pub(crate) fn runs() -> (RunsStop, Runs) {
+    let (stop, runs) = watch::channel(());
+    (RunsStop(stop), Runs(runs))
+}
+
+impl RunsStop {
+    /// Stops every run, and waits until `deadline` at most for each one to
+    /// have ended. Says whether they all had.
+    pub(crate) async fn stop_by(self, deadline: Instant) -> bool {
+        self.0.send_replace(());
+        timeout_at(deadline, self.0.closed()).await.is_ok()
+    }
+}
+
+impl Runs {
+    /// [`run_job`] of `start` within `limits`, or [`Stopped`] once the run
+    /// is dropped, its group killed, if the [`RunsStop`] stops it or is
+    /// dropped first.
+    pub(crate) async fn run(
+        mut self,
+        start: JobStart,
+        limits: JobLimits,
+    ) -> Result<Option<String>, Stopped> {
+        tokio::select! {
+            output = run_job(start, limits) => Ok(output),
+            _ = self.0.changed() => Err(Stopped),
+        }
+    }
 }
 
 /// Runs `start` within `limits` and gives the last line it printed, or
@@ -287,33 +333,60 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
-    async fn a_run_dropped_midway_has_its_group_killed() {
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = make_fifo(dir.path());
-        let start = JobStart {
+    /// A run of a command that forks a process which keeps `fifo` open,
+    /// says `up` on it and sleeps.
+    fn holding(fifo: &std::path::Path) -> JobStart {
+        JobStart {
             command: "exec 3>\"$HELD\"; (echo up >&3; exec sleep 30) & wait".to_owned(),
             env: vec![("HELD".to_owned(), fifo.to_str().unwrap().to_owned())],
-        };
-        let run = tokio::spawn(run_job(start, JobLimits::DEFAULT));
+        }
+    }
+
+    /// Opens `fifo` and waits for the run of [`holding`] to say `up` on it.
+    async fn when_up(fifo: std::path::PathBuf) -> std::fs::File {
         let reader = tokio::task::spawn_blocking(move || {
             let mut held = std::fs::File::open(&fifo)?;
             let mut up = [0; 3];
             held.read_exact(&mut up).map(|()| held)
         });
-        let mut held = timeout(GUARD, reader)
+        timeout(GUARD, reader)
             .await
             .expect("the command started")
             .unwrap()
-            .unwrap();
-        run.abort();
-        assert!(run.await.unwrap_err().is_cancelled());
+            .unwrap()
+    }
+
+    /// Waits for every writer of `held` to be gone.
+    async fn assert_closed(mut held: std::fs::File) {
         let closed = tokio::task::spawn_blocking(move || held.read_to_end(&mut Vec::new()));
         timeout(GUARD, closed)
             .await
-            .expect("every process of the dropped run's group is gone")
+            .expect("every process of the run's group is gone")
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_run_dropped_midway_has_its_group_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = make_fifo(dir.path());
+        let run = tokio::spawn(run_job(holding(&fifo), JobLimits::DEFAULT));
+        let held = when_up(fifo).await;
+        run.abort();
+        assert!(run.await.unwrap_err().is_cancelled());
+        assert_closed(held).await;
+    }
+
+    #[tokio::test]
+    async fn stopping_the_runs_waits_until_each_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = make_fifo(dir.path());
+        let (stop, runs) = runs();
+        let run = tokio::spawn(runs.run(holding(&fifo), JobLimits::DEFAULT));
+        let held = when_up(fifo).await;
+        assert!(stop.stop_by(Instant::now() + GUARD).await, "the run ended");
+        assert_eq!(run.await.unwrap(), Err(Stopped));
+        assert_closed(held).await;
     }
 
     #[tokio::test]
