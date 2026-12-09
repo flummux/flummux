@@ -145,3 +145,18 @@ fn an_agents_tree_chooses_as_the_agent() {
     let message = row_message(&h).or_else(|| Some(floats.first()?.content.body.clone()));
     assert!(message.unwrap().contains("pane.kill"));
 }
+
+#[test]
+fn a_digit_after_the_choice_never_picks_through_the_numbers_it_opens() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("display-panes"));
+    h.input(1, b"\r1");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(looking_at(&h).2, PaneId(0), "the 1 picked no pane");
+    h.input(1, b"1");
+    assert_eq!(
+        looking_at(&h).2,
+        PaneId(1),
+        "a digit in the next read picks"
+    );
+}

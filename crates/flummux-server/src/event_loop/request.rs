@@ -339,18 +339,25 @@ impl State {
     /// read in the table the client is then in, or by the tree it opened. A
     /// read that held a paste, or began inside one, never lets a key in it
     /// answer or close a box, however it is split, and once a key ends a box
-    /// that takes a line of text, or ends a box and uncovers another, the
-    /// keys after it in every part are swallowed. Under `window-size = "latest"` its session is fitted to it
-    /// only once every part has been acted on: a click is placed in the
-    /// layout the client was shown, not in one refitted to it.
+    /// that takes a line of text or a tree, or ends a box and uncovers
+    /// another, the keys after it in every part are swallowed, and what each
+    /// later part leaves in the decoder is forgotten with them, as
+    /// [`State::forget_typed_rest`] forgets it. Under `window-size = "latest"`
+    /// its session is fitted to it only once every part has been acted on: a
+    /// click is placed in the layout the client was shown, not in one
+    /// refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut rest = bytes;
         loop {
             let (actions, used) = self.feed_keys_until_switch(client, rest);
             read.pasted |= holds_paste_action(&actions);
+            let swallowed = read.typed_out;
             if let Err(err) = self.act_on_read(client, actions, &mut read) {
                 tracing::debug!(%client, "key press failed: {err}");
+            }
+            if swallowed {
+                self.forget_typed_rest(client);
             }
             rest = rest.get(used..).unwrap_or_default();
             if rest.is_empty() {

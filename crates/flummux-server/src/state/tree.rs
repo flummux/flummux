@@ -93,7 +93,8 @@ impl State {
     /// the tree, unless the read held a paste, when it is swallowed. Bytes
     /// for the pane and the mouse are swallowed. A paste is left to the box
     /// rules, which swallow it whole. A key that closes the tree ends it as
-    /// [`State::end_float_by_key`] ends a box.
+    /// [`State::end_float_by_key`] ends a box that takes every key typed, so
+    /// the rest of its read is swallowed.
     pub(crate) fn tree_takes(
         &mut self,
         client: ClientId,
@@ -138,7 +139,7 @@ impl State {
                 TreeTake::Taken
             }
             Press::Quit => {
-                self.end_float_by_key(client, Ending::Dismissed, read, false);
+                self.end_float_by_key(client, Ending::Dismissed, read, true);
                 TreeTake::Taken
             }
             Press::Choose(item) => {
@@ -147,7 +148,7 @@ impl State {
                     options: tree.options.clone(),
                     actor: tree.actor,
                 };
-                self.end_float_by_key(client, Ending::Answered(key), read, false);
+                self.end_float_by_key(client, Ending::Answered(key), read, true);
                 TreeTake::Chose(choice)
             }
         }

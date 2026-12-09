@@ -117,8 +117,8 @@ impl State {
     /// began instead, as [`State::paste_swallowed`] does. A key in a read
     /// that held a paste never answers or closes a box, which swallows it:
     /// pasted text can hold its own end and start brackets around a `y`.
-    /// Once a key has ended a box that takes a line of text, or ended any
-    /// box that takes keys and uncovered another, every key after it in the
+    /// Once a key has ended a box that takes a line of text or a tree, or
+    /// ended any box that takes keys and uncovered another, every key after it in the
     /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
     /// host focus reports still pass.
     pub(crate) fn float_takes(
@@ -157,33 +157,37 @@ impl State {
     }
 
     /// Ends the box on `client`'s screen as `ending`, which a key of `read`
-    /// ended. The rest of the read was typed for that box, so it is never
-    /// given to a box that comes forward in its place: when one does, or
-    /// when the ended box took a line of text (`typed`), every key after it
-    /// in the read is swallowed.
+    /// ended. When the ended box took every key typed (`takes_typing`: a
+    /// line of text or a tree), or another box comes forward in its place,
+    /// the rest of the read was typed for the box that ended, so every key
+    /// after it in the read is swallowed: none reaches a box that comes
+    /// forward, anything the ending key's choice opens, a binding or the
+    /// pane.
     pub(in crate::state) fn end_float_by_key(
         &mut self,
         client: ClientId,
         ending: Ending,
         read: &mut ReadSoFar,
-        typed: bool,
+        takes_typing: bool,
     ) {
         self.end_shown_float(client, ending);
         let uncovered = self
             .clients
             .get(&client)
             .is_some_and(|entry| entry.floats.shown().is_some());
-        if typed || uncovered {
+        if takes_typing || uncovered {
             read.typed_out = true;
             self.forget_typed_rest(client);
         }
     }
 
     /// Swallows, in `client`'s decoder, the rest of the read whose key
-    /// ended a box: a prefix or repeat mode in it is forgotten, and a key it
-    /// left part way has its rest, in later reads, swallowed too, as
+    /// ended a box, decoded so far: a prefix or repeat mode in it is
+    /// forgotten, and a key it left part way has its rest, in later reads,
+    /// swallowed too, as
     /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
-    fn forget_typed_rest(&mut self, client: ClientId) {
+    /// A paste in progress is kept.
+    pub(crate) fn forget_typed_rest(&mut self, client: ClientId) {
         let now = self.clock.now();
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.keys.discard(now, &self.config.keys);

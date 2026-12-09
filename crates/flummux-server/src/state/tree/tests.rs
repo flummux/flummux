@@ -321,24 +321,22 @@ fn keys_after_enter_in_one_read_are_dropped() {
 }
 
 #[test]
-fn a_root_key_after_q_in_one_read_runs_its_binding() {
-    let config = config_from("[root-bindings]\n\"M-x\" = \"next-window\"\n");
-    let (mut h, _rx) = under_a_tree(config);
-    h.typed(0);
-    h.input(1, b"q\x1bx");
-    assert_eq!(trees(&h), 0);
-    assert_eq!(active_window(&h), WindowId(1));
-    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
-}
-
-#[test]
-fn a_prefixed_key_after_q_in_one_read_runs_its_binding() {
-    let (mut h, _rx) = under_a_tree(test_config());
-    h.typed(0);
-    h.input(1, b"q\x02c");
-    assert_eq!(trees(&h), 0);
-    assert_eq!(active_window(&h), WindowId(2));
-    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+fn keys_after_q_in_one_read_run_no_binding() {
+    for read in [&b"q\x1bx"[..], b"q\x02c"] {
+        let config = config_from("[root-bindings]\n\"M-x\" = \"next-window\"\n");
+        let (mut h, _rx) = under_a_tree(config);
+        h.typed(0);
+        h.input(1, read);
+        assert_eq!(trees(&h), 0, "{read:?}");
+        assert_eq!(active_window(&h), WindowId(0), "{read:?}");
+        assert!(h.typed(0).is_empty(), "{read:?}: {:?}", h.typed(0));
+        h.input(1, b"\x02c");
+        assert_eq!(
+            active_window(&h),
+            WindowId(2),
+            "{read:?}: the next read runs"
+        );
+    }
 }
 
 #[test]
@@ -401,4 +399,20 @@ fn keys_after_the_key_that_ends_a_box_never_reach_the_prompt_it_uncovers() {
     });
     h.input(1, b"\x02czz\r");
     assert_prompt_untouched(&h, b"\x02czz\r");
+}
+
+#[test]
+fn a_prefix_in_a_later_part_of_the_read_that_closed_a_tree_is_forgotten() {
+    let (mut h, _rx) = prompt_behind(|h| {
+        choose(h, human(1)).unwrap();
+    });
+    h.input(1, b"q\x02w\x02");
+    assert_eq!(trees(&h), 0, "C-b w opened no tree");
+    assert_prompt_untouched(&h, b"q\x02w\x02");
+    h.input(1, b"\r");
+    assert_eq!(
+        prompt_text(&h),
+        None,
+        "Enter in the next read ended the prompt"
+    );
 }
