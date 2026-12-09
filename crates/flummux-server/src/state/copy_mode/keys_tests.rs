@@ -168,3 +168,61 @@ fn detaching_keeps_copy_mode_for_the_next_attach() {
     assert_eq!(cursor_line(&h), entered - 1);
     assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
 }
+
+/// Whether client 1 shows a `choose-tree` tree.
+fn shows_tree(h: &Harness) -> bool {
+    h.state.clients[&crate::model::ClientId(1)]
+        .floats
+        .shows_tree()
+}
+
+#[test]
+fn a_tree_over_a_pane_in_copy_mode_takes_its_keys() {
+    let (mut h, entered) = entered_by_keys(VI);
+    h.input(1, b"\x02sk");
+    assert!(shows_tree(&h), "the prefix wins over copy mode's keys");
+    assert_eq!(cursor_line(&h), entered, "k went to the tree");
+    h.input(1, b"q");
+    assert!(!shows_tree(&h));
+    assert!(h.pane(0).copy.is_some(), "q closed the tree, not copy mode");
+    h.input(1, b"k");
+    assert_eq!(cursor_line(&h), entered - 1);
+}
+
+#[test]
+fn copy_mode_entered_under_a_tree_takes_keys_once_the_tree_closes() {
+    let mut h = vi();
+    h.print_lines(0, 10);
+    h.input(1, b"\x02s\x02[");
+    assert!(shows_tree(&h));
+    let entered = cursor_line(&h);
+    h.typed(0);
+    h.input(1, b"kx");
+    assert_eq!(cursor_line(&h), entered, "the tree takes the keys");
+    assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+    h.input(1, b"q");
+    h.input(1, b"k");
+    assert_eq!(cursor_line(&h), entered - 1, "copy mode's k");
+}
+
+#[test]
+fn choosing_a_pane_in_copy_mode_hands_the_keys_to_copy_mode() {
+    let config = config_from(&format!("{VI}[bindings]\nt = \"choose-tree\"\n"));
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.split(0, Axis::LeftRight, false);
+    h.print_lines(1, 10);
+    h.run(human(1), enter(P1)).unwrap();
+    let entered = h.pane(1).copy.as_ref().unwrap().cursor().line;
+    h.input(1, b"\x02t");
+    h.state.render_dirty();
+    h.typed(0);
+    h.input(1, b"j\rk");
+    assert!(!shows_tree(&h));
+    assert_eq!(h.focus_of(1).0, P1, "j moved from %0 to %1");
+    let cursor = h.pane(1).copy.as_ref().unwrap().cursor().line;
+    assert_eq!(cursor, entered, "a key after the choice in its read is swallowed");
+    h.input(1, b"k");
+    let cursor = h.pane(1).copy.as_ref().unwrap().cursor().line;
+    assert_eq!(cursor, entered - 1, "%1's copy mode reads the next key");
+    assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+}
