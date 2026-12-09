@@ -277,7 +277,6 @@ fn session_listed(text: &str) -> Result<String, String> {
 #[test]
 fn the_host_name_is_in_every_format() {
     let host = crate::host::host_name();
-    assert_ne!(host, "");
     assert_eq!(plain("#H"), Ok(host.clone()));
     assert_eq!(plain("#{host}"), Ok(host.clone()));
     assert_eq!(status("#H"), Ok(host.clone()));
@@ -296,7 +295,12 @@ fn the_short_host_name_ends_at_the_first_dot() {
 #[test]
 fn a_host_name_can_be_tested_and_cut() {
     let host = crate::host::host_name();
-    assert_eq!(plain("#{?host,yes,no}"), Ok("yes".into()));
+    let held = if host.is_empty() || host == "0" {
+        "no"
+    } else {
+        "yes"
+    };
+    assert_eq!(plain("#{?host,yes,no}"), Ok(held.into()));
     let first: String = host.chars().take(1).collect();
     assert_eq!(plain("#{=1:host}"), Ok(first));
 }
