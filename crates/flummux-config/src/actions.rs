@@ -327,6 +327,8 @@ fn variant_entries(
 }
 
 /// Turns the user's `[actions]` table into entries holding the user's keys.
+/// An action whose first entry has no variant takes a key there, or its
+/// variants as a table: `copy-mode` and `[actions.copy-mode] page-up`.
 pub(crate) fn user_entries(
     actions: &toml::Table,
     table: &[Entry],
@@ -342,7 +344,10 @@ pub(crate) fn user_entries(
                 ),
             ));
         };
-        if first.variant.is_some() {
+        let has_variants = table
+            .iter()
+            .any(|e| e.action == first.action && e.variant.is_some());
+        if first.variant.is_some() || (has_variants && value.is_table()) {
             out.extend(variant_entries(first.action, value, table)?);
             continue;
         }
@@ -479,6 +484,21 @@ mod tests {
             "rename-session",
             false
         ));
+    }
+
+    #[test]
+    fn copy_mode_has_a_plain_key_and_a_page_up_variant() {
+        let list = specs("[actions.copy-mode]\npage-up = \"u\"");
+        assert!(has(&list, "u", "copy-mode -u", false));
+        assert!(has(&list, "[", "copy-mode", false));
+        assert!(!list.iter().any(|(k, ..)| k == "PPage"));
+        let list = specs("[actions]\ncopy-mode = \"y\"");
+        assert!(has(&list, "y", "copy-mode", false));
+        assert!(has(&list, "PPage", "copy-mode -u", false));
+        assert!(!list.iter().any(|(k, ..)| k == "["));
+        let (at, message) = invalid("[actions.copy-mode]\nnope = \"u\"");
+        assert_eq!(at, "[actions.copy-mode] nope");
+        assert!(message.contains("valid variants: page-up"), "{message}");
     }
 
     #[test]
