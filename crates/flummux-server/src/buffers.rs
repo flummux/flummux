@@ -178,10 +178,7 @@ impl Buffers {
         let at = self.locate(from)?;
         check_name(to)?;
         let old = self.list[at].name.clone();
-        if old == to {
-            return Ok(old);
-        }
-        let replaced = self.position(to);
+        let replaced = self.position(to).filter(|&r| r != at);
         let named_after = self.named_count() + usize::from(self.list[at].automatic)
             - usize::from(replaced.is_some_and(|r| !self.list[r].automatic));
         if named_after > MAX_NAMED_BUFFERS {
@@ -479,6 +476,28 @@ mod tests {
             b.rename(Some("c"), ""),
             Err(BufferError::InvalidName(String::new()))
         );
+    }
+
+    #[test]
+    fn renaming_an_automatic_buffer_to_its_own_name_makes_it_named() {
+        let mut b = Buffers::default();
+        b.add("1".into(), None, 50).unwrap();
+        assert_eq!(b.rename(None, "buffer0"), Ok("buffer0".into()));
+        let renamed = b.find("buffer0").unwrap();
+        assert!(!renamed.automatic);
+        b.add("2".into(), None, 1).unwrap();
+        assert_eq!(names(&b), ["buffer1", "buffer0"]);
+    }
+
+    #[test]
+    fn renaming_to_its_own_name_respects_the_named_buffer_cap() {
+        let mut b = Buffers::default();
+        for n in 0..MAX_NAMED_BUFFERS {
+            b.set(&format!("n{n}"), "x".into(), None).unwrap();
+        }
+        b.add("1".into(), None, 50).unwrap();
+        assert_eq!(b.rename(None, "buffer0"), Err(BufferError::TooManyNamed));
+        assert!(b.find("buffer0").unwrap().automatic);
     }
 
     #[test]
