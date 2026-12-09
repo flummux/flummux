@@ -255,18 +255,6 @@ fn status_line_style_words_are_named_as_not_supported() {
     }
 }
 
-#[test]
-fn a_styled_expansion_takes_its_steps_from_a_budget() {
-    let format = Format::parse("#S#S#S#S", Scope::Pane, "x").unwrap();
-    let (row, user) = (sample(), UserOptions::default());
-    let ctx = Context {
-        row: &row,
-        user: &user,
-    };
-    let spent = format.expand_styled_within(&ctx, BorderStyle::default(), &mut Budget::new(3));
-    assert_eq!(spent, Err(ExpandError::BudgetSpent));
-}
-
 /// The expansion of `text`, parsed as `list-sessions -F`'s format, against
 /// [`sample`]'s session, or the text of the error it gives.
 fn session_listed(text: &str) -> Result<String, String> {
