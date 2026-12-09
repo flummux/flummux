@@ -13,6 +13,7 @@ mod message;
 mod numbers;
 mod scroll_marker;
 mod style;
+mod tree;
 
 use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
 
@@ -29,6 +30,7 @@ pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
 pub(crate) use style::{StyleWord, apply_style, parse_style_words};
+pub(crate) use tree::Glyphs;
 
 /// A client-sized picture of what that client's terminal should show.
 ///

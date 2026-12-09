@@ -14,6 +14,7 @@ use crate::render::{Panel, lay_out};
 use crate::screen::Wrap;
 
 mod entry;
+pub(crate) mod tree;
 
 pub(crate) use entry::LineEntry;
 use entry::Typed;
