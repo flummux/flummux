@@ -202,7 +202,7 @@ fn an_unnamed_rename_renames_the_buffer_it_was_asked_about() {
 
 #[test]
 fn an_unnamed_append_appends_to_the_buffer_it_was_asked_about() {
-    let (mut h, line) = granted_after_a_new_copy(writing(None, "y", true, None));
+    let (h, line) = granted_after_a_new_copy(writing(None, "y", true, None));
     assert_eq!(line, "set-buffer \"buffer0\": appends \"y\"");
     assert_eq!(h.state.held_text(Some("buffer0")), "xy");
     assert_eq!(h.state.held_text(Some("buffer1")), "new");
