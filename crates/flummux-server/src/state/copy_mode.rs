@@ -118,10 +118,11 @@ impl State {
             Acted::Left => return Ok(acted_outcome(None, false, true)),
             Acted::Copied { text, append, then } => (text, append, then),
         };
-        let (buffer, sent) = match self.execute_buffer(actor, Command::copy(clipboard, text, append))? {
-            Outcome::BufferSet { name, clipboard } => (name, clipboard),
-            _ => (None, false),
-        };
+        let (buffer, sent) =
+            match self.execute_buffer(actor, Command::copy(clipboard, text, append))? {
+                Outcome::BufferSet { name, clipboard } => (name, clipboard),
+                _ => (None, false),
+            };
         match then {
             AfterCopy::Clear => copy.clear_selection(),
             AfterCopy::Keep | AfterCopy::Cancel => {}
