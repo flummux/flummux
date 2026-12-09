@@ -9,6 +9,7 @@ mod copy;
 mod event_loop;
 mod floating;
 mod format;
+mod job;
 pub mod fuzz;
 mod keys;
 mod layout;
