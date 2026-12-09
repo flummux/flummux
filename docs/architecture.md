@@ -527,6 +527,34 @@ closes the tree are swallowed, as for a rename prompt: they reach no box, no
 binding, nothing the choice opens and not the pane. A read is decoded before
 its keys act (issue #178).
 
+**The status bar.** The bar is cells in the frames the server already sends,
+so it needs no change to the wire protocol and the client stays thin. Each
+session's bar is expanded once into a `StatusLine` (the left, each window's
+entry, the separator and the right, as runs of styled text) and cached in the
+state; each client lays the line out at its own width (`render::status_cells`)
+and draws it on its own first or last row. The line is expanded only for a
+session with an attached client, and only when it may have changed: a command
+ran, a status reading arrived, the config was reloaded, or the session was
+going to be redrawn anyway. A changed line marks its session for redrawing.
+The window is fitted to the client's *window area*, its terminal less the
+bar's row (a 1-row terminal keeps its row and has no bar), and the session is
+sized from its attached clients' areas under `window-size`, not their
+terminals, so the session has one size and the layout never shrinks after
+sizing. A message
+takes the bar's row while the bar is on. With the mouse on and the bar at the
+top, pointer positions are moved up a row before they are acted on. The bar's
+expansions share a budget of 65,536 steps (16 times less than a listing's), so
+a session with thousands of windows or a costly format cannot hold the state
+task for long. With the defaults and 10 windows one expansion takes about
+4 µs and laying the line out at 80 columns about 6 µs; a bar that spends the
+whole budget, about 0.9 ms (Apple M2, release build, best of ten). A tick
+every `status-interval` seconds, while the bar is on and a client is attached,
+starts the `#()` commands; it is a deadline of the state task, like a
+message's timer, and neither it nor what it reports is a `Command`, since they
+change nothing a front end asked for and only redraw. Agents see nothing of the
+bar. Reading the local time for the bar's `%` conversions is not built yet: the
+reading stays unset, so the conversions expand to nothing.
+
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
 that does not fit drops the client, and refused host modes are sent again once
@@ -740,6 +768,17 @@ the cost of not rewriting the tree.
   though it does not keep the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
+- The status bar's `#()` commands run off the state task. Each tick queues a
+  run, as an effect, of each command that is not still running, so a command
+  has at most one run at a time and there are at most 16. A run is an async
+  task holding no blocking thread while it waits: `/bin/sh -c` in a process
+  group of its own, its output read to at most 64 KiB, its last line kept to
+  at most 1,024 bytes. Its process group is killed when its output has ended
+  and the shell has not exited by the deadline, or at once when the bound or
+  the deadline, 10 s after the start, ends the read. A grandchild that left the
+  group survives, as a pane's would. The line comes back to the state task as
+  a message; a run of a command that a reload took out of the formats is
+  ignored. The output is a value, never parsed as a format or a style.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
   is handled; what is left joins the back of the queue. Within a batch,
   queued turns and messages (a keystroke, a command, another pane's output,
@@ -855,7 +894,7 @@ stderr or a file. This is enforced by lint (see `AGENTS.md`).
 The server has one engine for tmux's `#{…}` format language, in
 `crates/flummux-server/src/format.rs`. Every place that takes a format uses
 it: the `-F` of the listings, `display-message` and `display-message -p`,
-`choose-tree`'s line format, and next the status bar. `choose-tree` expands
+`choose-tree`'s line format, and the status bar. `choose-tree` expands
 each line against the listings' own rows (`SessionRow`, `WindowRow`,
 `PaneRow`), and every row answers `session_format`, `window_format` and
 `pane_format`, which say which kind of row it is.
@@ -901,6 +940,17 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   expansion, 128 a row at the bound of 4096 rows), and past it the listing
   fails. `Format::expand_text` takes its steps out of the budget it is
   given, so a consumer that expands many rows bounds them the same way.
+- **Status formats.** The status bar's five format options are parsed with
+  `Format::parse_status`, which adds two things to a format of a pane, both
+  checked when the config is read. A `%` in the format's own text is a time
+  conversion of a `LocalTime` reading (`%%` is a `%`, an unknown one is an
+  error); flummux writes the conversions itself, in English, so which exist is
+  decided at parse time and tests use fixed times. `#(command)` inserts a
+  command's output: the command is taken as written, never expanded and never
+  holding a `#`, so no value can reach it. The bar's parts take their steps
+  from one budget of 65,536 (see [Rendering](#rendering-the-server-composes-the-client-paints)),
+  and a part that fails shows the error's text. Every format also has `=N:`
+  and `pN:`, which cut and pad a variable's or a user option's value by cells.
 
 The worst cases, measured on an Apple M2 (release build, best of ten while
 other builds ran, parse included). A step that looks up a user option costs

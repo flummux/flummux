@@ -19,7 +19,7 @@ policy, with tools for the multiplexer's actions, for typing into panes, for
 reading them and for waiting on a pane's output, and with a prompt that asks
 you before an action the policy lists in `request`.
 
-Not built yet: the status bar (milestone 5). See the
+Milestone 5 (tmux parity) is in progress. See the
 [milestones](docs/architecture.md#milestones).
 
 ## Platforms

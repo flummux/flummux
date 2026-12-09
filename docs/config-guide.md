@@ -456,6 +456,31 @@ The terminal's own title comes back when you detach, on terminals that keep a
 title stack, as xterm-like terminals do. The full rules are in
 [configuration.md](configuration.md#window-names-and-titles).
 
+### A status bar of your own
+
+The status bar is on by default, at the bottom, in tmux's green. A darker one
+at the top, with the current window in bold and the load average on the
+right:
+
+```toml
+[options]
+status-position = "top"
+status-style = "bg=colour235,fg=colour250"
+status-left = "#[fg=colour235,bg=colour110,bold] #S #[default] "
+status-left-length = 20
+window-status-current-format = "#[bold,fg=colour110]#I:#W#{?window_zoomed_flag,+,}"
+window-status-format = "#I:#{=12:window_name}"
+status-right = "#(uptime | sed 's/.*: //') "
+status-interval = 5
+```
+
+The five format options are [status
+formats](configuration.md#status-formats): formats in which `%H:%M` and the
+other strftime conversions are the time (once it is read: see [Known
+limitations](#known-limitations)), and `#(command)` is the last line of a
+command run every `status-interval` seconds. `#{=12:window_name}` cuts a long
+name to 12 cells. `status = "off"` gives the bar's row back to the panes.
+
 ## Coming from tmux.conf
 
 flummux does not read `.tmux.conf`; this is a line-by-line translation of a
@@ -512,7 +537,7 @@ r = "source-file"
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
 | `unbind r`, `bind r source-file ... \; display-message "Reloaded tmux.conf"` | `r = "source-file"`. In flummux `\;` is a literal semicolon, not a separator, so tmux's `\;` chaining does not carry over (here `source-file` would be given extra arguments and fail). There is no need for it, because a reload reports itself: it shows `Reloaded PATH`, or the error |
 | the `tpm` plugin lines (commented out) | Nothing. flummux has no plugins |
-| `status-*` and `window-status-*` lines | Not supported yet: the status bar arrives in milestone 5 |
+| `status-*` and `window-status-*` lines | The option of the same name in `[options]`: `set -g status-style 'bg=blue'` is `status-style = "bg=blue"`, `set -g status off` is `status = "off"`. A `#rrggbb` inside a format's `#[…]` is written `##rrggbb`, and a `%` that is not a time conversion `%%`. `status-justify`, the `*-style` options but `status-style`, and `status` `2` to `5` are not supported yet (see [the status bar](configuration.md#status-bar)) |
 | `setw -g mode-keys vi`, `bind -T copy-mode-vi y send -X copy-selection-and-cancel` | `mode-keys = "vi"` in `[options]`, and `y = "send-keys -X copy-selection-and-cancel"` under `[key-tables.copy-mode-vi]` |
 | `bind -T copy-mode-vi y send -X copy-pipe-and-cancel "pbcopy"` | Not supported: `copy-pipe` runs no command. A copy already reaches your terminal's clipboard unless `set-clipboard = "off"`, so `copy-selection-and-cancel` does the job |
 
@@ -706,8 +731,6 @@ ignored.
 
 These are deliberately not built yet.
 
-- Status bar options: the features do not exist.
-- The status bar arrives in milestone 5.
 - Keys typed in the same read as the key that closes `choose-tree`'s tree
   (Enter, a shortcut, `q`), after it, are swallowed: they run no binding,
   reach no box or pane numbers that come up and are not given to the pane.
@@ -727,8 +750,12 @@ These are deliberately not built yet.
   focus change by the client's own key: in `C-b o x` arriving whole, `x` is
   read under the table of the pane that had focus before `o`. Issue #178
   tracks reading one key at a time.
-- Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
-  `e|…|:`, …) and no host name (`#H`).
+- The status bar has one row; `status-justify`, the `*-style` options but
+  `status-style`, clicking a window in the bar and the bell and activity flags
+  are not built. The time in the status bar is not read yet, so its `%`
+  conversions show nothing.
+- Formats have no modifiers but `E:`, `=N:` and `pN:` (`t:`, `m:`, `e|…|:`,
+  …), commands (`#()`) only in the status formats, and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and
   `list-buffers -F`, and reading the host clipboard: a program's OSC 52 query
   is never answered.
