@@ -305,3 +305,14 @@ fn keys_after_enter_in_one_read_are_dropped() {
     assert_eq!(trees(&h), 0);
     assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
 }
+
+#[test]
+fn a_root_key_after_q_in_one_read_runs_its_binding() {
+    let config = config_from("[root-bindings]\n\"M-x\" = \"next-window\"\n");
+    let (mut h, _rx) = under_a_tree(config);
+    h.typed(0);
+    h.input(1, b"q\x1bx");
+    assert_eq!(trees(&h), 0);
+    assert_eq!(active_window(&h), WindowId(1));
+    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+}
