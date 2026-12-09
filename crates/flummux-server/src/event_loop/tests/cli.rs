@@ -439,3 +439,27 @@ async fn respawn_from_the_command_line_answers_after_the_new_start() {
     assert_eq!(result(&mut cli).await, None);
     assert_eq!(rig.spawns(3).await.len(), 3);
 }
+
+#[tokio::test]
+async fn command_line_choose_tree_shows_on_the_latest_client() {
+    let (rig, mut viewer, _pane, mut cli) = solo().await;
+    frames(&mut viewer);
+    let shown = run(&rig, 2, &mut cli, &["choose-tree", "-F", "x"], None).await;
+    assert_eq!(shown, None, "choose-tree prints nothing");
+    let drawn = frames(&mut viewer)
+        .iter()
+        .flat_map(|update| &update.runs)
+        .any(|run| run.row == 0 && text(run).contains("choose-tree"));
+    assert!(drawn, "the tree is on the viewer's screen");
+}
+
+#[tokio::test]
+async fn command_line_choose_tree_without_a_client_fails() {
+    let (rig, viewer, _pane, mut cli) = solo().await;
+    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
+        .await;
+    rig.settle().await;
+    let error = run(&rig, 2, &mut cli, &["choose-tree"], None).await;
+    assert_eq!(error.as_deref(), Some("no client attached"));
+    drop(viewer);
+}

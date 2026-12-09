@@ -4,6 +4,7 @@ use flummux_config::{Config, Origin, Table};
 
 use super::*;
 use crate::command::{DisplayText, LayoutChoice, LineBound, Preset};
+use crate::floating::tree::Collapsed;
 use crate::format::{Format, Scope};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 
@@ -103,7 +104,14 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
-    assert_eq!(keys.len(), 50, "no bindings beyond the defaults");
+    for (key, collapsed) in [("s", Collapsed::Sessions), ("w", Collapsed::Windows)] {
+        let tree = bound(&keys, key);
+        assert!(
+            matches!(&tree, Some(Binding::ChooseTree(options)) if options.collapsed() == collapsed),
+            "{key}: {tree:?}"
+        );
+    }
+    assert_eq!(keys.len(), 52, "no bindings beyond the defaults");
     for (key, bound) in keys.table(TableId::PREFIX) {
         let resizes = matches!(bound.binding, Binding::ResizePane(..));
         assert_eq!(bound.repeat, resizes, "{key:?}");
@@ -156,7 +164,7 @@ fn defaults_arrange_panes_with_tmuxs_keys() {
 #[test]
 fn deferred_keys_are_unbound() {
     let keys = KeyTable::defaults();
-    for name in ["x", "&", "[", ":", "?", "!", "w", "#", "="] {
+    for name in ["x", "&", "[", ":", "?", "!", "#", "="] {
         assert_eq!(bound(&keys, name), None, "{name:?}");
     }
 }
@@ -171,7 +179,7 @@ fn user_spec_overrides_default_key() {
 fn unbind_removes() {
     let keys = with(vec![user("z", None)]);
     assert_eq!(bound(&keys, "z"), None);
-    assert_eq!(keys.len(), 49);
+    assert_eq!(keys.len(), 51);
 }
 
 fn assert_conflict(first: BindingSpec, second: BindingSpec) {
@@ -1051,4 +1059,89 @@ fn a_switch_to_an_undeclared_table_is_a_config_error() {
         keys_of(&format!("[bindings]\nr = \"switch-client -T {table}\"\n")).expect(table);
     }
     keys_of("[bindings]\nr = \"switch-client -T e\"\n[key-tables.e]\n").expect("empty, declared");
+}
+
+/// What `choose-tree` parses to: how it folds, its line format's text and
+/// its template's text.
+fn tree_parts(line: &str) -> (Collapsed, String, Option<String>) {
+    let Ok(Binding::ChooseTree(options)) = parse::parse_command(line) else {
+        panic!("{line} is not a choose-tree");
+    };
+    let template = options.template().map(|t| t.source().to_owned());
+    (
+        options.collapsed(),
+        options.format().source().to_owned(),
+        template,
+    )
+}
+
+#[test]
+fn choose_tree_parses_its_flags() {
+    let (collapsed, format, template) = tree_parts("choose-tree -Zs");
+    assert_eq!(collapsed, Collapsed::Sessions);
+    assert_eq!(format, parse::DEFAULT_TREE_FORMAT);
+    assert_eq!(template, None);
+    assert_eq!(tree_parts("choose-tree").0, Collapsed::Nothing);
+    assert_eq!(tree_parts("choose-tree -N -Zw").0, Collapsed::Windows);
+    let line = "choose-tree -w -F '#{window_name}' 'kill-pane -t %%'";
+    assert_eq!(
+        tree_parts(line),
+        (
+            Collapsed::Windows,
+            "#{window_name}".to_owned(),
+            Some("kill-pane -t %%".to_owned())
+        )
+    );
+}
+
+#[test]
+fn choose_tree_refuses_s_with_w() {
+    let err = parse::parse_command("choose-tree -w -s").unwrap_err();
+    assert_eq!(err.to_string(), "-s cannot be combined with -w for choose-tree");
+}
+
+#[test]
+fn choose_tree_refuses_a_bad_format() {
+    let err = parse::parse_command("choose-tree -F '#{nope}'").unwrap_err();
+    assert_eq!(err.to_string(), "unknown format variable: nope");
+}
+
+#[test]
+fn choose_tree_refuses_a_second_template() {
+    let err = parse::parse_command("choose-tree 'kill-pane' 'kill-window'").unwrap_err();
+    assert_eq!(err.to_string(), "invalid argument \"kill-window\" for choose-tree");
+    let err = parse::parse_command("choose-tree 'nope %%'").unwrap_err();
+    assert!(err.to_string().starts_with("invalid template"), "{err}");
+}
+
+#[test]
+fn choose_tree_binding_stops_decoding() {
+    let binding = parse::parse_command("choose-tree").unwrap();
+    assert!(binding.changes_key_table());
+    assert_eq!(binding.prints(), None);
+    assert_eq!(binding.format(), None);
+    assert!(binding.target().is_none());
+}
+
+#[test]
+fn choose_tree_is_bindable() {
+    let keys = keys_of("[bindings]\nb = \"choose-tree -s 'kill-pane -t %%'\"\n").unwrap();
+    assert!(matches!(
+        keys.get(TableId::PREFIX, &k("b")).map(|b| &b.binding),
+        Some(Binding::ChooseTree(_))
+    ));
+    let focus = Focus {
+        session: SessionId(1),
+        window: WindowId(2),
+        pane: PaneId(3),
+    };
+    let binding = parse::parse_command("choose-tree").unwrap();
+    let command = command_for(&binding, ATTACHED, focus);
+    assert!(matches!(
+        command,
+        Some(Command::ChooseTree {
+            client: ClientId(9),
+            ..
+        })
+    ));
 }

@@ -158,3 +158,21 @@ fn agent_choose_tree_allowed_when_listed() {
     assert!(matches!(choose(&mut h, agent(7)), Ok(Outcome::TreeShown)));
     assert_eq!(trees(&h), 1);
 }
+
+#[test]
+fn prefix_s_opens_a_tree() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.press(1, b"\x02s");
+    assert_eq!(trees(&h), 1);
+    h.press(1, b"\x02w");
+    assert_eq!(trees(&h), 1, "C-b w opens a tree in place of the first");
+}
+
+#[test]
+fn keys_after_prefix_s_in_one_read_reach_the_tree() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.typed(0);
+    h.input(1, b"\x02sj");
+    assert_eq!(trees(&h), 1);
+    assert!(h.typed(0).is_empty(), "j did not reach the pane");
+}

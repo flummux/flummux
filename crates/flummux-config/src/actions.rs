@@ -217,6 +217,8 @@ pub(crate) fn table(prefix: &str) -> Vec<Entry> {
         Entry::new("rename-window", None, "rename-window", false, &[","]),
         Entry::new("rename-session", None, "rename-session", false, &["$"]),
         Entry::new("display-panes", None, "display-panes", false, &["q"]),
+        Entry::new("choose-tree", Some("sessions"), "choose-tree -s", false, &["s"]),
+        Entry::new("choose-tree", Some("windows"), "choose-tree -w", false, &["w"]),
         Entry::new("send-prefix", None, "send-prefix", false, &[prefix]),
     ]);
     out
@@ -386,7 +388,7 @@ mod tests {
     #[test]
     fn defaults_cover_m2_keys() {
         let all = parse("").expect("parses").bindings().expect("resolves");
-        assert_eq!(all.len(), 50);
+        assert_eq!(all.len(), 52);
         assert!(
             all.iter()
                 .all(|s| matches!(s.origin, Origin::Default { .. }) && !s.origin.is_user())
@@ -437,6 +439,8 @@ mod tests {
             row(",", "rename-window", false),
             row("$", "rename-session", false),
             row("q", "display-panes", false),
+            row("s", "choose-tree -s", false),
+            row("w", "choose-tree -w", false),
             row("C-b", "send-prefix", false),
         ]);
         assert_eq!(specs(""), expected);
@@ -532,7 +536,7 @@ mod tests {
             ]
         );
         assert_eq!(all[all.len() - 1].origin.to_string(), "[bindings] \"|\"");
-        let user_action = all.iter().find(|s| s.key == "w").expect("bound");
+        let user_action = all.iter().rfind(|s| s.key == "w").expect("bound");
         assert_eq!(user_action.origin.to_string(), "[actions] new-window");
     }
 

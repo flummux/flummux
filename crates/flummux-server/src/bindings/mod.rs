@@ -24,7 +24,7 @@ use flummux_protocol::TermModes;
 
 use crate::command::{
     Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
-    Requester, WindowScope, WindowTarget,
+    Requester, TreeOptions, WindowScope, WindowTarget,
 };
 use crate::floating::Renaming;
 use crate::format::Format;
@@ -152,6 +152,8 @@ pub(crate) enum Binding {
     },
     /// Look up the client's next key in this key table.
     SwitchClient(String),
+    /// Open `choose-tree`'s tree on the client.
+    ChooseTree(TreeOptions),
 
     /// List every session, each with this `-F` format or the default line.
     ListSessions(Option<Format>),
@@ -253,12 +255,13 @@ impl Binding {
         }
     }
 
-    /// Whether running this binding can change the key table its client's
-    /// next key is looked up in: a `switch-client`, or an `if-pane-command`
-    /// with one in a branch. The key that enters copy mode will join them.
+    /// Whether running it can change what takes the keys typed after it: a
+    /// key table switch, or a tree that takes them. That is a
+    /// `switch-client`, a `choose-tree`, or an `if-pane-command` with one in
+    /// a branch. The key that enters copy mode will join them.
     pub(crate) fn changes_key_table(&self) -> bool {
         match self {
-            Binding::SwitchClient(_) => true,
+            Binding::SwitchClient(_) | Binding::ChooseTree(_) => true,
             Binding::IfPaneCommand {
                 then, otherwise, ..
             } => {
@@ -628,6 +631,10 @@ pub(crate) fn command_for(
         Binding::SwitchClient(ref table) => Command::SwitchClient {
             client,
             table: table.clone(),
+        },
+        Binding::ChooseTree(ref options) => Command::ChooseTree {
+            client,
+            options: options.clone(),
         },
         Binding::SendPrefix { .. }
         | Binding::SendKeys(_)
