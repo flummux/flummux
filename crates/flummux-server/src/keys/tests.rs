@@ -8,6 +8,7 @@ use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
 
 mod focus;
+mod keys_only;
 mod mouse;
 mod paste;
 mod root;
@@ -39,11 +40,20 @@ fn forward(bytes: &[u8]) -> InputAction {
     InputAction::Forward(bytes.to_vec())
 }
 
-fn key(name: &str) -> InputAction {
+/// The key `name`, looked up in `table`.
+fn key_in(name: &str, table: TableId) -> InputAction {
     InputAction::Key {
         key: name.parse().expect("a valid key name"),
-        table: TableId::PREFIX,
+        table,
     }
+}
+
+fn key(name: &str) -> InputAction {
+    key_in(name, TableId::PREFIX)
+}
+
+fn root_key(name: &str) -> InputAction {
+    key_in(name, TableId::ROOT)
 }
 
 #[test]

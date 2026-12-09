@@ -4,7 +4,8 @@
 //! The target decodes a client's input, which is untrusted, through the
 //! prefix decoder under a key table the input picks: mouse decoding,
 //! focus events, root bindings, a second prefix and a named key table the
-//! input can enter and leave, each on or off. It feeds
+//! input can enter and leave, each on or off; and with the decoder's
+//! keys-only mode, which a `choose-tree` tree turns on, on or off. It feeds
 //! the input in chunks, moves the clock, lets deadlines pass and resets the
 //! decoder, as the input says, and checks that:
 //!
@@ -14,13 +15,14 @@
 //!   reset, are a subsequence of the input: none is invented or doubled;
 //! - once a final expiry an hour after the last step has run, the pane has
 //!   been given exactly the input when no input byte is a prefix byte, and
-//!   either the table decodes nothing, or the mouse is off and no key, mouse
-//!   event or focus report was decoded.
+//!   either the table decodes nothing and keys-only is off, or the mouse is
+//!   off and no key, mouse event or focus report was decoded.
 //!
 //! Outside those conditions the decoder consumes bytes on purpose, so the
 //! last check does not apply: anything after the prefix, bound or not (as in
-//! tmux), a bound root key, a key in a named table, a focus report, and an SGR
-//! mouse report while the mouse is on, malformed ones included.
+//! tmux), a bound root key, any key typed while keys-only is on, a key in a
+//! named table, a focus report, and an SGR mouse report while the mouse is
+//! on, malformed ones included.
 
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,8 @@ const ROOT: u8 = 4;
 const PREFIX2: u8 = 8;
 /// The flag that adds [`TABLES_ROOT_KEY`] and [`TABLES_BINDINGS`].
 const TABLES: u8 = 16;
+/// The flag that turns the decoder's keys-only mode on.
+const KEYS_ONLY: u8 = 32;
 
 /// The `[root-bindings]` entries the [`ROOT`] flag adds.
 const ROOT_KEYS: &str = "\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
@@ -66,7 +70,8 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4),
 /// `prefix2 = "C-a"` (8) and a key table `t` entered with the prefix and `T`
 /// or with `F6`, in which keys repeat, switch to `t` again or switch to the
-/// root table (16); every other option is the default (prefix `C-b`). A key
+/// root table (16); and the flag 32 turns the decoder's keys-only mode on.
+/// Every other option is the default (prefix `C-b`). A key
 /// bound to `switch-client` switches the decoder's table as the server does,
 /// and the rest of its read is decoded after that.
 /// The ops are:
@@ -92,14 +97,15 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 ///   subsequence of the input;
 /// - K3, nothing lost: the bytes given to the pane differ from the input
 ///   although no input byte is a prefix byte, and either the table decodes
-///   nothing, or the mouse is off and no key, mouse event or focus report
-///   was decoded.
+///   nothing and keys-only is off, or the mouse is off and no key, mouse
+///   event or focus report was decoded.
 pub fn decode_keys(data: &[u8]) {
     let mut input = FuzzInput::new(data);
-    let Some(keys) = table(input.byte()) else {
+    let flags = input.byte();
+    let Some(keys) = table(flags) else {
         return;
     };
-    let mut run = Run::new(&keys);
+    let mut run = Run::new(&keys, flags & KEYS_ONLY != 0);
     while !input.is_empty() {
         match input.byte() {
             RESET => {
@@ -130,6 +136,8 @@ pub fn decode_keys(data: &[u8]) {
 /// One run of the decoder over a fuzz input, and what it has done so far.
 struct Run<'a> {
     keys: &'a KeyTable,
+    /// Whether the decoder's keys-only mode is on.
+    keys_only: bool,
     decoder: PrefixDecoder,
     now: Instant,
     /// Every byte fed, in order.
@@ -141,10 +149,13 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(keys: &'a KeyTable) -> Self {
+    fn new(keys: &'a KeyTable, keys_only: bool) -> Self {
+        let mut decoder = PrefixDecoder::default();
+        decoder.set_keys_only(keys_only);
         Run {
             keys,
-            decoder: PrefixDecoder::default(),
+            keys_only,
+            decoder,
             now: Instant::now(),
             fed: Vec::new(),
             forwarded: Vec::new(),
@@ -218,7 +229,8 @@ impl<'a> Run<'a> {
             self.fed
         );
         let no_prefix = !self.fed.iter().any(|&byte| self.keys.is_prefix(byte));
-        let nothing_consumed = !self.keys.decodes_all() || (!self.keys.mouse() && !self.decoded);
+        let decodes_all = self.keys.decodes_all() || self.keys_only;
+        let nothing_consumed = !decodes_all || (!self.keys.mouse() && !self.decoded);
         if no_prefix && nothing_consumed {
             assert_eq!(
                 self.forwarded, self.fed,
@@ -305,7 +317,7 @@ mod tests {
 
     #[test]
     fn every_flag_combination_builds_its_table() {
-        for flags in 0..32 {
+        for flags in 0..64 {
             let keys = table(flags).unwrap_or_else(|| panic!("flags {flags}: no key table"));
             assert_eq!(keys.decodes_all(), flags & 0b10111 != 0, "flags {flags}");
             assert_eq!(keys.is_prefix(0x01), flags & 8 != 0, "flags {flags}");
@@ -316,7 +328,7 @@ mod tests {
     fn a_switch_client_binding_enters_the_named_table() {
         for entry in [&b"\x02T"[..], b"\x1b[17~"] {
             let keys = table(TABLES).expect("the tables flag builds a table");
-            let mut run = Run::new(&keys);
+            let mut run = Run::new(&keys, false);
             run.feed(entry);
             run.feed(b"h");
             assert!(run.forwarded.is_empty(), "{entry:02x?}: h was typed text");
@@ -326,7 +338,7 @@ mod tests {
     #[test]
     fn a_switch_client_binding_leaves_the_named_table() {
         let keys = table(TABLES).expect("the tables flag builds a table");
-        let mut run = Run::new(&keys);
+        let mut run = Run::new(&keys, false);
         run.feed(b"\x02Txh");
         assert_eq!(run.forwarded, b"h");
     }
@@ -334,7 +346,7 @@ mod tests {
     #[test]
     fn a_read_is_fed_on_under_the_table_a_key_in_it_switched_to() {
         let keys = table(TABLES).expect("the tables flag builds a table");
-        let mut run = Run::new(&keys);
+        let mut run = Run::new(&keys, false);
         run.feed(b"\x02Th");
         assert_eq!(run.forwarded, b"");
     }

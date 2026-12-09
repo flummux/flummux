@@ -5,7 +5,7 @@
 use super::State;
 use super::sessions::MAX_NAME_BYTES;
 use crate::command::{Actor, Command, CommandError};
-use crate::floating::{Content, Float, LineEntry, Opener, Renaming};
+use crate::floating::{Float, LineEntry, Opener, Renaming};
 use crate::model::ClientId;
 
 /// The text on the bottom edge of the prompt.
@@ -36,15 +36,7 @@ impl State {
             Renaming::Session(session) => ("Rename session", self.session(session)?.name.clone()),
         };
         let entry = LineEntry::new(&current, MAX_NAME_BYTES.max(current.len()));
-        let float = Float {
-            content: Content::new(title, entry.text(), Some(FOOTER))
-                .wrapped_by_width()
-                .with_caret(),
-            keys: Vec::new(),
-            lasts: None,
-            opener: Opener::Rename(renaming),
-            entry: Some(entry),
-        };
+        let float = Float::taking_line(title, Some(FOOTER), entry, Opener::Rename(renaming));
         self.open_float(client, float);
         Ok(())
     }

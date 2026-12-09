@@ -219,17 +219,39 @@ pub(super) async fn solo() -> (Rig, OutboxReceiver, FakePane, OutboxReceiver) {
     (rig, viewer, pane, cli)
 }
 
-#[tokio::test]
-async fn cli_display_message_shows_on_a_client_of_the_session() {
-    let (rig, mut viewer, _pane, mut cli) = solo().await;
-    frames(&mut viewer);
-    let shown = run(&rig, 2, &mut cli, &["display-message", "hello"], None).await;
-    assert_eq!(shown, None);
-    let last_row = SIZE.rows - 1;
-    let drawn = frames(&mut viewer)
+/// Whether a run of `updates` on `row` has text that `wanted` accepts.
+fn drawn_on(updates: &[FrameUpdate], row: u16, wanted: impl Fn(&str) -> bool) -> bool {
+    updates
         .iter()
         .flat_map(|update| &update.runs)
-        .any(|run| run.row == last_row && text(run).starts_with("hello"));
+        .any(|run| run.row == row && wanted(&text(run)))
+}
+
+/// What client 1 of [`solo`] is sent once `line`, run from the command line,
+/// has answered with nothing to print.
+async fn drawn_by(line: &[&str]) -> Vec<FrameUpdate> {
+    let (rig, mut viewer, _pane, mut cli) = solo().await;
+    frames(&mut viewer);
+    assert_eq!(run(&rig, 2, &mut cli, line, None).await, None, "{line:?}");
+    frames(&mut viewer)
+}
+
+/// The error of `line` run from the command line of [`solo`] once client 1
+/// has detached, leaving no client attached.
+async fn run_with_no_client(line: &[&str]) -> Option<String> {
+    let (rig, viewer, _pane, mut cli) = solo().await;
+    rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
+        .await;
+    rig.settle().await;
+    let error = run(&rig, 2, &mut cli, line, None).await;
+    drop(viewer);
+    error
+}
+
+#[tokio::test]
+async fn cli_display_message_shows_on_a_client_of_the_session() {
+    let updates = drawn_by(&["display-message", "hello"]).await;
+    let drawn = drawn_on(&updates, SIZE.rows - 1, |t| t.starts_with("hello"));
     assert!(drawn, "the message is on the viewer's bottom row");
 }
 
@@ -245,14 +267,10 @@ async fn display_message_t_shows_on_the_targets_session() {
     frames(&mut watcher);
     let line = ["display-message", "-t", "%1", "#S:#D"];
     assert_eq!(run(&rig, 2, &mut cli, &line, Some(0)).await, None);
-    let last_row = SIZE.rows - 1;
-    let on_bottom = |updates: Vec<FrameUpdate>, wanted: &str| {
-        updates
-            .iter()
-            .flat_map(|update| &update.runs)
-            .any(|run| run.row == last_row && text(run).starts_with(wanted))
-    };
-    assert!(on_bottom(frames(&mut watcher), "b:%1"), "on b's client");
+    let on_bottom = drawn_on(&frames(&mut watcher), SIZE.rows - 1, |t| {
+        t.starts_with("b:%1")
+    });
+    assert!(on_bottom, "on b's client");
     assert!(frames(&mut viewer).is_empty(), "nothing on w's client");
 }
 
@@ -269,13 +287,8 @@ async fn cli_display_panes_takes_the_next_key_of_a_client_of_the_session() {
 #[tokio::test]
 async fn cli_display_message_and_display_panes_without_an_attached_client_error() {
     for line in [&["display-message", "hello"][..], &["display-panes"]] {
-        let (rig, viewer, _pane, mut cli) = solo().await;
-        rig.request(1, ClientMessage::Input(b"\x02d".to_vec()))
-            .await;
-        rig.settle().await;
-        let error = run(&rig, 2, &mut cli, line, None).await;
+        let error = run_with_no_client(line).await;
         assert_eq!(error.as_deref(), Some("no client attached"), "{line:?}");
-        drop(viewer);
     }
 }
 
@@ -438,4 +451,17 @@ async fn respawn_from_the_command_line_answers_after_the_new_start() {
     release.send(()).expect("the start is waiting");
     assert_eq!(result(&mut cli).await, None);
     assert_eq!(rig.spawns(3).await.len(), 3);
+}
+
+#[tokio::test]
+async fn command_line_choose_tree_shows_on_the_latest_client() {
+    let updates = drawn_by(&["choose-tree", "-F", "x"]).await;
+    let drawn = drawn_on(&updates, 0, |t| t.contains("choose-tree"));
+    assert!(drawn, "the tree is on the viewer's screen");
+}
+
+#[tokio::test]
+async fn command_line_choose_tree_without_a_client_fails() {
+    let error = run_with_no_client(&["choose-tree"]).await;
+    assert_eq!(error.as_deref(), Some("no client attached"));
 }

@@ -82,6 +82,7 @@ mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
+mod tree;
 mod windows;
 
 use capture::CAPTURE_CELLS;
@@ -95,6 +96,8 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
+use tree::TreeRow;
+pub(crate) use tree::{Choice, TreeTake};
 
 /// Work the state needs the event loop to do, because the state itself never
 /// waits: not on the disk, not on a process starting, and not on a search.
@@ -198,6 +201,15 @@ pub(crate) struct State {
     /// The windows whose panes rang a bell since the last render, each once,
     /// with their sessions.
     rung: Vec<(SessionId, WindowId)>,
+    /// Whether a command ran since the last render, so every tree on show
+    /// is drawn again, even when its rows are as they were: a command can
+    /// change what a tree draws beyond its rows, such as a user option its
+    /// format reads.
+    pub(crate) trees_stale: bool,
+    /// The rows the trees on show were last drawn from, empty while none
+    /// shows. A tree is drawn again when the rows differ, whatever changed
+    /// them.
+    trees_drawn_from: Vec<TreeRow>,
 }
 
 impl State {
@@ -241,6 +253,8 @@ impl State {
             listing_rows: MAX_LISTING_ROWS,
             buffers: Buffers::default(),
             rung: Vec::new(),
+            trees_stale: false,
+            trees_drawn_from: Vec::new(),
         }
     }
 
@@ -296,7 +310,11 @@ impl State {
         grant: Option<Grant<'_>>,
     ) -> Result<Outcome, CommandError> {
         let audit = self.audit(actor, &cmd, grant.map(|grant| grant.by));
-        let result = self.tracking_focus(|state| state.execute(actor, cmd, grant));
+        self.trees_stale = true;
+        let result = self.tracking_focus(|state| {
+            state.permit(actor, &cmd, grant)?;
+            state.execute(actor, cmd)
+        });
         if let Some(audit) = audit {
             audit.log(&result);
         }
@@ -304,13 +322,8 @@ impl State {
         result
     }
 
-    fn execute(
-        &mut self,
-        actor: &Actor,
-        cmd: Command,
-        grant: Option<Grant<'_>>,
-    ) -> Result<Outcome, CommandError> {
-        self.permit(actor, &cmd, grant)?;
+    /// Carries out `cmd` for `actor`, whom the policy has let run it.
+    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
         match cmd {
             Command::NewSession {
                 name,
@@ -367,6 +380,7 @@ impl State {
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::DisplayPanes { client } => self.display_panes(client),
+            Command::ChooseTree { client, options } => self.choose_tree(actor, client, options),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
             Command::KillSession { session } => self.kill_session(session),
             Command::KillWindow { window } => self.kill_window(window),

@@ -98,9 +98,11 @@ A client's key table is state too. Which table its next key is looked up in
 the root table between keys) is switched by `switch-client -T`, a `Command` of
 kind `client.switch`, so a binding in a branch of an `if-pane-command` can
 switch it as a key can. A client's read is therefore decoded only up to a key
-whose binding can switch the table (`Binding::changes_key_table`): the server
+whose binding can change what takes the keys after it
+(`Binding::changes_key_table`: `switch-client` and `choose-tree`): the server
 acts on the keys so far, then decodes the rest under the table the client is
-then in, so the key after `C-b r` in one read is read in the table `r` entered.
+then in, so the key after `C-b r` in one read is read in the table `r` entered,
+and the keys after `C-b s` reach the tree it opened.
 Copy mode's tables will join the same mechanism.
 
 ## Workspace layout
@@ -415,7 +417,14 @@ client falls back to the message row if it only shows, and ends as "cannot show"
 if it asks. Its text has control, bidi and zero-width characters replaced, and
 its length is bounded. Opening a box is not a `Command`: it is how a command's
 effect, or a question from the policy, reaches a person. Closing one is a
-client's key, decided where its input is acted on.
+client's key, decided where its input is acted on. Keys that come in the same
+read after a key that closes a box that takes every key typed (a rename prompt
+or a `choose-tree` tree), or that closes any box and uncovers another, are
+swallowed, in every part of the read, and what a part leaves half decoded (a
+prefix, a repeat window, part of a key) is forgotten with it; a paste in
+progress is kept. They were typed for the box that closed, so they never
+edit, answer or submit a box that comes forward, never reach anything the
+closing key's choice opens (such as the pane numbers), and run no binding.
 
 The third kind of box takes a line of text: the rename prompt, opened by
 `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
@@ -459,6 +468,34 @@ typed after the prefix in that read still opens its repeat window, so
 `C-b q C-b C-Right C-Right` in one read resizes twice. Closing it means acting on
 each key before the next is decoded.
 
+`choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
+a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
+client's screen rather than being centred, with the message row drawn over its
+bottom edge, and is never displaced from a full queue: a new tree on a client
+replaces the one it has. It keeps the queue, the paste rule, the forced
+bracketed paste, the close on detach or session loss and the resize handling
+of every box, and closes with a message when the screen is too small for it.
+While it is the box on screen, the client's decoder runs in keys-only mode
+(`PrefixDecoder::set_keys_only`): every byte is decoded, and every key typed
+without the prefix, a bound root key or one that would be forwarded included,
+is given to the tree as a key. Keys after the prefix and in key tables run
+their bindings as anywhere. While a client shows a tree, every render pass
+builds the tree's rows, what `list-sessions`, `list-windows` and `list-panes`
+would give, and compares them with the rows the trees were last drawn from: a
+tree is drawn again when they differ, whatever changed them (a command, pane
+output setting a title, a pane exiting, a client leaving), or when a command
+ran, since a command can change what a tree draws beyond its rows (a user
+option its format reads). History sizes count only when a tree's format reads
+`history_size`, so output scrolling in a pane not on show redraws no tree that
+does not show it. `pane_current_command` is probed, not pushed, so it is read
+afresh only when the tree is drawn again for another reason. A tree expands
+its line format only for the lines on screen. A choice runs as whoever opened the tree: the person
+on that client, or the agent, through the policy, so a tree never lends an
+agent a person's authority. Keys decoded in the same read after the key that
+closes the tree are swallowed, as for a rename prompt: they reach no box, no
+binding, nothing the choice opens and not the pane. A read is decoded before
+its keys act (issue #178).
+
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`
 that does not fit drops the client, and refused host modes are sent again once
@@ -475,7 +512,7 @@ and 0.7–1.5 MB on the wire.
 **Terminal titles.** While `set-titles` is on, every render pass works out the
 title of each attached client's terminal from `set-titles-string`, for the
 pane the client is looking at, and queues `ServerMessage::Title` when it
-differs from the last one queued for that client (protocol 8). Like host
+differs from the last one queued for that client (protocol 11). Like host
 modes, a title the client's outbox refuses is offered again on the next pass.
 The server marks hidden characters and cuts the title to 1,024 bytes; the
 client drops every control character again before writing it with `OSC 0`,
@@ -784,8 +821,11 @@ stderr or a file. This is enforced by lint (see `AGENTS.md`).
 
 The server has one engine for tmux's `#{…}` format language, in
 `crates/flummux-server/src/format.rs`. Every place that takes a format uses
-it: the `-F` of the listings, `display-message` and `display-message -p`, and
-next the status bar and `choose-tree`.
+it: the `-F` of the listings, `display-message` and `display-message -p`,
+`choose-tree`'s line format, and next the status bar. `choose-tree` expands
+each line against the listings' own rows (`SessionRow`, `WindowRow`,
+`PaneRow`), and every row answers `session_format`, `window_format` and
+`pane_format`, which say which kind of row it is.
 
 - **Parse once, expand many.** `Format::parse` checks a format for the rows of
   a scope (session, window or pane) and builds a tree, when the format is read:
@@ -1037,7 +1077,7 @@ warning = true                     # warn when agents are granted dangerous acti
    and attribution of agents, waiting on a pane's output, the confirmation
    prompt and the floating boxes it is drawn in. Its known limitations are in
    [mcp.md](mcp.md#known-limitations).
-5. **Copy mode, status bar, scrollback search, `choose-tree` and `join-pane`,
-   polish.**
+5. **Copy mode, status bar, scrollback search, `choose-tree` (done) and
+   `join-pane`, polish.**
 
 Each milestone gets its own detailed plan before implementation starts.

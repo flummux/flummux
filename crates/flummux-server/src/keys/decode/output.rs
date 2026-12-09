@@ -11,6 +11,8 @@ use crate::keys::{InputAction, Key, MouseEvent};
 pub(super) struct Output<'a> {
     /// The key table the keys are judged by.
     pub(super) keys: &'a KeyTable,
+    /// Whether every key typed without the prefix is given as a key.
+    pub(super) keys_only: bool,
     /// When the input arrived.
     pub(super) now: Instant,
     /// Whether every byte is decoded into keys, rather than only the prefix
@@ -34,17 +36,18 @@ pub(super) struct Output<'a> {
 struct Held {
     /// Whether anything typed: anything but a mouse or focus report.
     typed: bool,
-    /// Whether a key whose binding can switch the key table, so that what
-    /// follows it must be decoded after it has run.
+    /// Whether a key whose binding can change what takes the keys after it,
+    /// so that what follows it must be decoded after it has run.
     switch: bool,
 }
 
 impl<'a> Output<'a> {
-    pub(super) fn new(keys: &'a KeyTable, now: Instant) -> Self {
+    pub(super) fn new(keys: &'a KeyTable, now: Instant, keys_only: bool) -> Self {
         Output {
             keys,
+            keys_only,
             now,
-            decodes_all: keys.decodes_all(),
+            decodes_all: keys.decodes_all() || keys_only,
             actions: Vec::new(),
             forward: Vec::new(),
             paste: Vec::new(),
@@ -68,7 +71,8 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Key { key, table });
     }
 
-    /// Whether a key was decoded that can switch the key table.
+    /// Whether a key was decoded that can change what takes the keys after
+    /// it.
     pub(super) fn stopped(&self) -> bool {
         self.held.switch
     }

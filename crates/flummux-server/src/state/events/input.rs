@@ -8,7 +8,7 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
-use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
+use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
@@ -52,14 +52,16 @@ impl State {
     /// used most recently if its decoder says it was used, as
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
     /// does, but only up to and including the first key whose binding can
-    /// switch the key table. Returns the actions and how many of `bytes`
-    /// they came from; the caller acts on them, then decodes the rest, which
-    /// is read in whatever table the client is then in. While a box that
-    /// takes a line of text is on the client's screen every byte is decoded,
-    /// so the box is given whole keys and characters however the input is
-    /// split across reads. An unknown client gets no actions and all of
-    /// `bytes` used. Its session is not fitted to it here:
-    /// [`State::client_input`] does that once every part has been acted on.
+    /// change what takes the keys after it (see
+    /// [`Binding::changes_key_table`]). Returns the actions and how many of
+    /// `bytes` they came from; the caller acts on them, then decodes the
+    /// rest, which is read in whatever table the client is then in, or by
+    /// the tree it opened. While a box that takes a line of text is on the
+    /// client's screen every byte is decoded, so the box is given whole keys
+    /// and characters however the input is split across reads. An unknown
+    /// client gets no actions and all of `bytes` used. Its session is not
+    /// fitted to it here: [`State::client_input`] does that once every part
+    /// has been acted on.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,
@@ -71,6 +73,7 @@ impl State {
             || (Vec::new(), bytes.len(), false),
             |entry| {
                 let takes_text = entry.floats.takes_text();
+                entry.keys.set_keys_only(entry.floats.shows_tree());
                 let (actions, used) = entry.keys.feed_until_switch_decoding(
                     bytes,
                     now,
@@ -114,9 +117,10 @@ impl State {
     /// began instead, as [`State::paste_swallowed`] does. A key in a read
     /// that held a paste never answers or closes a box, which swallows it:
     /// pasted text can hold its own end and start brackets around a `y`.
-    /// Once typing has ended a box that takes a line of text, every key
-    /// after it in the read is swallowed; the mouse and host focus reports
-    /// still pass.
+    /// Once a key has ended a box that takes a line of text or a tree, or
+    /// ended any box that takes keys and uncovered another, every key after it in the
+    /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
+    /// host focus reports still pass.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
@@ -146,21 +150,44 @@ impl State {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
-                read.typed_out = typed.is_some();
-                if read.typed_out {
-                    self.forget_typed_rest(client);
-                }
-                self.end_shown_float(client, ending);
+                self.end_float_by_key(client, ending, read, typed.is_some());
                 true
             }
         }
     }
 
-    /// Swallows, in `client`'s decoder, the rest of the read whose typing
-    /// ended a box: a prefix or repeat mode in it is forgotten, and a key it
-    /// left part way has its rest, in later reads, swallowed too, as
+    /// Ends the box on `client`'s screen as `ending`, which a key of `read`
+    /// ended. When the ended box took every key typed (`takes_typing`: a
+    /// line of text or a tree), or another box comes forward in its place,
+    /// the rest of the read was typed for the box that ended, so every key
+    /// after it in the read is swallowed: none reaches a box that comes
+    /// forward, anything the ending key's choice opens, a binding or the
+    /// pane.
+    pub(in crate::state) fn end_float_by_key(
+        &mut self,
+        client: ClientId,
+        ending: Ending,
+        read: &mut ReadSoFar,
+        takes_typing: bool,
+    ) {
+        self.end_shown_float(client, ending);
+        let uncovered = self
+            .clients
+            .get(&client)
+            .is_some_and(|entry| entry.floats.shown().is_some());
+        if takes_typing || uncovered {
+            read.typed_out = true;
+            self.forget_typed_rest(client);
+        }
+    }
+
+    /// Swallows, in `client`'s decoder, the rest of the read whose key
+    /// ended a box, decoded so far: a prefix or repeat mode in it is
+    /// forgotten, and a key it left part way has its rest, in later reads,
+    /// swallowed too, as
     /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
-    fn forget_typed_rest(&mut self, client: ClientId) {
+    /// A paste in progress is kept.
+    pub(crate) fn forget_typed_rest(&mut self, client: ClientId) {
         let now = self.clock.now();
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.keys.discard(now, &self.config.keys);
@@ -250,7 +277,7 @@ impl State {
     /// is attached to nothing; otherwise in a box over its panes, which lasts
     /// `display-time` from when it is shown, or until a key when that is
     /// zero.
-    pub(in crate::state) fn display_message(
+    pub(crate) fn display_message(
         &mut self,
         client: ClientId,
         text: String,
@@ -279,6 +306,7 @@ impl State {
             lasts: self.config.display_time,
             opener: Opener::Message,
             entry: None,
+            tree: None,
         };
         self.open_float(client, float);
         Ok(Outcome::MessageShown)
@@ -367,6 +395,7 @@ impl State {
             .filter_map(|id| {
                 self.picker_takes_next_key(id);
                 let entry = self.clients.get_mut(&id)?;
+                entry.keys.set_keys_only(entry.floats.shows_tree());
                 let actions = entry.keys.expire(now, &self.config.keys);
                 if entry.keys.take_use() {
                     self.mark_used(id);
@@ -452,15 +481,8 @@ mod tests {
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
     fn open_line_box(h: &mut Harness, prefill: &str) {
-        let float = Float {
-            content: Content::new("Rename", prefill, None)
-                .wrapped_by_width()
-                .with_caret(),
-            keys: Vec::new(),
-            lasts: None,
-            opener: Opener::Message,
-            entry: Some(LineEntry::new(prefill, 64)),
-        };
+        let entry = LineEntry::new(prefill, 64);
+        let float = Float::taking_line("Rename", None, entry, Opener::Message);
         h.state.open_float(ClientId(1), float);
     }
 

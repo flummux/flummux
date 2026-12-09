@@ -3,7 +3,7 @@
 use crate::outbox::{self, OutboxReceiver};
 use std::time::Duration;
 
-use flummux_protocol::{AgentReply, DetachReason, ServerMessage, Size, WaitEnd};
+use flummux_protocol::{AgentReply, Cell, DetachReason, ServerMessage, Size, WaitEnd};
 
 use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
@@ -786,5 +786,53 @@ pub(super) fn new_window(session: u32, focus: bool) -> Command {
         command: None,
         cwd: None,
         focus,
+    }
+}
+
+/// What a client's terminal shows, built only from the frames it was sent.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Painted {
+    pub(super) size: Size,
+    pub(super) cells: Vec<Cell>,
+}
+
+impl Painted {
+    /// A blank screen of `size`.
+    pub(super) fn new(size: Size) -> Painted {
+        let count = usize::from(size.cols) * usize::from(size.rows);
+        Painted {
+            size,
+            cells: vec![Cell::blank(); count],
+        }
+    }
+
+    /// Renders what is dirty and paints every frame `rx` was sent.
+    pub(super) fn take(&mut self, rx: &mut OutboxReceiver, h: &mut Harness) {
+        h.state.render_dirty();
+        for msg in drain(rx) {
+            let ServerMessage::Frame(update) = msg else {
+                continue;
+            };
+            if update.size != self.size {
+                *self = Painted::new(update.size);
+            }
+            for run in update.runs {
+                let start =
+                    usize::from(run.row) * usize::from(self.size.cols) + usize::from(run.col);
+                self.cells[start..start + run.cells.len()].clone_from_slice(&run.cells);
+            }
+        }
+    }
+
+    /// The cells of row `row`.
+    pub(super) fn row(&self, row: u16) -> &[Cell] {
+        let cols = usize::from(self.size.cols);
+        let start = usize::from(row) * cols;
+        &self.cells[start..start + cols]
+    }
+
+    /// The characters of row `row`.
+    pub(super) fn row_text(&self, row: u16) -> String {
+        self.row(row).iter().map(|cell| cell.ch).collect()
     }
 }

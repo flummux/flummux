@@ -25,6 +25,16 @@ fn flag(on: bool) -> Value<'static> {
     number(u8::from(on))
 }
 
+/// Whether `var` is one of `session_format`, `window_format` and
+/// `pane_format`, which each row answers itself rather than passing them to
+/// the row it is in.
+fn is_row_kind(var: Variable) -> bool {
+    matches!(
+        var,
+        Variable::SessionFormat | Variable::WindowFormat | Variable::PaneFormat
+    )
+}
+
 impl Fields for SessionRow {
     fn value(&self, var: Variable) -> Option<Value<'_>> {
         match var {
@@ -32,6 +42,7 @@ impl Fields for SessionRow {
             Variable::SessionId => Some(owned(self.id.to_string())),
             Variable::SessionWindows => Some(number(self.windows)),
             Variable::SessionAttached => Some(number(self.attached)),
+            var if is_row_kind(var) => Some(flag(var == Variable::SessionFormat)),
             _ => None,
         }
     }
@@ -49,6 +60,7 @@ impl Fields for WindowRow {
             Variable::WindowWidth => Some(number(self.size.cols)),
             Variable::WindowHeight => Some(number(self.size.rows)),
             Variable::WindowZoomedFlag => Some(flag(self.zoomed)),
+            var if is_row_kind(var) => Some(flag(var == Variable::WindowFormat)),
             _ => self.session.value(var),
         }
     }
@@ -91,6 +103,7 @@ impl Fields for PaneRow {
                 Some(PaneExit::Signal(signal)) => Some(number(signal)),
                 _ => None,
             },
+            var if is_row_kind(var) => Some(flag(var == Variable::PaneFormat)),
             _ => self.window.value(var),
         }
     }
