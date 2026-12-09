@@ -417,7 +417,10 @@ client falls back to the message row if it only shows, and ends as "cannot show"
 if it asks. Its text has control, bidi and zero-width characters replaced, and
 its length is bounded. Opening a box is not a `Command`: it is how a command's
 effect, or a question from the policy, reaches a person. Closing one is a
-client's key, decided where its input is acted on.
+client's key, decided where its input is acted on. Keys that come in the same
+read after a key that closes a box and uncovers another, whatever kinds the two
+are, are swallowed, in every part of the read: they were typed for the box that
+closed, so they never edit, answer or submit the one that came forward.
 
 The third kind of box takes a line of text: the rename prompt, opened by
 `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
@@ -487,7 +490,8 @@ on that client, or the agent, through the policy, so a tree never lends an
 agent a person's authority. Keys decoded in the same read after the key that
 closes the tree are not given to the pane as typed: a key `[root-bindings]`
 binds, or a key after the prefix, runs its binding, and any other is dropped
-(issue #178).
+(issue #178). When closing the tree uncovers a waiting box, they are all
+swallowed instead, as for any box.
 
 Each client's outbox has an ordered queue for everything that is not a frame
 (at most 64 messages; past that a message is dropped, except that a `Detached`

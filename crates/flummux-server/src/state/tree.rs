@@ -6,7 +6,7 @@ use crate::command::{
     Actor, Command, CommandError, Outcome, PaneTarget, TreeOptions, WindowTarget,
 };
 use crate::floating::tree::{Item, Press, Tree, TreeView};
-use crate::floating::{Content, Ending, Float, Opener};
+use crate::floating::{Content, Ending, Float, Opener, ReadSoFar};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::state::State;
@@ -88,16 +88,17 @@ impl State {
     }
 
     /// What the tree on `client`'s screen, if it shows one, does with
-    /// `action`, one of the actions of a read that held a paste when
-    /// `pasted`. Keys after the prefix, and in a key table, pass, and so do
-    /// focus reports; every other key goes to the tree, unless the read held
-    /// a paste, when it is swallowed. Bytes for the pane and the mouse are
-    /// swallowed. A paste is left to the box rules, which swallow it whole.
+    /// `action`, one of the actions of `read`. Keys after the prefix, and in
+    /// a key table, pass, and so do focus reports; every other key goes to
+    /// the tree, unless the read held a paste, when it is swallowed. Bytes
+    /// for the pane and the mouse are swallowed. A paste is left to the box
+    /// rules, which swallow it whole. A key that closes the tree ends it as
+    /// [`State::end_float_by_key`] ends a box.
     pub(crate) fn tree_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        pasted: bool,
+        read: &mut ReadSoFar,
     ) -> TreeTake {
         let shows_tree = self
             .clients
@@ -110,15 +111,16 @@ impl State {
             InputAction::Paste { .. } => TreeTake::NotTree,
             InputAction::Focus(_) => TreeTake::Pass,
             InputAction::Key { table, .. } if table != TableId::ROOT => TreeTake::Pass,
-            InputAction::Key { key, .. } if !pasted => self.press_tree(client, key),
+            InputAction::Key { key, .. } if !read.pasted => self.press_tree(client, key, read),
             InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Forward(_) => {
                 TreeTake::Taken
             }
         }
     }
 
-    /// Acts on `key` typed into the tree on `client`'s screen.
-    fn press_tree(&mut self, client: ClientId, key: Key) -> TreeTake {
+    /// Acts on `key`, one of the keys of `read`, typed into the tree on
+    /// `client`'s screen.
+    fn press_tree(&mut self, client: ClientId, key: Key, read: &mut ReadSoFar) -> TreeTake {
         let nodes = tree_nodes(&self.tree_rows(false));
         let Some(floats) = self.clients.get_mut(&client).map(|entry| &mut entry.floats) else {
             return TreeTake::NotTree;
@@ -136,7 +138,7 @@ impl State {
                 TreeTake::Taken
             }
             Press::Quit => {
-                self.end_shown_float(client, Ending::Dismissed);
+                self.end_float_by_key(client, Ending::Dismissed, read, false);
                 TreeTake::Taken
             }
             Press::Choose(item) => {
@@ -145,7 +147,7 @@ impl State {
                     options: tree.options.clone(),
                     actor: tree.actor,
                 };
-                self.end_shown_float(client, Ending::Answered(key));
+                self.end_float_by_key(client, Ending::Answered(key), read, false);
                 TreeTake::Chose(choice)
             }
         }

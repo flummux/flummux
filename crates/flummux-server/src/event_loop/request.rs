@@ -338,9 +338,9 @@ impl State {
     /// it, which is acted on before the rest is decoded, so that the rest is
     /// read in the table the client is then in, or by the tree it opened. A
     /// read that held a paste, or began inside one, never lets a key in it
-    /// answer or close a box, however it is split, and once its typing ends a
-    /// box that takes a line of text, the keys after it in every part are
-    /// swallowed. Under `window-size = "latest"` its session is fitted to it
+    /// answer or close a box, however it is split, and once a key ends a box
+    /// that takes a line of text, or ends a box and uncovers another, the
+    /// keys after it in every part are swallowed. Under `window-size = "latest"` its session is fitted to it
     /// only once every part has been acted on: a click is placed in the
     /// layout the client was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
@@ -374,8 +374,8 @@ impl State {
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere. `read` says what the boxes made of the read
     /// they came from so far, whatever part of it `actions` are: whether it
-    /// held a paste, and whether typing ended a box that takes a line of
-    /// text, whose rest is then swallowed.
+    /// held a paste, and whether a key ended a box so that the rest of the
+    /// read is swallowed.
     ///
     /// Shows one failure per batch on the client's screen: the last bound
     /// key's failure, else a busy pane's refusal of typing. Returns that
@@ -413,14 +413,15 @@ impl State {
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
     /// the actions of `read`: a tree takes it as [`State::tree_takes`] says,
-    /// any other box as [`State::float_takes`] says. Once typing has ended a
-    /// box, the rest of the read is swallowed as `float_takes` swallows it,
-    /// even under a tree that came forward when the box ended.
+    /// any other box as [`State::float_takes`] says. Once a key has ended a
+    /// box so that the rest of the read is swallowed
+    /// ([`State::end_float_by_key`]), it is swallowed as `float_takes`
+    /// swallows it, whichever box came forward.
     fn box_takes(&mut self, client: ClientId, action: &InputAction, read: &mut ReadSoFar) -> Boxed {
         if read.typed_out && self.float_takes(client, action, read) {
             return Boxed::Taken;
         }
-        match self.tree_takes(client, action, read.pasted) {
+        match self.tree_takes(client, action, read) {
             TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
             TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
             TreeTake::Taken => Boxed::Taken,

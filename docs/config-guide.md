@@ -678,7 +678,8 @@ These are deliberately not built yet.
   (Enter, a shortcut, `q`), after it, are not given to the pane as typed: a
   key `[root-bindings]` binds, or a key after the prefix, runs its binding,
   and any other is dropped. A read is decoded whole before its keys act
-  (issue #178). Keys after
+  (issue #178). When closing the tree uncovers a waiting box, such as a
+  rename prompt, they are all swallowed instead. Keys after
   `C-b s` in one read do reach the new tree.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).

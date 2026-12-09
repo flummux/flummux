@@ -8,7 +8,7 @@ use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
-use crate::floating::{Content, Float, Opener, ReadSoFar, Take};
+use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{InputAction, Key};
 use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
@@ -117,9 +117,10 @@ impl State {
     /// began instead, as [`State::paste_swallowed`] does. A key in a read
     /// that held a paste never answers or closes a box, which swallows it:
     /// pasted text can hold its own end and start brackets around a `y`.
-    /// Once typing has ended a box that takes a line of text, every key
-    /// after it in the read is swallowed; the mouse and host focus reports
-    /// still pass.
+    /// Once a key has ended a box that takes a line of text, or ended any
+    /// box that takes keys and uncovered another, every key after it in the
+    /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
+    /// host focus reports still pass.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
@@ -149,17 +150,36 @@ impl State {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
-                read.typed_out = typed.is_some();
-                if read.typed_out {
-                    self.forget_typed_rest(client);
-                }
-                self.end_shown_float(client, ending);
+                self.end_float_by_key(client, ending, read, typed.is_some());
                 true
             }
         }
     }
 
-    /// Swallows, in `client`'s decoder, the rest of the read whose typing
+    /// Ends the box on `client`'s screen as `ending`, which a key of `read`
+    /// ended. The rest of the read was typed for that box, so it is never
+    /// given to a box that comes forward in its place: when one does, or
+    /// when the ended box took a line of text (`typed`), every key after it
+    /// in the read is swallowed.
+    pub(in crate::state) fn end_float_by_key(
+        &mut self,
+        client: ClientId,
+        ending: Ending,
+        read: &mut ReadSoFar,
+        typed: bool,
+    ) {
+        self.end_shown_float(client, ending);
+        let uncovered = self
+            .clients
+            .get(&client)
+            .is_some_and(|entry| entry.floats.shown().is_some());
+        if typed || uncovered {
+            read.typed_out = true;
+            self.forget_typed_rest(client);
+        }
+    }
+
+    /// Swallows, in `client`'s decoder, the rest of the read whose key
     /// ended a box: a prefix or repeat mode in it is forgotten, and a key it
     /// left part way has its rest, in later reads, swallowed too, as
     /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.

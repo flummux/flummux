@@ -352,3 +352,53 @@ fn keys_after_the_enter_that_ends_a_prompt_are_dropped_under_the_tree_it_uncover
     assert_eq!(trees(&h), 1, "the tree shows once the prompt ends");
     assert_eq!(active_window(&h), WindowId(0), "C-b c did not run");
 }
+
+/// The text of the prompt on client 1's screen, if the box it shows is one.
+fn prompt_text(h: &Harness) -> Option<String> {
+    let shown = h.state.clients[&ClientId(1)].floats.shown()?;
+    shown
+        .float
+        .entry
+        .as_ref()
+        .map(|entry| entry.text().to_owned())
+}
+
+/// Client 1 under the box `first` opens, with a prompt to rename `@0`
+/// waiting behind it.
+fn prompt_behind(first: impl FnOnce(&mut Harness)) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+    first(&mut h);
+    h.state
+        .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
+        .unwrap();
+    assert_eq!(prompt_text(&h), None, "the prompt waits");
+    (h, rx)
+}
+
+/// Asserts that client 1 shows the prompt to rename `@0`, which nothing was
+/// typed into.
+fn assert_prompt_untouched(h: &Harness, read: &[u8]) {
+    let text = prompt_text(h).unwrap_or_else(|| panic!("no prompt after {read:?}"));
+    assert!(!text.contains('z'), "{read:?} typed {text:?}");
+}
+
+#[test]
+fn keys_after_the_key_that_closes_a_tree_never_reach_the_prompt_it_uncovers() {
+    for read in [&b"qzz\r"[..], b"\rzz\r"] {
+        let (mut h, _rx) = prompt_behind(|h| {
+            choose(h, human(1)).unwrap();
+        });
+        h.input(1, read);
+        assert_eq!(trees(&h), 0, "{read:?}");
+        assert_prompt_untouched(&h, read);
+    }
+}
+
+#[test]
+fn keys_after_the_key_that_ends_a_box_never_reach_the_prompt_it_uncovers() {
+    let (mut h, _rx) = prompt_behind(|h| {
+        h.state.open_float(ClientId(1), float("note", &[], None));
+    });
+    h.input(1, b"\x02czz\r");
+    assert_prompt_untouched(&h, b"\x02czz\r");
+}

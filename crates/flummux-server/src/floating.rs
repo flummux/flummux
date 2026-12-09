@@ -270,8 +270,9 @@ pub(crate) struct ReadSoFar {
     /// Whether the read held a paste: none of its keys is typed into a box,
     /// answers one or closes one.
     pub(crate) pasted: bool,
-    /// Whether typing ended a box that takes a line of text: the rest of the
-    /// read was typed for it, so its keys are swallowed.
+    /// Whether a key ended a box that takes a line of text, or ended any box
+    /// and uncovered another: the rest of the read was typed for the box that
+    /// ended, so its keys are swallowed.
     pub(crate) typed_out: bool,
 }
 
