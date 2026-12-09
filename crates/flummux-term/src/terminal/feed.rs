@@ -102,18 +102,29 @@ impl Terminal {
 /// nothing at all for one it ignores, such as `ESC [ 1 $ 2 m`, so the
 /// string must be ended between the parser's steps. While a string is open
 /// (`naming`), the step ends just after its first ESC; while none is, just
-/// after an `ESC k` that may open one, or after a leading `k` whose ESC
-/// ended the step before.
+/// after the first `k` that may open one: a `k` after an ESC, or at the
+/// start of the step, whose ESC may have ended the step before, with only
+/// bytes that leave vte in its escape state between them.
 fn name_cut(step: &[u8], naming: bool) -> Option<usize> {
     if naming {
-        step.iter().position(|&byte| byte == ESC).map(|at| at + 1)
-    } else if step.first() == Some(&b'k') {
-        Some(1)
-    } else {
-        step.windows(2)
-            .position(|pair| pair == [ESC, b'k'])
-            .map(|at| at + 2)
+        return step.iter().position(|&byte| byte == ESC).map(|at| at + 1);
     }
+    let mut after_esc = true;
+    for (at, &byte) in step.iter().enumerate() {
+        match byte {
+            ESC => after_esc = true,
+            b'k' if after_esc => return Some(at + 1),
+            _ => after_esc &= keeps_escape(byte),
+        }
+    }
+    None
+}
+
+/// Whether vte stays in its escape state over `byte` after an ESC: it
+/// executes the C0 controls but CAN and SUB, and ignores DEL and bytes above
+/// it, so a `k` after them still dispatches `ESC k`.
+fn keeps_escape(byte: u8) -> bool {
+    !matches!(byte, 0x18 | 0x1a | 0x20..=0x7e)
 }
 
 #[cfg(test)]

@@ -144,13 +144,20 @@ mod tests {
 
     #[test]
     fn a_name_string_ends_at_its_escape_wherever_the_input_is_cut() {
-        let input = b"\x1bkfoo\x1b[1$2mbar";
-        for at in 0..=input.len() {
-            let mut t = terminal();
-            t.feed(&input[..at]);
-            t.feed(&input[at..]);
-            assert_eq!(t.take_window_name().as_deref(), Some("foo"), "cut at {at}");
-            assert_eq!(text(&t, 0), "bar", "cut at {at}");
+        let inputs: [&[u8]; 3] = [
+            b"\x1bkfoo\x1b[1$2mbar",
+            b"\x1b\rkfoo\x1b[1$2mbar",
+            b"\x1b\x7f\x07kfoo\x1b[1$2mbar",
+        ];
+        for input in inputs {
+            for at in 0..=input.len() {
+                let mut t = terminal();
+                t.feed(&input[..at]);
+                t.feed(&input[at..]);
+                let case = format!("{input:?} cut at {at}");
+                assert_eq!(t.take_window_name().as_deref(), Some("foo"), "{case}");
+                assert_eq!(text(&t, 0), "bar", "{case}");
+            }
         }
     }
 
