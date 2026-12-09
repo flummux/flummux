@@ -158,6 +158,13 @@ mod tests {
                 },
                 Some("client 3"),
             ),
+            (
+                Command::ChooseTree {
+                    client,
+                    options: crate::command::tree_options(None),
+                },
+                Some("client 3"),
+            ),
         ]
     }
 
@@ -231,13 +238,6 @@ mod tests {
                 Command::DisplayMessage {
                     client,
                     text: String::new().into(),
-                },
-                Some("client 3"),
-            ),
-            (
-                Command::ChooseTree {
-                    client,
-                    options: crate::command::tree_options(None),
                 },
                 Some("client 3"),
             ),

@@ -457,16 +457,8 @@ mod tests {
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
     fn open_line_box(h: &mut Harness, prefill: &str) {
-        let float = Float {
-            content: Content::new("Rename", prefill, None)
-                .wrapped_by_width()
-                .with_caret(),
-            keys: Vec::new(),
-            lasts: None,
-            opener: Opener::Message,
-            entry: Some(LineEntry::new(prefill, 64)),
-            tree: None,
-        };
+        let entry = LineEntry::new(prefill, 64);
+        let float = Float::taking_line("Rename", None, entry, Opener::Message);
         h.state.open_float(ClientId(1), float);
     }
 

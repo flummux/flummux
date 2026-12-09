@@ -303,7 +303,10 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let audit = self.audit(actor, &cmd, grant.map(|grant| grant.by));
         self.trees_stale = true;
-        let result = self.tracking_focus(|state| state.execute(actor, cmd, grant));
+        let result = self.tracking_focus(|state| {
+            state.permit(actor, &cmd, grant)?;
+            state.execute(actor, cmd)
+        });
         if let Some(audit) = audit {
             audit.log(&result);
         }
@@ -311,13 +314,8 @@ impl State {
         result
     }
 
-    fn execute(
-        &mut self,
-        actor: &Actor,
-        cmd: Command,
-        grant: Option<Grant<'_>>,
-    ) -> Result<Outcome, CommandError> {
-        self.permit(actor, &cmd, grant)?;
+    /// Carries out `cmd` for `actor`, whom the policy has let run it.
+    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
         match cmd {
             Command::NewSession {
                 name,

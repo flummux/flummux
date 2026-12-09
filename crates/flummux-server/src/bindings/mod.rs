@@ -29,7 +29,7 @@ use crate::command::{
 use crate::floating::Renaming;
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
-use crate::model::{Focus, PaneId};
+use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
@@ -564,6 +564,32 @@ pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming>
     }
 }
 
+/// The command of `binding` that changes what `client` shows or how it
+/// takes its keys, when it is looking at `focus`; `None` for any other
+/// binding.
+fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<Command> {
+    Some(match binding {
+        Binding::DisplayMessage {
+            message,
+            print: false,
+            ..
+        } => Command::DisplayMessage {
+            client,
+            text: DisplayText::format(message.clone(), focus.pane),
+        },
+        Binding::DisplayPanes => Command::DisplayPanes { client },
+        Binding::SwitchClient(table) => Command::SwitchClient {
+            client,
+            table: table.clone(),
+        },
+        Binding::ChooseTree(options) => Command::ChooseTree {
+            client,
+            options: options.clone(),
+        },
+        _ => return None,
+    })
+}
+
 /// The command `binding` stands for when `requester` is looking at `focus`,
 /// or `None` for bindings that need the state's settings to become a
 /// command, and those the key handler deals with itself. A binding with a
@@ -621,26 +647,13 @@ pub(crate) fn command_for(
             pane: focus.pane,
             focus: select,
         },
-        Binding::DisplayMessage {
-            ref message,
-            print: false,
-            ..
-        } => Command::DisplayMessage {
-            client,
-            text: DisplayText::format(message.clone(), focus.pane),
-        },
-        Binding::DisplayPanes => Command::DisplayPanes { client },
+        Binding::DisplayMessage { print: false, .. }
+        | Binding::DisplayPanes
+        | Binding::SwitchClient(_)
+        | Binding::ChooseTree(_) => return client_command(binding, client, focus),
         Binding::SourceFile(ref path) => Command::SourceFile {
             path: path.clone(),
             requester: Some(requester),
-        },
-        Binding::SwitchClient(ref table) => Command::SwitchClient {
-            client,
-            table: table.clone(),
-        },
-        Binding::ChooseTree(ref options) => Command::ChooseTree {
-            client,
-            options: options.clone(),
         },
         Binding::SendPrefix { .. }
         | Binding::SendKeys(_)

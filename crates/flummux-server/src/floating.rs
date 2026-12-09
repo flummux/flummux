@@ -163,6 +163,27 @@ pub(crate) struct Float {
 }
 
 impl Float {
+    /// A box titled `title` with `footer` that takes a line of text, which
+    /// `entry` starts as, shown with a caret after it and lasting until it is
+    /// answered; `opener` is told how it ended.
+    pub(crate) fn taking_line(
+        title: &str,
+        footer: Option<&str>,
+        entry: LineEntry,
+        opener: Opener,
+    ) -> Float {
+        Float {
+            content: Content::new(title, entry.text(), footer)
+                .wrapped_by_width()
+                .with_caret(),
+            keys: Vec::new(),
+            lasts: None,
+            opener,
+            entry: Some(entry),
+            tree: None,
+        }
+    }
+
     /// Whether it asks: only its named keys answer it, or, when it takes a
     /// line of text, Enter does, or it is a tree.
     pub(crate) fn asks(&self) -> bool {
@@ -864,16 +885,8 @@ pub(crate) mod tests {
 
     /// A box with a line of text, which `prefill` starts.
     fn entry_float(prefill: &str) -> Float {
-        Float {
-            content: Content::new("Rename", prefill, Some("Enter renames"))
-                .wrapped_by_width()
-                .with_caret(),
-            keys: Vec::new(),
-            lasts: None,
-            opener: Opener::Message,
-            entry: Some(LineEntry::new(prefill, 64)),
-            tree: None,
-        }
+        let entry = LineEntry::new(prefill, 64);
+        Float::taking_line("Rename", Some("Enter renames"), entry, Opener::Message)
     }
 
     #[test]
