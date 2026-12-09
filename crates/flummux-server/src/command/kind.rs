@@ -440,7 +440,7 @@ mod tests {
         ];
         for (cmd, kind) in cases {
             assert_eq!(cmd.kind(), kind, "{cmd:?}");
-            assert_eq!(cmd.focus_kind(), None, "{cmd:?}");
+            assert_eq!(cmd.focus_kinds(), [], "{cmd:?}");
         }
     }
 
