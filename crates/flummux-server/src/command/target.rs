@@ -227,15 +227,6 @@ mod tests {
             ),
             (Command::ScrollPane { pane, lines: 1 }, Some("%2")),
             (
-                Command::RespawnPane {
-                    pane,
-                    kill: false,
-                    command: None,
-                    cwd: None,
-                },
-                Some("%2"),
-            ),
-            (
                 Command::DisplayMessage {
                     client,
                     text: String::new().into(),
@@ -250,6 +241,18 @@ mod tests {
                 None,
             ),
         ]
+    }
+
+    fn respawn_cases() -> Cases {
+        vec![(
+            Command::RespawnPane {
+                pane: PaneId(2),
+                kill: false,
+                command: None,
+                cwd: None,
+            },
+            Some("%2"),
+        )]
     }
 
     fn kill_and_rename_cases() -> Cases {
@@ -379,6 +382,7 @@ mod tests {
         let cases = [
             client_and_session_cases(),
             pane_and_window_cases(),
+            respawn_cases(),
             kill_and_rename_cases(),
             arrange_cases(),
             read_cases(),

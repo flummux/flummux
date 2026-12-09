@@ -71,10 +71,12 @@ impl State {
             || (Vec::new(), bytes.len(), false),
             |entry| {
                 let takes_text = entry.floats.takes_text();
-                let (actions, used) =
-                    entry
-                        .keys
-                        .feed_until_switch_decoding(bytes, now, &self.config.keys, takes_text);
+                let (actions, used) = entry.keys.feed_until_switch_decoding(
+                    bytes,
+                    now,
+                    &self.config.keys,
+                    takes_text,
+                );
                 (actions, used, entry.keys.take_use())
             },
         );

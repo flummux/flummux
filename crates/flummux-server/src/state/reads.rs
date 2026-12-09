@@ -135,7 +135,13 @@ impl State {
             .flat_map(|(session, windows)| {
                 let row = session_row(session, &attached);
                 windows.into_iter().flat_map(move |window| {
-                    pane_rows(&window_row(&row, session, window), window, base, fields, only)
+                    pane_rows(
+                        &window_row(&row, session, window),
+                        window,
+                        base,
+                        fields,
+                        only,
+                    )
                 })
             })
             .collect())
@@ -216,7 +222,8 @@ impl State {
             session,
             window,
         );
-        pane_rows(&row, window, PaneFields::NONE, Some(focus.pane))
+        let base = self.config.windows.pane_base_index;
+        pane_rows(&row, window, base, PaneFields::NONE, Some(focus.pane))
             .into_iter()
             .next()
     }

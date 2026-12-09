@@ -3,8 +3,7 @@
 //! goes to the numbers and nothing else. A single digit picks the pane with
 //! that number.
 
-use flummux_config::Table;
-
+use crate::bindings::TableId;
 use crate::command::{Command, CommandError, Outcome, PaneTarget};
 use crate::keys::{InputAction, KeyCode, Mods};
 use crate::model::{ClientId, Picker};
@@ -154,13 +153,14 @@ fn typed_digit(action: &InputAction) -> Option<u32> {
             [byte] => char::from(*byte).to_digit(10),
             _ => None,
         },
-        InputAction::Key {
-            key,
-            table: Table::Root,
-        } if key.mods == Mods::default() => match key.code {
-            KeyCode::Char(c) => c.to_digit(10),
-            _ => None,
-        },
+        InputAction::Key { key, table }
+            if *table == TableId::ROOT && key.mods == Mods::default() =>
+        {
+            match key.code {
+                KeyCode::Char(c) => c.to_digit(10),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

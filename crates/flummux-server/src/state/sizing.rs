@@ -326,13 +326,13 @@ mod tests {
     #[test]
     fn latest_follows_the_client_used_last() {
         let (mut h, _outboxes) = viewed_by_two(|o| o.window_size = WindowSize::Latest);
-        h.state.input(ClientId(1), b"x");
+        h.state.client_input(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(80, 24));
-        h.state.input(ClientId(2), b"x");
+        h.state.client_input(ClientId(2), b"x");
         assert_eq!(h.session(0).size, Size::new(100, 10));
         h.resize(1, Size::new(90, 20)).unwrap();
         assert_eq!(h.session(0).size, Size::new(100, 10), "a resize is no use");
-        h.state.input(ClientId(1), b"x");
+        h.state.client_input(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(90, 20));
         h.resize(1, SMALL).unwrap();
         assert_eq!(h.session(0).size, SMALL, "the latest client's resize");
@@ -344,10 +344,10 @@ mod tests {
             o.window_size = WindowSize::Latest;
             o.mouse = true;
         });
-        h.state.input(ClientId(1), b"x");
+        h.state.client_input(ClientId(1), b"x");
         h.split(0, Axis::LeftRight, false);
         h.settle();
-        h.state.input(ClientId(2), b"\x1b[<0;46;3M");
+        h.state.client_input(ClientId(2), b"\x1b[<0;46;3M");
         assert_eq!(h.focus_of(0).0, P1, "column 45 showed %1");
         assert_eq!(h.session(0).size, Size::new(100, 10));
     }
@@ -389,7 +389,7 @@ mod tests {
             o.focus_events = true;
             o.mouse = true;
         });
-        h.state.input(ClientId(1), b"x");
+        h.state.client_input(ClientId(1), b"x");
         assert_eq!(h.session(0).size, Size::new(80, 24));
         (h, outboxes)
     }
@@ -401,7 +401,7 @@ mod tests {
             .filter(|&&(_, reads, used)| {
                 let (mut h, _outboxes) = latest_used_by_client_1();
                 for read in reads {
-                    h.state.input(ClientId(2), read);
+                    h.state.client_input(ClientId(2), read);
                 }
                 let followed = h.session(0).size == Size::new(100, 10);
                 followed != used
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn latest_follows_bytes_held_once_their_deadline_makes_them_a_key() {
         let (mut h, _outboxes) = latest_used_by_client_1();
-        h.state.input(ClientId(2), b"\x1b");
+        h.state.client_input(ClientId(2), b"\x1b");
         h.clock.advance(Duration::from_secs(1));
         h.state.act_on_due_keys();
         assert_eq!(h.session(0).size, Size::new(100, 10), "an Escape typed");
@@ -424,7 +424,7 @@ mod tests {
     fn latest_follows_bytes_held_once_a_reload_hands_them_on() {
         for (read, used) in [(&b"\x1b"[..], true), (b"\x1b[I", false)] {
             let (mut h, _outboxes) = latest_used_by_client_1();
-            h.state.input(ClientId(2), read);
+            h.state.client_input(ClientId(2), read);
             let config = h.state.config.clone();
             h.state.apply_config(config);
             let followed = h.session(0).size == Size::new(100, 10);
@@ -440,7 +440,7 @@ mod tests {
         });
         assert_eq!(h.session(0).size, Size::new(100, 30), "created at 80x24");
         h.resize(1, SMALL).unwrap();
-        h.state.input(ClientId(1), b"x");
+        h.state.client_input(ClientId(1), b"x");
         h.detach(2);
         assert_eq!(h.session(0).size, Size::new(100, 30));
         h.settle();

@@ -24,12 +24,19 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
-    /// Whether `actions` holds anything typed, recorded as each is added so
-    /// that asking costs nothing however many reports came before.
-    typed_actions: bool,
-    /// Whether a key was decoded whose binding can switch the key table, so
-    /// that what follows it must be decoded after it has run.
-    stop: bool,
+    /// What `actions` holds.
+    held: Held,
+}
+
+/// What the actions of an [`Output`] hold, recorded as each is added so that
+/// asking costs nothing however many came before.
+#[derive(Debug, Default)]
+struct Held {
+    /// Whether anything typed: anything but a mouse or focus report.
+    typed: bool,
+    /// Whether a key whose binding can switch the key table, so that what
+    /// follows it must be decoded after it has run.
+    switch: bool,
 }
 
 impl<'a> Output<'a> {
@@ -42,8 +49,7 @@ impl<'a> Output<'a> {
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
-            typed_actions: false,
-            stop: false,
+            held: Held::default(),
         }
     }
 
@@ -57,14 +63,14 @@ impl<'a> Output<'a> {
 
     pub(super) fn key(&mut self, key: Key, table: TableId) {
         self.flush();
-        self.typed_actions = true;
-        self.stop |= self.keys.changes_table(table, &key);
+        self.held.typed = true;
+        self.held.switch |= self.keys.changes_table(table, &key);
         self.actions.push(InputAction::Key { key, table });
     }
 
     /// Whether a key was decoded that can switch the key table.
     pub(super) fn stopped(&self) -> bool {
-        self.stop
+        self.held.switch
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) {
@@ -80,12 +86,12 @@ impl<'a> Output<'a> {
     /// Whether anything typed was decoded so far: anything but a mouse or
     /// focus report.
     pub(super) fn typed(&self) -> bool {
-        !self.forward.is_empty() || !self.paste.is_empty() || self.typed_actions
+        !self.forward.is_empty() || !self.paste.is_empty() || self.held.typed
     }
 
     pub(super) fn flush(&mut self) {
         if !self.forward.is_empty() || !self.paste.is_empty() {
-            self.typed_actions = true;
+            self.held.typed = true;
         }
         if !self.forward.is_empty() {
             self.actions

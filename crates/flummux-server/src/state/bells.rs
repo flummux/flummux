@@ -165,17 +165,17 @@ mod tests {
         let (mut h, mut rxs) = ringing("visual-bell = \"on\"");
         ring(&mut h, P0, 1);
         assert_eq!(bells(&mut rxs), [0, 0]);
-        assert_eq!(h.shown(1), Some("Bell in current window"));
-        assert_eq!(h.shown(2), Some("Bell in current window"));
+        assert_eq!(h.shown(1).as_deref(), Some("Bell in current window"));
+        assert_eq!(h.shown(2).as_deref(), Some("Bell in current window"));
         ring(&mut h, P1, 1);
-        assert_eq!(h.shown(1), Some("Bell in window 1"));
+        assert_eq!(h.shown(1).as_deref(), Some("Bell in window 1"));
         h.state.pane_output(P1, b"\x07");
         ring(&mut h, P0, 1);
-        assert_eq!(h.shown(1), Some("Bell in current window"));
+        assert_eq!(h.shown(1).as_deref(), Some("Bell in current window"));
         let (mut h, mut rxs) = ringing("visual-bell = \"both\"");
         ring(&mut h, P1, 1);
         assert_eq!(bells(&mut rxs), [1, 1]);
-        assert_eq!(h.shown(2), Some("Bell in window 1"));
+        assert_eq!(h.shown(2).as_deref(), Some("Bell in window 1"));
     }
 
     #[test]
