@@ -365,7 +365,7 @@ impl State {
                 ..
             } => self.set_buffer(actor, name, text, append, clipboard),
             Command::RenameBuffer { name, new_name, .. } => {
-                self.rename_buffer(name.as_deref(), &new_name)
+                self.rename_buffer(actor, name.as_deref(), &new_name)
             }
             Command::DeleteBuffer { name, .. } => self.delete_buffer(name.as_deref()),
             Command::ListBuffers => Ok(self.list_buffers()),

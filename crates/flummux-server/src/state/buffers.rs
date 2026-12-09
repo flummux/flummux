@@ -50,13 +50,14 @@ impl State {
     }
 
     /// Renames the paste buffer `name`, or the newest automatic one, to
-    /// `new_name`.
+    /// `new_name`, as `actor`.
     pub(super) fn rename_buffer(
         &mut self,
+        actor: &Actor,
         name: Option<&str>,
         new_name: &str,
     ) -> Result<Outcome, CommandError> {
-        self.buffers.rename(name, new_name)?;
+        self.buffers.rename(name, new_name, actor.agent())?;
         Ok(Outcome::BufferRenamed)
     }
 

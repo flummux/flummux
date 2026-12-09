@@ -888,7 +888,11 @@ them, and so, under `set-clipboard = "on"`, does a program in a pane.
   changes nothing. At most `buffer-limit` automatic buffers are kept: adding
   one past it deletes the oldest. Named buffers do not count, and there are
   at most 256 of them: making the 257th fails with `too many named buffers:
-  at most 256; delete one with delete-buffer`.
+  at most 256; delete one with delete-buffer`. One agent may hold at most 64
+  of them, counted by the agent that wrote each: an agent's 65th fails with
+  `too many named buffers for one agent: an agent may hold at most 64;
+  delete one with delete-buffer`, so that no agent can take every name from
+  people and other agents. A person's commands keep the full 256.
 - `prefix ]` pastes the newest automatic buffer (`paste-buffer -p`) and
   `prefix -` deletes it (`delete-buffer`). `list-buffers` is a read, so no
   key can run it.

@@ -824,7 +824,9 @@ killing a session.
   counts as not the agent's, because a person's `prefix ]` pastes it, while a
   new named one only adds, so by default an agent can write a buffer it names
   and paste it into its own pane but cannot read a person's (it may hold a
-  password) or choose what the person pastes next. `paste-buffer` is
+  password) or choose what the person pastes next. One agent may hold at
+  most a quarter of the named buffers, counted by writer, so that it cannot
+  take every name from people and other agents. `paste-buffer` is
   `pane.input`, governed by `input` like any typing, with `buffer.read` on the
   buffer (and `buffer.write` with `-d`) checked beside it. A paste the
   person is asked about carries the buffer it would type and that buffer's

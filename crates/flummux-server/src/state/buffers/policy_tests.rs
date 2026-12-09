@@ -286,3 +286,24 @@ fn append_by_another_agent_gives_the_buffer_to_a_person() {
         vec![(paste(1, Some("a"), false), CommandKind::BufferRead)],
     );
 }
+
+#[test]
+fn one_agent_cannot_take_every_named_buffer() {
+    let mut h = with_agent_pane();
+    for n in 0..64 {
+        h.run(agent(1), set(Some(&format!("a{n}")), "x")).unwrap();
+    }
+    let refused = h.run(agent(1), set(Some("over"), "x")).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "too many named buffers for one agent: an agent may hold at most 64; delete one with delete-buffer"
+    );
+    let appended = h.run(agent(1), writing(Some("over"), "x", true, None));
+    assert_eq!(appended.unwrap_err().to_string(), refused.to_string());
+    h.run(agent(1), set(Some("a0"), "rewritten")).unwrap();
+    h.run(agent(2), set(Some("b"), "x")).unwrap();
+    for n in 0..191 {
+        h.run(human(1), set(Some(&format!("p{n}")), "x")).unwrap();
+    }
+    assert_eq!(names(&mut h).len(), 256);
+}
