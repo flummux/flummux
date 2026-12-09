@@ -62,6 +62,7 @@ mod floating;
 mod focus;
 #[cfg(test)]
 mod harness;
+mod join;
 mod kill;
 mod mouse;
 mod output;
@@ -335,6 +336,12 @@ impl State {
             Command::ZoomPane { window } => self.zoom_pane(window),
             Command::KillPane { pane } => self.kill_pane(pane),
             Command::BreakPane { pane, focus } => self.break_pane(pane, focus),
+            Command::JoinPane {
+                pane,
+                beside,
+                axis,
+                focus,
+            } => self.join_pane(pane, beside, axis, focus),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::SourceFile { path, requester } => self.source_file(path.as_deref(), requester),
@@ -357,26 +364,11 @@ impl State {
             } => self.capture_pane(pane, range, escapes),
             Command::WaitPane { pane, until } => self.wait_pane(pane, until),
 
-            Command::SetBuffer {
-                name,
-                text,
-                append,
-                clipboard,
-                ..
-            } => self.set_buffer(actor, name, text, append, clipboard),
-            Command::RenameBuffer { name, new_name, .. } => {
-                self.rename_buffer(actor, name.as_deref(), &new_name)
-            }
-            Command::DeleteBuffer { name, .. } => self.delete_buffer(name.as_deref()),
-            Command::ListBuffers => Ok(self.list_buffers()),
-            Command::PasteBuffer {
-                pane,
-                name,
-                delete,
-                bracket,
-                separator,
-                ..
-            } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
+            Command::SetBuffer { .. }
+            | Command::RenameBuffer { .. }
+            | Command::DeleteBuffer { .. }
+            | Command::ListBuffers
+            | Command::PasteBuffer { .. } => self.execute_buffer(actor, cmd),
         }
     }
 

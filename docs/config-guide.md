@@ -415,7 +415,7 @@ r = "source-file"
 | `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
 | `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"` |
 | (no tmux line: an addition) | `"C-w" = "send-prefix -2"`, so that `C-w C-w` reaches Vim while `C-w` is `prefix2` |
-| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | Not supported yet: `choose-tree` and `join-pane` arrive in milestone 5 |
+| `setenv -g CHOOSE_TREE_FORMAT ...`, `bind b choose-tree ...`, `bind › choose-tree ...` | Not supported yet: `choose-tree` arrives in milestone 5 |
 | `bind B break-pane -d` | `B = "break-pane -d"` |
 | `bind q killp` | `q = "killp"` |
 | `bind -r + resize-pane -R 5` and the other three | `{ command = "...", repeat = true }` |
@@ -477,7 +477,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as
@@ -618,8 +618,7 @@ These are deliberately not built yet.
 - `remain-on-exit`, `bell-action`, `set-titles`, and status bar and copy-mode
   options: the features do not exist.
 - `pane-base-index`: pane indices, as `list-panes` shows them, start at 0.
-- `choose-tree`, `join-pane`, the status bar and copy mode arrive in
-  milestone 5.
+- `choose-tree`, the status bar and copy mode arrive in milestone 5.
 - Formats have no commands (`#()`), no modifiers but `E:` (`=N:`, `t:`, `m:`,
   `e|…|:`, …) and no host name (`#H`).
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer` and

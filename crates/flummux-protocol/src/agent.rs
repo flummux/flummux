@@ -278,6 +278,19 @@ pub enum AgentRequest {
     /// Lists every paste buffer, newest first, answered
     /// [`AgentReply::Buffers`].
     ListBuffers,
+    /// Moves a pane beside another, in its own window or another, splitting
+    /// that one (tmux `join-pane`).
+    JoinPane {
+        /// The pane to move; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// The pane it goes beside.
+        beside: u32,
+        /// Where it goes: right of `beside`, or below it.
+        axis: SplitAxis,
+        /// Whether it becomes its window's active pane and that window its
+        /// session's active window.
+        focus: bool,
+    },
 }
 
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
@@ -809,6 +822,29 @@ mod tests {
         ]
     }
 
+    fn join_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::JoinPane {
+                    pane: Some(2),
+                    beside: 3,
+                    axis: SplitAxis::LeftRight,
+                    focus: true,
+                },
+                b"\x1e\x01\x02\x03\x00\x01",
+            ),
+            (
+                AgentRequest::JoinPane {
+                    pane: None,
+                    beside: 300,
+                    axis: SplitAxis::TopBottom,
+                    focus: false,
+                },
+                b"\x1e\x00\xac\x02\x01\x00",
+            ),
+        ]
+    }
+
     #[test]
     fn wait_bounds_are_pinned() {
         assert_eq!(WAIT_MS_RANGE, 1..=600_000);
@@ -825,6 +861,7 @@ mod tests {
             message_requests(),
             read_and_input_requests(),
             wait_and_cancel_requests(),
+            join_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");

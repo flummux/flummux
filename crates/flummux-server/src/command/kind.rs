@@ -96,15 +96,16 @@ command_kinds! {
     /// [`Command::NewWindow`].
     NewWindow => "window.new", Safe;
     /// Moving a window's focus to another pane: [`Command::SelectPane`], or
-    /// a focusing [`Command::SplitPane`].
+    /// a focusing [`Command::SplitPane`] or [`Command::JoinPane`].
     SelectPane => "pane.focus", Dangerous;
     /// Moving a session's focus to another window: [`Command::SelectWindow`],
-    /// or a focusing [`Command::NewWindow`] or [`Command::BreakPane`].
+    /// or a focusing [`Command::NewWindow`], [`Command::BreakPane`] or
+    /// [`Command::JoinPane`].
     SelectWindow => "window.focus", Dangerous;
     /// [`Command::ResizePane`].
     ResizePane => "pane.resize", OwnPanes;
-    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill or break
-    /// does in a zoomed window.
+    /// [`Command::ZoomPane`], or the unzoom a split, resize, kill, break or
+    /// join does in a zoomed window.
     ZoomPane => "pane.zoom", OwnPanes;
     /// [`Command::KillPane`].
     KillPane => "pane.kill", OwnPanes;
@@ -142,6 +143,8 @@ command_kinds! {
     /// Reading paste buffers: [`Command::ListBuffers`], and the buffer a
     /// [`Command::PasteBuffer`] types.
     BufferRead(ListBuffers) => "buffer.read", OwnPanes;
+    /// [`Command::JoinPane`].
+    JoinPane => "pane.join", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -165,16 +168,19 @@ impl fmt::Display for CommandKind {
 }
 
 impl Command {
-    /// The focus move this command makes besides its own change, which the
+    /// The focus moves this command makes besides its own change, which the
     /// actor needs permission for as well.
     #[must_use]
-    pub fn focus_kind(&self) -> Option<CommandKind> {
+    pub fn focus_kinds(&self) -> &'static [CommandKind] {
         match self {
-            Command::SplitPane { focus: true, .. } => Some(CommandKind::SelectPane),
+            Command::SplitPane { focus: true, .. } => &[CommandKind::SelectPane],
             Command::NewWindow { focus: true, .. } | Command::BreakPane { focus: true, .. } => {
-                Some(CommandKind::SelectWindow)
+                &[CommandKind::SelectWindow]
             }
-            _ => None,
+            Command::JoinPane { focus: true, .. } => {
+                &[CommandKind::SelectPane, CommandKind::SelectWindow]
+            }
+            _ => &[],
         }
     }
 }
@@ -257,6 +263,7 @@ mod tests {
             ),
             (Command::KillPane { pane: PaneId(0) }, CommandKind::KillPane),
             (break_pane(true), CommandKind::BreakPane),
+            (join(true), CommandKind::JoinPane),
             (
                 Command::ScrollPane {
                     pane: PaneId(0),
@@ -358,7 +365,7 @@ mod tests {
         ];
         for read in reads {
             assert_eq!(read.kind(), CommandKind::ServerList, "{read:?}");
-            assert_eq!(read.focus_kind(), None, "{read:?}");
+            assert_eq!(read.focus_kinds(), [], "{read:?}");
         }
     }
 
@@ -370,7 +377,7 @@ mod tests {
             escapes: false,
         };
         assert_eq!(capture.kind(), CommandKind::CapturePane);
-        assert_eq!(capture.focus_kind(), None);
+        assert_eq!(capture.focus_kinds(), []);
     }
 
     #[test]
@@ -381,7 +388,7 @@ mod tests {
             until,
         };
         assert_eq!(wait.kind(), CommandKind::CapturePane);
-        assert_eq!(wait.focus_kind(), None);
+        assert_eq!(wait.focus_kinds(), []);
     }
 
     #[test]
@@ -433,7 +440,7 @@ mod tests {
         ];
         for (cmd, kind) in cases {
             assert_eq!(cmd.kind(), kind, "{cmd:?}");
-            assert_eq!(cmd.focus_kind(), None, "{cmd:?}");
+            assert_eq!(cmd.focus_kinds(), [], "{cmd:?}");
         }
     }
 
@@ -468,6 +475,15 @@ mod tests {
         }
     }
 
+    fn join(focus: bool) -> Command {
+        Command::JoinPane {
+            pane: PaneId(0),
+            beside: PaneId(1),
+            axis: Axis::LeftRight,
+            focus,
+        }
+    }
+
     fn new_window(focus: bool) -> Command {
         Command::NewWindow {
             session: SessionId(0),
@@ -478,24 +494,28 @@ mod tests {
     }
 
     #[test]
-    fn focus_kind_only_for_focusing_splits_and_windows() {
-        assert_eq!(split(true).focus_kind(), Some(CommandKind::SelectPane));
-        assert_eq!(
-            new_window(true).focus_kind(),
-            Some(CommandKind::SelectWindow)
-        );
-        assert_eq!(
-            break_pane(true).focus_kind(),
-            Some(CommandKind::SelectWindow)
-        );
-        assert_eq!(break_pane(false).focus_kind(), None);
-        assert_eq!(split(false).focus_kind(), None);
-        assert_eq!(new_window(false).focus_kind(), None);
+    fn focus_kinds_only_for_focusing_splits_windows_and_joins() {
         let input = Command::SendInput {
             pane: PaneId(0),
             bytes: Vec::new(),
             typed: true,
         };
-        assert_eq!(input.focus_kind(), None);
+        let cases: [(Command, &[CommandKind]); 9] = [
+            (split(true), &[CommandKind::SelectPane]),
+            (new_window(true), &[CommandKind::SelectWindow]),
+            (break_pane(true), &[CommandKind::SelectWindow]),
+            (
+                join(true),
+                &[CommandKind::SelectPane, CommandKind::SelectWindow],
+            ),
+            (break_pane(false), &[]),
+            (join(false), &[]),
+            (split(false), &[]),
+            (new_window(false), &[]),
+            (input, &[]),
+        ];
+        for (command, expected) in cases {
+            assert_eq!(command.focus_kinds(), expected);
+        }
     }
 }

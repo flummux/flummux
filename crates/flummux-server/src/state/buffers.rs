@@ -6,8 +6,8 @@ use flummux_protocol::ServerMessage;
 
 use super::State;
 use super::events::offer;
-use crate::buffers::paste_bytes;
-use crate::command::{Actor, BufferRow, CommandError, Outcome};
+use crate::buffers::{BufferError, paste_bytes};
+use crate::command::{Actor, BufferRow, Command, CommandError, Outcome};
 use crate::model::{ClientId, PaneId};
 use crate::outbox::Delivery;
 
@@ -15,6 +15,39 @@ use crate::outbox::Delivery;
 const SAMPLE_CHARS: usize = 50;
 
 impl State {
+    /// Runs a command on paste buffers, which [`Self::execute`] sends here.
+    /// Any other command names no paste buffer and fails as
+    /// [`BufferError::NoBuffer`].
+    pub(super) fn execute_buffer(
+        &mut self,
+        actor: &Actor,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
+        match cmd {
+            Command::SetBuffer {
+                name,
+                text,
+                append,
+                clipboard,
+                ..
+            } => self.set_buffer(actor, name, text, append, clipboard),
+            Command::RenameBuffer { name, new_name, .. } => {
+                self.rename_buffer(actor, name.as_deref(), &new_name)
+            }
+            Command::DeleteBuffer { name, .. } => self.delete_buffer(name.as_deref()),
+            Command::ListBuffers => Ok(self.list_buffers()),
+            Command::PasteBuffer {
+                pane,
+                name,
+                delete,
+                bracket,
+                separator,
+                ..
+            } => self.paste_buffer(actor, pane, name.as_deref(), delete, bracket, &separator),
+            _ => Err(BufferError::NoBuffer.into()),
+        }
+    }
+
     /// Writes a paste buffer as `actor`, and with a `clipboard` client sends
     /// the buffer's whole text to that client's host clipboard. Empty `text`
     /// changes nothing and sends nothing.
@@ -169,6 +202,7 @@ pub(super) mod tests {
     use super::super::harness::{
         Harness, INPUT_BACKLOG, P0, P1, PaneId, Policy, agent, drain, human,
     };
+    use crate::buffers::BufferError;
     use crate::command::{BufferRow, Command, CommandError, CommandKind, Outcome};
     use crate::model::ClientId;
     use crate::testing::config_from;
@@ -280,6 +314,16 @@ pub(super) mod tests {
             Some(Outcome::Pasted { typed: true })
         );
         assert_eq!(h.typed(0).concat(), b"echo hi\r");
+    }
+
+    #[test]
+    fn a_command_on_no_paste_buffer_is_not_run_as_one() {
+        let mut h = Harness::with_session();
+        let result = h.state.execute_buffer(&human(1), Command::ListSessions);
+        assert!(
+            matches!(result, Err(CommandError::Buffer(BufferError::NoBuffer))),
+            "{result:?}"
+        );
     }
 
     #[test]

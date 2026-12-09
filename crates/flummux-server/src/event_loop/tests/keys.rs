@@ -439,8 +439,28 @@ async fn a_key_bound_with_a_target_acts_on_it() {
 }
 
 #[tokio::test]
+async fn a_key_bound_to_join_pane_moves_the_pane_it_names() {
+    let rig = k_bound("join-pane -s %0");
+    let (_rx, mut first, _second) = rig.create_split().await;
+    rig.input(1, b"\x02K").await;
+    rig.input(1, b"x").await;
+    assert_eq!(next_write(&mut first).await, b"x");
+}
+
+#[tokio::test]
 async fn a_key_whose_target_is_missing_shows_the_error() {
-    let rig = k_bound("select-window -t @9");
+    assert_failed_key_shows("select-window -t @9", "can't find window: @9").await;
+}
+
+#[tokio::test]
+async fn a_key_bound_to_join_pane_with_a_missing_pane_shows_the_error() {
+    assert_failed_key_shows("join-pane -s %9", "can't find pane: %9").await;
+}
+
+/// Asserts that the key `K`, bound to `command`, shows `message` on the
+/// client's bottom row and leaves typing to the pane.
+async fn assert_failed_key_shows(command: &str, message: &str) {
+    let rig = k_bound(command);
     let (mut rx, mut pane) = rig.create_with_pane().await;
     let wide = Size {
         cols: 30,
@@ -454,7 +474,7 @@ async fn a_key_whose_target_is_missing_shows_the_error() {
         .filter_map(|col| cell_at(&shown, SIZE.rows - 1, col))
         .map(|cell| cell.ch)
         .collect();
-    assert!(row.starts_with("can't find window: @9"), "{row:?}");
+    assert!(row.starts_with(message), "{row:?}");
     rig.input(1, b"x").await;
     assert_eq!(next_write(&mut pane).await, b"x");
 }

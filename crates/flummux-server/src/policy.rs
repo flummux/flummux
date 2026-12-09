@@ -355,7 +355,8 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::ResizePane
         | CommandKind::ZoomPane
         | CommandKind::ScrollPane
-        | CommandKind::BreakPane => {
+        | CommandKind::BreakPane
+        | CommandKind::JoinPane => {
             "agents may not change a pane they did not create unless allowed in [agents] allow"
         }
         CommandKind::KillPane => {
@@ -415,11 +416,12 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 10] = [
+    const OWN_PANES: [CommandKind; 11] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
         CommandKind::BreakPane,
+        CommandKind::JoinPane,
         CommandKind::KillPane,
         CommandKind::KillSession,
         CommandKind::KillWindow,
@@ -584,6 +586,7 @@ mod tests {
         agent_zoom_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ZoomPane,
         agent_scroll_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: ScrollPane,
         agent_break_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: BreakPane,
+        agent_join_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: JoinPane,
         agent_kill_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: KillPane,
         agent_capture_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed: CapturePane,
     });
@@ -629,6 +632,7 @@ mod tests {
                 CommandKind::ZoomPane,
                 CommandKind::ScrollPane,
                 CommandKind::BreakPane,
+                CommandKind::JoinPane,
             ],
             "agents may not change a pane they did not create unless allowed in [agents] allow",
         );
@@ -822,6 +826,7 @@ mod tests {
                 "client.switch",
                 "buffer.write",
                 "buffer.read",
+                "pane.join",
                 "client.clipboard",
             ]
         );
@@ -829,7 +834,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.scroll, pane.split, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.new, window.rename"
         )
     }
 

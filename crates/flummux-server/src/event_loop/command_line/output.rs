@@ -41,6 +41,7 @@ pub(super) fn output(
         | Outcome::ZoomToggled { .. }
         | Outcome::PaneKilled
         | Outcome::PaneBroken { .. }
+        | Outcome::PaneJoined
         | Outcome::PaneScrolled
         | Outcome::MessageShown
         | Outcome::ReloadQueued
@@ -130,6 +131,7 @@ mod tests {
             Outcome::ZoomToggled { zoomed: true },
             Outcome::PaneKilled,
             Outcome::PaneBroken { window },
+            Outcome::PaneJoined,
             Outcome::PaneScrolled,
             Outcome::MessageShown,
             Outcome::ReloadQueued,

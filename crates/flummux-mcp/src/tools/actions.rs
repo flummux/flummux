@@ -3,6 +3,7 @@
 mod break_pane;
 mod detach_client;
 mod display_message;
+mod join_pane;
 mod kill_pane;
 mod kill_server;
 mod kill_session;
@@ -24,6 +25,7 @@ use crate::tools::Route;
 use break_pane::BreakPane;
 use detach_client::DetachClient;
 use display_message::DisplayMessage;
+use join_pane::JoinPane;
 use kill_pane::KillPane;
 use kill_server::KillServer;
 use kill_session::KillSession;
@@ -52,6 +54,7 @@ pub(super) fn routes() -> Vec<Route> {
         ZoomPane,
         ScrollPane,
         BreakPane,
+        JoinPane,
         KillPane,
         DisplayMessage,
         DetachClient,
@@ -72,7 +75,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 18] = [
+    const TOOLS: [&str; 19] = [
         "new-session",
         "new-window",
         "split-window",
@@ -82,6 +85,7 @@ mod tests {
         "zoom-pane",
         "scroll-pane",
         "break-pane",
+        "join-pane",
         "kill-pane",
         "display-message",
         "detach-client",
@@ -296,6 +300,26 @@ mod tests {
                 },
             ),
             (
+                "join-pane",
+                json!({"beside": "%1"}),
+                AgentRequest::JoinPane {
+                    pane: None,
+                    beside: 1,
+                    axis: SplitAxis::TopBottom,
+                    focus: false,
+                },
+            ),
+            (
+                "join-pane",
+                json!({"target": "%3", "beside": "%0", "direction": "horizontal", "focus": true}),
+                AgentRequest::JoinPane {
+                    pane: Some(3),
+                    beside: 0,
+                    axis: SplitAxis::LeftRight,
+                    focus: true,
+                },
+            ),
+            (
                 "kill-pane",
                 json!({}),
                 AgentRequest::KillPane { pane: None },
@@ -459,6 +483,10 @@ mod tests {
             ("resize-pane", json!({"target": "@1", "direction": "up"})),
             ("scroll-pane", json!({"target": "@1", "lines": 1})),
             ("break-pane", json!({"target": "@1"})),
+            ("join-pane", json!({})),
+            ("join-pane", json!({"beside": "@1"})),
+            ("join-pane", json!({"target": "@1", "beside": "%1"})),
+            ("join-pane", json!({"beside": "%1", "direction": "up"})),
             ("zoom-pane", json!({"target": "%1"})),
             ("select-window", json!({"target": "%1"})),
             ("kill-window", json!({"target": "$1"})),
@@ -529,6 +557,9 @@ mod tests {
             ("scroll-pane", "pane.scroll"),
             ("break-pane", "pane.break"),
             ("break-pane", "window.focus"),
+            ("join-pane", "pane.join"),
+            ("join-pane", "pane.focus"),
+            ("join-pane", "window.focus"),
             ("kill-pane", "pane.kill"),
             ("display-message", "client.message"),
             ("detach-client", "client.detach"),
@@ -589,6 +620,7 @@ mod tests {
             "scroll-pane" => json!({"lines": 1}),
             "display-message" => json!({"text": "t"}),
             "rename-session" | "rename-window" => json!({"name": "n"}),
+            "join-pane" => json!({"beside": "%1"}),
             _ => json!({}),
         };
         args.as_object().cloned().unwrap()

@@ -1,7 +1,7 @@
 //! The key table (which command each key typed after the prefix runs), and
 //! the command lines it is built from: the parser of a command line, the
-//! `-t` targets in it, and the commands a binding stands for once it is aimed
-//! at where a client is looking.
+//! `-t` and `-s` targets in it, and the commands a binding stands for once
+//! it is aimed at where a client is looking.
 
 mod buffers;
 #[cfg(test)]
@@ -80,6 +80,19 @@ pub(crate) enum Binding {
     /// `focus` is false.
     BreakPane {
         /// Whether the new window becomes the active one.
+        focus: bool,
+    },
+    /// Move the pane `-s` names, or the active pane, beside the pane `-t`
+    /// names, or the active pane.
+    JoinPane {
+        /// The pane that moves; the active pane when `None`.
+        source: Option<PaneRef>,
+        /// The pane it is put beside; the active pane when `None`.
+        target: Option<PaneRef>,
+        /// How the two are arranged: the moved pane goes right of or below.
+        axis: Axis,
+        /// Whether the moved pane becomes its window's active pane and that
+        /// window the current one.
         focus: bool,
     },
     /// Send the prefix key (or, with `second`, `prefix2`) through to the pane.
@@ -179,6 +192,7 @@ impl Binding {
         match self {
             Binding::KillPane(pane) => pane.as_ref().map(BindingTarget::Pane),
             Binding::CapturePane { target, .. }
+            | Binding::JoinPane { target, .. }
             | Binding::DisplayMessage { target, .. }
             | Binding::Buffer(BufferBinding::Paste { target, .. }) => {
                 target.as_ref().map(BindingTarget::Pane)
@@ -577,9 +591,10 @@ pub(crate) fn command_for(
             client,
             table: table.clone(),
         },
-        Binding::SendPrefix { .. } | Binding::SendKeys(_) | Binding::IfPaneCommand { .. } => {
-            return None;
-        }
+        Binding::SendPrefix { .. }
+        | Binding::SendKeys(_)
+        | Binding::IfPaneCommand { .. }
+        | Binding::JoinPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }
         | Binding::ListPanes { .. }

@@ -10,12 +10,13 @@ use super::{
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 28] = [
+const TOOLS: [&str; 29] = [
     "break-pane",
     "capture-pane",
     "delete-buffer",
     "detach-client",
     "display-message",
+    "join-pane",
     "kill-pane",
     "kill-server",
     "kill-session",
