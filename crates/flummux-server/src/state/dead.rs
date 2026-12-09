@@ -32,15 +32,20 @@ pub(super) fn dead_line(exit: PaneExit) -> String {
 }
 
 impl State {
-    /// Keeps `pane`, whose process exited, as `dead`. It forgets the
-    /// process, whose pid may name another once reaped, ends the update its
-    /// screen held, since nothing will end it now, and writes
-    /// [`dead_line`], cut to the pane's width, on the bottom row once the
-    /// screen has scrolled up one row, in default colours and ASCII in G0,
-    /// shifted in, with the whole screen as the scroll region and origin
-    /// mode off. Every wait on the pane then ends, as nothing will print in
-    /// it again.
+    /// Keeps `pane`, whose process exited, as `dead`, saying
+    /// [`dead_line`] as [`Self::keep_dead_saying`] does.
     pub(super) fn keep_dead(&mut self, pane: PaneId, dead: Dead) {
+        self.keep_dead_saying(pane, dead, &dead_line(dead.exit));
+    }
+
+    /// Keeps `pane`, whose process is gone, as `dead`. It forgets the
+    /// process, whose pid may name another once reaped, ends the update its
+    /// screen held, since nothing will end it now, and writes `said`, cut
+    /// to the pane's width, on the bottom row once the screen has scrolled
+    /// up one row, in default colours and ASCII in G0, shifted in, with the
+    /// whole screen as the scroll region and origin mode off. Every wait on
+    /// the pane then ends, as nothing will print in it again.
+    pub(super) fn keep_dead_saying(&mut self, pane: PaneId, dead: Dead, said: &str) {
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             tracing::debug!(%pane, "exit of an unknown pane ignored");
             return;
@@ -50,7 +55,7 @@ impl State {
         found.screen.release_sync();
         found.sync_since = None;
         let size = found.screen.size();
-        let line: String = dead_line(dead.exit)
+        let line: String = said
             .chars()
             .take(usize::from(size.cols))
             .collect();

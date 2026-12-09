@@ -3,11 +3,13 @@
 
 use std::path::PathBuf;
 
+use flummux_config::RemainOnExit;
+
 use super::spawn::program_name;
 use super::{Effect, State};
 use crate::bindings::Binding;
 use crate::command::{Command, CommandError, Outcome};
-use crate::model::{Focus, Launched, Life, PaneId};
+use crate::model::{Dead, Focus, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
 
@@ -84,11 +86,36 @@ impl State {
         found.sync_since = None;
         found.life = Life::Live;
         found.starting = true;
+        found.respawned = true;
         found.program = program_name(launch.argv.first().map_or("", String::as_str));
         found.launch = launch;
         self.effects
             .push(Effect::StartPane(PaneStart { pane, spec, io }));
         self.mark_dirty(session);
+    }
+
+    /// Keeps `pane`, whose respawned process could not start, dead: with
+    /// `why` on its screen and shown to the clients attached to its
+    /// session. A respawn never removes a pane, so the pane stays whatever
+    /// `remain-on-exit` says; under a key mode, a person's key closes it.
+    pub(super) fn keep_unrespawned(&mut self, pane: PaneId, why: &str) {
+        let Some(loc) = self.locate(pane) else {
+            return;
+        };
+        let closes_on_key = matches!(
+            self.config.panes.remain,
+            RemainOnExit::Key | RemainOnExit::FailedKey
+        );
+        if let Some(found) = self.pane_mut(pane) {
+            found.starting = false;
+        }
+        let dead = Dead {
+            exit: PaneExit::Unknown,
+            closes_on_key,
+        };
+        self.keep_dead_saying(pane, dead, why);
+        let clients = self.clients_attached_to(loc.session);
+        self.show_failed_start(clients, why);
     }
 
     /// The command a `respawn-pane` binding stands for when aimed at
@@ -328,15 +355,52 @@ mod tests {
         assert!(h.state.locate(P1).is_none());
     }
 
+    /// Asserts `%pane` is kept dead after a respawn whose start failed: in
+    /// the layout, with no process, its screen and every client attached
+    /// told why.
+    fn assert_kept_dead_saying_why(h: &Harness, pane: u32) {
+        let id = PaneId(pane);
+        assert!(h.window_of(pane).layout.panes().contains(&id));
+        assert_eq!(h.pane(pane).exit(), Some(PaneExit::Unknown));
+        assert!(!h.pane(pane).starting);
+        assert!(h.pane(pane).handle.probe.is_none());
+        let why = h.shown(1).unwrap_or_default();
+        assert!(why.starts_with(&format!("{id} did not start: ")), "{why}");
+        let snapshot = h.pane(pane).screen.snapshot();
+        let cols = usize::from(snapshot.size.cols);
+        let bottom: String = snapshot.cells[snapshot.cells.len() - cols..]
+            .iter()
+            .map(|c| c.ch)
+            .collect();
+        assert!(
+            bottom.starts_with(&format!("{id} did not start")),
+            "{bottom}"
+        );
+    }
+
     #[test]
-    fn a_failed_respawn_start_closes_the_pane_and_says_why() {
+    fn a_failed_respawn_start_keeps_the_pane_dead_and_says_why() {
         let (mut h, _rx) = dead_split("on");
         h.holding_starts();
         assert!(h.run(human(1), respawn(P1, false)).is_ok());
         assert!(!h.fail(P1));
-        assert_eq!(h.window_of(0).layout.panes(), [P0]);
-        let why = h.shown(1).unwrap_or_default();
-        assert!(why.starts_with("%1 did not start: "), "{why}");
+        assert_eq!(h.window_of(0).layout.panes(), [P0, P1]);
+        assert_kept_dead_saying_why(&h, 1);
+        assert!(
+            h.run(human(1), respawn(P1, false)).is_ok(),
+            "respawned again"
+        );
+    }
+
+    #[test]
+    fn a_failed_start_after_a_kill_respawn_keeps_the_pane_whatever_remain_on_exit_says() {
+        let (mut h, _rx) = viewing_remaining("off", "");
+        assert_eq!(h.split(0, Axis::LeftRight, false), P1);
+        h.holding_starts();
+        assert!(h.run(human(1), respawn(P1, true)).is_ok());
+        assert!(!h.state.process_exited(P1, PaneExit::Status(0)));
+        assert!(!h.fail(P1));
+        assert_kept_dead_saying_why(&h, 1);
     }
 
     #[test]

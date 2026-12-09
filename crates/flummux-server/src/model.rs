@@ -184,6 +184,10 @@ pub(crate) struct Pane {
     /// pane kept dead can be waiting for it too: its process can exit before
     /// its start is reported.
     pub(crate) starting: bool,
+    /// Whether `respawn-pane` started its process. Such a start that fails
+    /// keeps the pane dead rather than closing it: a respawn never removes
+    /// a pane.
+    pub(crate) respawned: bool,
 }
 
 /// What a pane's process was started with.

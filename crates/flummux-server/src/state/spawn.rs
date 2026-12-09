@@ -11,7 +11,8 @@ use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
 use crate::model::{
-    DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId, SessionId, visible_label,
+    ClientId, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId, SessionId,
+    visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
@@ -103,6 +104,7 @@ impl State {
             life: Life::Live,
             launch,
             starting: true,
+            respawned: false,
         })
     }
 
@@ -127,7 +129,8 @@ impl State {
     /// already name another process. A start that ran nothing because its
     /// pane had closed needs nothing. A failed start closes the pane as if
     /// its process had exited and tells the clients attached to its session
-    /// why. Returns whether a session ended.
+    /// why; a failed respawn keeps the pane dead instead. Returns whether a
+    /// session ended.
     pub(crate) fn pane_started(
         &mut self,
         pane: PaneId,
@@ -156,6 +159,10 @@ impl State {
                 let why = failure(pane, &error);
                 tracing::warn!("{why}");
                 self.answer_start(pane, Err(why.clone()));
+                if self.pane(pane).is_some_and(|found| found.respawned) {
+                    self.keep_unrespawned(pane, &why);
+                    return false;
+                }
                 self.close_unstarted(pane, &why)
             }
         }
@@ -185,12 +192,17 @@ impl State {
             return self.pane_exited(pane);
         }
         let ended = self.pane_exited(pane);
+        self.show_failed_start(clients, why);
+        ended
+    }
+
+    /// Shows `why` a pane did not start to each of `clients`.
+    pub(super) fn show_failed_start(&mut self, clients: Vec<ClientId>, why: &str) {
         for client in clients {
             if let Err(err) = self.display_message(client, why.to_owned()) {
                 tracing::debug!(%client, "failed start not shown: {err}");
             }
         }
-        ended
     }
 
     /// Closes `pane`, whose process exited as `exit` says, unless
