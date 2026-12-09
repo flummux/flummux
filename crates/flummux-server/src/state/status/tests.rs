@@ -520,14 +520,20 @@ fn a_tick_starts_each_command_once() {
     assert_eq!(runs(&mut h), [] as [String; 0], "both still run");
 }
 
+/// Reports that the run of `a` printed `up`, checks the bar shows it and
+/// that the next tick runs `a` again.
+fn report_up_then_rerun(h: &mut Harness) {
+    h.state.status_report(job("a", Some("up")));
+    assert!(h.state.status.stale);
+    assert_eq!(text(&line_of(h).right), "up");
+    next_tick(h);
+    assert_eq!(runs(h), ["a"]);
+}
+
 #[test]
 fn a_report_shows_the_output_and_frees_the_command() {
     let mut h = ticked("#(a)");
-    h.state.status_report(job("a", Some("up")));
-    assert!(h.state.status.stale);
-    assert_eq!(text(&line_of(&h).right), "up");
-    next_tick(&mut h);
-    assert_eq!(runs(&mut h), ["a"]);
+    report_up_then_rerun(&mut h);
 }
 
 #[test]
@@ -569,10 +575,7 @@ fn a_run_a_reload_dropped_holds_its_command_until_it_ends() {
         [] as [String; 0],
         "the first run of a goes on"
     );
-    h.state.status_report(job("a", Some("up")));
-    assert_eq!(text(&line_of(&h).right), "up");
-    next_tick(&mut h);
-    assert_eq!(runs(&mut h), ["a"]);
+    report_up_then_rerun(&mut h);
 }
 
 #[test]
