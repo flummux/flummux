@@ -104,6 +104,18 @@ fn defaults_match_m2() {
         check(&format!("C-{name}"), Binding::ResizePane(dir, 1));
         check(&format!("M-{name}"), Binding::ResizePane(dir, 5));
     }
+    assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
+    for (key, bound) in keys.table(TableId::PREFIX) {
+        let resizes = matches!(bound.binding, Binding::ResizePane(..));
+        assert_eq!(bound.repeat, resizes, "{key:?}");
+    }
+    assert_eq!(keys.repeat_time, Duration::from_millis(500));
+    assert_eq!(keys.escape_time(), Duration::from_millis(10));
+}
+
+#[test]
+fn defaults_open_trees_and_copy_mode() {
+    let keys = KeyTable::defaults();
     for (key, collapsed) in [("s", Collapsed::Sessions), ("w", Collapsed::Windows)] {
         let tree = bound(&keys, key);
         assert!(
@@ -112,22 +124,13 @@ fn defaults_match_m2() {
         );
     }
     for (key, page_up) in [("[", false), ("PPage", true)] {
-        check(
-            key,
-            Binding::Copy(CopyBinding::Enter {
-                target: None,
-                page_up,
-                exit_at_bottom: false,
-            }),
-        );
+        let enter = Binding::Copy(CopyBinding::Enter {
+            target: None,
+            page_up,
+            exit_at_bottom: false,
+        });
+        assert_eq!(bound(&keys, key), Some(enter), "{key:?}");
     }
-    assert_eq!(keys.len(), 54, "no bindings beyond the defaults");
-    for (key, bound) in keys.table(TableId::PREFIX) {
-        let resizes = matches!(bound.binding, Binding::ResizePane(..));
-        assert_eq!(bound.repeat, resizes, "{key:?}");
-    }
-    assert_eq!(keys.repeat_time, Duration::from_millis(500));
-    assert_eq!(keys.escape_time(), Duration::from_millis(10));
 }
 
 #[test]

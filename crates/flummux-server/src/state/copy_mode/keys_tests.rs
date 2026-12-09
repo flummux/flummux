@@ -220,7 +220,10 @@ fn choosing_a_pane_in_copy_mode_hands_the_keys_to_copy_mode() {
     assert!(!shows_tree(&h));
     assert_eq!(h.focus_of(1).0, P1, "j moved from %0 to %1");
     let cursor = h.pane(1).copy.as_ref().unwrap().cursor().line;
-    assert_eq!(cursor, entered, "a key after the choice in its read is swallowed");
+    assert_eq!(
+        cursor, entered,
+        "a key after the choice in its read is swallowed"
+    );
     h.input(1, b"k");
     let cursor = h.pane(1).copy.as_ref().unwrap().cursor().line;
     assert_eq!(cursor, entered - 1, "%1's copy mode reads the next key");
