@@ -123,9 +123,22 @@ impl State {
             Take::Swallow => true,
             Take::End(ending) => {
                 read.typed_out = typed.is_some();
+                if read.typed_out {
+                    self.forget_typed_rest(client);
+                }
                 self.end_shown_float(client, ending);
                 true
             }
+        }
+    }
+
+    /// Forgets the prefix, repeat mode or half-typed key that `client`'s
+    /// decoder holds from the rest of the read whose typing ended a box: that
+    /// rest is swallowed, so it must not shape the next read either. A paste
+    /// in progress is kept.
+    fn forget_typed_rest(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.reset();
         }
     }
 

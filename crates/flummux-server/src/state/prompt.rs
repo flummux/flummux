@@ -240,6 +240,21 @@ mod tests {
     }
 
     #[test]
+    fn a_prefix_after_enter_in_the_same_read_is_forgotten() {
+        for read in [&b"x\r\x02"[..], b"\x03\x02"] {
+            let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+            press(&mut h, b"\x02,\x15");
+            press(&mut h, read);
+            assert_eq!(titles(&h), NO_TITLES, "{read:?} closed the prompt");
+            press(&mut h, b"d");
+            assert!(
+                h.state.clients[&ClientId(1)].attached.is_some(),
+                "{read:?}: the next read's d is not a detach"
+            );
+        }
+    }
+
+    #[test]
     fn a_prompt_ends_with_its_client() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         press(&mut h, b"\x02,");
