@@ -1,5 +1,5 @@
 use super::*;
-use flummux_protocol::{Attrs, Color, Cursor, Size, TermModes};
+use flummux_protocol::{Attrs, Color, Cursor, MAX_ZEROWIDTH, Size, TermModes};
 
 use crate::format::Span;
 use crate::screen::line_cells;
@@ -247,6 +247,33 @@ fn styled_cells_keep_their_styles() {
         assert_eq!((cell.fg, cell.attrs), (Color::Default, reverse), "{col}");
     }
     assert_eq!(styled_cells(&spans, 1).len(), 1);
+}
+
+#[test]
+fn marks_that_start_a_span_join_the_cell_before() {
+    let red = BorderStyle {
+        fg: Color::Indexed(1),
+        ..MESSAGE_STYLE
+    };
+    let span = |style, text: &str| Span {
+        style,
+        text: text.into(),
+    };
+    let spans = [span(MESSAGE_STYLE, "e"), span(red, "\u{301}b")];
+    let cells = styled_cells(&spans, 5);
+    assert_eq!(cells.len(), 2);
+    assert_eq!((cells[0].ch, cells[0].fg), ('e', Color::Default));
+    assert_eq!(cells[0].zerowidth.as_slice(), ['\u{301}']);
+    assert_eq!((cells[1].ch, cells[1].fg), ('b', Color::Indexed(1)));
+    let full = styled_cells(&spans, 1);
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0].zerowidth.as_slice(), ['\u{301}']);
+    let wide = styled_cells(&[span(MESSAGE_STYLE, "中"), span(red, "\u{301}")], 4);
+    assert_eq!(wide[0].zerowidth.as_slice(), ['\u{301}']);
+    assert_eq!(wide[1].zerowidth.len(), 0);
+    let many = "\u{301}".repeat(MAX_ZEROWIDTH + 3);
+    let capped = styled_cells(&[span(MESSAGE_STYLE, "e"), span(red, &many)], 4);
+    assert_eq!(capped[0].zerowidth.len(), MAX_ZEROWIDTH);
 }
 
 #[test]

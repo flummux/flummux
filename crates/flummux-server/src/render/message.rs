@@ -1,10 +1,10 @@
 //! The message row: text drawn over the bottom row of a client's frame.
 
-use flummux_protocol::{Attrs, Cell, Color, Size};
+use flummux_protocol::{Attrs, Cell, CellWidth, Color, Size};
 
 use super::BorderStyle;
 use crate::format::Span;
-use crate::screen::{line_cells, text_width};
+use crate::screen::{attach_marks, leading_marks, line_cells, text_width};
 
 /// The message row's own style: reverse video in the default colours. A
 /// message's `#[default]` returns to it, and the row is padded in it.
@@ -20,17 +20,19 @@ pub(crate) const MESSAGE_STYLE: BorderStyle = BorderStyle {
 /// [`line_cells`](crate::screen::line_cells) in the columns left to it, so
 /// wide characters keep their spacer cell, control characters, which a
 /// terminal would act on, show as spaces, and bidi formatting and zero-width
-/// characters show as U+FFFD.
+/// characters show as U+FFFD. Combining marks that start a span join the
+/// cell before it, as they would on a terminal.
 pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
     let mut cells = Vec::new();
     for span in spans {
+        let text = join_leading_marks(&mut cells, &span.text);
         let left = cols.saturating_sub(u16::try_from(cells.len()).unwrap_or(u16::MAX));
         if left == 0 {
-            break;
+            continue;
         }
-        let used = text_width(&span.text).min(usize::from(left));
+        let used = text_width(text).min(usize::from(left));
         cells.extend(
-            line_cells(&span.text, left)
+            line_cells(text, left)
                 .into_iter()
                 .take(used)
                 .map(|cell| Cell {
@@ -42,6 +44,24 @@ pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
         );
     }
     cells
+}
+
+/// Attaches the combining marks that start `text` to the last cell of
+/// `cells` that is not a wide character's spacer, and gives the rest of
+/// `text`. With no such cell, gives `text` whole.
+fn join_leading_marks<'t>(cells: &mut [Cell], text: &'t str) -> &'t str {
+    let (marks, rest) = text.split_at(leading_marks(text));
+    let last = cells
+        .iter_mut()
+        .rev()
+        .find(|cell| cell.width != CellWidth::WideSpacer);
+    match last {
+        Some(cell) if !marks.is_empty() => {
+            attach_marks(cell, marks);
+            rest
+        }
+        _ => text,
+    }
 }
 
 /// Draws `cells`, laid out by [`styled_cells`] for the width of `size`, over
