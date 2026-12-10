@@ -542,7 +542,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   click selects a word or a line, as outside copy mode (see [mouse](#mouse)),
   also when the program asked for the mouse. The one exception: a program
   that heard a press before its pane entered copy mode hears that press's
-  release.
+  release, unless the pane was hidden or respawned meanwhile (see
+  [mouse](#mouse)).
 - **Selecting.** `begin-selection` sets an anchor at the cursor, and the
   selection runs from it to the cursor: under vi keys it holds the cell under
   the cursor, under emacs keys it stops before it, as in tmux.

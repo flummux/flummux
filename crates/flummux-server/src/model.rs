@@ -472,7 +472,8 @@ pub(crate) enum Grab {
         axis: Axis,
     },
     /// Held inside `pane`, whose program heard the press: it hears the
-    /// drags while its pane is not in copy mode, and the release always.
+    /// drags while its pane is not in copy mode, and the release while its
+    /// pane is still on show (`State::mouse` names when it is dropped).
     Program(PaneId),
     /// Held inside a pane whose press copy mode took: a drag selects.
     Select(Selecting),
