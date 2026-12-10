@@ -660,3 +660,4 @@ fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
 
 mod buttons;
 mod endings;
+mod other_window;

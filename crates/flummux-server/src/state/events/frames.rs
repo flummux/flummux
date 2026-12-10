@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId};
+use crate::model::{
+    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, WindowId,
+};
 use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
@@ -182,11 +184,14 @@ impl State {
                 .and_then(|rows| self.refresh_tree(id, rows));
             let view = views.entry(session).or_insert_with(|| self.view(session));
             let bar = bar_of(&self.status, &self.config.status, session);
-            let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
+            let active = self.sessions.get(&session).map(|s| s.active);
+            let (Some(window), Some(view), Some(client)) =
+                (active, view.as_ref(), self.clients.get_mut(&id))
+            else {
                 continue;
             };
             let numbered = (numbers.as_slice(), picker);
-            let delivery = send_frame(id, client, view, tree.as_ref(), &look, numbered, bar);
+            let delivery = send_frame(id, client, (window, view), tree.as_ref(), &look, numbered, bar);
             if delivery == FrameDelivery::Closed {
                 self.gone.push(id);
             }
@@ -199,7 +204,8 @@ impl State {
     }
 }
 
-/// Composes `view` for `client`, with the pane `numbers` over the window in
+/// Composes `view`, the window `shown` as its session shows it, for
+/// `client`, with the pane `numbers` over the window in
 /// the colours `picker` gives, then fits the window to the client's window
 /// area, puts `bar` on its row when the client's terminal has room for it,
 /// draws over it `tree`, the tree on its screen laid out for this frame in
@@ -216,7 +222,7 @@ impl State {
 fn send_frame(
     id: ClientId,
     client: &mut ClientEntry,
-    view: &View,
+    (shown, view): (WindowId, &View),
     tree: Option<&Panel>,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
@@ -261,6 +267,7 @@ fn send_frame(
         let placement = Placement {
             offset,
             bar: bar_at,
+            window: Some(shown),
         };
         client.offsets.queue(placement, replaced);
         client.needs_full = false;

@@ -1,0 +1,94 @@
+//! Mouse events placed with a frame of a window that is no longer the
+//! session's active one: another client switched the window while this
+//! client's frame of the new one waited in its outbox.
+
+use flummux_protocol::Size;
+
+use super::{PRESS, RELEASE, mouse, nothing, wants_mouse};
+use crate::command::{Axis, Command, WindowTarget};
+use crate::keys::MouseKind;
+use crate::model::{ClientId, SessionId, WindowId};
+use crate::outbox::{self, OutboxReceiver};
+use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human};
+
+/// Clients 1 and 2 (80x24) on session `a`, whose window `@0` holds `%0`
+/// (columns 0 to 39, active) and `%1` (41 to 79) and whose window `@1`,
+/// not on show, holds `%2` (active) and `%3` the same way. Client 1's
+/// outbox keeps only the latest frame, and its first frame is still
+/// waiting there.
+fn two_windows() -> (Harness, [OutboxReceiver; 2]) {
+    let mut h = Harness::safe();
+    let (tx, one) = outbox::channel(8);
+    h.state.add_client(ClientId(1), tx, Size::new(80, 24));
+    let two = h.client(2, 80, 24);
+    h.create(Some("a"));
+    h.attach(1, Some("a")).unwrap();
+    h.attach(2, Some("a")).unwrap();
+    h.split(0, Axis::LeftRight, false);
+    h.new_window(0, false);
+    h.split(2, Axis::LeftRight, false);
+    h.settle();
+    h.state.render_dirty();
+    (h, [one, two])
+}
+
+/// Client 2 switches session `a` to `@1`; client 1's frame of `@1` waits in
+/// its outbox.
+fn switched_by_client_2(h: &mut Harness) {
+    let cmd = Command::SelectWindow {
+        session: SessionId(0),
+        target: WindowTarget::Id(WindowId(1)),
+    };
+    h.run(human(2), cmd).unwrap();
+    h.state.render_dirty();
+    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
+}
+
+#[test]
+fn a_click_placed_with_a_frame_of_another_window_is_dropped() {
+    let (mut h, [mut one, _two]) = two_windows();
+    drain(&mut one);
+    wants_mouse(&mut h, P3);
+    switched_by_client_2(&mut h);
+    mouse(&mut h, PRESS, 50, 5);
+    mouse(&mut h, RELEASE, 50, 5);
+    assert_eq!(h.focus_of(2), (P2, None), "nothing is focused");
+    assert_eq!(
+        (h.typed(2), h.typed(3)),
+        (nothing(), nothing()),
+        "no program hears it"
+    );
+    drain(&mut one);
+    mouse(&mut h, PRESS, 50, 5);
+    assert_eq!(
+        h.focus_of(2),
+        (P3, Some(P2)),
+        "the frame of @1 is taken: the click acts"
+    );
+    assert_eq!(h.typed(3), [b"\x1b[<0;10;6M".to_vec()]);
+}
+
+#[test]
+fn a_client_that_has_taken_no_frame_has_its_click_placed_as_before() {
+    let (mut h, _outboxes) = two_windows();
+    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
+    mouse(&mut h, PRESS, 50, 5);
+    assert_eq!(h.focus_of(0), (P1, Some(P0)));
+}
+
+#[test]
+fn a_wheel_turn_placed_with_a_frame_of_another_window_scrolls_nothing() {
+    let (mut h, [mut one, _two]) = two_windows();
+    drain(&mut one);
+    h.print_lines(3, 60);
+    switched_by_client_2(&mut h);
+    mouse(&mut h, MouseKind::WheelUp, 50, 5);
+    assert_eq!(h.pane(3).screen.scroll_position().0, 0);
+    drain(&mut one);
+    mouse(&mut h, MouseKind::WheelUp, 50, 5);
+    assert_eq!(
+        h.pane(3).screen.scroll_position().0,
+        3,
+        "once the frame is taken, it scrolls"
+    );
+}

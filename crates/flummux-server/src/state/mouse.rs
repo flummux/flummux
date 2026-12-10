@@ -132,7 +132,11 @@ impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
     /// session's active window from where the last frame it took started:
     /// the event's position is placed past the status bar, then moved by that
-    /// offset into window coordinates first. A failure is logged, as a
+    /// offset into window coordinates first. Before its first frame a
+    /// client's events are placed with no offset and no bar. An event placed
+    /// with a frame that shows another window than the session's active one
+    /// (another client switched it while the client's frame of the new one
+    /// waited) is dropped. A failure is logged, as a
     /// pointer that misses has no one to tell, except a failed copy, which is
     /// shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
@@ -146,6 +150,10 @@ impl State {
             return;
         };
         let (placement, _) = self.client_view(client);
+        if !placement.places_on(focus.window) {
+            tracing::debug!(%client, "mouse event placed with a frame of another window dropped");
+            return;
+        }
         if self.on_bar(client, event, placement.bar) {
             return;
         }
