@@ -57,6 +57,9 @@ struct Slots {
     bell: bool,
     /// Set by [`Renderer::close`].
     closing: Option<Closing>,
+    /// Set when dropping the renderer bounds the close by its grace: the
+    /// thread then writes nothing after the teardown.
+    hurried: bool,
     /// The write error the thread ended with.
     failure: Option<io::Error>,
     /// Whether the thread has ended.
@@ -115,11 +118,8 @@ impl Shared {
             .wake
             .wait_while(slots, |slots| !slots.has_work())
             .unwrap_or_else(PoisonError::into_inner);
-        match slots.closing.clone() {
-            Some(closing) => Work::Close {
-                closing,
-                clipboard: slots.clipboard.take(),
-            },
+        match &slots.closing {
+            Some(closing) => Work::Close(closing.clone()),
             None => Work::Paint {
                 clipboard: slots.clipboard.take(),
                 host_modes: slots.host_modes.take(),
@@ -143,11 +143,8 @@ enum Work {
         frame: Option<FrameUpdate>,
         bell: bool,
     },
-    /// Write the clipboard text, if any, then the teardown, and end.
-    Close {
-        closing: Closing,
-        clipboard: Option<String>,
-    },
+    /// Write the teardown, then the clipboard text, if any, and end.
+    Close(Closing),
 }
 
 /// Marks the thread as ended when the thread body returns or unwinds.
@@ -266,10 +263,11 @@ impl Renderer {
     }
 
     /// Drops the frame, host modes, title and bell not yet written and has
-    /// the thread write the clipboard text not yet written, then the
-    /// teardown, after any write it has already started: every mode off,
-    /// leave the alternate screen, show the cursor, then `exit_line` if
-    /// given. A second call does nothing.
+    /// the thread write the teardown, after any write it has already started:
+    /// every mode off, leave the alternate screen, show the cursor, then
+    /// `exit_line` if given. The clipboard text not yet written follows in a
+    /// write of its own, unless the renderer is dropped before the thread
+    /// gets to it. A second call does nothing.
     pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
             if slots.open() {
@@ -340,6 +338,7 @@ impl Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         self.close(None);
+        self.shared.update(|slots| slots.hurried = true);
         let slots = self.shared.lock();
         let (slots, _) = self
             .shared
@@ -466,15 +465,34 @@ fn serve<W: Write>(
                 }
                 write_out(out, buf)?;
             }
-            Work::Close { closing, clipboard } => {
-                if let Some(text) = clipboard {
-                    osc52(&text, buf);
-                }
+            Work::Close(closing) => {
                 queue_teardown(painter, buf, closing.exit_line.as_ref())?;
                 write_out(out, buf)?;
                 painter.reset_written();
+                write_last_clipboard(shared, buf, out);
                 return Ok(());
             }
+        }
+    }
+}
+
+/// Writes the clipboard text still pending after the teardown, unless the
+/// close is hurried: a write cut off when the grace runs out would leave the
+/// terminal inside an unterminated OSC 52, swallowing what the shell prints
+/// next. The terminal is already restored, so a failure loses only the copy
+/// and is logged, not reported.
+fn write_last_clipboard<W: Write>(shared: &Shared, buf: &mut Vec<u8>, out: &mut W) {
+    let text = {
+        let mut slots = shared.lock();
+        if slots.hurried {
+            return;
+        }
+        slots.clipboard.take()
+    };
+    if let Some(text) = text {
+        osc52(&text, buf);
+        if let Err(e) = write_out(out, buf) {
+            tracing::warn!(error = %e, "writing the clipboard after the teardown failed");
         }
     }
 }
@@ -517,6 +535,14 @@ pub(crate) mod test_terminal {
         Gated {
             at: usize,
             fails: Option<usize>,
+            started: Option<oneshot::Sender<()>>,
+            gate: mpsc::Receiver<()>,
+        },
+        /// Takes `left` more bytes, the last of them in a short write, then
+        /// blocks the next write until the probe releases it, and from then
+        /// on takes everything.
+        Bounded {
+            left: usize,
             started: Option<oneshot::Sender<()>>,
             gate: mpsc::Receiver<()>,
         },
@@ -577,6 +603,16 @@ pub(crate) mod test_terminal {
             })
         }
 
+        /// A terminal that takes `bytes` bytes and then blocks until
+        /// [`Probe::release`], like one reading too slowly.
+        pub(crate) fn bounded(bytes: usize) -> (TestTerminal, Probe) {
+            TestTerminal::with(|started, gate| Behaviour::Bounded {
+                left: bytes,
+                started: Some(started),
+                gate,
+            })
+        }
+
         /// A terminal whose every write fails with `BrokenPipe`.
         pub(crate) fn failing() -> (TestTerminal, Probe) {
             TestTerminal::failing_from(0)
@@ -622,12 +658,35 @@ pub(crate) mod test_terminal {
         }
     }
 
+    /// Reports through `started` that a write is blocked, once, and blocks
+    /// it until the probe releases it: by a message or by the probe's sender
+    /// going away; either way the write goes on.
+    fn wait_at(started: &mut Option<oneshot::Sender<()>>, gate: &mpsc::Receiver<()>) {
+        if let Some(started) = started.take() {
+            let _ = started.send(());
+        }
+        let _ = gate.recv();
+    }
+
     impl Write for TestTerminal {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
             let call = self.calls;
             self.calls += 1;
+            let mut buf = buf;
             match &mut self.behaviour {
                 Behaviour::Open => {}
+                Behaviour::Bounded {
+                    left,
+                    started,
+                    gate,
+                } => {
+                    if *left == 0 {
+                        wait_at(started, gate);
+                        *left = usize::MAX;
+                    }
+                    buf = &buf[..buf.len().min(*left)];
+                    *left -= buf.len();
+                }
                 Behaviour::Gated {
                     at,
                     fails,
@@ -638,12 +697,7 @@ pub(crate) mod test_terminal {
                         return Err(io::ErrorKind::BrokenPipe.into());
                     }
                     if call == *at {
-                        if let Some(started) = started.take() {
-                            let _ = started.send(());
-                        }
-                        // Released by a message or by the probe's sender
-                        // going away; either way the write goes on.
-                        let _ = gate.recv();
+                        wait_at(started, gate);
                     }
                 }
                 Behaviour::FailsFrom { at } => {
@@ -1060,12 +1114,21 @@ mod tests {
         assert!(!entered);
     }
 
-    #[tokio::test]
-    async fn drop_leaves_a_thread_blocked_past_the_grace() {
+    /// Drops a renderer with no grace while its thread is stuck writing the
+    /// alternate-screen entry, after `pending` has given it work, and
+    /// returns the probe with the write still blocked.
+    async fn dropped_while_blocked(pending: impl FnOnce(&Renderer)) -> Probe {
         let (out, mut probe) = TestTerminal::gated();
         let r = Renderer::spawn(out, Duration::ZERO).unwrap();
         probe.blocked().await;
+        pending(&r);
         drop(r);
+        probe
+    }
+
+    #[tokio::test]
+    async fn drop_leaves_a_thread_blocked_past_the_grace() {
+        let mut probe = dropped_while_blocked(|_| {}).await;
         assert!(!probe.writer_dropped());
         probe.release();
         probe.released_writer().await;
@@ -1089,18 +1152,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_close_writes_a_pending_clipboard_before_the_teardown() {
+    async fn a_close_writes_a_pending_clipboard_after_the_teardown() {
         let (mut r, mut probe) = blocked().await;
         r.clipboard("x".to_owned());
         let out = closed(&mut r, &mut probe, Some(&detached())).await;
-        let clipboard = out.find("\x1b]52;c;eA==\x07").expect("clipboard written");
-        assert!(clipboard < out.find("\x1b[?1049l").unwrap(), "{out:?}");
+        assert!(
+            out.ends_with(&format!("{TEARDOWN_END}\x1b]52;c;eA==\x07")),
+            "{out:?}"
+        );
         assert_eq!(out.matches("\x1b]52").count(), 1, "{out:?}");
-        assert!(out.ends_with(TEARDOWN_END), "{out:?}");
         r.clipboard("y".to_owned());
         assert!(
             r.shared.lock().clipboard.is_none(),
             "nothing is taken once closed"
         );
+    }
+
+    #[tokio::test]
+    async fn a_slow_terminal_gets_the_teardown_before_a_pending_clipboard() {
+        let mut teardown = Vec::new();
+        queue_teardown(&mut Painter::new(), &mut teardown, Some(&detached())).unwrap();
+        let entry_and_teardown = "\x1b[?1049h".len() + teardown.len();
+        let (mut r, mut probe) = spawn(TestTerminal::bounded(entry_and_teardown));
+        probe.written(1).await;
+        r.clipboard("x".repeat(64 * 1024));
+        r.close(Some(&detached()));
+        probe.blocked().await;
+        let taken = probe.output();
+        assert!(taken.contains(TEARDOWN_END), "{taken:?}");
+        assert!(!taken.contains("\x1b]52"), "{taken:?}");
+        probe.release();
+        r.ended().await;
+        let out = probe.output();
+        assert!(
+            out.ends_with("eHh4eA==\x07"),
+            "{:?}",
+            &out[out.len() - 32..]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_close_bounded_by_the_grace_drops_a_pending_clipboard() {
+        let mut probe = dropped_while_blocked(|r| r.clipboard("x".to_owned())).await;
+        probe.release();
+        probe.released_writer().await;
+        let out = probe.output();
+        assert!(out.ends_with("\x1b[?1049l\x1b[?25h"), "{out:?}");
+        assert!(!out.contains("\x1b]52"), "{out:?}");
     }
 }

@@ -722,7 +722,13 @@ buffer's 1 MiB of text. The server sends text, never escape sequences: the
 client encodes it as OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`, base64 written by
 hand, no dependency) and its paint thread writes it before the next frame, so
 nothing else writes the host terminal. A newer text not yet written replaces
-an older one, and a close writes it just before the teardown. The `set-clipboard` option decides who may
+an older one. A close writes the text still pending after the teardown, in a
+write of its own, so restoring the terminal never waits behind it. A close
+bounded by a stop signal's grace drops it instead: a write cut off when the
+grace runs out would leave the terminal inside an unterminated OSC 52, taking
+what the shell prints next as clipboard data. A stop that arrives while that
+last write is under way can still cut it off; the copy is then lost, as is any
+write a stop cuts off. The `set-clipboard` option decides who may
 cause one: a person's command unless it is `off`, an agent's only with the
 dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
 under `on`. That last path is not a `Command`: like a title, it is a pane's
