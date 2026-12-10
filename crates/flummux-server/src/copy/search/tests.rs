@@ -638,3 +638,11 @@ fn coloured_blank_rows_spend_the_budget_by_their_cells() {
         "64 rows of 20 coloured blanks cost 1,280, though their text is 64 bytes"
     );
 }
+
+#[test]
+fn a_match_begun_by_a_combining_mark_is_current_where_it_landed() {
+    let (mut c, vi) = vi_at_top(12, "x a\u{301}".as_bytes());
+    c.search(&run("\u{301}", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(drawn(&c, 12, 3)[0], "..C.........");
+}

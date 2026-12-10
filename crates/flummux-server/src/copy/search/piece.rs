@@ -259,17 +259,19 @@ impl Piece {
     }
 
     /// The first cell and the cell just past the last of the match of
-    /// `needle` that starts at `pos`, if one does in the piece.
+    /// `needle` that starts at `pos`, if one does in the piece: at any of
+    /// the characters of that cell, as a combining mark may begin it.
     pub(super) fn match_at(
         &self,
         copy: &CopyMode,
         needle: &Needle,
         pos: Pos,
     ) -> Option<(Pos, Pos)> {
-        let i = self.at.partition_point(|a| a.1 < pos);
-        let &(byte, at) = self.at.get(i)?;
-        let starts = at == pos && self.text[byte..].starts_with(needle.text.as_str());
-        starts.then(|| self.span_of(copy, needle, i))
+        let first = self.at.partition_point(|a| a.1 < pos);
+        let i = (first..self.at.len())
+            .take_while(|&i| self.at[i].1 == pos)
+            .find(|&i| self.text[self.at[i].0..].starts_with(needle.text.as_str()))?;
+        Some(self.span_of(copy, needle, i))
     }
 
     /// The first cell and the cell just past the last of the match of
