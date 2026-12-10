@@ -91,10 +91,12 @@ impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
     /// session's active window from where the last frame it took started:
     /// the event's position is placed past the status bar, then moved by that
-    /// offset into window coordinates first. A failure is logged: a pointer
-    /// that misses has no one to tell. The program that heard a press hears
-    /// its release, even when its pane went into copy mode meanwhile, so no
-    /// program is left with a button held.
+    /// offset into window coordinates first. A failure is logged, as a
+    /// pointer that misses has no one to tell, except a failed copy, which is
+    /// shown on the client's message row as a failed key's is.
+    /// The program that heard a press hears its release, even when its pane
+    /// went into copy mode meanwhile, so no program is left with a button
+    /// held.
     pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;

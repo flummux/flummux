@@ -25,8 +25,11 @@ impl State {
     /// What a press in `pane`, drawn at `rect`, grabs. The program takes it
     /// if it asked for the mouse and its pane is not in copy mode: it hears
     /// the press now and the rest of the gesture later. Otherwise copy mode
-    /// takes a left press, to select from its cell once a drag begins; any
-    /// other button grabs nothing.
+    /// takes a left press: a single click grabs its cell, to select from it
+    /// once a drag begins, while the second or third press of a double or
+    /// triple click enters copy mode, selects the word or line at once,
+    /// schedules its copy [`CLICK_TIME`] later and grabs nothing. Any other
+    /// button grabs nothing.
     pub(super) fn press_grab(
         &mut self,
         client: ClientId,

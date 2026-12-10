@@ -1181,7 +1181,8 @@ show asks for it (mode 1003)) and the server acts on it:
   nothing and does not enter copy mode.
 - A double click selects a word and a triple click a line, each press within
   300 ms of the one before in the same pane. The selection is copied 300 ms
-  after the last click, or at once when you press again before then.
+  after the last click, or at once when you press again before then, unless
+  that press is the third click of a triple.
 - A drag held on the pane's top or bottom row, or beyond it, scrolls: a line
   at once, then a line every 50 ms until the pointer leaves that row, the
   button comes up or the copy has no more lines that way.

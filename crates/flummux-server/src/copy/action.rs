@@ -189,7 +189,7 @@ pub(super) const NAMES: &[(&str, CopyAction)] = &[
     ),
     (
         "copy-selection-and-cancel",
-        copy(CopySource::Selection, false, AfterCopy::Cancel),
+        CopyAction::COPY_SELECTION_AND_CANCEL,
     ),
     (
         "append-selection",
@@ -230,7 +230,8 @@ pub(super) const ALIASES: &[(&str, &str)] = &[
 ];
 
 impl CopyAction {
-    /// `copy-selection-and-cancel`: what releasing a mouse drag runs.
+    /// `copy-selection-and-cancel`: what releasing a mouse drag runs, and
+    /// what copies the word or line a double or triple click selected.
     pub(crate) const COPY_SELECTION_AND_CANCEL: CopyAction =
         copy(CopySource::Selection, false, AfterCopy::Cancel);
 
