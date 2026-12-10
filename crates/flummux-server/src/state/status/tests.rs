@@ -347,6 +347,22 @@ fn a_click_on_the_bar_does_nothing() {
 }
 
 #[test]
+fn a_press_on_the_bar_ends_a_run_of_clicks_as_a_press_on_nothing_does() {
+    let mut h = stacked(StatusPosition::Top);
+    h.state.pane_output(PaneId(0), b"hello world");
+    for _ in 0..2 {
+        click(&mut h, LEFT_PRESS, 1);
+        click(&mut h, LEFT_RELEASE, 1);
+    }
+    assert!(h.pane(0).copy.is_some(), "a double click");
+    click(&mut h, LEFT_PRESS, 0);
+    let newest = h.state.buffers.newest_automatic().map(|b| b.text.clone());
+    assert_eq!(newest.as_deref(), Some("hello"), "the waiting copy is made");
+    click(&mut h, LEFT_PRESS, 1);
+    assert!(h.pane(0).copy.is_none(), "a single click, not a triple");
+}
+
+#[test]
 fn a_drag_released_on_a_top_bar_ends_the_grab() {
     let mut h = stacked(StatusPosition::Top);
     h.state.pane_output(PaneId(0), WANTS_MOUSE);

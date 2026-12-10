@@ -133,7 +133,8 @@ impl State {
     /// `event` placed on the window `client` sees, past the status bar its
     /// frame has on row `bar`: moved up a row under a bar at the top; `None`
     /// for a press, a move or the wheel on the bar's row (a press there also
-    /// ends the grab); a drag or a release there is placed on the nearest
+    /// ends the grab and the run of clicks and makes a waiting copy, as a
+    /// press on nothing does); a drag or a release there is placed on the nearest
     /// window row, so it still ends what it is part of.
     fn window_pointer(
         &mut self,
@@ -149,6 +150,7 @@ impl State {
             match event.kind {
                 MouseKind::Drag(_) | MouseKind::Release(_) => bar.saturating_sub(u16::from(!top)),
                 MouseKind::Press(_) => {
+                    self.copy_before_press(client, None);
                     self.set_grab(client, None);
                     return None;
                 }
