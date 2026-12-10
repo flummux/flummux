@@ -446,8 +446,9 @@ selecting drag ignores a press of another button, and so its drags and
 its release. Any other press is placed
 where it lands, as with no grab, and replaces the grab, with one
 exception: when the program holding the grab hears the press, because it
-landed on that program's pane, still on show and not in copy mode, its
-button joins the grab. So a program hears a drag or a release only of a
+landed on that program's pane, still on show and not in copy mode, and its
+report was encoded and taken by the pane's input queue, its button joins
+the grab. So a program hears a drag or a release only of a
 button whose press it heard; a press it does not hear ends its grab, and
 it then hears no release of the buttons it still holds. The release of a
 button the grab does not belong to ends
@@ -466,7 +467,9 @@ selection. Every event
 that ends the gesture without a mouse step noticing calls `end_gesture`,
 which ends all three: a `choose-tree` coming forward, which takes the
 client's mouse; a respawn of the pane; a detach; a reload that turns the
-mouse off. A selecting drag, once it has started its selection, and a
+mouse off; and any command after which the pane the grab or the run of
+clicks is on is no longer on show to the client, so a pane hidden and shown
+again between two steps does not carry the gesture on. A selecting drag, once it has started its selection, and a
 double or triple click's waiting copy are bound to that selection
 (`SelectionRun`): the pane's stay in copy mode, numbered by how many times
 the pane has entered it (`CopyRun`), and the selection within that stay,
@@ -477,8 +480,8 @@ its place or dropped. A viewer moving the selection's ends does not end it:
 that is the same selection, as a key's copy would see it. A waiting copy is
 made by the client's next press that is not the third of its click, or when
 its time comes, whichever is first. A pane closed or no longer on show is
-checked at every step. A drag resting on the pane's top or bottom row
-scrolls a line at a time, each line putting the cursor in the pointer's
+checked at every step. A drag resting on the top or bottom row of the part of the pane the
+client shows scrolls a line at a time, each line putting the cursor in the pointer's
 column as far as that line allows. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
