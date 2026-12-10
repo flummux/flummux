@@ -222,3 +222,19 @@ fn the_guides_defaults_are_the_defaults() {
         block.at()
     );
 }
+
+#[test]
+fn the_only_create_panes_recipe_denies_every_other_default_allowed_kind() {
+    let guide = doc_path("config-guide.md");
+    let block = first_block_under(&guide, "### Agents may only create panes", "toml");
+    let config = flummux_config::parse(&block.text).expect("the recipe parses");
+    let mut denied = config.agents.deny.clone();
+    denied.sort();
+    let mut expected: Vec<String> = CommandKind::ALL
+        .into_iter()
+        .filter(|kind| kind.allowed_by_default() && *kind != CommandKind::SplitPane)
+        .map(|kind| kind.to_string())
+        .collect();
+    expected.sort();
+    assert_eq!(denied, expected, "{}", block.at());
+}

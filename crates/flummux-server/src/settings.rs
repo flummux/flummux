@@ -214,6 +214,7 @@ impl ServerConfig {
         }
         let specs = config.bindings().map_err(binding_error)?;
         let tables = config.key_tables().map_err(binding_error)?;
+        let user_options = UserOptions::resolve(&config.user_options)?;
         Ok(ServerConfig {
             keys: KeyTable::from_specs(
                 &options.prefix,
@@ -235,9 +236,9 @@ impl ServerConfig {
             panes: pane_defaults(options, shell_env)?,
             main_pane: main_pane(options)?,
             display_time: lasting(options.display_time),
-            user_options: UserOptions::resolve(&config.user_options)?,
             buffers: buffer_options(options)?,
-            naming: naming_options(options)?,
+            naming: naming_options(options, &user_options)?,
+            user_options,
             bells: Bells {
                 action: options.bell_action,
                 visual: options.visual_bell,
@@ -345,12 +346,15 @@ fn buffer_options(options: &flummux_config::Options) -> Result<BufferOptions, Se
 }
 
 /// The naming options, with `set-titles-string` parsed and checked whether or
-/// not `set-titles` is on.
-fn naming_options(options: &flummux_config::Options) -> Result<NamingOptions, SettingsError> {
+/// not `set-titles` is on, following its `E:` into the user options `user`.
+fn naming_options(
+    options: &flummux_config::Options,
+    user: &UserOptions,
+) -> Result<NamingOptions, SettingsError> {
     const OPTION: &str = "set-titles-string";
     let format = Format::parse(&options.set_titles_string, Scope::Pane, OPTION)
         .map_err(|error| SettingsError::option(OPTION, error.to_string()))?;
-    if format.uses(Variable::PaneCurrentCommand) {
+    if format.reaches(Variable::PaneCurrentCommand, user) {
         return Err(SettingsError::option(
             OPTION,
             "pane_current_command is not available in set-titles-string: with \
@@ -600,6 +604,35 @@ mod tests {
             .unwrap()
             .naming;
         assert!(!off.automatic_rename && off.allow_rename);
+    }
+
+    #[test]
+    fn a_title_may_expand_a_user_option_that_does_not_reach_the_current_command() {
+        let resolve = |user: &str| {
+            let text = format!(
+                "[options]\nset-titles-string = \"#{{E:@title}}\"\n[user-options]\n{user}\n"
+            );
+            ServerConfig::resolve(&flummux_config::parse(&text).unwrap(), Some("/bin/sh"))
+        };
+        for loads in [
+            "title = \"#{session_name}\"",
+            "",
+            "title = \"#{E:@other}\"\nother = \"#{E:@title}\"",
+            "title = \"#1e1e2e\"",
+        ] {
+            assert!(resolve(loads).is_ok(), "{loads:?}");
+        }
+        let refused = "[options] set-titles-string: pane_current_command is not available in set-titles-string: with automatic-rename on, #{window_name} follows the active pane's command";
+        for reaching in [
+            "title = \"#{pane_current_command}\"",
+            "title = \"#{E:@inner}\"\ninner = \"#{=5:pane_current_command}\"",
+        ] {
+            assert_eq!(
+                resolve(reaching).unwrap_err().to_string(),
+                refused,
+                "{reaching:?}"
+            );
+        }
     }
 
     #[test]

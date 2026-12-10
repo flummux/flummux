@@ -170,6 +170,15 @@ impl CommandKind {
             .into_iter()
             .find(|kind| kind.name() == name)
     }
+
+    /// Whether an agent may run this kind when `[agents]` says nothing about
+    /// it, at least on the panes, windows, sessions and paste buffers it
+    /// created: the kinds `deny` can take away. `pane.input`, which
+    /// `[agents] input` governs, is not one.
+    #[must_use]
+    pub fn allowed_by_default(self) -> bool {
+        matches!(self.access(), Access::Safe | Access::OwnPanes)
+    }
 }
 
 impl fmt::Display for CommandKind {
@@ -658,6 +667,26 @@ mod tests {
         ];
         for (command, expected) in cases {
             assert_eq!(command.focus_kinds(), expected);
+        }
+    }
+
+    #[test]
+    fn allowed_by_default_is_true_for_safe_and_own_panes_kinds_only() {
+        for kind in [
+            CommandKind::SplitPane,
+            CommandKind::ServerList,
+            CommandKind::BufferRead,
+            CommandKind::RespawnPane,
+        ] {
+            assert!(kind.allowed_by_default(), "{kind}");
+        }
+        for kind in [
+            CommandKind::SelectPane,
+            CommandKind::SendInput,
+            CommandKind::SourceFile,
+            CommandKind::ClientClipboard,
+        ] {
+            assert!(!kind.allowed_by_default(), "{kind}");
         }
     }
 }

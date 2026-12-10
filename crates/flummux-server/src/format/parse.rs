@@ -586,33 +586,41 @@ impl Iterator for TopLevel<'_> {
     }
 }
 
-/// Whether `nodes` name `variable` anywhere, in every branch, counting an
-/// `E:` as naming every variable.
-pub(super) fn uses(nodes: &[Node], variable: Variable) -> bool {
-    nodes.iter().any(|node| node.uses(variable))
+/// Whether `nodes` name `variable` anywhere, in every branch. An `E:`
+/// names it when `expand` says the option it expands does.
+pub(super) fn uses(
+    nodes: &[Node],
+    variable: Variable,
+    expand: &mut dyn FnMut(&str) -> bool,
+) -> bool {
+    nodes.iter().any(|node| node.uses(variable, expand))
 }
 
 impl Node {
-    /// Whether the node names `variable` anywhere, counting an `E:` as
-    /// naming every variable.
-    fn uses(&self, variable: Variable) -> bool {
+    /// Whether the node names `variable` anywhere. An `E:` names it when
+    /// `expand` says the option it expands does.
+    fn uses(&self, variable: Variable, expand: &mut dyn FnMut(&str) -> bool) -> bool {
         match self {
             Node::Literal(_)
             | Node::Job(_)
             | Node::Time(_)
             | Node::Style(StyleRun::Fixed { .. })
             | Node::User(_) => false,
-            Node::Expand(_) => true,
+            Node::Expand(name) => expand(name),
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {
-                arms.iter()
-                    .any(|(condition, value)| condition.uses(variable) || uses(value, variable))
-                    || uses(otherwise, variable)
+                arms.iter().any(|(condition, value)| {
+                    condition.uses(variable, expand) || uses(value, variable, expand)
+                }) || uses(otherwise, variable, expand)
             }
-            Node::Compare { left, right, .. } => uses(left, variable) || uses(right, variable),
-            Node::Logic { operands, .. } => operands.iter().any(|operand| uses(operand, variable)),
-            Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable),
-            Node::Fit { inner, .. } => inner.uses(variable),
+            Node::Compare { left, right, .. } => {
+                uses(left, variable, expand) || uses(right, variable, expand)
+            }
+            Node::Logic { operands, .. } => operands
+                .iter()
+                .any(|operand| uses(operand, variable, expand)),
+            Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable, expand),
+            Node::Fit { inner, .. } => inner.uses(variable, expand),
         }
     }
 }
@@ -649,12 +657,13 @@ pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
 }
 
 impl Condition {
-    /// Whether the condition names `variable` anywhere.
-    fn uses(&self, variable: Variable) -> bool {
+    /// Whether the condition names `variable` anywhere. An `E:` names it
+    /// when `expand` says the option it expands does.
+    fn uses(&self, variable: Variable, expand: &mut dyn FnMut(&str) -> bool) -> bool {
         match self {
             Condition::Variable(named) => *named == variable,
             Condition::User(_) => false,
-            Condition::Format(nodes) => uses(nodes, variable),
+            Condition::Format(nodes) => uses(nodes, variable, expand),
         }
     }
 }

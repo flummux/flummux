@@ -620,6 +620,40 @@ fn e_counts_as_using_every_variable() {
 }
 
 #[test]
+fn reaches_follows_e_through_each_user_option_once() {
+    let table = [
+        ("plain", "#S"),
+        ("cmd", "#{=5:pane_current_command}"),
+        ("via", "#{E:@cmd}"),
+        ("loop", "#{E:@loop}"),
+        ("ping", "#{E:@pong}"),
+        ("pong", "#{E:@ping}"),
+        ("accent", "#1e1e2e"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let user = UserOptions::resolve(&table.into_iter().collect()).unwrap();
+    let cases = [
+        ("#{E:@plain}", false),
+        ("#{E:@via}", true),
+        ("#{?@via,#{E:@via},x}", true),
+        ("#{@via}#{?@via,a,b}", false),
+        ("#{E:@loop}#{E:@ping}", false),
+        ("#{E:@accent}#{E:@nope}", false),
+        ("#{pane_current_command}", true),
+    ];
+    for (text, reaches) in cases {
+        let format = Format::parse(text, Scope::Pane, "x").unwrap();
+        assert_eq!(
+            format.reaches(Variable::PaneCurrentCommand, &user),
+            reaches,
+            "{text}"
+        );
+    }
+    let fanned = Format::parse("#{E:@a}", Scope::Pane, "x").unwrap();
+    assert!(!fanned.reaches(Variable::PaneCurrentCommand, &fan()));
+}
+
+#[test]
 fn styled_expansion_gives_spans() {
     let base = MESSAGE_STYLE;
     let red = BorderStyle {

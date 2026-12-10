@@ -47,7 +47,9 @@
 //! [`Fields`]; a new consumer implements it for its own row, and answers
 //! `None` for what it cannot give) and the user options. [`Format::uses`]
 //! tells whether a format may show a variable, so a costly value is looked
-//! up only then.
+//! up only then. [`Format::reaches`] tells precisely whether it names one,
+//! following each `E:` into the user option it expands: the title check
+//! uses it.
 //!
 //! An expansion is bounded, so a hostile format cannot hold the state task:
 //! it takes at most [`MAX_STEPS`] steps (each piece of the format it visits,
@@ -83,6 +85,7 @@
 //! raw values too.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::render::BorderStyle;
 
@@ -381,7 +384,28 @@ impl Format {
     /// `E:` counts as naming every variable: the user option it expands can
     /// name any, and can change on a reload.
     pub(crate) fn uses(&self, variable: Variable) -> bool {
-        parse::uses(&self.nodes, variable)
+        parse::uses(&self.nodes, variable, &mut |_| true)
+    }
+
+    /// Whether the format names `variable`, in any branch, following each
+    /// `E:` into the user option of `user` it expands, each option at most
+    /// once so that a cycle ends. An option that is unset or not a format
+    /// names nothing.
+    pub(crate) fn reaches(&self, variable: Variable, user: &UserOptions) -> bool {
+        self.reaches_past(variable, user, &mut HashSet::new())
+    }
+
+    /// [`Format::reaches`], not following again the options in `seen`.
+    fn reaches_past(
+        &self,
+        variable: Variable,
+        user: &UserOptions,
+        seen: &mut HashSet<String>,
+    ) -> bool {
+        parse::uses(&self.nodes, variable, &mut |name| {
+            seen.insert(name.to_owned())
+                && matches!(user.format(name), Some(Ok(format)) if format.reaches_past(variable, user, &mut *seen))
+        })
     }
 
     /// Appends the format's expansion for `ctx` to `out`, as text: values
