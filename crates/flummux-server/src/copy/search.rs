@@ -17,7 +17,7 @@ pub(crate) const MAX_SEARCH_BYTES: usize = 256;
 
 /// The most bytes of text one search command builds, all its repeats
 /// together, once its first piece is built.
-pub(crate) const SEARCH_BUDGET: usize = 4 << 20;
+pub(crate) const SEARCH_BUDGET: usize = 2 << 20;
 
 /// Which way a search goes through the copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
