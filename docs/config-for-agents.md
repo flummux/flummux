@@ -124,6 +124,9 @@ TOML. Names are exact.
 | `window-status-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for each window but the active one |
 | `window-status-current-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for the session's active window |
 | `window-status-separator` | string | `" "` | a status format, between two windows |
+| `wrap-search` | boolean | `true` | whether a copy-mode search that reaches one end goes on from the other |
+| `copy-mode-match-style` | string | `"bg=cyan,fg=black"` | a style: the search matches on show in copy mode |
+| `copy-mode-current-match-style` | string | `"bg=magenta,fg=black"` | a style: the search match at the copy-mode cursor |
 
 A status format is a format of a pane (see Formats in
 `docs/configuration.md`) in which `%` starts a strftime(3) time conversion
@@ -315,7 +318,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `next-layout [-t WINDOW]` (`nextl`), `previous-layout [-t WINDOW]` (`prevl`) | `select-layout -n` and `-p`. Kind `window.layout` |
 | `swap-pane [-d] [-D\|-U] [-s PANE] [-t PANE]` (`swapp`) | Exchanges the places of the `-t` pane and the `-s` pane (each defaults to the current pane), or of the `-t` pane and the one after (`-D`) or before (`-U`) it, within one window. The `-t` pane becomes active unless `-d`; a pane swapped with itself only unzooms its window. Kind `pane.swap` |
 | `rotate-window [-D\|-U] [-t WINDOW]` (`rotatew`) | Moves every pane one place back (`-U`, the default) or on in layout order; the pane that arrives in the active place becomes active. Kind `window.layout` |
-| `send-keys -X [-N COUNT] NAME` (`send`) | Runs the copy-mode command `NAME` (tmux's names: `cursor-up`, `begin-selection`, `copy-selection-and-cancel`, …; see Copy mode in `docs/configuration.md`) on the active pane, which must be in copy mode. `-N` from 1 to 65535 repeats a movement. Kind `pane.scroll`; a copy also `buffer.write` (a new automatic buffer) and `client.clipboard` |
+| `send-keys -X [-N COUNT] NAME` (`send`) | Runs the copy-mode command `NAME` (tmux's names: `cursor-up`, `begin-selection`, `copy-selection-and-cancel`, …; see Copy mode in `docs/configuration.md`) on the active pane, which must be in copy mode. `-N` from 1 to 65535 repeats a movement or a search. The searches are `search-forward PATTERN`, `search-backward PATTERN` (plain text, 1 to 256 bytes, no control character; required from the command line), `search-again` and `search-reverse`. Kind `pane.scroll`; a copy also `buffer.write` (a new automatic buffer) and `client.clipboard`; a search also `pane.read` |
 | `copy-mode [-eu] [-t PANE]` | Puts `PANE` or the active pane in copy mode; `-u` moves a page up, `-e` makes a copy mode it starts leave at the bottom (a pane already in copy mode keeps its own). Kind `pane.scroll` |
 | `send-keys [-l] KEY...` (`send`) | Types into the active pane. A word naming a key (`C-h`, `Up`) is that key; anything else is text. `-l` makes every word text. Kind `pane.input` |
 | `kill-pane [-t PANE]` (`killp`) | Closes `PANE`, a pane target (see Targets in `docs/configuration.md`), or the active pane; unbound by default |
@@ -590,7 +593,7 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- In copy mode: search, jumps, marks, digit counts (use
+- In copy mode: regular-expression and incremental search, jumps, marks, digit counts (use
   `send-keys -X -N`), `copy-pipe` with a command, and `copy-mode` flags other
   than `-e`, `-u` and `-t`.
 - `status` `2` to `5`, `status-format`, `status-justify`, and the
