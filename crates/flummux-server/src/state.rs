@@ -415,7 +415,8 @@ impl State {
             | Command::PasteBuffer { .. } => self.execute_buffer(actor, cmd),
             Command::EnterCopyMode { pane, .. }
             | Command::CopyModeAction { pane, .. }
-            | Command::CopyModeAt { pane, .. } => self.execute_copy_mode(actor, pane, &cmd),
+            | Command::CopyModeAt { pane, .. }
+            | Command::CopyModeSearch { pane, .. } => self.execute_copy_mode(actor, pane, &cmd),
         }
     }
 

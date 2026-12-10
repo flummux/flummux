@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use flummux_protocol::Size;
 
-use crate::copy::{AtCell, CopyAction};
+use crate::copy::{AtCell, CopyAction, CopySearch};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use arrange::{LayoutChoice, Preset};
@@ -595,6 +595,15 @@ pub enum Command {
         row: u16,
         /// What to do once the cursor is on the cell.
         then: AtCell,
+    },
+    /// Search the copy of a pane in copy mode.
+    CopyModeSearch {
+        /// The pane.
+        pane: PaneId,
+        /// The search: a new one, or the pane's last one again.
+        search: CopySearch,
+        /// How many times to search, each from the match before.
+        count: u32,
     },
 }
 

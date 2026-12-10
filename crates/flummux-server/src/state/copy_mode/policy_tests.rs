@@ -9,8 +9,9 @@ use super::super::harness::{
 };
 use super::tests::{act, acting, acts, enter};
 use crate::command::{CommandKind, Outcome};
-use crate::copy::AtCell;
+use crate::copy::{AtCell, CopySearch, SearchDirection, SearchText};
 use crate::model::{AgentId, ClientId};
+use crate::testing::config_from;
 
 /// Client 1 viewing a person's pane `%0`, with agent 7's own pane `%1`
 /// split off it, under the default policy.
@@ -136,4 +137,68 @@ fn agent_append_to_its_own_newest_buffer_is_its_own() {
     acts(&mut h, P1, &["begin-selection"]);
     let result = h.run(agent(7), act(P1, "copy-selection"));
     assert_eq!(denied_kind(&result), Some(CommandKind::BufferWrite));
+}
+
+/// A search for `x` going down on `pane`.
+fn search_x(pane: PaneId) -> Command {
+    Command::CopyModeSearch {
+        pane,
+        search: CopySearch::New {
+            text: SearchText::new("x").unwrap(),
+            direction: SearchDirection::Down,
+        },
+        count: 1,
+    }
+}
+
+/// `with_agent_pane` with `x` printed in both panes and both in copy mode.
+fn searchable() -> Harness {
+    let mut h = with_agent_pane();
+    for pane in [P0, P1] {
+        h.state.pane_output(pane, b"x");
+        h.run(human(1), enter(pane)).unwrap();
+    }
+    h
+}
+
+#[test]
+fn agent_search_allowed_on_own_pane_denied_on_a_persons() {
+    let mut h = searchable();
+    assert!(h.run(agent(7), search_x(P1)).is_ok());
+    let cursor = h.pane(0).copy.as_ref().map(|c| c.cursor());
+    let result = h.run(agent(7), search_x(P0));
+    assert_eq!(
+        denied_kind(&result),
+        Some(CommandKind::ScrollPane),
+        "{result:?}"
+    );
+    assert_eq!(h.pane(0).copy.as_ref().map(|c| c.cursor()), cursor);
+    assert!(h.pane(0).last_search.is_none());
+}
+
+#[test]
+fn agent_search_of_a_persons_pane_also_needs_pane_read() {
+    let mut h = searchable();
+    allowing(&mut h, &[CommandKind::ScrollPane]);
+    let result = h.run(agent(7), search_x(P0));
+    assert_eq!(
+        denied_kind(&result),
+        Some(CommandKind::CapturePane),
+        "{result:?}"
+    );
+    assert!(h.pane(0).last_search.is_none());
+    allowing(&mut h, &[CommandKind::ScrollPane, CommandKind::CapturePane]);
+    assert!(h.run(agent(7), search_x(P0)).is_ok());
+}
+
+#[test]
+fn denying_pane_read_refuses_a_search_on_the_agents_own_pane() {
+    let mut h = searchable();
+    h.state.config.policy = config_from("[agents]\ndeny = [\"pane.read\"]\n").policy;
+    let result = h.run(agent(7), search_x(P1));
+    assert_eq!(
+        denied_kind(&result),
+        Some(CommandKind::CapturePane),
+        "{result:?}"
+    );
 }

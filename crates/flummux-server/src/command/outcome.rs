@@ -400,6 +400,15 @@ pub enum CommandError {
     /// A copy-mode command was run on a pane that is not in copy mode.
     #[error("pane {0} is not in copy mode")]
     NotInCopyMode(PaneId),
+    /// A copy-mode search found no match of its text.
+    #[error("no match for {0:?}")]
+    SearchNotFound(String),
+    /// A copy-mode search spent its budget before a match.
+    #[error("search for {0:?} stopped part way: search again to go on")]
+    SearchStopped(String),
+    /// `search-again` or `search-reverse` on a pane with no search.
+    #[error("no search to repeat")]
+    NoSearch,
 }
 
 #[cfg(test)]

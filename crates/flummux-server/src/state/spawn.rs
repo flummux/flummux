@@ -107,6 +107,7 @@ impl State {
             respawned: false,
             copy: None,
             copy_run: CopyRun::default(),
+            last_search: None,
         })
     }
 

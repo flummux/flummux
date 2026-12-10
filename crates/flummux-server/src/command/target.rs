@@ -56,6 +56,7 @@ impl Command {
             | Self::EnterCopyMode { pane, .. }
             | Self::CopyModeAction { pane, .. }
             | Self::CopyModeAt { pane, .. }
+            | Self::CopyModeSearch { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
@@ -197,6 +198,14 @@ mod tests {
                     col: 0,
                     row: 0,
                     then: crate::copy::AtCell::Move,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::CopyModeSearch {
+                    pane,
+                    search: crate::copy::CopySearch::Reverse,
+                    count: 1,
                 },
                 Some("%2"),
             ),

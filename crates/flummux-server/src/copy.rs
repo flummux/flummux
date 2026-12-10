@@ -22,7 +22,9 @@ pub(crate) use action::Acted;
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
 pub use motion::Motion;
 pub use search::{CopySearch, SearchDirection, SearchText};
-pub(crate) use search::{LastSearch, MAX_SEARCH_BYTES};
+pub(crate) use search::{
+    LastSearch, MAX_SEARCH_BYTES, SEARCH_BUDGET, SearchEnd, SearchLimits, SearchRun,
+};
 pub(crate) use select::Selection;
 
 use self::select::Span;

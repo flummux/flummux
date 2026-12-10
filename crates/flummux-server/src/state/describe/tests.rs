@@ -388,6 +388,27 @@ fn rows_copy_mode() -> Vec<Row> {
             vec![],
             "scroll-pane %0 (zsh): send-keys -X select-word at column 5, row 3",
         ),
+        (
+            Command::CopyModeSearch {
+                pane: P0,
+                search: CopySearch::New {
+                    text: crate::copy::SearchText::new("foo").unwrap(),
+                    direction: crate::copy::SearchDirection::Down,
+                },
+                count: 1,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X search-forward \"foo\"",
+        ),
+        (
+            Command::CopyModeSearch {
+                pane: P0,
+                search: CopySearch::Again,
+                count: 3,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X search-again -N 3",
+        ),
     ]
 }
 
