@@ -798,7 +798,8 @@ the cost of not rewriting the tree.
   reload. The output is a value, never parsed as a format or a style. Each
   tick also reads the local time on the blocking pool, because a time zone
   lookup can read files; a reading that does not finish is logged and changes
-  nothing.
+  nothing. Each reading carries an identity, as each run does, so one that
+  arrives after a reading queued later is ignored.
 - Pane output is fed in turns of bounded work. A read is fed one turn as it
   is handled; what is left joins the back of the queue. Within a batch,
   queued turns and messages (a keystroke, a command, another pane's output,

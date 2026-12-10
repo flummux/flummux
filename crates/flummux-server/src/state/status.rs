@@ -28,15 +28,17 @@ pub(super) struct StatusState {
     pub(super) stale: bool,
     /// The latest reading of the local time.
     pub(super) time: Option<LocalTime>,
+    /// The reading of the clock that [`StatusState::time`] came from.
+    time_read: Option<WorkId>,
     /// The last line of each `#(command)`'s latest run, by command.
     pub(super) outputs: HashMap<String, String>,
     /// When the bar next ticks.
     pub(super) timer: Timer,
     /// The runs of `#(command)`s started and not yet reported, those a
     /// reload dropped included.
-    pub(super) running: HashMap<RunId, Run>,
-    /// The identity of the next run started.
-    next_run: u64,
+    pub(super) running: HashMap<WorkId, Run>,
+    /// The identity of the next status work queued.
+    next_work: u64,
     /// The `#(command)`s owed a run, in the order the formats name them:
     /// each tick marks every configured command that has no shown run going
     /// on, and [`State::start_status_commands`] starts them.
@@ -61,12 +63,20 @@ impl StatusState {
             .values()
             .any(|run| run.command == command && (run.shows || !showing))
     }
+
+    /// A new identity for status work, later than every one before it.
+    fn next_work(&mut self) -> WorkId {
+        let work = WorkId(self.next_work);
+        self.next_work += 1;
+        work
+    }
 }
 
-/// The identity of one run of a `#(command)`, which its report carries
-/// back, so a run is told apart from a later run of the same command.
+/// The identity of one piece of [`StatusWork`], which its report carries
+/// back, so it is told apart from later work of the same kind: a run from a
+/// later run of the same command, a reading of the clock from a later one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct RunId(u64);
+pub(crate) struct WorkId(u64);
 
 /// A run of a `#(command)` that has not reported yet.
 #[derive(Debug)]
@@ -81,22 +91,28 @@ pub(super) struct Run {
 /// Work the status bar has done off the state task.
 #[derive(Debug)]
 pub(crate) enum StatusWork {
-    /// Read the local time, then report it with [`StatusReport::Clock`].
-    ReadClock,
+    /// Read the local time, then report it with [`StatusReport::Clock`],
+    /// naming the reading.
+    ReadClock(WorkId),
     /// Run a `#(command)`, then report its last line with
     /// [`StatusReport::Job`], naming the run.
-    Run(RunId, JobStart),
+    Run(WorkId, JobStart),
 }
 
 /// What comes back of [`StatusWork`].
 #[derive(Debug)]
 pub(crate) enum StatusReport {
     /// A reading of the local time.
-    Clock(LocalTime),
+    Clock {
+        /// The reading.
+        read: WorkId,
+        /// The local time it read.
+        time: LocalTime,
+    },
     /// A `#(command)`'s run ended.
     Job {
         /// The run.
-        run: RunId,
+        run: WorkId,
         /// The last line it printed, if any.
         output: Option<String>,
     },
@@ -220,7 +236,9 @@ impl State {
             Some(interval) => Timer::At(now + interval),
             None => Timer::Idle,
         };
-        self.effects.push(Effect::Status(StatusWork::ReadClock));
+        let read = self.status.next_work();
+        self.effects
+            .push(Effect::Status(StatusWork::ReadClock(read)));
         self.status.owed = self
             .config
             .status
@@ -263,8 +281,7 @@ impl State {
                 self.status.owed.push(command);
                 continue;
             }
-            let run = RunId(self.status.next_run);
-            self.status.next_run += 1;
+            let run = self.status.next_work();
             let start = JobStart {
                 command: command.clone(),
                 env: self.pane_env.clone(),
@@ -277,13 +294,18 @@ impl State {
     }
 
     /// Takes in what status work reports. A reading of the clock, and a
-    /// run's line if it printed one, are shown from the next render; the
-    /// line of a run whose command a reload dropped is ignored. A run that
-    /// ends frees its place for a command owed a run.
+    /// run's line if it printed one, are shown from the next render; a
+    /// reading queued before the one shown, and the line of a run whose
+    /// command a reload dropped, are ignored. A run that ends frees its
+    /// place for a command owed a run.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
-            StatusReport::Clock(time) => {
+            StatusReport::Clock { read, time } => {
+                if self.status.time_read.is_some_and(|shown| shown > read) {
+                    return;
+                }
                 self.status.time = Some(time);
+                self.status.time_read = Some(read);
                 self.status.stale = true;
             }
             StatusReport::Job { run, output } => {

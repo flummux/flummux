@@ -62,9 +62,9 @@ pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
             Effect::Match(matcher) => {
                 tokio::spawn(search_off_the_state_task(matcher, inbox));
             }
-            Effect::Status(StatusWork::ReadClock) => {
-                let report = |read: Result<_, JoinError>| match read {
-                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock(time))),
+            Effect::Status(StatusWork::ReadClock(read)) => {
+                let report = move |done: Result<_, JoinError>| match done {
+                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
                     Err(err) => {
                         tracing::warn!(%err, "reading the local time did not finish");
                         None

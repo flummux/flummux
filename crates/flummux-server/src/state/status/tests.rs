@@ -399,13 +399,16 @@ fn a_tick_at_once_is_due_while_the_clock_moves() {
     assert_eq!(h.state.until_deadline(), Some(Duration::ZERO));
 }
 
-/// How many readings of the clock `h`'s state has queued, which are taken.
-fn clock_reads(h: &mut Harness) -> usize {
+/// The readings of the clock `h`'s state has queued, which are taken.
+fn clock_reads(h: &mut Harness) -> Vec<WorkId> {
     h.state
         .take_effects()
         .into_iter()
-        .filter(|effect| matches!(effect, Effect::Status(StatusWork::ReadClock)))
-        .count()
+        .filter_map(|effect| match effect {
+            Effect::Status(StatusWork::ReadClock(read)) => Some(read),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -413,17 +416,17 @@ fn a_tick_reads_the_clock_and_rearms() {
     let (mut h, _rx) = Harness::viewing_options(|_| {});
     let start = h.state.now();
     h.state.status_tick();
-    assert_eq!(clock_reads(&mut h), 1);
+    assert_eq!(clock_reads(&mut h).len(), 1);
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL));
     h.settle();
     assert_eq!(h.state.next_deadline(), Some(start + INTERVAL));
     h.clock.advance(Duration::from_secs(14));
     h.state.status_tick();
-    assert_eq!(clock_reads(&mut h), 0, "not due");
+    assert_eq!(clock_reads(&mut h).len(), 0, "not due");
     assert_eq!(h.state.status_deadline(), Some(start + INTERVAL), "not due");
     h.clock.advance(Duration::from_secs(1));
     h.state.status_tick();
-    assert_eq!(clock_reads(&mut h), 1);
+    assert_eq!(clock_reads(&mut h).len(), 1);
     assert_eq!(h.state.status_deadline(), Some(start + 2 * INTERVAL));
 }
 
@@ -432,9 +435,40 @@ fn a_reading_redraws_the_time() {
     let (mut h, _rx) = Harness::viewing_options(|o| o.status_right = "%H:%M".into());
     let before = h.frame_row(1, 23);
     assert!(!before.trim_end().ends_with("14:05"), "{before:?}");
-    h.state.status_report(StatusReport::Clock(sample_time()));
+    h.state.status_tick();
+    let [read] = clock_reads(&mut h)[..] else {
+        panic!("one reading is queued");
+    };
+    let time = sample_time();
+    h.state.status_report(StatusReport::Clock { read, time });
     let row = h.frame_row(1, 23);
     assert!(row.trim_end().ends_with("14:05"), "{row:?}");
+}
+
+#[test]
+fn a_reading_older_than_the_one_shown_is_ignored() {
+    let edit = |o: &mut Options| {
+        o.status_interval = 0;
+        o.status_right = "%H:%M".into();
+    };
+    let (mut h, _rx) = Harness::viewing_options(edit);
+    h.state.status_tick();
+    h.state.apply_config(resolved(edit));
+    h.state.status_tick();
+    let [older, newer] = clock_reads(&mut h)[..] else {
+        panic!("a reading is queued by each tick");
+    };
+    let time = LocalTime {
+        minute: 6,
+        ..sample_time()
+    };
+    h.state
+        .status_report(StatusReport::Clock { read: newer, time });
+    let time = sample_time();
+    h.state
+        .status_report(StatusReport::Clock { read: older, time });
+    let row = h.frame_row(1, 23);
+    assert!(row.trim_end().ends_with("14:06"), "{row:?}");
 }
 
 #[test]
@@ -670,7 +704,7 @@ fn named(prefix: char) -> Vec<String> {
 
 /// Reports that every run going on in `h` ended, printing `x`.
 fn end_every_run(h: &mut Harness) {
-    let mut ended: Vec<RunId> = h.state.status.running.keys().copied().collect();
+    let mut ended: Vec<WorkId> = h.state.status.running.keys().copied().collect();
     ended.sort();
     for run in ended {
         let output = Some("x".to_owned());
