@@ -554,7 +554,7 @@ mod tests {
     /// A window `@1` of agent 7's, with two of its panes, as `(window, pane)`
     /// of the window and its first pane.
     fn agents_window(h: &mut Harness) -> (WindowId, PaneId) {
-        let (window, pane) = h.agent_window();
+        let (window, pane) = h.agent_new_window(7);
         h.agent_split(7, pane.0);
         (window, pane)
     }
