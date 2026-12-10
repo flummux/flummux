@@ -474,6 +474,8 @@ pub(crate) enum Grab {
     /// Held inside `pane`, whose program heard the press: it hears the
     /// drags while its pane is not in copy mode, and the release always.
     Program(PaneId),
+    /// Held inside a pane whose press copy mode took: a drag selects.
+    Select(Selecting),
 }
 
 impl Grab {
@@ -482,8 +484,21 @@ impl Grab {
         match self {
             Grab::Border { .. } => None,
             Grab::Program(pane) => Some(pane),
+            Grab::Select(selecting) => Some(selecting.pane),
         }
     }
+}
+
+/// A left button held in a pane to select its text in copy mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Selecting {
+    /// The pane.
+    pub(crate) pane: PaneId,
+    /// The cell pressed, column then row from the pane's top-left corner:
+    /// the selection's anchor.
+    pub(crate) from: (u16, u16),
+    /// Whether a drag has started the selection.
+    pub(crate) started: bool,
 }
 
 /// Where a client stands with the reporting modes its terminal should have.

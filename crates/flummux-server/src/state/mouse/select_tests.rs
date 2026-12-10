@@ -1,9 +1,16 @@
 //! Mouse gestures that select: who a gesture belongs to, drags that select
 //! in copy mode and the copies they make.
 
-use super::super::harness::{Command, Harness, P1, PaneId, human, side_by_side};
+use flummux_protocol::{ServerMessage, Size};
+
+use super::super::harness::{
+    Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, WindowId, drain, human, row_message,
+    side_by_side,
+};
+use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::ClientId;
+use crate::model::{ClientId, PaneExit};
+use crate::testing::config_from;
 
 const PRESS: MouseKind = MouseKind::Press(Button::Left);
 const RELEASE: MouseKind = MouseKind::Release(Button::Left);
@@ -49,4 +56,240 @@ fn a_program_that_heard_the_press_hears_the_release_after_copy_mode_begins() {
     assert_eq!(h.typed(1), nothing(), "no drag reaches a pane in copy mode");
     mouse(&mut h, RELEASE, 51, 5);
     assert_eq!(h.typed(1), [b"\x1b[<0;11;6m".to_vec()]);
+}
+
+/// `send-keys -X name` on `pane`, with no clipboard.
+fn act(pane: PaneId, name: &str) -> Command {
+    Command::CopyModeAction {
+        pane,
+        action: CopyAction::from_name(name).unwrap(),
+        count: 1,
+        clipboard: None,
+    }
+}
+
+/// What a program says to ask for button-event tracking in SGR form.
+fn wants_mouse(h: &mut Harness, pane: PaneId) {
+    h.state.pane_output(pane, b"\x1b[?1002h\x1b[?1006h");
+}
+
+/// Presses at `from`, drags through each of `to` and releases at the last
+/// cell reached, all on client 1.
+fn drag(h: &mut Harness, from: (u16, u16), to: &[(u16, u16)]) {
+    mouse(h, PRESS, from.0, from.1);
+    let mut end = from;
+    for &(col, row) in to {
+        mouse(h, DRAG, col, row);
+        end = (col, row);
+    }
+    mouse(h, RELEASE, end.0, end.1);
+}
+
+/// The text of the newest automatic buffer.
+fn newest(h: &Harness) -> Option<String> {
+    h.state.buffers.newest_automatic().map(|b| b.text.clone())
+}
+
+/// How many paste buffers there are.
+fn buffers(h: &Harness) -> usize {
+    h.state.buffers.iter().count()
+}
+
+/// Whether pane `n` is in copy mode.
+fn copying(h: &Harness, n: u32) -> bool {
+    h.pane(n).copy.is_some()
+}
+
+/// Selects with a drag from column 0 to column 4 of `%0`'s first row,
+/// which shows `hello world`, under `config`, and gives what it copied.
+fn dragged_to_column_4(config: &str) -> Option<String> {
+    let (mut h, _rx) = side_by_side();
+    h.state.apply_config(config_from(config));
+    h.state.pane_output(P0, b"hello world");
+    drag(&mut h, (0, 0), &[(2, 0), (4, 0)]);
+    newest(&h)
+}
+
+#[test]
+fn a_drag_enters_copy_mode_and_the_release_copies_and_leaves_it() {
+    let (mut h, mut rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    drain(&mut rx);
+    mouse(&mut h, PRESS, 0, 0);
+    mouse(&mut h, DRAG, 3, 0);
+    assert!(copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
+    mouse(&mut h, DRAG, 5, 0);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert_eq!(newest(&h).as_deref(), Some("hello"));
+    assert!(!copying(&h, 0));
+    let clipboard = ServerMessage::SetClipboard {
+        text: "hello".into(),
+    };
+    assert!(drain(&mut rx).contains(&clipboard));
+}
+
+#[test]
+fn under_vi_keys_the_cell_under_the_pointer_is_selected() {
+    let vi = dragged_to_column_4("[options]\nmode-keys = \"vi\"\n");
+    assert_eq!(vi.as_deref(), Some("hello"));
+    let emacs = dragged_to_column_4("[options]\nmode-keys = \"emacs\"\n");
+    assert_eq!(emacs.as_deref(), Some("hell"));
+}
+
+#[test]
+fn a_click_without_a_drag_selects_nothing() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    drag(&mut h, (3, 0), &[]);
+    assert!(!copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_drag_past_the_pane_is_clamped_to_it() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world\r\nsecond line");
+    drag(&mut h, (0, 1), &[(60, 1)]);
+    assert_eq!(newest(&h).as_deref(), Some("second line"));
+    assert_eq!(h.focus_of(0).0, P0);
+    assert!(!copying(&h, 1));
+}
+
+#[test]
+fn a_drag_over_a_program_that_asked_reaches_it_and_selects_nothing() {
+    let (mut h, _rx) = side_by_side();
+    wants_mouse(&mut h, P1);
+    drag(&mut h, (50, 5), &[(52, 5)]);
+    assert_eq!(h.typed(1).len(), 3, "the press, the drag and the release");
+    assert!(!copying(&h, 1));
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn in_copy_mode_a_drag_selects_even_when_the_program_asked() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P1, b"abcdef");
+    wants_mouse(&mut h, P1);
+    h.run(human(1), enter(P1)).unwrap();
+    drag(&mut h, (41, 0), &[(44, 0)]);
+    assert_eq!(newest(&h).as_deref(), Some("abc"));
+    assert_eq!(h.typed(1), nothing());
+}
+
+#[test]
+fn a_selection_ends_when_copy_mode_ends_before_the_release() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    h.run(human(1), enter(P0)).unwrap();
+    mouse(&mut h, PRESS, 0, 0);
+    mouse(&mut h, DRAG, 2, 0);
+    h.run(human(1), act(P0, "cancel")).unwrap();
+    mouse(&mut h, DRAG, 4, 0);
+    mouse(&mut h, RELEASE, 4, 0);
+    assert!(!copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
+    assert_eq!(h.typed(0), nothing());
+}
+
+#[test]
+fn a_first_drag_after_copy_mode_ended_starts_the_selection_again() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    h.run(human(1), enter(P0)).unwrap();
+    mouse(&mut h, PRESS, 0, 0);
+    h.run(human(1), act(P0, "cancel")).unwrap();
+    mouse(&mut h, DRAG, 3, 0);
+    let copy = h.pane(0).copy.as_ref();
+    assert!(copy.is_some_and(|c| c.selection().is_some()));
+}
+
+#[test]
+fn wide_characters_select_whole() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, "a中b".as_bytes());
+    drag(&mut h, (2, 0), &[(4, 0)]);
+    assert_eq!(newest(&h).as_deref(), Some("中b"));
+}
+
+#[test]
+fn a_drag_over_a_scrolled_pane_selects_what_it_shows() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"marker\r\n");
+    h.print_lines(0, 60);
+    let scroll = Command::ScrollPane {
+        pane: P0,
+        lines: 38,
+    };
+    h.run(human(1), scroll).unwrap();
+    assert_eq!(h.pane(0).screen.scroll_position().0, 38);
+    drag(&mut h, (0, 0), &[(6, 0)]);
+    assert_eq!(newest(&h).as_deref(), Some("marker"));
+}
+
+#[test]
+fn a_selection_whose_pane_is_hidden_ends_without_a_copy() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    mouse(&mut h, PRESS, 0, 0);
+    mouse(&mut h, DRAG, 3, 0);
+    h.human_selects(1);
+    let zoom = Command::ZoomPane {
+        window: WindowId(0),
+    };
+    h.run(human(1), zoom).unwrap();
+    mouse(&mut h, DRAG, 5, 0);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_respawn_ends_a_selection_grab() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    mouse(&mut h, PRESS, 0, 0);
+    let respawn = Command::RespawnPane {
+        pane: P0,
+        kill: true,
+        command: None,
+        cwd: None,
+    };
+    h.run(human(1), respawn).unwrap();
+    h.state.process_exited(P0, PaneExit::Status(0));
+    h.state.start_queued_panes();
+    mouse(&mut h, DRAG, 3, 0);
+    assert!(!copying(&h, 0));
+}
+
+#[test]
+fn a_pane_closed_mid_selection_ends_it_without_panicking() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    mouse(&mut h, PRESS, 0, 0);
+    mouse(&mut h, DRAG, 3, 0);
+    h.run(human(1), Command::KillPane { pane: P0 }).unwrap();
+    mouse(&mut h, DRAG, 5, 0);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_too_large_mouse_copy_is_shown_and_stays_in_copy_mode() {
+    let config = config_from("[options]\nhistory-limit = 20000\n");
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    let line = format!("{}\r\n", "x".repeat(79));
+    for _ in 0..14 {
+        h.state.pane_output(P0, line.repeat(1000).as_bytes());
+    }
+    mouse(&mut h, PRESS, 0, 0);
+    mouse(&mut h, DRAG, 1, 0);
+    h.run(human(1), act(P0, "history-top")).unwrap();
+    mouse(&mut h, RELEASE, 1, 0);
+    assert!(
+        row_message(&h).is_some_and(|m| m.contains("too large")),
+        "{:?}",
+        row_message(&h)
+    );
+    assert!(copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
 }

@@ -230,6 +230,10 @@ pub(super) const ALIASES: &[(&str, &str)] = &[
 ];
 
 impl CopyAction {
+    /// `copy-selection-and-cancel`: what releasing a mouse drag runs.
+    pub(crate) const COPY_SELECTION_AND_CANCEL: CopyAction =
+        copy(CopySource::Selection, false, AfterCopy::Cancel);
+
     /// The command named `name`, or one of the `copy-pipe` names; `None`
     /// for any other name.
     pub(crate) fn from_name(name: &str) -> Option<CopyAction> {

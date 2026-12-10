@@ -1,9 +1,13 @@
-//! Mouse events: which pane or border a pointer is over, border drags, and
-//! forwarding to programs that asked for the mouse.
+//! Mouse events: which pane or border a pointer is over, border drags,
+//! forwarding to programs that asked for the mouse, and selecting in copy
+//! mode.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
 //! is. Only the button being held is remembered here, per client, like the
-//! key decoder's half-typed key.
+//! key decoder's half-typed key. A gesture belongs to whoever took its
+//! press: the program, or copy mode.
+
+mod select;
 
 use flummux_protocol::TermModes;
 
@@ -111,8 +115,10 @@ impl State {
             MouseKind::Drag(_) => self.mouse_drag(client, focus, event),
             MouseKind::Release(_) => {
                 let grab = self.clients.get_mut(&client).and_then(|c| c.grab.take());
-                if let Some(Grab::Program(pane)) = grab {
-                    self.send_mouse(client, focus, pane, event);
+                match grab {
+                    Some(Grab::Program(pane)) => self.send_mouse(client, focus, pane, event),
+                    Some(Grab::Select(selecting)) => self.release_select(client, focus, selecting),
+                    Some(Grab::Border { .. }) | None => {}
                 }
             }
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
@@ -193,9 +199,7 @@ impl State {
 
     fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
         match self.hit(focus, &event) {
-            Hit::Pane(pane, _) => {
-                let heard = !self.in_copy_mode(pane);
-                self.set_grab(client, heard.then_some(Grab::Program(pane)));
+            Hit::Pane(pane, rect) => {
                 if button == Button::Left && pane != focus.pane {
                     let select = Command::SelectPane {
                         window: focus.window,
@@ -204,7 +208,8 @@ impl State {
                     };
                     self.mouse_command(client, select);
                 }
-                self.forward_mouse(client, focus, pane, event);
+                let grab = self.press_grab(client, focus, pane, rect, event, button);
+                self.set_grab(client, grab);
             }
             Hit::Border(pane, axis) if button == Button::Left => {
                 self.set_grab(client, Some(Grab::Border { pane, axis }));
@@ -217,6 +222,7 @@ impl State {
         match self.clients.get(&client).and_then(|c| c.grab) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
             Some(Grab::Program(pane)) => self.forward_mouse(client, focus, pane, event),
+            Some(Grab::Select(selecting)) => self.drag_select(client, focus, selecting, event),
             None => {}
         }
     }
