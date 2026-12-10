@@ -6,6 +6,7 @@
 
 mod action;
 mod motion;
+mod search;
 mod select;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,8 @@ use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
 pub(crate) use action::Acted;
 pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
 pub use motion::Motion;
+pub use search::{CopySearch, SearchDirection, SearchText};
+pub(crate) use search::{LastSearch, MAX_SEARCH_BYTES};
 pub(crate) use select::Selection;
 
 use self::select::Span;
