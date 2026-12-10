@@ -2,6 +2,7 @@
 //! that selects from it and the release that copies, and double and triple
 //! clicks, whose word or line is copied a moment later.
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use super::within;
@@ -223,15 +224,16 @@ impl State {
     /// mode if it is not in it, anchors the selection at the cell pressed
     /// and ends the client's run of clicks, so the next press is a single
     /// click. The grab ends if the pane is no longer on show, or if the
-    /// selection the drag began ended. On the pane's top or
-    /// bottom row, or beyond it, the drag also scrolls: see
-    /// [`Self::drag_edge`].
+    /// selection the drag began ended. On the top or bottom row of the
+    /// part of the pane the client shows (the window rows `seen`), or
+    /// beyond it, the drag also scrolls: see [`Self::drag_edge`].
     pub(super) fn drag_select(
         &mut self,
         client: ClientId,
         focus: Focus,
         mut selecting: Selecting,
         event: MouseEvent,
+        seen: Range<u16>,
     ) {
         let pane = selecting.pane;
         let Some((rect, cell)) = self
@@ -252,9 +254,11 @@ impl State {
             return;
         }
         self.mouse_at(client, pane, cell, AtCell::Move);
-        let up = if event.row <= rect.row {
+        let top = rect.row.max(seen.start);
+        let bottom = rect.bottom().min(seen.end);
+        let up = if event.row <= top {
             Some(true)
-        } else if event.row.saturating_add(1) >= rect.bottom() {
+        } else if event.row.saturating_add(1) >= bottom {
             Some(false)
         } else {
             None

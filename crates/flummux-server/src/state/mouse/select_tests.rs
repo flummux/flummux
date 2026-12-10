@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use flummux_protocol::ServerMessage;
+use flummux_protocol::{ServerMessage, Size};
 
 use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
-    respawn_restarted, row_message, side_by_side,
+    respawn_restarted, row_message, side_by_side, viewed_by_largest,
 };
 use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
@@ -541,6 +541,43 @@ fn next_deadline_waits_for_the_edge_step() {
         h.state.next_deadline(),
         Some(start + Duration::from_millis(50))
     );
+}
+
+/// Under `window-size = "largest"`, client 2 (80x10) viewing the 80x24
+/// `%0` after `lines` lines of output, its frame taken; client 2's mouse
+/// then presses on its row `from` and drags to its row `to`. Returns
+/// `%0`'s copy-mode cursor row in its view.
+fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, u16) {
+    let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
+    h.settle();
+    h.print_lines(0, lines);
+    h.state.render_dirty();
+    drain(&mut two);
+    h.state.mouse(ClientId(2), at(PRESS, 0, from));
+    h.state.mouse(ClientId(2), at(DRAG, 0, to));
+    let copy = h.pane(0).copy.as_ref().unwrap();
+    let row = u16::try_from(copy.cursor().line - copy.top()).unwrap();
+    (h, row)
+}
+
+#[test]
+fn a_drag_on_the_first_row_a_panned_client_shows_scrolls_up() {
+    let (h, row) = panned_drag(30, 5, 0);
+    assert_eq!(
+        row, 13,
+        "the client shows rows 14 to 23; the edge stepped up from 14"
+    );
+    assert!(h.state.next_deadline().is_some());
+}
+
+#[test]
+fn a_drag_on_the_last_row_a_panned_client_shows_scrolls_down() {
+    let (h, row) = panned_drag(3, 2, 9);
+    assert_eq!(
+        row, 10,
+        "the client shows rows 0 to 9; the edge stepped down from 9"
+    );
+    assert!(h.state.next_deadline().is_some());
 }
 
 mod buttons;

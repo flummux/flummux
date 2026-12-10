@@ -9,13 +9,15 @@
 
 mod select;
 
+use std::ops::Range;
+
 use flummux_protocol::TermModes;
 
 use super::State;
 use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
-use crate::model::{ClientId, Focus, Grab, PaneId, Window};
+use crate::model::{ClientId, Focus, Grab, PaneId, Placement, Window};
 use crate::screen::MouseReport;
 
 /// What is under a pointer.
@@ -120,11 +122,7 @@ impl State {
         let Some(focus) = self.focus(client) else {
             return;
         };
-        let placement = self
-            .clients
-            .get(&client)
-            .map(|entry| entry.offsets.shown(entry.tx.frame_waiting()))
-            .unwrap_or_default();
+        let (placement, seen) = self.client_view(client);
         let Some(mut event) = self.window_pointer(client, event, placement.bar) else {
             return;
         };
@@ -133,11 +131,25 @@ impl State {
         event.row = event.row.saturating_add(row);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
-            MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button),
+            MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button, seen),
             MouseKind::Release(button) => self.mouse_release(client, focus, event, button),
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
             MouseKind::Move => self.mouse_move(client, focus, event),
         }
+    }
+
+    /// How the frame `client` took last lays out the window, and the window
+    /// rows its terminal shows: from the frame's first row, as many as the
+    /// terminal has less the status bar's.
+    fn client_view(&self, client: ClientId) -> (Placement, Range<u16>) {
+        let Some(entry) = self.clients.get(&client) else {
+            return (Placement::default(), 0..0);
+        };
+        let placement = entry.offsets.shown(entry.tx.frame_waiting());
+        let bar = u16::from(placement.bar.is_some());
+        let rows = entry.size.rows.saturating_sub(bar);
+        let top = placement.offset.1;
+        (placement, top..top.saturating_add(rows))
     }
 
     /// `event` placed on the window `client` sees, past the status bar its
@@ -312,14 +324,24 @@ impl State {
 
     /// Carries on `client`'s grab, if `button` is one of the buttons it
     /// belongs to: a drag of any other button moves no border or selection
-    /// and reaches no program, which never heard its press.
-    fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
+    /// and reaches no program, which never heard its press. `seen` is the
+    /// window rows the client's terminal shows.
+    fn mouse_drag(
+        &mut self,
+        client: ClientId,
+        focus: Focus,
+        event: MouseEvent,
+        button: Button,
+        seen: Range<u16>,
+    ) {
         match self.held_grab(client, button) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
             Some(Grab::Program { pane, .. }) => {
                 self.forward_mouse(client, focus, pane, event);
             }
-            Some(Grab::Select(selecting)) => self.drag_select(client, focus, selecting, event),
+            Some(Grab::Select(selecting)) => {
+                self.drag_select(client, focus, selecting, event, seen);
+            }
             None => {}
         }
     }
