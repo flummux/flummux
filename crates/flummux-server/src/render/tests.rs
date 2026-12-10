@@ -277,6 +277,29 @@ fn marks_that_start_a_span_join_the_cell_before() {
 }
 
 #[test]
+fn marks_after_a_clipped_base_join_no_cell() {
+    let red = BorderStyle {
+        fg: Color::Indexed(1),
+        ..MESSAGE_STYLE
+    };
+    let span = |style, text: &str| Span {
+        style,
+        text: text.into(),
+    };
+    let mark = || span(red, "\u{301}");
+    let clipped = styled_cells(&[span(MESSAGE_STYLE, "a"), span(red, "b"), mark()], 1);
+    assert_eq!(clipped.len(), 1);
+    assert_eq!(clipped[0].zerowidth.len(), 0);
+    let within = styled_cells(&[span(MESSAGE_STYLE, "ab"), mark()], 1);
+    assert_eq!(within[0].zerowidth.len(), 0);
+    let straddling = styled_cells(&[span(MESSAGE_STYLE, "a"), span(red, "中"), mark()], 2);
+    assert!(straddling.iter().all(|cell| cell.zerowidth.is_empty()));
+    let first = styled_cells(&[mark(), span(MESSAGE_STYLE, "a")], 2);
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].ch, first[0].zerowidth.len()), ('a', 0));
+}
+
+#[test]
 fn message_fills_the_bottom_row_in_reverse_video() {
     let g = overlaid(Size::new(8, 2), "hi");
     assert_eq!(text(&g, 0), "pane    ");

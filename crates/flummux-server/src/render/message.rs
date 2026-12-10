@@ -20,21 +20,20 @@ pub(crate) const MESSAGE_STYLE: BorderStyle = BorderStyle {
 /// [`line_cells`](crate::screen::line_cells) in the columns left to it, so
 /// wide characters keep their spacer cell, control characters, which a
 /// terminal would act on, show as spaces, and bidi formatting and zero-width
-/// characters show as U+FFFD. Combining marks that start a span join the
-/// cell before it, as they would on a terminal.
+/// characters show as U+FFFD. A combining mark belongs to the character
+/// before it: marks that start a span join the cell before it, as they
+/// would on a terminal, and once a character has been cut off the row,
+/// nothing after it is laid out, so no later mark joins an earlier cell.
 pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
     let mut cells = Vec::new();
     for span in spans {
         let text = join_leading_marks(&mut cells, &span.text);
         let left = cols.saturating_sub(u16::try_from(cells.len()).unwrap_or(u16::MAX));
-        if left == 0 {
-            continue;
-        }
-        let used = text_width(text).min(usize::from(left));
+        let width = text_width(text);
         cells.extend(
             line_cells(text, left)
                 .into_iter()
-                .take(used)
+                .take(width.min(usize::from(left)))
                 .map(|cell| Cell {
                     fg: span.style.fg,
                     bg: span.style.bg,
@@ -42,6 +41,9 @@ pub(crate) fn styled_cells(spans: &[Span], cols: u16) -> Vec<Cell> {
                     ..cell
                 }),
         );
+        if width > usize::from(left) {
+            break;
+        }
     }
     cells
 }
