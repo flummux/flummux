@@ -431,17 +431,31 @@ never a report of a gesture copy mode took. The release is not sent when the
 pane is no longer on show to that client (hidden, closed or respawned
 meanwhile) or the gesture was dropped (the mouse turned off by a reload, or
 the client gone). Each piece of a client's gesture state is bound to one
-thing and ends with it. The held button, with a selecting drag's edge
-scrolling, and the run of clicks that counts a double or triple click are the
-client's uninterrupted gesture: `end_gesture` ends both, and every event that
-ends the gesture without a mouse step noticing calls it (a `choose-tree`
-coming forward, which takes the client's mouse; a respawn of the pane; a
-detach; a reload that turns the mouse off). A drag that starts a selection
-ends the run of clicks. A selection, once started, and a double or triple
-click's waiting copy are bound to one stay of the pane in copy mode,
-numbered by how many times the pane has entered it (`CopyRun`), and act only
-while that stay lasts, so a copy mode left and entered again is never
-touched. A pane closed or no longer on show is checked at every step. A
+thing and ends with it. There are four: the held button (`Grab`), a
+selecting drag's edge scrolling (part of its grab), the run of clicks that
+counts a double or triple click, and a double or triple click's waiting
+copy. The first three are the client's uninterrupted gesture. A mouse step
+ends them itself: a press replaces the grab, a press anywhere but in a pane
+with the left button (on a border, on nothing or on the status bar) ends the
+run of clicks, and so do a press a program takes and a drag that starts a
+selection. Every event
+that ends the gesture without a mouse step noticing calls `end_gesture`,
+which ends all three: a `choose-tree` coming forward, which takes the
+client's mouse; a respawn of the pane; a detach; a reload that turns the
+mouse off. A selecting drag, once it has started its selection, and a
+double or triple click's waiting copy are bound to that selection
+(`SelectionRun`): the pane's stay in copy mode, numbered by how many times
+the pane has entered it (`CopyRun`), and the selection within that stay,
+numbered by how many times a selection was started or dropped in it. They
+act only while that selection lasts, so neither touches a copy mode left
+and entered again, nor a selection that any viewer of the pane started in
+its place or dropped. A viewer moving the selection's ends does not end it:
+that is the same selection, as a key's copy would see it. A waiting copy is
+made by the client's next press that is not the third of its click, or when
+its time comes, whichever is first. A pane closed or no longer on show is
+checked at every step. A drag resting on the pane's top or bottom row
+scrolls a line at a time, each line putting the cursor in the pointer's
+column as far as that line allows. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight

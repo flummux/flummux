@@ -1,6 +1,6 @@
 //! What ends each piece of a client's gesture state: its held button and
-//! edge scrolling, its run of clicks, and a double or triple click's
-//! waiting copy.
+//! edge scrolling, its run of clicks, and the selection a drag or a double
+//! or triple click's waiting copy is bound to.
 
 use super::{
     DRAG, PRESS, RELEASE, act, buffers, click, copying, double_clicked_on_world, drag,
@@ -62,6 +62,26 @@ fn a_selection_does_not_carry_over_into_a_copy_mode_entered_after_its_own_ended(
     mouse(&mut h, RELEASE, 5, 0);
     assert!(copying(&h, 0), "the new copy mode stays");
     assert_eq!(h.pane(0).copy.as_ref().unwrap().cursor(), cursor);
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_waiting_copy_does_not_copy_a_selection_that_replaced_its_own() {
+    let mut h = double_clicked_on_world();
+    h.run(human(1), act(P0, "begin-selection")).unwrap();
+    h.run(human(1), act(P0, "start-of-line")).unwrap();
+    later(&mut h, 300);
+    assert!(copying(&h, 0), "the replacing selection's copy mode stays");
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_drag_does_not_copy_a_selection_that_replaced_its_own() {
+    let (mut h, _rx) = selecting_hello();
+    h.run(human(1), act(P0, "begin-selection")).unwrap();
+    mouse(&mut h, DRAG, 5, 0);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert!(copying(&h, 0), "the replacing selection's copy mode stays");
     assert_eq!(buffers(&h), 0);
 }
 

@@ -203,7 +203,7 @@ impl State {
     /// to without the checks each mouse step makes seeing it: a tree that
     /// takes the client's mouse, a respawn of its pane, a detach and a
     /// reload that turns the mouse off. A double or triple click's waiting
-    /// copy outlives it: it is bound to its stay in copy mode instead.
+    /// copy outlives it: it is bound to the selection the click made.
     pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = None;

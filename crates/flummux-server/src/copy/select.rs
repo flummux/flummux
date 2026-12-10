@@ -90,6 +90,14 @@ impl CopyMode {
     /// Drops the selection. The rectangle setting stays.
     pub(crate) fn clear_selection(&mut self) {
         self.selection = None;
+        self.selections += 1;
+    }
+
+    /// How many times a selection was started or dropped in this copy
+    /// mode: it names the current selection, which moving its ends does
+    /// not change.
+    pub(crate) fn selections(&self) -> u64 {
+        self.selections
     }
 
     /// Turns the rectangle setting on or off. It lasts for the whole of
@@ -164,6 +172,7 @@ impl CopyMode {
 
     fn select(&mut self, anchor: Pos, lines: bool) {
         self.selection = Some(Selection { anchor, lines });
+        self.selections += 1;
     }
 }
 

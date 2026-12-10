@@ -197,11 +197,24 @@ pub(crate) struct Pane {
 }
 
 /// One stay of a pane in copy mode, from entering it to leaving it: the
-/// pane's count of the times it entered copy mode. State bound to a stay,
-/// such as a selecting drag or a double click's waiting copy, compares it
-/// with the pane's current stay, so it cannot act on a later one.
+/// pane's count of the times it entered copy mode. It is part of a
+/// [`SelectionRun`], so state bound to a selection cannot act on a later
+/// stay.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct CopyRun(pub(crate) u64);
+
+/// One selection in one stay of a pane in copy mode, from its start to its
+/// end: a selection started in its place, or dropped, by any viewer ends
+/// it, while moving its ends does not. State bound to a selection, such as
+/// a selecting drag or a double click's waiting copy, compares it with the
+/// pane's current selection, so it cannot act on another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SelectionRun {
+    /// The stay in copy mode.
+    pub(crate) copy: CopyRun,
+    /// How many times a selection was started or dropped in that stay.
+    pub(crate) selection: u64,
+}
 
 /// What a pane's process was started with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -518,9 +531,8 @@ pub(crate) struct Clicks {
 pub(crate) struct WaitingCopy {
     /// The pane.
     pub(crate) pane: PaneId,
-    /// The stay in copy mode the click selected in: the copy is made only
-    /// in that stay.
-    pub(crate) run: CopyRun,
+    /// The selection the click made: the copy is made only while it lasts.
+    pub(crate) run: SelectionRun,
     /// When it is made.
     pub(crate) due: Instant,
 }
@@ -533,9 +545,9 @@ pub(crate) struct Selecting {
     /// The cell pressed, column then row from the pane's top-left corner:
     /// the selection's anchor.
     pub(crate) from: (u16, u16),
-    /// The pane's stay in copy mode the selection was started in, once a
-    /// drag has started it: the rest of the drag acts only in that stay.
-    pub(crate) run: Option<CopyRun>,
+    /// The selection, once a drag has started it: the rest of the drag
+    /// acts only while it lasts.
+    pub(crate) run: Option<SelectionRun>,
     /// The scrolling while the drag rests on the pane's top or bottom row.
     pub(crate) edge: Option<EdgeScroll>,
 }
@@ -546,6 +558,9 @@ pub(crate) struct Selecting {
 pub(crate) struct EdgeScroll {
     /// Whether it scrolls up, on the top row, rather than down.
     pub(crate) up: bool,
+    /// The pane's column the pointer is in: each line it moves puts the
+    /// cursor there, as far as that line allows.
+    pub(crate) col: u16,
     /// When it next moves a line.
     pub(crate) next: Instant,
 }

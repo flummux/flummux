@@ -8,7 +8,7 @@ use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
-use crate::model::{ClientId, CopyRun, PaneId, SessionId};
+use crate::model::{ClientId, CopyRun, PaneId, SelectionRun, SessionId};
 
 #[cfg(test)]
 mod keys_tests;
@@ -233,6 +233,19 @@ impl State {
             .and_then(|loc| self.window(loc)?.panes.get(&pane))
             .filter(|target| target.copy.is_some())
             .map(|target| target.copy_run)
+    }
+
+    /// `pane`'s current selection, or its place while it has none; `None`
+    /// when it is not in copy mode.
+    pub(super) fn selection_run(&self, pane: PaneId) -> Option<SelectionRun> {
+        let target = self
+            .locate(pane)
+            .and_then(|loc| self.window(loc)?.panes.get(&pane))?;
+        let copy = target.copy.as_ref()?;
+        Some(SelectionRun {
+            copy: target.copy_run,
+            selection: copy.selections(),
+        })
     }
 
     /// Puts `copy` back as `pane`'s copy mode, if the pane is still there.

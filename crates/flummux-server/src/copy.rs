@@ -55,6 +55,8 @@ pub(crate) struct CopyMode {
     top: usize,
     cursor: Pos,
     selection: Option<Selection>,
+    /// How many times a selection was started or dropped.
+    selections: u64,
     rect: bool,
     exit_at_bottom: bool,
 }
@@ -93,6 +95,7 @@ impl CopyMode {
             top,
             cursor,
             selection: None,
+            selections: 0,
             rect: false,
             exit_at_bottom,
         };

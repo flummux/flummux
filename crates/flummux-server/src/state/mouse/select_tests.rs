@@ -509,6 +509,23 @@ fn the_release_copies_what_the_edge_scroll_reached() {
 }
 
 #[test]
+fn the_edge_scroll_keeps_the_pointer_column_past_a_blank_line() {
+    let (mut h, _rx) = side_by_side();
+    h.state
+        .pane_output(P0, "abcdefghij\r\n\r\n".repeat(30).as_bytes());
+    mouse(&mut h, PRESS, 5, 10);
+    mouse(&mut h, DRAG, 5, 0);
+    let mut cols = Vec::new();
+    for _ in 0..4 {
+        later(&mut h, 50);
+        cols.push(h.pane(0).copy.as_ref().unwrap().cursor().col);
+    }
+    assert!(cols.contains(&0), "a blank line was crossed: {cols:?}");
+    let back = cols.windows(2).any(|pair| pair == [0, 5]);
+    assert!(back, "the column comes back after it: {cols:?}");
+}
+
+#[test]
 fn next_deadline_waits_for_the_edge_step() {
     let mut h = with_history();
     let start = h.state.now();

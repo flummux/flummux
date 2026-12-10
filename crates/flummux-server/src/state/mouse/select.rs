@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::within;
 use crate::command::{Actor, Command, CommandError};
-use crate::copy::{AtCell, CopyAction, Motion};
+use crate::copy::{AtCell, CopyAction, Motion, Pos};
 use crate::keys::{Button, MouseEvent};
 use crate::layout::Rect;
 use crate::model::{Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, WaitingCopy};
@@ -67,7 +67,7 @@ impl State {
         self.ensure_copy_mode(client, pane);
         self.mouse_at(client, pane, from, then);
         let due = self.now() + CLICK_TIME;
-        if let Some(run) = self.copy_run(pane)
+        if let Some(run) = self.selection_run(pane)
             && let Some(entry) = self.clients.get_mut(&client)
         {
             entry.waiting_copy = Some(WaitingCopy { pane, run, due });
@@ -143,8 +143,8 @@ impl State {
     }
 
     /// Takes the due step of `client`'s drag resting on a pane's edge. The
-    /// grab ends if the pane left the stay in copy mode the selection began
-    /// in or is no longer on show.
+    /// grab ends if the selection it began ended or its pane is no longer
+    /// on show.
     fn edge_due(&mut self, client: ClientId) {
         let Some(Grab::Select(mut selecting)) = self.clients.get(&client).and_then(|c| c.grab)
         else {
@@ -157,11 +157,11 @@ impl State {
         let shown = self
             .focus(client)
             .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if !shown || self.copy_run(pane) != selecting.run {
+        if !shown || self.selection_run(pane) != selecting.run {
             self.set_grab(client, None);
             return;
         }
-        selecting.edge = self.edge_step(client, pane, edge.up);
+        selecting.edge = self.edge_step(client, pane, edge.up, edge.col);
         self.set_grab(client, Some(Grab::Select(selecting)));
     }
 
@@ -181,14 +181,13 @@ impl State {
     }
 
     /// Makes `client`'s `waiting` copy, unless its pane is no longer on
-    /// show to the client or left the stay in copy mode the click selected
-    /// in.
+    /// show to the client or the selection the click made ended.
     fn click_copy(&mut self, client: ClientId, waiting: WaitingCopy) {
         let pane = waiting.pane;
         let shown = self
             .focus(client)
             .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if shown && self.copy_run(pane) == Some(waiting.run) {
+        if shown && self.selection_run(pane) == Some(waiting.run) {
             self.mouse_copy(client, pane);
         }
     }
@@ -216,7 +215,7 @@ impl State {
     /// mode if it is not in it, anchors the selection at the cell pressed
     /// and ends the client's run of clicks, so the next press is a single
     /// click. The grab ends if the pane is no longer on show, or if the
-    /// stay in copy mode the selection began in ended. On the pane's top or
+    /// selection the drag began ended. On the pane's top or
     /// bottom row, or beyond it, the drag also scrolls: see
     /// [`Self::drag_edge`].
     pub(super) fn drag_select(
@@ -227,7 +226,10 @@ impl State {
         event: MouseEvent,
     ) {
         let pane = selecting.pane;
-        let Some(rect) = self.shown_rect(focus, pane) else {
+        let Some((rect, cell)) = self
+            .shown_rect(focus, pane)
+            .and_then(|rect| Some((rect, within(rect, &event)?)))
+        else {
             self.set_grab(client, None);
             return;
         };
@@ -235,15 +237,13 @@ impl State {
             self.set_clicks(client, None);
             self.ensure_copy_mode(client, pane);
             self.mouse_at(client, pane, selecting.from, AtCell::BeginSelection);
-            selecting.run = self.copy_run(pane);
+            selecting.run = self.selection_run(pane);
         }
-        if selecting.run.is_none() || self.copy_run(pane) != selecting.run {
+        if selecting.run.is_none() || self.selection_run(pane) != selecting.run {
             self.set_grab(client, None);
             return;
         }
-        if let Some(cell) = within(rect, &event) {
-            self.mouse_at(client, pane, cell, AtCell::Move);
-        }
+        self.mouse_at(client, pane, cell, AtCell::Move);
         let up = if event.row <= rect.row {
             Some(true)
         } else if event.row.saturating_add(1) >= rect.bottom() {
@@ -251,39 +251,46 @@ impl State {
         } else {
             None
         };
-        selecting.edge = self.drag_edge(client, pane, selecting.edge, up);
+        selecting.edge = self.drag_edge(client, pane, selecting.edge, up, cell.0);
         self.set_grab(client, Some(Grab::Select(selecting)));
     }
 
     /// The scrolling of a drag now on the pane's top row (`up` true), its
-    /// bottom row (`up` false) or neither (`None`), given what it was. A
-    /// drag that reaches an edge, or the other edge, moves a line at once
-    /// and then every [`EDGE_SCROLL_EVERY`]; one still on the same edge
-    /// keeps its pace, however the pointer moves.
+    /// bottom row (`up` false) or neither (`None`), with the pointer in
+    /// the pane's column `col`, given what it was. A drag that reaches an
+    /// edge, or the other edge, moves a line at once and then every
+    /// [`EDGE_SCROLL_EVERY`]; one still on the same edge keeps its pace,
+    /// however the pointer moves, and its steps follow the pointer's
+    /// column.
     fn drag_edge(
         &mut self,
         client: ClientId,
         pane: PaneId,
         edge: Option<EdgeScroll>,
         up: Option<bool>,
+        col: u16,
     ) -> Option<EdgeScroll> {
         let up = up?;
         match edge {
-            Some(edge) if edge.up == up => Some(edge),
-            _ => self.edge_step(client, pane, up),
+            Some(edge) if edge.up == up => Some(EdgeScroll { col, ..edge }),
+            _ => self.edge_step(client, pane, up, col),
         }
     }
 
     /// Moves `pane`'s copy-mode cursor a line up or down as the person at
-    /// `client`, which scrolls the view once the cursor leaves it. The
+    /// `client`, which scrolls the view once the cursor leaves it, and
+    /// then to column `col` of its row, as far as that row allows: a short
+    /// row on the way does not move the cursor left for good. The
     /// scrolling goes on, its next step due after [`EDGE_SCROLL_EVERY`],
     /// only if the step moved something.
-    fn edge_step(&mut self, client: ClientId, pane: PaneId, up: bool) -> Option<EdgeScroll> {
-        let place = |state: &State| {
-            let copy = state.pane(pane)?.copy.as_ref()?;
-            Some((copy.cursor(), copy.top()))
-        };
-        let before = place(self);
+    fn edge_step(
+        &mut self,
+        client: ClientId,
+        pane: PaneId,
+        up: bool,
+        col: u16,
+    ) -> Option<EdgeScroll> {
+        let before = self.copy_place(pane);
         let motion = if up {
             Motion::CursorUp
         } else {
@@ -296,21 +303,34 @@ impl State {
             clipboard: None,
         };
         self.mouse_command(client, step);
-        let after = place(self);
+        let row = self
+            .copy_place(pane)
+            .and_then(|(cursor, top)| u16::try_from(cursor.line.checked_sub(top)?).ok());
+        if let Some(row) = row {
+            self.mouse_at(client, pane, (col, row), AtCell::Move);
+        }
+        let after = self.copy_place(pane);
         (after.is_some() && after != before).then(|| EdgeScroll {
             up,
+            col,
             next: self.now() + EDGE_SCROLL_EVERY,
         })
     }
 
+    /// `pane`'s copy-mode cursor and the copy's line on its view's top row.
+    fn copy_place(&self, pane: PaneId) -> Option<(Pos, usize)> {
+        let copy = self.pane(pane)?.copy.as_ref()?;
+        Some((copy.cursor(), copy.top()))
+    }
+
     /// Copies what a drag selected, as `copy-selection-and-cancel`, once
     /// the button comes up. A press with no drag copies nothing, nor does a
-    /// selection whose pane is no longer on show or left the stay in copy
-    /// mode the selection began in.
+    /// selection whose pane is no longer on show or that ended before the
+    /// release.
     pub(super) fn release_select(&mut self, client: ClientId, focus: Focus, selecting: Selecting) {
         let pane = selecting.pane;
         let shown = self.shown_rect(focus, pane).is_some();
-        if selecting.run.is_some() && shown && self.copy_run(pane) == selecting.run {
+        if selecting.run.is_some() && shown && self.selection_run(pane) == selecting.run {
             self.mouse_copy(client, pane);
         }
     }
