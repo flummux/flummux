@@ -4,7 +4,7 @@
 use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth};
 
-use super::select::Shape;
+use super::select::{Shape, Span};
 use super::{CopyMode, Pos};
 
 /// Text being built, which stops growing once it is longer than its limit.
@@ -92,17 +92,7 @@ impl CopyMode {
             }
             Shape::Lines => self.push_lines(&mut text, span.start.line, span.end.line),
             Shape::Rect => {
-                for line in span.start.line..=span.end.line {
-                    if line > span.start.line {
-                        text.push('\n');
-                    }
-                    let at = text.out.len();
-                    let cut =
-                        text.push_cells(self.lines.cells(line), span.start.col, span.end_col());
-                    if !cut {
-                        text.trim_from(at);
-                    }
-                }
+                self.push_rect(&mut text, &span);
             }
         }
         text.out
@@ -156,8 +146,14 @@ impl CopyMode {
     /// The text from `from` up to `to`'s column, in reading order. Rows
     /// joined by wrapping are joined with nothing and lines with a newline.
     /// A row that wraps counts in full; any other stops at its text's end.
-    fn push_range(&self, text: &mut Text, from: Pos, to: Pos) {
-        for line in from.line..=to.line.min(self.last_line()) {
+    /// No line is read once the text is over its limit. Returns the first
+    /// line it did not read.
+    fn push_range(&self, text: &mut Text, from: Pos, to: Pos) -> usize {
+        let last = to.line.min(self.last_line());
+        for line in from.line..=last {
+            if text.full() {
+                return line;
+            }
             let wraps = self.lines.wraps(line);
             let cells = self.lines.cells(line);
             let len = self.row_end(line);
@@ -172,6 +168,28 @@ impl CopyMode {
                 text.push('\n');
             }
         }
+        last + 1
+    }
+
+    /// The rows of the rectangle `span`, each cut to its columns and, unless
+    /// the limit cut it, trimmed of the spaces that end it. No row is read
+    /// once the text is over its limit after the previous row's trim.
+    /// Returns the first line it did not read.
+    fn push_rect(&self, text: &mut Text, span: &Span) -> usize {
+        for line in span.start.line..=span.end.line {
+            if text.full() {
+                return line;
+            }
+            if line > span.start.line {
+                text.push('\n');
+            }
+            let at = text.out.len();
+            let cut = text.push_cells(self.lines.cells(line), span.start.col, span.end_col());
+            if !cut {
+                text.trim_from(at);
+            }
+        }
+        span.end.line + 1
     }
 }
 
@@ -179,9 +197,10 @@ impl CopyMode {
 mod tests {
     use flummux_config::ModeKeys;
 
+    use super::Text;
     use crate::buffers::MAX_BUFFER_BYTES as MAX;
     use crate::copy::tests::{copy_of, ctx, vi_at_top};
-    use crate::copy::{Motion, Pos};
+    use crate::copy::{CopyMode, Motion, Pos};
 
     #[test]
     fn vi_includes_the_cursor_cell_and_emacs_does_not() {
@@ -353,5 +372,35 @@ mod tests {
         assert_eq!(c.line_text(0, MAX), "a \u{301}\n");
         let plain = copy_of(20, 3, 0, b"a   ");
         assert_eq!(plain.line_text(0, MAX), "a\n");
+    }
+
+    /// A copy of 30 lines of `123456789` with a selection from the top-left
+    /// corner to the last line's column 8, a rectangle if `rect`.
+    fn thirty_selected(rect: bool) -> CopyMode {
+        let mut output = "123456789\r\n".repeat(29);
+        output.push_str("123456789");
+        let mut c = copy_of(20, 3, 100, output.as_bytes());
+        let vi = ctx(3, ModeKeys::Vi);
+        c.motion(Motion::HistoryTop, &vi);
+        c.begin_selection();
+        c.set_rect(rect);
+        c.move_to(Pos { line: 29, col: 8 }, &vi);
+        c
+    }
+
+    #[test]
+    fn a_copy_past_its_limit_reads_no_further_line() {
+        let c = thirty_selected(false);
+        let end = Pos {
+            line: 29,
+            col: u16::MAX,
+        };
+        assert_eq!(
+            c.push_range(&mut Text::new(5), Pos { line: 0, col: 0 }, end),
+            1
+        );
+        let c = thirty_selected(true);
+        let span = c.span(ModeKeys::Vi).expect("a rectangle is selected");
+        assert_eq!(c.push_rect(&mut Text::new(5), &span), 1);
     }
 }
