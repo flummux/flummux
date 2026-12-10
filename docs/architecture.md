@@ -766,12 +766,24 @@ rest), so a regular-expression engine can be added later behind the same
 
 One search command, all of its `-N` repeats together, stops building text
 once it has built `SEARCH_BUDGET` = 2 MiB, so it builds at most that and one
-piece (64 rows of the copy and up to 255 characters after them) more. A
-piece costs its bytes of text, or the cells read to build it when those are
-more: finding where a row's text ends may read every cell of the row, and
-history keeps blank cells that are not default ones (a coloured background),
-so rows of them, which build little text, still spend the budget at the pace
-their cells are read.
+piece more. A piece is 64 rows of the copy and, when the last of them wraps,
+the rows after it that a match can run into: they are read whole until they
+give 255 characters (a match is at most 256 bytes), so at most 255
+characters and one row, and the characters past 255 are then cut off. A
+piece costs every byte of text built for it, the cut-off bytes included, or
+the cells read to build it when those are more: finding where a row's text
+ends may read every cell of the row, and history keeps blank cells that are
+not default ones (a coloured background), so rows of them, which build
+little text, still spend the budget at the pace their cells are read. A
+cell gives at most 17 characters (one and 16 combining marks) of at most 4
+bytes each, so a row of C columns builds at most 68·C bytes and reads at
+most C cells, and one command costs at most `SEARCH_BUDGET` plus 65 such
+rows and 1,020 bytes (255 characters) more. A `-N` repeat starts
+only while budget is left, and every piece that finds a match holds the
+match's text and so costs at least a byte, so repeats never run unbudgeted.
+A counted search whose budget runs out after at least one match succeeds at
+the last match it reached, short of the count; one that runs out before any
+match stops as described next.
 Measured in a release build on an Apple M2, a search that spends the whole
 budget without a match takes about 12 ms; 4 MiB took 24 ms at best, more than
 one key should hold the server for, so a history of 50,000 lines of 80
@@ -792,7 +804,10 @@ those characters, finds the matches in it and paints them in
 `copy-mode-match-style` and the one at the cursor in
 `copy-mode-current-match-style`, with the selection over them. Matches are
 mapped to cells and painted in one forward walk, so a frame costs time in
-proportion to the cells on show plus the matches, not their product.
+proportion to the cells on show plus the matches, not their product. This
+pass has no budget of its own: a view of R rows and C columns builds at most
+R + 2 rows of 68·C bytes and 510 characters more, and the rows before the
+view are read twice, once to count their characters and once to build them.
 Measured in a release build on an Apple M2, a 500×200 view of 99,800
 one-letter matches (every cell but each row's last) takes about 2 ms per
 frame, against about 0.3 ms with no search; a view with fewer matches costs

@@ -84,6 +84,9 @@ pub(super) struct Piece {
     /// How many cells were read to build it: every cell of each row, as
     /// finding where a row's text ends may read them all.
     cells: usize,
+    /// How many bytes of text were built for it, counting those the lead
+    /// and the tail built and then cut off.
+    built: usize,
 }
 
 impl Piece {
@@ -163,8 +166,10 @@ impl Piece {
     }
 
     fn push(&mut self, ch: char, pos: Pos, fold_case: bool) {
+        let ch = if fold_case { fold(ch) } else { ch };
         self.at.push((self.text.len(), pos));
-        self.text.push(if fold_case { fold(ch) } else { ch });
+        self.text.push(ch);
+        self.built += ch.len_utf8();
     }
 
     /// How many bytes the text has.
@@ -173,10 +178,11 @@ impl Piece {
     }
 
     /// The work building the piece took, in a search budget's bytes: the
-    /// bytes of its text, or the cells read for it when they are more, so
-    /// rows with little text on them cost what reading them did.
+    /// bytes of text built for it, kept or cut off, or the cells read for it
+    /// when they are more, so rows with little text on them cost what
+    /// reading them did.
     pub(super) fn cost(&self) -> usize {
-        self.text.len().max(self.cells)
+        self.built.max(self.cells)
     }
 
     /// The bytes of the rows the piece was built for.

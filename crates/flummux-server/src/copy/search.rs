@@ -19,7 +19,8 @@ pub(crate) const MAX_SEARCH_BYTES: usize = 256;
 /// The bytes of text after which one search command, all its repeats
 /// together, builds no further piece: it stops once it has built this
 /// many, so it builds at most this and one piece of the copy's rows more.
-/// A piece costs the cells read for it instead when they are more.
+/// A piece costs every byte of text built for it, the bytes cut off its
+/// ends included, or the cells read for it when they are more.
 pub(crate) const SEARCH_BUDGET: usize = 2 << 20;
 
 /// Which way a search goes through the copy.

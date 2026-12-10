@@ -647,3 +647,45 @@ fn a_match_begun_by_a_combining_mark_is_current_where_it_landed() {
     assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
     assert_eq!(drawn(&c, 12, 3)[0], "..C.........");
 }
+
+/// 20 cells, each a letter with the most combining marks a cell keeps.
+fn marked_row() -> String {
+    format!("a{}", "\u{301}".repeat(16)).repeat(20)
+}
+
+#[test]
+fn a_piece_costs_the_text_built_for_its_lead_and_tail() {
+    let (c, _) = vi_at_top(20, format!("{}{}", "x".repeat(20), marked_row()).as_bytes());
+    let both = Piece::build(&c, 0..2, 0, 0, true).len();
+    assert!(
+        Piece::build(&c, 0..1, 0, 5, true).cost() >= both,
+        "the tail builds all of row 1 before keeping 5 characters of it"
+    );
+    let (c, _) = vi_at_top(20, format!("{}x", marked_row()).as_bytes());
+    let both = Piece::build(&c, 0..2, 0, 0, true).len();
+    assert!(
+        Piece::build(&c, 1..2, 5, 0, true).cost() >= both,
+        "the lead builds all of row 0 before keeping 5 characters of it"
+    );
+}
+
+#[test]
+fn text_built_past_a_piece_spends_the_budget() {
+    let mut output = "x\r\n".repeat(63);
+    output.push_str(&"y".repeat(20));
+    output.push_str(&marked_row());
+    output.push_str(&"\r\nx".repeat(30));
+    output.push_str("\r\nneedle");
+    let mut c = copy_of(20, 4, 1000, output.as_bytes());
+    let vi = ctx(4, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    let limits = SearchLimits {
+        wrap: false,
+        budget: 600,
+    };
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, limits),
+        SearchEnd::Stopped,
+        "rows 0..64 and the 660 bytes of row 64 built for the tail cost more than 600"
+    );
+}
