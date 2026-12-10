@@ -560,3 +560,43 @@ fn marks_on_rows_after_one_that_crosses_rows_are_each_drawn() {
     c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
     assert_eq!(drawn(&c, 4, 3), ["..MM", ".CC.", "MM.M"]);
 }
+
+#[test]
+fn a_cursor_moved_away_and_back_searches_from_itself() {
+    let mut c = copy_of(6, 3, 100, b"foo   bar");
+    let vi = ctx(3, ModeKeys::Vi);
+    let no_wrap = SearchLimits {
+        wrap: false,
+        budget: SEARCH_BUDGET,
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    let bar = run(" bar", SearchDirection::Down);
+    assert_eq!(c.search(&bar, &vi, no_wrap), SearchEnd::Found);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    c.motion(Motion::CursorDown, &vi);
+    c.motion(Motion::CursorUp, &vi);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(
+        c.search(&bar, &vi, no_wrap),
+        SearchEnd::Found,
+        "the match after the cursor, not after the match it left"
+    );
+}
+
+#[test]
+fn a_stopped_search_moved_away_and_back_starts_afresh() {
+    let (mut c, vi) = needle_after(100);
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    c.search(&run("needle", SearchDirection::Down), &vi, TIGHT);
+    c.motion(Motion::CursorDown, &vi);
+    c.motion(Motion::CursorUp, &vi);
+    assert_eq!(
+        c.search(&again, &vi, TIGHT),
+        SearchEnd::Stopped,
+        "rows 0..64 again, not on from row 64"
+    );
+}

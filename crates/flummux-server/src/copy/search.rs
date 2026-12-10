@@ -238,6 +238,16 @@ impl CopyMode {
         (landed.cursor == self.cursor).then_some(landed)
     }
 
+    /// Forgets the match the last search put the cursor on and where a
+    /// stopped search goes on, keeping the search itself: the cursor has
+    /// moved, so the next search starts from it.
+    pub(super) fn leave_search_place(&mut self) {
+        if let Some(searched) = &mut self.searched {
+            searched.landed = None;
+            searched.resume = None;
+        }
+    }
+
     /// Where a search starts from and where the current match is looked
     /// for: the match the cursor was put on, or else the cursor.
     pub(super) fn search_origin(&self) -> Pos {

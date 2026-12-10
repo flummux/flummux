@@ -157,9 +157,14 @@ impl CopyMode {
     }
 
     /// Moves the cursor to `pos`, kept within the copy and where the cursor
-    /// may rest, and moves the view as little as needed to show it.
+    /// may rest, and moves the view as little as needed to show it. A
+    /// cursor that moves leaves where the last search put it or stopped.
     pub(crate) fn move_to(&mut self, pos: Pos, ctx: &Ctx<'_>) {
-        self.cursor = self.clamped(pos, Some(ctx.keys));
+        let cursor = self.clamped(pos, Some(ctx.keys));
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            self.leave_search_place();
+        }
         self.fit(ctx.rows);
     }
 
