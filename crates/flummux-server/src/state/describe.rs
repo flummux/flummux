@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::State;
 use crate::command::{
-    Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice, LineBound,
-    PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
+    Axis, BufferPin, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice,
+    LineBound, PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
 use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
@@ -185,9 +185,11 @@ impl State {
             Command::RenameSession { name, .. } | Command::RenameWindow { name, .. } => {
                 format!(" to {}", quoted(name))
             }
-            Command::RenameBuffer { name, new_name, .. } => {
-                self.buffer_rename(name.as_deref(), new_name)
-            }
+            Command::RenameBuffer {
+                name,
+                new_name,
+                pin,
+            } => self.buffer_rename(name.as_deref(), new_name, *pin),
             Command::DisplayMessage { text, .. } => format!(": {}", quoted(text.source())),
             Command::ChooseTree { options, .. } => options
                 .template()
@@ -200,14 +202,25 @@ impl State {
     }
 
     /// The buffer a rename of `name` to `new_name` uses and the name it
-    /// gives it, and the buffer it replaces when another one already has
-    /// that name.
-    fn buffer_rename(&self, name: Option<&str>, new_name: &str) -> String {
-        let renamed = self.buffers.serial(name);
-        let other = self
-            .buffers
-            .serial(Some(new_name))
-            .filter(|serial| Some(*serial) != renamed);
+    /// gives it, and that it replaces the buffer called `new_name` when that
+    /// is another buffer than the one renamed. For a rename a person is asked
+    /// about, the two buffers are those its `pin` recorded when they were
+    /// asked, the only ones it can act on if it runs; for any other, those the
+    /// names find now.
+    fn buffer_rename(
+        &self,
+        name: Option<&str>,
+        new_name: &str,
+        pin: Option<[BufferPin; 2]>,
+    ) -> String {
+        let [renamed, replaced] = match pin {
+            Some([renamed, replaced]) => [renamed.0, replaced.0],
+            None => [
+                self.buffers.serial(name),
+                self.buffers.serial(Some(new_name)),
+            ],
+        };
+        let other = replaced.filter(|serial| Some(*serial) != renamed);
         let replaces = match other {
             Some(_) => format!(
                 ", and replaces the buffer already called {}",
