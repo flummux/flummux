@@ -394,6 +394,9 @@ Copy mode fills them from what a pane shows and has shown:
    without copying.
 5. `prefix ]` pastes it.
 
+With `mouse = true`, drag over text to select it; releasing copies it and
+leaves copy mode. Double-click selects a word, triple-click a line.
+
 For vi keys, set `mode-keys`. Then `Space` starts a selection, `v` makes it a
 rectangle, `V` selects whole lines and `Enter` copies. Copy mode's keys live
 in the `copy-mode` and `copy-mode-vi` tables, which you add to and change like
@@ -736,8 +739,7 @@ These are deliberately not built yet.
   reach no box or pane numbers that come up and are not given to the pane.
   A read is decoded whole before its keys act (issue #178). Keys after
   `C-b s` in one read do reach the new tree.
-- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no mouse
-  selection, no marks, brackets, paragraphs, `goto-line` or `scroll-middle`,
+- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no marks, brackets, paragraphs, `goto-line` or `scroll-middle`,
   no digit counts (`5j`: use `send-keys -X -N 5 cursor-down`), no
   `refresh-from-pane`, `stop-selection`, `pipe` or `copy-pipe` with a
   command, no `copy-mode -q`, `-H`, `-M`, `-S`, `-d` or `-s`, and no

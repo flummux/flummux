@@ -421,6 +421,16 @@ client larger than the window sees `·` in `pane-border-style`
 beyond the window's edge, as tmux fills it. Messages and floating boxes are
 drawn after the fit, in the client's own coordinates.
 
+**Mouse gestures.** What a mouse gesture does is built into the server's mouse
+module, not taken from key-table entries as tmux's `MouseDrag1Pane` and its
+kin are. Each step of a gesture is a `Command` dispatched as the person at the
+client (`Actor::Human`), so policy and side checks apply as for a key. A
+gesture belongs to whoever took its press: a program that heard a press always
+hears that gesture's release, even if its pane entered copy mode meanwhile,
+and never a report of a gesture copy mode took. `CopyModeAt`, the step that
+moves the copy-mode cursor to a cell and selects there, has kind
+`pane.scroll`, and no agent tool or command line reaches it.
+
 **Floating boxes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
@@ -847,7 +857,8 @@ the cost of not rewriting the tree.
   requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
-  changes) are checked before each step of a batch (a turn and a message),
+  changes, a selecting mouse drag held on a pane's top or bottom row (every
+  50 ms), a double or triple click's copy (300 ms after it)) are checked before each step of a batch (a turn and a message),
   ahead of the 16 ms frame gap. A due one is acted on there, and the batch
   ends and renders. So a timer is acted on at most one step late: the turn
   and the message under way when it came due (a turn is at most about
