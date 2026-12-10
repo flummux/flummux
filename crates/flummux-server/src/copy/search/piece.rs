@@ -22,6 +22,19 @@ pub(super) fn fold(c: char) -> char {
     }
 }
 
+/// The characters of `line` as a copy gives them, each with its cell, and
+/// a newline when the row does not wrap.
+fn row_chars(copy: &CopyMode, line: usize) -> impl Iterator<Item = (char, Pos)> + '_ {
+    let cells = copy.lines.cells(line);
+    let end = copy.row_end(line);
+    let shown = &cells[..usize::from(end).min(cells.len())];
+    let chars = (0..=u16::MAX)
+        .zip(shown)
+        .flat_map(move |(col, cell)| cell_chars(cell).map(move |ch| (ch, Pos { line, col })));
+    let newline = (!copy.lines.wraps(line)).then_some(('\n', Pos { line, col: end }));
+    chars.chain(newline)
+}
+
 /// What a search looks for, folded when the search ignores case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Needle {
@@ -95,11 +108,14 @@ impl Piece {
     }
 
     /// The last `lead` characters of the rows that wrap into `first`,
-    /// walking back at most `lead` rows.
+    /// walking back a row at a time only until it has that many, so no more
+    /// than `lead` characters and one row are read.
     fn lead(copy: &CopyMode, first: usize, lead: usize, fold: bool) -> Piece {
         let mut start = first;
-        while start > 0 && first - start < lead && copy.lines.wraps(start - 1) {
+        let mut gathered = 0;
+        while start > 0 && gathered < lead && copy.lines.wraps(start - 1) {
             start -= 1;
+            gathered += row_chars(copy, start).count();
         }
         let mut piece = Piece::default();
         for line in start..first {
@@ -137,16 +153,8 @@ impl Piece {
 
     /// Appends the text of `line`, and a newline when it does not wrap.
     fn push_row(&mut self, copy: &CopyMode, line: usize, fold: bool) {
-        let cells = copy.lines.cells(line);
-        let end = copy.row_end(line);
-        let shown = &cells[..usize::from(end).min(cells.len())];
-        for (col, cell) in (0..=u16::MAX).zip(shown) {
-            for ch in cell_chars(cell) {
-                self.push(ch, Pos { line, col }, fold);
-            }
-        }
-        if !copy.lines.wraps(line) {
-            self.push('\n', Pos { line, col: end }, fold);
+        for (ch, pos) in row_chars(copy, line) {
+            self.push(ch, pos, fold);
         }
     }
 
@@ -222,21 +230,30 @@ impl Piece {
             .map(|(i, _)| i)
     }
 
-    /// The first cell of the match of `needle` at `start` and the cell
-    /// just past its last: a wide last character covers two columns.
-    pub(super) fn cells_of(&self, copy: &CopyMode, start: usize, needle: &Needle) -> (Pos, Pos) {
-        let i = self.at.partition_point(|a| a.0 < start);
-        let first = self.pos_at(i);
-        let last = self.pos_at(i + needle.reach());
-        let wide = copy
-            .lines
-            .cells(last.line)
-            .get(usize::from(last.col))
-            .is_some_and(|c| c.width == CellWidth::Wide);
-        let end = Pos {
-            line: last.line,
-            col: last.col.saturating_add(if wide { 2 } else { 1 }),
-        };
-        (first, end)
+    /// The first cell of each match of `needle` that does not overlap, left
+    /// to right, and the cell just past its last: a wide last character
+    /// covers two columns. One walk of the characters serves every match.
+    pub(super) fn spans<'a>(
+        &'a self,
+        copy: &'a CopyMode,
+        needle: &'a Needle,
+    ) -> impl Iterator<Item = (Pos, Pos)> + 'a {
+        let mut i = 0;
+        self.all(needle).map(move |start| {
+            while self.at.get(i).is_some_and(|a| a.0 < start) {
+                i += 1;
+            }
+            let last = self.pos_at(i + needle.reach());
+            let wide = copy
+                .lines
+                .cells(last.line)
+                .get(usize::from(last.col))
+                .is_some_and(|c| c.width == CellWidth::Wide);
+            let end = Pos {
+                line: last.line,
+                col: last.col.saturating_add(if wide { 2 } else { 1 }),
+            };
+            (self.pos_at(i), end)
+        })
     }
 }

@@ -32,8 +32,7 @@ impl CopyMode {
         let piece = Piece::build(self, self.top..end, reach, reach, needle.fold);
         let origin = self.search_origin();
         piece
-            .all(needle)
-            .map(|at| piece.cells_of(self, at, needle))
+            .spans(self, needle)
             .filter(|(start, last)| last.line >= self.top && start.line < end)
             .map(|(start, end)| Mark {
                 start,
@@ -45,12 +44,21 @@ impl CopyMode {
 }
 
 /// Draws the cells of `row`, line `line` of the copy, that `marks` cover,
-/// in the look's match styles.
-pub(in crate::copy) fn paint_marks(row: &mut [Cell], line: usize, marks: &[Mark], look: &Look) {
-    for mark in marks {
-        if mark.start.line > line || mark.end.line < line {
-            continue;
-        }
+/// in the look's match styles. `marks` are the marks not yet passed: the
+/// ones that end before `line` are dropped from them, so drawing the rows
+/// of a view top to bottom walks the marks once.
+pub(in crate::copy) fn paint_marks(
+    row: &mut [Cell],
+    line: usize,
+    marks: &mut &[Mark],
+    look: &Look,
+) {
+    let passed = marks
+        .iter()
+        .position(|mark| mark.end.line >= line)
+        .unwrap_or(marks.len());
+    *marks = &marks[passed..];
+    for mark in marks.iter().take_while(|mark| mark.start.line <= line) {
         let from = if mark.start.line == line {
             usize::from(mark.start.col)
         } else {

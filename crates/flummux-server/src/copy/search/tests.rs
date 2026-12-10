@@ -74,10 +74,7 @@ fn a_piece_writes_cells_as_a_copy_does() {
 fn first_match_cells(c: &CopyMode, text: &str) -> (Pos, Pos) {
     let needle = needle(text);
     let p = Piece::build(c, 0..1, 0, 0, needle.fold);
-    let at = p
-        .match_in(&needle, 0, p.len(), SearchDirection::Down)
-        .unwrap();
-    p.cells_of(c, at, &needle)
+    p.spans(c, &needle).next().unwrap()
 }
 
 #[test]
@@ -101,6 +98,14 @@ fn lead_and_tail_reach_into_wrapped_neighbours_only() {
     assert_eq!(&q.text[q.own()], "kl\n");
     let r = Piece::build(&c, 2..3, 0, 3, false);
     assert_eq!(r.text, "ij\n", "a line end stops the tail");
+}
+
+#[test]
+fn a_lead_gathers_characters_from_several_wrapped_rows() {
+    let (c, _) = vi_at_top(4, b"abcdefghijkl");
+    let p = Piece::build(&c, 2..3, 6, 0, false);
+    assert_eq!(&p.text[..p.own().start], "cdefgh");
+    assert_eq!(p.pos_of(0), Pos { line: 0, col: 2 });
 }
 
 #[test]
@@ -546,4 +551,12 @@ fn a_match_begun_in_blanks_is_drawn_as_current() {
     assert_eq!(&drawn(&c, 6, 2)[..], [".....C", "CCC..."]);
     c.motion(Motion::CursorLeft, &vi);
     assert_eq!(&drawn(&c, 6, 2)[..], [".....M", "MMM..."], "moved off it");
+}
+
+#[test]
+fn marks_on_rows_after_one_that_crosses_rows_are_each_drawn() {
+    let (mut c, vi) = vi_at_top(4, b"xxabcab\r\nab ab");
+    c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
+    c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(drawn(&c, 4, 3), ["..MM", ".CC.", "MM.M"]);
 }

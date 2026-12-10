@@ -776,10 +776,15 @@ O(history) on every `prefix [`.
 
 Highlighting is bounded by what shows, not by the history: a frame of a pane
 in copy mode builds text for the rows on show and at most 255 characters on
-either side (a match is at most 256 bytes), finds the matches in it and paints
-them in `copy-mode-match-style` and the one at the cursor in
-`copy-mode-current-match-style`, with the selection over them. Measured, a
-500×200 view of one-letter matches takes at most about 2 ms per frame. The highlights
+either side (a match is at most 256 bytes), reading at most one row past
+those characters, finds the matches in it and paints them in
+`copy-mode-match-style` and the one at the cursor in
+`copy-mode-current-match-style`, with the selection over them. Matches are
+mapped to cells and painted in one forward walk, so a frame costs time in
+proportion to the cells on show plus the matches, not their product.
+Measured in a release build on an Apple M2, a 500×200 view in which every
+cell is a match (99,800 matches) takes about 2 ms per frame, against about
+0.3 ms with no search; a view with fewer matches costs less. The highlights
 are composed into the frame by the server, so nothing new crosses the wire.
 Searching is a `Command` (`CopyModeSearch`, kind `pane.scroll`), also checked
 as `pane.read`, since whether it finds a match tells what the history holds.

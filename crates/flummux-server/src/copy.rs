@@ -191,6 +191,7 @@ impl CopyMode {
         let cols = usize::from(size.cols);
         let span = self.span(keys);
         let marks = self.marks_on_show(size.rows);
+        let mut marks = marks.as_slice();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..usize::from(size.rows) {
             let line = self.top + row;
@@ -202,7 +203,7 @@ impl CopyMode {
             if let Some(last) = cells.last_mut().filter(|c| c.width == CellWidth::Wide) {
                 *last = Cell::blank();
             }
-            search::paint_marks(&mut cells[start..], line, &marks, look);
+            search::paint_marks(&mut cells[start..], line, &mut marks, look);
             if let Some(span) = &span {
                 self.paint(&mut cells[start..], line, span, &look.mode);
             }
