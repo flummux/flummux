@@ -32,24 +32,43 @@ fn two_windows() -> (Harness, [OutboxReceiver; 2]) {
     (h, [one, two])
 }
 
-/// Client 2 switches session `a` to `@1`; client 1's frame of `@1` waits in
-/// its outbox.
-fn switched_by_client_2(h: &mut Harness) {
-    let cmd = Command::SelectWindow {
-        session: SessionId(0),
-        target: WindowTarget::Id(WindowId(1)),
-    };
+/// [`two_windows`] once client 1 has taken its first frame, with the
+/// programs in `panes` asking for the mouse.
+fn frame_taken(panes: &[PaneId]) -> (Harness, [OutboxReceiver; 2]) {
+    let (mut h, [mut one, two]) = two_windows();
+    drain(&mut one);
+    for &pane in panes {
+        wants_mouse(&mut h, pane);
+    }
+    (h, [one, two])
+}
+
+/// Client 2 runs `cmd`, which changes session `a`'s active window; client
+/// 1's frame of the new one waits in its outbox.
+fn switched_by_client_2(h: &mut Harness, cmd: Command) {
     h.run(human(2), cmd).unwrap();
     h.state.render_dirty();
     assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
 }
 
+/// Client 2 switches session `a` to `@1`.
+fn select_1() -> Command {
+    Command::SelectWindow {
+        session: SessionId(0),
+        target: WindowTarget::Id(WindowId(1)),
+    }
+}
+
+/// Client 2's `break-pane` of `pane` out of `@0` into a new window that
+/// becomes the active one.
+fn break_out(pane: PaneId) -> Command {
+    Command::BreakPane { pane, focus: true }
+}
+
 #[test]
 fn a_click_placed_with_a_frame_of_another_window_is_dropped() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
-    wants_mouse(&mut h, P3);
-    switched_by_client_2(&mut h);
+    let (mut h, [mut one, _two]) = frame_taken(&[P3]);
+    switched_by_client_2(&mut h, select_1());
     mouse(&mut h, PRESS, 50, 5);
     mouse(&mut h, RELEASE, 50, 5);
     assert_eq!(h.focus_of(2), (P2, None), "nothing is focused");
@@ -78,10 +97,9 @@ fn a_client_that_has_taken_no_frame_has_its_click_placed_as_before() {
 
 #[test]
 fn a_wheel_turn_placed_with_a_frame_of_another_window_scrolls_nothing() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
+    let (mut h, [mut one, _two]) = frame_taken(&[]);
     h.print_lines(3, 60);
-    switched_by_client_2(&mut h);
+    switched_by_client_2(&mut h, select_1());
     mouse(&mut h, MouseKind::WheelUp, 50, 5);
     assert_eq!(h.pane(3).screen.scroll_position().0, 0);
     drain(&mut one);
@@ -105,7 +123,7 @@ fn gesture(h: &Harness) -> (Option<Grab>, Option<Clicks>) {
 /// asserts the dropped drag leaves it as it was and the release leaves no
 /// grab and no run of clicks.
 fn switch_mid_drag(h: &mut Harness) -> Option<Grab> {
-    switched_by_client_2(h);
+    switched_by_client_2(h, select_1());
     let held = gesture(h).0;
     mouse(h, DRAG, 55, 5);
     assert_eq!(gesture(h).0, held, "a dropped drag leaves the grab alone");
@@ -114,23 +132,12 @@ fn switch_mid_drag(h: &mut Harness) -> Option<Grab> {
     held
 }
 
-/// Client 2 breaks `pane` out of `@0` into a new window that becomes the
-/// active one; client 1's frame of it waits in its outbox.
-fn broken_out_by_client_2(h: &mut Harness, pane: PaneId) {
-    let cmd = Command::BreakPane { pane, focus: true };
-    h.run(human(2), cmd).unwrap();
-    h.state.render_dirty();
-    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
-}
-
 #[test]
 fn a_program_grab_whose_pane_moved_to_the_new_window_drops_its_drag_and_hears_its_release() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
-    wants_mouse(&mut h, P1);
+    let (mut h, [_one, _two]) = frame_taken(&[P1]);
     mouse(&mut h, PRESS, 50, 5);
     assert_eq!(h.typed(1), [b"\x1b[<0;10;6M".to_vec()]);
-    broken_out_by_client_2(&mut h, P1);
+    switched_by_client_2(&mut h, break_out(P1));
     let held = gesture(&h).0;
     assert!(matches!(held, Some(Grab::Program { .. })), "{held:?}");
     mouse(&mut h, DRAG, 55, 5);
@@ -151,12 +158,11 @@ fn a_program_grab_whose_pane_moved_to_the_new_window_drops_its_drag_and_hears_it
 
 #[test]
 fn a_selecting_drag_whose_pane_moved_to_the_new_window_copies_what_it_selected() {
-    let (mut h, [mut one, _two]) = two_windows();
+    let (mut h, [_one, _two]) = frame_taken(&[]);
     h.state.pane_output(P0, b"hello world");
-    drain(&mut one);
     mouse(&mut h, PRESS, 0, 0);
     mouse(&mut h, DRAG, 4, 0);
-    broken_out_by_client_2(&mut h, P0);
+    switched_by_client_2(&mut h, break_out(P0));
     mouse(&mut h, DRAG, 10, 0);
     mouse(&mut h, RELEASE, 10, 0);
     assert_eq!(
@@ -169,10 +175,7 @@ fn a_selecting_drag_whose_pane_moved_to_the_new_window_copies_what_it_selected()
 
 #[test]
 fn a_program_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_hears_nothing_more() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
-    wants_mouse(&mut h, P1);
-    wants_mouse(&mut h, P3);
+    let (mut h, [_one, _two]) = frame_taken(&[P1, P3]);
     mouse(&mut h, PRESS, 50, 5);
     assert_eq!(h.typed(1), [b"\x1b[<0;10;6M".to_vec()]);
     assert_eq!(
@@ -185,8 +188,7 @@ fn a_program_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_hears_nothing
 
 #[test]
 fn a_selecting_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_copies_nothing() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
+    let (mut h, [_one, _two]) = frame_taken(&[]);
     mouse(&mut h, PRESS, 5, 5);
     mouse(&mut h, DRAG, 8, 5);
     assert_eq!(
@@ -199,8 +201,7 @@ fn a_selecting_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_copies_noth
 
 #[test]
 fn a_border_drag_cut_off_by_a_window_switch_drops_its_drag_and_ends_with_its_release() {
-    let (mut h, [mut one, _two]) = two_windows();
-    drain(&mut one);
+    let (mut h, [mut one, _two]) = frame_taken(&[]);
     mouse(&mut h, PRESS, 40, 5);
     let held = switch_mid_drag(&mut h);
     assert!(
