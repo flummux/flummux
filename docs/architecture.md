@@ -1393,7 +1393,7 @@ warning = true                     # warn when agents are granted dangerous acti
      with `history-limit` and the wheel, `kill-pane`, `break-pane`,
      `display-message` and the reload result, tmux's short command names, and
      the first slice of the CLI (`flummux <command line>`, used by the Neovim
-     plugin in `contrib/nvim`).
+     plugin, now `flummux-navigator`).
    - **3.3, flummux-term (done):** our own terminal emulator in place of
      `alacritty_terminal`, with synchronized updates (mode 2026) held for
      150 ms (released within one step of the state task after that; see
