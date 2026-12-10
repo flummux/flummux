@@ -85,8 +85,16 @@ impl State {
     }
 
     /// Hands `ended` back and has `client`'s session redrawn when a box
-    /// ended or `shown` says one was drawn or moved.
+    /// ended or `shown` says one was drawn or moved. A tree on the client's
+    /// screen takes its mouse, so it ends the client's gesture.
     fn floats_changed(&mut self, client: ClientId, ended: Ended, shown: bool) {
+        let shows_tree = self
+            .clients
+            .get(&client)
+            .is_some_and(|entry| entry.floats.shows_tree());
+        if shows_tree {
+            self.end_gesture(client);
+        }
         let redraw = shown || !ended.is_empty();
         self.float_ended(client, ended);
         if redraw {

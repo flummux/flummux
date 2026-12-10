@@ -9,7 +9,7 @@ use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion};
 use crate::keys::{Button, MouseEvent};
 use crate::layout::Rect;
-use crate::model::{Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting};
+use crate::model::{Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, WaitingCopy};
 use crate::screen::MouseReport;
 use crate::state::State;
 
@@ -57,7 +57,7 @@ impl State {
                 return Some(Grab::Select(Selecting {
                     pane,
                     from,
-                    started: false,
+                    run: None,
                     edge: None,
                 }));
             }
@@ -66,15 +66,11 @@ impl State {
         };
         self.ensure_copy_mode(client, pane);
         self.mouse_at(client, pane, from, then);
-        if self.in_copy_mode(pane) {
-            let due = self.now() + CLICK_TIME;
-            if let Some(clicks) = self
-                .clients
-                .get_mut(&client)
-                .and_then(|c| c.clicks.as_mut())
-            {
-                clicks.copy_due = Some(due);
-            }
+        let due = self.now() + CLICK_TIME;
+        if let Some(run) = self.copy_run(pane)
+            && let Some(entry) = self.clients.get_mut(&client)
+        {
+            entry.waiting_copy = Some(WaitingCopy { pane, run, due });
         }
         None
     }
@@ -101,7 +97,6 @@ impl State {
                 pane,
                 at: now,
                 count,
-                copy_due: None,
             }),
         );
         count
@@ -113,24 +108,19 @@ impl State {
     /// pane with the left button counts toward no click.
     pub(super) fn copy_before_press(&mut self, client: ClientId, pressed: Option<PaneId>) {
         let now = self.now();
-        let Some(clicks) = self.clients.get(&client).and_then(|c| c.clicks) else {
+        let Some(entry) = self.clients.get_mut(&client) else {
             return;
         };
-        let triple = pressed == Some(clicks.pane)
-            && clicks.count == 2
-            && now.saturating_duration_since(clicks.at) <= CLICK_TIME;
-        if clicks.copy_due.is_some() && !triple {
-            self.set_clicks(
-                client,
-                Some(Clicks {
-                    copy_due: None,
-                    ..clicks
-                }),
-            );
-            self.click_copy(client, clicks.pane);
-        }
+        let triple = entry.clicks.is_some_and(|clicks| {
+            pressed == Some(clicks.pane)
+                && clicks.count == 2
+                && now.saturating_duration_since(clicks.at) <= CLICK_TIME
+        });
         if pressed.is_none() {
-            self.set_clicks(client, None);
+            entry.clicks = None;
+        }
+        if !triple && let Some(waiting) = entry.waiting_copy.take() {
+            self.click_copy(client, waiting);
         }
     }
 
@@ -138,17 +128,14 @@ impl State {
     /// every selecting drag resting on a pane's edge whose step is due.
     pub(crate) fn mouse_due(&mut self) {
         let now = self.now();
-        for client in self.clients_due(now, |entry| entry.clicks?.copy_due) {
-            let Some(clicks) = self
+        for client in self.clients_due(now, |entry| Some(entry.waiting_copy?.due)) {
+            let waiting = self
                 .clients
                 .get_mut(&client)
-                .and_then(|c| c.clicks.as_mut())
-            else {
-                continue;
-            };
-            clicks.copy_due = None;
-            let pane = clicks.pane;
-            self.click_copy(client, pane);
+                .and_then(|entry| entry.waiting_copy.take());
+            if let Some(waiting) = waiting {
+                self.click_copy(client, waiting);
+            }
         }
         for client in self.clients_due(now, |entry| Some(edge_of(entry.grab?)?.next)) {
             self.edge_due(client);
@@ -156,7 +143,8 @@ impl State {
     }
 
     /// Takes the due step of `client`'s drag resting on a pane's edge. The
-    /// grab ends if the pane left copy mode or is no longer on show.
+    /// grab ends if the pane left the stay in copy mode the selection began
+    /// in or is no longer on show.
     fn edge_due(&mut self, client: ClientId) {
         let Some(Grab::Select(mut selecting)) = self.clients.get(&client).and_then(|c| c.grab)
         else {
@@ -169,7 +157,7 @@ impl State {
         let shown = self
             .focus(client)
             .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if !shown || !self.in_copy_mode(pane) {
+        if !shown || self.copy_run(pane) != selecting.run {
             self.set_grab(client, None);
             return;
         }
@@ -184,7 +172,7 @@ impl State {
         let copies = self
             .clients
             .values()
-            .filter_map(|entry| entry.clicks?.copy_due);
+            .filter_map(|entry| Some(entry.waiting_copy?.due));
         let edges = self
             .clients
             .values()
@@ -192,13 +180,15 @@ impl State {
         copies.chain(edges).min()
     }
 
-    /// Copies what a double or triple click selected in `pane`, unless the
-    /// pane is no longer on show to `client`.
-    fn click_copy(&mut self, client: ClientId, pane: PaneId) {
+    /// Makes `client`'s `waiting` copy, unless its pane is no longer on
+    /// show to the client or left the stay in copy mode the click selected
+    /// in.
+    fn click_copy(&mut self, client: ClientId, waiting: WaitingCopy) {
+        let pane = waiting.pane;
         let shown = self
             .focus(client)
             .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if shown {
+        if shown && self.copy_run(pane) == Some(waiting.run) {
             self.mouse_copy(client, pane);
         }
     }
@@ -223,10 +213,12 @@ impl State {
 
     /// Moves the selection's free end, the copy-mode cursor, to the cell
     /// of the pane nearest `event`. The first drag puts the pane in copy
-    /// mode if it is not in it and anchors the selection at the cell
-    /// pressed. The grab ends if the pane is no longer on show, or if copy
-    /// mode ended after the selection began. On the pane's top or bottom
-    /// row, or beyond it, the drag also scrolls: see [`Self::drag_edge`].
+    /// mode if it is not in it, anchors the selection at the cell pressed
+    /// and ends the client's run of clicks, so the next press is a single
+    /// click. The grab ends if the pane is no longer on show, or if the
+    /// stay in copy mode the selection began in ended. On the pane's top or
+    /// bottom row, or beyond it, the drag also scrolls: see
+    /// [`Self::drag_edge`].
     pub(super) fn drag_select(
         &mut self,
         client: ClientId,
@@ -239,12 +231,13 @@ impl State {
             self.set_grab(client, None);
             return;
         };
-        if !selecting.started {
+        if selecting.run.is_none() {
+            self.set_clicks(client, None);
             self.ensure_copy_mode(client, pane);
             self.mouse_at(client, pane, selecting.from, AtCell::BeginSelection);
-            selecting.started = true;
+            selecting.run = self.copy_run(pane);
         }
-        if !self.in_copy_mode(pane) {
+        if selecting.run.is_none() || self.copy_run(pane) != selecting.run {
             self.set_grab(client, None);
             return;
         }
@@ -312,11 +305,12 @@ impl State {
 
     /// Copies what a drag selected, as `copy-selection-and-cancel`, once
     /// the button comes up. A press with no drag copies nothing, nor does a
-    /// selection whose pane is no longer on show or no longer in copy mode.
+    /// selection whose pane is no longer on show or left the stay in copy
+    /// mode the selection began in.
     pub(super) fn release_select(&mut self, client: ClientId, focus: Focus, selecting: Selecting) {
         let pane = selecting.pane;
         let shown = self.shown_rect(focus, pane).is_some();
-        if selecting.started && shown && self.in_copy_mode(pane) {
+        if selecting.run.is_some() && shown && self.copy_run(pane) == selecting.run {
             self.mouse_copy(client, pane);
         }
     }

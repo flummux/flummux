@@ -337,6 +337,14 @@ fn two_lines() -> Harness {
     h
 }
 
+/// [`two_lines`] after a double click on `world`, whose copy waits.
+fn double_clicked_on_world() -> Harness {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    click(&mut h, 7, 0);
+    h
+}
+
 /// Moves the clock on `ms` milliseconds and acts on the mouse's timers.
 fn later(h: &mut Harness, ms: u64) {
     h.clock.advance(Duration::from_millis(ms));
@@ -345,9 +353,7 @@ fn later(h: &mut Harness, ms: u64) {
 
 #[test]
 fn a_double_click_selects_a_word_and_copies_it_300_ms_later() {
-    let mut h = two_lines();
-    click(&mut h, 7, 0);
-    click(&mut h, 7, 0);
+    let mut h = double_clicked_on_world();
     assert!(copying(&h, 0));
     assert_eq!(buffers(&h), 0);
     assert!(h.state.next_deadline().is_some());
@@ -401,9 +407,7 @@ fn a_fourth_click_makes_the_waiting_copy_first() {
 
 #[test]
 fn a_double_click_whose_copy_mode_ended_copies_nothing() {
-    let mut h = two_lines();
-    click(&mut h, 7, 0);
-    click(&mut h, 7, 0);
+    let mut h = double_clicked_on_world();
     h.run(human(1), act(P0, "cancel")).unwrap();
     later(&mut h, 300);
     assert_eq!(buffers(&h), 0);
@@ -422,9 +426,7 @@ fn a_double_click_over_a_program_that_asked_reaches_it() {
 
 #[test]
 fn a_reload_that_turns_the_mouse_off_drops_a_waiting_copy() {
-    let mut h = two_lines();
-    click(&mut h, 7, 0);
-    click(&mut h, 7, 0);
+    let mut h = double_clicked_on_world();
     h.state
         .apply_config(config_from("[options]\nmouse = false\n"));
     later(&mut h, 300);
@@ -516,3 +518,5 @@ fn next_deadline_waits_for_the_edge_step() {
         Some(start + Duration::from_millis(50))
     );
 }
+
+mod endings;

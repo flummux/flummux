@@ -195,6 +195,20 @@ impl State {
             .map_or(Hit::Nothing, |window| hit(window, event.col, event.row))
     }
 
+    /// Ends `client`'s gesture: the button it holds, with the drag's edge
+    /// scrolling, and its run of clicks, so its next press is a single
+    /// click. Called by every event that ends what the gesture is bound
+    /// to without the checks each mouse step makes seeing it: a tree that
+    /// takes the client's mouse, a respawn of its pane, a detach and a
+    /// reload that turns the mouse off. A double or triple click's waiting
+    /// copy outlives it: it is bound to its stay in copy mode instead.
+    pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.grab = None;
+            entry.clicks = None;
+        }
+    }
+
     fn set_grab(&mut self, client: ClientId, grab: Option<Grab>) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = grab;

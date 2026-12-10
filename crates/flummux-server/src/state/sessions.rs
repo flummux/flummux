@@ -140,6 +140,7 @@ impl State {
 
     pub(super) fn detach_client(&mut self, client: ClientId) -> Result<Outcome, CommandError> {
         self.close_floats(client);
+        self.end_gesture(client);
         let entry = self
             .clients
             .get_mut(&client)

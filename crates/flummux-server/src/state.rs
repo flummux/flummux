@@ -439,6 +439,7 @@ impl State {
                 picker: None,
                 grab: None,
                 clicks: None,
+                waiting_copy: None,
                 host_focused: true,
                 swallow_paste: false,
                 agent: None,
@@ -475,9 +476,9 @@ impl State {
     }
 
     /// Drops a session, for example because its process exited. Clients that
-    /// were attached to it are left unattached, their floating boxes closed
-    /// and their pane numbers taken down; telling them is the caller's job
-    /// because only it knows why the session went.
+    /// were attached to it are left unattached, their floating boxes closed,
+    /// their mouse gestures ended and their pane numbers taken down; telling
+    /// them is the caller's job because only it knows why the session went.
     pub(crate) fn remove_session(&mut self, id: SessionId) {
         self.sessions.remove(&id);
         let mut unattached = Vec::new();
@@ -491,6 +492,7 @@ impl State {
         unattached.sort_unstable();
         for client in unattached {
             self.close_floats(client);
+            self.end_gesture(client);
         }
         self.usage.retain(|used| *used != id);
     }

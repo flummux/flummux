@@ -8,7 +8,7 @@ use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
-use crate::model::{ClientId, PaneId, SessionId};
+use crate::model::{ClientId, CopyRun, PaneId, SessionId};
 
 #[cfg(test)]
 mod keys_tests;
@@ -57,12 +57,15 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let (session, target) = self.pane_in_session_mut(pane)?;
         let rows = target.size.rows;
-        let mut copy = target.copy.take().unwrap_or_else(|| {
+        let mut copy = if let Some(copy) = target.copy.take() {
+            copy
+        } else {
             let offset = target.screen.scroll_position().0;
             let lines = target.screen.freeze();
             target.screen.reset_scroll();
+            target.copy_run.0 += 1;
             Box::new(CopyMode::new(lines, offset, rows, exit_at_bottom))
-        });
+        };
         if page_up {
             copy.motion(Motion::PageUp, &self.copy_ctx(rows));
         }
@@ -221,9 +224,15 @@ impl State {
 
     /// Whether `pane` is in copy mode.
     pub(super) fn in_copy_mode(&self, pane: PaneId) -> bool {
+        self.copy_run(pane).is_some()
+    }
+
+    /// `pane`'s current stay in copy mode; `None` when it is not in it.
+    pub(super) fn copy_run(&self, pane: PaneId) -> Option<CopyRun> {
         self.locate(pane)
             .and_then(|loc| self.window(loc)?.panes.get(&pane))
-            .is_some_and(|target| target.copy.is_some())
+            .filter(|target| target.copy.is_some())
+            .map(|target| target.copy_run)
     }
 
     /// Puts `copy` back as `pane`'s copy mode, if the pane is still there.

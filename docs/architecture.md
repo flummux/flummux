@@ -430,7 +430,22 @@ that gesture's release, even if its pane entered copy mode meanwhile, and
 never a report of a gesture copy mode took. The release is not sent when the
 pane is no longer on show to that client (hidden, closed or respawned
 meanwhile) or the gesture was dropped (the mouse turned off by a reload, or
-the client gone). `CopyModeAt`, the step that
+the client gone). Each piece of a client's gesture state is bound to one
+thing and ends with it. The held button, with a selecting drag's edge
+scrolling, and the run of clicks that counts a double or triple click are the
+client's uninterrupted gesture: `end_gesture` ends both, and every event that
+ends the gesture without a mouse step noticing calls it (a `choose-tree`
+coming forward, which takes the client's mouse; a respawn of the pane; a
+detach; a reload that turns the mouse off). A drag that starts a selection
+ends the run of clicks. A selection, once started, and a double or triple
+click's waiting copy are bound to one stay of the pane in copy mode,
+numbered by how many times the pane has entered it (`CopyRun`), and act only
+while that stay lasts, so a copy mode left and entered again is never
+touched. A pane closed or no longer on show is checked at every step. A
+selection is anchored at the pressed cell of the view the first drag sees,
+as tmux's is: copy mode freezes its copy at that drag, not at the press, so
+output that scrolls the pane in between moves the anchor with it, in sight
+of the person before anything is copied. `CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
 

@@ -9,7 +9,7 @@ use super::spawn::program_name;
 use super::{Effect, State};
 use crate::bindings::Binding;
 use crate::command::{Command, CommandError, Outcome};
-use crate::model::{Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
+use crate::model::{ClientId, Dead, Focus, Grab, Launched, Life, PaneExit, PaneId};
 use crate::pty::{PaneHandle, PaneStart, SpawnError};
 use crate::screen::new_screen;
 
@@ -73,15 +73,23 @@ impl State {
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
     /// at the pane's size, out of copy mode, with a new handle. Output of the old process not
     /// yet fed is dropped, so none of it reaches the new screen, and every
-    /// button held in the pane is let go, so the new program hears no drag
-    /// or release of a press it never had, even the release the old
-    /// program was owed.
+    /// gesture in the pane ends, so the new program hears no drag or
+    /// release of a press it never had, even the release the old program
+    /// was owed, and its first click is a single one.
     pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
-        for entry in self.clients.values_mut() {
-            if entry.grab.and_then(Grab::pane) == Some(pane) {
-                entry.grab = None;
-            }
+        let mut in_pane: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| {
+                entry.grab.and_then(Grab::pane) == Some(pane)
+                    || entry.clicks.is_some_and(|clicks| clicks.pane == pane)
+            })
+            .map(|(&client, _)| client)
+            .collect();
+        in_pane.sort_unstable();
+        for client in in_pane {
+            self.end_gesture(client);
         }
         let spec = self.spawn_spec(pane, launch.argv.clone(), launch.cwd.clone());
         let (backlog, history) = (self.input_backlog, self.config.panes.history);
