@@ -3,9 +3,11 @@
 
 use flummux_protocol::Size;
 
-use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human};
-use super::tests::{acts, drawn, enter};
+use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human, row_message};
+use super::super::prompt::tests::{NO_TITLES, titles};
+use super::tests::{act, acts, drawn, enter};
 use crate::command::CommandError;
+use crate::model::ClientId;
 use crate::copy::{CopySearch, SearchDirection, SearchText};
 use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
@@ -132,5 +134,105 @@ fn the_view_shows_the_matches_in_their_styles() {
     assert_eq!(
         (cells[0].fg, cells[0].bg),
         (look.copy_match.fg, look.copy_match.bg)
+    );
+}
+
+/// The options that pick the vi copy-mode keys.
+const VI: &str = "[options]\nmode-keys = \"vi\"\n";
+
+/// Client 1 viewing `%0` after it printed `output`, with vi keys, put in
+/// copy mode by its keys and moved to the top.
+fn vi_at_top(output: &[u8]) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = Harness::viewing_configured(config_from(VI), INPUT_BACKLOG, Size::new(80, 24));
+    h.state.pane_output(P0, output);
+    h.input(1, b"\x02[");
+    acts(&mut h, P0, &["history-top"]);
+    (h, rx)
+}
+
+#[test]
+fn slash_opens_the_prompt_and_enter_searches() {
+    let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
+    h.input(1, b"/");
+    assert_eq!(titles(&h), ["Search down"]);
+    let float = &h.state.floats_on(ClientId(1))[0];
+    assert_eq!(
+        (float.content.body.as_str(), float.content.footer.as_deref()),
+        ("", Some("Enter searches, Escape cancels"))
+    );
+    h.input(1, b"one\r");
+    assert_eq!(titles(&h), NO_TITLES);
+    assert_eq!(cursor(&h), (1, 4));
+    h.input(1, b"N");
+    assert_eq!(cursor(&h), (0, 0));
+    h.input(1, b"n");
+    assert_eq!(cursor(&h), (1, 4));
+}
+
+#[test]
+fn question_mark_searches_up_and_emacs_keys_do_the_same() {
+    let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
+    acts(&mut h, P0, &["history-bottom"]);
+    h.input(1, b"?");
+    assert_eq!(titles(&h), ["Search up"]);
+    h.input(1, b"one\r");
+    assert_eq!(cursor(&h), (1, 4));
+    let (mut e, _erx) = Harness::viewing(INPUT_BACKLOG);
+    e.state.pane_output(P0, b"one\r\ntwo one");
+    e.input(1, b"\x02[");
+    e.input(1, b"\x12");
+    assert_eq!(titles(&e), ["Search up"]);
+    e.input(1, b"one\r");
+    assert_eq!(titles(&e), NO_TITLES);
+    assert_eq!(cursor(&e), (1, 4));
+    e.input(1, b"\x13");
+    assert_eq!(titles(&e), ["Search down"]);
+}
+
+#[test]
+fn keys_after_enter_in_a_search_burst_are_swallowed() {
+    let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
+    h.typed(0);
+    h.input(1, b"/one\rnn\x02c");
+    assert_eq!(cursor(&h), (1, 4), "one search, the n after Enter swallowed");
+    assert_eq!(h.session(0).windows.len(), 1, "no binding ran");
+    assert!(h.typed(0).is_empty(), "nothing reached the pane");
+}
+
+#[test]
+fn escape_or_an_empty_answer_searches_nothing() {
+    let (mut h, _rx) = vi_at_top(b"one");
+    h.input(1, b"/\r");
+    assert_eq!(titles(&h), NO_TITLES);
+    assert!(h.pane(0).last_search.is_none());
+    h.input(1, b"/one\x03");
+    assert_eq!(titles(&h), NO_TITLES);
+    assert!(h.pane(0).last_search.is_none());
+}
+
+#[test]
+fn a_failed_search_shows_on_the_message_row() {
+    let (mut h, _rx) = vi_at_top(b"one");
+    h.input(1, b"/zzz\r");
+    assert_eq!(row_message(&h).as_deref(), Some("no match for \"zzz\""));
+    let config = config_from("[root-bindings]\nF5 = \"send-keys -X search-forward\"\n");
+    let (mut r, _rrx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    r.input(1, b"\x1b[15~");
+    assert_eq!(titles(&r), NO_TITLES, "no prompt outside copy mode");
+    assert_eq!(
+        row_message(&r).as_deref(),
+        Some("pane %0 is not in copy mode")
+    );
+}
+
+#[test]
+fn a_prompt_whose_pane_left_copy_mode_shows_why() {
+    let (mut h, _rx) = vi_at_top(b"one");
+    h.input(1, b"/");
+    h.run(human(1), act(P0, "cancel")).unwrap();
+    h.input(1, b"one\r");
+    assert_eq!(
+        row_message(&h).as_deref(),
+        Some("pane %0 is not in copy mode")
     );
 }

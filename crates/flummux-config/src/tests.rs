@@ -445,6 +445,32 @@ fn copy_mode_tables_have_defaults_the_user_can_override_and_unbind() {
 }
 
 #[test]
+fn copy_mode_tables_bind_the_search_keys() {
+    let specs = parse("").unwrap().bindings().unwrap();
+    let command = |table: &Table, key: &str| {
+        bound_in(&specs, table, key).and_then(|s| s.command.clone())
+    };
+    for (table, keys) in [
+        (Table::CopyModeVi, ["/", "?", "n", "N"]),
+        (Table::CopyMode, ["C-s", "C-r", "n", "N"]),
+    ] {
+        let names = [
+            "search-forward",
+            "search-backward",
+            "search-again",
+            "search-reverse",
+        ];
+        for (key, name) in keys.into_iter().zip(names) {
+            assert_eq!(
+                command(&table, key),
+                Some(format!("send-keys -X {name}")),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
 fn copy_mode_actions_bind_bracket_and_page_up() {
     let specs = parse("").unwrap().bindings().unwrap();
     let prefix = |key: &str| bound_in(&specs, &Table::Prefix, key).and_then(|s| s.command.clone());

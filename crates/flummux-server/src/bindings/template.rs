@@ -16,13 +16,13 @@ pub(crate) struct Template {
 impl Template {
     /// Checks `text` as a template: with each kind of id in place of the
     /// chosen item's, it parses as a command line that names what it
-    /// renames, does not print to the command line and does not open
+    /// renames or searches for, does not print to the command line and does not open
     /// `choose-tree` with a template of its own.
     ///
     /// # Errors
     ///
-    /// [`CommandLineError::BadTemplate`] when it does not parse or renames
-    /// with no name,
+    /// [`CommandLineError::BadTemplate`] when it does not parse, renames
+    /// with no name or searches with no pattern,
     /// [`CommandLineError::NestedTemplate`] when it opens `choose-tree` with
     /// a template of its own, and [`CommandLineError::TemplatePrints`] when
     /// a command it can run prints.
@@ -43,7 +43,7 @@ impl Template {
                 }
             })?;
             let leaves = binding.leaves();
-            if let Some(reason) = leaves.iter().find_map(|leaf| leaf.needs_a_name().err()) {
+            if let Some(reason) = leaves.iter().find_map(|leaf| leaf.needs_an_argument().err()) {
                 return Err(CommandLineError::BadTemplate {
                     template: text.to_owned(),
                     reason: Box::new(reason),
@@ -209,6 +209,16 @@ mod tests {
         let branch = "if-pane-command vim 'rename-window -t %%' kill-pane";
         assert!(Template::parse(branch).is_err());
         assert!(Template::parse("rename-window -t '%%' x").is_ok());
+    }
+
+    #[test]
+    fn a_template_must_name_what_it_searches_for() {
+        let err = Template::parse("send-keys -X search-forward").unwrap_err();
+        assert!(
+            err.to_string().ends_with("send-keys needs PATTERN"),
+            "{err}"
+        );
+        assert!(Template::parse("send-keys -X search-forward x").is_ok());
     }
 
     #[test]

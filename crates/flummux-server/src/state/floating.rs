@@ -122,6 +122,11 @@ impl State {
                     }
                 }
                 Opener::Tree => self.tree_ended(client, ending),
+                Opener::Search(searching) => {
+                    if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
+                        self.search_entered(client, searching, entry.text());
+                    }
+                }
             }
         }
     }

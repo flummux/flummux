@@ -86,7 +86,7 @@ impl State {
         pane: Option<u32>,
     ) -> Result<Option<(Outcome, Option<Format>)>, CommandLineFailure> {
         let binding = parse_args(args)?;
-        binding.needs_a_name()?;
+        binding.needs_an_argument()?;
         if let Some(cmd) = unaimed(&binding, client) {
             let outcome = self.dispatch(&human(client), cmd)?;
             return Ok(Some((outcome, binding.format().cloned())));
@@ -95,7 +95,7 @@ impl State {
         let Some(binding) = self.resolve_binding(&binding, focus) else {
             return Ok(None);
         };
-        binding.needs_a_name()?;
+        binding.needs_an_argument()?;
         if let Some(name) = refused(binding) {
             return Err(CommandLineFailure::Refused(name));
         }

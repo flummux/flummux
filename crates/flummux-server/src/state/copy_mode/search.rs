@@ -1,11 +1,68 @@
 //! Searching a pane in copy mode, and the search the pane remembers.
 
 use super::super::State;
-use crate::command::{CommandError, Outcome};
-use crate::copy::{CopySearch, LastSearch, SEARCH_BUDGET, SearchEnd, SearchLimits, SearchRun};
-use crate::model::PaneId;
+use crate::command::{Command, CommandError, Outcome};
+use crate::copy::{
+    CopySearch, LastSearch, MAX_SEARCH_BYTES, SEARCH_BUDGET, SearchDirection, SearchEnd,
+    SearchLimits, SearchRun, SearchText,
+};
+use crate::floating::{Float, LineEntry, Opener, Searching};
+use crate::model::{ClientId, PaneId};
+
+/// The text on the bottom edge of the search prompt.
+const FOOTER: &str = "Enter searches, Escape cancels";
 
 impl State {
+    /// Opens on `client` the prompt for the text of a search of
+    /// `searching`'s pane, which starts empty. Opening a prompt is not a
+    /// command: only a person's key does it, and the search it leads to runs
+    /// as the person ([`State::search_entered`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when the pane is not in copy mode.
+    pub(crate) fn open_search_prompt(
+        &mut self,
+        client: ClientId,
+        searching: Searching,
+    ) -> Result<(), CommandError> {
+        if !self.in_copy_mode(searching.pane) {
+            return Err(CommandError::NotInCopyMode(searching.pane));
+        }
+        let title = match searching.direction {
+            SearchDirection::Down => "Search down",
+            SearchDirection::Up => "Search up",
+        };
+        let entry = LineEntry::new("", MAX_SEARCH_BYTES);
+        let float = Float::taking_line(title, Some(FOOTER), entry, Opener::Search(searching));
+        self.open_float(client, float);
+        Ok(())
+    }
+
+    /// Searches `searching`'s pane for `text`, as the person at `client`
+    /// who typed it. Empty text searches nothing. A failure is shown on the
+    /// client's screen, as a failed key is.
+    pub(in crate::state) fn search_entered(
+        &mut self,
+        client: ClientId,
+        searching: Searching,
+        text: &str,
+    ) {
+        let Some(text) = SearchText::new(text) else {
+            return;
+        };
+        let search = CopySearch::New {
+            text,
+            direction: searching.direction,
+        };
+        let command = Command::CopyModeSearch {
+            pane: searching.pane,
+            search,
+            count: searching.count,
+        };
+        self.run_typed(client, command);
+    }
+
     /// Runs `search` on `pane`'s copy `count` times, each from the match
     /// before, and remembers it as the pane's last search whatever it
     /// finds. A repeat repeats this copy mode's search, else the pane's.

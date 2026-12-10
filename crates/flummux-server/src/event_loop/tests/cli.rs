@@ -465,3 +465,15 @@ async fn command_line_choose_tree_without_a_client_fails() {
     let error = run_with_no_client(&["choose-tree"]).await;
     assert_eq!(error.as_deref(), Some("no client attached"));
 }
+
+#[tokio::test]
+async fn a_search_without_a_pattern_cannot_ask_from_the_command_line() {
+    let mut f = Fixture::new().await;
+    assert_eq!(f.run(&["copy-mode"], Some(2)).await, None);
+    let error = f.run(&["send-keys", "-X", "search-forward"], Some(2)).await;
+    assert_eq!(error.as_deref(), Some("send-keys needs PATTERN"));
+    let error = f
+        .run(&["send-keys", "-X", "search-backward", "zzz"], Some(2))
+        .await;
+    assert_eq!(error.as_deref(), Some("no match for \"zzz\""));
+}
