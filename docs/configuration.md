@@ -624,7 +624,9 @@ repeats a movement; a selection or copy ignores it. The names are tmux's:
   text with no control character. Without it, from a key, the search prompt
   asks for it; from the command line or a `choose-tree` template that is an
   error (`send-keys needs PATTERN`). `-N` repeats a search, each from the
-  match before.
+  match before. The repeats share one search's 2 MiB: when it runs out after
+  at least one match, the search succeeds at the last match it reached,
+  short of the count.
 
 The built-in tables bind these keys, each to `send-keys -X` and the command:
 
