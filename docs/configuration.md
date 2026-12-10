@@ -1254,8 +1254,10 @@ show asks for it (mode 1003)) and the server acts on it:
 - In a zoomed window only the zoomed pane can be hit.
 - A mouse event that arrives while your terminal still shows the window
   another client has just switched away from is dropped: it focuses nothing,
-  reaches no program and ends the drag in progress. The next one, once your
-  terminal shows the new window, acts as usual.
+  reaches no program and moves no selection or border. The release that ends
+  a drag in progress still ends it, and a program still on show that heard
+  the press hears it. The next event, once your terminal shows the new
+  window, acts as usual.
 
 Turning `mouse` on makes the server decode input into keys, and an Escape is
 held for `escape-time` as for root bindings. With `mouse = false` every byte

@@ -663,7 +663,8 @@ impl Placement {
 /// the outbox is not on the client's screen until the client takes it, and
 /// one replaced before that never is, so a mouse event is placed as the
 /// frame taken last lays the window out, and dropped when that frame shows
-/// another window than the one on show.
+/// another window than the one on show, unless it is the release of a held
+/// button, which picks no target by where it lands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FrameOffsets {
     /// The placement of the last frame the client took.

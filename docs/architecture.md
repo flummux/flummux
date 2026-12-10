@@ -420,10 +420,20 @@ the pane drawn under the pointer even while a reload moves the bar.
 Each frame also records the window it shows, the session's active window
 when it was composed. An event placed with a frame that shows another window
 than the session's active one, because another client switched the window
-while this client's frame of the new one was still waiting, is dropped
-wherever it lands, the bar's row included: it is hit-tested against nothing,
-focuses nothing, reaches no program and ends the client's gesture
-(`end_gesture`), since a border drag survives the switch. Before a client
+while this client's frame of the new one was still waiting, cannot choose
+a target. A press, the wheel, a move, and a drag or a release of a button
+the client's grab does not belong to, are dropped wherever they land, the
+bar's row included: hit-tested against nothing, they focus nothing, reach no
+program and end the client's run of clicks. A drag of a button the grab
+belongs to is dropped too and leaves the grab as it was: a program misses
+one motion report rather than hear a stale position, and a selection or a
+border does not move. The release of such a button completes the grab as
+usual, since it picks no target by where it lands: a program whose pane is
+still on show (a `break-pane` that follows focus moved it to the new
+window, say) hears it placed inside its pane as a release off the pane is,
+a selecting drag copies the selection its earlier drags made, and a border
+drag ends where it was. A grab whose pane the switch hid was already ended
+by `end_hidden_gestures`. Before a client
 takes its first frame no frame names a window, and its events are placed
 with no offset and no bar against the active window. A relayout of the same
 window (a split, a resize, a zoom, a layout change) by another client while
@@ -480,7 +490,7 @@ selection. Every event
 that ends the gesture without a mouse step noticing calls `end_gesture`,
 which ends all three: a `choose-tree` coming forward, which takes the
 client's mouse; a respawn of the pane; a detach; a reload that turns the
-mouse off; a mouse event dropped because its frame shows another window (above); and any command after which the pane the grab or the run of
+mouse off; and any command after which the pane the grab or the run of
 clicks is on is no longer on show to the client, so a pane hidden and shown
 again between two steps does not carry the gesture on. A selecting drag,
 once it has started its selection, and a double or triple click's waiting

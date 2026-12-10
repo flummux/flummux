@@ -136,7 +136,10 @@ impl State {
     /// client's events are placed with no offset and no bar. An event placed
     /// with a frame that shows another window than the session's active one
     /// (another client switched it while the client's frame of the new one
-    /// waited) is dropped, and ends the client's gesture. A failure is
+    /// waited) is dropped, and ends the client's run of clicks, unless it is
+    /// the release of a button the client's grab belongs to: that ends the
+    /// grab as usual, a program's release placed inside its pane, as one
+    /// off the pane is. A failure is
     /// logged, as a pointer that misses has no one to tell, except a failed
     /// copy, which is shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
@@ -150,9 +153,11 @@ impl State {
             return;
         };
         let (placement, _) = self.client_view(client);
-        if !placement.places_on(focus.window) {
+        if !placement.places_on(focus.window) && !self.completes_grab(client, event) {
             tracing::debug!(%client, "mouse event placed with a frame of another window dropped");
-            self.end_gesture(client);
+            if let Some(entry) = self.clients.get_mut(&client) {
+                entry.clicks = None;
+            }
             return;
         }
         if self.on_bar(client, event, placement.bar) {
@@ -248,9 +253,8 @@ impl State {
     /// click. Called by every event that ends what the gesture is bound
     /// to without the checks each mouse step makes seeing it: a tree that
     /// takes the client's mouse, a respawn of its pane, a detach, a reload
-    /// that turns the mouse off, a command after which the gesture's
-    /// pane is no longer on show to the client and a mouse event dropped
-    /// because the frame it is placed with shows another window. A double or triple click's
+    /// that turns the mouse off and a command after which the gesture's
+    /// pane is no longer on show to the client. A double or triple click's
     /// waiting copy outlives it: it is bound to the selection the click
     /// made.
     pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {
@@ -303,6 +307,17 @@ impl State {
             .get(&client)
             .and_then(|c| c.grab)
             .filter(|grab| grab.held_by(button))
+    }
+
+    /// Whether `event` is the release of a button `client`'s grab belongs
+    /// to: it ends a gesture its press started and picks no target by
+    /// where it lands, so it is acted on even when placed with a frame of
+    /// another window.
+    fn completes_grab(&self, client: ClientId, event: MouseEvent) -> bool {
+        match event.kind {
+            MouseKind::Release(button) => self.held_grab(client, button).is_some(),
+            _ => false,
+        }
     }
 
     /// Whether `client`'s grab is a border drag or a selecting drag that
