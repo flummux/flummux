@@ -182,6 +182,10 @@ impl State {
                 self.wait_searched(report);
                 Flow::Continue
             }
+            StateMsg::Status(report) => {
+                self.status_report(report);
+                Flow::Continue
+            }
             StateMsg::Shutdown => {
                 self.stop_server();
                 Flow::Continue
@@ -317,6 +321,7 @@ impl State {
         self.rename_due();
         self.expire_pickers();
         self.expire_syncs();
+        self.status_tick();
         self.act_on_due_keys();
         self.settle_due();
     }

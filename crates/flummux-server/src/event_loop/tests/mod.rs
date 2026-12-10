@@ -48,6 +48,8 @@ struct Rig {
     /// Where the state posts the results of work done off its task. Kept
     /// here so the state can always post them.
     _results: mpsc::Sender<StateMsg>,
+    /// Kept here so the state's status runs are not stopped.
+    _runs: crate::job::RunsStop,
     /// The panes whose start results have reached the state's inbox.
     reported: watch::Receiver<BTreeSet<PaneId>>,
 }
@@ -115,13 +117,12 @@ impl Rig {
             ..Limits::default()
         });
         let (results, reported) = spawn_reporting_tap(tx.clone());
-        let task = tokio::spawn(run_state(
-            state,
-            rx,
-            pending.clone(),
-            flag,
-            results.downgrade(),
-        ));
+        let (stop_runs, runs) = crate::job::runs();
+        let outlet = Outlet {
+            inbox: results.downgrade(),
+            runs,
+        };
+        let task = tokio::spawn(run_state(state, rx, pending.clone(), flag, outlet));
         Rig {
             tx,
             task,
@@ -134,6 +135,7 @@ impl Rig {
             clock,
             control,
             _results: results,
+            _runs: stop_runs,
             reported,
         }
     }
@@ -521,15 +523,22 @@ async fn queued_pane_output_renders_once() {
     assert!(rx.try_recv().is_err(), "one frame for the whole queue");
 }
 
-/// An inbox already holding `queued`, and the state's weak handle on it.
-fn queued_inbox(
-    queued: impl Iterator<Item = StateMsg>,
-) -> (mpsc::Receiver<StateMsg>, mpsc::WeakSender<StateMsg>) {
+/// An outlet whose inbox is `tx`. Its status runs stop at once: the tests
+/// that use it start none.
+fn outlet_to(tx: &mpsc::Sender<StateMsg>) -> Outlet {
+    Outlet {
+        inbox: tx.downgrade(),
+        runs: crate::job::runs().1,
+    }
+}
+
+/// An inbox already holding `queued`, and the state's outlet to it.
+fn queued_inbox(queued: impl Iterator<Item = StateMsg>) -> (mpsc::Receiver<StateMsg>, Outlet) {
     let (tx, rx) = mpsc::channel(INBOX);
     for msg in queued {
         tx.try_send(msg).expect("inbox has room");
     }
-    (rx, tx.downgrade())
+    (rx, outlet_to(&tx))
 }
 
 #[test]

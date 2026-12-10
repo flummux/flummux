@@ -2,7 +2,17 @@
 //! reach past the current session, renames, and kills seen by the clients
 //! attached to what was killed and to what was not.
 
-use crate::harness::{DETACH, Harness, READY_THEN_CAT};
+use crate::harness::{DETACH, Harness, READY_THEN_CAT, Terminal};
+
+/// Detaches `term`, held ([`Harness::run_held`]) so its last words survive
+/// it exiting, from `session`, then stops the server.
+async fn detach_and_stop(h: &Harness, mut term: Terminal, session: &str) {
+    term.write(DETACH).await;
+    term.release_after(&format!("[detached (from session {session})]"))
+        .await;
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
 
 /// Lists the windows of `session` by index and name.
 async fn windows_of(h: &Harness, session: &str) -> String {
@@ -46,14 +56,9 @@ async fn a_renamed_session_answers_to_its_new_name_only() {
     assert_eq!(stderr, "flummux: can't find session: old\n");
     assert_eq!(h.script_ok(&["has-session", "-t", "new"]).await, "");
 
-    let mut term = h.run(&["attach-session", "-t", "new"], &[]);
+    let mut term = h.run_held(&["attach-session", "-t", "new"]);
     term.read_until("READY").await;
-    term.write(DETACH).await;
-    term.read_until("[detached (from session new)]").await;
-    assert!(term.finish().await.success());
-
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    detach_and_stop(&h, term, "new").await;
 }
 
 #[tokio::test]
@@ -77,4 +82,33 @@ async fn kill_session_ends_only_the_killed_sessions_client() {
     kept.read_until("alive").await;
     kept.end_session().await;
     h.server_exits().await;
+}
+
+#[tokio::test]
+async fn the_status_bar_shows_the_session() {
+    let h = Harness::new("sb");
+    let mut term = h.run_held(&["new", "-s", "work"]);
+    term.read_until("[work] 0:").await;
+    detach_and_stop(&h, term, "work").await;
+}
+
+/// Starts a session on a server whose `status-right` is `status_right`,
+/// with `env` added to the client's environment, and waits for `needle` on
+/// the terminal.
+async fn bar_shows(socket: &str, status_right: &str, env: &[(&str, &str)], needle: &str) {
+    let h = Harness::new(socket);
+    h.write_default_config(&format!("[options]\nstatus-right = \"{status_right}\"\n"));
+    let mut term = h.run_held_with(&["new"], env);
+    term.read_until(needle).await;
+    detach_and_stop(&h, term, "0").await;
+}
+
+#[tokio::test]
+async fn a_status_command_runs_off_the_server() {
+    bar_shows("sj", "#(echo from-a-job)", &[], "from-a-job").await;
+}
+
+#[tokio::test]
+async fn the_bar_shows_the_local_time_it_reads() {
+    bar_shows("sc", "[%Z%z]", &[("TZ", "FLX-3")], "FLX+0300").await;
 }

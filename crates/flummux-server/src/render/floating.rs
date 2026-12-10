@@ -227,17 +227,6 @@ fn clear_edges(grid: &mut Grid, rect: Rect) {
     }
 }
 
-/// A cell showing `ch` in `style`.
-fn styled(ch: char, style: BorderStyle) -> Cell {
-    Cell {
-        ch,
-        fg: style.fg,
-        bg: style.bg,
-        attrs: style.attrs,
-        ..Cell::blank()
-    }
-}
-
 /// Fills the box with blanks and draws its frame.
 fn draw_frame(grid: &mut Grid, rect: Rect, look: &Look) {
     let (cols, rows) = (usize::from(rect.cols), usize::from(rect.rows));
@@ -252,7 +241,7 @@ fn draw_frame(grid: &mut Grid, rect: Rect, look: &Look) {
                 .with(Neighbours::LEFT, col > 0 && on_frame(row, col - 1))
                 .with(Neighbours::RIGHT, on_frame(row, col + 1));
             let cell = if on_frame(row, col) {
-                styled(float_glyph(look.lines, near), look.active_border)
+                look.active_border.cell(float_glyph(look.lines, near))
             } else {
                 Cell::blank()
             };

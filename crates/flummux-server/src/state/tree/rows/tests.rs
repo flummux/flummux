@@ -12,9 +12,11 @@ use crate::state::harness::{Harness, INPUT_BACKLOG, Painted, drain, human};
 use crate::state::naming::RENAME_DELAY;
 use crate::testing::config_from;
 
-/// Client 1 viewing session `a` (`$0`) at `size`, run by `config`, with
-/// every pane running `sh`.
-fn viewing(config: ServerConfig, size: Size) -> (Harness, OutboxReceiver) {
+/// Client 1 viewing session `a` (`$0`) at `size`, run by `config` with
+/// the status bar off, so the tree fills the screen, with every pane
+/// running `sh`.
+fn viewing(mut config: ServerConfig, size: Size) -> (Harness, OutboxReceiver) {
+    config.status.position = None;
     let (h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, size);
     *h.foreground.lock().unwrap() = Some("sh".to_owned());
     (h, rx)
@@ -94,9 +96,22 @@ fn painted(h: &mut Harness, rx: &mut OutboxReceiver, args: &[&str]) -> Painted {
 /// Client 1 viewing session `a` with one pane, at 80x24, under a tree it
 /// opened, and the screen painted.
 fn a_tree_on_one_pane() -> (Harness, OutboxReceiver, Painted) {
-    let (mut h, mut rx) = viewing(config_from(""), Size::new(80, 24));
+    tree_over(viewing(config_from(""), Size::new(80, 24)))
+}
+
+/// `viewed`, a harness and its client's outbox, under a tree the client
+/// opened, and the screen painted.
+fn tree_over((mut h, mut rx): (Harness, OutboxReceiver)) -> (Harness, OutboxReceiver, Painted) {
     let screen = painted(&mut h, &mut rx, &[]);
     (h, rx, screen)
+}
+
+/// Shows the message `hello` on client 1 and paints it on `screen`.
+fn say_hello(h: &mut Harness, rx: &mut OutboxReceiver, screen: &mut Painted) {
+    h.state
+        .display_message(ClientId(1), "hello".to_owned())
+        .unwrap();
+    screen.take(rx, h);
 }
 
 #[test]
@@ -341,9 +356,34 @@ fn a_narrow_screen_cuts_a_line_without_splitting_a_wide_character() {
 #[test]
 fn a_message_shows_over_the_tree() {
     let (mut h, mut rx, mut screen) = a_tree_on_one_pane();
-    h.state
-        .display_message(ClientId(1), "hello".to_owned())
-        .unwrap();
-    screen.take(&mut rx, &mut h);
+    say_hello(&mut h, &mut rx, &mut screen);
     assert!(screen.row_text(23).starts_with("hello"));
+}
+
+/// Client 1 viewing session `a` at 80x24 with the status bar at
+/// `position`, under a tree it opened, and the screen painted.
+fn a_tree_with_the_bar(position: &str) -> (Harness, OutboxReceiver, Painted) {
+    let config = config_from(&format!("[options]\nstatus-position = \"{position}\"\n"));
+    tree_over(Harness::viewing_configured(
+        config,
+        INPUT_BACKLOG,
+        Size::new(80, 24),
+    ))
+}
+
+#[test]
+fn a_tree_leaves_the_bar_s_row_and_a_message_takes_it() {
+    for (position, bar, top, bottom) in [("bottom", 23, 0, 22), ("top", 0, 1, 23)] {
+        let (mut h, mut rx, mut screen) = a_tree_with_the_bar(position);
+        let framed = |screen: &Painted| {
+            screen.row_text(top).contains("choose-tree")
+                && screen.row_text(bottom).contains("Enter chooses, q quits")
+        };
+        assert!(framed(&screen), "{position}");
+        assert!(screen.row_text(top + 1).contains("(0) - a: 1 windows"));
+        assert!(screen.row_text(bar).starts_with("[a] 0:"), "{position}");
+        say_hello(&mut h, &mut rx, &mut screen);
+        assert!(screen.row_text(bar).starts_with("hello"), "{position}");
+        assert!(framed(&screen), "{position}");
+    }
 }

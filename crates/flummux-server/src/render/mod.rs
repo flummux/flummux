@@ -12,6 +12,7 @@ mod highlight;
 mod message;
 mod numbers;
 mod scroll_marker;
+mod status;
 mod style;
 mod tree;
 
@@ -24,12 +25,13 @@ pub(crate) use floating::{Panel, full_panel, lay_out, overlay_float};
 #[cfg(test)]
 pub(crate) use highlight::PulseOptions;
 pub(crate) use highlight::{PULSE_TICKS, Pulse};
-pub(crate) use message::{MESSAGE_STYLE, overlay_message, styled_cells};
+pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at, styled_cells};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
+pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_cells, window_area};
 pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
-pub(crate) use style::{StyleWord, apply_style, parse_style_words};
+pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words};
 pub(crate) use tree::{Glyphs, line_cells};
 
 /// A client-sized picture of what that client's terminal should show.

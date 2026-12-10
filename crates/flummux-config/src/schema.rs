@@ -125,6 +125,29 @@ pub struct Options {
     /// Characters that end a word for copy mode's word movements; at most
     /// 256 bytes.
     pub word_separators: String,
+    /// Whether attached clients show the status bar.
+    pub status: Status,
+    /// Which row of the terminal the status bar takes.
+    pub status_position: StatusPosition,
+    /// Seconds between the status bar's ticks, which read the time and run
+    /// its `#()` commands; 0 ticks once only. At most 86400.
+    pub status_interval: u32,
+    /// Style of the status bar.
+    pub status_style: String,
+    /// Status format drawn on the left of the status bar.
+    pub status_left: String,
+    /// Cells the left of the status bar may take. At most 32767.
+    pub status_left_length: u32,
+    /// Status format drawn on the right of the status bar.
+    pub status_right: String,
+    /// Cells the right of the status bar may take. At most 32767.
+    pub status_right_length: u32,
+    /// Status format of each window's entry in the status bar's window list.
+    pub window_status_format: String,
+    /// Status format of the current window's entry in the window list.
+    pub window_status_current_format: String,
+    /// Status format drawn between two entries of the window list.
+    pub window_status_separator: String,
 }
 
 impl Default for Options {
@@ -170,8 +193,41 @@ impl Default for Options {
             mode_keys: ModeKeys::Emacs,
             mode_style: "bg=yellow,fg=black".into(),
             word_separators: "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~".into(),
+            status: Status::On,
+            status_position: StatusPosition::Bottom,
+            status_interval: 15,
+            status_style: "bg=green,fg=black".into(),
+            status_left: "[#S] ".into(),
+            status_left_length: 10,
+            status_right: "#{?pane_title,\"#{=21:pane_title}\" ,}%H:%M %d-%b-%y".into(),
+            status_right_length: 40,
+            window_status_format: WINDOW_STATUS_FORMAT.into(),
+            window_status_current_format: WINDOW_STATUS_FORMAT.into(),
+            window_status_separator: " ".into(),
         }
     }
+}
+
+const WINDOW_STATUS_FORMAT: &str = "#I:#W#{?window_flags,#{window_flags}, }";
+
+/// Whether the status bar is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Every attached client with at least two rows shows the bar.
+    On,
+    /// No client shows the bar.
+    Off,
+}
+
+/// Which row of the terminal the status bar takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StatusPosition {
+    /// The first row.
+    Top,
+    /// The last row.
+    Bottom,
 }
 
 /// Line-drawing set for pane borders.

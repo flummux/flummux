@@ -184,9 +184,11 @@ mod tests {
     use crate::testing::config_from;
 
     /// Client 1 viewing session `a`, split into `%0` (active) and `%1` side
-    /// by side, under the configuration `toml`, with the pane numbers up.
+    /// by side, under the configuration `toml` with the status bar off, with
+    /// the pane numbers up.
     fn numbered(toml: &str) -> (Harness, OutboxReceiver) {
-        let config = config_from(toml);
+        let mut config = config_from(toml);
+        config.status.position = None;
         let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
         h.split(0, Axis::LeftRight, false);
         h.settle();

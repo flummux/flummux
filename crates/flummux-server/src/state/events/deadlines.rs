@@ -36,9 +36,16 @@ impl State {
         }
     }
 
-    /// The earliest moment the state has something to do without being
-    /// messaged: the first of every pending timer. Add new timers here.
+    /// [`State::next_deadline_at`] now by the state's clock.
+    #[cfg(test)]
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.next_deadline_at(self.clock.now())
+    }
+
+    /// The earliest moment the state has something to do without being
+    /// messaged, as it is at `now`: the first of every pending timer, where
+    /// a timer due as soon as possible is due at `now`. Add new timers here.
+    fn next_deadline_at(&self, now: Instant) -> Option<Instant> {
         let key_timers = self.clients.values().filter_map(|c| c.keys.deadline());
         let messages = self
             .clients
@@ -59,6 +66,7 @@ impl State {
             .chain(syncs)
             .chain(self.name_deadline())
             .chain(self.pending.next_deadline())
+            .chain(self.status_due(now))
             .min()
     }
 
@@ -90,15 +98,16 @@ impl State {
         self.clock.now().saturating_duration_since(started) >= MAX_FRAME_GAP
     }
 
-    /// How long until [`State::next_deadline`], by the state's clock, zero if
-    /// it has passed.
+    /// How long until [`State::next_deadline_at`] now, by the state's clock,
+    /// zero if it has passed.
     pub(crate) fn until_deadline(&self) -> Option<Duration> {
         let now = self.clock.now();
-        self.next_deadline()
+        self.next_deadline_at(now)
             .map(|at| at.saturating_duration_since(now))
     }
 
-    /// Whether [`State::next_deadline`] has come, by the state's clock.
+    /// Whether [`State::next_deadline_at`] now has come, by the state's
+    /// clock.
     pub(crate) fn deadline_due(&self) -> bool {
         self.until_deadline().is_some_and(|wait| wait.is_zero())
     }

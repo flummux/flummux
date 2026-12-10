@@ -83,6 +83,7 @@ mod respawn;
 mod sessions;
 mod sizing;
 mod spawn;
+mod status;
 mod tree;
 mod windows;
 
@@ -97,6 +98,7 @@ pub(crate) use picker::Pick;
 use reads::MAX_LISTING_ROWS;
 pub(crate) use reload::ReloadEnv;
 pub(crate) use sessions::is_safe_name;
+pub(crate) use status::{StatusReport, StatusWork};
 use tree::TreeRow;
 pub(crate) use tree::{Choice, TreeTake};
 
@@ -119,6 +121,9 @@ pub(crate) enum Effect {
     /// back with `StateMsg::WaitSearched`, until its wait ends or it
     /// matches.
     Match(Matcher),
+    /// Do this status bar work on a task of its own, reporting back with
+    /// `StateMsg::Status`.
+    Status(StatusWork),
 }
 
 /// What a person's yes lets through when a command runs: the kinds they were
@@ -211,6 +216,8 @@ pub(crate) struct State {
     /// shows. A tree is drawn again when the rows differ, whatever changed
     /// them.
     trees_drawn_from: Vec<TreeRow>,
+    /// What the status bar keeps between renders.
+    status: status::StatusState,
 }
 
 impl State {
@@ -256,6 +263,7 @@ impl State {
             rung: Vec::new(),
             trees_stale: false,
             trees_drawn_from: Vec::new(),
+            status: status::StatusState::default(),
         }
     }
 
@@ -319,6 +327,7 @@ impl State {
         if let Some(audit) = audit {
             audit.log(&result);
         }
+        self.status.stale = true;
         self.settle_closed_panes();
         result
     }

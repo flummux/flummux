@@ -64,9 +64,12 @@ struct Stage {
 }
 
 impl Stage {
-    /// Sets the scene under the `[agents]` lines `agents`.
+    /// Sets the scene under the `[agents]` lines `agents`, with the status
+    /// bar off.
     fn new(agents: &str) -> Stage {
-        Stage::configured(&format!("[agents]\n{agents}\n"))
+        Stage::configured(&format!(
+            "[options]\nstatus = \"off\"\n[agents]\n{agents}\n"
+        ))
     }
 
     /// Sets the scene under the configuration `toml`.

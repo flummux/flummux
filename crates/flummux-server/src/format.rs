@@ -1,5 +1,5 @@
 //! The format engine: tmux's `#{…}` format language, for listings,
-//! `display-message`, `choose-tree` and, next, the status bar.
+//! `display-message`, `choose-tree` and the status bar.
 //!
 //! # The language
 //!
@@ -11,8 +11,16 @@
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
 //! it is empty or `0`. `#[STYLE]` sets the style of what follows. `#{@name}`
 //! is the value of a user option ([`UserOptions`]) and `#{E:@name}` that
-//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. Everything else
-//! is literal and written as it is. Other modifiers, `#(command)` and other
+//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. `#{=N:name}`
+//! is the first `N` cells of a variable's or user option's value and
+//! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
+//! `N` cells and `#{p-N:name}` on the left. In a status format
+//! ([`Format::parse_status`]), `%` starts a strftime time conversion of the
+//! row's [`Fields::local_time`] and `%%` is a `%`; `#(command)` inserts
+//! the row's [`Fields::job_output`] for the command, which is the text up to
+//! the matching `)`, run as written, so it cannot hold a `#`. Everything else
+//! is literal and written as it is. Other modifiers, `#(command)` outside
+//! a status format and other
 //! `#` sequences are errors that name what is not supported, never silently
 //! empty.
 //!
@@ -80,13 +88,19 @@ use crate::render::BorderStyle;
 
 mod expand;
 mod fields;
+mod fit;
 mod parse;
+mod time;
 mod user;
 mod variables;
 
 pub(crate) use expand::{Context, Span, push_escaped};
 use expand::{Limits, StyledSink, TextSink};
 use parse::{Node, Rules};
+use time::Conversion;
+pub(crate) use time::LocalTime;
+#[cfg(test)]
+pub(crate) use time::sample_time;
 pub(crate) use user::UserOptions;
 pub(crate) use variables::{Scope, Variable};
 
@@ -121,6 +135,20 @@ pub(crate) trait Fields {
     /// whose command or process id is unknown, or a variable of a narrower
     /// row than this one). An absent value expands to nothing.
     fn value(&self, var: Variable) -> Option<Value<'_>>;
+
+    /// The latest reading of the local time, which a status format's `%`
+    /// conversions write; `None`, the default, writes nothing. Only the
+    /// status bar's rows answer it.
+    fn local_time(&self) -> Option<&LocalTime> {
+        None
+    }
+
+    /// The last line of the latest run of the status format command
+    /// `command`, which a `#(command)` inserts; `None`, the default, inserts
+    /// nothing. Only the status bar's rows answer it.
+    fn job_output(&self, _command: &str) -> Option<&str> {
+        None
+    }
 }
 
 /// Why a format was refused.
@@ -135,6 +163,9 @@ pub(crate) enum FormatError {
     /// A `#[` has no closing `]`.
     #[error("unclosed #[ in format")]
     UnclosedStyle,
+    /// A `#(` in a status format has no closing `)`.
+    #[error("unclosed #( in format")]
+    UnclosedJob,
     /// A `#[STYLE]` with no `#` in it does not parse; the reason why.
     #[error("invalid style in format: {0}")]
     Style(String),
@@ -180,6 +211,27 @@ pub(crate) enum FormatError {
     /// An `E:` on something other than a user option; what it was on.
     #[error("E: expands only user options, such as #{{E:@name}}: #{{E:{0}}}")]
     NotUserOption(String),
+    /// A `=N:` or `pN:` whose width is not 1 to 65535; the whole `#{…}`.
+    #[error("a width is 1 to 65535: {0}")]
+    Width(String),
+    /// A `%` in a status format followed by a letter that converts nothing.
+    #[error("unknown time conversion %{0}: write %% for a %")]
+    UnknownTime(char),
+    /// A status format ends with a single `%`.
+    #[error("format ends with a lone %; write %% for a %")]
+    LonePercent,
+    /// A `#(command)` holding a `#`, which it would run as written; the
+    /// command.
+    #[error("a #(command) is run as written and cannot hold a #: #({0})")]
+    JobHash(String),
+    /// A `#()` with no command.
+    #[error("a #() needs a command")]
+    EmptyJob,
+    /// A `#(command)` inside a `#[STYLE]`, which its output, text from
+    /// outside flummux, could never go into; the command. Refused when the
+    /// format is parsed, so the command is never run.
+    #[error("#(…) output is text, which a style cannot hold: #({0})")]
+    JobInStyle(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is
@@ -222,6 +274,10 @@ pub enum ExpandError {
     /// together than it holds, though this one is within its own bound.
     #[error("format expansions take more steps together than their budget")]
     BudgetSpent,
+    /// A `#(command)`'s output, which comes from outside flummux, would be
+    /// written into a `#[STYLE]`.
+    #[error("#(…) output is text, which a style cannot hold")]
+    JobInStyle,
 }
 
 /// Steps that several expansions share, so that a consumer expanding a
@@ -277,14 +333,43 @@ impl Format {
         scope: Scope,
         command: &'static str,
     ) -> Result<Format, FormatError> {
+        let rules = Rules {
+            scope,
+            command,
+            status: false,
+        };
+        Format::parse_with(text, rules)
+    }
+
+    /// Parses `text` as the status format of the option `option`: a format
+    /// for panes in which `%` starts a time conversion.
+    pub(crate) fn parse_status(text: &str, option: &'static str) -> Result<Format, FormatError> {
+        let rules = Rules {
+            scope: Scope::Pane,
+            command: option,
+            status: true,
+        };
+        Format::parse_with(text, rules)
+    }
+
+    /// Parses `text` under `rules`.
+    fn parse_with(text: &str, rules: Rules) -> Result<Format, FormatError> {
         if text.len() > MAX_FORMAT_BYTES {
             return Err(FormatError::TooLong(text.len()));
         }
-        let nodes = parse::parse_nodes(text, Rules { scope, command }, 0)?;
+        let nodes = parse::parse_nodes(text, rules, 0)?;
         Ok(Format {
             source: text.to_owned(),
             nodes,
         })
+    }
+
+    /// The command of every `#(command)` in the format, in order, repeats
+    /// included.
+    pub(crate) fn commands(&self) -> Vec<&str> {
+        let mut commands = Vec::new();
+        parse::commands(&self.nodes, &mut commands);
+        commands
     }
 
     /// The text the format was parsed from.
@@ -362,5 +447,7 @@ impl Format {
     }
 }
 
+#[cfg(test)]
+mod status_tests;
 #[cfg(test)]
 mod tests;

@@ -130,6 +130,7 @@ mod tests {
 
     use super::*;
     use crate::render::tests::snapshot;
+    use crate::testing::row_text;
 
     const BLUE: Color = Color::Indexed(4);
     const RED: Color = Color::Indexed(1);
@@ -150,16 +151,6 @@ mod tests {
         (0..grid.size.rows)
             .flat_map(|row| (0..cols).map(move |col| (col, row)))
             .filter(|&(col, row)| keep(&grid.cells[usize::from(row * cols + col)]))
-            .collect()
-    }
-
-    /// The text of `row` of `grid`.
-    fn row_text(grid: &Grid, row: u16) -> String {
-        let cols = usize::from(grid.size.cols);
-        let start = usize::from(row) * cols;
-        grid.cells[start..start + cols]
-            .iter()
-            .map(|c| c.ch)
             .collect()
     }
 

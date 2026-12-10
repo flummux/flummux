@@ -602,6 +602,21 @@ fn a_message_of_combining_marks_is_laid_out_from_a_bounded_prefix() {
 }
 
 #[test]
+fn a_line_wider_than_a_terminal_keeps_its_start() {
+    let text = format!("{}e\u{301}世{}", "a".repeat(510), "b".repeat(100));
+    let cells = line_cells(&text, 700);
+    assert_eq!(cells.len(), 700);
+    let chars: String = cells.iter().map(|c| c.ch).collect();
+    assert!(chars.starts_with(&"a".repeat(510)), "{chars}");
+    assert_eq!(cells[510].zerowidth.len(), 1, "the mark stays on its e");
+    assert_eq!(cells[511].ch, '世');
+    assert_eq!(cells[512].width, CellWidth::WideSpacer);
+    assert_eq!(cells[513..613], line_cells(&"b".repeat(100), 100)[..]);
+    assert!(cells[613..].iter().all(|c| *c == Cell::blank()));
+    assert_eq!(line_cells(&"c".repeat(1000), 600).len(), 600);
+}
+
+#[test]
 fn the_screen_reads_the_title() {
     let (s, _) = screen(10, 3, b"\x1b]2;vim notes\x07");
     assert_eq!(s.title(), "vim notes");

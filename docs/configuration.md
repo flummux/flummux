@@ -83,6 +83,17 @@ aggressive-resize = true             # must be true
 mode-keys = "emacs"                  # emacs | vi: copy mode's key table
 mode-style = "bg=yellow,fg=black"    # the selection in copy mode
 word-separators = "!\"#$%&'()*+,-./:;<=>?@[\\]^`{|}~"  # what ends a word in copy mode
+status = "on"                        # on | off
+status-position = "bottom"           # top | bottom
+status-interval = 15                 # seconds between ticks; 0 ticks once
+status-style = "bg=green,fg=black"
+status-left = "[#S] "
+status-left-length = 10
+status-right = '#{?pane_title,"#{=21:pane_title}" ,}%H:%M %d-%b-%y'
+status-right-length = 40
+window-status-format = "#I:#W#{?window_flags,#{window_flags}, }"
+window-status-current-format = "#I:#W#{?window_flags,#{window_flags}, }"
+window-status-separator = " "
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -471,7 +482,7 @@ a command line:
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
 | `copy-mode [-eu] [-t PANE]` | Put `PANE`, or the active pane, in copy mode: see [Copy mode](#copy-mode). On a pane already in copy mode it keeps its cursor, its selection and whether it ends at the bottom; `-u` then moves a page up. With `-e`, a copy mode it starts ends when scrolling down brings the view back to the bottom |
 | `paste-buffer [-dpr] [-b NAME] [-s SEP] [-t PANE]` (`pasteb`) | Type the paste buffer `NAME`, or the newest automatic buffer, into `PANE` or the active pane, each linefeed as a carriage return. `-s` types each linefeed as `SEP` instead, and `-r` as a linefeed; the two cannot be combined. `-p` makes it a bracketed paste when the pane's program asked for one. `-d` deletes the buffer once its text is queued for the pane, as typing is, so the text is lost if the pane closes before its program reads it. With no buffer and no `-b`, it does nothing |
-| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. A failure shows on the bottom row, which is drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on a client attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
+| `choose-tree [-s\|-w] [-Z] [-N] [-F FORMAT] [TEMPLATE]` | Open a tree of every session, its windows and their panes, in `list-panes -a` order, over the whole screen of the client but the status bar's row, which stays in sight. Each line is a shortcut label, tree glyphs (ASCII under `pane-border-lines = "simple"`), `+ ` for a folded item or `- ` for an unfolded one, the item's name (session name, window index, pane index), `: ` and `FORMAT` expanded against the line's own session, window or pane; a variable the line cannot answer expands to nothing, and a line whose format fails shows the error. `FORMAT` defaults to `#{?pane_format,#{pane_current_command}#{?pane_active,*,}#{?pane_title, "#{pane_title}",},#{?window_format,#{window_name}#{window_flags},#{session_windows} windows#{?session_attached, (attached),}}}`, so lines read `work: 3 windows (attached)`, `1: vim*` and `0: zsh*`. `-s` starts with every session folded, `-w` with every window folded; with neither, everything is unfolded. The tree opens on the client's active pane, or on the nearest line that shows it, and follows sessions, windows and panes as they change: a line is drawn again whenever what `list-sessions`, `list-windows` or `list-panes` would print for it changes, except `pane_current_command`, which is read only when the tree is drawn again for another reason. Keys, typed without the prefix: Up, `k`, `C-p` and Down, `j`, `C-n` move one line, wrapping at the ends; PageUp and PageDown move a screen; Home or `g` and End or `G` go to the first and last line; Right, `l` or `+` unfolds; Left, `h` or `-` folds, or moves to the parent; `M-+` unfolds everything and `M--` folds to the sessions; Enter chooses; `0` to `9` and `M-a` to `M-z` choose the line labelled with them, and do nothing while that line is scrolled off the screen; `q`, Escape and `C-g` close the tree. Every other key typed without the prefix, a `[root-bindings]` key included, does nothing, and a paste or mouse event is swallowed. The prefix and key tables work as anywhere: `C-b d` detaches. Choosing closes the tree. Without `TEMPLATE` it takes the client to the item: its session, then its window, then its pane. With one, the first `%%` and every `%1` in `TEMPLATE` become the item's id (`$N`, `@N` or `%N`), and the command line runs as if the client had typed it: `choose-tree "kill-pane -t '%%'"`. `TEMPLATE` is checked when it is parsed, and must not be a read, rename without a name or open `choose-tree` with a template of its own. A failure shows on the status bar's row, or with the bar off on the bottom row, drawn over the tree. `-Z` and `-N` are accepted and do nothing, so tmux's `choose-tree -Zs` works. A screen smaller than 12 columns or 3 rows, not counting the bar's row, closes the tree with `the screen is too small for choose-tree`. A tree that cannot wait behind the boxes already open, because eight of them wait for an answer, closes with `too many boxes are waiting for choose-tree`. From the command line it shows on a client attached to the current session (see "The command line"), and `-F` prints nothing. Bound to `s` (`-s`) and `w` (`-w`) by default |
 
 None of the five from `kill-session` to `kill-server` has a key by default;
 bind them with `[bindings]`. The five from `list-sessions` to
@@ -659,7 +670,7 @@ Differences from tmux:
 ### Formats
 
 A format is text with variables in it, in the language of tmux's formats. It
-is used in three places:
+is used in these places:
 
 - `-F FORMAT` sets the line `list-sessions`, `list-windows` and `list-panes`
   print for each row; each row's line ends with a newline.
@@ -667,6 +678,8 @@ is used in three places:
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
   tree, expanded against that line's session, window or pane.
+- The five format options of the [status bar](#status-bar) are [status
+  formats](#status-formats), which add time conversions and commands.
 
 `#{name}` is the row's value of the variable `name`. The rest is printed as it
 is. So `flummux list-panes -F '#{pane_id} #{pane_current_command}'` prints
@@ -701,8 +714,10 @@ active pane is, such as `work:1.0`.
 | `pane_dead` | `1` for a dead pane (see `remain-on-exit`), else `0` |
 | `pane_dead_status` | The exit status of a dead pane's program; empty otherwise |
 | `pane_dead_signal` | The signal that killed a dead pane's program; empty otherwise |
+| `host` | The name of the host the server runs on, as `uname -n` prints it |
+| `host_short` | `host` up to its first `.` |
 
-Seven variables have tmux's one-letter aliases:
+Nine variables have tmux's one-letter aliases:
 
 | Alias | Variable |
 |---|---|
@@ -713,6 +728,8 @@ Seven variables have tmux's one-letter aliases:
 | `#S` | `session_name` |
 | `#T` | `pane_title` |
 | `#W` | `window_name` |
+| `#H` | `host` |
+| `#h` | `host_short` |
 
 Every listing has the session variables. `list-windows` and `list-panes` also
 have the window variables, and only `list-panes` and `display-message` have the
@@ -771,6 +788,14 @@ format: REASON` if its value does not read as one. Inside `E:`, a variable the
 row does not have is empty: `list-sessions -F '#{E:@where}'` leaves the pane
 variables of `where` out. `E:` nests at most 8 deep, so an option that expands
 itself fails with `E: expansions nested more than 8 deep` instead of looping.
+
+**Cutting and padding.** `#{=N:NAME}` is the first `N` cells of the value of
+`NAME`, a variable's full name or a user option's `@name`, and `#{=-N:NAME}`
+its last `N` cells; a wide character that would cross the limit is left out.
+`#{pN:NAME}` pads the value with spaces on the right to at least `N` cells, and
+`#{p-N:NAME}` on the left, as tmux 3.8 does. `N` is 1 to 65535, else `a width
+is 1 to 65535: #{=0:pane_title}`. `#{=21:pane_title}` keeps a long title from
+crowding the status bar.
 
 A value is never read as a format or a style. A pane's title that holds
 `#[fg=red]` or `#{pane_id}` is printed, or shown, as it is, and it cannot
@@ -848,16 +873,94 @@ takes about 0.4 ms (Apple M2, release build).
   `E: expands only user options, such as #{E:@name}: #{E:pane_title}`.
 - Comparisons compare text only; tmux's numeric comparison (`#{e|<|:…}`) is not
   built.
-- The other modifiers (`#{=10:…}`, `#{p10:…}`, `#{t:…}`, `#{m:…}`,
-  `#{e|…|:…}`, `#{s/…/…/:…}`, `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`,
-  `q:`, `b:`, `d:`, `n:`, `w:` and `;` chains), commands (`#(…)`) and the
-  host name (`#H`, `#h`) are not built. Each is an error that names it, such as
-  `not supported in a format: #{=5:pane_title}`.
+- The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`, `#{s/…/…/:…}`,
+  `#{T:…}`, the `S:`, `W:` and `P:` loops, `l:`, `q:`, `b:`, `d:`, `n:`, `w:`
+  and `;` chains), the marker form `#{=/N/…:…}`, `=N:` and `pN:` on anything
+  but a variable's full name or a user option and commands (`#(…)`) outside
+  the [status formats](#status-formats) are not built. Each is an error that
+  names it, such as `not supported in a format: #{t:session_name}`.
 - The default lines leave out tmux's conditional parts, such as
   ` (attached)` and ` (active)`: the session line counts attached clients,
   and `-F` with `#{pane_active}` marks the active pane.
 - `pane_title` is empty until the pane's program sets a title. tmux starts it as
   the host name.
+
+#### Status formats
+
+`status-left`, `status-right`, `window-status-format`,
+`window-status-current-format` and `window-status-separator` are status
+formats: formats with every variable of a pane, and two additions, as tmux
+passes these options through strftime(3) and runs their commands.
+
+**Time conversions.** In a status format's own text, `%` starts a time
+conversion: `%%` is a `%`, and `%a %A %b %B %d %D %e %F %h %H %I %j %k %l %m
+%M %p %R %s %S %T %u %w %y %Y %z %Z` are those of strftime(3), with English
+names whatever the locale. Any other `%x` is a config error, `unknown time
+conversion %x: write %% for a %`, and so is a format that ends in a lone `%`.
+In every other format `%` is plain text, and so is a `%` in a user option
+that a status format expands with `E:`.
+
+Conversions read the local time of the bar's latest tick (every
+`status-interval` seconds), in the system's time zone: `TZ` if it is set in
+the server's environment, else the system's own.
+
+**Commands.** `#(command)` inserts the last line printed by the latest run of
+`command` (see [Commands in the status bar](#commands-in-the-status-bar)). The
+command is the text up to the matching `)`, parentheses nesting, run as it is
+written: it is not expanded as a format or converted, and it may not hold a
+`#` (`a #(command) is run as written and cannot hold a #: #(…)`). As in tmux,
+a quoted `)` still ends the command. Unlike tmux, the commas and braces of a
+command inside a `#{…}` belong to the command: `#{?pane_active,#(printf
+a,b),}` runs `printf a,b`. `#()` is `a
+#() needs a command`, and a `#(` with no `)` is `unclosed #( in format`. The
+five status formats hold at most 16 different commands together (`at most 16
+#() commands in the status formats`, at the option where the 17th appears). A
+command's output is text, like any value: it is never read as a format or a
+style, so a `#(…)` inside a `#[…]` fails to load, `#(…) output is text, which
+a style cannot hold: #(command)`, and never runs. In every other format `#(`
+stays `not supported in a format: #(`.
+
+**Status line words.** tmux's status line style words (`align=`, `fill=`,
+`list=`, `range=`, `norange`, `nolist`, `push-default` and `pop-default`) are
+not built. In a style they are an error that says so: `invalid style in
+format: align=right is not supported`.
+
+A status format's error is a config error at its option: `[options]
+status-left: unknown time conversion %Q: write %% for a %`.
+
+#### Commands in the status bar
+
+Each tick of the [status bar](#status-bar) starts every `#()` command of the
+status formats that is not still running from an earlier tick. A command runs
+with `/bin/sh -c`, in the server's working directory and environment plus
+`FLUMMUX` (as in panes; there is no `FLUMMUX_PANE`), with its input and its
+errors on `/dev/null`, in a process group of its own, without holding up the
+server. Its output is read up to 64 KiB. The last line is kept: a final
+newline ends it, and a final line without one counts once the output ends. At
+most 1,024 bytes of it are kept, cut at a character boundary, with invalid
+UTF-8 replaced. A run that has not ended 10 s after it started, or that has
+printed 64 KiB, has its process group killed at once, and the complete lines it
+printed count; a process that left the group is not killed. Until a command's
+first run ends it inserts nothing, and a run that printed no line keeps the
+output of the run before it. A run whose command a reload dropped goes on to
+its end, and its line is ignored, even if a later reload names the command
+again; until then its command does not start again, and it counts toward the
+16 runs that can go on at once.
+A command that a tick cannot start because 16 runs are going on starts as
+soon as it can, even with `status-interval = 0`: when one of them ends, if
+the bar is still on and a client attached, or else when a client attaches or
+a reload turns the bar back on.
+
+```toml
+[options]
+status-interval = 5
+status-right = "#(uptime | sed 's/.*load/load/') "
+```
+
+Differences from tmux: the command is run as written, where tmux first expands
+it as a format, so a program that sets its pane's title cannot put text in a
+command. Its output is not read for styles. Before its first run it shows
+nothing, where tmux shows a placeholder.
 
 ### Capturing a pane
 
@@ -1123,6 +1226,14 @@ for at least 1 ms, as with `mouse`.
 | `mode-keys` | `"emacs"` (the default) or `"vi"`: which table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from, and whether the cursor may rest one cell past a line's end (emacs) or on its last character (vi). Any other value is an error naming both. See [Copy mode](#copy-mode) |
 | `mode-style` | The style of the selection in copy mode (default `"bg=yellow,fg=black"`): its colours and attributes replace the cells' own. An invalid style is an error naming `mode-style` |
 | `word-separators` | The characters that end a word for copy mode's word movements, besides blanks (default tmux's, ``!"#$%&'()*+,-./:;<=>?@[\]^`{\|}~``); at most 256 bytes |
+| `status` | `"on"` shows the [status bar](#status-bar), `"off"` hides it. tmux's `2` to `5` are not supported |
+| `status-position` | `"bottom"` or `"top"`: the terminal row the bar takes |
+| `status-interval` | Seconds between the bar's ticks, `0` to `86400`; `0` ticks once |
+| `status-style` | The bar's style (see [Styles](#styles)) |
+| `status-left`, `status-right` | Status formats drawn at the bar's left and right |
+| `status-left-length`, `status-right-length` | The most cells `status-left` and `status-right` take, `0` to `32767` |
+| `window-status-format`, `window-status-current-format` | Status formats of a window's entry in the bar's window list; the session's active window uses the second |
+| `window-status-separator` | Status format drawn between two entries of the window list |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1227,6 +1338,94 @@ reload replaces the table whole.
 accent = "#89b4fa"
 where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 ```
+
+### Status bar
+
+With `status = "on"`, every attached client shows a status bar on one row of
+its terminal: the last (`status-position = "bottom"`) or the first (`"top"`).
+The panes are laid out in the rest. A session is sized from its attached
+clients' terminals less that row, as `window-size` says, so a program in a
+full-window pane on an 80×24 terminal sees 80×23. A client whose terminal has 1 row shows no
+bar and keeps the row for the window. With `status = "off"` the panes have the
+whole terminal.
+
+The bar's row holds, left to right:
+
+- `status-left`, cut to `status-left-length` cells (or the terminal's width);
+- the window list, in the columns between the two sides;
+- `status-right`, cut to `status-right-length` cells (or the columns the left
+  leaves), ending at the last column.
+
+Every cell the three leave is a space in `status-style`. Each part's text
+starts in `status-style`, and `#[default]` in it returns to that style.
+
+The window list has one entry per window of the session, by index: the
+session's active window expanded from `window-status-current-format`, every
+other from `window-status-format`, with `window-status-separator` between two
+entries. When the list is wider than its columns, it is shifted just far
+enough to keep the current window's entry in view, and a `<` takes the list's
+first cell when entries are hidden on the left, a `>` its last cell when they
+are hidden on the right. A wide character cut at the edge of a part or of the
+list shows as a space.
+
+`status-left` and `status-right` are expanded against the active pane of the
+session's active window, each window's entry against that window's active
+pane, and the separator against the session's active pane, so every
+[format variable](#formats) is available. All clients of a session see the
+same bar, each laid out at its own width. The five format options are
+[status formats](#status-formats).
+
+A part whose expansion fails (past a bound, or an `E:` of a user option that is
+not a format) shows the error's text instead, in `status-style`. The parts of
+one bar share 65,536 steps; past them, the parts left show `format expansions
+take more steps together than their budget`.
+
+**When it is drawn.** The bar is expanded again, and drawn if it changed,
+whenever a command has run, a `#()` command has finished, the local time has
+been read, the config has been reloaded, or the session is redrawn anyway (a
+shown pane prints, a client resizes). Besides, while the bar is on and a client
+is attached, the server ticks: at once when the first client attaches or the
+config is reloaded, then every `status-interval` seconds (`0`: the first tick
+only). Each tick reads the local time and starts the
+[`#()` commands](#commands-in-the-status-bar). A change that redraws nothing,
+such as a pane of a hidden window setting its title, shows at the next tick at
+the latest.
+
+**Messages.** While the bar is on, a message (`display-message`, an error of a
+key binding, a reload's result) shows on the bar's row, over the bar, as in
+tmux. Floating boxes are centred on the whole terminal, the bar included;
+`choose-tree`'s tree fills the rest of it and leaves the bar in sight.
+
+**Mouse.** With [`mouse = true`](#mouse) and the bar at the top, pointer
+positions are moved up a row, so clicks, drags and the wheel hit what is drawn
+under the pointer. A press, a motion or the wheel on the bar's row does
+nothing, and a press there ends any drag. A drag or a release on the bar's row
+is acted on at the nearest window row, so a border drag or a program's grab
+ends normally.
+
+**Reloading.** A reload applies every status option at once. Turning the bar
+on or off, or moving it, refits every session with an attached client (its
+panes are told their new size) and redraws every client in full. It restarts
+the ticks and forgets the output of `#()` commands no format names any more.
+
+**Agents** see nothing of the bar: it is drawn in clients' frames only, and
+no command or tool reads or changes it. Only the config file sets the status
+options, and an agent's `source-file` always asks a person first (see
+[Agent policy](#agent-policy)), so no agent can put a `#()` in the bar.
+
+**Differences from tmux.**
+
+- `status` is `"on"` or `"off"`; the extra rows of `2` to `5` and
+  `status-format` are not built, nor are `status-justify` and the
+  `status-left-style`, `status-right-style` and `window-status-*-style`
+  options. Style an entry with `#[…]` in its format.
+- The current window's entry is not underlined by default (tmux sets
+  `window-status-current-style` to `underscore`).
+- The default `status-right` shows the pane's title, in quotes, only when the
+  pane's program has set one; tmux starts a title as the host name and also
+  shows a marker from `window_bigger`, which flummux does not have.
+- Clicking the bar does nothing; tmux selects the window clicked.
+- Window bell and activity flags (`#`, `!`, `~`) are not built.
 
 ## Paste buffers and the clipboard
 
@@ -1626,7 +1825,6 @@ sends nothing.
 
 ## Not supported yet
 
-- Status-bar options (the features are not built)
 - In copy mode: search and jumps (`search-*`, `jump-*`), mouse selection,
   marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
   `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
@@ -1634,6 +1832,7 @@ sends nothing.
   `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`, `copy-mode-match-style`,
   `copy-mode-mark-style`, line numbers and the position indicator's format.
   A resize does not reflow the copy
+- The status bar options [listed under it](#status-bar) as not built
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC

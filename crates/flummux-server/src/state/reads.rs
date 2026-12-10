@@ -202,6 +202,23 @@ impl State {
         Ok(())
     }
 
+    /// One row per window of `session`, by index: the window's active
+    /// pane, with the costly `fields` filled in. None when the session does
+    /// not exist.
+    pub(super) fn status_rows(&self, session: SessionId, fields: PaneFields) -> Vec<PaneRow> {
+        let Some(session) = self.sessions.get(&session) else {
+            return Vec::new();
+        };
+        let row = session_row(session, &self.attached_counts());
+        let base = self.config.windows.pane_base_index;
+        by_index(session)
+            .flat_map(|window| {
+                let window_row = window_row(&row, session, window);
+                pane_rows(&window_row, window, base, fields, Some(window.active))
+            })
+            .collect()
+    }
+
     /// Whether `session` exists.
     ///
     /// # Errors

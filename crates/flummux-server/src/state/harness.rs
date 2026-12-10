@@ -18,9 +18,9 @@ use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
     Foreground, ManualClock, Receivers, Spawned, cannot_start, config_from, fake_state_running,
-    test_config,
+    row_text, test_config,
 };
-use flummux_config::{Config, InputMode, Options, WindowSize};
+use flummux_config::{Config, InputMode, Options, Status, WindowSize};
 
 /// The working directory sessions are created in.
 pub(super) const CWD: &str = "/work";
@@ -106,9 +106,26 @@ impl Harness {
         held.remove(0)
     }
 
-    /// A harness whose `[options]` table `edit` has changed from the defaults.
+    /// A harness whose `[options]` table `edit` has changed from the
+    /// defaults with the status bar off.
     pub(super) fn with_options(edit: impl FnOnce(&mut Options)) -> Harness {
         Harness::configured(options_config(edit), INPUT_BACKLOG)
+    }
+
+    /// Client 1 (80x24) attached to a new session `a`, settled, run by the
+    /// built-in configuration (the status bar on) with `edit` applied. The
+    /// receiver is client 1's outbox.
+    pub(super) fn viewing_config(edit: impl FnOnce(&mut Config)) -> (Harness, OutboxReceiver) {
+        let mut config = Config::default();
+        edit(&mut config);
+        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
+        Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    /// Like [`Harness::viewing_config`], with `edit` applied to the
+    /// `[options]` table.
+    pub(super) fn viewing_options(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
+        Harness::viewing_config(|config| edit(&mut config.options))
     }
 
     pub(super) fn safe() -> Harness {
@@ -253,7 +270,7 @@ impl Harness {
     }
 
     /// Like [`Harness::viewing`], with the `[options]` table `edit` has
-    /// changed from the defaults.
+    /// changed from the defaults with the status bar off.
     pub(super) fn viewing_with_options(
         edit: impl FnOnce(&mut Options),
     ) -> (Harness, OutboxReceiver) {
@@ -377,6 +394,17 @@ impl Harness {
         let cols = usize::from(snapshot.size.cols);
         let row: String = snapshot.cells[..cols].iter().map(|c| c.ch).collect();
         row.trim_end().to_owned()
+    }
+
+    /// Renders what is dirty, then gives the characters of row `row` of
+    /// client `n`'s last frame.
+    pub(super) fn frame_row(&mut self, n: u64, row: u16) -> String {
+        self.state.render_dirty();
+        let frame = self.state.clients[&ClientId(n)]
+            .last_frame
+            .as_ref()
+            .unwrap();
+        row_text(frame, row)
     }
 
     /// The live pane `%n`.
@@ -616,10 +644,11 @@ pub(super) fn asked(result: Result<Outcome, CommandError>) -> Ask {
 }
 
 /// Client 1 (80x24) viewing session `a` (`$0`, holding `%0`) under
-/// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`. The
-/// receiver is client 1's outbox.
+/// `remain-on-exit = "{mode}"` and the `[agents]` lines `agents`, with the
+/// status bar off. The receiver is client 1's outbox.
 pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxReceiver) {
-    let toml = format!("[options]\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n");
+    let toml =
+        format!("[options]\nstatus = \"off\"\nremain-on-exit = \"{mode}\"\n[agents]\n{agents}\n");
     Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
 }
 
@@ -734,9 +763,11 @@ pub(super) fn agent(n: u64) -> Actor {
     }
 }
 
-/// The built-in configuration with the `[options]` table `edit` has changed.
+/// The built-in configuration with the status bar off and the `[options]`
+/// table `edit` has changed.
 fn options_config(edit: impl FnOnce(&mut Options)) -> ServerConfig {
     let mut config = Config::default();
+    config.options.status = Status::Off;
     edit(&mut config.options);
     ServerConfig::resolve(&config, Some("/bin/sh")).unwrap()
 }
