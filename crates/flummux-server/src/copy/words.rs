@@ -63,7 +63,7 @@ impl CopyMode {
         let from = self.cursor;
         let to = if to_end {
             let next = match ctx.keys {
-                ModeKeys::Vi => self.step(from, true),
+                ModeKeys::Vi => self.step_char(from),
                 ModeKeys::Emacs => Some(from),
             };
             let Some(next) = next else {
@@ -106,14 +106,34 @@ impl CopyMode {
     }
 
     /// The place after `pos`, or `pos` at the copy's end: where an emacs
-    /// selection that ends on `pos`'s cell stops.
+    /// selection that ends on `pos`'s cell stops. A line's end place has no
+    /// cell, so a selection ending there stops there.
     pub(super) fn after(&self, pos: Pos) -> Pos {
+        if self.at_line_end(pos) {
+            return pos;
+        }
         self.step(pos, true).unwrap_or(pos)
+    }
+
+    /// Whether `pos` is past the last cell of a line that does not wrap.
+    fn at_line_end(&self, pos: Pos) -> bool {
+        !self.lines.wraps(pos.line) && pos.col >= self.row_len(pos.line)
     }
 
     /// How many cells line `line` has.
     fn row_len(&self, line: usize) -> u16 {
         u16::try_from(self.lines.cells(line).len()).unwrap_or(u16::MAX)
+    }
+
+    /// The place after `pos` going forward, past the right half of a wide
+    /// character, if the copy goes on.
+    fn step_char(&self, pos: Pos) -> Option<Pos> {
+        let next = self.step(pos, true)?;
+        let cells = self.lines.cells(next.line);
+        match cells.get(usize::from(next.col)) {
+            Some(cell) if cell.width == CellWidth::WideSpacer => self.step(next, true),
+            _ => Some(next),
+        }
     }
 
     /// The place after `pos` (`forward`) or before it, if the copy goes on.
@@ -146,12 +166,16 @@ impl CopyMode {
     }
 
     /// The furthest place from `pos`, going `forward` or back, in the run
-    /// under `pos`, never past a line's last cell.
+    /// under `pos`, never past a line's last cell, and nothing from a line's
+    /// end place.
     fn run_edge(&self, pos: Pos, classes: Classes<'_>, forward: bool) -> Pos {
+        if self.at_line_end(pos) {
+            return pos;
+        }
         let class = self.class_at(pos, classes);
         let mut edge = pos;
         while let Some(next) = self.step(edge, forward) {
-            if next.col >= self.row_len(next.line) || self.class_at(next, classes) != class {
+            if self.at_line_end(next) || self.class_at(next, classes) != class {
                 break;
             }
             edge = next;
@@ -291,5 +315,28 @@ mod tests {
         let forward = stops(b"end", 0, Motion::NextWord, ModeKeys::Vi, 4);
         assert!(forward.iter().all(|&col| col < 20), "{forward:?}");
         assert_eq!(stops(b"end", 0, Motion::PreviousWord, ModeKeys::Vi, 1), [0]);
+    }
+
+    #[test]
+    fn select_word_at_a_line_end_selects_nothing_of_the_next_line() {
+        let mut c = copy_of(4, 3, 10, b"abcd\r\n  xy");
+        let emacs = ctx(3, ModeKeys::Emacs);
+        c.motion(Motion::HistoryTop, &emacs);
+        c.motion(Motion::EndOfLine, &emacs);
+        assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
+        let words = Classes::Words(crate::copy::tests::SEPARATORS);
+        assert_eq!(c.run_at(c.cursor(), words), (c.cursor(), c.cursor()));
+        c.select_word(&emacs);
+        assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
+        assert_eq!(c.selection_text(ModeKeys::Emacs, usize::MAX), "");
+    }
+
+    #[test]
+    fn vi_next_word_end_moves_off_a_wide_character() {
+        let e = Motion::NextWordEnd;
+        assert_eq!(stops("中 cat".as_bytes(), 0, e, ModeKeys::Vi, 1), [5]);
+        assert_eq!(stops("中中 x".as_bytes(), 0, e, ModeKeys::Vi, 1), [2]);
+        assert_eq!(stops("a 中中".as_bytes(), 0, e, ModeKeys::Vi, 1), [4]);
+        assert_eq!(stops("中 cat".as_bytes(), 0, e, ModeKeys::Emacs, 1), [2]);
     }
 }

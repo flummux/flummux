@@ -126,7 +126,9 @@ impl Scan {
 impl CopyMode {
     /// Walks `scan` on until a match, its end, or, after its first piece, a
     /// spent `budget`, which each piece costs [`Piece::cost`]. Wraps to the other end with
-    /// `wrap`.
+    /// `wrap`. A walk that already wrapped is over when `wrap` is off: it
+    /// wrapped only after reading every row past its origin, so a fresh walk
+    /// without `wrap` would find nothing either.
     pub(super) fn run_scan(
         &self,
         mut scan: Scan,
@@ -137,6 +139,9 @@ impl CopyMode {
         let lines = self.lines.len();
         let mut first = true;
         loop {
+            if scan.wrapped && !wrap {
+                return Step::Absent;
+            }
             let Some(rows) = scan.piece_rows(lines) else {
                 if scan.wrapped || !wrap {
                     return Step::Absent;

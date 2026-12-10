@@ -59,6 +59,18 @@ fn an_unbound_key_in_a_copy_base_is_dropped() {
 }
 
 #[test]
+fn an_unbound_key_in_a_copy_base_is_still_a_use() {
+    let keys = keys();
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"z", t0(), &keys), []);
+    assert!(d.take_use());
+    let mut d = in_vi();
+    assert_eq!(d.feed(b"\x1b[1", t0(), &keys), []);
+    assert_eq!(d.expire(ms(20), &keys), []);
+    assert!(!d.take_use(), "a key cut off is not a use");
+}
+
+#[test]
 fn the_prefix_still_wins_in_a_copy_base() {
     assert_eq!(in_vi().feed(b"\x02c", t0(), &keys()), [key("c")]);
 }
