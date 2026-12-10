@@ -177,12 +177,16 @@ impl State {
         }
     }
 
-    /// What a rename, a message, a reload or a key table switch carries: the
-    /// text it sets, shows, reads or names.
+    /// What a rename (of a session, a window or a buffer), a message, a
+    /// reload or a key table switch carries: the text it sets, shows, reads
+    /// or names.
     fn named_text(&self, cmd: &Command) -> String {
         match cmd {
             Command::RenameSession { name, .. } | Command::RenameWindow { name, .. } => {
                 format!(" to {}", quoted(name))
+            }
+            Command::RenameBuffer { name, new_name, .. } => {
+                self.buffer_rename(name.as_deref(), new_name)
             }
             Command::DisplayMessage { text, .. } => format!(": {}", quoted(text.source())),
             Command::ChooseTree { options, .. } => options
@@ -193,6 +197,29 @@ impl State {
             Command::SwitchClient { table, .. } => format!(" to key table {}", quoted(table)),
             _ => String::new(),
         }
+    }
+
+    /// The buffer a rename of `name` to `new_name` uses and the name it
+    /// gives it, and the buffer it replaces when another one already has
+    /// that name.
+    fn buffer_rename(&self, name: Option<&str>, new_name: &str) -> String {
+        let renamed = self.buffers.serial(name);
+        let replaced = self
+            .buffers
+            .serial(Some(new_name))
+            .filter(|serial| Some(*serial) != renamed);
+        let replaces = match replaced {
+            Some(_) => format!(
+                ", and replaces the buffer already called {}",
+                quoted(new_name)
+            ),
+            None => String::new(),
+        };
+        format!(
+            " {}: renames it to {}{replaces}",
+            which_buffer(name),
+            quoted(new_name)
+        )
     }
 
     /// The window a selection of `target` picks, in words.
@@ -311,7 +338,7 @@ fn repeat_flag(count: u32) -> String {
     }
 }
 
-/// What a set, rename or delete of a paste buffer carries, in words: the
+/// What a set or delete of a paste buffer carries, in words: the
 /// buffer it uses and the text it writes; `None` for any other command.
 fn buffer_detail(cmd: &Command) -> Option<String> {
     let which = |name: &Option<String>| which_buffer(name.as_deref());
@@ -334,9 +361,6 @@ fn buffer_detail(cmd: &Command) -> Option<String> {
                 ""
             };
             format!("{set}{copies}")
-        }
-        Command::RenameBuffer { name, new_name, .. } => {
-            format!(" {}: renames it to {}", which(name), quoted(new_name))
         }
         Command::DeleteBuffer { name, .. } => format!(" {}", which(name)),
         _ => return None,
