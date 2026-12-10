@@ -329,6 +329,7 @@ impl State {
         }
         self.status.stale = true;
         self.settle_closed_panes();
+        self.end_hidden_gestures();
         result
     }
 

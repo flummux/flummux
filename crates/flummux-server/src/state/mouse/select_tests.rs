@@ -3,15 +3,16 @@
 
 use std::time::Duration;
 
-use flummux_protocol::ServerMessage;
+use flummux_protocol::{ServerMessage, Size};
 
 use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
-    respawn_restarted, row_message, side_by_side,
+    respawn_restarted, row_message, side_by_side, viewed_by_largest,
 };
+use crate::command::{Axis, WindowTarget};
 use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::ClientId;
+use crate::model::{ClientId, SessionId};
 use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
 
@@ -541,6 +542,120 @@ fn next_deadline_waits_for_the_edge_step() {
         h.state.next_deadline(),
         Some(start + Duration::from_millis(50))
     );
+}
+
+/// `select-window -l` in session `a`, as client 1.
+fn back_to_last_window(h: &mut Harness) {
+    let back = Command::SelectWindow {
+        session: SessionId(0),
+        target: WindowTarget::Last,
+    };
+    h.run(human(1), back).unwrap();
+}
+
+/// Under `window-size = "largest"`, client 2 (80x10) viewing the 80x24
+/// `%0` after `lines` lines of output, its frame taken; client 2's mouse
+/// then presses on its row `from` and drags to its row `to`. Returns
+/// client 2's outbox and `%0`'s copy-mode cursor row in its view.
+fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, OutboxReceiver, usize) {
+    let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
+    h.settle();
+    h.print_lines(0, lines);
+    h.state.render_dirty();
+    drain(&mut two);
+    h.state.mouse(ClientId(2), at(PRESS, 0, from));
+    h.state.mouse(ClientId(2), at(DRAG, 0, to));
+    let row = cursor_row(&h);
+    (h, two, row)
+}
+
+#[test]
+fn a_drag_on_the_first_row_a_panned_client_shows_scrolls_up() {
+    let (h, _two, row) = panned_drag(30, 5, 0);
+    assert_eq!(
+        row, 13,
+        "the client shows rows 14 to 23; the edge stepped up from 14"
+    );
+    assert!(h.state.next_deadline().is_some());
+}
+
+#[test]
+fn a_drag_on_the_last_row_a_panned_client_shows_scrolls_down() {
+    let (h, _two, row) = panned_drag(3, 2, 9);
+    assert_eq!(
+        row, 10,
+        "the client shows rows 0 to 9; the edge stepped down from 9"
+    );
+    assert!(h.state.next_deadline().is_some());
+}
+
+#[test]
+fn a_drag_below_a_pane_panned_out_of_sight_scrolls_down() {
+    let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
+    h.split(0, Axis::TopBottom, false);
+    h.settle();
+    h.print_lines(0, 60);
+    h.print_lines(1, 30);
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "page-up")).unwrap();
+    h.state.render_dirty();
+    drain(&mut two);
+    h.state.mouse(ClientId(2), at(PRESS, 0, 5));
+    h.human_selects(1);
+    h.state.render_dirty();
+    drain(&mut two);
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(seen, 14..24, "%0 is rows 0 to 11: none of it is shown");
+    let before = offset(&h);
+    h.state.mouse(ClientId(2), at(DRAG, 0, 0));
+    assert_eq!(offset(&h), before - 1, "window row 14 is below %0");
+    later(&mut h, 50);
+    assert_eq!(offset(&h), before - 2, "the timer keeps scrolling down");
+}
+
+/// Client 2 resized to `size` and shown the frame that follows.
+fn client_2_resized(h: &mut Harness, two: &mut OutboxReceiver, size: Size) {
+    h.resize(2, size).unwrap();
+    h.state.render_dirty();
+    drain(two);
+}
+
+/// `%0`'s copy-mode cursor row in its view.
+fn cursor_row(h: &Harness) -> usize {
+    let copy = h.pane(0).copy.as_ref().unwrap();
+    copy.cursor().line - copy.top()
+}
+
+#[test]
+fn a_view_grown_past_the_pointer_stops_the_edge_scroll_and_keeps_the_selection() {
+    let (mut h, mut two, row) = panned_drag(3, 2, 9);
+    assert_eq!(row, 10);
+    client_2_resized(&mut h, &mut two, Size::new(80, 24));
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(seen, 0..24, "the whole pane is shown: row 9 is inside it");
+    later(&mut h, 50);
+    assert_eq!(cursor_row(&h), 10, "the pointer is at no edge");
+    assert_eq!(h.state.mouse_deadline(), None);
+    h.state.mouse(ClientId(2), at(RELEASE, 0, 9));
+    let text = newest(&h).unwrap();
+    assert_eq!(text.split('\n').count(), 9, "rows 2 to 10: {text:?}");
+}
+
+#[test]
+fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
+    let (mut h, mut two, row) = panned_drag(30, 5, 0);
+    assert_eq!(row, 13);
+    client_2_resized(&mut h, &mut two, Size::new(80, 12));
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(
+        seen,
+        0..12,
+        "the pointer, on the client's row 0, is on row 0"
+    );
+    let before = cursor_row(&h);
+    later(&mut h, 50);
+    assert_eq!(cursor_row(&h), before - 1, "the edge stepped up");
+    assert!(h.state.mouse_deadline().is_some());
 }
 
 mod buttons;

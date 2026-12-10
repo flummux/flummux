@@ -387,6 +387,50 @@ fn a_stopped_search_resumes_only_where_it_stopped() {
 }
 
 #[test]
+fn a_search_stopped_after_wrapping_finds_nothing_once_wrap_is_off() {
+    let (mut c, vi) = needle_after(100);
+    let again = SearchRun {
+        repeat: true,
+        ..run("x", SearchDirection::Down)
+    };
+    assert_eq!(
+        c.search(&run("x", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped,
+        "the rows after the cursor hold no x: it wrapped, then the budget ran out"
+    );
+    let cursor = c.cursor();
+    let mut still_wrapping = c.clone();
+    let no_wrap = SearchLimits {
+        wrap: false,
+        budget: SEARCH_BUDGET,
+    };
+    assert_eq!(c.search(&again, &vi, no_wrap), SearchEnd::Absent);
+    assert_eq!(c.cursor(), cursor);
+    assert_eq!(still_wrapping.search(&again, &vi, WRAP), SearchEnd::Found);
+    assert_eq!(still_wrapping.cursor(), Pos { line: 0, col: 0 });
+}
+
+#[test]
+fn a_search_stopped_before_wrapping_goes_on_with_wrap_off() {
+    let (mut c, vi) = needle_after(100);
+    let no_wrap_tight = SearchLimits {
+        wrap: false,
+        budget: 1,
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, no_wrap_tight),
+        SearchEnd::Stopped
+    );
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    assert_eq!(c.search(&again, &vi, no_wrap_tight), SearchEnd::Found);
+    assert_eq!(c.cursor(), Pos { line: 100, col: 0 });
+}
+
+#[test]
 fn a_count_spends_one_budget() {
     let (mut c, vi) = needle_after(200);
     let tight = TIGHT;
@@ -585,14 +629,25 @@ fn a_cursor_moved_away_and_back_searches_from_itself() {
     );
 }
 
+/// A copy of 100 lines of `x` then `needle`, its cursor at the top.
+fn needle_at_top() -> (CopyMode, Ctx<'static>) {
+    let (mut c, vi) = needle_after(100);
+    c.motion(Motion::HistoryTop, &vi);
+    (c, vi)
+}
+
+/// A downward search for `text` that goes on from the last one (`n`).
+fn repeat(text: &str) -> SearchRun {
+    SearchRun {
+        repeat: true,
+        ..run(text, SearchDirection::Down)
+    }
+}
+
 #[test]
 fn a_stopped_search_moved_away_and_back_starts_afresh() {
-    let (mut c, vi) = needle_after(100);
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
     c.search(&run("needle", SearchDirection::Down), &vi, TIGHT);
     c.motion(Motion::CursorDown, &vi);
     c.motion(Motion::CursorUp, &vi);
@@ -601,6 +656,39 @@ fn a_stopped_search_moved_away_and_back_starts_afresh() {
         SearchEnd::Stopped,
         "rows 0..64 again, not on from row 64"
     );
+}
+
+#[test]
+fn swapping_the_selection_ends_twice_starts_a_stopped_search_afresh() {
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
+    c.begin_selection();
+    c.motion(Motion::CursorDown, &vi);
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped
+    );
+    c.other_end(&vi);
+    c.other_end(&vi);
+    assert_eq!(c.cursor(), Pos { line: 1, col: 0 });
+    assert_eq!(
+        c.search(&again, &vi, TIGHT),
+        SearchEnd::Stopped,
+        "rows 1..65 again"
+    );
+}
+
+#[test]
+fn swapping_ends_that_coincide_keeps_a_stopped_search_going() {
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped
+    );
+    c.begin_selection();
+    c.other_end(&vi);
+    assert_eq!(c.search(&again, &vi, TIGHT), SearchEnd::Found);
 }
 
 #[test]

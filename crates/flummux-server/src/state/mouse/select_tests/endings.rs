@@ -3,9 +3,9 @@
 //! or triple click's waiting copy is bound to.
 
 use super::{
-    DRAG, PRESS, RELEASE, act, buffers, click, copying, double_clicked_on_world, drag,
-    drag_from_row_10_to, enter, later, mouse, newest, offset, respawn_restarted, selecting_hello,
-    two_lines, with_history,
+    DRAG, PRESS, RELEASE, act, back_to_last_window, buffers, click, copying,
+    double_clicked_on_world, drag, drag_from_row_10_to, enter, later, mouse, newest, offset,
+    respawn_restarted, selecting_hello, two_lines, with_history,
 };
 use crate::command::{Command, TreeOptions};
 use crate::floating::Ending;
@@ -111,4 +111,23 @@ fn a_detach_forgets_the_clicks() {
     h.attach(1, None).unwrap();
     mouse(&mut h, PRESS, 7, 0);
     assert!(!copying(&h, 0), "a single click after attaching again");
+}
+
+#[test]
+fn a_drag_whose_pane_was_hidden_and_shown_again_copies_nothing() {
+    let (mut h, _rx) = selecting_hello();
+    h.new_window(0, true);
+    back_to_last_window(&mut h);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert_eq!(buffers(&h), 0);
+    assert!(copying(&h, 0), "the release ended nothing");
+}
+
+#[test]
+fn a_command_that_leaves_the_pane_on_show_keeps_the_drag() {
+    let (mut h, _rx) = selecting_hello();
+    h.human_selects(1);
+    mouse(&mut h, DRAG, 5, 0);
+    mouse(&mut h, RELEASE, 5, 0);
+    assert_eq!(newest(&h).as_deref(), Some("hello"));
 }

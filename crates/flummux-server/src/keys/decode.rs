@@ -363,8 +363,8 @@ impl PrefixDecoder {
     }
 
     /// Whether the client used its input since the last call: it pressed the
-    /// prefix, or its input decoded to an action that
-    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
+    /// prefix, finished a key (bound or not), or its input decoded to an
+    /// action that [`InputAction::is_use`] accepts. Bytes held undecided are no use
     /// until they decode to one, in a later read or when their deadline
     /// passes, so a focus report or pointer motion split across reads is
     /// never taken for one.
@@ -723,12 +723,14 @@ impl PrefixDecoder {
     /// there a key that does not repeat falls through to the base table, as
     /// in tmux. A key of the base table that is not bound is typed text,
     /// whatever it decoded to, when the base is the root table, and is
-    /// dropped under any other base.
+    /// dropped under any other base. Every key finished here is a use of
+    /// the client, bound or not, even one a copy-mode base drops.
     fn emit(&mut self, key: Key, out: &mut Output<'_>) {
         if matches!(self.pending, Some(Pending::Swallowed)) {
             self.end_key();
             return;
         }
+        self.activity.used = true;
         let table = self.table;
         let base = self.base;
         let typed = self.end_key();

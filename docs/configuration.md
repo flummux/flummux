@@ -587,7 +587,9 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   nothing. One search stops once it has read 2 MiB of the copy's text, so a
   key never holds the server up for long; past that it stops with
   `search for "TEXT" stopped part way: search again to go on`, and `n` goes
-  on from where it stopped.
+  on from where it stopped, unless the cursor moved since (`other-end`
+  included); a search that had already gone past the end finds nothing more
+  once `wrap-search` is off.
 - **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so do
   the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
@@ -1232,14 +1234,17 @@ show asks for it (mode 1003)) and the server acts on it:
   300 ms of the one before in the same pane. The selection is copied 300 ms
   after the last click, or at once when you press again before then, unless
   that press is the third click of a triple.
-- A drag held on the pane's top or bottom row, or beyond it, scrolls: a line
-  at once, then a line every 50 ms until the pointer leaves that row, the
-  button comes up or the copy has no more lines that way.
+- A drag held on the top or bottom row of the part of the pane your terminal
+  shows, or beyond it, scrolls: a line at once, then a line every 50 ms
+  until the pointer leaves that row, the button comes up or the copy has no
+  more lines that way. When your terminal shows none of the pane, because
+  another client moved the part it shows, the pane's own top and bottom rows
+  count.
 - A gesture belongs to whoever took its press: the program that heard a press
   hears its release, even if its pane entered copy mode meanwhile, unless the
-  pane was hidden, closed or respawned meanwhile, `mouse` was turned off or
-  the client left. A program never hears a drag or release whose press copy
-  mode took.
+  pane was hidden (even if it is shown again before the release), closed or
+  respawned meanwhile, `mouse` was turned off or the client left. A program
+  never hears a drag or release whose press copy mode took.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll
