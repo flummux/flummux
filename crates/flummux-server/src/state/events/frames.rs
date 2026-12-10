@@ -191,7 +191,15 @@ impl State {
                 continue;
             };
             let numbered = (numbers.as_slice(), picker);
-            let delivery = send_frame(id, client, (window, view), tree.as_ref(), &look, numbered, bar);
+            let delivery = send_frame(
+                id,
+                client,
+                (window, view),
+                tree.as_ref(),
+                &look,
+                numbered,
+                bar,
+            );
             if delivery == FrameDelivery::Closed {
                 self.gone.push(id);
             }

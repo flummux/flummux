@@ -7,7 +7,7 @@ use flummux_protocol::Size;
 use super::{DRAG, PRESS, RELEASE, buffers, mouse, nothing, wants_mouse};
 use crate::command::{Axis, Command, WindowTarget};
 use crate::keys::{Button, MouseKind};
-use crate::model::{ClientId, Clicks, Grab, SessionId, WindowId};
+use crate::model::{Clicks, ClientId, Grab, SessionId, WindowId};
 use crate::outbox::{self, OutboxReceiver};
 use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human};
 
