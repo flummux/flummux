@@ -418,22 +418,24 @@ impl Evaluator<'_> {
 
     /// Counts one step against the bound.
     fn step(&mut self) -> Result<(), ExpandError> {
-        self.left.steps = self
-            .left
-            .steps
-            .checked_sub(1)
-            .ok_or(ExpandError::TooManySteps)?;
-        Ok(())
+        charge(&mut self.left.steps, 1, ExpandError::TooManySteps)
     }
 
     /// Counts `bytes` written against the bound.
     fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
-        self.left.bytes = self
-            .left
-            .bytes
-            .checked_sub(bytes)
-            .ok_or(ExpandError::TooLarge)?;
+        charge(&mut self.left.bytes, bytes, ExpandError::TooLarge)
+    }
+}
+
+/// Takes `cost` from `left`, or fails with `over` and leaves nothing in
+/// `left`, so that one rule holds for steps and bytes alike.
+fn charge(left: &mut usize, cost: usize, over: ExpandError) -> Result<(), ExpandError> {
+    if let Some(rest) = left.checked_sub(cost) {
+        *left = rest;
         Ok(())
+    } else {
+        *left = 0;
+        Err(over)
     }
 }
 

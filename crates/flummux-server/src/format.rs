@@ -301,7 +301,9 @@ pub enum ExpandError {
 /// share, so that a consumer expanding a format for many rows (a listing)
 /// or many parts (a status line) bounds them together: each expansion takes
 /// its steps and bytes out of the budget, and still spends at most
-/// [`MAX_STEPS`] and writes at most [`MAX_EXPANDED_BYTES`].
+/// [`MAX_STEPS`] and writes at most [`MAX_EXPANDED_BYTES`]. An expansion
+/// that runs out of steps or of bytes leaves the budget none of them: the
+/// bytes a failed charge counts have already been written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budget {
     /// The steps the expansions may still take.

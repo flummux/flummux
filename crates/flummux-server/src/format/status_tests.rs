@@ -324,6 +324,17 @@ fn expansions_that_share_bytes_are_bounded_together() {
 }
 
 #[test]
+fn bytes_a_failed_expansion_wrote_leave_nothing_to_spend() {
+    let user = UserOptions::default();
+    let mut shared = Budget::new(MAX_STEPS).with_bytes(100_000);
+    let (_, results) = thrice("#{p40000:@unset}", &user, &mut shared);
+    assert_eq!(results[2], Err(ExpandError::BytesSpent));
+    let (out, after) = thrice("#S", &user, &mut shared);
+    assert_eq!(after, [const { Err(ExpandError::BytesSpent) }; 3]);
+    assert_eq!(out, "");
+}
+
+#[test]
 fn an_expansion_over_its_own_bytes_is_too_large_while_shared_bytes_remain() {
     let format = Format::parse("#{p40000:@unset}#{p40000:@unset}", Scope::Pane, "x").unwrap();
     let (row, user) = (sample(), UserOptions::default());
