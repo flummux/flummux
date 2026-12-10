@@ -514,6 +514,18 @@ pub(crate) struct Selecting {
     pub(crate) from: (u16, u16),
     /// Whether a drag has started the selection.
     pub(crate) started: bool,
+    /// The scrolling while the drag rests on the pane's top or bottom row.
+    pub(crate) edge: Option<EdgeScroll>,
+}
+
+/// A selecting drag resting on a pane's top or bottom row, which scrolls
+/// copy mode a line at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EdgeScroll {
+    /// Whether it scrolls up, on the top row, rather than down.
+    pub(crate) up: bool,
+    /// When it next moves a line.
+    pub(crate) next: Instant,
 }
 
 /// Where a client stands with the reporting modes its terminal should have.

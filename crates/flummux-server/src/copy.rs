@@ -102,13 +102,11 @@ impl CopyMode {
     }
 
     /// The cursor.
-    #[cfg(test)]
     pub(crate) fn cursor(&self) -> Pos {
         self.cursor
     }
 
     /// The copy's line on the view's top row.
-    #[cfg(test)]
     pub(crate) fn top(&self) -> usize {
         self.top
     }

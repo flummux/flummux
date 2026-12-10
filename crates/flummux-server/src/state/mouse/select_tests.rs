@@ -401,3 +401,82 @@ fn a_reload_that_turns_the_mouse_off_drops_a_waiting_copy() {
     later(&mut h, 300);
     assert_eq!(buffers(&h), 0);
 }
+
+/// How many lines `%0`'s copy-mode view is back from the bottom.
+fn offset(h: &Harness) -> usize {
+    let pane = h.pane(0);
+    pane.copy.as_ref().unwrap().position(pane.size.rows).0
+}
+
+/// Side-by-side panes, `%0` with 60 lines printed, most of them history.
+fn with_history() -> Harness {
+    let (mut h, _rx) = side_by_side();
+    h.print_lines(0, 60);
+    h
+}
+
+#[test]
+fn a_drag_on_the_top_row_scrolls_up_now_and_every_50_ms() {
+    let mut h = with_history();
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 0);
+    assert_eq!(offset(&h), 1);
+    later(&mut h, 49);
+    assert_eq!(offset(&h), 1);
+    later(&mut h, 1);
+    assert_eq!(offset(&h), 2);
+    mouse(&mut h, DRAG, 3, 0);
+    assert_eq!(offset(&h), 2, "a report on the same edge does not step");
+    mouse(&mut h, DRAG, 0, 5);
+    later(&mut h, 50);
+    assert_eq!(offset(&h), 2);
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn a_drag_below_the_pane_scrolls_down() {
+    let mut h = with_history();
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "page-up")).unwrap();
+    h.run(human(1), act(P0, "page-up")).unwrap();
+    let before = offset(&h);
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 40);
+    assert_eq!(offset(&h), before - 1);
+}
+
+#[test]
+fn the_edge_scroll_stops_when_nothing_moves() {
+    let mut h = with_history();
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "history-top")).unwrap();
+    let top = offset(&h);
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 0);
+    assert_eq!(offset(&h), top);
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn the_release_copies_what_the_edge_scroll_reached() {
+    let mut h = with_history();
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 0);
+    later(&mut h, 50);
+    later(&mut h, 50);
+    mouse(&mut h, RELEASE, 0, 0);
+    let text = newest(&h).unwrap();
+    assert_eq!(text.lines().count(), 13, "{text:?}");
+}
+
+#[test]
+fn next_deadline_waits_for_the_edge_step() {
+    let mut h = with_history();
+    let start = h.state.now();
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 0);
+    assert_eq!(
+        h.state.next_deadline(),
+        Some(start + Duration::from_millis(50))
+    );
+}
