@@ -65,13 +65,15 @@ impl State {
 
     /// Types `bytes` into `pane` for `actor`, as [`State::type_input`]
     /// does, `typed` when it is input rather than a report the server makes
-    /// for the pane's program. A dead pane refuses them, unless it was kept
-    /// in a key mode and a person typed them: then it closes.
+    /// for the pane's program. A pane that does not take input refuses them
+    /// (see [`State::check_takes_input`]), unless it is dead, was kept in a
+    /// key mode and a person typed them: then it closes.
     ///
     /// # Errors
     ///
-    /// [`CommandError::PaneDead`] for a dead pane that does not close, and
-    /// the errors of writing to a live pane.
+    /// [`CommandError::PaneDead`] for a dead pane that does not close,
+    /// [`CommandError::PaneStarting`] for one whose respawn waits, and the
+    /// errors of writing to a live pane.
     pub(super) fn type_into(
         &mut self,
         actor: &Actor,
@@ -79,18 +81,30 @@ impl State {
         bytes: Vec<u8>,
         typed: bool,
     ) -> Result<Outcome, CommandError> {
-        match self.pane(pane).map(|found| &found.life) {
-            Some(Life::Dead(dead)) => {
-                let person = matches!(actor, Actor::Human { .. });
-                if typed && person && dead.closes_on_key {
-                    return self.kill_pane(pane);
-                }
-                return Err(CommandError::PaneDead(pane));
+        if let Some(Life::Dead(dead)) = self.pane(pane).map(|found| &found.life) {
+            let person = matches!(actor, Actor::Human { .. });
+            if typed && person && dead.closes_on_key {
+                return self.kill_pane(pane);
             }
-            Some(Life::Respawning(_)) => return Err(CommandError::PaneStarting(pane)),
-            Some(Life::Live) | None => {}
         }
+        self.check_takes_input(pane)?;
         self.type_input(actor, pane, bytes, typed)
+    }
+
+    /// Checks that `pane` has a program to read what is written to it. An
+    /// unknown pane passes: writing to it reports that itself.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneDead`] for a dead pane and
+    /// [`CommandError::PaneStarting`] for one whose respawn waits for its
+    /// old program to exit.
+    pub(super) fn check_takes_input(&self, pane: PaneId) -> Result<(), CommandError> {
+        match self.pane(pane).map(|found| &found.life) {
+            Some(Life::Dead(_)) => Err(CommandError::PaneDead(pane)),
+            Some(Life::Respawning(_)) => Err(CommandError::PaneStarting(pane)),
+            Some(Life::Live) | None => Ok(()),
+        }
     }
 }
 
