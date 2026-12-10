@@ -99,7 +99,7 @@ TOML. Names are exact.
 | `automatic-rename` | boolean | `true` | a window nobody named takes its active pane's foreground command as its name; `rename-window` or a program's `ESC k` stops it for that window |
 | `allow-rename` | boolean | `false` | programs may name their window with `ESC k name ESC \`; any program in a pane can, and `[agents]` does not govern it |
 | `set-titles` | boolean | `false` | set each client's terminal title from `set-titles-string` |
-| `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, because `#{window_name}` already follows the active pane's command |
+| `set-titles-string` | string | `"#{session_name}:#{window_index}:#{window_name} - \"#{pane_title}\""` | a format with pane scope, checked at every load; `#{pane_current_command}` is refused, directly or through the user options its `#{E:@name}` expand (an `E:` of an option that does not reach it is fine), because `#{window_name}` already follows the active pane's command |
 | `remain-on-exit` | string | `"off"` | `off`, `on`, `failed`, `key`, `failed-key`; whether a pane whose program exits stays, dead (`failed`: only when it did not exit with status 0; `key`, `failed-key`: a person's typing then closes it) |
 | `bell-action` | string | `"any"` | `any`, `none`, `current`, `other`; which windows' bells alert the session's clients (`current`: only the active window's; `other`: all but it) |
 | `visual-bell` | string | `"off"` | `off` (ring the terminal), `on` (show `Bell in ...` on the bottom row instead), `both` |

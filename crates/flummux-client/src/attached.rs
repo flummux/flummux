@@ -1,6 +1,6 @@
 //! The attached loop: raw input goes to the server, frames come back.
 
-use crate::renderer::Renderer;
+use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
@@ -314,11 +314,11 @@ where
     let result = tokio::select! {
         result = request_and_run(conn, &request, input, size, &mut renderer) => result,
         outcome = &mut stop => {
-            renderer.close(Some(&outcome));
+            renderer.close(CloseWait::Bounded, Some(&outcome));
             return Ok(outcome);
         }
     };
-    renderer.close(result.as_ref().ok());
+    renderer.close(CloseWait::Unbounded, result.as_ref().ok());
     tokio::select! {
         () = renderer.ended() => {}
         _ = &mut stop => return result,

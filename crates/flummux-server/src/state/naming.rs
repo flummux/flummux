@@ -51,7 +51,8 @@ impl State {
     /// `automatic-rename` is on, a window nobody has named takes its active
     /// pane's foreground command, unless that cannot be read or is empty.
     /// While it is off, a check that comes is kept as owed, so a reload that
-    /// turns it on schedules it again.
+    /// turns it on schedules it again. A name that changes has the status
+    /// lines expanded again.
     pub(crate) fn rename_due(&mut self) {
         let now = self.clock.now();
         let enabled = self.config.naming.automatic_rename;
@@ -72,14 +73,22 @@ impl State {
                 }
             }
         }
+        let mut renamed = false;
         for (session, window, pane) in checks {
             let Some(command) = self.pane_command(pane).filter(|name| !name.is_empty()) else {
                 continue;
             };
             let found = self.sessions.get_mut(&session);
             if let Some(window) = found.and_then(|entry| entry.windows.get_mut(&window)) {
-                window.name = visible_label(&command);
+                let name = visible_label(&command);
+                if window.name != name {
+                    window.name = name;
+                    renamed = true;
+                }
             }
+        }
+        if renamed {
+            self.status.stale = true;
         }
     }
 
@@ -87,7 +96,8 @@ impl State {
     /// `ESC k`. Nothing happens while `allow-rename` is off. A name renames
     /// the window to [`visible_label`] of it, and nothing renames it
     /// automatically from then on; an empty one gives the name back to the
-    /// active pane's command.
+    /// active pane's command. A name that changes has the status lines
+    /// expanded again.
     pub(in crate::state) fn program_named(&mut self, window: WindowId, name: &str) {
         if !self.config.naming.allow_rename {
             return;
@@ -99,9 +109,13 @@ impl State {
             found.automatic = true;
             found.named_for = None;
         } else {
-            found.name = visible_label(name);
+            let name = visible_label(name);
             found.automatic = false;
             found.name_due = None;
+            if found.name != name {
+                found.name = name;
+                self.status.stale = true;
+            }
         }
     }
 

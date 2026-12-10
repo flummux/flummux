@@ -12,6 +12,7 @@ use crate::model::{Buttons, ClientId, Grab, PaneId, WindowId};
 use crate::render::compose;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
+use crate::state::naming::RENAME_DELAY;
 use crate::state::{Effect, StatusReport, StatusWork};
 
 fn text(spans: &[Span]) -> String {
@@ -159,6 +160,42 @@ fn a_command_marks_the_bar_stale_and_a_rename_redraws_it() {
         sent.iter().any(|m| matches!(m, ServerMessage::Frame(_))),
         "{sent:?}"
     );
+}
+
+#[test]
+fn an_automatic_rename_on_its_deadline_redraws_the_bar() {
+    let (mut h, mut rx) = Harness::viewing_options(|_| {});
+    *h.foreground.lock().unwrap() = Some("vim".into());
+    h.state.pane_output(PaneId(0), b"x");
+    h.state.render_dirty();
+    drain(&mut rx);
+    h.clock.advance(RENAME_DELAY);
+    h.state.rename_due();
+    h.state.render_dirty();
+    assert_eq!(entries(&h.state.status.lines[&SessionId(0)]), ["0:vim*"]);
+    let sent = drain(&mut rx);
+    assert!(
+        sent.iter().any(|m| matches!(m, ServerMessage::Frame(_))),
+        "{sent:?}"
+    );
+    h.state.pane_output(PaneId(0), b"x");
+    h.state.render_dirty();
+    h.clock.advance(RENAME_DELAY);
+    h.state.rename_due();
+    assert!(!h.state.status.stale, "the same name changes nothing");
+}
+
+#[test]
+fn a_program_naming_a_hidden_window_redraws_the_bar() {
+    let (mut h, _rx) = Harness::viewing_options(|o| o.allow_rename = true);
+    let (_, pane) = h.new_window(0, false);
+    h.state.render_dirty();
+    h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
+    h.state.render_dirty();
+    let line = entries(&h.state.status.lines[&SessionId(0)]);
+    assert!(line[1].starts_with("1:hidden"), "{line:?}");
+    h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
+    assert!(!h.state.status.stale, "the same name changes nothing");
 }
 
 #[test]

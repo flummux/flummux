@@ -136,7 +136,10 @@ impl State {
     /// markers removed, nothing is queued, no markers either, and the buffer
     /// is kept even with `delete`. A paste longer than a pane's input backlog, separators
     /// counted, is refused as busy before it is built, as typing it would be
-    /// refused.
+    /// refused. A dead pane, or one whose respawn waits, refuses the paste as
+    /// it refuses typing, before any buffer is looked up, and the buffer is
+    /// kept even with `delete`; a paste is never a key press, so it closes no
+    /// pane kept in a key mode.
     pub(super) fn paste_buffer(
         &mut self,
         actor: &Actor,
@@ -149,6 +152,7 @@ impl State {
         let modes = self
             .pane_modes(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
+        self.check_takes_input(pane)?;
         let nothing = Outcome::Pasted { typed: false };
         let Some(buffer) = self.buffers.get(name)? else {
             return Ok(nothing);
@@ -200,7 +204,8 @@ pub(super) mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        Harness, INPUT_BACKLOG, P0, P1, PaneId, Policy, agent, drain, human,
+        Harness, INPUT_BACKLOG, P0, P1, PaneId, Policy, agent, dead_split, drain, failure, human,
+        viewing_remaining,
     };
     use crate::buffers::BufferError;
     use crate::command::{BufferRow, Command, CommandError, CommandKind, Outcome};
@@ -424,16 +429,53 @@ pub(super) mod tests {
         assert_eq!(names(&mut h), ["keep"]);
     }
 
-    /// Runs `cmd`, a paste of `buffer0` into `%0`, as person 1 and checks
-    /// that the pane refused it as busy: nothing typed, the buffer kept.
-    fn assert_refused_as_busy(h: &mut Harness, cmd: Command) {
-        let refused = h.run(human(1), cmd);
-        assert!(
-            matches!(refused, Err(CommandError::PaneBusy(P0))),
-            "{refused:?}"
-        );
-        assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
+    /// Runs `cmd`, a paste of `buffer0` into `%pane`, as person 1 and checks
+    /// that it failed saying `message`: nothing typed, the buffer kept.
+    fn assert_paste_refused(h: &mut Harness, cmd: Command, pane: u32, message: &str) {
+        assert_eq!(failure(h.run(human(1), cmd)), message);
+        assert_eq!(h.typed(pane), [] as [Vec<u8>; 0]);
         assert_eq!(names(h), ["buffer0"]);
+    }
+
+    #[test]
+    fn a_dead_pane_refuses_the_paste_and_keeps_the_buffer() {
+        for mode in ["on", "key"] {
+            let (mut h, _rx) = dead_split(mode);
+            h.run(human(1), set(None, "x")).unwrap();
+            assert_paste_refused(&mut h, paste(1, None, true), 1, "pane %1 is dead");
+            assert!(
+                h.state.locate(P1).is_some(),
+                "a paste is not a key press ({mode})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dead_pane_refuses_a_paste_of_nothing() {
+        let (mut h, _rx) = dead_split("on");
+        assert_eq!(
+            failure(h.run(human(1), paste(1, None, false))),
+            "pane %1 is dead"
+        );
+    }
+
+    #[test]
+    fn a_pane_whose_respawn_waits_refuses_the_paste() {
+        let (mut h, _rx) = viewing_remaining("off", "");
+        let respawn = Command::RespawnPane {
+            pane: P0,
+            kill: true,
+            command: None,
+            cwd: None,
+        };
+        h.run(human(1), respawn).unwrap();
+        h.run(human(1), set(None, "x")).unwrap();
+        assert_paste_refused(
+            &mut h,
+            paste(0, None, true),
+            0,
+            "pane %0 has not started yet",
+        );
     }
 
     #[test]
@@ -441,7 +483,7 @@ pub(super) mod tests {
         let mut h = Harness::new(Policy::safe(), 4);
         h.create(None);
         h.run(human(1), set(None, "too long")).unwrap();
-        assert_refused_as_busy(&mut h, paste(0, None, true));
+        assert_paste_refused(&mut h, paste(0, None, true), 0, "pane %0 is busy");
     }
 
     #[test]
@@ -457,7 +499,7 @@ pub(super) mod tests {
             shown: None,
             pin: None,
         };
-        assert_refused_as_busy(&mut h, huge);
+        assert_paste_refused(&mut h, huge, 0, "pane %0 is busy");
     }
 
     #[test]
