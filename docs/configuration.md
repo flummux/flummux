@@ -582,8 +582,8 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   match on show is drawn in `copy-mode-match-style`, the one at the cursor in
   `copy-mode-current-match-style`, until copy mode ends. A search that finds
   nothing fails with `no match for "TEXT"` on the message row and moves
-  nothing. One search reads at most 2 MiB of the copy's text, so a key never
-  holds the server up for long; past that it stops with `search for "TEXT"
+  nothing. One search stops once it has read 2 MiB of the copy's text, so a
+  key never holds the server up for long; past that it stops with `search for "TEXT"
   stopped part way: search again to go on`, and `n` goes on from where it
   stopped.
 - **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so do

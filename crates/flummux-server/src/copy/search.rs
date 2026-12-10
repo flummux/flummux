@@ -15,8 +15,9 @@ use super::{CopyMode, Ctx, Pos};
 /// The most bytes a search's text may hold.
 pub(crate) const MAX_SEARCH_BYTES: usize = 256;
 
-/// The most bytes of text one search command builds, all its repeats
-/// together, once its first piece is built.
+/// The bytes of text after which one search command, all its repeats
+/// together, builds no further piece: it stops once it has built this
+/// many, so it builds at most this and one piece of the copy's rows more.
 pub(crate) const SEARCH_BUDGET: usize = 2 << 20;
 
 /// Which way a search goes through the copy.

@@ -760,8 +760,9 @@ count of bytes does bound it. The names stay tmux's (`search-forward` and the
 rest), so a regular-expression engine can be added later behind the same
 `Needle` seam.
 
-One search command, all of its `-N` repeats together, builds at most
-`SEARCH_BUDGET` = 2 MiB of text. Measured in a release build on an Apple M2,
+One search command, all of its `-N` repeats together, stops building text
+once it has built `SEARCH_BUDGET` = 2 MiB, so it builds at most that and one
+piece (64 rows of the copy and up to 255 characters after them) more. Measured in a release build on an Apple M2,
 a search that spends the whole budget without a match takes about 12 ms; 4 MiB
 took 24 ms at best, more than one key should hold the server for, so a history
 of 50,000 lines of 80 columns with no match takes a search and one `n`. A
