@@ -111,12 +111,19 @@ impl CopyMode {
         self.rect
     }
 
-    /// Swaps the anchor and the cursor, and shows the cursor.
+    /// Swaps the anchor and the cursor, and shows the cursor. A swap that
+    /// moves the cursor leaves the last search's place, as any cursor move
+    /// does.
     pub(crate) fn other_end(&mut self, ctx: &Ctx<'_>) {
-        if let Some(selection) = &mut self.selection {
-            std::mem::swap(&mut selection.anchor, &mut self.cursor);
-            self.fit(ctx.rows);
+        let Some(selection) = &mut self.selection else {
+            return;
+        };
+        let moved = selection.anchor != self.cursor;
+        std::mem::swap(&mut selection.anchor, &mut self.cursor);
+        if moved {
+            self.leave_search_place();
         }
+        self.fit(ctx.rows);
     }
 
     /// The selection, if there is one.

@@ -648,6 +648,47 @@ fn a_stopped_search_moved_away_and_back_starts_afresh() {
 }
 
 #[test]
+fn swapping_the_selection_ends_twice_starts_a_stopped_search_afresh() {
+    let (mut c, vi) = needle_after(100);
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    c.begin_selection();
+    c.motion(Motion::CursorDown, &vi);
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped
+    );
+    c.other_end(&vi);
+    c.other_end(&vi);
+    assert_eq!(c.cursor(), Pos { line: 1, col: 0 });
+    assert_eq!(
+        c.search(&again, &vi, TIGHT),
+        SearchEnd::Stopped,
+        "rows 1..65 again"
+    );
+}
+
+#[test]
+fn swapping_ends_that_coincide_keeps_a_stopped_search_going() {
+    let (mut c, vi) = needle_after(100);
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped
+    );
+    c.begin_selection();
+    c.other_end(&vi);
+    assert_eq!(c.search(&again, &vi, TIGHT), SearchEnd::Found);
+}
+
+#[test]
 fn the_match_landed_on_is_current_where_it_overlaps_another() {
     let (mut c, vi) = vi_at_top(12, b"ababa");
     c.motion(Motion::EndOfLine, &vi);
