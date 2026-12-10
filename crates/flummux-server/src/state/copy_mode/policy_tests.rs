@@ -9,6 +9,7 @@ use super::super::harness::{
 };
 use super::tests::{act, acting, acts, enter};
 use crate::command::{CommandKind, Outcome};
+use crate::copy::AtCell;
 use crate::model::{AgentId, ClientId};
 
 /// Client 1 viewing a person's pane `%0`, with agent 7's own pane `%1`
@@ -71,6 +72,16 @@ fn agent_copy_mode_allowed_on_own_pane_denied_on_a_persons_allowed_when_listed()
 #[test]
 fn agent_copy_mode_action_allowed_on_own_pane_denied_on_a_persons_allowed_when_listed() {
     assert_own_panes_only(|pane| act(pane, "cursor-up"));
+}
+
+#[test]
+fn agent_copy_mode_at_allowed_on_own_pane_denied_on_a_persons_allowed_when_listed() {
+    assert_own_panes_only(|pane| Command::CopyModeAt {
+        pane,
+        col: 0,
+        row: 0,
+        then: AtCell::BeginSelection,
+    });
 }
 
 #[test]

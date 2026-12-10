@@ -55,6 +55,7 @@ impl Command {
             | Self::ScrollPane { pane, .. }
             | Self::EnterCopyMode { pane, .. }
             | Self::CopyModeAction { pane, .. }
+            | Self::CopyModeAt { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
@@ -187,6 +188,15 @@ mod tests {
                     action: crate::copy::CopyAction::Cancel,
                     count: 1,
                     clipboard: None,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::CopyModeAt {
+                    pane,
+                    col: 0,
+                    row: 0,
+                    then: crate::copy::AtCell::Move,
                 },
                 Some("%2"),
             ),

@@ -173,7 +173,7 @@ mod tests {
     use flummux_protocol::{Cell, Size, TermModes};
 
     use crate::copy::tests::{copy_of, ctx, vi_at_top};
-    use crate::copy::{Motion, Pos};
+    use crate::copy::{AtCell, Motion, Pos};
     use crate::render::Look;
 
     #[test]
@@ -245,5 +245,26 @@ mod tests {
         let plain = Cell::blank();
         let after = &snapshot.cells[3];
         assert_eq!((after.ch, after.fg, after.bg), ('h', plain.fg, plain.bg));
+    }
+
+    #[test]
+    fn pos_at_maps_a_view_cell_to_the_copy_and_clamps_a_row_past_the_view() {
+        let c = copy_of(20, 3, 100, b"a\r\nb\r\nc\r\nd\r\ne");
+        assert_eq!(c.top(), 2, "two lines of history above a three-row view");
+        assert_eq!(c.pos_at(4, 1, 3), Pos { line: 3, col: 4 });
+        assert_eq!(
+            c.pos_at(4, 9, 3),
+            Pos { line: 4, col: 4 },
+            "pos_at_clamps_a_row_past_the_view"
+        );
+    }
+
+    #[test]
+    fn act_at_moves_then_selects_and_snaps_off_a_wide_right_half() {
+        let (mut c, vi) = vi_at_top(20, "a中b".as_bytes());
+        c.act_at(Pos { line: 0, col: 2 }, AtCell::BeginSelection, &vi);
+        assert_eq!(c.selection().map(|s| s.anchor), Some(Pos { line: 0, col: 1 }));
+        c.act_at(Pos { line: 0, col: 3 }, AtCell::Move, &vi);
+        assert_eq!(c.selection_text(ModeKeys::Vi, usize::MAX), "中b");
     }
 }

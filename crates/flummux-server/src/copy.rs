@@ -18,7 +18,7 @@ use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, CellWidth, Cursor, Size, TermModes};
 
 pub(crate) use action::Acted;
-pub use action::{AfterCopy, CopyAction, CopySource, CopyWhat, RectChange};
+pub use action::{AfterCopy, AtCell, CopyAction, CopySource, CopyWhat, RectChange};
 pub use motion::Motion;
 pub(crate) use select::Selection;
 
@@ -111,6 +111,17 @@ impl CopyMode {
     #[cfg(test)]
     pub(crate) fn top(&self) -> usize {
         self.top
+    }
+
+    /// The place in the copy shown at column `col`, row `row` of a view of
+    /// `rows` rows; a row past the view's last counts as its last. The
+    /// column is not kept within the line: [`Self::move_to`] does that.
+    pub(crate) fn pos_at(&self, col: u16, row: u16, rows: u16) -> Pos {
+        let row = row.min(rows.saturating_sub(1));
+        Pos {
+            line: self.top + usize::from(row),
+            col,
+        }
     }
 
     /// The numbers of the scroll marker: how many lines the view is back

@@ -7,7 +7,7 @@ use super::State;
 use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
-use crate::copy::{Acted, AfterCopy, CopyAction, CopyMode, Ctx, Motion};
+use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
 use crate::model::{ClientId, PaneId};
 
 #[cfg(test)]
@@ -39,6 +39,7 @@ impl State {
                 clipboard,
                 ..
             } => self.copy_mode_action(actor, pane, action, count, clipboard),
+            Command::CopyModeAt { col, row, then, .. } => self.copy_mode_at(pane, col, row, then),
             _ => Err(CommandError::NotInCopyMode(pane)),
         }
     }
@@ -102,6 +103,48 @@ impl State {
         }
         self.mark_dirty(session);
         result
+    }
+
+    /// Moves `pane`'s copy-mode cursor to column `col`, row `row` of its
+    /// view, then does what `then` says there.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    fn copy_mode_at(
+        &mut self,
+        pane: PaneId,
+        col: u16,
+        row: u16,
+        then: AtCell,
+    ) -> Result<Outcome, CommandError> {
+        self.with_copy(pane, |copy, ctx| {
+            copy.act_at(copy.pos_at(col, row, ctx.rows), then, ctx);
+        })?;
+        Ok(acted_outcome(None, false, false))
+    }
+
+    /// Runs `step` on `pane`'s copy mode with what a step needs, then puts
+    /// the copy back and marks the pane's session for redrawing.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    pub(super) fn with_copy<T>(
+        &mut self,
+        pane: PaneId,
+        step: impl FnOnce(&mut CopyMode, &Ctx<'_>) -> T,
+    ) -> Result<T, CommandError> {
+        let (session, target) = self.pane_in_session_mut(pane)?;
+        let rows = target.size.rows;
+        let mut copy = target
+            .copy
+            .take()
+            .ok_or(CommandError::NotInCopyMode(pane))?;
+        let result = step(&mut copy, &self.copy_ctx(rows));
+        self.restore_copy(pane, copy);
+        self.mark_dirty(session);
+        Ok(result)
     }
 
     /// What `acted` comes to: for a copy, the buffer written with its text
