@@ -1300,7 +1300,10 @@ killing a session.
   of each buffer it names (a rename also that of the buffer it would
   replace): it is refused if a name finds another buffer by the time the
   person answers, so a buffer that took the name while the prompt was up is
-  not deleted, renamed, overwritten or pasted. A program in a pane sets the clipboard
+  not deleted, renamed, overwritten or pasted. A rename's prompt says it
+  replaces a buffer from that record, not from the names when the prompt is
+  drawn, so it names the buffer `y` would delete even if that buffer was
+  renamed away and back while the prompt waited its turn. A program in a pane sets the clipboard
   only under `set-clipboard = "on"`; that is not checked against `[agents]`,
   as the program could run `flummux set-buffer -w` as the person anyway.
 - The CLI (`flummux <command line>`) dispatches as the human who owns the
