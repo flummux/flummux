@@ -106,9 +106,18 @@ impl CopyMode {
     }
 
     /// The place after `pos`, or `pos` at the copy's end: where an emacs
-    /// selection that ends on `pos`'s cell stops.
+    /// selection that ends on `pos`'s cell stops. A line's end place has no
+    /// cell, so a selection ending there stops there.
     pub(super) fn after(&self, pos: Pos) -> Pos {
+        if self.at_line_end(pos) {
+            return pos;
+        }
         self.step(pos, true).unwrap_or(pos)
+    }
+
+    /// Whether `pos` is past the last cell of a line that does not wrap.
+    fn at_line_end(&self, pos: Pos) -> bool {
+        !self.lines.wraps(pos.line) && pos.col >= self.row_len(pos.line)
     }
 
     /// How many cells line `line` has.
@@ -146,12 +155,16 @@ impl CopyMode {
     }
 
     /// The furthest place from `pos`, going `forward` or back, in the run
-    /// under `pos`, never past a line's last cell.
+    /// under `pos`, never past a line's last cell, and nothing from a line's
+    /// end place.
     fn run_edge(&self, pos: Pos, classes: Classes<'_>, forward: bool) -> Pos {
+        if self.at_line_end(pos) {
+            return pos;
+        }
         let class = self.class_at(pos, classes);
         let mut edge = pos;
         while let Some(next) = self.step(edge, forward) {
-            if next.col >= self.row_len(next.line) || self.class_at(next, classes) != class {
+            if self.at_line_end(next) || self.class_at(next, classes) != class {
                 break;
             }
             edge = next;
@@ -291,5 +304,19 @@ mod tests {
         let forward = stops(b"end", 0, Motion::NextWord, ModeKeys::Vi, 4);
         assert!(forward.iter().all(|&col| col < 20), "{forward:?}");
         assert_eq!(stops(b"end", 0, Motion::PreviousWord, ModeKeys::Vi, 1), [0]);
+    }
+
+    #[test]
+    fn select_word_at_a_line_end_selects_nothing_of_the_next_line() {
+        let mut c = copy_of(4, 3, 10, b"abcd\r\n  xy");
+        let emacs = ctx(3, ModeKeys::Emacs);
+        c.motion(Motion::HistoryTop, &emacs);
+        c.motion(Motion::EndOfLine, &emacs);
+        assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
+        let words = Classes::Words(crate::copy::tests::SEPARATORS);
+        assert_eq!(c.run_at(c.cursor(), words), (c.cursor(), c.cursor()));
+        c.select_word(&emacs);
+        assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
+        assert_eq!(c.selection_text(ModeKeys::Emacs, usize::MAX), "");
     }
 }
