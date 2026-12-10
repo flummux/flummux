@@ -4,7 +4,7 @@
 
 use super::{
     DRAG, PRESS, RELEASE, act, buffers, copying, enter, mouse, nothing,
-    release_at_column_5_copies_hello, side_by_side, wants_mouse,
+    release_at_column_5_copies_hello, side_by_side, wants_mouse, with_history,
 };
 use crate::keys::{Button, MouseKind};
 use crate::outbox::OutboxReceiver;
@@ -56,10 +56,13 @@ fn a_button_pressed_and_released_during_a_selecting_drag_changes_nothing() {
             (PRESS, 0, 0),
             (DRAG, 2, 0),
             (RIGHT_PRESS, 50, 5),
+            (RIGHT_DRAG, 8, 0),
             (RIGHT_RELEASE, 50, 5),
         ],
     );
     assert_eq!(buffers(&h), 0);
+    let cursor = h.pane(0).copy.as_ref().unwrap().cursor();
+    assert_eq!(cursor.col, 2, "the right drag moved nothing");
     assert_eq!(h.typed(1), nothing(), "the press was part of the drag");
     assert_eq!(h.focus_of(0).0, P0);
     release_at_column_5_copies_hello(&mut h);
@@ -79,10 +82,11 @@ fn another_button_does_not_end_a_border_drag() {
         (PRESS, 40, 5),
         (RIGHT_PRESS, 50, 5),
         (DRAG, 45, 5),
-        (RIGHT_RELEASE, 45, 5),
-        (DRAG, 50, 5),
+        (RIGHT_DRAG, 30, 5),
     ];
     steps(&mut h, &border_drag);
+    assert_eq!(width_of_first(&h), 45, "the right drag moved nothing");
+    steps(&mut h, &[(RIGHT_RELEASE, 45, 5), (DRAG, 50, 5)]);
     assert_eq!(width_of_first(&h), 50, "the left button still drags");
     let before: [&[u8]; 2] = [b"\x1b[<2;10;6M", b"\x1b[<2;10;6m"];
     let heard = h.typed(1);
@@ -190,4 +194,15 @@ fn a_program_does_not_hear_the_release_of_a_press_it_did_not_hear() {
         [b"\x1b[M *&".to_vec(), b"\x1b[M#*&".to_vec()],
         "in its encoding the right release would read as the left one's"
     );
+}
+
+#[test]
+fn a_drag_of_another_button_after_a_left_press_does_not_select() {
+    let mut h = with_history();
+    let events = [(PRESS, 0, 10), (RIGHT_PRESS, 0, 10), (RIGHT_DRAG, 0, 0)];
+    steps(&mut h, &events);
+    assert!(!copying(&h, 0), "no selection began");
+    assert_eq!(h.state.next_deadline(), None, "no edge scroll");
+    steps(&mut h, &[(RIGHT_RELEASE, 0, 0), (RELEASE, 0, 0)]);
+    assert_eq!(buffers(&h), 0);
 }

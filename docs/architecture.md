@@ -438,8 +438,12 @@ copy. The first three are the client's uninterrupted gesture. A grab
 belongs to the buttons whose presses made it, and only their releases end
 it: the left button for a border drag and a selecting drag; for a
 program's, each button the program heard pressed, so the grab ends when
-the last of them comes up. A border drag or a selecting drag ignores a
-press of another button, and so its release. Any other press is placed
+the last of them comes up. Every press, drag and release is checked
+against that one ownership test: a drag or a release acts only on a grab
+its button holds, so a drag of another button moves no border or
+selection, scrolls nothing and reaches no program. A border drag or a
+selecting drag ignores a press of another button, and so its drags and
+its release. Any other press is placed
 where it lands, as with no grab, and replaces the grab, with one
 exception: when the program holding the grab hears the press, because it
 landed on that program's pane, still on show and not in copy mode, its

@@ -230,15 +230,23 @@ impl State {
         }
     }
 
-    /// Whether `client`'s grab is a border drag or a selecting drag, which a
-    /// press of `button` other than the left one leaves alone, as it does
-    /// that button's release.
+    /// `client`'s grab, if `button` is one of the buttons it belongs to:
+    /// the only grab a drag or a release of `button` acts on.
+    fn held_grab(&self, client: ClientId, button: Button) -> Option<Grab> {
+        self.clients
+            .get(&client)
+            .and_then(|c| c.grab)
+            .filter(|grab| grab.held_by(button))
+    }
+
+    /// Whether `client`'s grab is a border drag or a selecting drag that
+    /// `button` does not hold, which leaves a press of `button` alone, as it
+    /// does its drags and its release.
     fn ignores_press(&self, client: ClientId, button: Button) -> bool {
-        button != Button::Left
-            && matches!(
-                self.clients.get(&client).and_then(|c| c.grab),
-                Some(Grab::Border { .. } | Grab::Select(_))
-            )
+        self.clients
+            .get(&client)
+            .and_then(|c| c.grab)
+            .is_some_and(|grab| !grab.held_by(button) && !matches!(grab, Grab::Program { .. }))
     }
 
     /// Ends the part of `client`'s grab that `button` holds: a program
@@ -248,12 +256,9 @@ impl State {
     /// which name no button in a release, it would read as the release of
     /// the button the program did hear.
     fn mouse_release(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
-        let Some(grab) = self.clients.get(&client).and_then(|c| c.grab) else {
+        let Some(grab) = self.held_grab(client, button) else {
             return;
         };
-        if !grab.held_by(button) {
-            return;
-        }
         let rest = match grab {
             Grab::Program { pane, buttons } => Some(buttons.without(button))
                 .filter(|buttons| !buttons.is_empty())
@@ -303,16 +308,13 @@ impl State {
         }
     }
 
-    /// Carries on `client`'s grab. A program hears only the drags of the
-    /// buttons whose presses it heard.
+    /// Carries on `client`'s grab, if `button` is one of the buttons it
+    /// belongs to: a drag of any other button moves no border or selection
+    /// and reaches no program, which never heard its press.
     fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
-        match self.clients.get(&client).and_then(|c| c.grab) {
+        match self.held_grab(client, button) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
-            Some(Grab::Program { pane, buttons }) => {
-                if buttons.contains(button) {
-                    self.forward_mouse(client, focus, pane, event);
-                }
-            }
+            Some(Grab::Program { pane, .. }) => self.forward_mouse(client, focus, pane, event),
             Some(Grab::Select(selecting)) => self.drag_select(client, focus, selecting, event),
             None => {}
         }

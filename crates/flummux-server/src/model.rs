@@ -485,9 +485,10 @@ pub(crate) struct Focus {
 }
 
 /// What a pressed mouse button is doing until it comes up. It belongs to
-/// the buttons whose presses made it, and only their releases end it: the
-/// left button for a border drag and a selecting drag, and each button its
-/// program heard pressed for a program's.
+/// the buttons whose presses made it (the left button for a border drag
+/// and a selecting drag, and each button its program heard pressed for a
+/// program's): only their drags carry it on, and only their releases end
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grab {
     /// Dragging the border on the far side of `pane` along `axis`.
