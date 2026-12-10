@@ -136,9 +136,9 @@ impl State {
     /// client's events are placed with no offset and no bar. An event placed
     /// with a frame that shows another window than the session's active one
     /// (another client switched it while the client's frame of the new one
-    /// waited) is dropped. A failure is logged, as a
-    /// pointer that misses has no one to tell, except a failed copy, which is
-    /// shown on the client's message row as a failed key's is.
+    /// waited) is dropped, and ends the client's gesture. A failure is
+    /// logged, as a pointer that misses has no one to tell, except a failed
+    /// copy, which is shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
     /// the client. A release is not sent when the pane was hidden, closed or
@@ -152,6 +152,7 @@ impl State {
         let (placement, _) = self.client_view(client);
         if !placement.places_on(focus.window) {
             tracing::debug!(%client, "mouse event placed with a frame of another window dropped");
+            self.end_gesture(client);
             return;
         }
         if self.on_bar(client, event, placement.bar) {
@@ -247,8 +248,9 @@ impl State {
     /// click. Called by every event that ends what the gesture is bound
     /// to without the checks each mouse step makes seeing it: a tree that
     /// takes the client's mouse, a respawn of its pane, a detach, a reload
-    /// that turns the mouse off and a command after which the gesture's
-    /// pane is no longer on show to the client. A double or triple click's
+    /// that turns the mouse off, a command after which the gesture's
+    /// pane is no longer on show to the client and a mouse event dropped
+    /// because the frame it is placed with shows another window. A double or triple click's
     /// waiting copy outlives it: it is bound to the selection the click
     /// made.
     pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {

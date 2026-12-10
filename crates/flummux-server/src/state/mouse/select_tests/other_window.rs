@@ -4,10 +4,10 @@
 
 use flummux_protocol::Size;
 
-use super::{PRESS, RELEASE, mouse, nothing, wants_mouse};
+use super::{DRAG, PRESS, RELEASE, buffers, mouse, nothing, wants_mouse};
 use crate::command::{Axis, Command, WindowTarget};
-use crate::keys::MouseKind;
-use crate::model::{ClientId, SessionId, WindowId};
+use crate::keys::{Button, MouseKind};
+use crate::model::{ClientId, Clicks, Grab, SessionId, WindowId};
 use crate::outbox::{self, OutboxReceiver};
 use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human};
 
@@ -90,5 +90,75 @@ fn a_wheel_turn_placed_with_a_frame_of_another_window_scrolls_nothing() {
         h.pane(3).screen.scroll_position().0,
         3,
         "once the frame is taken, it scrolls"
+    );
+}
+
+/// Client 1's held button and run of clicks.
+fn gesture(h: &Harness) -> (Option<Grab>, Option<Clicks>) {
+    let entry = &h.state.clients[&ClientId(1)];
+    (entry.grab, entry.clicks)
+}
+
+/// Client 2 switches to `@1` while client 1 holds the left button; client 1
+/// then drags to column 55 of row 5 and releases there before taking the
+/// frame of `@1`. Returns client 1's grab right after the switch, and
+/// asserts the dropped drag and release leave it no grab and no run of
+/// clicks.
+fn switch_mid_drag(h: &mut Harness) -> Option<Grab> {
+    switched_by_client_2(h);
+    let held = gesture(h).0;
+    mouse(h, DRAG, 55, 5);
+    mouse(h, RELEASE, 55, 5);
+    assert_eq!(gesture(h), (None, None), "no gesture state is left behind");
+    held
+}
+
+#[test]
+fn a_program_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_hears_nothing_more() {
+    let (mut h, [mut one, _two]) = two_windows();
+    drain(&mut one);
+    wants_mouse(&mut h, P1);
+    wants_mouse(&mut h, P3);
+    mouse(&mut h, PRESS, 50, 5);
+    assert_eq!(h.typed(1), [b"\x1b[<0;10;6M".to_vec()]);
+    assert_eq!(
+        switch_mid_drag(&mut h),
+        None,
+        "the switch hid %1, which ended the grab"
+    );
+    assert_eq!((h.typed(1), h.typed(3)), (nothing(), nothing()));
+}
+
+#[test]
+fn a_selecting_drag_cut_off_by_a_window_switch_leaves_no_gesture_and_copies_nothing() {
+    let (mut h, [mut one, _two]) = two_windows();
+    drain(&mut one);
+    mouse(&mut h, PRESS, 5, 5);
+    mouse(&mut h, DRAG, 8, 5);
+    assert_eq!(
+        switch_mid_drag(&mut h),
+        None,
+        "the switch hid %0, which ended the drag"
+    );
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_border_drag_cut_off_by_a_window_switch_ends_with_the_dropped_events() {
+    let (mut h, [mut one, _two]) = two_windows();
+    drain(&mut one);
+    mouse(&mut h, PRESS, 40, 5);
+    let held = switch_mid_drag(&mut h);
+    assert!(
+        matches!(held, Some(Grab::Border { .. })),
+        "a border drag has no pane for the switch to hide: {held:?}"
+    );
+    drain(&mut one);
+    wants_mouse(&mut h, P3);
+    mouse(&mut h, MouseKind::Press(Button::Right), 50, 5);
+    assert_eq!(
+        h.typed(3),
+        [b"\x1b[<2;10;6M".to_vec()],
+        "no border drag left behind ignores the press"
     );
 }
