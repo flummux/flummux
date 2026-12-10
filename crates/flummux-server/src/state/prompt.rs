@@ -80,7 +80,6 @@ pub(in crate::state) mod tests {
     use flummux_protocol::Size;
 
     use crate::floating::Renaming;
-    use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, WindowId};
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, human, row_message};
     use crate::testing::config_from;
@@ -298,14 +297,21 @@ pub(in crate::state) mod tests {
         assert_eq!(h.window_of(0).name, "sh");
     }
 
-    const NO_ROOM: &str = "the screen is too small for the rename prompt";
+    /// Asserts that the rename prompt is gone and the message row says the
+    /// screen had no room for it.
+    fn assert_no_room(h: &Harness) {
+        assert_eq!(titles(h), NO_TITLES);
+        assert_eq!(
+            row_message(h).as_deref(),
+            Some("the screen is too small for the rename prompt")
+        );
+    }
 
     #[test]
     fn a_rename_prompt_the_screen_cannot_show_says_so() {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(80, 2));
         press(&mut h, b"\x02,");
-        assert_eq!(titles(&h), NO_TITLES);
-        assert_eq!(row_message(&h).as_deref(), Some(NO_ROOM));
+        assert_no_room(&h);
     }
 
     #[test]
@@ -314,17 +320,13 @@ pub(in crate::state) mod tests {
         press(&mut h, b"\x02,");
         assert_eq!(titles(&h), ["Rename window"]);
         h.resize(1, Size::new(80, 2)).unwrap();
-        assert_eq!(titles(&h), NO_TITLES);
-        assert_eq!(row_message(&h).as_deref(), Some(NO_ROOM));
+        assert_no_room(&h);
     }
 
     #[test]
     fn a_rename_prompt_behind_eight_asking_boxes_says_so() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        for n in 0..8 {
-            h.state
-                .open_float(ClientId(1), float(&n.to_string(), &[Y], None));
-        }
+        h.fill_with_asking_boxes(1);
         h.state
             .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
             .unwrap();

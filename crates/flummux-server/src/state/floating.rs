@@ -12,6 +12,16 @@ use crate::state::State;
 use crate::state::copy_mode::SEARCH_PROMPT;
 use crate::state::prompt::RENAME_PROMPT;
 
+/// What a prompt opened by `opener` is called in a message; `None` for a
+/// box that is not a prompt.
+fn prompt_name(opener: &Opener) -> Option<&'static str> {
+    match opener {
+        Opener::Rename(_) => Some(RENAME_PROMPT),
+        Opener::Search(_) => Some(SEARCH_PROMPT),
+        _ => None,
+    }
+}
+
 impl State {
     /// Queues `float` on `client`, showing it at once if no box is up. A
     /// client that is unknown or attached to no session cannot see it, so
@@ -115,22 +125,28 @@ impl State {
             {
                 tracing::debug!(%client, %err, "no row for a box that cannot show");
             }
-            let entered = match (ending, &float.entry) {
-                (Ending::Entered, Some(entry)) => Some(entry.text()),
-                _ => None,
+            let entered = if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
+                Some(entry.text())
+            } else {
+                if let Some(what) = prompt_name(&float.opener) {
+                    self.tell_why_it_closed(client, ending, what);
+                }
+                None
             };
             match float.opener {
                 Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
                 Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
-                Opener::Rename(renaming) => match entered {
-                    Some(text) => self.rename_entered(client, renaming, text),
-                    None => _ = self.tell_why_it_closed(client, ending, RENAME_PROMPT),
-                },
+                Opener::Rename(renaming) => {
+                    if let Some(text) = entered {
+                        self.rename_entered(client, renaming, text);
+                    }
+                }
                 Opener::Tree => self.tree_ended(client, ending),
-                Opener::Search(searching) => match entered {
-                    Some(text) => self.search_entered(client, searching, text),
-                    None => _ = self.tell_why_it_closed(client, ending, SEARCH_PROMPT),
-                },
+                Opener::Search(searching) => {
+                    if let Some(text) = entered {
+                        self.search_entered(client, searching, text);
+                    }
+                }
             }
         }
     }
@@ -472,7 +488,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(80, 2));
         h.input(1, b"\x02[");
         h.input(1, b"\x13");
-        assert!(h.state.floats_on(ClientId(1)).is_empty());
+        assert_eq!(h.state.floats_on(ClientId(1)).len(), 0);
         assert_eq!(
             row_message(&h).as_deref(),
             Some("the screen is too small for the search prompt")

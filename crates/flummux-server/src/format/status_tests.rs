@@ -1,7 +1,7 @@
 //! Tests of what the status bar adds to the format engine: the `=N:` and
 //! `pN:` modifiers of every format, and the status formats.
 
-use super::tests::{Hosted, hosted, sample};
+use super::tests::{Hosted, hosted, sample, thrice};
 use super::*;
 use crate::command::PaneRow;
 
@@ -265,7 +265,10 @@ fn the_host_name_is_in_every_format() {
     for text in ["#h", "#{host_short}"] {
         assert_eq!(hosted(text, Scope::Pane, BOX), Ok("box".into()), "{text}");
     }
-    assert_eq!(hosted("#H #h", Scope::Session, BOX), Ok(format!("{BOX} box")));
+    assert_eq!(
+        hosted("#H #h", Scope::Session, BOX),
+        Ok(format!("{BOX} box"))
+    );
     let timed = Timed(sample());
     let row = Hosted {
         row: &timed,
@@ -310,23 +313,12 @@ fn naming_the_host_uses_no_row_variable() {
 
 #[test]
 fn expansions_that_share_bytes_are_bounded_together() {
-    let format = Format::parse("#{p40000:@unset}", Scope::Pane, "x").unwrap();
-    let (row, user) = (sample(), UserOptions::default());
-    let ctx = Context {
-        row: &row,
-        user: &user,
-    };
-    let mut out = String::new();
+    let padded = "#{p40000:@unset}";
+    let user = UserOptions::default();
     let mut shared = Budget::new(MAX_STEPS).with_bytes(100_000);
-    assert_eq!(format.expand_text(&ctx, &mut out, &mut shared), Ok(()));
-    assert_eq!(format.expand_text(&ctx, &mut out, &mut shared), Ok(()));
-    assert_eq!(
-        format.expand_text(&ctx, &mut out, &mut shared),
-        Err(ExpandError::BytesSpent)
-    );
+    let (out, results) = thrice(padded, &user, &mut shared);
+    assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BytesSpent)]);
     assert_eq!(out.len(), 80_000);
-    let mut alone = Budget::new(MAX_STEPS);
-    for _ in 0..3 {
-        assert_eq!(format.expand_text(&ctx, &mut out, &mut alone), Ok(()));
-    }
+    let (_, alone) = thrice(padded, &user, &mut Budget::new(MAX_STEPS));
+    assert_eq!(alone, [Ok(()), Ok(()), Ok(())]);
 }

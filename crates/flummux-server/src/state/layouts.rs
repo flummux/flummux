@@ -211,6 +211,11 @@ mod tests {
         h.window_of(0).layout.panes()
     }
 
+    /// The preset `@0` was last arranged in.
+    fn preset(h: &Harness) -> Option<Preset> {
+        h.window_of(0).layout.last_preset()
+    }
+
     /// Asserts that the panes of `@0` are in `places`, and that its active
     /// and last active panes are `focus`.
     fn assert_arranged(h: &Harness, places: [PaneId; 3], focus: (PaneId, Option<PaneId>)) {
@@ -251,10 +256,7 @@ mod tests {
                 (P2, rect(0, 17, 80, 7))
             ]
         );
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenVertical)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenVertical));
     }
 
     #[test]
@@ -277,20 +279,14 @@ mod tests {
         let (mut h, _rx) = three();
         for expected in Preset::ALL.into_iter().chain([Preset::EvenHorizontal]) {
             h.run(human(1), layout(LayoutChoice::Next)).unwrap();
-            assert_eq!(h.window_of(0).layout.last_preset(), Some(expected));
+            assert_eq!(preset(&h), Some(expected));
         }
         h.run(human(1), Command::KillPane { pane: P2 }).unwrap();
         assert_eq!(order(&h).len(), 2);
         h.run(human(1), layout(LayoutChoice::Next)).unwrap();
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenVertical)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenVertical));
         h.run(human(1), layout(LayoutChoice::Previous)).unwrap();
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenHorizontal)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenHorizontal));
     }
 
     #[test]
@@ -551,7 +547,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_agent_split();
         let mixed = h.run(agent(7), layout(LayoutChoice::Next));
         assert_eq!(denied_kind(&mixed), Some(CommandKind::WindowLayout));
-        assert_eq!(h.window_of(0).layout.last_preset(), None);
+        assert_eq!(preset(&h), None);
 
         let (window, _) = agents_window(&mut h);
         let own = Command::SelectLayout {
@@ -563,10 +559,7 @@ mod tests {
         allow(&mut h, [CommandKind::WindowLayout]);
         let allowed = h.run(agent(7), layout(LayoutChoice::Next));
         assert_eq!(allowed.ok(), Some(Outcome::PanesArranged));
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenHorizontal)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenHorizontal));
     }
 
     #[test]

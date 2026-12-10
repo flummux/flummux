@@ -104,6 +104,24 @@ fn one() -> Budget {
     Budget::new(MAX_STEPS)
 }
 
+/// Expands `text`, a pane format, against [`sample`] and `user` three
+/// times into one output, each spending from `budget`, and gives the output
+/// and what each expansion returned.
+pub(super) fn thrice(
+    text: &str,
+    user: &UserOptions,
+    budget: &mut Budget,
+) -> (String, Vec<Result<(), ExpandError>>) {
+    let format = Format::parse(text, Scope::Pane, "x").unwrap();
+    let row = sample();
+    let ctx = Context { row: &row, user };
+    let mut out = String::new();
+    let results = (0..3)
+        .map(|_| format.expand_text(&ctx, &mut out, budget))
+        .collect();
+    (out, results)
+}
+
 /// What `text` expands to against `row`, which must succeed.
 fn expanded(text: &str, row: &PaneRow) -> String {
     expand_in(text, Scope::Pane, row, &UserOptions::default()).unwrap()
@@ -651,14 +669,8 @@ fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
         row: &row,
         user: &user,
     };
-    let twice = Format::parse("#S#S", Scope::Pane, "x").unwrap();
-    let (mut out, mut budget) = (String::new(), Budget::new(5));
-    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
-    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
-    assert_eq!(
-        twice.expand_text(&ctx, &mut out, &mut budget),
-        Err(ExpandError::BudgetSpent)
-    );
+    let (mut out, results) = thrice("#S#S", &user, &mut Budget::new(5));
+    assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BudgetSpent)]);
     assert_eq!(out, "work".repeat(4));
     let fanned = Format::parse("#{E:@a}", Scope::Pane, "x").unwrap();
     let mut budget = Budget::new(MAX_STEPS + 1);
