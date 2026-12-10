@@ -26,7 +26,7 @@ pub(crate) use search::{LastSearch, MAX_SEARCH_BYTES};
 pub(crate) use select::Selection;
 
 use self::select::Span;
-use crate::render::BorderStyle;
+use crate::render::{BorderStyle, Look};
 use crate::screen::{FrozenLines, Snapshot};
 
 /// A place in the copy: a line, numbered from the oldest line of history,
@@ -70,6 +70,13 @@ pub(crate) struct CopyMode {
 /// not blank.
 fn is_blank(cell: &Cell) -> bool {
     cell.width != CellWidth::WideSpacer && matches!(cell.ch, ' ' | '\t' | '\0')
+}
+
+/// Gives `cell` the colours and attributes of `style`.
+fn restyle(cell: &mut Cell, style: &BorderStyle) {
+    cell.fg = style.fg;
+    cell.bg = style.bg;
+    cell.attrs = style.attrs;
 }
 
 impl CopyMode {
@@ -168,18 +175,20 @@ impl CopyMode {
     }
 
     /// The view as a pane of `size` shows it: each row cut or padded to the
-    /// pane's width, the selection under `keys` drawn in `style`, and the
-    /// cursor, drawn only where the pane shows it. A cursor resting past
+    /// pane's width, the search's matches on show drawn in the look's match
+    /// styles, the selection under `keys` over them in its `mode` style, and
+    /// the cursor, drawn only where the pane shows it. A cursor resting past
     /// the copy's last column is drawn on that column.
     pub(crate) fn snapshot(
         &self,
         size: Size,
         modes: TermModes,
-        style: &BorderStyle,
+        look: &Look,
         keys: ModeKeys,
     ) -> Snapshot {
         let cols = usize::from(size.cols);
         let span = self.span(keys);
+        let marks = self.marks_on_show(size.rows);
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..usize::from(size.rows) {
             let line = self.top + row;
@@ -191,8 +200,9 @@ impl CopyMode {
             if let Some(last) = cells.last_mut().filter(|c| c.width == CellWidth::Wide) {
                 *last = Cell::blank();
             }
+            search::paint_marks(&mut cells[start..], line, &marks, look);
             if let Some(span) = &span {
-                self.paint(&mut cells[start..], line, span, style);
+                self.paint(&mut cells[start..], line, span, &look.mode);
             }
         }
         let row = self.cursor.line.checked_sub(self.top);
@@ -218,9 +228,7 @@ impl CopyMode {
         for (col, cell) in (0..=u16::MAX).zip(row.iter_mut()) {
             let col = self.off_spacer(line, col);
             if span.contains(Pos { line, col }) {
-                cell.fg = style.fg;
-                cell.bg = style.bg;
-                cell.attrs = style.attrs;
+                restyle(cell, style);
             }
         }
     }

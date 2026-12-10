@@ -244,7 +244,7 @@ fn snapshot_draws_the_view_and_the_cursor() {
     let snapshot = c.snapshot(
         Size::new(10, 3),
         TermModes::default(),
-        &Look::default().mode,
+        &Look::default(),
         ModeKeys::Vi,
     );
     assert_eq!(row_text(&snapshot, 0), "abcdefgh");
@@ -263,7 +263,7 @@ fn snapshot_draws_the_view_and_the_cursor() {
     let narrow = c.snapshot(
         Size::new(5, 4),
         TermModes::default(),
-        &Look::default().mode,
+        &Look::default(),
         ModeKeys::Vi,
     );
     assert_eq!(narrow.cells.len(), 20);
@@ -278,7 +278,7 @@ fn a_wide_character_cut_by_a_narrow_pane_is_not_drawn_half() {
     let snapshot = c.snapshot(
         Size::new(5, 2),
         TermModes::default(),
-        &Look::default().mode,
+        &Look::default(),
         ModeKeys::Vi,
     );
     assert_eq!(row_text(&snapshot, 0), "abcd");
@@ -448,7 +448,7 @@ fn an_emacs_cursor_past_a_full_line_is_drawn_on_its_last_column() {
     let snapshot = c.snapshot(
         Size::new(20, 3),
         TermModes::default(),
-        &Look::default().mode,
+        &Look::default(),
         ModeKeys::Emacs,
     );
     let cursor = snapshot.cursor;

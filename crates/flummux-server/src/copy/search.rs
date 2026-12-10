@@ -1,11 +1,13 @@
 //! Searching the copy for plain text: what a search asks for and the
 //! search a pane remembers.
 
+mod marks;
 mod piece;
 mod scan;
 #[cfg(test)]
 mod tests;
 
+pub(super) use self::marks::paint_marks;
 use self::piece::Needle;
 use self::scan::{Scan, Step};
 use super::{CopyMode, Ctx, Pos};

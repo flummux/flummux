@@ -1,4 +1,5 @@
 use flummux_config::ModeKeys;
+use flummux_protocol::{Cell, Size, TermModes};
 
 use super::piece::{Needle, Piece};
 use super::{
@@ -7,6 +8,7 @@ use super::{
 use crate::buffers::MAX_BUFFER_BYTES as MAX;
 use crate::copy::tests::{copy_of, ctx};
 use crate::copy::{CopyAction, CopyMode, Ctx, Motion, Pos};
+use crate::render::Look;
 
 /// A 3-row vi copy of `output` at `cols` columns, every line kept, cursor
 /// at the top.
@@ -383,4 +385,91 @@ fn a_count_spends_one_budget() {
         Pos { line: 1, col: 0 },
         "the budget spent, later repeats do not run"
     );
+}
+
+/// Each cell's style: `C` the current match, `M` a match, `S` the
+/// selection, `.` none of them.
+fn styles(cells: &[Cell], look: &Look) -> String {
+    cells
+        .iter()
+        .map(|c| match (c.fg, c.bg) {
+            s if s == (look.copy_current_match.fg, look.copy_current_match.bg) => 'C',
+            s if s == (look.copy_match.fg, look.copy_match.bg) => 'M',
+            s if s == (look.mode.fg, look.mode.bg) => 'S',
+            _ => '.',
+        })
+        .collect()
+}
+
+/// The styles of a `cols` x `rows` view of `c`, row by row.
+fn drawn(c: &CopyMode, cols: u16, rows: u16) -> Vec<String> {
+    let look = Look::default();
+    let snapshot = c.snapshot(
+        Size::new(cols, rows),
+        TermModes::default(),
+        &look,
+        ModeKeys::Vi,
+    );
+    snapshot
+        .cells
+        .chunks(usize::from(cols))
+        .map(|row| styles(row, &look))
+        .collect()
+}
+
+#[test]
+fn no_marks_before_a_search() {
+    let (c, _) = vi_at_top(12, b"ab ab ab");
+    assert_eq!(drawn(&c, 12, 3), vec![".".repeat(12); 3]);
+}
+
+#[test]
+fn matches_are_marked_and_the_one_under_the_cursor_is_current() {
+    let (mut c, vi) = vi_at_top(12, b"ab ab ab");
+    c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(drawn(&c, 12, 3)[0], "MM.CC.MM....");
+}
+
+#[test]
+fn the_selection_is_drawn_over_marks_and_wide_characters_whole() {
+    let (mut c, vi) = vi_at_top(12, "x漢y 漢".as_bytes());
+    c.search(&run("漢", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(&drawn(&c, 12, 3)[0][..8], ".CC..MM.");
+    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    assert_eq!(&drawn(&c, 12, 3)[0][..3], ".SS");
+}
+
+#[test]
+fn a_match_begun_above_the_view_is_drawn_where_it_shows() {
+    let mut output = "z\r\n".repeat(10);
+    output.push_str("xxxxhello\r\nq");
+    let mut c = copy_of(6, 2, 50, output.as_bytes());
+    let vi = ctx(2, ModeKeys::Vi);
+    c.search(&run("hello", SearchDirection::Up), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 10, col: 4 });
+    c.motion(Motion::HistoryBottom, &vi);
+    assert_eq!(c.top(), 11, "`xxxxhe` is the row above the view");
+    assert_eq!(drawn(&c, 6, 2), ["MMM...", "......"]);
+}
+
+#[test]
+fn a_match_ending_below_the_view_is_drawn_where_it_shows() {
+    let mut output = "xxxxhello\r\n".to_owned();
+    output.push_str(&"z\r\n".repeat(10));
+    let mut c = copy_of(6, 2, 50, output.as_bytes());
+    let vi = ctx(2, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    c.search(&run("hello", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.top(), 0);
+    let shown = drawn(&c, 6, 1);
+    assert_eq!(shown, ["....CC"]);
+}
+
+#[test]
+fn a_new_copy_mode_draws_no_marks() {
+    let (mut c, vi) = vi_at_top(12, b"ab ab");
+    c.search(&run("ab", SearchDirection::Down), &vi, WRAP);
+    assert_ne!(drawn(&c, 12, 3)[0], ".".repeat(12));
+    let fresh = vi_at_top(12, b"ab ab").0;
+    assert_eq!(drawn(&fresh, 12, 3), vec![".".repeat(12); 3]);
 }
