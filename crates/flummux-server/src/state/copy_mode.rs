@@ -7,8 +7,8 @@ use super::State;
 use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
-use crate::copy::{Acted, AfterCopy, CopyAction, CopyMode, Ctx, Motion};
-use crate::model::{ClientId, PaneId};
+use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
+use crate::model::{ClientId, CopyRun, PaneId, SelectionRun, SessionId};
 
 #[cfg(test)]
 mod keys_tests;
@@ -39,6 +39,7 @@ impl State {
                 clipboard,
                 ..
             } => self.copy_mode_action(actor, pane, action, count, clipboard),
+            Command::CopyModeAt { col, row, then, .. } => self.copy_mode_at(pane, col, row, then),
             _ => Err(CommandError::NotInCopyMode(pane)),
         }
     }
@@ -56,12 +57,15 @@ impl State {
     ) -> Result<Outcome, CommandError> {
         let (session, target) = self.pane_in_session_mut(pane)?;
         let rows = target.size.rows;
-        let mut copy = target.copy.take().unwrap_or_else(|| {
+        let mut copy = if let Some(copy) = target.copy.take() {
+            copy
+        } else {
             let offset = target.screen.scroll_position().0;
             let lines = target.screen.freeze();
             target.screen.reset_scroll();
+            target.copy_run.0 += 1;
             Box::new(CopyMode::new(lines, offset, rows, exit_at_bottom))
-        });
+        };
         if page_up {
             copy.motion(Motion::PageUp, &self.copy_ctx(rows));
         }
@@ -88,12 +92,7 @@ impl State {
         count: u32,
         clipboard: Option<ClientId>,
     ) -> Result<Outcome, CommandError> {
-        let (session, target) = self.pane_in_session_mut(pane)?;
-        let rows = target.size.rows;
-        let mut copy = target
-            .copy
-            .take()
-            .ok_or(CommandError::NotInCopyMode(pane))?;
+        let (session, rows, mut copy) = self.take_copy(pane)?;
         let acted = copy.act(action, count, &self.copy_ctx(rows), MAX_BUFFER_BYTES);
         let result = self.finish_act(actor, &mut copy, acted, clipboard);
         let left = matches!(result, Ok(Outcome::CopyModeActed { left: true, .. }));
@@ -102,6 +101,58 @@ impl State {
         }
         self.mark_dirty(session);
         result
+    }
+
+    /// Moves `pane`'s copy-mode cursor to column `col`, row `row` of its
+    /// view, then does what `then` says there.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    fn copy_mode_at(
+        &mut self,
+        pane: PaneId,
+        col: u16,
+        row: u16,
+        then: AtCell,
+    ) -> Result<Outcome, CommandError> {
+        self.with_copy(pane, |copy, ctx| {
+            copy.act_at(copy.pos_at(col, row, ctx.rows), then, ctx);
+        })?;
+        Ok(acted_outcome(None, false, false))
+    }
+
+    /// Runs `step` on `pane`'s copy mode with what a step needs, then puts
+    /// the copy back and marks the pane's session for redrawing.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    pub(super) fn with_copy<T>(
+        &mut self,
+        pane: PaneId,
+        step: impl FnOnce(&mut CopyMode, &Ctx<'_>) -> T,
+    ) -> Result<T, CommandError> {
+        let (session, rows, mut copy) = self.take_copy(pane)?;
+        let result = step(&mut copy, &self.copy_ctx(rows));
+        self.restore_copy(pane, copy);
+        self.mark_dirty(session);
+        Ok(result)
+    }
+
+    /// Takes `pane`'s copy mode out of the pane, with the pane's session
+    /// and its number of rows, for a step to run on and put back.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    fn take_copy(&mut self, pane: PaneId) -> Result<(SessionId, u16, Box<CopyMode>), CommandError> {
+        let (session, target) = self.pane_in_session_mut(pane)?;
+        let copy = target
+            .copy
+            .take()
+            .ok_or(CommandError::NotInCopyMode(pane))?;
+        Ok((session, target.size.rows, copy))
     }
 
     /// What `acted` comes to: for a copy, the buffer written with its text
@@ -173,9 +224,28 @@ impl State {
 
     /// Whether `pane` is in copy mode.
     pub(super) fn in_copy_mode(&self, pane: PaneId) -> bool {
+        self.copy_run(pane).is_some()
+    }
+
+    /// `pane`'s current stay in copy mode; `None` when it is not in it.
+    pub(super) fn copy_run(&self, pane: PaneId) -> Option<CopyRun> {
         self.locate(pane)
             .and_then(|loc| self.window(loc)?.panes.get(&pane))
-            .is_some_and(|target| target.copy.is_some())
+            .filter(|target| target.copy.is_some())
+            .map(|target| target.copy_run)
+    }
+
+    /// `pane`'s current selection, or its place while it has none; `None`
+    /// when it is not in copy mode.
+    pub(super) fn selection_run(&self, pane: PaneId) -> Option<SelectionRun> {
+        let target = self
+            .locate(pane)
+            .and_then(|loc| self.window(loc)?.panes.get(&pane))?;
+        let copy = target.copy.as_ref()?;
+        Some(SelectionRun {
+            copy: target.copy_run,
+            selection: copy.selections(),
+        })
     }
 
     /// Puts `copy` back as `pane`'s copy mode, if the pane is still there.

@@ -65,6 +65,7 @@ impl State {
             .chain(pickers)
             .chain(syncs)
             .chain(self.name_deadline())
+            .chain(self.mouse_deadline())
             .chain(self.pending.next_deadline())
             .chain(self.status_due(now))
             .min()

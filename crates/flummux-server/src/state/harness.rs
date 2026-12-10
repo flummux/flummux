@@ -715,6 +715,32 @@ pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
     (h, rx)
 }
 
+/// Client 1 respawns `pane` with `-k`, and the new program starts once
+/// the old one exits.
+pub(super) fn respawn_restarted(h: &mut Harness, pane: PaneId) {
+    let respawn = Command::RespawnPane {
+        pane,
+        kill: true,
+        command: None,
+        cwd: None,
+    };
+    h.run(human(1), respawn).unwrap();
+    h.state.process_exited(pane, PaneExit::Status(0));
+    h.state.start_queued_panes();
+}
+
+/// Client 1 viewing `%0` at 80x24, whose history of 14,000 full lines
+/// holds more than a buffer may. The receiver is client 1's outbox.
+pub(super) fn past_the_buffer_limit() -> (Harness, OutboxReceiver) {
+    let config = config_from("[options]\nhistory-limit = 20000\n");
+    let (mut h, rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    let line = format!("{}\r\n", "x".repeat(79));
+    for _ in 0..14 {
+        h.state.pane_output(P0, line.repeat(1000).as_bytes());
+    }
+    (h, rx)
+}
+
 /// Asserts every session is gone and `rx`'s client was told its own ended.
 pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
     let detached = ServerMessage::Detached {

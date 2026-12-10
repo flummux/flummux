@@ -421,6 +421,72 @@ client larger than the window sees `·` in `pane-border-style`
 beyond the window's edge, as tmux fills it. Messages and floating boxes are
 drawn after the fit, in the client's own coordinates.
 
+**Mouse gestures.** What a mouse gesture does is built into the server's mouse
+module, not taken from key-table entries as tmux's `MouseDrag1Pane` and its
+kin are. Each step of a gesture is a `Command` dispatched as the person at the
+client (`Actor::Human`), so policy and side checks apply as for a key. A
+gesture belongs to whoever took its press: a program that heard a press hears
+that gesture's release, even if its pane entered copy mode meanwhile, and
+never a report of a gesture copy mode took. The release is not sent when the
+pane is no longer on show to that client (hidden, closed or respawned
+meanwhile) or the gesture was dropped (the mouse turned off by a reload, or
+the client gone). Each piece of a client's gesture state is bound to one
+thing and ends with it. There are four: the held button (`Grab`), a
+selecting drag's edge scrolling (part of its grab), the run of clicks that
+counts a double or triple click, and a double or triple click's waiting
+copy. The first three are the client's uninterrupted gesture. A grab
+belongs to the buttons whose presses made it, and only their releases end
+it: the left button for a border drag and a selecting drag; for a
+program's, each button the program heard pressed, so the grab ends when
+the last of them comes up. Every press, drag and release is checked
+against that one ownership test: a drag or a release acts only on a grab
+its button holds, so a drag of another button moves no border or
+selection, scrolls nothing and reaches no program. A border drag or a
+selecting drag ignores a press of another button, and so its drags and
+its release. Any other press is placed
+where it lands, as with no grab, and replaces the grab, with one
+exception: when the program holding the grab hears the press, because it
+landed on that program's pane, still on show and not in copy mode, its
+button joins the grab. So a program hears a drag or a release only of a
+button whose press it heard; a press it does not hear ends its grab, and
+it then hears no release of the buttons it still holds. The release of a
+button the grab does not belong to ends
+nothing and reaches no program, which never heard its press: in the X10
+and UTF-8 encodings, whose releases name no button, it would read as the
+release of the button the program did hear. The host terminal's reports
+always name the released button, as the client asks for the SGR form, and
+the decoder drops a release that names none, so a grab is never ended by
+a release of the wrong button; a press of a button that already holds the
+grab means its release was lost, and starts a new gesture. A mouse step
+ends them itself: a press that a grab does not ignore replaces it, a press
+anywhere but in a pane
+with the left button (on a border, on nothing or on the status bar) ends the
+run of clicks, and so do a press a program takes and a drag that starts a
+selection. Every event
+that ends the gesture without a mouse step noticing calls `end_gesture`,
+which ends all three: a `choose-tree` coming forward, which takes the
+client's mouse; a respawn of the pane; a detach; a reload that turns the
+mouse off. A selecting drag, once it has started its selection, and a
+double or triple click's waiting copy are bound to that selection
+(`SelectionRun`): the pane's stay in copy mode, numbered by how many times
+the pane has entered it (`CopyRun`), and the selection within that stay,
+numbered by how many times a selection was started or dropped in it. They
+act only while that selection lasts, so neither touches a copy mode left
+and entered again, nor a selection that any viewer of the pane started in
+its place or dropped. A viewer moving the selection's ends does not end it:
+that is the same selection, as a key's copy would see it. A waiting copy is
+made by the client's next press that is not the third of its click, or when
+its time comes, whichever is first. A pane closed or no longer on show is
+checked at every step. A drag resting on the pane's top or bottom row
+scrolls a line at a time, each line putting the cursor in the pointer's
+column as far as that line allows. A
+selection is anchored at the pressed cell of the view the first drag sees,
+as tmux's is: copy mode freezes its copy at that drag, not at the press, so
+output that scrolls the pane in between moves the anchor with it, in sight
+of the person before anything is copied. `CopyModeAt`, the step that
+moves the copy-mode cursor to a cell and selects there, has kind
+`pane.scroll`, and no agent tool or command line reaches it.
+
 **Floating boxes.** The server can draw a bordered box over one client's
 panes, to show that client a message or to ask it something. The box is drawn
 into that client's frame alone. It is not in the layout, has no PTY and needs
@@ -847,8 +913,10 @@ the cost of not rewriting the tree.
   requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
-  changes) are checked before each step of a batch (a turn and a message),
-  ahead of the 16 ms frame gap. A due one is acted on there, and the batch
+  changes, a selecting mouse drag held on a pane's top or bottom row, every
+  50 ms, and a double or triple click's copy, 300 ms after it) are checked
+  before each step of a batch (a turn and a message), ahead of the 16 ms
+  frame gap. A due one is acted on there, and the batch
   ends and renders. So a timer is acted on at most one step late: the turn
   and the message under way when it came due (a turn is at most about
   1.5 ms at 500×200, as measured above), or a render under way. A held

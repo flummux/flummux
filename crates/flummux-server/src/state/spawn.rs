@@ -11,8 +11,8 @@ use super::dead::stays;
 use super::{Effect, State};
 use crate::command::{Actor, CommandError};
 use crate::model::{
-    ClientId, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId, SessionId,
-    visible_label,
+    ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId,
+    SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::screen::new_screen;
@@ -106,6 +106,7 @@ impl State {
             starting: true,
             respawned: false,
             copy: None,
+            copy_run: CopyRun::default(),
         })
     }
 

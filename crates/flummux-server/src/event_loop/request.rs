@@ -320,6 +320,7 @@ impl State {
         self.expire_floats();
         self.rename_due();
         self.expire_pickers();
+        self.mouse_due();
         self.expire_syncs();
         self.status_tick();
         self.act_on_due_keys();

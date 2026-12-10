@@ -1,9 +1,13 @@
-//! Mouse events: which pane or border a pointer is over, border drags, and
-//! forwarding to programs that asked for the mouse.
+//! Mouse events: which pane or border a pointer is over, border drags,
+//! forwarding to programs that asked for the mouse, and selecting in copy
+//! mode.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
-//! is. Only the button being held is remembered here, per client, like the
-//! key decoder's half-typed key.
+//! is. Only the button being held and the last clicks are remembered here,
+//! per client, like the key decoder's half-typed key. A gesture belongs to
+//! whoever took its press: the program, or copy mode.
+
+mod select;
 
 use flummux_protocol::TermModes;
 
@@ -70,6 +74,22 @@ fn within(rect: Rect, event: &MouseEvent) -> Option<(u16, u16)> {
     Some((col - rect.col, row - rect.row))
 }
 
+/// The grab a press of `button` leaves, given the grab `held` once the
+/// press made `pressed`: the press's button joins the grab of a program
+/// that heard the press, on the pane it was already held on; any other
+/// press replaces the grab.
+fn joined(held: Option<Grab>, pressed: Option<Grab>, button: Button) -> Option<Grab> {
+    match (held, pressed) {
+        (Some(Grab::Program { pane, buttons }), Some(Grab::Program { pane: on, .. }))
+            if pane == on =>
+        {
+            let buttons = buttons.with(button);
+            Some(Grab::Program { pane, buttons })
+        }
+        _ => pressed,
+    }
+}
+
 /// How many lines, or arrow keys, one notch of the wheel moves.
 const WHEEL_LINES: u8 = 3;
 
@@ -87,8 +107,15 @@ impl State {
     /// Acts on a mouse event of `client`, which is looking at its attached
     /// session's active window from where the last frame it took started:
     /// the event's position is placed past the status bar, then moved by that
-    /// offset into window coordinates first. A failure is logged: a pointer
-    /// that misses has no one to tell.
+    /// offset into window coordinates first. A failure is logged, as a
+    /// pointer that misses has no one to tell, except a failed copy, which is
+    /// shown on the client's message row as a failed key's is.
+    /// The program that heard a press hears its release, even when its pane
+    /// went into copy mode meanwhile, as long as its pane is still on show to
+    /// the client. A release is not sent when the pane was hidden, closed or
+    /// respawned meanwhile, when a press the program did not hear replaced
+    /// its grab, or when the gesture was dropped because the mouse was
+    /// turned off or the client left.
     pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
@@ -106,13 +133,8 @@ impl State {
         event.row = event.row.saturating_add(row);
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
-            MouseKind::Drag(_) => self.mouse_drag(client, focus, event),
-            MouseKind::Release(_) => {
-                let grab = self.clients.get_mut(&client).and_then(|c| c.grab.take());
-                if let Some(Grab::Pane(pane)) = grab {
-                    self.forward_mouse(client, focus, pane, event);
-                }
-            }
+            MouseKind::Drag(button) => self.mouse_drag(client, focus, event, button),
+            MouseKind::Release(button) => self.mouse_release(client, focus, event, button),
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
             MouseKind::Move => self.mouse_move(client, focus, event),
         }
@@ -121,8 +143,10 @@ impl State {
     /// `event` placed on the window `client` sees, past the status bar its
     /// frame has on row `bar`: moved up a row under a bar at the top; `None`
     /// for a press, a move or the wheel on the bar's row (a press there also
-    /// ends the grab); a drag or a release there is placed on the nearest
-    /// window row, so it still ends what it is part of.
+    /// ends the grab and the run of clicks and makes a waiting copy, as a
+    /// press on nothing does, unless the grab ignores it); a drag or a
+    /// release there is placed on the nearest window row, so it still ends
+    /// what it is part of.
     fn window_pointer(
         &mut self,
         client: ClientId,
@@ -135,11 +159,14 @@ impl State {
         let top = bar == 0;
         let row = if event.row == bar {
             match event.kind {
-                MouseKind::Drag(_) | MouseKind::Release(_) => bar.saturating_sub(u16::from(!top)),
-                MouseKind::Press(_) => {
-                    self.set_grab(client, None);
+                MouseKind::Press(button) => {
+                    if !self.ignores_press(client, button) {
+                        self.copy_before_press(client, None);
+                        self.set_grab(client, None);
+                    }
                     return None;
                 }
+                MouseKind::Drag(_) | MouseKind::Release(_) => bar.saturating_sub(u16::from(!top)),
                 MouseKind::Move | MouseKind::WheelUp | MouseKind::WheelDown => return None,
             }
         } else {
@@ -183,16 +210,85 @@ impl State {
             .map_or(Hit::Nothing, |window| hit(window, event.col, event.row))
     }
 
+    /// Ends `client`'s gesture: the button it holds, with the drag's edge
+    /// scrolling, and its run of clicks, so its next press is a single
+    /// click. Called by every event that ends what the gesture is bound
+    /// to without the checks each mouse step makes seeing it: a tree that
+    /// takes the client's mouse, a respawn of its pane, a detach and a
+    /// reload that turns the mouse off. A double or triple click's waiting
+    /// copy outlives it: it is bound to the selection the click made.
+    pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.grab = None;
+            entry.clicks = None;
+        }
+    }
+
     fn set_grab(&mut self, client: ClientId, grab: Option<Grab>) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = grab;
         }
     }
 
+    /// `client`'s grab, if `button` is one of the buttons it belongs to:
+    /// the only grab a drag or a release of `button` acts on.
+    fn held_grab(&self, client: ClientId, button: Button) -> Option<Grab> {
+        self.clients
+            .get(&client)
+            .and_then(|c| c.grab)
+            .filter(|grab| grab.held_by(button))
+    }
+
+    /// Whether `client`'s grab is a border drag or a selecting drag that
+    /// `button` does not hold, which leaves a press of `button` alone, as it
+    /// does its drags and its release.
+    fn ignores_press(&self, client: ClientId, button: Button) -> bool {
+        self.clients
+            .get(&client)
+            .and_then(|c| c.grab)
+            .is_some_and(|grab| !grab.held_by(button) && !matches!(grab, Grab::Program { .. }))
+    }
+
+    /// Ends the part of `client`'s grab that `button` holds: a program
+    /// hears the release, and a selecting drag copies. The release of a
+    /// button the grab does not belong to ends nothing and reaches no one:
+    /// no program heard its press, and in the X10 and UTF-8 encodings,
+    /// which name no button in a release, it would read as the release of
+    /// the button the program did hear.
+    fn mouse_release(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
+        let Some(grab) = self.held_grab(client, button) else {
+            return;
+        };
+        let rest = match grab {
+            Grab::Program { pane, buttons } => Some(buttons.without(button))
+                .filter(|buttons| !buttons.is_empty())
+                .map(|buttons| Grab::Program { pane, buttons }),
+            Grab::Border { .. } | Grab::Select(_) => None,
+        };
+        self.set_grab(client, rest);
+        match grab {
+            Grab::Program { pane, .. } => self.send_mouse(client, focus, pane, event),
+            Grab::Select(selecting) => self.release_select(client, focus, selecting),
+            Grab::Border { .. } => {}
+        }
+    }
+
+    /// Starts the gesture a press of `button` makes where it lands, unless
+    /// a border drag or a selecting drag ignores it. The grab it replaces
+    /// is over, unless the program that holds it heard this press too: then
+    /// the press's button joins its grab.
     fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
-        match self.hit(focus, &event) {
-            Hit::Pane(pane, _) => {
-                self.set_grab(client, Some(Grab::Pane(pane)));
+        if self.ignores_press(client, button) {
+            return;
+        }
+        let hit = self.hit(focus, &event);
+        let pressed = match hit {
+            Hit::Pane(pane, _) if button == Button::Left => Some(pane),
+            _ => None,
+        };
+        self.copy_before_press(client, pressed);
+        match hit {
+            Hit::Pane(pane, rect) => {
                 if button == Button::Left && pane != focus.pane {
                     let select = Command::SelectPane {
                         window: focus.window,
@@ -201,7 +297,9 @@ impl State {
                     };
                     self.mouse_command(client, select);
                 }
-                self.forward_mouse(client, focus, pane, event);
+                let grab = self.press_grab(client, focus, pane, rect, event, button);
+                let held = self.clients.get(&client).and_then(|c| c.grab);
+                self.set_grab(client, joined(held, grab, button));
             }
             Hit::Border(pane, axis) if button == Button::Left => {
                 self.set_grab(client, Some(Grab::Border { pane, axis }));
@@ -210,10 +308,14 @@ impl State {
         }
     }
 
-    fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
-        match self.clients.get(&client).and_then(|c| c.grab) {
+    /// Carries on `client`'s grab, if `button` is one of the buttons it
+    /// belongs to: a drag of any other button moves no border or selection
+    /// and reaches no program, which never heard its press.
+    fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
+        match self.held_grab(client, button) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
-            Some(Grab::Pane(pane)) => self.forward_mouse(client, focus, pane, event),
+            Some(Grab::Program { pane, .. }) => self.forward_mouse(client, focus, pane, event),
+            Some(Grab::Select(selecting)) => self.drag_select(client, focus, selecting, event),
             None => {}
         }
     }
@@ -304,19 +406,20 @@ impl State {
     }
 
     /// Tells the program in `pane` about `event`, if it asked for events of
-    /// that kind, with the pointer placed inside the pane. A pane that is no
-    /// longer on show ends the grab on it.
+    /// that kind and its pane is not in copy mode, with the pointer placed
+    /// inside the pane. A pane that is no longer on show ends the grab on
+    /// it.
     fn forward_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
-        if self.in_copy_mode(pane) {
-            return;
+        if !self.in_copy_mode(pane) {
+            self.send_mouse(client, focus, pane, event);
         }
-        let rect = self.focused_window(focus).and_then(|window| {
-            let shown = window.visible_rects();
-            shown
-                .into_iter()
-                .find_map(|(id, rect)| (id == pane).then_some(rect))
-        });
-        let Some(rect) = rect else {
+    }
+
+    /// Tells the program in `pane` about `event` as [`Self::forward_mouse`]
+    /// does, also when its pane is in copy mode: for the release of a press
+    /// the program heard.
+    fn send_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
+        let Some(rect) = self.shown_rect(focus, pane) else {
             self.set_grab(client, None);
             return;
         };
@@ -339,6 +442,15 @@ impl State {
         );
     }
 
+    /// Where `pane` is drawn in the window `focus` names, if it is on show
+    /// there.
+    fn shown_rect(&self, focus: Focus, pane: PaneId) -> Option<Rect> {
+        self.focused_window(focus)?
+            .visible_rects()
+            .into_iter()
+            .find_map(|(id, rect)| (id == pane).then_some(rect))
+    }
+
     fn mouse_command(&mut self, client: ClientId, command: Command) {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => {}
@@ -351,16 +463,19 @@ impl State {
 }
 
 #[cfg(test)]
+mod select_tests;
+#[cfg(test)]
 mod tests {
     use crate::outbox::OutboxReceiver;
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side, viewed_by_largest,
+        Harness, P0, P1, PaneRequest, WindowId, human, panned, respawn_restarted, side_by_side,
+        viewed_by_largest,
     };
     use super::*;
     use crate::command::Axis;
-    use crate::model::{ClientId, PaneExit};
+    use crate::model::ClientId;
     use crate::testing::config_from;
 
     const CLIENT: ClientId = ClientId(1);
@@ -539,15 +654,7 @@ mod tests {
         h.wants_mouse(P1);
         h.mouse(PRESS, 50, 5);
         h.typed(1);
-        let respawn = Command::RespawnPane {
-            pane: P1,
-            kill: true,
-            command: None,
-            cwd: None,
-        };
-        h.run(human(1), respawn).unwrap();
-        h.state.process_exited(P1, PaneExit::Status(0));
-        h.state.start_queued_panes();
+        respawn_restarted(&mut h, P1);
         h.wants_mouse(P1);
         h.mouse(DRAG, 55, 5);
         h.mouse(RELEASE, 55, 5);

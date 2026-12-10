@@ -368,6 +368,26 @@ fn rows_copy_mode() -> Vec<Row> {
             vec![],
             "scroll-pane %0 (zsh): send-keys -X copy-selection",
         ),
+        (
+            Command::CopyModeAt {
+                pane: P0,
+                col: 5,
+                row: 3,
+                then: crate::copy::AtCell::Move,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): copy-mode cursor to column 5, row 3",
+        ),
+        (
+            Command::CopyModeAt {
+                pane: P0,
+                col: 5,
+                row: 3,
+                then: crate::copy::AtCell::SelectWord,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X select-word at column 5, row 3",
+        ),
     ]
 }
 
