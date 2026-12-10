@@ -529,6 +529,7 @@ fn tool(cmd: &Command) -> String {
         },
         CommandKind::BufferWrite => match cmd {
             Command::DeleteBuffer { .. } => "delete-buffer",
+            Command::RenameBuffer { .. } => "rename-buffer",
             _ => "set-buffer",
         },
         CommandKind::BufferRead => "list-buffers",

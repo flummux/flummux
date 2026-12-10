@@ -595,12 +595,12 @@ fn rows_setting_buffers() -> Vec<Row> {
         (
             rename(Some("n")),
             vec![],
-            "set-buffer \"n\": renames it to \"m\"",
+            "rename-buffer \"n\": renames it to \"m\"",
         ),
         (
             rename(None),
             vec![],
-            "set-buffer the newest automatic buffer: renames it to \"m\"",
+            "rename-buffer the newest automatic buffer: renames it to \"m\"",
         ),
     ]
 }
