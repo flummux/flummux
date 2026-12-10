@@ -471,8 +471,19 @@ pub(crate) enum Grab {
         /// The axis of the split whose border moves.
         axis: Axis,
     },
-    /// Held inside `pane`, whose program hears the drag and the release.
-    Pane(PaneId),
+    /// Held inside `pane`, whose program heard the press: it hears the
+    /// drags while its pane is not in copy mode, and the release always.
+    Program(PaneId),
+}
+
+impl Grab {
+    /// The pane the button is held in; `None` for a border drag.
+    pub(crate) fn pane(self) -> Option<PaneId> {
+        match self {
+            Grab::Border { .. } => None,
+            Grab::Program(pane) => Some(pane),
+        }
+    }
 }
 
 /// Where a client stands with the reporting modes its terminal should have.

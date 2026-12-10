@@ -88,7 +88,9 @@ impl State {
     /// session's active window from where the last frame it took started:
     /// the event's position is placed past the status bar, then moved by that
     /// offset into window coordinates first. A failure is logged: a pointer
-    /// that misses has no one to tell.
+    /// that misses has no one to tell. The program that heard a press hears
+    /// its release, even when its pane went into copy mode meanwhile, so no
+    /// program is left with a button held.
     pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
@@ -109,8 +111,8 @@ impl State {
             MouseKind::Drag(_) => self.mouse_drag(client, focus, event),
             MouseKind::Release(_) => {
                 let grab = self.clients.get_mut(&client).and_then(|c| c.grab.take());
-                if let Some(Grab::Pane(pane)) = grab {
-                    self.forward_mouse(client, focus, pane, event);
+                if let Some(Grab::Program(pane)) = grab {
+                    self.send_mouse(client, focus, pane, event);
                 }
             }
             MouseKind::WheelUp | MouseKind::WheelDown => self.mouse_wheel(client, focus, event),
@@ -192,7 +194,8 @@ impl State {
     fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
         match self.hit(focus, &event) {
             Hit::Pane(pane, _) => {
-                self.set_grab(client, Some(Grab::Pane(pane)));
+                let heard = !self.in_copy_mode(pane);
+                self.set_grab(client, heard.then_some(Grab::Program(pane)));
                 if button == Button::Left && pane != focus.pane {
                     let select = Command::SelectPane {
                         window: focus.window,
@@ -213,7 +216,7 @@ impl State {
     fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent) {
         match self.clients.get(&client).and_then(|c| c.grab) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
-            Some(Grab::Pane(pane)) => self.forward_mouse(client, focus, pane, event),
+            Some(Grab::Program(pane)) => self.forward_mouse(client, focus, pane, event),
             None => {}
         }
     }
@@ -304,19 +307,20 @@ impl State {
     }
 
     /// Tells the program in `pane` about `event`, if it asked for events of
-    /// that kind, with the pointer placed inside the pane. A pane that is no
-    /// longer on show ends the grab on it.
+    /// that kind and its pane is not in copy mode, with the pointer placed
+    /// inside the pane. A pane that is no longer on show ends the grab on
+    /// it.
     fn forward_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
-        if self.in_copy_mode(pane) {
-            return;
+        if !self.in_copy_mode(pane) {
+            self.send_mouse(client, focus, pane, event);
         }
-        let rect = self.focused_window(focus).and_then(|window| {
-            let shown = window.visible_rects();
-            shown
-                .into_iter()
-                .find_map(|(id, rect)| (id == pane).then_some(rect))
-        });
-        let Some(rect) = rect else {
+    }
+
+    /// Tells the program in `pane` about `event` as [`Self::forward_mouse`]
+    /// does, also when its pane is in copy mode: for the release of a press
+    /// the program heard.
+    fn send_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
+        let Some(rect) = self.shown_rect(focus, pane) else {
             self.set_grab(client, None);
             return;
         };
@@ -339,6 +343,15 @@ impl State {
         );
     }
 
+    /// Where `pane` is drawn in the window `focus` names, if it is on show
+    /// there.
+    fn shown_rect(&self, focus: Focus, pane: PaneId) -> Option<Rect> {
+        self.focused_window(focus)?
+            .visible_rects()
+            .into_iter()
+            .find_map(|(id, rect)| (id == pane).then_some(rect))
+    }
+
     fn mouse_command(&mut self, client: ClientId, command: Command) {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => {}
@@ -350,6 +363,8 @@ impl State {
     }
 }
 
+#[cfg(test)]
+mod select_tests;
 #[cfg(test)]
 mod tests {
     use crate::outbox::OutboxReceiver;

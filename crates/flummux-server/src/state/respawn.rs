@@ -72,13 +72,14 @@ impl State {
 
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
     /// at the pane's size, out of copy mode, with a new handle. Output of the old process not
-    /// yet fed is dropped, so none of it reaches the new screen, and a
+    /// yet fed is dropped, so none of it reaches the new screen, and every
     /// button held in the pane is let go, so the new program hears no drag
-    /// or release of a press it never had.
+    /// or release of a press it never had, even the release the old
+    /// program was owed.
     pub(super) fn start_respawn(&mut self, pane: PaneId, launch: Launched) {
         self.drop_backlog(pane);
         for entry in self.clients.values_mut() {
-            if entry.grab == Some(Grab::Pane(pane)) {
+            if entry.grab.and_then(Grab::pane) == Some(pane) {
                 entry.grab = None;
             }
         }
