@@ -785,7 +785,9 @@ the cost of not rewriting the tree.
   the deadline, 10 s after the start, ends the read, and when the run is
   dropped before it has reaped the shell, as when the server stops: a
   stopping server drops its runs and waits for them, within its 2 s grace,
-  before it exits, since the runtime would not drop them in time. A
+  before it exits, since the runtime would not drop them in time, and
+  releases its socket name only once they have ended or the grace is over,
+  since a run inherits `FLUMMUX`. A
   grandchild that left the group survives, as a pane's would. The line comes back to the state task as
   a message; the line of a run whose command a reload took out of the
   formats is ignored, even once a later reload names the command again (each

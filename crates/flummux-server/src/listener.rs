@@ -38,9 +38,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 /// How long a stopping server waits, all told, for its connections to write
 /// their last messages, its panes' processes to be reaped and its status
-/// commands to be stopped. The waits run together against it. Bounded so a stuck peer or a process that cannot be
-/// killed cannot keep a dead server alive; longer than [`TEARDOWN_GRACE`], so
-/// a pane that ignores the hang-up is still killed in time.
+/// commands to be stopped. The waits run together against it. Bounded so a
+/// stuck peer or a process that cannot be killed cannot keep a dead server
+/// alive; longer than [`TEARDOWN_GRACE`], so a pane that ignores the hang-up
+/// is still killed in time.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const _: () = assert!(TEARDOWN_GRACE.as_millis() < SHUTDOWN_TIMEOUT.as_millis());
 
@@ -168,12 +169,11 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     signals.abort();
     // Stop accepting before the socket goes, then let the lock go last.
     drop(listener);
-    drop(claim);
     let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
     tokio::join!(
         drain(live, drained, deadline),
         panes_reaped(panes, deadline),
-        status_runs_stopped(stop_runs, deadline)
+        release_after_status_runs(stop_runs, claim, deadline)
     );
     tracing::info!("server finished");
     Ok(ServeOutcome::Finished)
@@ -204,14 +204,17 @@ async fn panes_reaped(panes: mpsc::Receiver<()>, deadline: Instant) {
     }
 }
 
-/// Stops the status runs, and waits until `deadline` at most for each one to
-/// have ended, its process group killed. The runtime drops the tasks of a
-/// server that has stopped without waiting for them, so a run still going
-/// when the process exited would leave its group running.
-async fn status_runs_stopped(stop: RunsStop, deadline: Instant) {
+/// Stops the status runs, waits until `deadline` at most for each one to
+/// have ended, its process group killed, and only then releases the server's
+/// name with `claim`. The runtime drops the tasks of a server that has
+/// stopped without waiting for them, so a run still going when the process
+/// exited would leave its group running. A run inherits `FLUMMUX`, so one
+/// still going once the name is free could reach the next server to take it.
+async fn release_after_status_runs(stop: RunsStop, claim: Claim, deadline: Instant) {
     if !stop.stop_by(deadline).await {
         tracing::warn!("status commands still running after the shutdown grace period");
     }
+    drop(claim);
 }
 
 /// Whether every sender of `holders` was dropped by `deadline`. Nothing is
@@ -511,7 +514,11 @@ async fn write_replies(
 mod tests {
     use flummux_protocol::{AgentRequest, PanesOf, ServerMessage, SplitAxis};
 
+    use tempfile::TempDir;
+    use tokio::task::JoinHandle;
+
     use super::*;
+    use crate::job::Runs;
     use crate::outbox::Delivery;
 
     /// Fills an outbox, offers it one more message (an answer to a counted
@@ -574,11 +581,7 @@ mod tests {
     /// waits on.
     async fn reading(
         requests: &[ClientMessage],
-    ) -> (
-        tokio::task::JoinHandle<()>,
-        mpsc::Receiver<StateMsg>,
-        watch::Sender<u64>,
-    ) {
+    ) -> (JoinHandle<()>, mpsc::Receiver<StateMsg>, watch::Sender<u64>) {
         let (server, mut peer) = UnixStream::pair().expect("socket pair");
         let (read, _write) = server.into_split();
         for request in requests {
@@ -692,6 +695,45 @@ mod tests {
         let (_stuck, panes) = mpsc::channel::<()>(1);
         let start = Instant::now();
         assert!(!ended_by(panes, start + SHUTDOWN_TIMEOUT).await);
+        assert_eq!(start.elapsed(), SHUTDOWN_TIMEOUT);
+    }
+
+    /// A claim on a socket file being released after the status runs, as a
+    /// stopping server does, in a task started now with the shutdown bound.
+    /// Gives the file's directory, its path, a run still going, the release
+    /// and when it started.
+    fn releasing() -> (TempDir, PathBuf, Runs, JoinHandle<()>, Instant) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("socket");
+        File::create(&socket).expect("create the socket file");
+        let lock = File::create(dir.path().join("lock")).expect("create the lock file");
+        let claim = Claim {
+            socket: socket.clone(),
+            _lock: lock,
+        };
+        let (stop, run) = runs();
+        let start = Instant::now();
+        let deadline = start + SHUTDOWN_TIMEOUT;
+        let release = tokio::spawn(release_after_status_runs(stop, claim, deadline));
+        (dir, socket, run, release, start)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_name_is_released_only_once_the_status_runs_have_ended() {
+        let (_dir, socket, run, mut release, _) = releasing();
+        let waiting = timeout(Duration::from_secs(1), &mut release).await;
+        assert!(waiting.is_err(), "the release waits for the run");
+        assert!(socket.exists(), "the name is held while the run goes on");
+        drop(run);
+        release.await.expect("the release does not panic");
+        assert!(!socket.exists());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_name_is_released_at_the_bound_if_a_status_run_never_ends() {
+        let (_dir, socket, _stuck, release, start) = releasing();
+        release.await.expect("the release does not panic");
+        assert!(!socket.exists());
         assert_eq!(start.elapsed(), SHUTDOWN_TIMEOUT);
     }
 }
