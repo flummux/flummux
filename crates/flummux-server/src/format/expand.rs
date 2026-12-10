@@ -81,11 +81,23 @@ impl Sink for TextSink<'_> {
         self.out.len() - start
     }
 
-    /// Writes the style back as `#[source]`. The source is escaped as a
-    /// value is: a style expanded from values holds their text, and the
-    /// only control characters a style can hold are separators.
+    /// Writes the style back in format syntax, as `#[source]` with each `#`
+    /// doubled and each whitespace character a space, so the text it prints
+    /// reads back as the same style. A valid style holds no backslash, and
+    /// its only control characters are whitespace, so this holds whether
+    /// values are escaped or not.
     fn style(&mut self, _words: &[StyleWord], source: &str) -> usize {
-        self.literal("#[") + self.value(source) + self.literal("]")
+        let start = self.out.len();
+        self.out.push_str("#[");
+        for c in source.chars() {
+            match c {
+                '#' => self.out.push_str("##"),
+                c if c.is_whitespace() => self.out.push(' '),
+                c => self.out.push(c),
+            }
+        }
+        self.out.push(']');
+        self.out.len() - start
     }
 }
 

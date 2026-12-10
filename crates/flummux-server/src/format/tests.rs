@@ -456,6 +456,27 @@ fn styles_are_written_back_in_text() {
 }
 
 #[test]
+fn a_printed_style_reads_back_as_the_same_style() {
+    for (text, printed) in [
+        ("#[fg=##89b4fa]x", "#[fg=##89b4fa]x"),
+        ("#[fg=#{?pane_active,##89b4fa,red}]x", "#[fg=##89b4fa]x"),
+        ("#[fg=red\tbold]x", "#[fg=red bold]x"),
+        ("#[fg=red]#S#[default]", "#[fg=red]work#[default]"),
+    ] {
+        assert_eq!(
+            expand(text, Scope::Pane),
+            Ok(printed.to_owned()),
+            "{text:?}"
+        );
+        assert_eq!(
+            expand(printed, Scope::Pane),
+            Ok(printed.to_owned()),
+            "{printed:?}"
+        );
+    }
+}
+
+#[test]
 fn bad_styles_are_named() {
     let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
@@ -512,7 +533,7 @@ fn a_style_never_reads_a_text_value() {
 fn a_hex_colour_in_a_style_doubles_its_hash() {
     assert_eq!(
         expand("#[fg=##89b4fa]x", Scope::Pane),
-        Ok("#[fg=#89b4fa]x".into())
+        Ok("#[fg=##89b4fa]x".into())
     );
     let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
@@ -533,13 +554,13 @@ fn a_value_is_never_read_as_a_format() {
 }
 
 #[test]
-fn a_style_expanded_from_a_user_option_is_escaped_in_text() {
+fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
     let expansion = |value: &str| {
         let table = [("c".to_owned(), value.to_owned())].into_iter().collect();
         let user = UserOptions::resolve(&table).unwrap();
         expand_in("#[fg=#{@c}]x", Scope::Pane, &sample(), &user)
     };
-    assert_eq!(expansion("red\nbold"), Ok("#[fg=red\\012bold]x".into()));
+    assert_eq!(expansion("red\nbold"), Ok("#[fg=red bold]x".into()));
     assert_eq!(
         expansion("\x1b"),
         Err("invalid style #[fg=\\033]: unknown colour \"\\033\"".into())
@@ -564,7 +585,7 @@ fn user_options_and_e_expand() {
     let cases = [
         ("#{@accent}", "#1e1e2e"),
         ("#{@nope}|", "|"),
-        ("#{E:@fmt}", "#[fg=#1e1e2e]work"),
+        ("#{E:@fmt}", "#[fg=##1e1e2e]work"),
         ("#{?@flag,y,n}", "n"),
         ("#{?@accent,y,n}", "y"),
         ("#{E:@nope}|", "|"),
