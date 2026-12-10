@@ -221,7 +221,7 @@ impl State {
             ],
         };
         let other = replaced.filter(|serial| Some(*serial) != renamed);
-        let replaces = match other {
+        let clause = match other {
             Some(_) => format!(
                 ", and replaces the buffer already called {}",
                 quoted(new_name)
@@ -229,7 +229,7 @@ impl State {
             None => String::new(),
         };
         format!(
-            " {}: renames it to {}{replaces}",
+            " {}: renames it to {}{clause}",
             which_buffer(name),
             quoted(new_name)
         )
