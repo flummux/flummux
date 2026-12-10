@@ -389,6 +389,8 @@ Copy mode fills them from what a pane shows and has shown:
    it moves left only once the prefix is another key.
 3. `C-Space` starts a selection, and moving the cursor grows it. `R` makes
    it a rectangle.
+   `C-s` and `C-r` ask for text to search down or up for; `n` goes to the
+   next match and `N` back the other way.
 4. `M-w` copies the selection into a new paste buffer and onto your
    terminal's clipboard, and leaves copy mode. `q` or `Escape` leaves
    without copying.
@@ -398,7 +400,8 @@ With `mouse = true`, drag over text to select it; releasing copies it and
 leaves copy mode. Double-click selects a word, triple-click a line.
 
 For vi keys, set `mode-keys`. Then `Space` starts a selection, `v` makes it a
-rectangle, `V` selects whole lines and `Enter` copies. Copy mode's keys live
+rectangle, `V` selects whole lines, `Enter` copies, and `/`, `?`, `n` and `N`
+search. Copy mode's keys live
 in the `copy-mode` and `copy-mode-vi` tables, which you add to and change like
 any key table. This makes `y` copy, as in Vim:
 
@@ -739,14 +742,17 @@ These are deliberately not built yet.
   reach no box or pane numbers that come up and are not given to the pane.
   A read is decoded whole before its keys act (issue #178). Keys after
   `C-b s` in one read do reach the new tree.
-- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no marks,
+- Copy mode has no jumps (`f`, `t`, …), no marks,
   brackets, paragraphs, `goto-line` or `scroll-middle`,
   no digit counts (`5j`: use `send-keys -X -N 5 cursor-down`), no
   `refresh-from-pane`, `stop-selection`, `pipe` or `copy-pipe` with a
   command, no `copy-mode -q`, `-H`, `-M`, `-S`, `-d` or `-s`, and no
-  `copy-mode-match-style`, `copy-mode-mark-style`, line numbers or position
+  `copy-mode-mark-style`, line numbers or position
   format. A resize does not reflow the copy: lines wider than the pane are cut
-  on show until copy mode ends, though a copy still gives them whole.
+  on show until copy mode ends, though a copy still gives them whole. Its
+  search is plain text: no regular expressions, no incremental search (`C-s`
+  and `C-r` ask for the whole text first), no search for the word under the
+  cursor (`*`, `#`) and no count of matches.
 - Only a key whose binding can switch the key table (a key that enters or
   leaves copy mode, or a `switch-client`) is seen by the keys after it in the
   same read. Any other change in the middle of a read is not, including a

@@ -7,6 +7,7 @@ use crate::command::{
     Axis, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice, LineBound,
     PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
 };
+use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
 use crate::pty::ProcessProbe;
 use flummux_protocol::Size;
@@ -275,12 +276,18 @@ fn arguments(cmd: &Command) -> Option<String> {
             format!(": copy-mode{up}{exit}")
         }
         Command::CopyModeAction { action, count, .. } => {
-            let repeat = if *count > 1 {
-                format!(" -N {count}")
-            } else {
-                String::new()
+            format!(": send-keys -X {}{}", action.name(), repeat_flag(*count))
+        }
+        Command::CopyModeSearch { search, count, .. } => {
+            let text = match search {
+                CopySearch::New { text, .. } => format!(" {:?}", text.as_str()),
+                CopySearch::Again | CopySearch::Reverse => String::new(),
             };
-            format!(": send-keys -X {}{repeat}", action.name())
+            format!(
+                ": send-keys -X {}{text}{}",
+                search.name(),
+                repeat_flag(*count)
+            )
         }
         Command::CopyModeAt { col, row, then, .. } => match then.action() {
             None => format!(": copy-mode cursor to column {col}, row {row}"),
@@ -292,6 +299,16 @@ fn arguments(cmd: &Command) -> Option<String> {
         _ => return buffer_detail(cmd),
     };
     Some(text)
+}
+
+/// The `-N` flag of a copy-mode command run `count` times; nothing for
+/// once.
+fn repeat_flag(count: u32) -> String {
+    if count > 1 {
+        format!(" -N {count}")
+    } else {
+        String::new()
+    }
 }
 
 /// What a set, rename or delete of a paste buffer carries, in words: the

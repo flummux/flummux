@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{Cell, Size};
 
 use crate::command::Axis;
-use crate::copy::CopyMode;
+use crate::copy::{CopyMode, LastSearch};
 use crate::floating::Floats;
 use crate::format::Span;
 use crate::keys::{Button, PrefixDecoder};
@@ -194,6 +194,8 @@ pub(crate) struct Pane {
     /// The pane's latest stay in copy mode: the current one while
     /// [`Pane::copy`] is set.
     pub(crate) copy_run: CopyRun,
+    /// The search `search-again` repeats, kept after copy mode ends.
+    pub(crate) last_search: Option<LastSearch>,
 }
 
 /// One stay of a pane in copy mode, from entering it to leaving it: the

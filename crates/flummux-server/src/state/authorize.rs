@@ -273,6 +273,9 @@ impl State {
             .buffer_side_checks(cmd)
             .into_iter()
             .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
+        let read = self
+            .read_side_check(cmd)
+            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
         let stopped = self.stopped_owner(cmd).map(|stopped| {
             let kind = CommandKind::KillPane;
             (kind, policy::check(policy, actor, kind, Some(stopped)))
@@ -282,7 +285,8 @@ impl State {
             .chain(focus)
             .chain(unzoom)
             .chain(stopped)
-            .chain(side);
+            .chain(side)
+            .chain(read);
         for (kind, verdict) in all {
             if verdict.map_err(CommandError::Denied)? == Verdict::Ask && !asked.contains(&kind) {
                 asked.push(kind);
@@ -464,6 +468,18 @@ impl State {
                 checks
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// The reading of a pane `cmd` does besides its own kind: a copy-mode
+    /// search tells whether the pane's history holds its text, so it is
+    /// also checked as `pane.read` on the pane.
+    fn read_side_check(&self, cmd: &Command) -> Option<(CommandKind, Option<PaneOwner>)> {
+        match cmd {
+            Command::CopyModeSearch { pane, .. } => {
+                Some((CommandKind::CapturePane, Some(self.owner_of(*pane))))
+            }
+            _ => None,
         }
     }
 

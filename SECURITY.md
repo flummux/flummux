@@ -114,6 +114,10 @@ By default:
   cannot end the paste early and have the rest typed as commands. A
   program's OSC 52 query is never answered, so a program cannot read your
   clipboard that way.
+- Agents may repeat (`search-again`, `search-reverse`) only a copy-mode
+  search they typed themselves. A search you typed, in any pane theirs
+  included, is refused to them as `no search to repeat`, as if there were
+  none: they are never told its text, nor whether it occurs.
 - Agents type, with the `send-keys` and `paste-buffer` tools, only into panes
   they created (`input = "own-panes"`). A refusal names the `input` setting
   that made it.

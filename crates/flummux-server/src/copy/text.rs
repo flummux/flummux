@@ -42,15 +42,7 @@ impl Text {
             if self.full() {
                 return !cells[from + i..to].iter().all(shows_as_space);
             }
-            if cell.width == CellWidth::WideSpacer {
-                continue;
-            }
-            if cell.ch.is_control() {
-                self.out.push(' ');
-            } else {
-                self.out.push(cell.ch);
-                self.out.extend(cell.zerowidth.iter());
-            }
+            self.out.extend(cell_chars(cell));
         }
         false
     }
@@ -60,6 +52,20 @@ impl Text {
         let kept = self.out[from..].trim_end_matches(' ').len();
         self.out.truncate(from + kept);
     }
+}
+
+/// The characters `cell` adds to a copy: nothing for the right half of a
+/// wide character, a space for a control character, else the character and
+/// its combining marks.
+pub(super) fn cell_chars(cell: &Cell) -> impl Iterator<Item = char> + '_ {
+    let (first, marks): (Option<char>, &[char]) = if cell.width == CellWidth::WideSpacer {
+        (None, &[])
+    } else if cell.ch.is_control() {
+        (Some(' '), &[])
+    } else {
+        (Some(cell.ch), cell.zerowidth.as_slice())
+    };
+    first.into_iter().chain(marks.iter().copied())
 }
 
 /// Whether `cell` adds nothing to a copy but a space, or nothing at all.
@@ -137,6 +143,16 @@ impl CopyMode {
         text.push('\n');
     }
 
+    /// The column the text of `line` ends at: its last cell for a row that
+    /// wraps, else the end of its text.
+    pub(super) fn row_end(&self, line: usize) -> u16 {
+        if self.lines.wraps(line) {
+            u16::try_from(self.lines.cells(line).len()).unwrap_or(u16::MAX)
+        } else {
+            self.text_len(line)
+        }
+    }
+
     /// The text from `from` up to `to`'s column, in reading order. Rows
     /// joined by wrapping are joined with nothing and lines with a newline.
     /// A row that wraps counts in full; any other stops at its text's end.
@@ -144,11 +160,7 @@ impl CopyMode {
         for line in from.line..=to.line.min(self.last_line()) {
             let wraps = self.lines.wraps(line);
             let cells = self.lines.cells(line);
-            let len = if wraps {
-                u16::try_from(cells.len()).unwrap_or(u16::MAX)
-            } else {
-                self.text_len(line)
-            };
+            let len = self.row_end(line);
             let start = if line == from.line { from.col } else { 0 };
             let end = if line == to.line {
                 to.col.min(len)

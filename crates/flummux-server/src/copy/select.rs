@@ -239,12 +239,13 @@ mod tests {
     fn snapshot_paints_the_selection_in_mode_style() {
         let mut c = copy_of(20, 3, 0, b"alpha beta");
         let vi = ctx(3, ModeKeys::Vi);
-        let style = Look::default().mode;
+        let look = Look::default();
+        let style = look.mode;
         c.motion(Motion::HistoryTop, &vi);
         c.begin_selection();
         c.motion(Motion::CursorRight, &vi);
         c.motion(Motion::CursorRight, &vi);
-        let snapshot = c.snapshot(Size::new(20, 3), TermModes::default(), &style, ModeKeys::Vi);
+        let snapshot = c.snapshot(Size::new(20, 3), TermModes::default(), &look, ModeKeys::Vi);
         for cell in &snapshot.cells[..3] {
             assert_eq!(
                 (cell.fg, cell.bg, cell.attrs),

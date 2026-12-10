@@ -329,6 +329,12 @@ fn rows_joining() -> Vec<Row> {
 }
 
 fn rows_copy_mode() -> Vec<Row> {
+    let at = |then| Command::CopyModeAt {
+        pane: P0,
+        col: 5,
+        row: 3,
+        then,
+    };
     vec![
         (
             Command::EnterCopyMode {
@@ -369,24 +375,35 @@ fn rows_copy_mode() -> Vec<Row> {
             "scroll-pane %0 (zsh): send-keys -X copy-selection",
         ),
         (
-            Command::CopyModeAt {
-                pane: P0,
-                col: 5,
-                row: 3,
-                then: crate::copy::AtCell::Move,
-            },
+            at(crate::copy::AtCell::Move),
             vec![],
             "scroll-pane %0 (zsh): copy-mode cursor to column 5, row 3",
         ),
         (
-            Command::CopyModeAt {
-                pane: P0,
-                col: 5,
-                row: 3,
-                then: crate::copy::AtCell::SelectWord,
-            },
+            at(crate::copy::AtCell::SelectWord),
             vec![],
             "scroll-pane %0 (zsh): send-keys -X select-word at column 5, row 3",
+        ),
+        (
+            Command::CopyModeSearch {
+                pane: P0,
+                search: CopySearch::New {
+                    text: crate::copy::SearchText::new("foo").unwrap(),
+                    direction: crate::copy::SearchDirection::Down,
+                },
+                count: 1,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X search-forward \"foo\"",
+        ),
+        (
+            Command::CopyModeSearch {
+                pane: P0,
+                search: CopySearch::Again,
+                count: 3,
+            },
+            vec![],
+            "scroll-pane %0 (zsh): send-keys -X search-again -N 3",
         ),
     ]
 }

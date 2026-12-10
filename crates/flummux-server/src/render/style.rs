@@ -57,6 +57,10 @@ pub(crate) struct Look {
     pub(crate) pulse: PulseOptions,
     /// The style of the selection in copy mode.
     pub(crate) mode: BorderStyle,
+    /// The style of the search matches on show in copy mode.
+    pub(crate) copy_match: BorderStyle,
+    /// The style of the search match that holds the copy-mode cursor.
+    pub(crate) copy_current_match: BorderStyle,
 }
 
 impl Default for Look {
@@ -72,6 +76,16 @@ impl Default for Look {
             mode: BorderStyle {
                 fg: Color::Indexed(0),
                 bg: Color::Indexed(3),
+                ..BorderStyle::PLAIN
+            },
+            copy_match: BorderStyle {
+                fg: Color::Indexed(0),
+                bg: Color::Indexed(6),
+                ..BorderStyle::PLAIN
+            },
+            copy_current_match: BorderStyle {
+                fg: Color::Indexed(0),
+                bg: Color::Indexed(5),
                 ..BorderStyle::PLAIN
             },
         }
@@ -104,6 +118,11 @@ impl Look {
                 highlight,
             },
             mode: style("mode-style", &options.mode_style)?,
+            copy_match: style("copy-mode-match-style", &options.copy_mode_match_style)?,
+            copy_current_match: style(
+                "copy-mode-current-match-style",
+                &options.copy_mode_current_match_style,
+            )?,
         })
     }
 }

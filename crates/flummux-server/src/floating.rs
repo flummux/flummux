@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
+use crate::copy::SearchDirection;
 use crate::keys::{InputAction, Key, encode_key};
 use crate::layout::Rect;
-use crate::model::{SessionId, WindowId, is_hidden};
+use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, full_panel, lay_out};
 use crate::screen::Wrap;
 
@@ -133,6 +134,9 @@ pub(crate) enum Opener {
     Rename(Renaming),
     /// `choose-tree`, whose choice is handed back when it is made.
     Tree,
+    /// The prompt for a search's text, which searches a pane's copy when
+    /// Enter answers it.
+    Search(Searching),
 }
 
 /// What a rename prompt renames, fixed when the prompt opens.
@@ -142,6 +146,17 @@ pub(crate) enum Renaming {
     Window(WindowId),
     /// This session.
     Session(SessionId),
+}
+
+/// What a search prompt searches, fixed when the prompt opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Searching {
+    /// The pane in copy mode whose copy is searched.
+    pub(crate) pane: PaneId,
+    /// Which way the search goes.
+    pub(crate) direction: SearchDirection,
+    /// How many times to search, each from the match before.
+    pub(crate) count: u32,
 }
 
 /// A box to show one client: what it says and what ends it.

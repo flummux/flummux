@@ -397,6 +397,22 @@ fn copy_mode_options_default_and_parse() {
     assert!(err.to_string().contains("emacs") && err.to_string().contains("vi"));
 }
 
+#[test]
+fn search_options_default_and_parse() {
+    let d = Config::default().options;
+    assert!(d.wrap_search);
+    assert_eq!(d.copy_mode_match_style, "bg=cyan,fg=black");
+    assert_eq!(d.copy_mode_current_match_style, "bg=magenta,fg=black");
+    let c: Config = toml::from_str(
+        "[options]\nwrap-search = false\ncopy-mode-match-style = \"bg=red\"\ncopy-mode-current-match-style = \"reverse\"\n",
+    )
+    .unwrap();
+    assert!(!c.options.wrap_search);
+    assert_eq!(c.options.copy_mode_match_style, "bg=red");
+    assert_eq!(c.options.copy_mode_current_match_style, "reverse");
+    assert!(toml::from_str::<Config>("[options]\nwrap-search = \"yes\"\n").is_err());
+}
+
 /// The binding of `key` in `table` that wins: the last one in `specs`.
 fn bound_in<'a>(specs: &'a [BindingSpec], table: &Table, key: &str) -> Option<&'a BindingSpec> {
     specs.iter().rfind(|s| s.table == *table && s.key == key)
@@ -426,6 +442,31 @@ fn copy_mode_tables_have_defaults_the_user_can_override_and_unbind() {
     );
     assert!(bound_in(&specs, &Table::CopyMode, "C-Space").is_some());
     assert_eq!(config.key_tables().unwrap(), Vec::<String>::new());
+}
+
+#[test]
+fn copy_mode_tables_bind_the_search_keys() {
+    let specs = parse("").unwrap().bindings().unwrap();
+    let command =
+        |table: &Table, key: &str| bound_in(&specs, table, key).and_then(|s| s.command.clone());
+    for (table, keys) in [
+        (Table::CopyModeVi, ["/", "?", "n", "N"]),
+        (Table::CopyMode, ["C-s", "C-r", "n", "N"]),
+    ] {
+        let names = [
+            "search-forward",
+            "search-backward",
+            "search-again",
+            "search-reverse",
+        ];
+        for (key, name) in keys.into_iter().zip(names) {
+            assert_eq!(
+                command(&table, key),
+                Some(format!("send-keys -X {name}")),
+                "{key}"
+            );
+        }
+    }
 }
 
 #[test]

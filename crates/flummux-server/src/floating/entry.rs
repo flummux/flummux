@@ -1,7 +1,7 @@
 //! The line of text a floating box takes, and the keys that edit it.
 //!
-//! Only what renaming needs: a character is appended, Backspace removes the
-//! last one, `C-u` clears the line, Enter answers and Escape, `C-c` and `C-g`
+//! Only what renaming and a search need: a character is appended, Backspace
+//! removes the last one, `C-u` clears the line, Enter answers and Escape, `C-c` and `C-g`
 //! cancel. There is no cursor to move and no history; a general prompt would
 //! add them. Whatever a terminal sends that is not text (escape sequences,
 //! control characters, invalid UTF-8) is ignored.
@@ -29,12 +29,32 @@ pub(crate) enum Typed {
     Cancelled,
 }
 
-/// The line of text a box takes, at most `max_bytes` bytes, with no hidden
-/// character.
+/// Which characters a line takes; typing any other adds nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// Every character that is not [`is_hidden`], as a name may hold.
+    Visible,
+    /// Every character that is not a control character, as a copy's text
+    /// may hold: a search looks for zero-width characters too.
+    Text,
+}
+
+impl Takes {
+    fn takes(self, c: char) -> bool {
+        match self {
+            Takes::Visible => !is_hidden(c),
+            Takes::Text => !c.is_control(),
+        }
+    }
+}
+
+/// The line of text a box takes, at most `max_bytes` bytes: with no hidden
+/// character, or for a search with no control character.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LineEntry {
     text: String,
     max_bytes: usize,
+    takes: Takes,
 }
 
 /// One unit of typed bytes: a character, or bytes that are not UTF-8.
@@ -57,6 +77,7 @@ impl LineEntry {
         let mut entry = LineEntry {
             text: String::new(),
             max_bytes,
+            takes: Takes::Visible,
         };
         for c in text.chars().filter(|&c| !is_hidden(c)) {
             if !entry.append(c) {
@@ -64,6 +85,17 @@ impl LineEntry {
             }
         }
         entry
+    }
+
+    /// An empty line for the text of a search, at most `max_bytes` bytes,
+    /// that takes every character a copy's text may hold, hidden ones
+    /// included: a box shows those marked.
+    pub(crate) fn for_search(max_bytes: usize) -> LineEntry {
+        LineEntry {
+            text: String::new(),
+            max_bytes,
+            takes: Takes::Text,
+        }
     }
 
     /// The text so far.
@@ -94,7 +126,7 @@ impl LineEntry {
                     self.text.pop();
                 }
                 CLEAR_LINE => self.text.clear(),
-                c if !is_hidden(c) => {
+                c if self.takes.takes(c) => {
                     self.append(c);
                 }
                 _ => {}
@@ -171,6 +203,20 @@ mod tests {
         let mut e = LineEntry::new(&"x".repeat(63), 64);
         assert_eq!(e.type_bytes("é".as_bytes()), Typed::Unchanged);
         assert_eq!(LineEntry::new("a\u{200b}b\x1bc", 64).text(), "abc");
+    }
+
+    #[test]
+    fn a_search_line_keeps_hidden_characters_but_not_controls() {
+        let mut e = LineEntry::for_search(64);
+        assert_eq!(
+            e.type_bytes("a\u{200d}\u{202e}b\t\x01".as_bytes()),
+            Typed::Changed
+        );
+        assert_eq!(e.text(), "a\u{200d}\u{202e}b");
+        assert_eq!(
+            LineEntry::new("", 64).type_bytes("\u{200d}".as_bytes()),
+            Typed::Unchanged
+        );
     }
 
     #[test]

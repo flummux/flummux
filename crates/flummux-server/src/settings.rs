@@ -88,6 +88,9 @@ pub(crate) struct CopyOptions {
     pub(crate) keys: ModeKeys,
     /// The characters that end a word for the word movements.
     pub(crate) separators: String,
+    /// Whether a search that reaches one end of the copy goes on from the
+    /// other.
+    pub(crate) wrap_search: bool,
 }
 
 /// What new panes run and the terminal they see.
@@ -393,6 +396,7 @@ fn copy_options(options: &flummux_config::Options) -> Result<CopyOptions, Settin
     Ok(CopyOptions {
         keys: options.mode_keys,
         separators: options.word_separators.clone(),
+        wrap_search: options.wrap_search,
     })
 }
 
@@ -775,6 +779,32 @@ mod tests {
         );
         let err = resolve_with(|o| o.mode_style = "bg=nope".into()).unwrap_err();
         assert!(err.to_string().contains("mode-style"), "{err}");
+    }
+
+    #[test]
+    fn search_options_are_resolved_and_checked() {
+        let cfg = resolve_with(|o| o.wrap_search = false).unwrap();
+        assert!(!cfg.copy.wrap_search);
+        assert!(resolve_with(|_| {}).unwrap().copy.wrap_search);
+        let look = resolve_with(|_| {}).unwrap().look;
+        assert_eq!(
+            (look.copy_match.fg, look.copy_match.bg),
+            (Color::Indexed(0), Color::Indexed(6))
+        );
+        assert_eq!(
+            (look.copy_current_match.fg, look.copy_current_match.bg),
+            (Color::Indexed(0), Color::Indexed(5))
+        );
+        assert_eq!(look.copy_match, Look::default().copy_match);
+        assert_eq!(look.copy_current_match, Look::default().copy_current_match);
+        for name in ["copy-mode-match-style", "copy-mode-current-match-style"] {
+            let err = resolve_with(|o| match name {
+                "copy-mode-match-style" => o.copy_mode_match_style = "bg=nope".into(),
+                _ => o.copy_mode_current_match_style = "bg=nope".into(),
+            })
+            .unwrap_err();
+            assert!(err.to_string().contains(name), "{err}");
+        }
     }
 
     #[test]

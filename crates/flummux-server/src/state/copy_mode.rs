@@ -14,6 +14,9 @@ use crate::model::{ClientId, CopyRun, PaneId, SelectionRun, SessionId};
 mod keys_tests;
 #[cfg(test)]
 mod policy_tests;
+mod search;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +43,9 @@ impl State {
                 ..
             } => self.copy_mode_action(actor, pane, action, count, clipboard),
             Command::CopyModeAt { col, row, then, .. } => self.copy_mode_at(pane, col, row, then),
+            Command::CopyModeSearch {
+                ref search, count, ..
+            } => self.copy_mode_search(actor, pane, search, count),
             _ => Err(CommandError::NotInCopyMode(pane)),
         }
     }
