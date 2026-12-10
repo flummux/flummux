@@ -74,15 +74,17 @@ impl RunsStop {
 impl Runs {
     /// [`run_job`] of `start` within `limits`, or [`Stopped`] once the run
     /// is dropped, its group killed, if the [`RunsStop`] stops it or is
-    /// dropped first.
+    /// dropped first. A run stopped before it is first polled never spawns
+    /// its shell.
     pub(crate) async fn run(
         mut self,
         start: JobStart,
         limits: JobLimits,
     ) -> Result<Option<String>, Stopped> {
         tokio::select! {
-            output = run_job(start, limits) => Ok(output),
+            biased;
             _ = self.0.changed() => Err(Stopped),
+            output = run_job(start, limits) => Ok(output),
         }
     }
 }
@@ -404,6 +406,22 @@ mod tests {
         assert!(stop.stop_by(Instant::now() + GUARD).await, "the run ended");
         assert_eq!(run.await.unwrap(), Err(Stopped));
         assert_closed(held).await;
+    }
+
+    #[tokio::test]
+    async fn a_run_stopped_before_it_starts_never_starts() {
+        let start = JobStart {
+            command: "true\0".to_owned(),
+            env: Vec::new(),
+        };
+        for _ in 0..64 {
+            let (stop, runs) = runs();
+            drop(stop);
+            assert_eq!(
+                runs.run(start.clone(), JobLimits::DEFAULT).await,
+                Err(Stopped)
+            );
+        }
     }
 
     #[tokio::test]
