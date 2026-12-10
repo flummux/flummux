@@ -529,8 +529,9 @@ The third kind of box takes a line of text: the rename prompt, opened by
 run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
 search-forward` or `search-backward` with no pattern, run from a key) is a
 second user of the same box (`Opener::Search`), which starts empty and runs
-the search as the person on Enter. It is typed into at once: it has no answer guard, since it
-takes no key a person was already typing, and what reaches it goes through a
+the search as the person on Enter. It is typed into at once: it has no
+answer guard, since it takes no key a person was already typing, and what
+reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
 same read after the Enter or the cancel are swallowed too, in every part of a
@@ -762,10 +763,11 @@ rest), so a regular-expression engine can be added later behind the same
 
 One search command, all of its `-N` repeats together, stops building text
 once it has built `SEARCH_BUDGET` = 2 MiB, so it builds at most that and one
-piece (64 rows of the copy and up to 255 characters after them) more. Measured in a release build on an Apple M2,
-a search that spends the whole budget without a match takes about 12 ms; 4 MiB
-took 24 ms at best, more than one key should hold the server for, so a history
-of 50,000 lines of 80 columns with no match takes a search and one `n`. A
+piece (64 rows of the copy and up to 255 characters after them) more.
+Measured in a release build on an Apple M2, a search that spends the whole
+budget without a match takes about 12 ms; 4 MiB took 24 ms at best, more than
+one key should hold the server for, so a history of 50,000 lines of 80
+columns with no match takes a search and one `n`. A
 search that spends the budget stops with an error saying so, leaves the cursor
 where it was and remembers where it stopped: `search-again` next, with the
 cursor not moved since, goes on from there, keeping its starting point for the
@@ -783,9 +785,10 @@ those characters, finds the matches in it and paints them in
 `copy-mode-current-match-style`, with the selection over them. Matches are
 mapped to cells and painted in one forward walk, so a frame costs time in
 proportion to the cells on show plus the matches, not their product.
-Measured in a release build on an Apple M2, a 500×200 view in which every
-cell is a match (99,800 matches) takes about 2 ms per frame, against about
-0.3 ms with no search; a view with fewer matches costs less. The highlights
+Measured in a release build on an Apple M2, a 500×200 view of 99,800
+one-letter matches (every cell but each row's last) takes about 2 ms per
+frame, against about 0.3 ms with no search; a view with fewer matches costs
+less. The highlights
 are composed into the frame by the server, so nothing new crosses the wire.
 Searching is a `Command` (`CopyModeSearch`, kind `pane.scroll`), also checked
 as `pane.read`, since whether it finds a match tells what the history holds.

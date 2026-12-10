@@ -583,9 +583,9 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `copy-mode-current-match-style`, until copy mode ends. A search that finds
   nothing fails with `no match for "TEXT"` on the message row and moves
   nothing. One search stops once it has read 2 MiB of the copy's text, so a
-  key never holds the server up for long; past that it stops with `search for "TEXT"
-  stopped part way: search again to go on`, and `n` goes on from where it
-  stopped.
+  key never holds the server up for long; past that it stops with
+  `search for "TEXT" stopped part way: search again to go on`, and `n` goes
+  on from where it stopped.
 - **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so do
   the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
