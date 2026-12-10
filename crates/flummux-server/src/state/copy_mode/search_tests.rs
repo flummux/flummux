@@ -7,7 +7,8 @@ use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human, 
 use super::super::prompt::tests::{NO_TITLES, titles};
 use super::tests::{act, acts, drawn, enter};
 use crate::command::CommandError;
-use crate::copy::{CopySearch, SearchDirection, SearchText};
+use crate::copy::{AtCell, CopySearch, SearchDirection, SearchText};
+use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
@@ -255,4 +256,85 @@ fn a_prompt_whose_pane_left_copy_mode_shows_why() {
         row_message(&h).as_deref(),
         Some("pane %0 is not in copy mode")
     );
+}
+
+/// `pane`'s copy-mode cursor moved to `col`, `row` of its view, then
+/// `then` done there, as a mouse drag or click does.
+fn at_cell(pane: PaneId, col: u16, row: u16, then: AtCell) -> Command {
+    Command::CopyModeAt {
+        pane,
+        col,
+        row,
+        then,
+    }
+}
+
+#[test]
+fn a_cursor_the_mouse_moved_away_and_back_searches_again_from_itself() {
+    let config = config_from(&format!("{VI}wrap-search = false\n"));
+    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+    h.state
+        .pane_output(P0, format!("foo{}bar", " ".repeat(77)).as_bytes());
+    h.run(human(1), enter(P0)).unwrap();
+    acts(&mut h, P0, &["history-top"]);
+    h.run(human(1), search(P0, " bar", SearchDirection::Down))
+        .unwrap();
+    assert_eq!(
+        cursor(&h),
+        (0, 2),
+        "on the last character of the match's row"
+    );
+    h.run(human(1), at_cell(P0, 0, 1, AtCell::Move)).unwrap();
+    h.run(human(1), at_cell(P0, 2, 0, AtCell::Move)).unwrap();
+    assert_eq!(cursor(&h), (0, 2));
+    h.run(human(1), repeat(P0, CopySearch::Again))
+        .expect("the match after the cursor, not after the match it left");
+}
+
+#[test]
+fn a_mouse_selection_is_drawn_over_the_matches() {
+    let (mut h, _rx) = at_top(b"ab ab ab ab");
+    h.run(human(1), search(P0, "ab", SearchDirection::Down))
+        .unwrap();
+    h.run(human(1), at_cell(P0, 0, 0, AtCell::BeginSelection))
+        .unwrap();
+    h.run(human(1), at_cell(P0, 5, 0, AtCell::Move)).unwrap();
+    let cells = drawn(&h).snapshot.cells;
+    let look = &h.state.config.look;
+    let style = |col: usize| (cells[col].fg, cells[col].bg);
+    for col in 0..5 {
+        assert_eq!(style(col), (look.mode.fg, look.mode.bg), "column {col}");
+    }
+    for col in [6, 7, 9, 10] {
+        assert_eq!(
+            style(col),
+            (look.copy_match.fg, look.copy_match.bg),
+            "column {col}"
+        );
+    }
+}
+
+#[test]
+fn a_drag_while_the_search_prompt_is_open_selects_and_enter_searches_after_it() {
+    let (mut h, _rx) = vi_at_top(b"one two one");
+    h.input(1, b"/");
+    let press = |kind, col| MouseEvent {
+        kind,
+        col,
+        row: 0,
+        mods: Mods::default(),
+    };
+    h.state
+        .mouse(ClientId(1), press(MouseKind::Press(Button::Left), 4));
+    h.state
+        .mouse(ClientId(1), press(MouseKind::Drag(Button::Left), 6));
+    assert_eq!(cursor(&h), (0, 6));
+    assert_eq!(titles(&h), ["Search down"], "the prompt stays open");
+    h.input(1, b"one\r");
+    assert_eq!(cursor(&h), (0, 8), "searched from where the drag left it");
+    h.state
+        .mouse(ClientId(1), press(MouseKind::Release(Button::Left), 8));
+    let copied = h.state.buffers.newest_automatic().map(|b| b.text.clone());
+    assert_eq!(copied.as_deref(), Some("two o"));
+    assert!(h.pane(0).copy.is_none(), "the release copies and leaves");
 }
