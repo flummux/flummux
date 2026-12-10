@@ -1164,3 +1164,29 @@ fn a_rename_onto_another_buffer_says_it_replaces_it() {
         "rename-buffer \"n\": renames it to \"k\""
     );
 }
+
+#[test]
+fn a_pinned_rename_says_it_replaces_what_its_pin_found() {
+    use crate::command::BufferPin;
+    use crate::state::buffers::tests::set;
+    use crate::state::harness::INPUT_BACKLOG;
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.run(human(1), set(Some("m"), "y")).unwrap();
+    let pinned = |renamed: Option<u64>, replaced: Option<u64>| Command::RenameBuffer {
+        name: Some("n".into()),
+        new_name: "m".into(),
+        pin: Some([BufferPin(renamed), BufferPin(replaced)]),
+    };
+    let plain = "rename-buffer \"n\": renames it to \"m\"";
+    let replacing =
+        "rename-buffer \"n\": renames it to \"m\", and replaces the buffer already called \"m\"";
+    let rows = [
+        (pinned(Some(7), Some(8)), replacing),
+        (pinned(Some(7), None), plain),
+        (pinned(Some(7), Some(7)), plain),
+        (pinned(None, Some(8)), replacing),
+    ];
+    for (cmd, line) in rows {
+        assert_eq!(h.state.describe(&cmd, &[]), line, "{cmd:?}");
+    }
+}
