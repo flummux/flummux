@@ -9,7 +9,7 @@ use flummux_protocol::{ServerMessage, Size};
 
 use super::dead::stays;
 use super::{Effect, State};
-use crate::command::{Actor, CommandError};
+use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{
     ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId,
     SessionId, visible_label,
@@ -44,6 +44,31 @@ pub(super) fn program_name(argv0: &str) -> String {
 }
 
 impl State {
+    /// Runs a command that starts a program beside or in `pane`,
+    /// `split-window` or `respawn-pane`, which [`Self::execute`] sends here.
+    /// Any other command starts nothing and fails as
+    /// [`CommandError::PaneNotFound`].
+    pub(super) fn execute_launch(
+        &mut self,
+        actor: &Actor,
+        pane: PaneId,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
+        match cmd {
+            Command::SplitPane {
+                axis,
+                command,
+                cwd,
+                focus,
+                ..
+            } => self.split_pane(actor, pane, axis, Launch { command, cwd }, focus),
+            Command::RespawnPane {
+                kill, command, cwd, ..
+            } => self.respawn_pane(pane, kill, command, cwd),
+            _ => Err(CommandError::PaneNotFound(pane)),
+        }
+    }
+
     /// The id the next pane to start will get.
     pub(super) fn next_pane_id(&self) -> PaneId {
         PaneId(self.next_pane)
