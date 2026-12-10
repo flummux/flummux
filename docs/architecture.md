@@ -623,7 +623,8 @@ terminals, so the session has one size and the layout never shrinks after
 sizing. A message
 takes the bar's row while the bar is on. With the mouse on and the bar at the
 top, pointer positions are moved up a row before they are acted on. The bar's
-expansions share a budget of 65,536 steps (16 times less than a listing's), so
+expansions share a budget of 65,536 steps (16 times less than a listing's) and
+262,144 bytes, so
 a session with thousands of windows or a costly format cannot hold the state
 task for long. With the defaults and 10 windows one expansion takes about
 4 µs and laying the line out at 80 columns about 6 µs; a bar that spends the
@@ -1150,7 +1151,7 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   decided at parse time and tests use fixed times. `#(command)` inserts a
   command's output: the command is taken as written, never expanded and never
   holding a `#`, so no value can reach it. The bar's parts take their steps
-  from one budget of 65,536 (see [Rendering](#rendering-the-server-composes-the-client-paints)),
+  from one budget of 65,536, and their bytes from one of 262,144 (see [Rendering](#rendering-the-server-composes-the-client-paints)),
   and a part that fails shows the error's text. Every format also has `=N:`
   and `pN:`, which cut and pad a variable's or a user option's value by cells.
 

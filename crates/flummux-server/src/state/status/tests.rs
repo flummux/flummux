@@ -942,3 +942,27 @@ fn every_order_of_events_keeps_the_status_command_invariants() {
         check_every_command_runs(&mut h, &reloads, &events);
     }
 }
+
+#[test]
+fn the_parts_share_their_bytes() {
+    let (mut h, _rx) = Harness::viewing_config(|c| {
+        for format in [
+            &mut c.options.status_left,
+            &mut c.options.window_status_format,
+            &mut c.options.window_status_current_format,
+        ] {
+            *format = "#{p65535:@unset}".into();
+        }
+        c.options.status_right = "right".into();
+    });
+    h.new_window(0, false);
+    h.new_window(0, false);
+    let line = line_of(&h);
+    assert_eq!(text(&line.left).len(), 65_535);
+    assert!(entries(&line).iter().all(|entry| entry.len() == 65_535));
+    assert_eq!(text(&line.separator), " ");
+    assert_eq!(
+        text(&line.right),
+        "format expansions write more bytes together than their budget"
+    );
+}

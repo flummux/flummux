@@ -81,11 +81,23 @@ impl Sink for TextSink<'_> {
         self.out.len() - start
     }
 
-    /// Writes the style back as `#[source]`. The source is escaped as a
-    /// value is: a style expanded from values holds their text, and the
-    /// only control characters a style can hold are separators.
+    /// Writes the style back in format syntax, as `#[source]` with each `#`
+    /// doubled and each whitespace character a space, so the text it prints
+    /// reads back as the same style. A valid style holds no backslash, and
+    /// its only control characters are whitespace, so this holds whether
+    /// values are escaped or not.
     fn style(&mut self, _words: &[StyleWord], source: &str) -> usize {
-        self.literal("#[") + self.value(source) + self.literal("]")
+        let start = self.out.len();
+        self.out.push_str("#[");
+        for c in source.chars() {
+            match c {
+                '#' => self.out.push_str("##"),
+                c if c.is_whitespace() => self.out.push(' '),
+                c => self.out.push(c),
+            }
+        }
+        self.out.push(']');
+        self.out.len() - start
     }
 }
 
@@ -352,13 +364,13 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
-    /// The value of `variable`: the host's name, which is the same for
-    /// every row, or what the row answers.
+    /// The value of `variable`: the row's host name, whole or up to its
+    /// first `.`, or what the row answers.
     fn value(&self, variable: Variable) -> Option<Value<'_>> {
         match variable {
-            Variable::Host => Some(Value::Text(host::host_name().into())),
+            Variable::Host => Some(Value::Text(self.ctx.row.host_name())),
             Variable::HostShort => Some(Value::Text(
-                host::short(&host::host_name()).to_owned().into(),
+                host::short(&self.ctx.row.host_name()).to_owned().into(),
             )),
             _ => self.ctx.row.value(variable),
         }
@@ -406,22 +418,24 @@ impl Evaluator<'_> {
 
     /// Counts one step against the bound.
     fn step(&mut self) -> Result<(), ExpandError> {
-        self.left.steps = self
-            .left
-            .steps
-            .checked_sub(1)
-            .ok_or(ExpandError::TooManySteps)?;
-        Ok(())
+        charge(&mut self.left.steps, 1, ExpandError::TooManySteps)
     }
 
     /// Counts `bytes` written against the bound.
     fn spend(&mut self, bytes: usize) -> Result<(), ExpandError> {
-        self.left.bytes = self
-            .left
-            .bytes
-            .checked_sub(bytes)
-            .ok_or(ExpandError::TooLarge)?;
+        charge(&mut self.left.bytes, bytes, ExpandError::TooLarge)
+    }
+}
+
+/// Takes `cost` from `left`, or fails with `over` and leaves nothing in
+/// `left`, so that one rule holds for steps and bytes alike.
+fn charge(left: &mut usize, cost: usize, over: ExpandError) -> Result<(), ExpandError> {
+    if let Some(rest) = left.checked_sub(cost) {
+        *left = rest;
         Ok(())
+    } else {
+        *left = 0;
+        Err(over)
     }
 }
 

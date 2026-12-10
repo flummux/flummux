@@ -31,14 +31,7 @@ impl Template {
         let template = Template {
             source: text.to_owned(),
         };
-        let samples = [0, u32::MAX].into_iter().flat_map(|id| {
-            [
-                Item::Session(SessionId(id)),
-                Item::Window(WindowId(id)),
-                Item::Pane(PaneId(id)),
-            ]
-        });
-        for item in samples {
+        for item in samples() {
             let binding = parse_command(&template.line_for(item)).map_err(|reason| {
                 CommandLineError::BadTemplate {
                     template: text.to_owned(),
@@ -105,10 +98,30 @@ impl Template {
         parse_command(&self.line_for(item))
     }
 
+    /// The bindings of the command lines for each kind of id, the shortest
+    /// and the longest: what a check made when the template is read runs
+    /// over.
+    pub(crate) fn sample_bindings(
+        &self,
+    ) -> impl Iterator<Item = Result<Binding, CommandLineError>> + '_ {
+        samples().map(|item| self.binding_for(item))
+    }
+
     /// The template as written.
     pub(crate) fn source(&self) -> &str {
         &self.source
     }
+}
+
+/// An item of each kind with the shortest id, then each with the longest.
+fn samples() -> impl Iterator<Item = Item> {
+    [0, u32::MAX].into_iter().flat_map(|id| {
+        [
+            Item::Session(SessionId(id)),
+            Item::Window(WindowId(id)),
+            Item::Pane(PaneId(id)),
+        ]
+    })
 }
 
 #[cfg(test)]

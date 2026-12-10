@@ -11,6 +11,8 @@ use crate::model::{ClientId, PaneId};
 
 /// The text on the bottom edge of the search prompt.
 const FOOTER: &str = "Enter searches, Escape cancels";
+/// The search prompt, as a message about it names it.
+pub(in crate::state) const SEARCH_PROMPT: &str = "the search prompt";
 
 impl State {
     /// Opens on `client` the prompt for the text of a search of

@@ -261,6 +261,25 @@ fn cell_width(c: char) -> usize {
     }
 }
 
+/// The byte length of the characters that start `text` and take no column:
+/// the combining marks a terminal attaches to the cell before them.
+pub(crate) fn leading_marks(text: &str) -> usize {
+    text.char_indices()
+        .find(|&(_, c)| cell_width(c) != 0)
+        .map_or(text.len(), |(at, _)| at)
+}
+
+/// Attaches each character of `marks` to `cell`, while it holds fewer than
+/// [`MAX_ZEROWIDTH`].
+pub(crate) fn attach_marks(cell: &mut Cell, marks: &str) {
+    for mark in marks.chars() {
+        if cell.zerowidth.len() >= MAX_ZEROWIDTH {
+            break;
+        }
+        cell.zerowidth.push(mark);
+    }
+}
+
 /// The columns [`line_cells`] would use for `text` on an unbounded row. A
 /// control character counts 1, as it shows as a space.
 pub(crate) fn text_width(text: &str) -> usize {

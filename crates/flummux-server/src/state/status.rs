@@ -18,6 +18,11 @@ use crate::settings::{MAX_STATUS_COMMANDS, StatusOptions};
 /// window's entry and the separator.
 pub(crate) const STATUS_STEPS: usize = 65_536;
 
+/// The bytes the parts of one status line write together: four times one
+/// expansion's bound, as [`STATUS_STEPS`] is four times one expansion's
+/// steps.
+pub(crate) const STATUS_BYTES: usize = 262_144;
+
 /// What the status bar keeps between renders.
 #[derive(Debug, Default)]
 pub(super) struct StatusState {
@@ -159,8 +164,9 @@ impl Fields for StatusRow<'_> {
 
 impl State {
     /// `session`'s status line, expanded now: `None` when the bar is off or
-    /// the session is gone. The expansions share [`STATUS_STEPS`], and a
-    /// part that fails shows the error's text instead.
+    /// the session is gone. The expansions share [`STATUS_STEPS`] and
+    /// [`STATUS_BYTES`], and a part that fails shows the error's text
+    /// instead.
     pub(crate) fn status_line(&self, session: SessionId) -> Option<StatusLine> {
         let options = &self.config.status;
         options.position?;
@@ -175,7 +181,7 @@ impl State {
             .collect();
         let current = rows.iter().position(|row| row.window.active)?;
         let user = &self.config.user_options;
-        let mut budget = Budget::new(STATUS_STEPS);
+        let mut budget = Budget::new(STATUS_STEPS).with_bytes(STATUS_BYTES);
         let mut part = |format: &Format, row: &StatusRow<'_>| {
             expand_part(format, row, user, &mut budget, options.style)
         };

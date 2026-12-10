@@ -1,5 +1,7 @@
 //! The parser: format text into a tree of [`Node`]s.
 
+mod parens;
+
 use super::fit::Fit;
 use super::user::is_user_option_name;
 use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
@@ -547,6 +549,8 @@ struct TopLevel<'t> {
     at: usize,
     /// How many `#{` are open.
     depth: usize,
+    /// Where each `(` closes, found the first time a `#(` is met.
+    ends: Option<Vec<Option<usize>>>,
 }
 
 impl<'t> TopLevel<'t> {
@@ -555,6 +559,7 @@ impl<'t> TopLevel<'t> {
             bytes: text.as_bytes(),
             at: 0,
             depth: 0,
+            ends: None,
         }
     }
 }
@@ -573,8 +578,9 @@ impl Iterator for TopLevel<'_> {
                     self.at += 1;
                 }
                 (b'#', Some(b'(')) => {
-                    if let Some(end) = closing_paren(&self.bytes[self.at + 1..]) {
-                        self.at += end + 2;
+                    let ends = self.ends.get_or_insert_with(|| parens::ends(self.bytes));
+                    if let Some(close) = ends[self.at] {
+                        self.at = close + 1;
                     }
                 }
                 (b'}', _) if self.depth > 0 => self.depth -= 1,

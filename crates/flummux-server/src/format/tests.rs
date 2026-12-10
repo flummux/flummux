@@ -60,9 +60,66 @@ fn expand_in(
     Ok(out)
 }
 
+/// A row that answers as `row` does, on a host named `host`.
+pub(super) struct Hosted<'r> {
+    /// The row that answers everything but the host's name.
+    pub(super) row: &'r dyn Fields,
+    /// The host's name.
+    pub(super) host: &'static str,
+}
+
+impl Fields for Hosted<'_> {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        self.row.value(var)
+    }
+
+    fn local_time(&self) -> Option<&LocalTime> {
+        self.row.local_time()
+    }
+
+    fn job_output(&self, command: &str) -> Option<&str> {
+        self.row.job_output(command)
+    }
+
+    fn host_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.host)
+    }
+}
+
+/// The expansion of `text`, parsed for rows of `scope`, against the
+/// [`sample`] row of `scope` on a host named `host`, or the text of the
+/// error it gives.
+pub(super) fn hosted(text: &str, scope: Scope, host: &'static str) -> Result<String, String> {
+    let pane = sample();
+    let row: &dyn Fields = match scope {
+        Scope::Session => &pane.window.session,
+        Scope::Window => &pane.window,
+        Scope::Pane => &pane,
+    };
+    expand_in(text, scope, &Hosted { row, host }, &UserOptions::default())
+}
+
 /// The budget of one expansion alone.
 fn one() -> Budget {
     Budget::new(MAX_STEPS)
+}
+
+/// Expands `text`, a pane format, against [`sample`] and `user` three
+/// times into one output, each spending from `budget`, and gives the output
+/// and what each expansion returned.
+pub(super) fn thrice(
+    text: &str,
+    user: &UserOptions,
+    budget: &mut Budget,
+) -> (String, Vec<Result<(), ExpandError>>) {
+    let format = Format::parse(text, Scope::Pane, "x").unwrap();
+    let row = sample();
+    let ctx = Context { row: &row, user };
+    let mut out = String::new();
+    let results = (0..3)
+        .map(|_| format.expand_text(&ctx, &mut out, budget))
+        .collect();
+    (out, results)
 }
 
 /// What `text` expands to against `row`, which must succeed.
@@ -125,18 +182,25 @@ fn every_variable_has_its_value() {
         ("pane_dead_status", ""),
         ("pane_dead_signal", ""),
     ];
-    let host = crate::host::host_name();
-    let short = crate::host::short(&host).to_owned();
-    let expected: Vec<(&str, String)> = expected
+    let expected: Vec<(&str, &str)> = expected
         .into_iter()
-        .map(|(name, value)| (name, value.to_owned()))
-        .chain([("host", host), ("host_short", short)])
+        .chain([("host", "box.example.org"), ("host_short", "box")])
         .collect();
     assert_eq!(expected.len(), Variable::ALL.len());
+    let pane = sample();
+    let row = Hosted {
+        row: &pane,
+        host: "box.example.org",
+    };
     for (name, value) in expected {
         assert_eq!(
-            expand(&format!("#{{{name}}}"), Scope::Pane),
-            Ok(value),
+            expand_in(
+                &format!("#{{{name}}}"),
+                Scope::Pane,
+                &row,
+                &UserOptions::default()
+            ),
+            Ok(value.to_owned()),
             "{name}"
         );
     }
@@ -410,6 +474,27 @@ fn styles_are_written_back_in_text() {
 }
 
 #[test]
+fn a_printed_style_reads_back_as_the_same_style() {
+    for (text, printed) in [
+        ("#[fg=##89b4fa]x", "#[fg=##89b4fa]x"),
+        ("#[fg=#{?pane_active,##89b4fa,red}]x", "#[fg=##89b4fa]x"),
+        ("#[fg=red\tbold]x", "#[fg=red bold]x"),
+        ("#[fg=red]#S#[default]", "#[fg=red]work#[default]"),
+    ] {
+        assert_eq!(
+            expand(text, Scope::Pane),
+            Ok(printed.to_owned()),
+            "{text:?}"
+        );
+        assert_eq!(
+            expand(printed, Scope::Pane),
+            Ok(printed.to_owned()),
+            "{printed:?}"
+        );
+    }
+}
+
+#[test]
 fn bad_styles_are_named() {
     let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
@@ -466,7 +551,7 @@ fn a_style_never_reads_a_text_value() {
 fn a_hex_colour_in_a_style_doubles_its_hash() {
     assert_eq!(
         expand("#[fg=##89b4fa]x", Scope::Pane),
-        Ok("#[fg=#89b4fa]x".into())
+        Ok("#[fg=##89b4fa]x".into())
     );
     let error = |text: &str| expand(text, Scope::Pane).unwrap_err();
     assert_eq!(
@@ -487,13 +572,13 @@ fn a_value_is_never_read_as_a_format() {
 }
 
 #[test]
-fn a_style_expanded_from_a_user_option_is_escaped_in_text() {
+fn a_style_expanded_from_a_user_option_prints_its_separators_as_spaces() {
     let expansion = |value: &str| {
         let table = [("c".to_owned(), value.to_owned())].into_iter().collect();
         let user = UserOptions::resolve(&table).unwrap();
         expand_in("#[fg=#{@c}]x", Scope::Pane, &sample(), &user)
     };
-    assert_eq!(expansion("red\nbold"), Ok("#[fg=red\\012bold]x".into()));
+    assert_eq!(expansion("red\nbold"), Ok("#[fg=red bold]x".into()));
     assert_eq!(
         expansion("\x1b"),
         Err("invalid style #[fg=\\033]: unknown colour \"\\033\"".into())
@@ -518,7 +603,7 @@ fn user_options_and_e_expand() {
     let cases = [
         ("#{@accent}", "#1e1e2e"),
         ("#{@nope}|", "|"),
-        ("#{E:@fmt}", "#[fg=#1e1e2e]work"),
+        ("#{E:@fmt}", "#[fg=##1e1e2e]work"),
         ("#{?@flag,y,n}", "n"),
         ("#{?@accent,y,n}", "y"),
         ("#{E:@nope}|", "|"),
@@ -584,14 +669,8 @@ fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
         row: &row,
         user: &user,
     };
-    let twice = Format::parse("#S#S", Scope::Pane, "x").unwrap();
-    let (mut out, mut budget) = (String::new(), Budget::new(5));
-    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
-    assert_eq!(twice.expand_text(&ctx, &mut out, &mut budget), Ok(()));
-    assert_eq!(
-        twice.expand_text(&ctx, &mut out, &mut budget),
-        Err(ExpandError::BudgetSpent)
-    );
+    let (mut out, results) = thrice("#S#S", &user, &mut Budget::new(5));
+    assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BudgetSpent)]);
     assert_eq!(out, "work".repeat(4));
     let fanned = Format::parse("#{E:@a}", Scope::Pane, "x").unwrap();
     let mut budget = Budget::new(MAX_STEPS + 1);

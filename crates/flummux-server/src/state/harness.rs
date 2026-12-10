@@ -8,6 +8,8 @@ use flummux_protocol::{AgentReply, Cell, DetachReason, ServerMessage, Size, Wait
 use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
 use crate::command::{Actor, Ask, Axis, CommandError, CommandKind, Outcome, PaneTarget, WaitFor};
+use crate::floating::MAX_FLOATS;
+use crate::floating::tests::{Y, float};
 use crate::model::{AgentId, ClientId, Pane, PaneExit, Session, SessionId, Window};
 pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
@@ -313,6 +315,15 @@ impl Harness {
         self.run(human(n), cmd).unwrap();
     }
 
+    /// Queues on client `n` as many boxes that ask for an answer as a client
+    /// can hold, named `0` to `7`.
+    pub(super) fn fill_with_asking_boxes(&mut self, n: u64) {
+        for name in 0..MAX_FLOATS {
+            let asking = float(&name.to_string(), &[Y], None);
+            self.state.open_float(ClientId(n), asking);
+        }
+    }
+
     pub(super) fn resize(&mut self, n: u64, size: Size) -> Result<Outcome, CommandError> {
         let cmd = Command::ResizeClient {
             client: ClientId(n),
@@ -568,16 +579,6 @@ impl Harness {
             Ok(Outcome::WindowCreated { window, pane }) => (window, pane),
             other => panic!("new-window failed: {other:?}"),
         }
-    }
-
-    /// Opens a window in session `$0` as agent 7, without focus, expecting
-    /// success.
-    pub(super) fn agent_window(&mut self) -> (WindowId, PaneId) {
-        let Ok(Outcome::WindowCreated { window, pane }) = self.run(agent(7), new_window(0, false))
-        else {
-            panic!("agent 7 could not open a window");
-        };
-        (window, pane)
     }
 
     /// Runs each `select-window` or `select-pane` command in turn as client
