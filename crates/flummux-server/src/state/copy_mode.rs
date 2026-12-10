@@ -10,6 +10,8 @@ use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
 use crate::model::{ClientId, CopyRun, PaneId, SelectionRun, SessionId};
 
+pub(super) use search::SEARCH_PROMPT;
+
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]

@@ -10,6 +10,8 @@ use crate::model::ClientId;
 
 /// The text on the bottom edge of the prompt.
 const FOOTER: &str = "Enter renames, Escape cancels";
+/// The rename prompt, as a message about it names it.
+pub(in crate::state) const RENAME_PROMPT: &str = "the rename prompt";
 
 impl State {
     /// Opens on `client` the prompt for a new name for what `renaming`
@@ -78,7 +80,8 @@ pub(in crate::state) mod tests {
     use flummux_protocol::Size;
 
     use crate::floating::Renaming;
-    use crate::model::ClientId;
+    use crate::floating::tests::{Y, float};
+    use crate::model::{ClientId, WindowId};
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, human, row_message};
     use crate::testing::config_from;
 
@@ -293,5 +296,49 @@ pub(in crate::state) mod tests {
         h.detach(1);
         assert_eq!(titles(&h), NO_TITLES);
         assert_eq!(h.window_of(0).name, "sh");
+    }
+
+    const NO_ROOM: &str = "the screen is too small for the rename prompt";
+
+    #[test]
+    fn a_rename_prompt_the_screen_cannot_show_says_so() {
+        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(80, 2));
+        press(&mut h, b"\x02,");
+        assert_eq!(titles(&h), NO_TITLES);
+        assert_eq!(row_message(&h).as_deref(), Some(NO_ROOM));
+    }
+
+    #[test]
+    fn a_rename_prompt_a_resize_ends_says_so() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        press(&mut h, b"\x02,");
+        assert_eq!(titles(&h), ["Rename window"]);
+        h.resize(1, Size::new(80, 2)).unwrap();
+        assert_eq!(titles(&h), NO_TITLES);
+        assert_eq!(row_message(&h).as_deref(), Some(NO_ROOM));
+    }
+
+    #[test]
+    fn a_rename_prompt_behind_eight_asking_boxes_says_so() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        for n in 0..8 {
+            h.state
+                .open_float(ClientId(1), float(&n.to_string(), &[Y], None));
+        }
+        h.state
+            .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
+            .unwrap();
+        assert_eq!(
+            row_message(&h).as_deref(),
+            Some("too many boxes are waiting for the rename prompt")
+        );
+    }
+
+    #[test]
+    fn a_cancelled_rename_prompt_says_nothing() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        press(&mut h, b"\x02,\x07");
+        assert_eq!(titles(&h), NO_TITLES);
+        assert_eq!(row_message(&h), None);
     }
 }

@@ -9,6 +9,8 @@ use crate::layout::Rect;
 use crate::model::ClientId;
 use crate::render::{bar_row, window_area};
 use crate::state::State;
+use crate::state::copy_mode::SEARCH_PROMPT;
+use crate::state::prompt::RENAME_PROMPT;
 
 impl State {
     /// Queues `float` on `client`, showing it at once if no box is up. A
@@ -120,19 +122,39 @@ impl State {
             match float.opener {
                 Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
                 Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
-                Opener::Rename(renaming) => {
-                    if let Some(text) = entered {
-                        self.rename_entered(client, renaming, text);
-                    }
-                }
+                Opener::Rename(renaming) => match entered {
+                    Some(text) => self.rename_entered(client, renaming, text),
+                    None => _ = self.tell_why_it_closed(client, ending, RENAME_PROMPT),
+                },
                 Opener::Tree => self.tree_ended(client, ending),
-                Opener::Search(searching) => {
-                    if let Some(text) = entered {
-                        self.search_entered(client, searching, text);
-                    }
-                }
+                Opener::Search(searching) => match entered {
+                    Some(text) => self.search_entered(client, searching, text),
+                    None => _ = self.tell_why_it_closed(client, ending, SEARCH_PROMPT),
+                },
             }
         }
+    }
+
+    /// Tells `client` on its message row why the box it opened as `what`
+    /// closed when that was for want of room: `ending` is
+    /// [`Ending::CannotShow`] (the screen is too small for it) or
+    /// [`Ending::Displaced`] (eight boxes that ask already wait). Returns
+    /// whether it was; any other ending shows nothing.
+    pub(in crate::state) fn tell_why_it_closed(
+        &mut self,
+        client: ClientId,
+        ending: Ending,
+        what: &str,
+    ) -> bool {
+        let text = match ending {
+            Ending::CannotShow => format!("the screen is too small for {what}"),
+            Ending::Displaced => format!("too many boxes are waiting for {what}"),
+            _ => return false,
+        };
+        if let Err(err) = self.show_on_row(client, text) {
+            tracing::debug!(%client, %err, %ending, "no room to say why {what} closed");
+        }
+        true
     }
 
     /// `client`'s boxes, the one on screen first; none for an unknown
@@ -443,5 +465,17 @@ mod tests {
         h.state.end_shown_float(ClientId(1), Ending::Dismissed);
         screen.take(&mut rx, &mut h);
         assert_eq!(screen.cells, composed_without_a_box(&h));
+    }
+
+    #[test]
+    fn a_search_prompt_the_screen_cannot_show_says_so() {
+        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(80, 2));
+        h.input(1, b"\x02[");
+        h.input(1, b"\x13");
+        assert!(h.state.floats_on(ClientId(1)).is_empty());
+        assert_eq!(
+            row_message(&h).as_deref(),
+            Some("the screen is too small for the search prompt")
+        );
     }
 }
