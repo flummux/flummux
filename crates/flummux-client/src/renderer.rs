@@ -78,6 +78,18 @@ impl Slots {
             || self.clipboard.is_some()
             || self.bell
     }
+
+    /// Whether a close has been asked for and is still
+    /// [`CloseWait::Unbounded`].
+    fn close_unbounded(&self) -> bool {
+        matches!(
+            self.closing,
+            Some(Closing {
+                wait: CloseWait::Unbounded,
+                ..
+            })
+        )
+    }
 }
 
 /// How long the client waits for the thread to write a close.
@@ -108,6 +120,10 @@ struct Closing {
 struct Shared {
     state: Mutex<Slots>,
     wake: Condvar,
+    /// Where a test holds the thread between encoding the last clipboard
+    /// text and checking whether it may still write it.
+    #[cfg(test)]
+    encoded_gate: Mutex<Option<test_terminal::Gate>>,
 }
 
 impl Shared {
@@ -121,6 +137,19 @@ impl Shared {
     fn update(&self, change: impl FnOnce(&mut Slots)) {
         change(&mut self.lock());
         self.wake.notify_all();
+    }
+
+    /// Holds the thread at the gate a test set in `encoded_gate`, if any.
+    #[cfg(test)]
+    fn clipboard_encoded(&self) {
+        let gate = self
+            .encoded_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = gate {
+            gate.hold();
+        }
     }
 
     /// Waits for work and takes it.
@@ -499,29 +528,31 @@ fn serve<W: Write>(
 }
 
 /// Writes the clipboard text still pending after the teardown, unless the
-/// close is [`CloseWait::Bounded`] by the time the text would be taken. The
-/// terminal is already restored, so a failure loses only the copy and is
-/// logged, not reported.
+/// close is [`CloseWait::Bounded`] by the time the encoded text is about to
+/// be written. The check is the last step before the write call: a close made
+/// bounded after it cannot stop a write that may already block. The terminal
+/// is already restored, so a failure loses only the copy and is logged, not
+/// reported.
 fn write_last_clipboard<W: Write>(shared: &Shared, buf: &mut Vec<u8>, out: &mut W) {
     let text = {
         let mut slots = shared.lock();
-        let unbounded = matches!(
-            slots.closing,
-            Some(Closing {
-                wait: CloseWait::Unbounded,
-                ..
-            })
-        );
-        if !unbounded {
+        if !slots.close_unbounded() {
             return;
         }
         slots.clipboard.take()
     };
-    if let Some(text) = text {
-        osc52(&text, buf);
-        if let Err(e) = write_out(out, buf) {
-            tracing::warn!(error = %e, "writing the clipboard after the teardown failed");
-        }
+    let Some(text) = text else {
+        return;
+    };
+    osc52(&text, buf);
+    #[cfg(test)]
+    shared.clipboard_encoded();
+    if !shared.lock().close_unbounded() {
+        buf.clear();
+        return;
+    }
+    if let Err(e) = write_out(out, buf) {
+        tracing::warn!(error = %e, "writing the clipboard after the teardown failed");
     }
 }
 
@@ -687,6 +718,27 @@ pub(crate) mod test_terminal {
                 completed: completed_rx,
             };
             (terminal, probe)
+        }
+    }
+
+    /// A point outside any write where the paint thread waits for the test.
+    pub(crate) struct Gate {
+        reached: oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl Gate {
+        /// A gate, a receiver that resolves once the thread reaches it, and
+        /// a sender whose message or drop lets the thread go on.
+        pub(crate) fn new() -> (Gate, oneshot::Receiver<()>, mpsc::Sender<()>) {
+            let (reached, reached_rx) = oneshot::channel();
+            let (release_tx, release) = mpsc::channel();
+            (Gate { reached, release }, reached_rx, release_tx)
+        }
+
+        /// Reports that the thread reached the gate and waits to be let go.
+        pub(crate) fn hold(self) {
+            wait_at(&mut Some(self.reached), &self.release);
         }
     }
 
@@ -1263,6 +1315,23 @@ mod tests {
             );
             assert!(!out.contains("\x1b]52"), "{first:?}, {second:?}: {out:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_close_made_bounded_while_the_last_clipboard_is_encoded_writes_none_of_it() {
+        let (mut r, mut probe) = blocked().await;
+        let (gate, reached, release) = test_terminal::Gate::new();
+        *r.shared.encoded_gate.lock().unwrap() = Some(gate);
+        r.clipboard("x".to_owned());
+        r.close(CloseWait::Unbounded, Some(&detached()));
+        probe.release();
+        reached.await.unwrap();
+        r.close(CloseWait::Bounded, None);
+        drop(release);
+        r.ended().await;
+        let out = probe.output();
+        assert!(out.ends_with(TEARDOWN_END), "{out:?}");
+        assert!(!out.contains("\x1b]52"), "{out:?}");
     }
 
     #[tokio::test]

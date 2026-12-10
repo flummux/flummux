@@ -730,8 +730,11 @@ out would leave the terminal inside an unterminated OSC 52, taking what the
 shell prints next as clipboard data. Whether a close is bounded is part of the
 close request itself, published in the same step, and a stop that comes after
 an unbounded close makes it bounded, so a write not yet started never starts.
-A stop that arrives while that last write is under way can still cut it off;
-the copy is then lost, as is any write a stop cuts off. The `set-clipboard` option decides who may
+The paint thread encodes the whole OSC 52 first and checks that the close is
+still unbounded as its last step before the write call, so a stop during the
+encoding stops the copy too. A stop after that check finds the write under
+way and can still cut it off, since a blocking write is never cancelled; the
+copy is then lost, as is any write a stop cuts off. The `set-clipboard` option decides who may
 cause one: a person's command unless it is `off`, an agent's only with the
 dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
 under `on`. That last path is not a `Command`: like a title, it is a pane's
