@@ -155,8 +155,6 @@ impl State {
 #[cfg(test)]
 mod tests {
     use crate::outbox::OutboxReceiver;
-    use flummux_config::Options;
-    use flummux_protocol::Size;
 
     use flummux_config::InputMode;
 
@@ -167,7 +165,6 @@ mod tests {
     use crate::command::{Actor, Axis, CommandError, CommandKind, LayoutChoice, Outcome, Preset};
     use crate::layout::{Layout, Rect};
     use crate::model::{ClientId, PaneId};
-    use crate::settings::ServerConfig;
 
     const W0: WindowId = WindowId(0);
     const WANTS_FOCUS: &[u8] = b"\x1b[?1004h";
@@ -178,16 +175,6 @@ mod tests {
     /// looking at it, `%0` active.
     fn three() -> (Harness, OutboxReceiver) {
         Harness::viewing_split(&[(0, Axis::LeftRight, false), (1, Axis::LeftRight, false)])
-    }
-
-    /// Client 1 (80x24) looking at session `a` of a server whose `[options]`
-    /// `edit` has changed from the defaults with the status bar off.
-    fn viewing_with(edit: impl FnOnce(&mut Options)) -> (Harness, OutboxReceiver) {
-        let mut config = flummux_config::Config::default();
-        config.options.status = flummux_config::Status::Off;
-        edit(&mut config.options);
-        let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        Harness::viewing_configured(resolved, INPUT_BACKLOG, Size::new(80, 24))
     }
 
     fn rect(col: u16, row: u16, cols: u16, rows: u16) -> Rect {
@@ -222,6 +209,11 @@ mod tests {
 
     fn order(h: &Harness) -> Vec<PaneId> {
         h.window_of(0).layout.panes()
+    }
+
+    /// The preset `@0` was last arranged in.
+    fn preset(h: &Harness) -> Option<Preset> {
+        h.window_of(0).layout.last_preset()
     }
 
     /// Asserts that the panes of `@0` are in `places`, and that its active
@@ -264,15 +256,12 @@ mod tests {
                 (P2, rect(0, 17, 80, 7))
             ]
         );
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenVertical)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenVertical));
     }
 
     #[test]
     fn main_layouts_read_the_option() {
-        let (mut h, _rx) = viewing_with(|o| o.main_pane_width = 50);
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.main_pane_width = 50);
         h.splits(&[(0, Axis::LeftRight, false), (1, Axis::LeftRight, false)]);
         h.run(human(1), layout(LayoutChoice::Preset(Preset::MainVertical)))
             .unwrap();
@@ -290,20 +279,14 @@ mod tests {
         let (mut h, _rx) = three();
         for expected in Preset::ALL.into_iter().chain([Preset::EvenHorizontal]) {
             h.run(human(1), layout(LayoutChoice::Next)).unwrap();
-            assert_eq!(h.window_of(0).layout.last_preset(), Some(expected));
+            assert_eq!(preset(&h), Some(expected));
         }
         h.run(human(1), Command::KillPane { pane: P2 }).unwrap();
         assert_eq!(order(&h).len(), 2);
         h.run(human(1), layout(LayoutChoice::Next)).unwrap();
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenVertical)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenVertical));
         h.run(human(1), layout(LayoutChoice::Previous)).unwrap();
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenHorizontal)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenHorizontal));
     }
 
     #[test]
@@ -444,7 +427,7 @@ mod tests {
 
     #[test]
     fn a_rotation_tells_the_panes_about_their_focus() {
-        let (mut h, _rx) = viewing_with(|o| o.focus_events = true);
+        let (mut h, _rx) = Harness::viewing_with_options(|o| o.focus_events = true);
         h.splits(&[(0, Axis::LeftRight, false)]);
         h.state.pane_output(P0, WANTS_FOCUS);
         h.state.pane_output(P1, WANTS_FOCUS);
@@ -554,7 +537,7 @@ mod tests {
     /// A window `@1` of agent 7's, with two of its panes, as `(window, pane)`
     /// of the window and its first pane.
     fn agents_window(h: &mut Harness) -> (WindowId, PaneId) {
-        let (window, pane) = h.agent_window();
+        let (window, pane) = h.agent_new_window(7);
         h.agent_split(7, pane.0);
         (window, pane)
     }
@@ -564,7 +547,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_agent_split();
         let mixed = h.run(agent(7), layout(LayoutChoice::Next));
         assert_eq!(denied_kind(&mixed), Some(CommandKind::WindowLayout));
-        assert_eq!(h.window_of(0).layout.last_preset(), None);
+        assert_eq!(preset(&h), None);
 
         let (window, _) = agents_window(&mut h);
         let own = Command::SelectLayout {
@@ -576,10 +559,7 @@ mod tests {
         allow(&mut h, [CommandKind::WindowLayout]);
         let allowed = h.run(agent(7), layout(LayoutChoice::Next));
         assert_eq!(allowed.ok(), Some(Outcome::PanesArranged));
-        assert_eq!(
-            h.window_of(0).layout.last_preset(),
-            Some(Preset::EvenHorizontal)
-        );
+        assert_eq!(preset(&h), Some(Preset::EvenHorizontal));
     }
 
     #[test]

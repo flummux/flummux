@@ -46,10 +46,6 @@ pub(crate) enum TreeTake {
 const TREE_TITLE: &str = "choose-tree";
 /// The footer on the tree's frame.
 const TREE_FOOTER: &str = "Enter chooses, q quits";
-/// What a client too small for a tree is told.
-const TOO_SMALL: &str = "the screen is too small for choose-tree";
-/// What a client whose queue is full of boxes that ask is told.
-const QUEUE_FULL: &str = "too many boxes are waiting for choose-tree";
 
 impl State {
     /// Opens a tree on `client` with `options`, opened by `actor`, in place
@@ -220,16 +216,8 @@ impl State {
     /// screen, or could not join a queue full of boxes that ask; any other
     /// ending needs nothing.
     pub(in crate::state) fn tree_ended(&mut self, client: ClientId, ending: Ending) {
-        let text = match ending {
-            Ending::CannotShow => TOO_SMALL,
-            Ending::Displaced => QUEUE_FULL,
-            _ => {
-                tracing::debug!(%client, %ending, "tree closed");
-                return;
-            }
-        };
-        if let Err(err) = self.show_on_row(client, text.to_owned()) {
-            tracing::debug!(%client, %err, %ending, "no room to say why a tree closed");
+        if !self.tell_why_it_closed(client, ending, "choose-tree") {
+            tracing::debug!(%client, %ending, "tree closed");
         }
     }
 }

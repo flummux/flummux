@@ -13,8 +13,11 @@ pub(crate) struct Params {
     /// the pane this agent runs in.
     target: Option<String>,
     /// The layout: one of the seven names, or "next" or "previous" for the
-    /// one after or before the layout last applied to the window, wrapping
-    /// (the first when none was).
+    /// one after or before the layout last applied to the window, wrapping;
+    /// with none applied yet, "next" gives even-horizontal and "previous"
+    /// tiled. A layout has no effect until the window has at least two
+    /// panes: a window of one pane is left as it is, and no layout is
+    /// recorded as applied to it.
     layout: Layout,
 }
 

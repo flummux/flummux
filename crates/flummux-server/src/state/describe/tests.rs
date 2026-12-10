@@ -595,12 +595,12 @@ fn rows_setting_buffers() -> Vec<Row> {
         (
             rename(Some("n")),
             vec![],
-            "set-buffer \"n\": renames it to \"m\"",
+            "rename-buffer \"n\": renames it to \"m\"",
         ),
         (
             rename(None),
             vec![],
-            "set-buffer the newest automatic buffer: renames it to \"m\"",
+            "rename-buffer the newest automatic buffer: renames it to \"m\"",
         ),
     ]
 }
@@ -1136,5 +1136,31 @@ fn choose_tree_is_described_by_name() {
     assert_eq!(
         described(&h, &tree(Some(template)), &[]),
         "choose-tree: runs \"kill-pane -t '%%'\""
+    );
+}
+
+#[test]
+fn a_rename_onto_another_buffer_says_it_replaces_it() {
+    use crate::state::buffers::tests::set;
+    use crate::state::harness::INPUT_BACKLOG;
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.run(human(1), set(Some("n"), "x")).unwrap();
+    h.run(human(1), set(Some("m"), "y")).unwrap();
+    let rename = |to: &str| Command::RenameBuffer {
+        name: Some("n".into()),
+        new_name: to.into(),
+        pin: None,
+    };
+    assert_eq!(
+        h.state.describe(&rename("m"), &[]),
+        "rename-buffer \"n\": renames it to \"m\", and replaces the buffer already called \"m\""
+    );
+    assert_eq!(
+        h.state.describe(&rename("n"), &[]),
+        "rename-buffer \"n\": renames it to \"n\""
+    );
+    assert_eq!(
+        h.state.describe(&rename("k"), &[]),
+        "rename-buffer \"n\": renames it to \"k\""
     );
 }

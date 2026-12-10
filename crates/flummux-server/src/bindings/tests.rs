@@ -636,6 +636,39 @@ fn branches_of_if_pane_command_get_the_same_checks() {
     assert_eq!(err.message, "send-prefix -2 needs prefix2");
 }
 
+#[test]
+fn a_choose_tree_template_gets_the_checks_of_a_binding() {
+    let cases = [
+        (
+            "choose-tree 'switch-client -T nosuch'",
+            "can't find key table: nosuch",
+        ),
+        (
+            "choose-tree 'source-file x.toml'",
+            "source-file needs an absolute path: x.toml",
+        ),
+        (
+            "choose-tree 'source-file %%'",
+            "source-file needs an absolute path: $0",
+        ),
+        (
+            "if-pane-command x 'send-keys a' \"choose-tree 'switch-client -T nosuch'\"",
+            "can't find key table: nosuch",
+        ),
+    ];
+    for (line, message) in cases {
+        let err = keys_of(&format!("[bindings]\nt = {line:?}\n")).expect_err(line);
+        assert_eq!(err.at, "[bindings] \"t\"", "{line}");
+        assert_eq!(err.message, message, "{line}");
+    }
+    let prefix2 = "choose-tree 'send-prefix -2'";
+    let err = build("C-b", vec![user("t", Some(prefix2))]).expect_err("no prefix2");
+    assert_eq!(err.message, "send-prefix -2 needs prefix2");
+    keys_of("[bindings]\nt = \"choose-tree 'switch-client -T e'\"\n[key-tables.e]\n")
+        .expect("a declared table");
+    keys_of("[bindings]\nt = \"choose-tree 'source-file ~/x.toml'\"\n").expect("a home path");
+}
+
 /// `prefix` and `prefix2` with the default bindings and `extra` over them.
 fn build_with(
     prefix: &str,

@@ -56,8 +56,52 @@ pub(super) fn find(names: &HashMap<String, TableId>, name: &str) -> Option<Table
     }
 }
 
+/// Calls `visit` on every binding `binding` can run: each of its
+/// [`leaves`](Binding::leaves), and for a leaf that opens `choose-tree` with
+/// a template, every binding of that template's command, however deeply
+/// nested.
+fn each_runnable(
+    binding: &Binding,
+    visit: &mut dyn FnMut(&Binding) -> Result<(), String>,
+) -> Result<(), String> {
+    for leaf in binding.leaves() {
+        visit(leaf)?;
+        if let Binding::ChooseTree(options) = leaf
+            && let Some(template) = options.template()
+        {
+            for sample in template.sample_bindings() {
+                each_runnable(&sample.map_err(|error| error.to_string())?, visit)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Why `leaf` cannot be bound to a key, if it cannot: it prints, sources a
+/// relative path or switches to a key table that is not one of `names`.
+fn leaf_check(leaf: &Binding, names: &HashMap<String, TableId>) -> Result<(), String> {
+    if let Some(name) = leaf.prints() {
+        return Err(format!(
+            "{name} prints to the command line, so it cannot be bound to a key"
+        ));
+    }
+    if let Binding::SourceFile(Some(path)) = leaf
+        && !path.is_absolute()
+        && !path.starts_with("~")
+    {
+        return Err(CommandError::RelativeConfigPath(path.clone()).to_string());
+    }
+    if let Binding::SwitchClient(table) = leaf
+        && find(names, table).is_none()
+    {
+        return Err(CommandError::KeyTableNotFound(table.clone()).to_string());
+    }
+    Ok(())
+}
+
 /// The key and binding `spec` stands for, or `None` for an unbind. A switch
-/// to a key table must name one of `names`, `prefix` or `root`.
+/// to a key table must name one of `names`, `prefix` or `root`. The command
+/// of a `choose-tree` template is checked as the binding's own is.
 fn resolve(
     spec: &BindingSpec,
     names: &HashMap<String, TableId>,
@@ -76,32 +120,9 @@ fn resolve(
             at: at(),
             message: e.to_string(),
         })?;
-    for leaf in binding.iter().flat_map(Binding::leaves) {
-        if let Some(name) = leaf.prints() {
-            return Err(SettingsError {
-                at: at(),
-                message: format!(
-                    "{name} prints to the command line, so it cannot be bound to a key"
-                ),
-            });
-        }
-        if let Binding::SourceFile(Some(path)) = leaf
-            && !path.is_absolute()
-            && !path.starts_with("~")
-        {
-            return Err(SettingsError {
-                at: at(),
-                message: CommandError::RelativeConfigPath(path.clone()).to_string(),
-            });
-        }
-        if let Binding::SwitchClient(table) = leaf
-            && find(names, table).is_none()
-        {
-            return Err(SettingsError {
-                at: at(),
-                message: CommandError::KeyTableNotFound(table.clone()).to_string(),
-            });
-        }
+    if let Some(binding) = &binding {
+        each_runnable(binding, &mut |leaf| leaf_check(leaf, names))
+            .map_err(|message| SettingsError { at: at(), message })?;
     }
     Ok((key, binding))
 }
@@ -173,10 +194,17 @@ impl<'a> Builder<'a> {
                 message: format!("key {:?} is already bound by {first}", spec.key),
             });
         }
-        let sends_prefix2 = binding
-            .iter()
-            .flat_map(Binding::leaves)
-            .any(|leaf| *leaf == Binding::SendPrefix { second: true });
+        let mut sends_prefix2 = false;
+        if let Some(binding) = &binding {
+            each_runnable(binding, &mut |leaf| {
+                sends_prefix2 |= *leaf == Binding::SendPrefix { second: true };
+                Ok(())
+            })
+            .map_err(|message| SettingsError {
+                at: spec.origin.to_string(),
+                message,
+            })?;
+        }
         if sends_prefix2 && prefix2.is_none() {
             return Err(SettingsError {
                 at: spec.origin.to_string(),

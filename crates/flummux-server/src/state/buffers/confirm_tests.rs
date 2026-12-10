@@ -216,7 +216,7 @@ fn an_unnamed_rename_renames_the_buffer_it_was_asked_about() {
         pin: None,
     };
     let (mut h, line) = granted_after_a_new_copy(rename);
-    assert_eq!(line, "set-buffer \"buffer0\": renames it to \"kept\"");
+    assert_eq!(line, "rename-buffer \"buffer0\": renames it to \"kept\"");
     assert_eq!(names(&mut h), ["buffer1", "kept"]);
 }
 

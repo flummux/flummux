@@ -405,7 +405,7 @@ mod tests {
         assert!(!h.window_of(0).zoomed);
         assert_eq!(h.window_of(0).active, P1);
 
-        let (window, pane) = h.agent_window();
+        let (window, pane) = h.agent_new_window(7);
         h.agent_split(7, pane.0);
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(true)));
         assert_eq!(h.window_of(pane.0).active, pane);
@@ -417,7 +417,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let denied = agent_zoom(&mut h, W0);
         assert_eq!(denied_kind(&denied), Some(CommandKind::ZoomPane));
-        let (window, _) = h.agent_window();
+        let (window, _) = h.agent_new_window(7);
         assert_eq!(agent_zoom(&mut h, window).ok(), Some(zoomed(false)));
     }
 
