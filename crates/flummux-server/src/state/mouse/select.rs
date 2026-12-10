@@ -20,8 +20,8 @@ use crate::state::State;
 /// click, and how long the word or line it selects waits to be copied.
 const CLICK_TIME: Duration = Duration::from_millis(300);
 
-/// How often a selecting drag resting on a pane's top or bottom row moves
-/// copy mode a line.
+/// How often a selecting drag resting on the top or bottom row of the part
+/// of the pane the client shows moves copy mode a line.
 const EDGE_SCROLL_EVERY: Duration = Duration::from_millis(50);
 
 impl State {
@@ -30,12 +30,13 @@ impl State {
     /// report reached the pane: it hears the press now and the rest of the
     /// gesture later. A press whose report could not be encoded or that
     /// the input queue refused grabs nothing, which ends the grab it
-    /// replaces. Otherwise copy mode
-    /// takes a left press: a single click grabs its cell, to select from it
-    /// once a drag begins, while the second or third press of a double or
-    /// triple click enters copy mode, selects the word or line at once,
-    /// schedules its copy [`CLICK_TIME`] later and grabs nothing. Any other
-    /// button grabs nothing.
+    /// replaces. Otherwise, when the program did not ask for the mouse or
+    /// its pane is in copy mode, copy mode takes a left press: a single
+    /// click grabs its cell, to select from it once a drag begins, while
+    /// the second or third press of a double or triple click enters copy
+    /// mode, selects the word or line at once, schedules its copy
+    /// [`CLICK_TIME`] later and grabs nothing. Any other button grabs
+    /// nothing.
     pub(super) fn press_grab(
         &mut self,
         client: ClientId,
@@ -261,13 +262,13 @@ impl State {
         self.set_grab(client, Some(Grab::Select(selecting)));
     }
 
-    /// The scrolling of a drag now on the pane's top row (`up` true), its
-    /// bottom row (`up` false) or neither (`None`), with the pointer in
-    /// the pane's column `col`, given what it was. A drag that reaches an
-    /// edge, or the other edge, moves a line at once and then every
-    /// [`EDGE_SCROLL_EVERY`]; one still on the same edge keeps its pace,
-    /// however the pointer moves, and its steps follow the pointer's
-    /// column.
+    /// The scrolling of a drag now on the top row of the pane that the
+    /// client shows (`up` true), the bottom row it shows (`up` false) or
+    /// neither (`None`), with the pointer in the pane's column `col`, given
+    /// what it was. A drag that reaches an edge, or the other edge, moves a
+    /// line at once and then every [`EDGE_SCROLL_EVERY`]; one still on the
+    /// same edge keeps its pace, however the pointer moves, and its steps
+    /// follow the pointer's column.
     fn drag_edge(
         &mut self,
         client: ClientId,

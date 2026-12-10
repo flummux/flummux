@@ -604,12 +604,13 @@ pub(crate) struct Selecting {
     /// The selection, once a drag has started it: the rest of the drag
     /// acts only while it lasts.
     pub(crate) run: Option<SelectionRun>,
-    /// The scrolling while the drag rests on the pane's top or bottom row.
+    /// The scrolling while the drag rests on the top or bottom row of the
+    /// part of the pane the client shows.
     pub(crate) edge: Option<EdgeScroll>,
 }
 
-/// A selecting drag resting on a pane's top or bottom row, which scrolls
-/// copy mode a line at a time.
+/// A selecting drag resting on the top or bottom row of the part of a pane
+/// its client shows, which scrolls copy mode a line at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EdgeScroll {
     /// Whether it scrolls up, on the top row, rather than down.
