@@ -221,10 +221,10 @@ fn a_command_is_run_as_written() {
 #[test]
 fn an_output_is_text() {
     assert_eq!(jobbed("#(styled)"), Ok("#[fg=red]x".into()));
-    assert_eq!(
-        jobbed("#[fg=#(uptime)]"),
-        Err("#(…) output is text, which a style cannot hold".into())
-    );
+    let refused = Err("#(…) output is text, which a style cannot hold: #(uptime)".into());
+    assert_eq!(jobbed("#[fg=#(uptime)]"), refused);
+    assert_eq!(jobbed("#[#{?pane_active,fg=#(uptime),}]"), refused);
+    assert_eq!(commands("#[fg=red]#(uptime)"), ["uptime"]);
 }
 
 #[test]

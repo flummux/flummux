@@ -227,6 +227,11 @@ pub(crate) enum FormatError {
     /// A `#()` with no command.
     #[error("a #() needs a command")]
     EmptyJob,
+    /// A `#(command)` inside a `#[STYLE]`, which its output, text from
+    /// outside flummux, could never go into; the command. Refused when the
+    /// format is parsed, so the command is never run.
+    #[error("#(…) output is text, which a style cannot hold: #({0})")]
+    JobInStyle(String),
 }
 
 /// Why a parsed format could not be expanded. Nothing of the expansion is

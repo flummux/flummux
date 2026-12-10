@@ -206,6 +206,15 @@ mod tests {
     }
 
     #[test]
+    fn a_command_in_a_style_is_refused_and_never_run() {
+        assert_eq!(
+            error_with(|o| o.status_right = "#[fg=#(pick-colour)]x".into()),
+            "[options] status-right: #(…) output is text, which a style cannot hold: \
+             #(pick-colour)"
+        );
+    }
+
+    #[test]
     fn a_bad_style_names_its_option() {
         let error = error_with(|o| o.status_style = "fg=grene".into());
         assert!(error.starts_with("[options] status-style: "), "{error}");

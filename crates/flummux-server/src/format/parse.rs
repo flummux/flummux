@@ -349,13 +349,20 @@ fn user_option_named(name: &str) -> Result<String, FormatError> {
     Ok(name.to_owned())
 }
 
-/// Parses the `body` of a `#[body]`.
+/// Parses the `body` of a `#[body]`, which may not hold a `#(command)`.
 fn parse_style_run(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
     let nodes = parse_nodes(body, rules, depth + 1)?;
     let source = match nodes.as_slice() {
         [] => "",
         [Node::Literal(text)] => text,
-        _ => return Ok(Node::Style(StyleRun::Dynamic(nodes))),
+        _ => {
+            let mut jobs = Vec::new();
+            commands(&nodes, &mut jobs);
+            if let Some(command) = jobs.first() {
+                return Err(FormatError::JobInStyle((*command).to_owned()));
+            }
+            return Ok(Node::Style(StyleRun::Dynamic(nodes)));
+        }
     };
     Ok(Node::Style(StyleRun::Fixed {
         words: parse_style_words(source).map_err(FormatError::Style)?,

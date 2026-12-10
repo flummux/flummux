@@ -916,8 +916,9 @@ a,b),}` runs `printf a,b`. `#()` is `a
 five status formats hold at most 16 different commands together (`at most 16
 #() commands in the status formats`, at the option where the 17th appears). A
 command's output is text, like any value: it is never read as a format or a
-style, and inside a `#[…]` it is an error, `#(…) output is text, which a style
-cannot hold`. In every other format `#(` stays `not supported in a format: #(`.
+style, so a `#(…)` inside a `#[…]` fails to load, `#(…) output is text, which
+a style cannot hold: #(command)`, and never runs. In every other format `#(`
+stays `not supported in a format: #(`.
 
 **Status line words.** tmux's status line style words (`align=`, `fill=`,
 `list=`, `range=`, `norange`, `nolist`, `push-default` and `pop-default`) are
