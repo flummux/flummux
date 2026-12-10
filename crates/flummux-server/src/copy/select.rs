@@ -263,7 +263,10 @@ mod tests {
     fn act_at_moves_then_selects_and_snaps_off_a_wide_right_half() {
         let (mut c, vi) = vi_at_top(20, "a中b".as_bytes());
         c.act_at(Pos { line: 0, col: 2 }, AtCell::BeginSelection, &vi);
-        assert_eq!(c.selection().map(|s| s.anchor), Some(Pos { line: 0, col: 1 }));
+        assert_eq!(
+            c.selection().map(|s| s.anchor),
+            Some(Pos { line: 0, col: 1 })
+        );
         c.act_at(Pos { line: 0, col: 3 }, AtCell::Move, &vi);
         assert_eq!(c.selection_text(ModeKeys::Vi, usize::MAX), "中b");
     }

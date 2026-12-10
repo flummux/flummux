@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 use flummux_config::StatusPosition;
 use flummux_protocol::{Color, Size};
 
-use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human};
+use super::super::harness::{
+    Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human, past_the_buffer_limit,
+};
 use crate::buffers::{BufferError, MAX_BUFFER_BYTES};
 use crate::command::{Axis, CommandError, Outcome};
 use crate::copy::{AtCell, CopyAction};
@@ -278,12 +280,7 @@ fn alternate_screen_copies_the_screen_alone() {
 
 #[test]
 fn a_too_large_copy_fails_and_stays_in_copy_mode() {
-    let config = config_from("[options]\nhistory-limit = 20000\n");
-    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-    let line = format!("{}\r\n", "x".repeat(79));
-    for _ in 0..14 {
-        h.state.pane_output(P0, line.repeat(1000).as_bytes());
-    }
+    let (mut h, _rx) = past_the_buffer_limit();
     h.run(human(1), enter(P0)).unwrap();
     acts(
         &mut h,

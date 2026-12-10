@@ -9,7 +9,7 @@ use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion};
 use crate::keys::{Button, MouseEvent};
 use crate::layout::Rect;
-use crate::model::{ClientId, Clicks, EdgeScroll, Focus, Grab, PaneId, Selecting};
+use crate::model::{Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting};
 use crate::screen::MouseReport;
 use crate::state::State;
 
@@ -65,7 +65,11 @@ impl State {
         self.mouse_at(client, pane, from, then);
         if self.in_copy_mode(pane) {
             let due = self.now() + CLICK_TIME;
-            if let Some(clicks) = self.clients.get_mut(&client).and_then(|c| c.clicks.as_mut()) {
+            if let Some(clicks) = self
+                .clients
+                .get_mut(&client)
+                .and_then(|c| c.clicks.as_mut())
+            {
                 clicks.copy_due = Some(due);
             }
         }
@@ -132,7 +136,11 @@ impl State {
     pub(crate) fn mouse_due(&mut self) {
         let now = self.now();
         for client in self.clients_due(now, |entry| entry.clicks?.copy_due) {
-            let Some(clicks) = self.clients.get_mut(&client).and_then(|c| c.clicks.as_mut()) else {
+            let Some(clicks) = self
+                .clients
+                .get_mut(&client)
+                .and_then(|c| c.clicks.as_mut())
+            else {
                 continue;
             };
             clicks.copy_due = None;
@@ -170,7 +178,10 @@ impl State {
     /// click's copy that waits, or the first step of a drag resting on a
     /// pane's edge.
     pub(crate) fn mouse_deadline(&self) -> Option<Instant> {
-        let copies = self.clients.values().filter_map(|entry| entry.clicks?.copy_due);
+        let copies = self
+            .clients
+            .values()
+            .filter_map(|entry| entry.clicks?.copy_due);
         let edges = self
             .clients
             .values()

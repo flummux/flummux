@@ -284,7 +284,10 @@ fn arguments(cmd: &Command) -> Option<String> {
         }
         Command::CopyModeAt { col, row, then, .. } => match then.action() {
             None => format!(": copy-mode cursor to column {col}, row {row}"),
-            Some(action) => format!(": send-keys -X {} at column {col}, row {row}", action.name()),
+            Some(action) => format!(
+                ": send-keys -X {} at column {col}, row {row}",
+                action.name()
+            ),
         },
         _ => return buffer_detail(cmd),
     };

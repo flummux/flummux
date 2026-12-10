@@ -8,7 +8,7 @@ use crate::bindings::TableId;
 use crate::buffers::MAX_BUFFER_BYTES;
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{Acted, AfterCopy, AtCell, CopyAction, CopyMode, Ctx, Motion};
-use crate::model::{ClientId, PaneId};
+use crate::model::{ClientId, PaneId, SessionId};
 
 #[cfg(test)]
 mod keys_tests;
@@ -89,12 +89,7 @@ impl State {
         count: u32,
         clipboard: Option<ClientId>,
     ) -> Result<Outcome, CommandError> {
-        let (session, target) = self.pane_in_session_mut(pane)?;
-        let rows = target.size.rows;
-        let mut copy = target
-            .copy
-            .take()
-            .ok_or(CommandError::NotInCopyMode(pane))?;
+        let (session, rows, mut copy) = self.take_copy(pane)?;
         let acted = copy.act(action, count, &self.copy_ctx(rows), MAX_BUFFER_BYTES);
         let result = self.finish_act(actor, &mut copy, acted, clipboard);
         let left = matches!(result, Ok(Outcome::CopyModeActed { left: true, .. }));
@@ -135,16 +130,26 @@ impl State {
         pane: PaneId,
         step: impl FnOnce(&mut CopyMode, &Ctx<'_>) -> T,
     ) -> Result<T, CommandError> {
-        let (session, target) = self.pane_in_session_mut(pane)?;
-        let rows = target.size.rows;
-        let mut copy = target
-            .copy
-            .take()
-            .ok_or(CommandError::NotInCopyMode(pane))?;
+        let (session, rows, mut copy) = self.take_copy(pane)?;
         let result = step(&mut copy, &self.copy_ctx(rows));
         self.restore_copy(pane, copy);
         self.mark_dirty(session);
         Ok(result)
+    }
+
+    /// Takes `pane`'s copy mode out of the pane, with the pane's session
+    /// and its number of rows, for a step to run on and put back.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode.
+    fn take_copy(&mut self, pane: PaneId) -> Result<(SessionId, u16, Box<CopyMode>), CommandError> {
+        let (session, target) = self.pane_in_session_mut(pane)?;
+        let copy = target
+            .copy
+            .take()
+            .ok_or(CommandError::NotInCopyMode(pane))?;
+        Ok((session, target.size.rows, copy))
     }
 
     /// What `acted` comes to: for a copy, the buffer written with its text

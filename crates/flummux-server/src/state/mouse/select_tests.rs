@@ -3,15 +3,16 @@
 
 use std::time::Duration;
 
-use flummux_protocol::{ServerMessage, Size};
+use flummux_protocol::ServerMessage;
 
 use super::super::harness::{
-    Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, WindowId, drain, human, row_message,
-    side_by_side,
+    Command, Harness, P0, P1, PaneId, WindowId, drain, human, past_the_buffer_limit,
+    respawn_restarted, row_message, side_by_side,
 };
 use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::{ClientId, PaneExit};
+use crate::model::ClientId;
+use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
 
 const PRESS: MouseKind = MouseKind::Press(Button::Left);
@@ -179,12 +180,36 @@ fn in_copy_mode_a_drag_selects_even_when_the_program_asked() {
     assert_eq!(h.typed(1), nothing());
 }
 
+/// `%0` showing `hello world` beside `%1`, the left button pressed on its
+/// first cell, after `%0` entered copy mode if `in_copy_mode`. The
+/// receiver is client 1's outbox.
+fn pressed_on_hello(in_copy_mode: bool) -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    if in_copy_mode {
+        h.run(human(1), enter(P0)).unwrap();
+    }
+    mouse(&mut h, PRESS, 0, 0);
+    (h, rx)
+}
+
+/// [`pressed_on_hello`] outside copy mode, then dragged to select `hel`.
+fn selecting_hello() -> (Harness, OutboxReceiver) {
+    let (mut h, rx) = pressed_on_hello(false);
+    mouse(&mut h, DRAG, 3, 0);
+    (h, rx)
+}
+
+/// Drags on and releases on client 1, and asserts no buffer was made.
+fn assert_the_rest_copies_nothing(h: &mut Harness) {
+    mouse(h, DRAG, 5, 0);
+    mouse(h, RELEASE, 5, 0);
+    assert_eq!(buffers(h), 0);
+}
+
 #[test]
 fn a_selection_ends_when_copy_mode_ends_before_the_release() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P0, b"hello world");
-    h.run(human(1), enter(P0)).unwrap();
-    mouse(&mut h, PRESS, 0, 0);
+    let (mut h, _rx) = pressed_on_hello(true);
     mouse(&mut h, DRAG, 2, 0);
     h.run(human(1), act(P0, "cancel")).unwrap();
     mouse(&mut h, DRAG, 4, 0);
@@ -196,10 +221,7 @@ fn a_selection_ends_when_copy_mode_ends_before_the_release() {
 
 #[test]
 fn a_first_drag_after_copy_mode_ended_starts_the_selection_again() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P0, b"hello world");
-    h.run(human(1), enter(P0)).unwrap();
-    mouse(&mut h, PRESS, 0, 0);
+    let (mut h, _rx) = pressed_on_hello(true);
     h.run(human(1), act(P0, "cancel")).unwrap();
     mouse(&mut h, DRAG, 3, 0);
     let copy = h.pane(0).copy.as_ref();
@@ -231,58 +253,33 @@ fn a_drag_over_a_scrolled_pane_selects_what_it_shows() {
 
 #[test]
 fn a_selection_whose_pane_is_hidden_ends_without_a_copy() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P0, b"hello world");
-    mouse(&mut h, PRESS, 0, 0);
-    mouse(&mut h, DRAG, 3, 0);
+    let (mut h, _rx) = selecting_hello();
     h.human_selects(1);
     let zoom = Command::ZoomPane {
         window: WindowId(0),
     };
     h.run(human(1), zoom).unwrap();
-    mouse(&mut h, DRAG, 5, 0);
-    mouse(&mut h, RELEASE, 5, 0);
-    assert_eq!(buffers(&h), 0);
+    assert_the_rest_copies_nothing(&mut h);
 }
 
 #[test]
 fn a_respawn_ends_a_selection_grab() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P0, b"hello world");
-    mouse(&mut h, PRESS, 0, 0);
-    let respawn = Command::RespawnPane {
-        pane: P0,
-        kill: true,
-        command: None,
-        cwd: None,
-    };
-    h.run(human(1), respawn).unwrap();
-    h.state.process_exited(P0, PaneExit::Status(0));
-    h.state.start_queued_panes();
+    let (mut h, _rx) = pressed_on_hello(false);
+    respawn_restarted(&mut h, P0);
     mouse(&mut h, DRAG, 3, 0);
     assert!(!copying(&h, 0));
 }
 
 #[test]
 fn a_pane_closed_mid_selection_ends_it_without_panicking() {
-    let (mut h, _rx) = side_by_side();
-    h.state.pane_output(P0, b"hello world");
-    mouse(&mut h, PRESS, 0, 0);
-    mouse(&mut h, DRAG, 3, 0);
+    let (mut h, _rx) = selecting_hello();
     h.run(human(1), Command::KillPane { pane: P0 }).unwrap();
-    mouse(&mut h, DRAG, 5, 0);
-    mouse(&mut h, RELEASE, 5, 0);
-    assert_eq!(buffers(&h), 0);
+    assert_the_rest_copies_nothing(&mut h);
 }
 
 #[test]
 fn a_too_large_mouse_copy_is_shown_and_stays_in_copy_mode() {
-    let config = config_from("[options]\nhistory-limit = 20000\n");
-    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-    let line = format!("{}\r\n", "x".repeat(79));
-    for _ in 0..14 {
-        h.state.pane_output(P0, line.repeat(1000).as_bytes());
-    }
+    let (mut h, _rx) = past_the_buffer_limit();
     mouse(&mut h, PRESS, 0, 0);
     mouse(&mut h, DRAG, 1, 0);
     h.run(human(1), act(P0, "history-top")).unwrap();
@@ -397,7 +394,8 @@ fn a_reload_that_turns_the_mouse_off_drops_a_waiting_copy() {
     let mut h = two_lines();
     click(&mut h, 7, 0);
     click(&mut h, 7, 0);
-    h.state.apply_config(config_from("[options]\nmouse = false\n"));
+    h.state
+        .apply_config(config_from("[options]\nmouse = false\n"));
     later(&mut h, 300);
     assert_eq!(buffers(&h), 0);
 }
@@ -415,11 +413,27 @@ fn with_history() -> Harness {
     h
 }
 
+/// [`with_history`] with `%0` in copy mode after the copy-mode actions
+/// `steps`.
+fn copying_history_after(steps: &[&str]) -> Harness {
+    let mut h = with_history();
+    h.run(human(1), enter(P0)).unwrap();
+    for step in steps {
+        h.run(human(1), act(P0, step)).unwrap();
+    }
+    h
+}
+
+/// Presses the left button on row 10 of `%0` and drags to its `row`.
+fn drag_from_row_10_to(h: &mut Harness, row: u16) {
+    mouse(h, PRESS, 0, 10);
+    mouse(h, DRAG, 0, row);
+}
+
 #[test]
 fn a_drag_on_the_top_row_scrolls_up_now_and_every_50_ms() {
     let mut h = with_history();
-    mouse(&mut h, PRESS, 0, 10);
-    mouse(&mut h, DRAG, 0, 0);
+    drag_from_row_10_to(&mut h, 0);
     assert_eq!(offset(&h), 1);
     later(&mut h, 49);
     assert_eq!(offset(&h), 1);
@@ -435,24 +449,17 @@ fn a_drag_on_the_top_row_scrolls_up_now_and_every_50_ms() {
 
 #[test]
 fn a_drag_below_the_pane_scrolls_down() {
-    let mut h = with_history();
-    h.run(human(1), enter(P0)).unwrap();
-    h.run(human(1), act(P0, "page-up")).unwrap();
-    h.run(human(1), act(P0, "page-up")).unwrap();
+    let mut h = copying_history_after(&["page-up", "page-up"]);
     let before = offset(&h);
-    mouse(&mut h, PRESS, 0, 10);
-    mouse(&mut h, DRAG, 0, 40);
+    drag_from_row_10_to(&mut h, 40);
     assert_eq!(offset(&h), before - 1);
 }
 
 #[test]
 fn the_edge_scroll_stops_when_nothing_moves() {
-    let mut h = with_history();
-    h.run(human(1), enter(P0)).unwrap();
-    h.run(human(1), act(P0, "history-top")).unwrap();
+    let mut h = copying_history_after(&["history-top"]);
     let top = offset(&h);
-    mouse(&mut h, PRESS, 0, 10);
-    mouse(&mut h, DRAG, 0, 0);
+    drag_from_row_10_to(&mut h, 0);
     assert_eq!(offset(&h), top);
     assert_eq!(h.state.next_deadline(), None);
 }
@@ -460,8 +467,7 @@ fn the_edge_scroll_stops_when_nothing_moves() {
 #[test]
 fn the_release_copies_what_the_edge_scroll_reached() {
     let mut h = with_history();
-    mouse(&mut h, PRESS, 0, 10);
-    mouse(&mut h, DRAG, 0, 0);
+    drag_from_row_10_to(&mut h, 0);
     later(&mut h, 50);
     later(&mut h, 50);
     mouse(&mut h, RELEASE, 0, 0);
@@ -473,8 +479,7 @@ fn the_release_copies_what_the_edge_scroll_reached() {
 fn next_deadline_waits_for_the_edge_step() {
     let mut h = with_history();
     let start = h.state.now();
-    mouse(&mut h, PRESS, 0, 10);
-    mouse(&mut h, DRAG, 0, 0);
+    drag_from_row_10_to(&mut h, 0);
     assert_eq!(
         h.state.next_deadline(),
         Some(start + Duration::from_millis(50))

@@ -383,11 +383,12 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::harness::{
-        Harness, P0, P1, PaneRequest, WindowId, human, panned, side_by_side, viewed_by_largest,
+        Harness, P0, P1, PaneRequest, WindowId, human, panned, respawn_restarted, side_by_side,
+        viewed_by_largest,
     };
     use super::*;
     use crate::command::Axis;
-    use crate::model::{ClientId, PaneExit};
+    use crate::model::ClientId;
     use crate::testing::config_from;
 
     const CLIENT: ClientId = ClientId(1);
@@ -566,15 +567,7 @@ mod tests {
         h.wants_mouse(P1);
         h.mouse(PRESS, 50, 5);
         h.typed(1);
-        let respawn = Command::RespawnPane {
-            pane: P1,
-            kill: true,
-            command: None,
-            cwd: None,
-        };
-        h.run(human(1), respawn).unwrap();
-        h.state.process_exited(P1, PaneExit::Status(0));
-        h.state.start_queued_panes();
+        respawn_restarted(&mut h, P1);
         h.wants_mouse(P1);
         h.mouse(DRAG, 55, 5);
         h.mouse(RELEASE, 55, 5);
