@@ -416,7 +416,20 @@ cursor is within the client's extent of it, at its end once the cursor is
 within that of the end, else with the cursor in the middle. Its mouse events
 are placed past the status bar row and moved by the offset of the last frame
 it took from its outbox, not of one still waiting there, so a click lands on
-the pane drawn under the pointer even while a reload moves the bar. A
+the pane drawn under the pointer even while a reload moves the bar.
+Each frame also records the window it shows, the session's active window
+when it was composed. An event placed with a frame that shows another window
+than the session's active one, because another client switched the window
+while this client's frame of the new one was still waiting, is dropped
+wherever it lands, the bar's row included: it is hit-tested against nothing,
+focuses nothing, reaches no program and ends the client's gesture
+(`end_gesture`), since a border drag survives the switch. Before a client
+takes its first frame no frame names a window, and its events are placed
+with no offset and no bar against the active window. A relayout of the same
+window (a split, a resize, a zoom, a layout change) by another client while
+a frame waits is not caught: the event is placed with the old frame's offset
+and hit-tested against the new layout. Covering it would need a layout
+revision or the hit geometry kept with each frame. A
 client larger than the window sees `·` in `pane-border-style`
 beyond the window's edge, as tmux fills it. Messages and floating boxes are
 drawn after the fit, in the client's own coordinates.
@@ -467,7 +480,7 @@ selection. Every event
 that ends the gesture without a mouse step noticing calls `end_gesture`,
 which ends all three: a `choose-tree` coming forward, which takes the
 client's mouse; a respawn of the pane; a detach; a reload that turns the
-mouse off; and any command after which the pane the grab or the run of
+mouse off; a mouse event dropped because its frame shows another window (above); and any command after which the pane the grab or the run of
 clicks is on is no longer on show to the client, so a pane hidden and shown
 again between two steps does not carry the gesture on. A selecting drag,
 once it has started its selection, and a double or triple click's waiting
