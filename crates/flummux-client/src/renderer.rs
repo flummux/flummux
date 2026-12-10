@@ -57,9 +57,6 @@ struct Slots {
     bell: bool,
     /// Set by [`Renderer::close`].
     closing: Option<Closing>,
-    /// Set when dropping the renderer bounds the close by its grace: the
-    /// thread then writes nothing after the teardown.
-    hurried: bool,
     /// The write error the thread ended with.
     failure: Option<io::Error>,
     /// Whether the thread has ended.
@@ -83,11 +80,26 @@ impl Slots {
     }
 }
 
+/// How long the client waits for the thread to write a close.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseWait {
+    /// Until the teardown is written: the clipboard text still pending is
+    /// written after it.
+    Unbounded,
+    /// At most a stop signal's grace: the clipboard text still pending is
+    /// never written, since a write cut off when the grace runs out would
+    /// leave the terminal inside an unterminated OSC 52, swallowing what the
+    /// shell prints next.
+    Bounded,
+}
+
 /// A close the thread has been asked for.
 #[derive(Clone)]
 struct Closing {
     /// The line that ends the teardown, if any.
     exit_line: Option<AttachOutcome>,
+    /// How long the client waits for it.
+    wait: CloseWait,
 }
 
 /// The slots and the condition variable that signals changes to them, both
@@ -143,7 +155,8 @@ enum Work {
         frame: Option<FrameUpdate>,
         bell: bool,
     },
-    /// Write the teardown, then the clipboard text, if any, and end.
+    /// Write the teardown, then, for an unbounded close, the clipboard text,
+    /// if any, and end.
     Close(Closing),
 }
 
@@ -265,20 +278,30 @@ impl Renderer {
     /// Drops the frame, host modes, title and bell not yet written and has
     /// the thread write the teardown, after any write it has already started:
     /// every mode off, leave the alternate screen, show the cursor, then
-    /// `exit_line` if given. The clipboard text not yet written follows in a
-    /// write of its own, unless the renderer is dropped before the thread
-    /// gets to it. A second call does nothing.
-    pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
+    /// `exit_line` if given. Under [`CloseWait::Unbounded`] the clipboard text
+    /// not yet written follows in a write of its own; under
+    /// [`CloseWait::Bounded`] it is never written. A second call changes
+    /// nothing but this: a bounded one makes an unbounded close bounded, so a
+    /// clipboard write not yet started never starts.
+    pub(crate) fn close(&self, wait: CloseWait, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
-            if slots.open() {
-                slots.closing = Some(Closing {
-                    exit_line: exit_line.cloned(),
-                });
-                slots.host_modes = None;
-                slots.title = None;
-                slots.frame = None;
-                slots.bell = false;
+            if let Some(closing) = &mut slots.closing {
+                if wait == CloseWait::Bounded {
+                    closing.wait = CloseWait::Bounded;
+                }
+                return;
             }
+            if slots.ended {
+                return;
+            }
+            slots.closing = Some(Closing {
+                exit_line: exit_line.cloned(),
+                wait,
+            });
+            slots.host_modes = None;
+            slots.title = None;
+            slots.frame = None;
+            slots.bell = false;
         });
     }
 
@@ -337,8 +360,7 @@ impl Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        self.close(None);
-        self.shared.update(|slots| slots.hurried = true);
+        self.close(CloseWait::Bounded, None);
         let slots = self.shared.lock();
         let (slots, _) = self
             .shared
@@ -477,14 +499,20 @@ fn serve<W: Write>(
 }
 
 /// Writes the clipboard text still pending after the teardown, unless the
-/// close is hurried: a write cut off when the grace runs out would leave the
-/// terminal inside an unterminated OSC 52, swallowing what the shell prints
-/// next. The terminal is already restored, so a failure loses only the copy
-/// and is logged, not reported.
+/// close is [`CloseWait::Bounded`] by the time the text would be taken. The
+/// terminal is already restored, so a failure loses only the copy and is
+/// logged, not reported.
 fn write_last_clipboard<W: Write>(shared: &Shared, buf: &mut Vec<u8>, out: &mut W) {
     let text = {
         let mut slots = shared.lock();
-        if slots.hurried {
+        let unbounded = matches!(
+            slots.closing,
+            Some(Closing {
+                wait: CloseWait::Unbounded,
+                ..
+            })
+        );
+        if !unbounded {
             return;
         }
         slots.clipboard.take()
@@ -539,10 +567,11 @@ pub(crate) mod test_terminal {
             gate: mpsc::Receiver<()>,
         },
         /// Takes `left` more bytes, the last of them in a short write, then
-        /// blocks the next write until the probe releases it, and from then
-        /// on takes everything.
+        /// blocks the next write until the probe lets it go, and from then on
+        /// takes `then` more bytes the same way, if given, or everything.
         Bounded {
             left: usize,
+            then: Option<usize>,
             started: Option<oneshot::Sender<()>>,
             gate: mpsc::Receiver<()>,
         },
@@ -603,11 +632,14 @@ pub(crate) mod test_terminal {
             })
         }
 
-        /// A terminal that takes `bytes` bytes and then blocks until
-        /// [`Probe::release`], like one reading too slowly.
-        pub(crate) fn bounded(bytes: usize) -> (TestTerminal, Probe) {
+        /// A terminal whose first write blocks until
+        /// [`Probe::let_one_write_through`], which then takes `bytes` bytes
+        /// in all and blocks again until [`Probe::release`], like one reading
+        /// too slowly.
+        pub(crate) fn held_then_bounded(bytes: usize) -> (TestTerminal, Probe) {
             TestTerminal::with(|started, gate| Behaviour::Bounded {
-                left: bytes,
+                left: 0,
+                then: Some(bytes),
                 started: Some(started),
                 gate,
             })
@@ -677,12 +709,13 @@ pub(crate) mod test_terminal {
                 Behaviour::Open => {}
                 Behaviour::Bounded {
                     left,
+                    then,
                     started,
                     gate,
                 } => {
                     if *left == 0 {
                         wait_at(started, gate);
-                        *left = usize::MAX;
+                        *left = then.take().unwrap_or(usize::MAX);
                     }
                     buf = &buf[..buf.len().min(*left)];
                     *left -= buf.len();
@@ -730,6 +763,13 @@ pub(crate) mod test_terminal {
         /// Lets the gated write finish.
         pub(crate) fn release(&mut self) {
             drop(self.release.take());
+        }
+
+        /// Lets one blocked write go on, keeping the gate for the next.
+        pub(crate) fn let_one_write_through(&self) {
+            if let Some(release) = &self.release {
+                release.send(()).expect("the writer is still gated");
+            }
         }
 
         /// Resolves once `n` write calls have completed.
@@ -853,7 +893,7 @@ mod tests {
         probe: &mut Probe,
         exit_line: Option<&AttachOutcome>,
     ) -> String {
-        r.close(exit_line);
+        r.close(CloseWait::Unbounded, exit_line);
         probe.release();
         r.ended().await;
         probe.output()
@@ -974,7 +1014,7 @@ mod tests {
         let (mut r, mut probe) = spawn(TestTerminal::failing_at_then_gated(2));
         r.title("t".into());
         probe.written(2).await;
-        r.close(Some(&detached()));
+        r.close(CloseWait::Unbounded, Some(&detached()));
         probe.blocked().await;
         probe.release();
         r.ended().await;
@@ -1012,7 +1052,7 @@ mod tests {
         let (mut r, mut probe) = spawn(TestTerminal::open());
         r.frame(full_frame("hi"));
         probe.written(2).await;
-        r.close(Some(&detached()));
+        r.close(CloseWait::Unbounded, Some(&detached()));
         let out = closed(&mut r, &mut probe, None).await;
         assert!(out.contains("\x1b[1;1Hhi"), "{out:?}");
         assert!(out.ends_with(TEARDOWN_END), "{out:?}");
@@ -1085,7 +1125,12 @@ mod tests {
     /// before the thread wrote anything, and whether it reported an entry.
     fn served_after_an_early_close(exit_line: Option<AttachOutcome>) -> (String, bool) {
         let shared = Shared::default();
-        shared.update(|slots| slots.closing = Some(Closing { exit_line }));
+        shared.update(|slots| {
+            slots.closing = Some(Closing {
+                exit_line,
+                wait: CloseWait::Unbounded,
+            });
+        });
         let (entered, mut was_entered) = oneshot::channel();
         let mut out = Vec::new();
         serve(
@@ -1173,11 +1218,12 @@ mod tests {
         let mut teardown = Vec::new();
         queue_teardown(&mut Painter::new(), &mut teardown, Some(&detached())).unwrap();
         let entry_and_teardown = "\x1b[?1049h".len() + teardown.len();
-        let (mut r, mut probe) = spawn(TestTerminal::bounded(entry_and_teardown));
-        probe.written(1).await;
-        r.clipboard("x".repeat(64 * 1024));
-        r.close(Some(&detached()));
+        let (mut r, mut probe) = spawn(TestTerminal::held_then_bounded(entry_and_teardown));
         probe.blocked().await;
+        r.clipboard("x".repeat(64 * 1024));
+        r.close(CloseWait::Unbounded, Some(&detached()));
+        probe.let_one_write_through();
+        probe.written(2).await;
         let taken = probe.output();
         assert!(taken.contains(TEARDOWN_END), "{taken:?}");
         assert!(!taken.contains("\x1b]52"), "{taken:?}");
@@ -1189,6 +1235,34 @@ mod tests {
             "{:?}",
             &out[out.len() - 32..]
         );
+    }
+
+    /// Puts a clipboard text while the writer is blocked, closes with
+    /// `first` and then `second`, and returns all that is written by the time
+    /// the thread ends, the renderer still alive.
+    async fn written_after_two_closes(first: CloseWait, second: CloseWait) -> String {
+        let (mut r, mut probe) = blocked().await;
+        r.clipboard("x".to_owned());
+        r.close(first, Some(&detached()));
+        r.close(second, None);
+        probe.release();
+        r.ended().await;
+        probe.output()
+    }
+
+    #[tokio::test]
+    async fn a_bounded_close_never_starts_a_pending_clipboard() {
+        for (first, second) in [
+            (CloseWait::Bounded, CloseWait::Unbounded),
+            (CloseWait::Unbounded, CloseWait::Bounded),
+        ] {
+            let out = written_after_two_closes(first, second).await;
+            assert!(
+                out.ends_with(TEARDOWN_END),
+                "{first:?}, {second:?}: {out:?}"
+            );
+            assert!(!out.contains("\x1b]52"), "{first:?}, {second:?}: {out:?}");
+        }
     }
 
     #[tokio::test]
