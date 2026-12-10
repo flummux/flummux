@@ -284,43 +284,70 @@ pub enum ExpandError {
     /// together than it holds, though this one is within its own bound.
     #[error("format expansions take more steps together than their budget")]
     BudgetSpent,
+    /// The expansions that share a budget's bytes would write more together
+    /// than it holds, though this one is within its own bound.
+    #[error("format expansions write more bytes together than their budget")]
+    BytesSpent,
     /// A `#(command)`'s output, which comes from outside flummux, would be
     /// written into a `#[STYLE]`.
     #[error("#(…) output is text, which a style cannot hold")]
     JobInStyle,
 }
 
-/// Steps that several expansions share, so that a consumer expanding a
-/// format for many rows (a listing) bounds them together: each expansion
-/// takes its steps out of the budget, and still at most [`MAX_STEPS`].
+/// Steps, and bytes if a consumer bounds them, that several expansions
+/// share, so that a consumer expanding a format for many rows (a listing)
+/// or many parts (a status line) bounds them together: each expansion takes
+/// its steps and bytes out of the budget, and still spends at most
+/// [`MAX_STEPS`] and writes at most [`MAX_EXPANDED_BYTES`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Budget {
     /// The steps the expansions may still take.
     steps: usize,
+    /// The bytes the expansions may still write, if they share a bound.
+    bytes: Option<usize>,
 }
 
 impl Budget {
-    /// A budget of `steps` steps.
+    /// A budget of `steps` steps, with no shared bound on bytes.
     pub(crate) const fn new(steps: usize) -> Budget {
-        Budget { steps }
+        Budget {
+            steps,
+            bytes: None,
+        }
     }
 
-    /// Runs `expansion` within [`Limits::DEFAULT`], its steps cut to what
-    /// the budget holds, and takes from the budget the steps it spent.
+    /// This budget, with the expansions that share it writing at most
+    /// `bytes` bytes together.
+    pub(crate) const fn with_bytes(self, bytes: usize) -> Budget {
+        Budget {
+            bytes: Some(bytes),
+            ..self
+        }
+    }
+
+    /// Runs `expansion` within [`Limits::DEFAULT`], its steps and bytes cut
+    /// to what the budget holds, and takes from the budget the steps it
+    /// spent and the bytes it wrote.
     fn run(
         &mut self,
         expansion: impl FnOnce(&mut Limits) -> Result<(), ExpandError>,
     ) -> Result<(), ExpandError> {
-        let cut = self.steps < MAX_STEPS;
-        let mut limits = Limits {
-            steps: self.steps.min(MAX_STEPS),
-            ..Limits::DEFAULT
+        let steps_cut = self.steps < MAX_STEPS;
+        let bytes_cut = self.bytes.is_some_and(|bytes| bytes < MAX_EXPANDED_BYTES);
+        let bound = Limits::DEFAULT;
+        let given = Limits {
+            steps: self.steps.min(bound.steps),
+            bytes: self.bytes.map_or(bound.bytes, |bytes| bytes.min(bound.bytes)),
         };
-        let given = limits.steps;
+        let mut limits = given;
         let expanded = expansion(&mut limits);
-        self.steps -= given - limits.steps;
+        self.steps -= given.steps - limits.steps;
+        if let Some(bytes) = &mut self.bytes {
+            *bytes -= given.bytes - limits.bytes;
+        }
         match expanded {
-            Err(ExpandError::TooManySteps) if cut => Err(ExpandError::BudgetSpent),
+            Err(ExpandError::TooManySteps) if steps_cut => Err(ExpandError::BudgetSpent),
+            Err(ExpandError::TooLarge) if bytes_cut => Err(ExpandError::BytesSpent),
             other => other,
         }
     }
@@ -416,14 +443,15 @@ impl Format {
     }
 
     /// Appends the format's expansion for `ctx` to `out`, as text: values
-    /// are escaped (see the module docs). The steps it spends are taken out
-    /// of `budget`, which other expansions may share.
+    /// are escaped (see the module docs). The steps it spends and the bytes it
+    /// writes are taken out of `budget`, which other expansions may share.
     ///
     /// # Errors
     ///
-    /// [`ExpandError::BudgetSpent`] if the budget runs out first, else
+    /// [`ExpandError::BudgetSpent`] if the budget's steps run out first,
+    /// [`ExpandError::BytesSpent`] if its bytes do, else
     /// [`ExpandError`] if the expansion passes a bound; `out` is then left
-    /// as it was, and the steps spent stay spent.
+    /// as it was, and the steps and bytes spent stay spent.
     pub(crate) fn expand_text(
         &self,
         ctx: &Context<'_>,
@@ -458,14 +486,15 @@ impl Format {
         self.expand_styled_within(ctx, base, &mut Budget::new(MAX_STEPS))
     }
 
-    /// [`Format::expand_styled`], with the steps it spends taken out of
-    /// `budget`, which other expansions may share.
+    /// [`Format::expand_styled`], with the steps it spends and the bytes
+    /// it writes taken out of `budget`, which other expansions may share.
     ///
     /// # Errors
     ///
-    /// [`ExpandError::BudgetSpent`] if the budget runs out first, else
-    /// [`ExpandError`] if the expansion passes a bound; the steps spent stay
-    /// spent.
+    /// [`ExpandError::BudgetSpent`] if the budget's steps run out first,
+    /// [`ExpandError::BytesSpent`] if its bytes do, else
+    /// [`ExpandError`] if the expansion passes a bound; the steps and bytes
+    /// spent stay spent.
     pub(crate) fn expand_styled_within(
         &self,
         ctx: &Context<'_>,

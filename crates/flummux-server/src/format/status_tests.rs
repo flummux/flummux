@@ -307,3 +307,26 @@ fn naming_the_host_uses_no_row_variable() {
             .all(|variable| !format.uses(variable))
     );
 }
+
+#[test]
+fn expansions_that_share_bytes_are_bounded_together() {
+    let format = Format::parse("#{p40000:@unset}", Scope::Pane, "x").unwrap();
+    let (row, user) = (sample(), UserOptions::default());
+    let ctx = Context {
+        row: &row,
+        user: &user,
+    };
+    let mut out = String::new();
+    let mut shared = Budget::new(MAX_STEPS).with_bytes(100_000);
+    assert_eq!(format.expand_text(&ctx, &mut out, &mut shared), Ok(()));
+    assert_eq!(format.expand_text(&ctx, &mut out, &mut shared), Ok(()));
+    assert_eq!(
+        format.expand_text(&ctx, &mut out, &mut shared),
+        Err(ExpandError::BytesSpent)
+    );
+    assert_eq!(out.len(), 80_000);
+    let mut alone = Budget::new(MAX_STEPS);
+    for _ in 0..3 {
+        assert_eq!(format.expand_text(&ctx, &mut out, &mut alone), Ok(()));
+    }
+}
