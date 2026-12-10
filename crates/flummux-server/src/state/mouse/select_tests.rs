@@ -9,9 +9,10 @@ use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
     respawn_restarted, row_message, side_by_side, viewed_by_largest,
 };
+use crate::command::WindowTarget;
 use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::ClientId;
+use crate::model::{ClientId, SessionId};
 use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
 
@@ -541,6 +542,15 @@ fn next_deadline_waits_for_the_edge_step() {
         h.state.next_deadline(),
         Some(start + Duration::from_millis(50))
     );
+}
+
+/// `select-window -l` in session `a`, as client 1.
+fn back_to_last_window(h: &mut Harness) {
+    let back = Command::SelectWindow {
+        session: SessionId(0),
+        target: WindowTarget::Last,
+    };
+    h.run(human(1), back).unwrap();
 }
 
 /// Under `window-size = "largest"`, client 2 (80x10) viewing the 80x24

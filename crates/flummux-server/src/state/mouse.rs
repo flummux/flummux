@@ -226,14 +226,46 @@ impl State {
     /// scrolling, and its run of clicks, so its next press is a single
     /// click. Called by every event that ends what the gesture is bound
     /// to without the checks each mouse step makes seeing it: a tree that
-    /// takes the client's mouse, a respawn of its pane, a detach and a
-    /// reload that turns the mouse off. A double or triple click's waiting
-    /// copy outlives it: it is bound to the selection the click made.
+    /// takes the client's mouse, a respawn of its pane, a detach, a reload
+    /// that turns the mouse off and a command after which the gesture's
+    /// pane is no longer on show to the client. A double or triple click's
+    /// waiting copy outlives it: it is bound to the selection the click
+    /// made.
     pub(in crate::state) fn end_gesture(&mut self, client: ClientId) {
         if let Some(entry) = self.clients.get_mut(&client) {
             entry.grab = None;
             entry.clicks = None;
         }
+    }
+
+    /// Ends the gesture of every client whose grab or run of clicks is on
+    /// a pane no longer on show to it. A pane hidden and shown again
+    /// between two mouse steps passes every step's check, so hiding ends
+    /// the gesture at once.
+    pub(in crate::state) fn end_hidden_gestures(&mut self) {
+        let hidden: Vec<ClientId> = self
+            .clients
+            .iter()
+            .filter(|(_, entry)| entry.grab.is_some() || entry.clicks.is_some())
+            .filter(|&(&client, entry)| {
+                let grabbed = entry.grab.and_then(Grab::pane);
+                let clicked = entry.clicks.map(|clicks| clicks.pane);
+                grabbed
+                    .into_iter()
+                    .chain(clicked)
+                    .any(|pane| !self.on_show_to(client, pane))
+            })
+            .map(|(&client, _)| client)
+            .collect();
+        for client in hidden {
+            self.end_gesture(client);
+        }
+    }
+
+    /// Whether `pane` is on show to `client`.
+    fn on_show_to(&self, client: ClientId, pane: PaneId) -> bool {
+        self.focus(client)
+            .is_some_and(|focus| self.shown_rect(focus, pane).is_some())
     }
 
     fn set_grab(&mut self, client: ClientId, grab: Option<Grab>) {

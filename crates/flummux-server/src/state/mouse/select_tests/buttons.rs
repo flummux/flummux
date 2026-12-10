@@ -3,7 +3,7 @@
 //! end it.
 
 use super::{
-    DRAG, PRESS, RELEASE, act, buffers, copying, enter, mouse, nothing,
+    DRAG, PRESS, RELEASE, act, back_to_last_window, buffers, copying, enter, mouse, nothing,
     release_at_column_5_copies_hello, side_by_side, wants_mouse, with_history,
 };
 use crate::keys::{Button, MouseKind};
@@ -234,4 +234,13 @@ fn a_press_the_program_cannot_be_told_of_makes_no_grab_and_ends_its_grab() {
     );
     let alone = [(RIGHT_PRESS, 250), (RIGHT_RELEASE, 10)];
     assert_eq!(heard_in_x10_past_column_222(&alone), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_program_whose_pane_was_hidden_and_shown_again_hears_no_release() {
+    let (mut h, _rx, _) = heard_by_a_program(SGR, &[(PRESS, 50)]);
+    h.new_window(0, true);
+    back_to_last_window(&mut h);
+    mouse(&mut h, RELEASE, 50, 5);
+    assert_eq!(h.typed(1), nothing());
 }

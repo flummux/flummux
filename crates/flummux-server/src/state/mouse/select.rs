@@ -163,10 +163,7 @@ impl State {
             return;
         };
         let pane = selecting.pane;
-        let shown = self
-            .focus(client)
-            .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if !shown || self.selection_run(pane) != selecting.run {
+        if !self.on_show_to(client, pane) || self.selection_run(pane) != selecting.run {
             self.set_grab(client, None);
             return;
         }
@@ -193,10 +190,7 @@ impl State {
     /// show to the client or the selection the click made ended.
     fn click_copy(&mut self, client: ClientId, waiting: WaitingCopy) {
         let pane = waiting.pane;
-        let shown = self
-            .focus(client)
-            .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
-        if shown && self.selection_run(pane) == Some(waiting.run) {
+        if self.on_show_to(client, pane) && self.selection_run(pane) == Some(waiting.run) {
             self.mouse_copy(client, pane);
         }
     }
