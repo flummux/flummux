@@ -11,7 +11,8 @@ flummux is pre-release. There are no releases yet.
 
 Works today: the server, sessions, detach and reattach, windows and splits,
 tmux-style default keys, the TOML config with reload, mouse, scrollback, and
-`flummux <command line>` from a shell (the Neovim plugin in `contrib/nvim` uses
+`flummux <command line>` from a shell (the Neovim plugin
+[flummux-navigator](https://github.com/Oli-Ar/flummux-navigator) uses
 it), with commands for scripts that list, rename and kill sessions and windows,
 list panes, capture a pane's text and stop the server, and the MCP bridge
 (`flummux mcp`), through which an agent host drives flummux under the `[agents]`
@@ -109,7 +110,8 @@ What the agent may do is the `[agents]` table in your config, safe by default.
   editing a config.
 - [docs/mcp.md](docs/mcp.md): flummux as an MCP server for an agent host.
 - [docs/architecture.md](docs/architecture.md): design and milestones.
-- [contrib/nvim/README.md](contrib/nvim/README.md): the Neovim plugin.
+- [flummux-navigator](https://github.com/Oli-Ar/flummux-navigator): the Neovim
+  plugin, in a repository of its own.
 
 ## Contributing
 

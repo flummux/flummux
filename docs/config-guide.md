@@ -221,7 +221,9 @@ See [Layouts](configuration.md#layouts) for how the cells are shared.
 
 ### Moving between Vim splits and panes
 
-With the Neovim plugin in `contrib/nvim`, `C-w h/j/k/l` and `C-\` move through
+With the Neovim plugin
+[flummux-navigator](https://github.com/Oli-Ar/flummux-navigator), `C-w h/j/k/l`
+and `C-\` move through
 Neovim splits and flummux panes as one grid. If the pane's foreground process is
 Neovim or fzf, flummux sends the key to it. Otherwise it moves the pane itself.
 At the edge of Neovim the plugin calls `flummux select-pane` to cross into the
