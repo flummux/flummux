@@ -12,8 +12,9 @@ use crate::render::Look;
 pub(in crate::copy) struct Mark {
     start: Pos,
     end: Pos,
-    /// Whether the match holds the cursor, or is the one a search put the
-    /// cursor on.
+    /// Whether the match holds where the next search starts
+    /// (`CopyMode::search_origin`): the match a search put the cursor on
+    /// while the cursor is still there, else the match holding the cursor.
     current: bool,
 }
 
