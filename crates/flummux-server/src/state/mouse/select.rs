@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{on_window, seen_rows, within};
+use super::{ClientView, on_window, seen_rows, within};
 use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion, Pos};
 use crate::keys::{Button, MouseEvent};
@@ -22,6 +22,20 @@ const CLICK_TIME: Duration = Duration::from_millis(300);
 /// How often a selecting drag resting on the top or bottom row of the part
 /// of the pane the client shows moves copy mode a line.
 const EDGE_SCROLL_EVERY: Duration = Duration::from_millis(50);
+
+/// Where a selecting drag's pointer is in its pane: see
+/// [`State::drag_place`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragPlace {
+    /// The pane is no longer on show: the grab ends.
+    Gone,
+    /// The frame the client took last shows another window, which places
+    /// nothing: the selection does not move and no edge scrolls.
+    Stale,
+    /// The pane's cell nearest the pointer, and the edge of the part of
+    /// the pane the client shows it is at, if any (`true` the top).
+    At((u16, u16), Option<bool>),
+}
 
 impl State {
     /// What a press in `pane`, drawn at `rect`, grabs. The program takes it
@@ -153,10 +167,10 @@ impl State {
 
     /// Takes the due step of `client`'s drag resting on a pane's edge, at
     /// the edge the pointer is on as the client now shows the window (see
-    /// [`Self::drag_place`]). A pointer at no edge any more stops the
-    /// scrolling and leaves the drag and its selection as they are. The
-    /// grab ends if the selection it began ended or its pane is no longer
-    /// on show.
+    /// [`Self::drag_place`]). A pointer at no edge any more, or a frame
+    /// that shows another window, stops the scrolling and leaves the drag
+    /// and its selection as they are. The grab ends if the selection it
+    /// began ended or its pane is no longer on show.
     fn edge_due(&mut self, client: ClientId) {
         let Some(Grab::Select(mut selecting)) = self.clients.get(&client).and_then(|c| c.grab)
         else {
@@ -166,16 +180,37 @@ impl State {
             return;
         };
         let pane = selecting.pane;
-        let place = self
-            .focus(client)
-            .and_then(|focus| self.drag_place(client, focus, pane, edge.pointer))
-            .filter(|_| self.selection_run(pane) == selecting.run);
-        let Some((cell, up)) = place else {
-            self.set_grab(client, None);
-            return;
+        let place = self.focus(client).map_or(DragPlace::Gone, |focus| {
+            self.drag_place(client, focus, pane, edge.pointer)
+        });
+        let place = if self.selection_run(pane) == selecting.run {
+            place
+        } else {
+            DragPlace::Gone
         };
-        selecting.edge = up.and_then(|up| self.edge_step(client, pane, up, cell.0, edge.pointer));
+        selecting.edge = match place {
+            DragPlace::Gone => {
+                self.set_grab(client, None);
+                return;
+            }
+            DragPlace::Stale => None,
+            DragPlace::At(cell, up) => {
+                up.and_then(|up| self.edge_step(client, pane, up, cell.0, edge.pointer))
+            }
+        };
         self.set_grab(client, Some(Grab::Select(selecting)));
+    }
+
+    /// Stops the edge scroll of `client`'s selecting drag, if it has one,
+    /// and leaves the drag and its selection as they are.
+    pub(super) fn stop_edge_scroll(&mut self, client: ClientId) {
+        if let Some(Grab::Select(selecting)) = self.clients.get(&client).and_then(|c| c.grab) {
+            let selecting = Selecting {
+                edge: None,
+                ..selecting
+            };
+            self.set_grab(client, Some(Grab::Select(selecting)));
+        }
     }
 
     /// When the mouse next has something to do: the first double or triple
@@ -237,9 +272,10 @@ impl State {
         pointer: (u16, u16),
     ) {
         let pane = selecting.pane;
-        let Some((cell, up)) = self.drag_place(client, focus, pane, pointer) else {
-            self.set_grab(client, None);
-            return;
+        let (cell, up) = match self.drag_place(client, focus, pane, pointer) {
+            DragPlace::At(cell, up) => (cell, up),
+            DragPlace::Stale => return self.stop_edge_scroll(client),
+            DragPlace::Gone => return self.set_grab(client, None),
         };
         if selecting.run.is_none() {
             self.set_clicks(client, None);
@@ -263,19 +299,27 @@ impl State {
     /// its bottom row or beyond it (`Some(false)`) or at neither edge. When
     /// the client shows no row of the pane, the pane's own top and bottom
     /// rows count: another viewer panned it out of sight, which does not
-    /// hide it. `None` when the pane is not on show. A drag report and
-    /// each step of the scrolling it starts both decide the edge here.
+    /// hide it. [`DragPlace::Gone`] when the pane is not on show, and
+    /// [`DragPlace::Stale`] when the frame the client took last shows
+    /// another window than `focus`'s. A drag report and each step of the
+    /// scrolling it starts both decide the edge here.
     fn drag_place(
         &self,
         client: ClientId,
         focus: Focus,
         pane: PaneId,
         pointer: (u16, u16),
-    ) -> Option<((u16, u16), Option<bool>)> {
-        let rect = self.shown_rect(focus, pane)?;
-        let (placement, seen) = self.client_view(client);
+    ) -> DragPlace {
+        let Some(rect) = self.shown_rect(focus, pane) else {
+            return DragPlace::Gone;
+        };
+        let ClientView::Current(placement, seen) = self.client_view(client, focus.window) else {
+            return DragPlace::Stale;
+        };
         let at = on_window(placement, pointer);
-        let cell = within(rect, at)?;
+        let Some(cell) = within(rect, at) else {
+            return DragPlace::Gone;
+        };
         let rows = seen_rows(rect, &seen).unwrap_or(rect.row..rect.bottom());
         let up = if at.1 <= rows.start {
             Some(true)
@@ -284,7 +328,7 @@ impl State {
         } else {
             None
         };
-        Some((cell, up))
+        DragPlace::At(cell, up)
     }
 
     /// The scrolling of a drag now on the top row of the pane that the
