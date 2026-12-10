@@ -115,8 +115,11 @@ impl Shared {
             .wake
             .wait_while(slots, |slots| !slots.has_work())
             .unwrap_or_else(PoisonError::into_inner);
-        match &slots.closing {
-            Some(closing) => Work::Close(closing.clone()),
+        match slots.closing.clone() {
+            Some(closing) => Work::Close {
+                closing,
+                clipboard: slots.clipboard.take(),
+            },
             None => Work::Paint {
                 clipboard: slots.clipboard.take(),
                 host_modes: slots.host_modes.take(),
@@ -140,8 +143,11 @@ enum Work {
         frame: Option<FrameUpdate>,
         bell: bool,
     },
-    /// Write the teardown and end.
-    Close(Closing),
+    /// Write the clipboard text, if any, then the teardown, and end.
+    Close {
+        closing: Closing,
+        clipboard: Option<String>,
+    },
 }
 
 /// Marks the thread as ended when the thread body returns or unwinds.
@@ -259,10 +265,11 @@ impl Renderer {
         self.put(|slots| slots.bell = true);
     }
 
-    /// Drops the frame, host modes, title, clipboard text and bell not yet
-    /// written and has the thread write the teardown, after any write it has
-    /// already started: every mode off, leave the alternate screen, show the
-    /// cursor, then `exit_line` if given. A second call does nothing.
+    /// Drops the frame, host modes, title and bell not yet written and has
+    /// the thread write the clipboard text not yet written, then the
+    /// teardown, after any write it has already started: every mode off,
+    /// leave the alternate screen, show the cursor, then `exit_line` if
+    /// given. A second call does nothing.
     pub(crate) fn close(&self, exit_line: Option<&AttachOutcome>) {
         self.shared.update(|slots| {
             if slots.open() {
@@ -272,7 +279,6 @@ impl Renderer {
                 slots.host_modes = None;
                 slots.title = None;
                 slots.frame = None;
-                slots.clipboard = None;
                 slots.bell = false;
             }
         });
@@ -460,7 +466,10 @@ fn serve<W: Write>(
                 }
                 write_out(out, buf)?;
             }
-            Work::Close(closing) => {
+            Work::Close { closing, clipboard } => {
+                if let Some(text) = clipboard {
+                    osc52(&text, buf);
+                }
                 queue_teardown(painter, buf, closing.exit_line.as_ref())?;
                 write_out(out, buf)?;
                 painter.reset_written();
@@ -1080,13 +1089,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_close_drops_a_pending_clipboard() {
+    async fn a_close_writes_a_pending_clipboard_before_the_teardown() {
         let (mut r, mut probe) = blocked().await;
         r.clipboard("x".to_owned());
         let out = closed(&mut r, &mut probe, Some(&detached())).await;
-        assert!(!out.contains("\x1b]52"), "{out:?}");
+        let clipboard = out.find("\x1b]52;c;eA==\x07").expect("clipboard written");
+        assert!(clipboard < out.find("\x1b[?1049l").unwrap(), "{out:?}");
+        assert_eq!(out.matches("\x1b]52").count(), 1, "{out:?}");
         assert!(out.ends_with(TEARDOWN_END), "{out:?}");
         r.clipboard("y".to_owned());
-        assert!(r.shared.lock().clipboard.is_none());
+        assert!(
+            r.shared.lock().clipboard.is_none(),
+            "nothing is taken once closed"
+        );
     }
 }
