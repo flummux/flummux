@@ -105,8 +105,8 @@ then in, so the key after `C-b r` in one read is read in the table `r` entered,
 and the keys after `C-b s` reach the tree it opened.
 Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
 client's active pane is in copy mode, `State::base_table` makes the one
-`mode-keys` picks the decoder's **base table** (the root table while a box is
-shown, since a box takes keys before any binding; a `choose-tree` tree is a
+`mode-keys` picks the decoder's **base table** (the root table while a box or the pane numbers are
+shown, since they take keys before any binding; a `choose-tree` tree is a
 box, and its keys-only decoding makes every key typed without the prefix a
 root key for it, so it comes before the copy table of the pane under it),
 which takes the place of
@@ -564,7 +564,8 @@ a cursor, history and completion, which this does not have, so it is not built.
 **Pane numbers.** `display-panes` is not a box: the numbers are a per-client
 overlay drawn over the window's panes, before the window is fitted to the
 client, so they sit over the panes they name. The client's next key goes to
-them (a box on show takes keys first): a lone digit selects that pane through
+them in the root table, before copy mode's table (a box on show takes keys
+first): a lone digit selects that pane through
 the dispatch, and any key takes them down and does nothing else.
 Known limitation: a read is decoded whole before its keys are acted on, so
 the decoder learns whether the numbers are up only between reads. When the key
@@ -612,8 +613,9 @@ entry, the separator and the right, as runs of styled text) and cached in the
 state; each client lays the line out at its own width (`render::status_cells`)
 and draws it on its own first or last row. The line is expanded only for a
 session with an attached client, and only when it may have changed: a command
-ran, a status reading arrived, the config was reloaded, or the session was
-going to be redrawn anyway. A changed line marks its session for redrawing.
+ran, a status reading arrived, the config was reloaded, a window's name
+changed outside a command (an automatic rename, a program's `ESC k`), or the
+session was going to be redrawn anyway. A changed line marks its session for redrawing.
 The window is fitted to the client's *window area*, its terminal less the
 bar's row (a 1-row terminal keeps its row and has no bar), and the session is
 sized from its attached clients' areas under `window-size`, not their
@@ -720,7 +722,7 @@ buffer's 1 MiB of text. The server sends text, never escape sequences: the
 client encodes it as OSC 52 (`ESC ] 52 ; c ; BASE64 BEL`, base64 written by
 hand, no dependency) and its paint thread writes it before the next frame, so
 nothing else writes the host terminal. A newer text not yet written replaces
-an older one, and closing drops it. The `set-clipboard` option decides who may
+an older one, and a close writes it just before the teardown. The `set-clipboard` option decides who may
 cause one: a person's command unless it is `off`, an agent's only with the
 dangerous kind `client.clipboard`, and a program in a pane, with OSC 52, only
 under `on`. That last path is not a `Command`: like a title, it is a pane's
