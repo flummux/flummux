@@ -125,7 +125,7 @@ impl Scan {
 
 impl CopyMode {
     /// Walks `scan` on until a match, its end, or, after its first piece, a
-    /// spent `budget` of bytes of text built. Wraps to the other end with
+    /// spent `budget`, which each piece costs [`Piece::cost`]. Wraps to the other end with
     /// `wrap`.
     pub(super) fn run_scan(
         &self,
@@ -149,7 +149,7 @@ impl CopyMode {
             }
             first = false;
             let piece = Piece::build(self, rows.clone(), 0, needle.reach(), needle.fold);
-            *budget = budget.saturating_sub(piece.len());
+            *budget = budget.saturating_sub(piece.cost());
             if let Some(byte) = scan.find(&piece, needle) {
                 return Step::Found(piece.pos_of(byte));
             }

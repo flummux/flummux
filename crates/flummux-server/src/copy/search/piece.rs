@@ -81,6 +81,9 @@ pub(super) struct Piece {
     /// The bytes of the rows the piece was built for, between the lead and
     /// the tail.
     own: Range<usize>,
+    /// How many cells were read to build it: every cell of each row, as
+    /// finding where a row's text ends may read them all.
+    cells: usize,
 }
 
 impl Piece {
@@ -153,6 +156,7 @@ impl Piece {
 
     /// Appends the text of `line`, and a newline when it does not wrap.
     fn push_row(&mut self, copy: &CopyMode, line: usize, fold: bool) {
+        self.cells += copy.lines.cells(line).len();
         for (ch, pos) in row_chars(copy, line) {
             self.push(ch, pos, fold);
         }
@@ -166,6 +170,13 @@ impl Piece {
     /// How many bytes the text has.
     pub(super) fn len(&self) -> usize {
         self.text.len()
+    }
+
+    /// The work building the piece took, in a search budget's bytes: the
+    /// bytes of its text, or the cells read for it when they are more, so
+    /// rows with little text on them cost what reading them did.
+    pub(super) fn cost(&self) -> usize {
+        self.text.len().max(self.cells)
     }
 
     /// The bytes of the rows the piece was built for.

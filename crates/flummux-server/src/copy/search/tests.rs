@@ -619,3 +619,22 @@ fn the_match_landed_on_is_drawn_over_a_match_after_it() {
     assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
     assert_eq!(drawn(&c, 12, 3)[0], "MMCCCMM.....");
 }
+
+#[test]
+fn coloured_blank_rows_spend_the_budget_by_their_cells() {
+    let blank_row = format!("\x1b[44m{}\x1b[0m\r\n", " ".repeat(20));
+    let mut output = blank_row.repeat(200);
+    output.push_str("needle");
+    let mut c = copy_of(20, 4, 1000, output.as_bytes());
+    let vi = ctx(4, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    let limits = SearchLimits {
+        wrap: false,
+        budget: 300,
+    };
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, limits),
+        SearchEnd::Stopped,
+        "64 rows of 20 coloured blanks cost 1,280, though their text is 64 bytes"
+    );
+}

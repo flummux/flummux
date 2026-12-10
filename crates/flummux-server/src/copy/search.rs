@@ -18,6 +18,7 @@ pub(crate) const MAX_SEARCH_BYTES: usize = 256;
 /// The bytes of text after which one search command, all its repeats
 /// together, builds no further piece: it stops once it has built this
 /// many, so it builds at most this and one piece of the copy's rows more.
+/// A piece costs the cells read for it instead when they are more.
 pub(crate) const SEARCH_BUDGET: usize = 2 << 20;
 
 /// Which way a search goes through the copy.
@@ -106,7 +107,8 @@ pub(crate) struct LastSearch {
 pub(crate) struct SearchLimits {
     /// Whether a search that reaches one end goes on from the other.
     pub(crate) wrap: bool,
-    /// The bytes of text the search may build.
+    /// The bytes of text the search may build, or the cells it may read
+    /// where those are more.
     pub(crate) budget: usize,
 }
 

@@ -766,7 +766,12 @@ rest), so a regular-expression engine can be added later behind the same
 
 One search command, all of its `-N` repeats together, stops building text
 once it has built `SEARCH_BUDGET` = 2 MiB, so it builds at most that and one
-piece (64 rows of the copy and up to 255 characters after them) more.
+piece (64 rows of the copy and up to 255 characters after them) more. A
+piece costs its bytes of text, or the cells read to build it when those are
+more: finding where a row's text ends may read every cell of the row, and
+history keeps blank cells that are not default ones (a coloured background),
+so rows of them, which build little text, still spend the budget at the pace
+their cells are read.
 Measured in a release build on an Apple M2, a search that spends the whole
 budget without a match takes about 12 ms; 4 MiB took 24 ms at best, more than
 one key should hold the server for, so a history of 50,000 lines of 80
