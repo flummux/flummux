@@ -482,3 +482,68 @@ fn a_new_copy_mode_draws_no_marks() {
     let fresh = vi_at_top(12, b"ab ab").0;
     assert_eq!(drawn(&fresh, 12, 3), vec![".".repeat(12); 3]);
 }
+
+/// The cursor after each of three searches for ` bar` going down, the
+/// last two repeats, with `keys`, on a copy whose matches start in the
+/// trailing blanks of wrapped rows.
+fn bars_in_blanks(keys: ModeKeys) -> Vec<Pos> {
+    let mut c = copy_of(6, 3, 100, b"foo   bar\r\nfoo   bar");
+    let cx = ctx(3, keys);
+    c.motion(Motion::HistoryTop, &cx);
+    let mut cursors = Vec::new();
+    for repeat in [false, true, true] {
+        let ran = SearchRun {
+            repeat,
+            ..run(" bar", SearchDirection::Down)
+        };
+        assert_eq!(c.search(&ran, &cx, WRAP), SearchEnd::Found);
+        cursors.push(c.cursor());
+    }
+    cursors
+}
+
+#[test]
+fn repeats_move_past_a_match_begun_in_a_wrapped_rows_blanks() {
+    let at = |line, col| Pos { line, col };
+    assert_eq!(
+        bars_in_blanks(ModeKeys::Vi),
+        [at(0, 2), at(2, 2), at(0, 2)],
+        "the cursor rests on the row's last character, the next search starts at the match"
+    );
+    assert_eq!(
+        bars_in_blanks(ModeKeys::Emacs),
+        [at(0, 3), at(2, 3), at(0, 3)]
+    );
+}
+
+#[test]
+fn a_count_and_a_reverse_go_on_from_a_match_begun_in_blanks() {
+    let mut c = copy_of(6, 3, 100, b"foo   bar\r\nfoo   bar\r\nfoo   bar");
+    let vi = ctx(3, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    let twice = SearchRun {
+        count: 2,
+        ..run(" bar", SearchDirection::Down)
+    };
+    c.search(&twice, &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 2, col: 2 });
+    let back = SearchRun {
+        reverse: true,
+        repeat: true,
+        ..run(" bar", SearchDirection::Down)
+    };
+    c.search(&back, &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+}
+
+#[test]
+fn a_match_begun_in_blanks_is_drawn_as_current() {
+    let mut c = copy_of(6, 3, 100, b"foo   bar\r\nfoo   bar");
+    let vi = ctx(3, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    c.search(&run(" bar", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(&drawn(&c, 6, 2)[..], [".....C", "CCC..."]);
+    c.motion(Motion::CursorLeft, &vi);
+    assert_eq!(&drawn(&c, 6, 2)[..], [".....M", "MMM..."], "moved off it");
+}

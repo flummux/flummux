@@ -570,7 +570,10 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `abc`). A text with no uppercase letter ignores case (`beta` finds `Beta`);
   one with an uppercase letter matches case exactly. The cursor moves to the
   start of the next match after it (`/`) or the last one before it (`?`),
-  and the view moves only when the match is off screen. A match can cross
+  and the view moves only when the match is off screen. A match that starts
+  in the blanks at the end of a wrapped row puts the cursor as far right as
+  it may rest on that row; until the cursor moves, that match is the one at
+  the cursor and the next search starts from it. A match can cross
   rows joined by wrapping, never a line end, and finds the text a copy of the
   same cells would give. With `wrap-search = true` (the default) a search
   that reaches one end goes on from the other. `n` repeats the last search the

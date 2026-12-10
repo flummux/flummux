@@ -141,6 +141,16 @@ pub(crate) struct Searched {
     last: LastSearch,
     needle: Needle,
     resume: Option<Resume>,
+    landed: Option<Landed>,
+}
+
+/// The match a search put the cursor on, valid while the cursor is still
+/// where the search put it. A match can start right of where the cursor
+/// may rest, in a wrapped row's trailing blanks.
+#[derive(Debug, Clone, Copy)]
+struct Landed {
+    cursor: Pos,
+    at: Pos,
 }
 
 /// Where a stopped search goes on, valid while the cursor is still where
@@ -152,9 +162,10 @@ struct Resume {
 }
 
 impl CopyMode {
-    /// Runs `run`: moves the cursor to the match `count` matches on and
-    /// shows it, or leaves everything as it was when the first search finds
-    /// nothing. The run is remembered as this copy mode's search.
+    /// Runs `run` from [`CopyMode::search_origin`]: moves the cursor to the
+    /// match `count` matches on and shows it, or leaves everything as it was
+    /// when the first search finds nothing. The run is remembered as this
+    /// copy mode's search.
     pub(crate) fn search(
         &mut self,
         run: &SearchRun,
@@ -167,12 +178,14 @@ impl CopyMode {
             run.last.direction
         };
         let needle = Needle::new(&run.last.text);
+        let origin = self.search_origin();
+        let mut landed = self.landed();
         let resume = self.searched.take().and_then(|s| {
             let same = run.repeat && s.last.text == run.last.text;
             s.resume
                 .filter(|r| same && r.cursor == self.cursor && r.scan.direction() == direction)
         });
-        let mut scan = resume.map_or_else(|| Scan::new(self.cursor, direction), |r| r.scan);
+        let mut scan = resume.map_or_else(|| Scan::new(origin, direction), |r| r.scan);
         let mut budget = limits.budget;
         let mut found = false;
         let mut stopped = None;
@@ -181,10 +194,14 @@ impl CopyMode {
                 break;
             }
             match self.run_scan(scan, &needle, limits.wrap, &mut budget) {
-                Step::Found(pos) => {
+                Step::Found(at) => {
                     found = true;
-                    self.cursor = self.clamped(pos, Some(ctx.keys));
-                    scan = Scan::new(self.cursor, direction);
+                    self.cursor = self.clamped(at, Some(ctx.keys));
+                    landed = Some(Landed {
+                        cursor: self.cursor,
+                        at,
+                    });
+                    scan = Scan::new(at, direction);
                 }
                 Step::Absent => break,
                 Step::Stopped(at) => {
@@ -208,8 +225,22 @@ impl CopyMode {
             last: run.last.clone(),
             needle,
             resume: stopped,
+            landed,
         });
         end
+    }
+
+    /// The match the last search put the cursor on, while the cursor is
+    /// still there.
+    fn landed(&self) -> Option<Landed> {
+        let landed = self.searched.as_ref()?.landed?;
+        (landed.cursor == self.cursor).then_some(landed)
+    }
+
+    /// Where a search starts from and where the current match is looked
+    /// for: the match the cursor was put on, or else the cursor.
+    pub(super) fn search_origin(&self) -> Pos {
+        self.landed().map_or(self.cursor, |l| l.at)
     }
 
     /// The search run in this copy mode, if any.

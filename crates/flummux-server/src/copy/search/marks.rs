@@ -12,7 +12,8 @@ use crate::render::Look;
 pub(in crate::copy) struct Mark {
     start: Pos,
     end: Pos,
-    /// Whether the match holds the cursor.
+    /// Whether the match holds the cursor, or is the one a search put the
+    /// cursor on.
     current: bool,
 }
 
@@ -29,6 +30,7 @@ impl CopyMode {
         let end = (self.top + usize::from(rows)).min(self.lines.len());
         let reach = needle.reach();
         let piece = Piece::build(self, self.top..end, reach, reach, needle.fold);
+        let origin = self.search_origin();
         piece
             .all(needle)
             .map(|at| piece.cells_of(self, at, needle))
@@ -36,7 +38,7 @@ impl CopyMode {
             .map(|(start, end)| Mark {
                 start,
                 end,
-                current: start <= self.cursor && self.cursor < end,
+                current: start <= origin && origin < end,
             })
             .collect()
     }
