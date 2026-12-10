@@ -204,11 +204,11 @@ impl State {
     /// that name.
     fn buffer_rename(&self, name: Option<&str>, new_name: &str) -> String {
         let renamed = self.buffers.serial(name);
-        let replaced = self
+        let other = self
             .buffers
             .serial(Some(new_name))
             .filter(|serial| Some(*serial) != renamed);
-        let replaces = match replaced {
+        let replaces = match other {
             Some(_) => format!(
                 ", and replaces the buffer already called {}",
                 quoted(new_name)

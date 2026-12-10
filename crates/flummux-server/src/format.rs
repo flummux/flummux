@@ -310,10 +310,7 @@ pub(crate) struct Budget {
 impl Budget {
     /// A budget of `steps` steps, with no shared bound on bytes.
     pub(crate) const fn new(steps: usize) -> Budget {
-        Budget {
-            steps,
-            bytes: None,
-        }
+        Budget { steps, bytes: None }
     }
 
     /// This budget, with the expansions that share it writing at most
@@ -337,7 +334,9 @@ impl Budget {
         let bound = Limits::DEFAULT;
         let given = Limits {
             steps: self.steps.min(bound.steps),
-            bytes: self.bytes.map_or(bound.bytes, |bytes| bytes.min(bound.bytes)),
+            bytes: self
+                .bytes
+                .map_or(bound.bytes, |bytes| bytes.min(bound.bytes)),
         };
         let mut limits = given;
         let expanded = expansion(&mut limits);
