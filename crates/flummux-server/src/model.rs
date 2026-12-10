@@ -613,11 +613,15 @@ pub(crate) struct Selecting {
 /// its client shows, which scrolls copy mode a line at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EdgeScroll {
-    /// Whether it scrolls up, on the top row, rather than down.
+    /// Whether its last step went up, on the top row, rather than down: a
+    /// drag report on the other edge starts a new pace. Each step takes
+    /// its way afresh from where `pointer` now is.
     pub(crate) up: bool,
-    /// The pane's column the pointer is in: each line it moves puts the
-    /// cursor there, as far as that line allows.
-    pub(crate) col: u16,
+    /// The cell of the client's terminal the pointer is on, column then
+    /// row. Each step places it on the window as the client now shows it,
+    /// to find the edge it is on and the pane's column to put the cursor
+    /// in, as far as the line allows.
+    pub(crate) pointer: (u16, u16),
     /// When it next moves a line.
     pub(crate) next: Instant,
 }

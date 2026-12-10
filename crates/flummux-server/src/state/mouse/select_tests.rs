@@ -556,8 +556,8 @@ fn back_to_last_window(h: &mut Harness) {
 /// Under `window-size = "largest"`, client 2 (80x10) viewing the 80x24
 /// `%0` after `lines` lines of output, its frame taken; client 2's mouse
 /// then presses on its row `from` and drags to its row `to`. Returns
-/// `%0`'s copy-mode cursor row in its view.
-fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, u16) {
+/// client 2's outbox and `%0`'s copy-mode cursor row in its view.
+fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, OutboxReceiver, usize) {
     let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
     h.settle();
     h.print_lines(0, lines);
@@ -565,14 +565,13 @@ fn panned_drag(lines: usize, from: u16, to: u16) -> (Harness, u16) {
     drain(&mut two);
     h.state.mouse(ClientId(2), at(PRESS, 0, from));
     h.state.mouse(ClientId(2), at(DRAG, 0, to));
-    let copy = h.pane(0).copy.as_ref().unwrap();
-    let row = u16::try_from(copy.cursor().line - copy.top()).unwrap();
-    (h, row)
+    let row = cursor_row(&h);
+    (h, two, row)
 }
 
 #[test]
 fn a_drag_on_the_first_row_a_panned_client_shows_scrolls_up() {
-    let (h, row) = panned_drag(30, 5, 0);
+    let (h, _two, row) = panned_drag(30, 5, 0);
     assert_eq!(
         row, 13,
         "the client shows rows 14 to 23; the edge stepped up from 14"
@@ -582,7 +581,7 @@ fn a_drag_on_the_first_row_a_panned_client_shows_scrolls_up() {
 
 #[test]
 fn a_drag_on_the_last_row_a_panned_client_shows_scrolls_down() {
-    let (h, row) = panned_drag(3, 2, 9);
+    let (h, _two, row) = panned_drag(3, 2, 9);
     assert_eq!(
         row, 10,
         "the client shows rows 0 to 9; the edge stepped down from 9"
@@ -610,6 +609,53 @@ fn a_drag_below_a_pane_panned_out_of_sight_scrolls_down() {
     let before = offset(&h);
     h.state.mouse(ClientId(2), at(DRAG, 0, 0));
     assert_eq!(offset(&h), before - 1, "window row 14 is below %0");
+    later(&mut h, 50);
+    assert_eq!(offset(&h), before - 2, "the timer keeps scrolling down");
+}
+
+/// Client 2 resized to `size` and shown the frame that follows.
+fn client_2_resized(h: &mut Harness, two: &mut OutboxReceiver, size: Size) {
+    h.resize(2, size).unwrap();
+    h.state.render_dirty();
+    drain(two);
+}
+
+/// `%0`'s copy-mode cursor row in its view.
+fn cursor_row(h: &Harness) -> usize {
+    let copy = h.pane(0).copy.as_ref().unwrap();
+    copy.cursor().line - copy.top()
+}
+
+#[test]
+fn a_view_grown_past_the_pointer_stops_the_edge_scroll_and_keeps_the_selection() {
+    let (mut h, mut two, row) = panned_drag(3, 2, 9);
+    assert_eq!(row, 10);
+    client_2_resized(&mut h, &mut two, Size::new(80, 24));
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(seen, 0..24, "the whole pane is shown: row 9 is inside it");
+    later(&mut h, 50);
+    assert_eq!(cursor_row(&h), 10, "the pointer is at no edge");
+    assert_eq!(h.state.mouse_deadline(), None);
+    h.state.mouse(ClientId(2), at(RELEASE, 0, 9));
+    let text = newest(&h).unwrap();
+    assert_eq!(text.split('\n').count(), 9, "rows 2 to 10: {text:?}");
+}
+
+#[test]
+fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
+    let (mut h, mut two, row) = panned_drag(30, 5, 0);
+    assert_eq!(row, 13);
+    client_2_resized(&mut h, &mut two, Size::new(80, 12));
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(
+        seen,
+        0..12,
+        "the pointer, on the client's row 0, is on row 0"
+    );
+    let before = cursor_row(&h);
+    later(&mut h, 50);
+    assert_eq!(cursor_row(&h), before - 1, "the edge stepped up");
+    assert!(h.state.mouse_deadline().is_some());
 }
 
 mod buttons;

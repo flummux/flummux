@@ -486,7 +486,11 @@ part of the pane the client shows scrolls a line at a time, each line
 putting the cursor in the pointer's column as far as that line allows.
 When the client shows no row of the pane, because another viewer panned
 its view away, the pane's own top and bottom rows are the edges: a pan
-does not hide the pane, so it does not end the drag. A
+does not hide the pane, so it does not end the drag. The scrolling keeps
+only the pointer's cell in the client's terminal: each step finds the edge
+afresh from it and the client's current view, as a drag report does, so a
+view that changes until the pointer is at no edge stops the scrolling and
+leaves the drag and its selection as they are. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight
