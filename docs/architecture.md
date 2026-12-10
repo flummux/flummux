@@ -804,10 +804,18 @@ those characters, finds the matches in it and paints them in
 `copy-mode-match-style` and the one at the cursor in
 `copy-mode-current-match-style`, with the selection over them. Matches are
 mapped to cells and painted in one forward walk, so a frame costs time in
-proportion to the cells on show plus the matches, not their product. This
-pass has no budget of its own: a view of R rows and C columns builds at most
-R + 2 rows of 68·C bytes and 510 characters more, and the rows before the
-view are read twice, once to count their characters and once to build them.
+proportion to the cells on show plus the matches, not their product. The
+pass has a budget of its own, measured like a search's and sized from the
+view, not the copy: a view of R rows and C columns may cost (R + 2)·(68·C + 1)
+bytes and 510 characters (2,040 bytes) more, what its rows and a match's
+reach on either side cost at most when the copy is no wider than the view, so
+then it never runs out. A copy keeps the width it was frozen at, so after the
+pane narrows its rows can be wider than the view; the pass then reads no
+further row once it has spent the budget, so a frame costs at most the budget,
+one row of the copy and 255 characters more, and the rows after are not
+marked. The match a search put the cursor on is still marked: when the pass
+stopped short of it, its own row and the rows it runs into are read for it,
+at most two rows and 255 characters more. Each row is read once.
 Measured in a release build on an Apple M2, a 500×200 view of 99,800
 one-letter matches (every cell but each row's last) takes about 2 ms per
 frame, against about 0.3 ms with no search; a view with fewer matches costs

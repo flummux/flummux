@@ -87,6 +87,8 @@ pub(super) struct Piece {
     /// How many bytes of text were built for it, counting those the lead
     /// and the tail built and then cut off.
     built: usize,
+    /// Whether its budget ran out before its last row or its tail.
+    stopped: bool,
 }
 
 impl Piece {
@@ -102,30 +104,53 @@ impl Piece {
         tail: usize,
         fold: bool,
     ) -> Piece {
+        Piece::build_within(copy, rows, lead, tail, fold, usize::MAX)
+    }
+
+    /// [`Piece::build`], reading no further row and no tail once the piece
+    /// has cost more than `budget`, so it costs at most `budget`, one row
+    /// and `tail` characters more.
+    pub(super) fn build_within(
+        copy: &CopyMode,
+        rows: Range<usize>,
+        lead: usize,
+        tail: usize,
+        fold: bool,
+        budget: usize,
+    ) -> Piece {
         let end = rows.end.min(copy.lines.len());
         let mut piece = Piece::lead(copy, rows.start.min(end), lead, fold);
         let start = piece.text.len();
-        for line in rows.start..end {
+        let mut line = rows.start;
+        while line < end && piece.cost() <= budget {
             piece.push_row(copy, line, fold);
+            line += 1;
         }
         piece.own = start..piece.text.len();
-        piece.push_tail(copy, end, tail, fold);
+        piece.stopped = line < end || piece.cost() > budget;
+        if !piece.stopped {
+            piece.push_tail(copy, end, tail, fold);
+        }
         piece
     }
 
     /// The last `lead` characters of the rows that wrap into `first`,
     /// walking back a row at a time only until it has that many, so no more
-    /// than `lead` characters and one row are read.
+    /// than `lead` characters and one row are read, each row once.
     fn lead(copy: &CopyMode, first: usize, lead: usize, fold: bool) -> Piece {
+        let mut rows = Vec::new();
         let mut start = first;
         let mut gathered = 0;
         while start > 0 && gathered < lead && copy.lines.wraps(start - 1) {
             start -= 1;
-            gathered += row_chars(copy, start).count();
+            let mut row = Piece::default();
+            row.push_row(copy, start, fold);
+            gathered += row.at.len();
+            rows.push(row);
         }
         let mut piece = Piece::default();
-        for line in start..first {
-            piece.push_row(copy, line, fold);
+        for row in rows.into_iter().rev() {
+            piece.append(row);
         }
         let cut = piece.at.len().saturating_sub(lead);
         let byte = piece.at.get(cut).map_or(piece.text.len(), |a| a.0);
@@ -165,6 +190,16 @@ impl Piece {
         }
     }
 
+    /// Appends `other`, a piece of the rows after this one's.
+    fn append(&mut self, other: Piece) {
+        let offset = self.text.len();
+        self.text.push_str(&other.text);
+        let at = other.at.into_iter().map(|(byte, pos)| (byte + offset, pos));
+        self.at.extend(at);
+        self.cells += other.cells;
+        self.built += other.built;
+    }
+
     fn push(&mut self, ch: char, pos: Pos, fold_case: bool) {
         let ch = if fold_case { fold(ch) } else { ch };
         self.at.push((self.text.len(), pos));
@@ -183,6 +218,12 @@ impl Piece {
     /// reading them did.
     pub(super) fn cost(&self) -> usize {
         self.built.max(self.cells)
+    }
+
+    /// Whether the budget it was built within ran out before its last row
+    /// or its tail, so a match may be missing from it.
+    pub(super) fn stopped(&self) -> bool {
+        self.stopped
     }
 
     /// The bytes of the rows the piece was built for.

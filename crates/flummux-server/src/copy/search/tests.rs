@@ -1,6 +1,7 @@
 use flummux_config::ModeKeys;
 use flummux_protocol::{Cell, Size, TermModes};
 
+use super::marks::highlight_budget;
 use super::piece::{Needle, Piece};
 use super::{
     LastSearch, SEARCH_BUDGET, SearchDirection, SearchEnd, SearchLimits, SearchRun, SearchText,
@@ -687,4 +688,51 @@ fn text_built_past_a_piece_spends_the_budget() {
         SearchEnd::Stopped,
         "rows 0..64 and the 660 bytes of row 64 built for the tail cost more than 600"
     );
+}
+
+/// A 50-row vi copy, 500 columns wide, of 60 lines of 500 `a`s, the
+/// `landed`th of them starting with `needle`, after a search for `needle`
+/// from the top.
+fn wide_dense_copy(landed: usize) -> CopyMode {
+    let line = |i| {
+        if i == landed {
+            format!("needle{}", "a".repeat(494))
+        } else {
+            "a".repeat(500)
+        }
+    };
+    let output: Vec<String> = (0..60).map(line).collect();
+    let mut c = copy_of(500, 50, 100, output.join("\r\n").as_bytes());
+    let vi = ctx(50, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    c.search(&run("needle", SearchDirection::Down), &vi, WRAP);
+    c
+}
+
+#[test]
+fn highlighting_a_narrowed_view_costs_what_the_view_shows() {
+    let c = wide_dense_copy(45);
+    let view = Size::new(4, 50);
+    let cost = c.view_piece(&needle("a"), view).cost();
+    let one_row = 501;
+    assert!(
+        cost <= highlight_budget(view) + one_row,
+        "{cost} for a 4-column view of 500-column rows"
+    );
+}
+
+#[test]
+fn the_landed_match_is_drawn_past_the_highlight_budget() {
+    let c = wide_dense_copy(45);
+    assert_eq!(c.cursor(), Pos { line: 45, col: 0 });
+    assert_eq!(drawn(&c, 4, 50)[45], "CCCC");
+}
+
+#[test]
+fn a_narrowed_view_draws_a_match_begun_in_a_hidden_column() {
+    let output = format!("{}hello", "x".repeat(36));
+    let (mut c, vi) = vi_at_top(40, output.as_bytes());
+    c.search(&run("hello", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 36 });
+    assert_eq!(drawn(&c, 10, 2), ["..........", "C........."]);
 }

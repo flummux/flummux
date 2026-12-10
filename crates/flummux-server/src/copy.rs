@@ -195,7 +195,7 @@ impl CopyMode {
     ) -> Snapshot {
         let cols = usize::from(size.cols);
         let span = self.span(keys);
-        let marks = self.marks_on_show(size.rows);
+        let marks = self.marks_on_show(size);
         let mut marks = marks.as_slice();
         let mut cells = Vec::with_capacity(size.area());
         for row in 0..usize::from(size.rows) {
