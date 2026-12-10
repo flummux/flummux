@@ -13,7 +13,7 @@ use crate::command::Axis;
 use crate::copy::CopyMode;
 use crate::floating::Floats;
 use crate::format::Span;
-use crate::keys::PrefixDecoder;
+use crate::keys::{Button, PrefixDecoder};
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
@@ -484,7 +484,10 @@ pub(crate) struct Focus {
     pub(crate) pane: PaneId,
 }
 
-/// What a pressed mouse button is doing until it comes up.
+/// What a pressed mouse button is doing until it comes up. It belongs to
+/// the buttons whose presses made it, and only their releases end it: the
+/// left button for a border drag and a selecting drag, and each button its
+/// program heard pressed for a program's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grab {
     /// Dragging the border on the far side of `pane` along `axis`.
@@ -494,10 +497,17 @@ pub(crate) enum Grab {
         /// The axis of the split whose border moves.
         axis: Axis,
     },
-    /// Held inside `pane`, whose program heard the press: it hears the
-    /// drags while its pane is not in copy mode, and the release while its
-    /// pane is still on show (`State::mouse` names when it is dropped).
-    Program(PaneId),
+    /// Held inside `pane`, whose program heard the press of each of
+    /// `buttons`: it hears the drags while its pane is not in copy mode,
+    /// and each of their releases while its pane is still on show
+    /// (`State::mouse` names when it is dropped). It ends when the last of
+    /// them comes up.
+    Program {
+        /// The pane.
+        pane: PaneId,
+        /// The buttons held whose presses the program heard.
+        buttons: Buttons,
+    },
     /// Held inside a pane whose press copy mode took: a drag selects.
     Select(Selecting),
 }
@@ -507,9 +517,52 @@ impl Grab {
     pub(crate) fn pane(self) -> Option<PaneId> {
         match self {
             Grab::Border { .. } => None,
-            Grab::Program(pane) => Some(pane),
+            Grab::Program { pane, .. } => Some(pane),
             Grab::Select(selecting) => Some(selecting.pane),
         }
+    }
+
+    /// Whether `button` is one of the buttons it belongs to.
+    pub(crate) fn held_by(self, button: Button) -> bool {
+        match self {
+            Grab::Border { .. } | Grab::Select(_) => button == Button::Left,
+            Grab::Program { buttons, .. } => buttons.contains(button),
+        }
+    }
+}
+
+/// A set of mouse buttons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Buttons(u8);
+
+impl Buttons {
+    /// The bit standing for `button`.
+    fn bit(button: Button) -> u8 {
+        match button {
+            Button::Left => 1,
+            Button::Middle => 2,
+            Button::Right => 4,
+        }
+    }
+
+    /// This set with `button` in it.
+    pub(crate) fn with(self, button: Button) -> Buttons {
+        Buttons(self.0 | Self::bit(button))
+    }
+
+    /// This set without `button`.
+    pub(crate) fn without(self, button: Button) -> Buttons {
+        Buttons(self.0 & !Self::bit(button))
+    }
+
+    /// Whether `button` is in it.
+    pub(crate) fn contains(self, button: Button) -> bool {
+        self.0 & Self::bit(button) != 0
+    }
+
+    /// Whether it has no button.
+    pub(crate) fn is_empty(self) -> bool {
+        self.0 == 0
     }
 }
 

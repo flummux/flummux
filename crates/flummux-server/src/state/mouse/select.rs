@@ -9,7 +9,9 @@ use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion, Pos};
 use crate::keys::{Button, MouseEvent};
 use crate::layout::Rect;
-use crate::model::{Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, WaitingCopy};
+use crate::model::{
+    Buttons, Clicks, ClientId, EdgeScroll, Focus, Grab, PaneId, Selecting, WaitingCopy,
+};
 use crate::screen::MouseReport;
 use crate::state::State;
 
@@ -46,7 +48,8 @@ impl State {
         if program {
             self.set_clicks(client, None);
             self.forward_mouse(client, focus, pane, event);
-            return Some(Grab::Program(pane));
+            let buttons = Buttons::default().with(button);
+            return Some(Grab::Program { pane, buttons });
         }
         if button != Button::Left {
             return None;
@@ -374,6 +377,6 @@ impl State {
 fn edge_of(grab: Grab) -> Option<EdgeScroll> {
     match grab {
         Grab::Select(selecting) => selecting.edge,
-        Grab::Border { .. } | Grab::Program(_) => None,
+        Grab::Border { .. } | Grab::Program { .. } => None,
     }
 }

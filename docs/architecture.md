@@ -434,8 +434,24 @@ the client gone). Each piece of a client's gesture state is bound to one
 thing and ends with it. There are four: the held button (`Grab`), a
 selecting drag's edge scrolling (part of its grab), the run of clicks that
 counts a double or triple click, and a double or triple click's waiting
-copy. The first three are the client's uninterrupted gesture. A mouse step
-ends them itself: a press replaces the grab, a press anywhere but in a pane
+copy. The first three are the client's uninterrupted gesture. A grab
+belongs to the buttons whose presses made it, and only their releases end
+it: the left button for a border drag and a selecting drag; for a
+program's, each button the program heard pressed, so the grab ends when
+the last of them comes up. A press of another button while a grab lasts
+joins it rather than starting a gesture: a program's grab takes it, so the
+program hears it (placed inside its pane, unless the pane is in copy mode)
+and its release, as it would without flummux; a border drag or a selecting
+drag ignores it. The release of a button the grab does not belong to ends
+nothing and reaches no program, which never heard its press: in the X10
+and UTF-8 encodings, whose releases name no button, it would read as the
+release of the button the program did hear. The host terminal's reports
+always name the released button, as the client asks for the SGR form, and
+the decoder drops a release that names none, so a grab is never ended by
+a release of the wrong button; a press of a button that already holds the
+grab means its release was lost, and starts a new gesture. A mouse step
+ends them itself: a press that does not join a grab replaces it, a press
+anywhere but in a pane
 with the left button (on a border, on nothing or on the status bar) ends the
 run of clicks, and so do a press a program takes and a drag that starts a
 selection. Every event

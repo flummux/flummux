@@ -113,6 +113,16 @@ fn dragged_to_column_4(config: &str) -> Option<String> {
     newest(&h)
 }
 
+/// Drags on to column 5 of `%0`'s first row, which shows `hello world`,
+/// releases there, and checks that the release copied `hello` and left
+/// copy mode.
+fn release_at_column_5_copies_hello(h: &mut Harness) {
+    mouse(h, DRAG, 5, 0);
+    mouse(h, RELEASE, 5, 0);
+    assert_eq!(newest(h).as_deref(), Some("hello"));
+    assert!(!copying(h, 0));
+}
+
 #[test]
 fn a_drag_enters_copy_mode_and_the_release_copies_and_leaves_it() {
     let (mut h, mut rx) = side_by_side();
@@ -122,10 +132,7 @@ fn a_drag_enters_copy_mode_and_the_release_copies_and_leaves_it() {
     mouse(&mut h, DRAG, 3, 0);
     assert!(copying(&h, 0));
     assert_eq!(buffers(&h), 0);
-    mouse(&mut h, DRAG, 5, 0);
-    mouse(&mut h, RELEASE, 5, 0);
-    assert_eq!(newest(&h).as_deref(), Some("hello"));
-    assert!(!copying(&h, 0));
+    release_at_column_5_copies_hello(&mut h);
     let clipboard = ServerMessage::SetClipboard {
         text: "hello".into(),
     };
@@ -536,4 +543,5 @@ fn next_deadline_waits_for_the_edge_step() {
     );
 }
 
+mod buttons;
 mod endings;

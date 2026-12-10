@@ -8,7 +8,7 @@ use crate::command::{Axis, Command, WindowTarget};
 use crate::format::{MAX_STEPS, Span, sample_time};
 use crate::job::JobStart;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::{ClientId, Grab, PaneId, WindowId};
+use crate::model::{Buttons, ClientId, Grab, PaneId, WindowId};
 use crate::render::compose;
 use crate::settings::ServerConfig;
 use crate::state::harness::{Harness, INPUT_BACKLOG, PaneRequest, drain, human};
@@ -310,6 +310,12 @@ fn grab(h: &Harness) -> Option<Grab> {
     h.state.clients[&ClientId(1)].grab
 }
 
+/// The grab of a left press whose program in `pane` heard it.
+fn left_on(pane: PaneId) -> Grab {
+    let buttons = Buttons::default().with(Button::Left);
+    Grab::Program { pane, buttons }
+}
+
 /// The row of the terminal `pane`'s first row is drawn on under a top bar.
 fn drawn_top(h: &Harness, pane: u32) -> u16 {
     h.window_of(0).layout.rect_of(PaneId(pane)).unwrap().row + 1
@@ -337,7 +343,7 @@ fn a_click_on_the_bar_does_nothing() {
     let lower_first = drawn_top(&h, 1);
     click(&mut h, LEFT_PRESS, lower_first);
     h.typed(1);
-    assert_eq!(grab(&h), Some(Grab::Program(PaneId(1))));
+    assert_eq!(grab(&h), Some(left_on(PaneId(1))));
     click(&mut h, LEFT_PRESS, 0);
     click(&mut h, MouseKind::WheelUp, 0);
     click(&mut h, MouseKind::Move, 0);
@@ -673,7 +679,7 @@ fn a_click_before_the_moved_bar_is_taken_hits_what_was_drawn() {
     let lower_first = h.window_of(0).layout.rect_of(PaneId(1)).unwrap().row;
     click(&mut h, LEFT_PRESS, lower_first);
     assert_eq!(h.typed(1), [b"\x1b[<0;1;1M".to_vec()]);
-    assert_eq!(grab(&h), Some(Grab::Program(PaneId(1))));
+    assert_eq!(grab(&h), Some(left_on(PaneId(1))));
 }
 
 #[test]
