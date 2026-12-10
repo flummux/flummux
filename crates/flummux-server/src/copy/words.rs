@@ -63,7 +63,7 @@ impl CopyMode {
         let from = self.cursor;
         let to = if to_end {
             let next = match ctx.keys {
-                ModeKeys::Vi => self.step(from, true),
+                ModeKeys::Vi => self.step_char(from),
                 ModeKeys::Emacs => Some(from),
             };
             let Some(next) = next else {
@@ -123,6 +123,17 @@ impl CopyMode {
     /// How many cells line `line` has.
     fn row_len(&self, line: usize) -> u16 {
         u16::try_from(self.lines.cells(line).len()).unwrap_or(u16::MAX)
+    }
+
+    /// The place after `pos` going forward, past the right half of a wide
+    /// character, if the copy goes on.
+    fn step_char(&self, pos: Pos) -> Option<Pos> {
+        let next = self.step(pos, true)?;
+        let cells = self.lines.cells(next.line);
+        match cells.get(usize::from(next.col)) {
+            Some(cell) if cell.width == CellWidth::WideSpacer => self.step(next, true),
+            _ => Some(next),
+        }
     }
 
     /// The place after `pos` (`forward`) or before it, if the copy goes on.
@@ -318,5 +329,14 @@ mod tests {
         c.select_word(&emacs);
         assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
         assert_eq!(c.selection_text(ModeKeys::Emacs, usize::MAX), "");
+    }
+
+    #[test]
+    fn vi_next_word_end_moves_off_a_wide_character() {
+        let e = Motion::NextWordEnd;
+        assert_eq!(stops("中 cat".as_bytes(), 0, e, ModeKeys::Vi, 1), [5]);
+        assert_eq!(stops("中中 x".as_bytes(), 0, e, ModeKeys::Vi, 1), [2]);
+        assert_eq!(stops("a 中中".as_bytes(), 0, e, ModeKeys::Vi, 1), [4]);
+        assert_eq!(stops("中 cat".as_bytes(), 0, e, ModeKeys::Emacs, 1), [2]);
     }
 }
