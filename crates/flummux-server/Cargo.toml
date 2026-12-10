@@ -12,6 +12,7 @@ flummux-config = { path = "../flummux-config" }
 flummux-protocol = { path = "../flummux-protocol" }
 flummux-pty = { path = "../flummux-pty" }
 flummux-term = { path = "../flummux-term" }
+jiff = { workspace = true }
 regex-lite = { workspace = true }
 rustix = { workspace = true }
 thiserror = { workspace = true }

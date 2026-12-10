@@ -9,20 +9,33 @@ use tokio::task::JoinError;
 
 use super::{PANE_EVENTS, StateMsg};
 use crate::clock::SystemClock;
+use crate::job::{JobLimits, Runs};
+use crate::local_time;
 use crate::pty::{PaneEvent, PtySpawner, SpawnError};
 use crate::settings::{LoadError, ServerConfig, load_server_config};
-use crate::state::{Effect, Matcher, ReloadEnv, State};
+use crate::state::{Effect, Matcher, ReloadEnv, State, StatusReport, StatusWork};
+
+/// Where the work the state starts goes.
+#[derive(Debug, Clone)]
+pub(crate) struct Outlet {
+    /// Where its results are posted. Weak, so work still running off the
+    /// state task (a load, a pane's start) cannot keep the loop's own
+    /// channel open.
+    pub(crate) inbox: mpsc::WeakSender<StateMsg>,
+    /// What its status runs watch to know when to stop.
+    pub(crate) runs: Runs,
+}
 
 /// Starts the work the state queued. Nothing here waits: each load, each
-/// pane's start and each search runs on a blocking thread and posts its
-/// result to the inbox.
-pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>) {
+/// pane's start and each search runs on a blocking thread, each status run
+/// as a task, and posts its result to the outlet's inbox.
+pub(super) fn run_effects(state: &mut State, outlet: &Outlet) {
     for effect in state.take_effects() {
-        if inbox.upgrade().is_none() {
+        if outlet.inbox.upgrade().is_none() {
             tracing::debug!("the server is stopping; queued work dropped");
             return;
         }
-        let inbox = inbox.clone();
+        let inbox = outlet.inbox.clone();
         match effect {
             Effect::LoadConfig { seq, source } => {
                 let shell = state.shell_env();
@@ -49,27 +62,58 @@ pub(super) fn run_effects(state: &mut State, inbox: &mpsc::WeakSender<StateMsg>)
             Effect::Match(matcher) => {
                 tokio::spawn(search_off_the_state_task(matcher, inbox));
             }
+            Effect::Status(StatusWork::ReadClock(read)) => {
+                let report = move |done: Result<_, JoinError>| match done {
+                    Ok(time) => Some(StateMsg::Status(StatusReport::Clock { read, time })),
+                    Err(err) => {
+                        tracing::warn!(%err, "reading the local time did not finish");
+                        None
+                    }
+                };
+                tokio::spawn(off_the_state_task(local_time::now, report, inbox));
+            }
+            Effect::Status(StatusWork::Run(run, start)) => {
+                let runs = outlet.runs.clone();
+                tokio::spawn(async move {
+                    let Ok(output) = runs.run(start, JobLimits::DEFAULT).await else {
+                        tracing::debug!("a status command was stopped with the server");
+                        return;
+                    };
+                    let report = StatusReport::Job { run, output };
+                    if !post(&inbox, StateMsg::Status(report)).await {
+                        tracing::debug!("the server stopped before a status command ended");
+                    }
+                });
+            }
         }
     }
 }
 
 /// Does `work` on a blocking thread and posts what `report` makes of the
-/// result to `inbox`, unless the server has stopped listening. `inbox` stays
-/// weak while `work` runs, so the work cannot keep the channel open. If
-/// `work` panics or is cancelled, `report` gets the [`JoinError`] in place
-/// of its result.
-async fn off_the_state_task<T: Send + 'static>(
+/// result to `inbox`, if it makes a message, unless the server has stopped
+/// listening. `inbox` stays weak while `work` runs, so the work cannot keep
+/// the channel open. If `work` panics or is cancelled, `report` gets the
+/// [`JoinError`] in place of its result.
+async fn off_the_state_task<T: Send + 'static, M: Into<Option<StateMsg>>>(
     work: impl FnOnce() -> T + Send + 'static,
-    report: impl FnOnce(Result<T, JoinError>) -> StateMsg,
+    report: impl FnOnce(Result<T, JoinError>) -> M,
     inbox: mpsc::WeakSender<StateMsg>,
 ) {
     let done = tokio::task::spawn_blocking(work).await;
-    let posted = match inbox.upgrade() {
-        Some(inbox) => inbox.send(report(done)).await.is_ok(),
-        None => false,
+    let Some(msg) = report(done).into() else {
+        return;
     };
-    if !posted {
+    if !post(&inbox, msg).await {
         tracing::debug!("the server stopped before work off the state task finished");
+    }
+}
+
+/// Posts `msg` to `inbox` unless the server has stopped listening, and says
+/// whether it was posted.
+async fn post(inbox: &mpsc::WeakSender<StateMsg>, msg: StateMsg) -> bool {
+    match inbox.upgrade() {
+        Some(inbox) => inbox.send(msg).await.is_ok(),
+        None => false,
     }
 }
 
@@ -103,11 +147,7 @@ async fn search_off_the_state_task(mut matcher: Matcher, inbox: mpsc::WeakSender
             }
         };
         let Some(report) = report else { continue };
-        let posted = match inbox.upgrade() {
-            Some(inbox) => inbox.send(StateMsg::WaitSearched(report)).await.is_ok(),
-            None => false,
-        };
-        if !posted {
+        if !post(&inbox, StateMsg::WaitSearched(report)).await {
             tracing::debug!("the server stopped before a wait's search was reported");
             return;
         }

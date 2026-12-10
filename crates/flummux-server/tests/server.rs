@@ -7,6 +7,7 @@ mod support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use flummux_config::Status;
 use flummux_protocol::{
     AgentReply, AgentRequest, ClientMessage, DetachReason, PROTOCOL_VERSION, PanesOf,
     ServerMessage, SplitAxis, client_handshake, ensure_private_dir, write_message,
@@ -279,9 +280,11 @@ async fn switch_window(client: &mut TestClient, key: char, shown: &str, hidden: 
     client.wait_until(on_screen).await;
 }
 
-/// A `hello` session whose pane has been split left/right.
+/// A `hello` session whose pane has been split left/right, with the status
+/// bar off so that a column of the border is a column of the terminal.
 async fn split_session() -> (TestServer, TestClient) {
-    let (server, mut client) = hello_session().await;
+    let server = TestServer::start_with(|o| o.status = Status::Off);
+    let (server, mut client) = hello_session_on(server).await;
     split_with_border(&mut client).await;
     (server, client)
 }

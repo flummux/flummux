@@ -113,6 +113,27 @@ TOML. Names are exact.
 | `mode-keys` | string | `"emacs"` | `"emacs"` or `"vi"`: which built-in table, `copy-mode` or `copy-mode-vi`, a pane in copy mode reads keys from |
 | `mode-style` | string | `"bg=yellow,fg=black"` | a style: the selection in copy mode |
 | `word-separators` | string | ``"!\"#$%&'()*+,-./:;<=>?@[\\]^`{\|}~"`` | the characters, besides blanks, that end a word for copy mode's word movements; at most 256 bytes |
+| `status` | string | `"on"` | `"on"` or `"off"`; shows the status bar on one row of each client (not `2` to `5`) |
+| `status-position` | string | `"bottom"` | `"top"` or `"bottom"` |
+| `status-interval` | integer | `15` | seconds between ticks, which run the `#()` commands; `0` ticks once; at most 86400 |
+| `status-style` | string | `"bg=green,fg=black"` | a style |
+| `status-left` | string | `"[#S] "` | a status format |
+| `status-left-length` | integer | `10` | cells; at most 32767 |
+| `status-right` | string | `'#{?pane_title,"#{=21:pane_title}" ,}%H:%M %d-%b-%y'` | a status format |
+| `status-right-length` | integer | `40` | cells; at most 32767 |
+| `window-status-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for each window but the active one |
+| `window-status-current-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for the session's active window |
+| `window-status-separator` | string | `" "` | a status format, between two windows |
+
+A status format is a format of a pane (see Formats in
+`docs/configuration.md`) in which `%` starts a strftime(3) time conversion
+(`%H`, `%M`, `%d`, `%b`, …; `%%` is a `%`; any other `%x` is an error) and
+`#(command)` inserts the last line printed by a command run on each tick (run
+as written, no `#` in it, at most 16 commands across the five). Conversions
+read the local time of each tick, in the system's time zone (`TZ` if set).
+Every format also takes `#{=N:NAME}`/`#{=-N:NAME}` (first/last `N` cells) and
+`#{pN:NAME}`/`#{p-N:NAME}` (pad on the right/left), `N` from 1 to 65535, on a
+variable's full name or a `@name`.
 
 ### `[actions]`
 
@@ -569,10 +590,13 @@ deny = ["pane.zoom"]
 
 Do not write these. They are errors or do nothing.
 
-- Status bar options.
 - In copy mode: search, jumps, marks, mouse selection, digit counts (use
   `send-keys -X -N`), `copy-pipe` with a command, and `copy-mode` flags other
   than `-e`, `-u` and `-t`.
+- `status` `2` to `5`, `status-format`, `status-justify`, and the
+  `status-left-style`, `status-right-style` and `window-status-*-style`
+  options. `align=`, `fill=`, `list=`, `range=` and the other status line
+  style words.
 - Reading `.tmux.conf`. flummux reads TOML only.
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t` and `paste-buffer -S`.
@@ -581,5 +605,4 @@ The reads `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p` and `list-buffers` exist for `flummux
 <command line>`, and all but `has-session` and `display-message -p` as agent
 tools, but cannot be bound. Do not bind them to a key, in an
-`if-pane-command` branch either: the config fails to load. The status bar
-is milestone 5.
+`if-pane-command` branch either: the config fails to load.

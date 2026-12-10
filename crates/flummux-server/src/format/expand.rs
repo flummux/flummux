@@ -1,10 +1,13 @@
 //! The evaluator: a parsed format's [`Node`]s, expanded against a
 //! [`Context`] into a [`Sink`], within [`Limits`].
 
+use super::fit;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
 use super::{
-    ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions, Value, Variable,
+    Conversion, ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions,
+    Value, Variable,
 };
+use crate::host;
 use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
 
 /// What a format is expanded against.
@@ -193,6 +196,13 @@ impl Evaluator<'_> {
                     self.spend(written)?;
                 }
                 Node::Expand(name) => self.expand_option(name, sink)?,
+                Node::Time(conversion) => self.time(*conversion, sink)?,
+                Node::Job(command) => self.job(command, sink)?,
+                Node::Fit { fit, inner } => {
+                    let text = self.raw_as(std::slice::from_ref(inner), self.in_style)?;
+                    let written = sink.value(&fit::fit(&text, *fit));
+                    self.spend(written)?;
+                }
             }
         }
         Ok(())
@@ -254,7 +264,7 @@ impl Evaluator<'_> {
     /// Whether `condition` is true.
     fn holds(&mut self, condition: &Condition) -> Result<bool, ExpandError> {
         Ok(match condition {
-            Condition::Variable(variable) => match self.ctx.row.value(*variable) {
+            Condition::Variable(variable) => match self.value(*variable) {
                 Some(Value::Text(text)) => is_true(&text),
                 Some(Value::Number(number)) => number != 0,
                 None => false,
@@ -342,10 +352,22 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
+    /// The value of `variable`: the host's name, which is the same for
+    /// every row, or what the row answers.
+    fn value(&self, variable: Variable) -> Option<Value<'_>> {
+        match variable {
+            Variable::Host => Some(Value::Text(host::host_name().into())),
+            Variable::HostShort => Some(Value::Text(
+                host::short(&host::host_name()).to_owned().into(),
+            )),
+            _ => self.ctx.row.value(variable),
+        }
+    }
+
     /// Writes the value of `variable`, if the row has one. A text value
     /// may hold outside text, so it is never written into a style run.
     fn variable(&mut self, variable: Variable, sink: &mut dyn Sink) -> Result<(), ExpandError> {
-        let written = match self.ctx.row.value(variable) {
+        let written = match self.value(variable) {
             Some(Value::Text(_)) if self.in_style => {
                 return Err(ExpandError::TextInStyle(variable.name()));
             }
@@ -353,6 +375,32 @@ impl Evaluator<'_> {
             Some(Value::Number(number)) => sink.value(&number.to_string()),
             None => 0,
         };
+        self.spend(written)
+    }
+
+    /// Writes `conversion` of the row's reading of the local time, if it
+    /// has one.
+    fn time(&mut self, conversion: Conversion, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        let Some(time) = self.ctx.row.local_time() else {
+            return Ok(());
+        };
+        let mut text = String::new();
+        conversion.write(time, &mut text);
+        let written = sink.literal(&text);
+        self.spend(written)
+    }
+
+    /// Writes the output of the `#(command)` `command`, if it has one. The
+    /// output comes from outside, so it is never written into a style run.
+    fn job(&mut self, command: &str, sink: &mut dyn Sink) -> Result<(), ExpandError> {
+        if self.in_style {
+            return Err(ExpandError::JobInStyle);
+        }
+        let written = self
+            .ctx
+            .row
+            .job_output(command)
+            .map_or(0, |text| sink.value(text));
         self.spend(written)
     }
 
@@ -425,6 +473,7 @@ mod tests {
         let rules = Rules {
             scope: Scope::Pane,
             command: "x",
+            status: false,
         };
         let nodes = parse_nodes(text, rules, 0).unwrap();
         let mut out = String::new();

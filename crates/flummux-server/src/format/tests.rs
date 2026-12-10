@@ -125,11 +125,18 @@ fn every_variable_has_its_value() {
         ("pane_dead_status", ""),
         ("pane_dead_signal", ""),
     ];
+    let host = crate::host::host_name();
+    let short = crate::host::short(&host).to_owned();
+    let expected: Vec<(&str, String)> = expected
+        .into_iter()
+        .map(|(name, value)| (name, value.to_owned()))
+        .chain([("host", host), ("host_short", short)])
+        .collect();
     assert_eq!(expected.len(), Variable::ALL.len());
     for (name, value) in expected {
         assert_eq!(
             expand(&format!("#{{{name}}}"), Scope::Pane),
-            Ok(value.into()),
+            Ok(value),
             "{name}"
         );
     }
@@ -165,8 +172,8 @@ fn what_is_not_supported_is_named() {
     assert_eq!(error("a#{session_name"), "unclosed #{ in format");
     assert_eq!(error("#{nope}"), "unknown format variable: nope");
     assert_eq!(
-        error("#{=5:session_name}"),
-        "not supported in a format: #{=5:session_name}"
+        error("#{t:session_name}"),
+        "not supported in a format: #{t:session_name}"
     );
     assert_eq!(error("#{}"), "not supported in a format: #{}");
     assert_eq!(error("#(date)"), "not supported in a format: #(");
@@ -297,8 +304,6 @@ fn unknown_sequences_say_how_to_write_a_hash() {
         error("PR #29"),
         "unknown format sequence #2: write ## for a #"
     );
-    assert_eq!(error("#H"), "not supported in a format: #H");
-    assert_eq!(error("#h"), "not supported in a format: #h");
 }
 
 #[test]

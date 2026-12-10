@@ -10,7 +10,7 @@ mod term;
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, MAX_ZEROWIDTH, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, MAX_COLS, MAX_ZEROWIDTH, Size, TermModes};
 
 use crate::model::is_hidden;
 pub(crate) use frozen::FrozenLines;
@@ -204,13 +204,51 @@ pub(crate) fn new_screen(size: Size, history: usize) -> Box<dyn Screen> {
 /// combining marks stay on their cell, and text past the row is cut. A wide
 /// character that would straddle the end of the row is left out. Control
 /// characters become spaces, so the text can never act as an escape sequence.
+/// A row wider than a terminal can be ([`MAX_COLS`]) is laid out a
+/// terminal's width at a time.
 pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
+    let mut cells = Vec::with_capacity(usize::from(cols));
+    let mut rest = text;
+    let mut left = cols;
+    while left > MAX_COLS {
+        let (head, tail) = rest.split_at(fitting_prefix(rest, MAX_COLS));
+        let width = u16::try_from(text_width(head)).unwrap_or(0);
+        if width == 0 {
+            break;
+        }
+        cells.extend(
+            terminal_row(head, MAX_COLS)
+                .into_iter()
+                .take(usize::from(width)),
+        );
+        left -= width;
+        rest = tail;
+    }
+    cells.extend(terminal_row(rest, left.min(MAX_COLS)));
+    cells.resize(usize::from(cols), Cell::blank());
+    cells
+}
+
+/// [`line_cells`] for a row no wider than a terminal can be.
+fn terminal_row(text: &str, cols: u16) -> Vec<Cell> {
     if cols == 0 {
         return Vec::new();
     }
     let mut screen = TermScreen::new(Size::new(cols, 1), 0);
     screen.feed(row_text(text, cols).as_bytes());
     screen.snapshot().cells
+}
+
+/// The byte length of the longest start of `text` that fits in `cols`
+/// columns, with the combining marks of its last character.
+fn fitting_prefix(text: &str, cols: u16) -> usize {
+    let mut used = 0;
+    text.char_indices()
+        .find(|&(_, c)| {
+            used += cell_width(c);
+            used > usize::from(cols)
+        })
+        .map_or(text.len(), |(at, _)| at)
 }
 
 /// The columns `c` takes in a row of text: a hidden character shows as a

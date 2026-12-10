@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::load::read_regular_file;
 use crate::{
     Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys,
-    Options, PulseEffect, RemainOnExit, SetClipboard, Table, load, locate, parse,
+    Options, PulseEffect, RemainOnExit, SetClipboard, Status, StatusPosition, Table, load, locate,
+    parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -214,6 +215,47 @@ fn set_clipboard_names_its_values() {
     for value in ["`on`", "`external`", "`off`"] {
         assert!(message.contains(value), "{message}");
     }
+}
+
+#[test]
+fn status_options_have_tmux_defaults() {
+    let options = parse("").expect("parses").options;
+    assert_eq!(options.status, Status::On);
+    assert_eq!(options.status_position, StatusPosition::Bottom);
+    assert_eq!(options.status_interval, 15);
+    assert_eq!(options.status_style, "bg=green,fg=black");
+    assert_eq!(options.status_left, "[#S] ");
+    assert_eq!(options.status_left_length, 10);
+    assert_eq!(
+        options.status_right,
+        "#{?pane_title,\"#{=21:pane_title}\" ,}%H:%M %d-%b-%y"
+    );
+    assert_eq!(options.status_right_length, 40);
+    let window = "#I:#W#{?window_flags,#{window_flags}, }";
+    assert_eq!(options.window_status_format, window);
+    assert_eq!(options.window_status_current_format, window);
+    assert_eq!(options.window_status_separator, " ");
+}
+
+#[test]
+fn status_takes_on_or_off() {
+    let options = parse("[options]\nstatus = \"off\"")
+        .expect("parses")
+        .options;
+    assert_eq!(options.status, Status::Off);
+    for bad in ["status = true", "status = \"2\""] {
+        let err = parse(&format!("[options]\n{bad}")).expect_err("rejected");
+        assert!(err.to_string().contains("status"), "{err}");
+    }
+}
+
+#[test]
+fn status_position_takes_top_or_bottom() {
+    let options = parse("[options]\nstatus-position = \"top\"")
+        .expect("parses")
+        .options;
+    assert_eq!(options.status_position, StatusPosition::Top);
+    assert!(parse("[options]\nstatus-position = \"left\"").is_err());
 }
 
 #[test]

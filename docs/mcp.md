@@ -406,7 +406,8 @@ the socket. See
 - Tools take ids, not names or tmux targets.
 - No tool attaches a person's client, and none reaches copy mode: an agent
   reaches it only through the command line (`copy-mode`, `send-keys -X`).
-  There is no status bar yet.
+  No tool reads or changes the status bar, which is drawn in clients' frames
+  only.
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

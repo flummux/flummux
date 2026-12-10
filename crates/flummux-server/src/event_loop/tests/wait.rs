@@ -438,7 +438,7 @@ async fn a_matcher_started_in_a_turn_of_a_batch_runs_at_once() {
         .pane_read(PaneId(P1), b"ok".to_vec(), NextRead::new().0);
     let (tx, mut rx) = mpsc::channel(INBOX);
     let started = w.wire.clock.now();
-    drain_queued(&mut w.wire.state, &mut rx, &tx.downgrade(), started);
+    drain_queued(&mut w.wire.state, &mut rx, &outlet_to(&tx), started);
     let report = timeout(GUARD, rx.recv()).await;
     let report = report.expect("reported in time").expect("inbox open");
     w.wire.state.handle(report);

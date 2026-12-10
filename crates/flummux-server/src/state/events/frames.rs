@@ -3,15 +3,17 @@
 
 use std::collections::HashMap;
 
-use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Session, SessionId};
+use crate::model::{ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId};
 use crate::outbox::FrameDelivery;
 use crate::render::{
-    Look, Numbered, PaneView, Panel, Pulse, View, compose_window, diff, fit_window, overlay_float,
-    overlay_message, overlay_pane_numbers,
+    Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
+    frame_with_status, overlay_float, overlay_message, overlay_message_at, overlay_pane_numbers,
+    status_cells, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
 use crate::state::State;
+use crate::state::status::bar_of;
 
 impl State {
     /// Removes the clients marked gone during this event. Removal can mark
@@ -139,6 +141,7 @@ impl State {
         self.deliver_bells();
         self.settle_sizes();
         self.schedule_names();
+        self.refresh_status();
         let owed: Vec<ClientId> = self
             .clients
             .iter()
@@ -178,12 +181,13 @@ impl State {
                 .as_deref()
                 .and_then(|rows| self.refresh_tree(id, rows));
             let view = views.entry(session).or_insert_with(|| self.view(session));
+            let bar = bar_of(&self.status, &self.config.status, session);
             let (Some(view), Some(client)) = (view.as_ref(), self.clients.get_mut(&id)) else {
                 continue;
             };
             let numbered = (numbers.as_slice(), picker);
-            if send_frame(id, client, view, tree.as_ref(), &look, numbered) == FrameDelivery::Closed
-            {
+            let delivery = send_frame(id, client, view, tree.as_ref(), &look, numbered, bar);
+            if delivery == FrameDelivery::Closed {
                 self.gone.push(id);
             }
         }
@@ -196,12 +200,14 @@ impl State {
 }
 
 /// Composes `view` for `client`, with the pane `numbers` over the window in
-/// the colours `picker` gives, then fits the window to the client and
-/// draws over it `tree`, the tree on its screen laid out for this frame, if
-/// it shows one, then the client's own message and any other floating box,
-/// and offers it the difference from its last frame. The message row is
-/// drawn over a tree, so a message shows while the tree is up, and under
-/// any other box.
+/// the colours `picker` gives, then fits the window to the client's window
+/// area, puts `bar` on its row when the client's terminal has room for it,
+/// draws over it `tree`, the tree on its screen laid out for this frame in
+/// the rows the bar leaves, if it shows one, then the client's own message
+/// and any other floating box, and offers it the difference from its last
+/// frame. A message takes the bar's row while there is one, else the last;
+/// it is drawn over a tree, so a message shows while the tree is up, and
+/// under any other box.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
@@ -214,15 +220,25 @@ fn send_frame(
     tree: Option<&Panel>,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
+    bar: Option<Bar<'_>>,
 ) -> FrameDelivery {
+    let position = bar.map(|bar| bar.position);
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
-    let (mut grid, offset) = fit_window(window, client.size, look);
+    let (mut grid, offset) = fit_window(window, window_area(client.size, position), look);
+    let message = client.message.as_ref().map(|message| &message.cells[..]);
+    let bar_at = bar_row(client.size, position);
+    if let (Some(bar), Some(row)) = (bar, bar_at) {
+        let cells = status_cells(&bar, client.size.cols);
+        grid = frame_with_status(grid, client.size, row, &cells);
+    }
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
     }
-    if let Some(message) = &client.message {
-        overlay_message(&mut grid.cells, grid.size, &message.cells);
+    match (bar_at, message) {
+        (Some(row), Some(message)) => overlay_message_at(&mut grid.cells, grid.size, row, message),
+        (None, Some(message)) => overlay_message(&mut grid.cells, grid.size, message),
+        (_, None) => {}
     }
     if let (None, Some(shown)) = (tree, client.floats.shown()) {
         overlay_float(&mut grid, &shown.panel, look);
@@ -242,7 +258,11 @@ fn send_frame(
     } else {
         client.last_frame = Some(grid);
         let replaced = delivery == FrameDelivery::Replaced;
-        client.offsets.queue(offset, replaced);
+        let placement = Placement {
+            offset,
+            bar: bar_at,
+        };
+        client.offsets.queue(placement, replaced);
         client.needs_full = false;
     }
     delivery

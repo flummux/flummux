@@ -5,7 +5,7 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LockResult, Mutex, MutexGuard};
 
-use flummux_config::{BindingSpec, Config, Origin, Table};
+use flummux_config::{BindingSpec, Config, Origin, Status, Table};
 use flummux_protocol::Size;
 use flummux_pty::PtyError;
 use tokio::sync::watch;
@@ -15,6 +15,7 @@ pub(crate) use crate::clock::ManualClock;
 use crate::model::PaneId;
 use crate::pty::input::Drain;
 use crate::pty::{PaneSpawner, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
+use crate::render::Grid;
 use crate::settings::{LoadError, ServerConfig, SettingsError};
 use crate::state::{Limits, ReloadEnv, State};
 
@@ -220,9 +221,12 @@ impl PaneSpawner for FakeSpawner {
     }
 }
 
-/// The built-in configuration with `/bin/sh` as the shell.
+/// The built-in configuration with `/bin/sh` as the shell and the status
+/// bar off, so that a client's window is its whole terminal.
 pub(crate) fn test_config() -> ServerConfig {
-    ServerConfig::defaults(Some("/bin/sh"))
+    let mut config = Config::default();
+    config.options.status = Status::Off;
+    ServerConfig::resolve(&config, Some("/bin/sh")).expect("the test config is valid")
 }
 
 /// A state run by `config` whose panes are fakes with input backlogs that
@@ -407,4 +411,14 @@ impl tracing::field::Visit for LineVisitor {
             self.fields.push(format!("{}={value}", field.name()));
         }
     }
+}
+
+/// The characters of row `row` of `grid`.
+pub(crate) fn row_text(grid: &Grid, row: u16) -> String {
+    let cols = usize::from(grid.size.cols);
+    let start = usize::from(row) * cols;
+    grid.cells[start..start + cols]
+        .iter()
+        .map(|c| c.ch)
+        .collect()
 }

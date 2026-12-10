@@ -1,7 +1,8 @@
 //! The parser: format text into a tree of [`Node`]s.
 
+use super::fit::Fit;
 use super::user::is_user_option_name;
-use super::{FormatError, MAX_NESTING, Scope, Variable};
+use super::{Conversion, FormatError, MAX_NESTING, Scope, Variable};
 use crate::render::{StyleWord, parse_style_words};
 
 /// One piece of a parsed format.
@@ -42,6 +43,19 @@ pub(super) enum Node {
     /// `#{E:@name}`: the value of the user option `name`, expanded as a
     /// format.
     Expand(String),
+    /// `#(command)` of a status format: the last line of the command's
+    /// latest run, inserted as a value.
+    Job(String),
+    /// A `%` conversion of a status format: the local time, written as it
+    /// says.
+    Time(Conversion),
+    /// `#{=N:…}` and `#{pN:…}`: the value of `inner` cut or padded.
+    Fit {
+        /// How the value is fitted.
+        fit: Fit,
+        /// The variable or user option whose value is fitted.
+        inner: Box<Node>,
+    },
 }
 
 /// The style of a `#[STYLE]`.
@@ -130,6 +144,9 @@ pub(super) struct Rules {
     pub(super) scope: Scope,
     /// The command whose rows they are.
     pub(super) command: &'static str,
+    /// Whether the format is a status format, whose `%` starts a time
+    /// conversion.
+    pub(super) status: bool,
 }
 
 /// Parses `text`, which sits `depth` constructs deep in its format.
@@ -144,11 +161,43 @@ pub(super) fn parse_nodes(
     let mut nodes = Vec::new();
     let mut rest = text;
     while let Some(at) = rest.find('#') {
-        push_literal(&mut nodes, &rest[..at]);
+        push_text(&mut nodes, &rest[..at], Some('#'), rules)?;
         rest = parse_hash(&rest[at + 1..], rules, depth, &mut nodes)?;
     }
-    push_literal(&mut nodes, rest);
+    push_text(&mut nodes, rest, None, rules)?;
     Ok(nodes)
+}
+
+/// Appends the format's own `text`, which `next` follows (`None` at the
+/// end), to `nodes`: as a literal, except that in a status format each `%`
+/// starts a time conversion and `%%` is a `%`.
+fn push_text(
+    nodes: &mut Vec<Node>,
+    text: &str,
+    next: Option<char>,
+    rules: Rules,
+) -> Result<(), FormatError> {
+    if !rules.status {
+        push_literal(nodes, text);
+        return Ok(());
+    }
+    let mut rest = text;
+    while let Some(at) = rest.find('%') {
+        push_literal(nodes, &rest[..at]);
+        let mut chars = rest[at + 1..].chars();
+        match chars.next().or(next) {
+            None => return Err(FormatError::LonePercent),
+            Some('%') => push_literal(nodes, "%"),
+            Some(letter) => {
+                let conversion =
+                    Conversion::from_char(letter).ok_or(FormatError::UnknownTime(letter))?;
+                nodes.push(Node::Time(conversion));
+            }
+        }
+        rest = chars.as_str();
+    }
+    push_literal(nodes, rest);
+    Ok(())
 }
 
 /// Parses what follows one `#` in `after` onto `nodes`, and gives the text
@@ -174,7 +223,12 @@ fn parse_hash<'t>(
             nodes.push(parse_style_run(&rest[..end], rules, depth)?);
             return Ok(&rest[end + 1..]);
         }
-        '(' | 'H' | 'h' => return Err(FormatError::Unsupported(format!("#{next}"))),
+        '(' if rules.status => {
+            let end = closing_paren(rest.as_bytes()).ok_or(FormatError::UnclosedJob)?;
+            nodes.push(parse_job(&rest[..end])?);
+            return Ok(&rest[end + 1..]);
+        }
+        '(' => return Err(FormatError::Unsupported("#(".into())),
         alias => {
             let variable =
                 Variable::from_alias(alias).ok_or(FormatError::UnknownSequence(alias))?;
@@ -182,6 +236,32 @@ fn parse_hash<'t>(
         }
     }
     Ok(rest)
+}
+
+/// The byte index in `text` of the `)` that closes a `#(` whose command
+/// starts at `text`, counting nested parentheses.
+fn closing_paren(text: &[u8]) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, &byte) in text.iter().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return Some(at),
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses the `command` of a `#(command)`, which is run as written.
+fn parse_job(command: &str) -> Result<Node, FormatError> {
+    if command.is_empty() {
+        return Err(FormatError::EmptyJob);
+    }
+    if command.contains('#') {
+        return Err(FormatError::JobHash(command.into()));
+    }
+    Ok(Node::Job(command.to_owned()))
 }
 
 /// Parses the `body` of a `#{body}`.
@@ -201,7 +281,56 @@ fn parse_braced(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatEr
     if let Some((operator, operands)) = operator {
         return parse_operator(operator, operands, rules, depth);
     }
+    if let Some(fitted) = parse_fit(body, rules) {
+        return fitted;
+    }
     variable_named(body, rules).map(Node::Variable)
+}
+
+/// Parses a `#{=N:NAME}`, `#{=-N:NAME}`, `#{pN:NAME}` or `#{p-N:NAME}`
+/// whose `body` is the text between the braces, or gives `None` when the
+/// body starts no modifier.
+fn parse_fit(body: &str, rules: Rules) -> Option<Result<Node, FormatError>> {
+    if let Some(spec) = body.strip_prefix('=') {
+        return Some(fitted(body, false, spec, rules));
+    }
+    let spec = body.strip_prefix('p')?;
+    spec.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+        .then(|| fitted(body, true, spec, rules))
+}
+
+/// The modifier of the `#{body}` whose text after its `=` or `p` is `spec`:
+/// padding when `pad`, else a cut.
+fn fitted(body: &str, pad: bool, spec: &str, rules: Rules) -> Result<Node, FormatError> {
+    let unsupported = || FormatError::Unsupported(format!("#{{{body}}}"));
+    let (from_end, spec) = spec.strip_prefix('-').map_or((false, spec), |s| (true, s));
+    let digits = spec.bytes().take_while(u8::is_ascii_digit).count();
+    let name = spec[digits..]
+        .strip_prefix(':')
+        .filter(|_| digits > 0)
+        .ok_or_else(unsupported)?;
+    let width = spec[..digits]
+        .parse::<u16>()
+        .ok()
+        .filter(|&width| width > 0)
+        .ok_or_else(|| FormatError::Width(format!("#{{{body}}}")))?;
+    let inner = match name.strip_prefix('@') {
+        Some(user) => Node::User(user_option_named(user)?),
+        None => Node::Variable(variable_named(name, rules).map_err(|error| match error {
+            FormatError::Unsupported(_) => unsupported(),
+            other => other,
+        })?),
+    };
+    let fit = match (pad, from_end) {
+        (false, false) => Fit::First(width),
+        (false, true) => Fit::Last(width),
+        (true, false) => Fit::PadRight(width),
+        (true, true) => Fit::PadLeft(width),
+    };
+    Ok(Node::Fit {
+        fit,
+        inner: Box::new(inner),
+    })
 }
 
 /// Parses the `target` of a `#{E:target}`, which only a user option can be.
@@ -220,13 +349,20 @@ fn user_option_named(name: &str) -> Result<String, FormatError> {
     Ok(name.to_owned())
 }
 
-/// Parses the `body` of a `#[body]`.
+/// Parses the `body` of a `#[body]`, which may not hold a `#(command)`.
 fn parse_style_run(body: &str, rules: Rules, depth: usize) -> Result<Node, FormatError> {
     let nodes = parse_nodes(body, rules, depth + 1)?;
     let source = match nodes.as_slice() {
         [] => "",
         [Node::Literal(text)] => text,
-        _ => return Ok(Node::Style(StyleRun::Dynamic(nodes))),
+        _ => {
+            let mut jobs = Vec::new();
+            commands(&nodes, &mut jobs);
+            if let Some(command) = jobs.first() {
+                return Err(FormatError::JobInStyle((*command).to_owned()));
+            }
+            return Ok(Node::Style(StyleRun::Dynamic(nodes)));
+        }
     };
     Ok(Node::Style(StyleRun::Fixed {
         words: parse_style_words(source).map_err(FormatError::Style)?,
@@ -398,8 +534,9 @@ fn split_arguments(body: &str) -> Vec<&str> {
     arguments
 }
 
-/// The bytes of a text that sit outside every nested `#{…}` and are not
-/// part of an escape (`##`, `#,`, `#}`), with their byte indices.
+/// The bytes of a text that sit outside every nested `#{…}` and every
+/// complete `#(…)`, and are not part of an escape (`##`, `#,`, `#}`), with
+/// their byte indices.
 ///
 /// Only ASCII bytes are ever looked for, and an ASCII byte is never part of
 /// a longer UTF-8 character, so each index is on a character boundary.
@@ -435,6 +572,11 @@ impl Iterator for TopLevel<'_> {
                     self.depth += 1;
                     self.at += 1;
                 }
+                (b'#', Some(b'(')) => {
+                    if let Some(end) = closing_paren(&self.bytes[self.at + 1..]) {
+                        self.at += end + 2;
+                    }
+                }
                 (b'}', _) if self.depth > 0 => self.depth -= 1,
                 _ if self.depth == 0 => return Some((at, byte)),
                 _ => {}
@@ -455,7 +597,11 @@ impl Node {
     /// naming every variable.
     fn uses(&self, variable: Variable) -> bool {
         match self {
-            Node::Literal(_) | Node::Style(StyleRun::Fixed { .. }) | Node::User(_) => false,
+            Node::Literal(_)
+            | Node::Job(_)
+            | Node::Time(_)
+            | Node::Style(StyleRun::Fixed { .. })
+            | Node::User(_) => false,
             Node::Expand(_) => true,
             Node::Variable(named) => *named == variable,
             Node::Choose { arms, otherwise } => {
@@ -466,6 +612,38 @@ impl Node {
             Node::Compare { left, right, .. } => uses(left, variable) || uses(right, variable),
             Node::Logic { operands, .. } => operands.iter().any(|operand| uses(operand, variable)),
             Node::Style(StyleRun::Dynamic(nodes)) => uses(nodes, variable),
+            Node::Fit { inner, .. } => inner.uses(variable),
+        }
+    }
+}
+
+/// Appends the command of every `#(command)` in `nodes` to `out`, in order.
+pub(super) fn commands<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
+    for node in nodes {
+        match node {
+            Node::Job(command) => out.push(command),
+            Node::Choose { arms, otherwise } => {
+                for (condition, value) in arms {
+                    if let Condition::Format(nodes) = condition {
+                        commands(nodes, out);
+                    }
+                    commands(value, out);
+                }
+                commands(otherwise, out);
+            }
+            Node::Compare { left, right, .. } => {
+                commands(left, out);
+                commands(right, out);
+            }
+            Node::Logic { operands, .. } => operands.iter().for_each(|nodes| commands(nodes, out)),
+            Node::Style(StyleRun::Dynamic(nodes)) => commands(nodes, out),
+            Node::Literal(_)
+            | Node::Variable(_)
+            | Node::Style(StyleRun::Fixed { .. })
+            | Node::User(_)
+            | Node::Expand(_)
+            | Node::Time(_)
+            | Node::Fit { .. } => {}
         }
     }
 }

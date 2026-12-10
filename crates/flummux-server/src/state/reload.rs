@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use flummux_config::ConfigSource;
 use flummux_protocol::ServerMessage;
 
-use super::{Effect, State};
+use super::{Effect, State, status};
 use crate::command::{CommandError, Outcome, Requester};
 use crate::keys::InputAction;
 use crate::model::{ClientId, SessionId};
@@ -159,7 +159,8 @@ impl State {
     /// Runs on `config` from now on. Windows and panes that exist keep their
     /// indices and owners, and every session is fitted to its clients under
     /// the new `window-size`; clients start over with the new keys and
-    /// redraw. Bytes a client's decoder held and hands on are acted on as
+    /// redraw, a tree on screen laid out again in the rows the status bar now
+    /// leaves. Bytes a client's decoder held and hands on are acted on as
     /// input, and a client whose handed-on input is a use becomes the one
     /// `window-size = "latest"` follows.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
@@ -167,6 +168,10 @@ impl State {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        self.status.stale = true;
+        self.status.timer = status::Timer::Unarmed;
+        self.status.keep_only(&self.config.status.commands);
+        self.start_status_commands();
         self.rejudge_waits();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
@@ -189,6 +194,7 @@ impl State {
             .collect();
         for id in attached {
             self.send_host_modes(id);
+            self.resize_floats(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);
         for (id, actions) in held {
@@ -240,7 +246,7 @@ mod tests {
             .into_iter()
             .filter_map(|effect| match effect {
                 Effect::LoadConfig { seq, source } => Some((seq, source)),
-                Effect::StartPane(_) | Effect::Match(_) => None,
+                Effect::StartPane(_) | Effect::Match(_) | Effect::Status(_) => None,
             })
             .collect()
     }

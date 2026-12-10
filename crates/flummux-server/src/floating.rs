@@ -9,6 +9,7 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::keys::{InputAction, Key, encode_key};
+use crate::layout::Rect;
 use crate::model::{SessionId, WindowId, is_hidden};
 use crate::render::{Panel, full_panel, lay_out};
 use crate::screen::Wrap;
@@ -191,13 +192,41 @@ impl Float {
     }
 }
 
-/// `float` laid out for a client of `size`: a tree over the whole screen,
-/// any other box centred. `None` when it does not fit.
-fn panel_for(float: &Float, size: Size) -> Option<Panel> {
+/// A client's terminal as its boxes are laid out on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Screen {
+    /// The whole terminal, over which a box is centred.
+    pub(crate) size: Size,
+    /// The part of it the status bar leaves, which a tree fills, so the bar
+    /// stays in sight above or below it.
+    pub(crate) window: Rect,
+}
+
+impl From<Size> for Screen {
+    /// A terminal with no status bar: a tree fills all of it.
+    fn from(size: Size) -> Screen {
+        Screen {
+            size,
+            window: Rect {
+                col: 0,
+                row: 0,
+                cols: size.cols,
+                rows: size.rows,
+            },
+        }
+    }
+}
+
+/// `float` laid out on `screen`: a tree over the whole of its window area,
+/// any other box centred on the terminal. `None` when it does not fit.
+fn panel_for(float: &Float, screen: Screen) -> Option<Panel> {
     if float.tree.is_some() {
-        full_panel(&float.content, size)
+        let mut panel = full_panel(&float.content, screen.window.size())?;
+        panel.rect.col = screen.window.col;
+        panel.rect.row = screen.window.row;
+        Some(panel)
     } else {
-        lay_out(&float.content, size)
+        lay_out(&float.content, screen.size)
     }
 }
 
@@ -351,7 +380,7 @@ impl Floats {
     /// Queues `float`, showing it at once if no box is on screen. Past
     /// [`MAX_FLOATS`] the oldest waiting box that only shows is displaced to
     /// make room; when every waiting box asks, `float` itself is.
-    pub(crate) fn open(&mut self, float: Float, size: Size, now: Instant) -> Ended {
+    pub(crate) fn open(&mut self, float: Float, screen: impl Into<Screen>, now: Instant) -> Ended {
         let mut ended = Ended::new();
         if self.len() >= MAX_FLOATS {
             let Some(at) = self.waiting.iter().position(|w| !w.asks()) else {
@@ -362,7 +391,7 @@ impl Floats {
             }
         }
         self.waiting.push_back(float);
-        self.bring_forward(size, now, &mut ended);
+        self.bring_forward(screen.into(), now, &mut ended);
         ended
     }
 
@@ -424,37 +453,44 @@ impl Floats {
     }
 
     /// Ends the box on screen as `ending`, and shows the next.
-    pub(crate) fn end_shown(&mut self, ending: Ending, size: Size, now: Instant) -> Ended {
+    pub(crate) fn end_shown(
+        &mut self,
+        ending: Ending,
+        screen: impl Into<Screen>,
+        now: Instant,
+    ) -> Ended {
         let mut ended = Ended::new();
         if let Some(shown) = self.shown.take() {
             ended.push((shown.float, ending));
         }
-        self.bring_forward(size, now, &mut ended);
+        self.bring_forward(screen.into(), now, &mut ended);
         ended
     }
 
     /// Ends the box on screen if its time is up at `now`. The next one's
     /// time starts now.
-    pub(crate) fn expire(&mut self, size: Size, now: Instant) -> Ended {
+    pub(crate) fn expire(&mut self, screen: impl Into<Screen>, now: Instant) -> Ended {
         if self.due().is_some_and(|due| due <= now) {
-            self.end_shown(Ending::TimedOut, size, now)
+            self.end_shown(Ending::TimedOut, screen, now)
         } else {
             Ended::new()
         }
     }
 
-    /// Lays the box on screen out again for a client now of `size`, ending
-    /// it when it no longer fits. Its time carries on.
-    pub(crate) fn resize(&mut self, size: Size, now: Instant) -> Ended {
+    /// Lays the box on screen out again on `screen`, a client's terminal or
+    /// status bar that changed, ending it when it no longer fits. Its time
+    /// carries on.
+    pub(crate) fn resize(&mut self, screen: impl Into<Screen>, now: Instant) -> Ended {
+        let screen = screen.into();
         let Some(shown) = &mut self.shown else {
             return Ended::new();
         };
-        match panel_for(&shown.float, size) {
+        match panel_for(&shown.float, screen) {
             Some(panel) => {
                 shown.panel = panel;
                 Ended::new()
             }
-            None => self.end_shown(Ending::CannotShow, size, now),
+            None => self.end_shown(Ending::CannotShow, screen, now),
         }
     }
 
@@ -464,7 +500,7 @@ impl Floats {
     pub(crate) fn withdraw(
         &mut self,
         wanted: impl Fn(&Float) -> bool,
-        size: Size,
+        screen: impl Into<Screen>,
         now: Instant,
     ) -> Ended {
         if self
@@ -472,7 +508,7 @@ impl Floats {
             .as_ref()
             .is_some_and(|shown| wanted(&shown.float))
         {
-            return self.end_shown(Ending::Withdrawn, size, now);
+            return self.end_shown(Ending::Withdrawn, screen, now);
         }
         let at = self.waiting.iter().position(wanted);
         at.and_then(|at| self.waiting.remove(at))
@@ -528,15 +564,15 @@ impl Floats {
         usize::from(self.shown.is_some()) + self.waiting.len()
     }
 
-    /// Shows the oldest waiting box if none is on screen, laid out for
-    /// `size`; a box that cannot be laid out ends as
+    /// Shows the oldest waiting box if none is on screen, laid out on
+    /// `screen`; a box that cannot be laid out ends as
     /// [`Ending::CannotShow`] and the next is tried.
-    fn bring_forward(&mut self, size: Size, now: Instant, ended: &mut Ended) {
+    fn bring_forward(&mut self, screen: Screen, now: Instant, ended: &mut Ended) {
         while self.shown.is_none() {
             let Some(float) = self.waiting.pop_front() else {
                 return;
             };
-            match panel_for(&float, size) {
+            match panel_for(&float, screen) {
                 Some(panel) => {
                     self.shown = Some(Shown {
                         due: float.lasts.map(|lasts| now + lasts),
