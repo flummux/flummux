@@ -873,8 +873,11 @@ DEL and C1) is printed as a backslash and the three octal digits of each of
 its UTF-8 bytes: a newline is `\012` and an escape `\033`. A backslash in a
 value is printed the same way, as `\134`, so a script can tell `\012` the
 escape from a value that holds a backslash and the digits 012. Nothing else in
-a value is changed, and the format's own text is never escaped, except the
-text of a style, which may hold values and is escaped as a value is. On the message row values are
+a value is changed, and the format's own text is never escaped. The text of a
+style, which may hold values, is written back in format syntax instead, each
+`#` doubled and each whitespace character written as a space, so it reads back
+as the same style (a valid style holds no backslash and no other control
+character). On the message row values are
 not escaped: a control character shows as a space. Comparisons and conditions
 see values as they are. An agent's `list-panes` tool does not escape: in a
 pane's title and command name it gets each control, bidi formatting and
@@ -911,7 +914,9 @@ takes about 0.4 ms (Apple M2, release build).
   `#[fg=##89b4fa]`. tmux's `#[fg=#89b4fa]` fails with `unknown format sequence
   #8`, and a colour that starts with a letter of an alias reads the alias:
   `#[bg=#FFFFFF]` holds `#F`, the window's flags, and fails once it is
-  expanded, with `#{window_flags} is text, which a style cannot hold`.
+  expanded, with `#{window_flags} is text, which a style cannot hold`. Text
+  output prints such a style as `#[fg=##89b4fa]`, where `tmux display -p`
+  prints `#[fg=#89b4fa]`.
 - An unknown variable is an error, `unknown format variable: NAME`, not empty
   text.
 - A variable of a narrower object than the listing's rows (a pane variable in

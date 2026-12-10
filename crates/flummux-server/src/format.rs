@@ -72,8 +72,11 @@
 //! and C1) is written as `\ooo`, the octal of each of its UTF-8 bytes, and a
 //! backslash is written as `\134`, so that a script can tell an escape from
 //! a value that holds backslash and digits. Nothing else is changed, and the
-//! format's own text is never escaped (the user wrote it), except the text
-//! of a style run, which may hold values: it is escaped as a value is. A
+//! format's own text is never escaped (the user wrote it). The text of a
+//! style, which may hold values, is written back in format syntax instead:
+//! each `#` doubled and each whitespace character written as a space, so it
+//! reads back as the same style (a valid style holds no backslash and no
+//! other control character). A
 //! listing goes to a terminal, where a control character
 //! would act as an escape sequence, or to a script, where a newline would
 //! split one row in two. Session names cannot hold control characters and
