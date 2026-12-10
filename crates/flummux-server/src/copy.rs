@@ -68,10 +68,12 @@ pub(crate) struct CopyMode {
 }
 
 /// Whether `cell` shows nothing: a space, a tab's blank or an empty cell.
-/// The right half of a wide character belongs to its left half, so it is
-/// not blank.
+/// The right half of a wide character belongs to its left half, and a cell
+/// carrying a combining mark shows the mark, so neither is blank.
 fn is_blank(cell: &Cell) -> bool {
-    cell.width != CellWidth::WideSpacer && matches!(cell.ch, ' ' | '\t' | '\0')
+    cell.width != CellWidth::WideSpacer
+        && matches!(cell.ch, ' ' | '\t' | '\0')
+        && cell.zerowidth.is_empty()
 }
 
 /// Gives `cell` the colours and attributes of `style`.

@@ -346,4 +346,12 @@ mod tests {
         assert_eq!(c.end_of_line_text(MAX), "aabbbbbbbbbbcc");
         assert_eq!(c.line_text(1, MAX), "aaaaaaaaaabbbbbbbbbbcc\n");
     }
+
+    #[test]
+    fn a_space_carrying_a_mark_ends_a_line_and_is_copied() {
+        let c = copy_of(20, 3, 0, "a \u{301}".as_bytes());
+        assert_eq!(c.line_text(0, MAX), "a \u{301}\n");
+        let plain = copy_of(20, 3, 0, b"a   ");
+        assert_eq!(plain.line_text(0, MAX), "a\n");
+    }
 }
