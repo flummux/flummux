@@ -45,13 +45,9 @@ fn newest(h: &Harness) -> Option<(String, Option<AgentId>)> {
     Some((buffer.text.clone(), buffer.writer))
 }
 
-/// Checks that agent 7 may run `make(pane)` on its own pane, is refused as
-/// `pane.scroll` on a person's, and may once `pane.scroll` is allowed.
-fn assert_own_panes_only(make: fn(PaneId) -> Command) {
-    let mut h = with_agent_pane();
-    for pane in [P0, P1] {
-        h.run(human(1), enter(pane)).unwrap();
-    }
+/// Checks that agent 7 may run `make(pane)` on its own pane `%1` and is
+/// refused as `pane.scroll` on the person's `%0`, whose cursor stays.
+fn assert_allowed_on_own_pane_only(h: &mut Harness, make: fn(PaneId) -> Command) {
     assert!(h.run(agent(7), make(P1)).is_ok());
     let cursor = h.pane(0).copy.as_ref().map(|c| c.cursor());
     let result = h.run(agent(7), make(P0));
@@ -61,6 +57,16 @@ fn assert_own_panes_only(make: fn(PaneId) -> Command) {
         "{result:?}"
     );
     assert_eq!(h.pane(0).copy.as_ref().map(|c| c.cursor()), cursor);
+}
+
+/// Checks that agent 7 may run `make(pane)` on its own pane, is refused as
+/// `pane.scroll` on a person's, and may once `pane.scroll` is allowed.
+fn assert_own_panes_only(make: fn(PaneId) -> Command) {
+    let mut h = with_agent_pane();
+    for pane in [P0, P1] {
+        h.run(human(1), enter(pane)).unwrap();
+    }
+    assert_allowed_on_own_pane_only(&mut h, make);
     allowing(&mut h, &[CommandKind::ScrollPane]);
     assert!(h.run(agent(7), make(P0)).is_ok());
 }
@@ -164,28 +170,21 @@ fn searchable() -> Harness {
 #[test]
 fn agent_search_allowed_on_own_pane_denied_on_a_persons() {
     let mut h = searchable();
-    assert!(h.run(agent(7), search_x(P1)).is_ok());
-    let cursor = h.pane(0).copy.as_ref().map(|c| c.cursor());
-    let result = h.run(agent(7), search_x(P0));
-    assert_eq!(
-        denied_kind(&result),
-        Some(CommandKind::ScrollPane),
-        "{result:?}"
-    );
-    assert_eq!(h.pane(0).copy.as_ref().map(|c| c.cursor()), cursor);
+    assert_allowed_on_own_pane_only(&mut h, search_x);
     assert!(h.pane(0).last_search.is_none());
+}
+
+/// Checks that agent 7 is refused `cmd` as `kind`.
+fn assert_agent_denied(h: &mut Harness, cmd: Command, kind: CommandKind) {
+    let result = h.run(agent(7), cmd);
+    assert_eq!(denied_kind(&result), Some(kind), "{result:?}");
 }
 
 #[test]
 fn agent_search_of_a_persons_pane_also_needs_pane_read() {
     let mut h = searchable();
     allowing(&mut h, &[CommandKind::ScrollPane]);
-    let result = h.run(agent(7), search_x(P0));
-    assert_eq!(
-        denied_kind(&result),
-        Some(CommandKind::CapturePane),
-        "{result:?}"
-    );
+    assert_agent_denied(&mut h, search_x(P0), CommandKind::CapturePane);
     assert!(h.pane(0).last_search.is_none());
     allowing(&mut h, &[CommandKind::ScrollPane, CommandKind::CapturePane]);
     assert!(h.run(agent(7), search_x(P0)).is_ok());
@@ -195,10 +194,5 @@ fn agent_search_of_a_persons_pane_also_needs_pane_read() {
 fn denying_pane_read_refuses_a_search_on_the_agents_own_pane() {
     let mut h = searchable();
     h.state.config.policy = config_from("[agents]\ndeny = [\"pane.read\"]\n").policy;
-    let result = h.run(agent(7), search_x(P1));
-    assert_eq!(
-        denied_kind(&result),
-        Some(CommandKind::CapturePane),
-        "{result:?}"
-    );
+    assert_agent_denied(&mut h, search_x(P1), CommandKind::CapturePane);
 }

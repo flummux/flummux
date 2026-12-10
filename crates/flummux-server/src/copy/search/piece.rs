@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use flummux_protocol::CellWidth;
 
-use super::SearchText;
+use super::{SearchDirection, SearchText};
 use crate::copy::text::cell_chars;
 use crate::copy::{CopyMode, Pos};
 
@@ -185,16 +185,21 @@ impl Piece {
             .map_or(Pos { line: 0, col: 0 }, |a| a.1)
     }
 
-    /// The first match of `needle` that starts in `from..to`.
-    pub(super) fn first_in(&self, needle: &Needle, from: usize, to: usize) -> Option<usize> {
+    /// The first match of `needle` that starts in `from..to` going
+    /// `direction`: the first going down, the last going up.
+    pub(super) fn match_in(
+        &self,
+        needle: &Needle,
+        from: usize,
+        to: usize,
+        direction: SearchDirection,
+    ) -> Option<usize> {
         let window = self.window(needle, from, to)?;
-        window.find(&needle.text).map(|i| i + from)
-    }
-
-    /// The last match of `needle` that starts in `from..to`.
-    pub(super) fn last_in(&self, needle: &Needle, from: usize, to: usize) -> Option<usize> {
-        let window = self.window(needle, from, to)?;
-        window.rfind(&needle.text).map(|i| i + from)
+        let found = match direction {
+            SearchDirection::Down => window.find(&needle.text),
+            SearchDirection::Up => window.rfind(&needle.text),
+        };
+        found.map(|i| i + from)
     }
 
     /// The text from `from` to where a match starting before `to` ends at

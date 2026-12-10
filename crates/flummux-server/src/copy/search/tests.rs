@@ -69,14 +69,22 @@ fn a_piece_writes_cells_as_a_copy_does() {
     assert_eq!(p.pos_of(kanji + '漢'.len_utf8()), Pos { line: 0, col: 12 });
 }
 
+/// The first and last cells of the first match of `text` on `c`'s first
+/// row.
+fn first_match_cells(c: &CopyMode, text: &str) -> (Pos, Pos) {
+    let needle = needle(text);
+    let p = Piece::build(c, 0..1, 0, 0, needle.fold);
+    let at = p
+        .match_in(&needle, 0, p.len(), SearchDirection::Down)
+        .unwrap();
+    p.cells_of(c, at, &needle)
+}
+
 #[test]
 fn folding_keeps_positions_for_multibyte_letters() {
     let (c, _) = vi_at_top(20, "İx ẞÜber".as_bytes());
-    let needle = needle("über");
-    let p = Piece::build(&c, 0..1, 0, 0, needle.fold);
-    let at = p.first_in(&needle, 0, p.len()).unwrap();
     assert_eq!(
-        p.cells_of(&c, at, &needle),
+        first_match_cells(&c, "über"),
         (Pos { line: 0, col: 4 }, Pos { line: 0, col: 8 })
     );
 }
@@ -100,16 +108,13 @@ fn queries_find_first_last_and_all_in_a_range() {
     let (c, _) = vi_at_top(20, b"aaa ab aa");
     let aa = needle("aa");
     let p = Piece::build(&c, 0..1, 0, 0, false);
-    assert_eq!(p.first_in(&aa, 1, p.len()), Some(1));
-    assert_eq!(p.last_in(&aa, 0, 7), Some(1));
-    assert_eq!(p.last_in(&aa, 0, p.len()), Some(7));
+    assert_eq!(p.match_in(&aa, 1, p.len(), SearchDirection::Down), Some(1));
+    assert_eq!(p.match_in(&aa, 0, 7, SearchDirection::Up), Some(1));
+    assert_eq!(p.match_in(&aa, 0, p.len(), SearchDirection::Up), Some(7));
     assert_eq!(p.all(&aa).collect::<Vec<_>>(), [0, 7]);
     let wide = vi_at_top(20, "x漢字".as_bytes()).0;
-    let n = needle("字");
-    let q = Piece::build(&wide, 0..1, 0, 0, false);
-    let at = q.first_in(&n, 0, q.len()).unwrap();
     assert_eq!(
-        q.cells_of(&wide, at, &n),
+        first_match_cells(&wide, "字"),
         (Pos { line: 0, col: 3 }, Pos { line: 0, col: 5 })
     );
 }
@@ -318,16 +323,26 @@ fn a_jump_off_screen_puts_the_line_a_quarter_above_the_bottom() {
     assert_eq!(c.top(), top, "a match on screen does not move the view");
 }
 
+/// Limits under which each search command scans one piece only.
+const TIGHT: SearchLimits = SearchLimits {
+    wrap: true,
+    budget: 1,
+};
+
+/// A 4-row vi copy, 20 columns wide, of `lines` lines of `x` then `needle`.
+fn needle_after(lines: usize) -> (CopyMode, Ctx<'static>) {
+    let mut output = "x\r\n".repeat(lines);
+    output.push_str("needle");
+    (
+        copy_of(20, 4, 1000, output.as_bytes()),
+        ctx(4, ModeKeys::Vi),
+    )
+}
+
 #[test]
 fn a_stopped_search_resumes_only_where_it_stopped() {
-    let mut output = "x\r\n".repeat(100);
-    output.push_str("needle");
-    let mut c = copy_of(20, 4, 1000, output.as_bytes());
-    let vi = ctx(4, ModeKeys::Vi);
-    let tight = SearchLimits {
-        wrap: true,
-        budget: 1,
-    };
+    let (mut c, vi) = needle_after(100);
+    let tight = TIGHT;
     let new = run("needle", SearchDirection::Down);
     let again = SearchRun {
         repeat: true,
@@ -366,14 +381,8 @@ fn a_stopped_search_resumes_only_where_it_stopped() {
 
 #[test]
 fn a_count_spends_one_budget() {
-    let mut output = "x\r\n".repeat(200);
-    output.push_str("needle");
-    let mut c = copy_of(20, 4, 1000, output.as_bytes());
-    let vi = ctx(4, ModeKeys::Vi);
-    let tight = SearchLimits {
-        wrap: true,
-        budget: 1,
-    };
+    let (mut c, vi) = needle_after(200);
+    let tight = TIGHT;
     c.motion(Motion::HistoryTop, &vi);
     let many = SearchRun {
         count: 65_535,

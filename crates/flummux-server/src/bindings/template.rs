@@ -43,7 +43,10 @@ impl Template {
                 }
             })?;
             let leaves = binding.leaves();
-            if let Some(reason) = leaves.iter().find_map(|leaf| leaf.needs_an_argument().err()) {
+            if let Some(reason) = leaves
+                .iter()
+                .find_map(|leaf| leaf.needs_an_argument().err())
+            {
                 return Err(CommandLineError::BadTemplate {
                     template: text.to_owned(),
                     reason: Box::new(reason),

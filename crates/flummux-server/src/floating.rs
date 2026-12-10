@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
-use crate::keys::{InputAction, Key, encode_key};
 use crate::copy::SearchDirection;
+use crate::keys::{InputAction, Key, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, full_panel, lay_out};

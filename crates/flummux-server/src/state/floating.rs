@@ -113,18 +113,22 @@ impl State {
             {
                 tracing::debug!(%client, %err, "no row for a box that cannot show");
             }
+            let entered = match (ending, &float.entry) {
+                (Ending::Entered, Some(entry)) => Some(entry.text()),
+                _ => None,
+            };
             match float.opener {
                 Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
                 Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
                 Opener::Rename(renaming) => {
-                    if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
-                        self.rename_entered(client, renaming, entry.text());
+                    if let Some(text) = entered {
+                        self.rename_entered(client, renaming, text);
                     }
                 }
                 Opener::Tree => self.tree_ended(client, ending),
                 Opener::Search(searching) => {
-                    if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
-                        self.search_entered(client, searching, entry.text());
+                    if let Some(text) = entered {
+                        self.search_entered(client, searching, text);
                     }
                 }
             }

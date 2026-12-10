@@ -119,10 +119,7 @@ impl Scan {
         } else {
             (own.start, cut.min(own.end))
         };
-        match self.direction {
-            SearchDirection::Down => piece.first_in(needle, from, to),
-            SearchDirection::Up => piece.last_in(needle, from, to),
-        }
+        piece.match_in(needle, from, to, self.direction)
     }
 }
 

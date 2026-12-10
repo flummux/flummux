@@ -105,10 +105,11 @@ impl CopyBinding {
     pub(crate) fn prompt(&self, pane: PaneId) -> Option<Searching> {
         match *self {
             CopyBinding::Search {
-                search: SearchBinding::New {
-                    text: None,
-                    direction,
-                },
+                search:
+                    SearchBinding::New {
+                        text: None,
+                        direction,
+                    },
                 count,
             } => Some(Searching {
                 pane,
@@ -140,7 +141,10 @@ mod tests {
             },
             count: 2,
         };
-        assert_eq!(asking.command(Requester::Attached(ClientId(1)), PaneId(4)), None);
+        assert_eq!(
+            asking.command(Requester::Attached(ClientId(1)), PaneId(4)),
+            None
+        );
         assert_eq!(
             asking.prompt(PaneId(4)),
             Some(Searching {

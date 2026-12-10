@@ -7,8 +7,8 @@ use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, PaneId, human, 
 use super::super::prompt::tests::{NO_TITLES, titles};
 use super::tests::{act, acts, drawn, enter};
 use crate::command::CommandError;
-use crate::model::ClientId;
 use crate::copy::{CopySearch, SearchDirection, SearchText};
+use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::testing::config_from;
 
@@ -143,7 +143,8 @@ const VI: &str = "[options]\nmode-keys = \"vi\"\n";
 /// Client 1 viewing `%0` after it printed `output`, with vi keys, put in
 /// copy mode by its keys and moved to the top.
 fn vi_at_top(output: &[u8]) -> (Harness, OutboxReceiver) {
-    let (mut h, rx) = Harness::viewing_configured(config_from(VI), INPUT_BACKLOG, Size::new(80, 24));
+    let (mut h, rx) =
+        Harness::viewing_configured(config_from(VI), INPUT_BACKLOG, Size::new(80, 24));
     h.state.pane_output(P0, output);
     h.input(1, b"\x02[");
     acts(&mut h, P0, &["history-top"]);
@@ -194,7 +195,11 @@ fn keys_after_enter_in_a_search_burst_are_swallowed() {
     let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
     h.typed(0);
     h.input(1, b"/one\rnn\x02c");
-    assert_eq!(cursor(&h), (1, 4), "one search, the n after Enter swallowed");
+    assert_eq!(
+        cursor(&h),
+        (1, 4),
+        "one search, the n after Enter swallowed"
+    );
     assert_eq!(h.session(0).windows.len(), 1, "no binding ran");
     assert!(h.typed(0).is_empty(), "nothing reached the pane");
 }

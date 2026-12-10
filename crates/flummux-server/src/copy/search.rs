@@ -38,7 +38,7 @@ impl SearchDirection {
     }
 }
 
-/// The text a search looks for: 1 to [`MAX_SEARCH_BYTES`] bytes with no
+/// The text a search looks for: 1 to 256 bytes with no
 /// control character, matched character for character.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchText(String);

@@ -447,9 +447,8 @@ fn copy_mode_tables_have_defaults_the_user_can_override_and_unbind() {
 #[test]
 fn copy_mode_tables_bind_the_search_keys() {
     let specs = parse("").unwrap().bindings().unwrap();
-    let command = |table: &Table, key: &str| {
-        bound_in(&specs, table, key).and_then(|s| s.command.clone())
-    };
+    let command =
+        |table: &Table, key: &str| bound_in(&specs, table, key).and_then(|s| s.command.clone());
     for (table, keys) in [
         (Table::CopyModeVi, ["/", "?", "n", "N"]),
         (Table::CopyMode, ["C-s", "C-r", "n", "N"]),
