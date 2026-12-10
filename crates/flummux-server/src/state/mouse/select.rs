@@ -25,8 +25,11 @@ const EDGE_SCROLL_EVERY: Duration = Duration::from_millis(50);
 
 impl State {
     /// What a press in `pane`, drawn at `rect`, grabs. The program takes it
-    /// if it asked for the mouse and its pane is not in copy mode: it hears
-    /// the press now and the rest of the gesture later. Otherwise copy mode
+    /// if it asked for the mouse, its pane is not in copy mode and its
+    /// report reached the pane: it hears the press now and the rest of the
+    /// gesture later. A press whose report could not be encoded or that
+    /// the input queue refused grabs nothing, which ends the grab it
+    /// replaces. Otherwise copy mode
     /// takes a left press: a single click grabs its cell, to select from it
     /// once a drag begins, while the second or third press of a double or
     /// triple click enters copy mode, selects the word or line at once,
@@ -47,7 +50,9 @@ impl State {
                 .is_some_and(|modes| modes.mouse != MouseReport::Off);
         if program {
             self.set_clicks(client, None);
-            self.forward_mouse(client, focus, pane, event);
+            if !self.forward_mouse(client, focus, pane, event) {
+                return None;
+            }
             let buttons = Buttons::default().with(button);
             return Some(Grab::Program { pane, buttons });
         }

@@ -76,8 +76,8 @@ fn within(rect: Rect, event: &MouseEvent) -> Option<(u16, u16)> {
 
 /// The grab a press of `button` leaves, given the grab `held` once the
 /// press made `pressed`: the press's button joins the grab of a program
-/// that heard the press, on the pane it was already held on; any other
-/// press replaces the grab.
+/// that heard the press (its report reached the pane), on the pane it was
+/// already held on; any other press replaces the grab.
 fn joined(held: Option<Grab>, pressed: Option<Grab>, button: Button) -> Option<Grab> {
     match (held, pressed) {
         (Some(Grab::Program { pane, buttons }), Some(Grab::Program { pane: on, .. }))
@@ -267,7 +267,9 @@ impl State {
         };
         self.set_grab(client, rest);
         match grab {
-            Grab::Program { pane, .. } => self.send_mouse(client, focus, pane, event),
+            Grab::Program { pane, .. } => {
+                self.send_mouse(client, focus, pane, event);
+            }
             Grab::Select(selecting) => self.release_select(client, focus, selecting),
             Grab::Border { .. } => {}
         }
@@ -314,7 +316,9 @@ impl State {
     fn mouse_drag(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
         match self.held_grab(client, button) {
             Some(Grab::Border { pane, axis }) => self.drag_border(client, focus, pane, axis, event),
-            Some(Grab::Program { pane, .. }) => self.forward_mouse(client, focus, pane, event),
+            Some(Grab::Program { pane, .. }) => {
+                self.forward_mouse(client, focus, pane, event);
+            }
             Some(Grab::Select(selecting)) => self.drag_select(client, focus, selecting, event),
             None => {}
         }
@@ -407,30 +411,41 @@ impl State {
 
     /// Tells the program in `pane` about `event`, if it asked for events of
     /// that kind and its pane is not in copy mode, with the pointer placed
-    /// inside the pane. A pane that is no longer on show ends the grab on
-    /// it.
-    fn forward_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
-        if !self.in_copy_mode(pane) {
-            self.send_mouse(client, focus, pane, event);
-        }
+    /// inside the pane, and says whether its report reached the pane. A
+    /// pane that is no longer on show ends the grab on it.
+    fn forward_mouse(
+        &mut self,
+        client: ClientId,
+        focus: Focus,
+        pane: PaneId,
+        event: MouseEvent,
+    ) -> bool {
+        !self.in_copy_mode(pane) && self.send_mouse(client, focus, pane, event)
     }
 
     /// Tells the program in `pane` about `event` as [`Self::forward_mouse`]
     /// does, also when its pane is in copy mode: for the release of a press
-    /// the program heard.
-    fn send_mouse(&mut self, client: ClientId, focus: Focus, pane: PaneId, event: MouseEvent) {
+    /// the program heard. Says whether the report was encoded and the
+    /// pane's input queue took it.
+    fn send_mouse(
+        &mut self,
+        client: ClientId,
+        focus: Focus,
+        pane: PaneId,
+        event: MouseEvent,
+    ) -> bool {
         let Some(rect) = self.shown_rect(focus, pane) else {
             self.set_grab(client, None);
-            return;
+            return false;
         };
         let Some(modes) = self.pane_input_modes(pane) else {
-            return;
+            return false;
         };
         let Some(at) = within(rect, &event) else {
-            return;
+            return false;
         };
         let Some(bytes) = encode_mouse(&event, at, modes) else {
-            return;
+            return false;
         };
         self.mouse_command(
             client,
@@ -439,7 +454,7 @@ impl State {
                 bytes,
                 typed: false,
             },
-        );
+        )
     }
 
     /// Where `pane` is drawn in the window `focus` names, if it is on show
@@ -451,13 +466,19 @@ impl State {
             .find_map(|(id, rect)| (id == pane).then_some(rect))
     }
 
-    fn mouse_command(&mut self, client: ClientId, command: Command) {
+    /// Runs `command` for `client`'s mouse, logging a refusal or failure,
+    /// and says whether it ran.
+    fn mouse_command(&mut self, client: ClientId, command: Command) -> bool {
         match self.dispatch(&Actor::Human { client }, command) {
-            Ok(_) => {}
+            Ok(_) => true,
             Err(err @ (CommandError::Denied(_) | CommandError::PaneDead(_))) => {
                 tracing::debug!(%client, "mouse action refused: {err}");
+                false
             }
-            Err(err) => tracing::warn!(%client, "mouse action failed: {err}"),
+            Err(err) => {
+                tracing::warn!(%client, "mouse action failed: {err}");
+                false
+            }
         }
     }
 }
