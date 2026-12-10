@@ -621,20 +621,26 @@ fn the_match_landed_on_is_drawn_over_a_match_after_it() {
     assert_eq!(drawn(&c, 12, 3)[0], "MMCCCMM.....");
 }
 
-#[test]
-fn coloured_blank_rows_spend_the_budget_by_their_cells() {
-    let blank_row = format!("\x1b[44m{}\x1b[0m\r\n", " ".repeat(20));
-    let mut output = blank_row.repeat(200);
-    output.push_str("needle");
+/// How a search down for `needle` from the top of a 4-row vi copy, 20
+/// columns wide, of `output` ends with `budget` and no wrap.
+fn needle_with_budget(output: &str, budget: usize) -> SearchEnd {
     let mut c = copy_of(20, 4, 1000, output.as_bytes());
     let vi = ctx(4, ModeKeys::Vi);
     c.motion(Motion::HistoryTop, &vi);
     let limits = SearchLimits {
         wrap: false,
-        budget: 300,
+        budget,
     };
+    c.search(&run("needle", SearchDirection::Down), &vi, limits)
+}
+
+#[test]
+fn coloured_blank_rows_spend_the_budget_by_their_cells() {
+    let blank_row = format!("\x1b[44m{}\x1b[0m\r\n", " ".repeat(20));
+    let mut output = blank_row.repeat(200);
+    output.push_str("needle");
     assert_eq!(
-        c.search(&run("needle", SearchDirection::Down), &vi, limits),
+        needle_with_budget(&output, 300),
         SearchEnd::Stopped,
         "64 rows of 20 coloured blanks cost 1,280, though their text is 64 bytes"
     );
@@ -676,15 +682,8 @@ fn text_built_past_a_piece_spends_the_budget() {
     output.push_str(&marked_row());
     output.push_str(&"\r\nx".repeat(30));
     output.push_str("\r\nneedle");
-    let mut c = copy_of(20, 4, 1000, output.as_bytes());
-    let vi = ctx(4, ModeKeys::Vi);
-    c.motion(Motion::HistoryTop, &vi);
-    let limits = SearchLimits {
-        wrap: false,
-        budget: 600,
-    };
     assert_eq!(
-        c.search(&run("needle", SearchDirection::Down), &vi, limits),
+        needle_with_budget(&output, 600),
         SearchEnd::Stopped,
         "rows 0..64 and the 660 bytes of row 64 built for the tail cost more than 600"
     );
