@@ -645,12 +645,26 @@ pub(crate) struct Placement {
     pub(crate) offset: (u16, u16),
     /// The row of the frame its status bar takes, if it has one.
     pub(crate) bar: Option<u16>,
+    /// The window the frame shows, the session's active window when it was
+    /// composed; `None` in the placement of no frame, before the client
+    /// takes its first.
+    pub(crate) window: Option<WindowId>,
+}
+
+impl Placement {
+    /// Whether an event placed with this frame can be hit-tested against
+    /// `window`: the frame shows it, or the client has taken no frame yet.
+    pub(crate) fn places_on(self, window: WindowId) -> bool {
+        self.window.is_none_or(|shown| shown == window)
+    }
 }
 
 /// How a client's frames lay out the window they show. A frame handed to
 /// the outbox is not on the client's screen until the client takes it, and
 /// one replaced before that never is, so a mouse event is placed as the
-/// frame taken last lays the window out.
+/// frame taken last lays the window out, and dropped when that frame shows
+/// another window than the one on show, unless it is the release of a held
+/// button, which picks no target by where it lands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FrameOffsets {
     /// The placement of the last frame the client took.
@@ -830,5 +844,16 @@ mod tests {
     #[test]
     fn window_id_displays_with_at_prefix() {
         assert_eq!(WindowId(2).to_string(), "@2");
+    }
+
+    #[test]
+    fn a_placement_places_on_the_window_its_frame_shows_or_on_any_before_a_frame() {
+        assert!(Placement::default().places_on(WindowId(3)));
+        let shown = Placement {
+            window: Some(WindowId(1)),
+            ..Placement::default()
+        };
+        assert!(shown.places_on(WindowId(1)));
+        assert!(!shown.places_on(WindowId(0)));
     }
 }

@@ -604,7 +604,7 @@ fn a_drag_below_a_pane_panned_out_of_sight_scrolls_down() {
     h.human_selects(1);
     h.state.render_dirty();
     drain(&mut two);
-    let (_, seen) = h.state.client_view(ClientId(2));
+    let seen = seen_by_2(&h);
     assert_eq!(seen, 14..24, "%0 is rows 0 to 11: none of it is shown");
     let before = offset(&h);
     h.state.mouse(ClientId(2), at(DRAG, 0, 0));
@@ -620,6 +620,16 @@ fn client_2_resized(h: &mut Harness, two: &mut OutboxReceiver, size: Size) {
     drain(two);
 }
 
+/// The window rows client 2's terminal shows, as the frame it took last
+/// lays out the window on show.
+fn seen_by_2(h: &Harness) -> std::ops::Range<u16> {
+    let window = h.state.focus(ClientId(2)).unwrap().window;
+    match h.state.client_view(ClientId(2), window) {
+        super::ClientView::Current(_, seen) => seen,
+        stale @ super::ClientView::Stale(_) => panic!("{stale:?}"),
+    }
+}
+
 /// `%0`'s copy-mode cursor row in its view.
 fn cursor_row(h: &Harness) -> usize {
     let copy = h.pane(0).copy.as_ref().unwrap();
@@ -631,7 +641,7 @@ fn a_view_grown_past_the_pointer_stops_the_edge_scroll_and_keeps_the_selection()
     let (mut h, mut two, row) = panned_drag(3, 2, 9);
     assert_eq!(row, 10);
     client_2_resized(&mut h, &mut two, Size::new(80, 24));
-    let (_, seen) = h.state.client_view(ClientId(2));
+    let seen = seen_by_2(&h);
     assert_eq!(seen, 0..24, "the whole pane is shown: row 9 is inside it");
     later(&mut h, 50);
     assert_eq!(cursor_row(&h), 10, "the pointer is at no edge");
@@ -646,7 +656,7 @@ fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
     let (mut h, mut two, row) = panned_drag(30, 5, 0);
     assert_eq!(row, 13);
     client_2_resized(&mut h, &mut two, Size::new(80, 12));
-    let (_, seen) = h.state.client_view(ClientId(2));
+    let seen = seen_by_2(&h);
     assert_eq!(
         seen,
         0..12,
@@ -660,3 +670,4 @@ fn a_view_that_changes_with_the_pointer_still_on_its_edge_keeps_scrolling() {
 
 mod buttons;
 mod endings;
+mod other_window;
