@@ -434,4 +434,57 @@ mod tests {
         assert_eq!(h.run(agent(7), numbers).ok(), Some(Outcome::MessageShown));
         assert!(numbers_up(&h));
     }
+
+    /// Client 1 viewing `%0` and the active `%1` side by side under the
+    /// `[options]` line `options` with the bar off, `%1` in copy mode entered
+    /// with `prefix [`, and the pane numbers up, opened with `prefix q`.
+    fn numbered_over_copy_mode(options: &str) -> Harness {
+        let mut config = config_from(&format!("[options]\n{options}\n"));
+        config.status.position = None;
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        h.split(0, Axis::LeftRight, false);
+        h.human_selects(1);
+        h.settle();
+        h.input(1, b"\x02[");
+        assert!(in_copy_mode(&h, 1));
+        h.input(1, b"\x02q");
+        assert!(numbers_up(&h));
+        h
+    }
+
+    fn in_copy_mode(h: &Harness, pane: u32) -> bool {
+        h.pane(pane).copy.is_some()
+    }
+
+    #[test]
+    fn a_digit_picks_a_pane_while_the_active_one_is_in_copy_mode() {
+        for keys in ["vi", "emacs"] {
+            let mut h = numbered_over_copy_mode(&format!("mode-keys = \"{keys}\""));
+            h.input(1, b"0");
+            assert!(!numbers_up(&h), "{keys}");
+            assert_eq!(active(&h), P0, "{keys}");
+            assert!(in_copy_mode(&h, 1), "{keys}");
+            assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+            assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
+        }
+    }
+
+    #[test]
+    fn the_key_that_closes_the_numbers_does_nothing_in_copy_mode() {
+        for (keys, closing) in [("vi", b"q"), ("emacs", b"x")] {
+            let mut h = numbered_over_copy_mode(&format!("mode-keys = \"{keys}\""));
+            let cursor = h.pane(1).copy.as_ref().unwrap().cursor();
+            h.input(1, closing);
+            assert!(!numbers_up(&h), "{keys}");
+            assert!(
+                in_copy_mode(&h, 1),
+                "the key only took the numbers down ({keys})"
+            );
+            assert_eq!(h.pane(1).copy.as_ref().unwrap().cursor(), cursor, "{keys}");
+            assert_eq!(active(&h), P1, "{keys}");
+            assert_eq!(h.typed(1), Vec::<Vec<u8>>::new(), "{keys}");
+            h.input(1, b"q");
+            assert!(!in_copy_mode(&h, 1), "copy mode reads keys again ({keys})");
+        }
+    }
 }
