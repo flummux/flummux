@@ -33,7 +33,7 @@ impl State {
             SearchDirection::Down => "Search down",
             SearchDirection::Up => "Search up",
         };
-        let entry = LineEntry::new("", MAX_SEARCH_BYTES);
+        let entry = LineEntry::for_search(MAX_SEARCH_BYTES);
         let float = Float::taking_line(title, Some(FOOTER), entry, Opener::Search(searching));
         self.open_float(client, float);
         Ok(())

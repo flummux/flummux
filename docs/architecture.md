@@ -529,7 +529,10 @@ The third kind of box takes a line of text: the rename prompt, opened by
 run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
 search-forward` or `search-backward` with no pattern, run from a key) is a
 second user of the same box (`Opener::Search`), which starts empty and runs
-the search as the person on Enter. It is typed into at once: it has no
+the search as the person on Enter. A name takes no hidden character (a
+control, bidi formatting or zero-width character); a search takes every
+character a copy's text can hold, so a zero-width joiner typed into it is
+searched for, and the box shows each hidden one as U+FFFD. It is typed into at once: it has no
 answer guard, since it takes no key a person was already typing, and what
 reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and

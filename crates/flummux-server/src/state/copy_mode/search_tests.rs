@@ -191,6 +191,21 @@ fn question_mark_searches_up_and_emacs_keys_do_the_same() {
 }
 
 #[test]
+fn the_prompt_keeps_every_character_a_copy_can_hold() {
+    let (mut h, _rx) = vi_at_top("ab a\u{200d}b".as_bytes());
+    h.input(1, "/a\u{200d}".as_bytes());
+    let float = &h.state.floats_on(ClientId(1))[0];
+    assert_eq!(
+        float.content.body, "a\u{fffd}",
+        "shown marked, as a hidden character is"
+    );
+    h.input(1, b"b\r");
+    let last = h.pane(0).last_search.as_ref().map(|l| l.text.as_str());
+    assert_eq!(last, Some("a\u{200d}b"));
+    assert_eq!(cursor(&h), (0, 3), "not the `ab` at column 0");
+}
+
+#[test]
 fn keys_after_enter_in_a_search_burst_are_swallowed() {
     let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
     h.typed(0);
