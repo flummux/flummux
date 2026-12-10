@@ -6,7 +6,7 @@ use std::time::Duration;
 use flummux_protocol::ServerMessage;
 
 use super::super::harness::{
-    Command, Harness, P0, P1, PaneId, WindowId, drain, human, past_the_buffer_limit,
+    Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
     respawn_restarted, row_message, side_by_side,
 };
 use crate::copy::CopyAction;
@@ -178,6 +178,37 @@ fn in_copy_mode_a_drag_selects_even_when_the_program_asked() {
     drag(&mut h, (41, 0), &[(44, 0)]);
     assert_eq!(newest(&h).as_deref(), Some("abc"));
     assert_eq!(h.typed(1), nothing());
+}
+
+#[test]
+fn a_plain_click_in_copy_mode_leaves_it_and_its_selection_as_they_were() {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world");
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "begin-selection")).unwrap();
+    h.run(human(1), act(P0, "next-word")).unwrap();
+    let state = |h: &Harness| {
+        let copy = h.pane(0).copy.as_ref().unwrap();
+        (copy.selection(), copy.cursor())
+    };
+    let before = state(&h);
+    assert!(before.0.is_some());
+    mouse(&mut h, PRESS, 8, 0);
+    mouse(&mut h, RELEASE, 8, 0);
+    assert!(copying(&h, 0));
+    assert_eq!(state(&h), before);
+    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_panned_client_selects_the_cells_under_its_pointer() {
+    let (mut h, _outboxes) = panned();
+    h.state.pane_output(P1, b"abcdefgh");
+    let client = ClientId(2);
+    h.state.mouse(client, at(PRESS, 1, 0));
+    h.state.mouse(client, at(DRAG, 4, 0));
+    h.state.mouse(client, at(RELEASE, 4, 0));
+    assert_eq!(newest(&h).as_deref(), Some("abc"), "columns 41 to 43");
 }
 
 /// `%0` showing `hello world` beside `%1`, the left button pressed on its
