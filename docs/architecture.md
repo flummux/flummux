@@ -425,9 +425,13 @@ a target. A press, the wheel, a move, and a drag or a release of a button
 the client's grab does not belong to, are dropped wherever they land, the
 bar's row included: hit-tested against nothing, they focus nothing, reach no
 program and end the client's run of clicks. A drag of a button the grab
-belongs to is dropped too and leaves the grab as it was: a program misses
+belongs to is dropped too and leaves the grab in place: a program misses
 one motion report rather than hear a stale position, and a selection or a
-border does not move. The release of such a button completes the grab as
+border does not move. Nor does a selecting drag's edge scroll go on: an
+event dropped this way, or a step of its timer that finds the frame taken
+last showing another window, stops it, as the saved pointer cannot be
+placed, and only a drag report placed with a frame of the window on show
+starts it again. The release of such a button completes the grab as
 usual, since it picks no target by where it lands: a program whose pane is
 still on show (a `break-pane` that follows focus moved it to the new
 window, say) hears it placed inside its pane as a release off the pane is,

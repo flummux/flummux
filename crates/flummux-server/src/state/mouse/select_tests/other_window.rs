@@ -4,7 +4,7 @@
 
 use flummux_protocol::Size;
 
-use super::{DRAG, PRESS, RELEASE, buffers, mouse, newest, nothing, wants_mouse};
+use super::{DRAG, PRESS, RELEASE, buffers, later, mouse, newest, nothing, offset, wants_mouse};
 use crate::command::{Axis, Command, WindowTarget};
 use crate::keys::{Button, MouseKind};
 use crate::model::{Clicks, ClientId, Grab, PaneId, SessionId, WindowId};
@@ -216,4 +216,56 @@ fn a_border_drag_cut_off_by_a_window_switch_drops_its_drag_and_ends_with_its_rel
         [b"\x1b[<2;10;6M".to_vec()],
         "no border drag left behind ignores the press"
     );
+}
+
+/// Client 1 presses on row 10 of `%0`, which has 60 lines printed, and
+/// drags to its top row, which scrolls a line up and arms the edge
+/// scroll; client 2 then breaks `%0` out into a new window, and client
+/// 1's drag back to row 10 is dropped.
+fn edge_scroll_cut_off_by_break_pane() -> (Harness, [OutboxReceiver; 2]) {
+    let (mut h, outboxes) = frame_taken(&[]);
+    h.print_lines(0, 60);
+    mouse(&mut h, PRESS, 0, 10);
+    mouse(&mut h, DRAG, 0, 0);
+    assert_eq!(offset(&h), 1);
+    assert!(h.state.mouse_deadline().is_some());
+    switched_by_client_2(&mut h, break_out(P0));
+    mouse(&mut h, DRAG, 0, 10);
+    (h, outboxes)
+}
+
+/// What client 1's release copies after [`edge_scroll_cut_off_by_break_pane`],
+/// with the clock moved on `ms` milliseconds first.
+fn released_after(ms: u64) -> String {
+    let (mut h, _outboxes) = edge_scroll_cut_off_by_break_pane();
+    later(&mut h, ms);
+    assert_eq!(offset(&h), 1, "the edge scroll scrolled nothing more");
+    assert_eq!(h.state.mouse_deadline(), None);
+    assert!(matches!(gesture(&h).0, Some(Grab::Select(_))));
+    mouse(&mut h, RELEASE, 0, 10);
+    assert_eq!(gesture(&h), (None, None));
+    newest(&h).unwrap()
+}
+
+#[test]
+fn a_stale_frame_stops_the_edge_scroll_and_the_release_copies_the_selection_as_it_stood() {
+    let text = released_after(50);
+    assert_eq!(text, released_after(0), "the timer moved nothing");
+    assert_eq!(
+        text.lines().count(),
+        11,
+        "two lines fewer than two more steps copy: {text:?}"
+    );
+}
+
+#[test]
+fn the_edge_scroll_resumes_with_a_drag_once_the_new_frame_is_taken() {
+    let (mut h, [mut one, _two]) = edge_scroll_cut_off_by_break_pane();
+    drain(&mut one);
+    later(&mut h, 50);
+    assert_eq!(offset(&h), 1, "the saved pointer is not placed again");
+    mouse(&mut h, DRAG, 0, 0);
+    assert_eq!(offset(&h), 2, "a fresh report on the edge scrolls");
+    later(&mut h, 50);
+    assert_eq!(offset(&h), 3, "and so does the timer again");
 }

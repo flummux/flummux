@@ -17,8 +17,21 @@ use super::State;
 use crate::command::{Actor, Axis, Command, CommandError, Direction, PaneTarget};
 use crate::keys::{Button, Key, KeyCode, Mods, MouseEvent, MouseKind, encode_key, encode_mouse};
 use crate::layout::Rect;
-use crate::model::{ClientId, Focus, Grab, PaneId, Placement, Window};
+use crate::model::{ClientId, Focus, Grab, PaneId, Placement, Window, WindowId};
 use crate::screen::MouseReport;
+
+/// How the frame a client took last lays out the window on show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ClientView {
+    /// The frame shows the window on show, or the client has taken no
+    /// frame yet: how it lays the window out, and the window rows the
+    /// client's terminal shows.
+    Current(Placement, Range<u16>),
+    /// The frame shows another window: its placement places nothing that
+    /// is hit-tested or decides an edge, only the release that ends a
+    /// grab, which picks no target by where it lands.
+    Stale(Placement),
+}
 
 /// What is under a pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,11 +149,11 @@ impl State {
     /// client's events are placed with no offset and no bar. An event placed
     /// with a frame that shows another window than the session's active one
     /// (another client switched it while the client's frame of the new one
-    /// waited) is dropped, and ends the client's run of clicks, unless it is
-    /// the release of a button the client's grab belongs to: that ends the
-    /// grab as usual, a program's release placed inside its pane, as one
-    /// off the pane is. A failure is
-    /// logged, as a pointer that misses has no one to tell, except a failed
+    /// waited) is dropped, ends the client's run of clicks and stops the
+    /// edge scroll of its selecting drag, unless it is the release of a
+    /// button the client's grab belongs to: that ends the grab as usual, a
+    /// program's release placed inside its pane, as one off the pane is. A
+    /// failure is logged, as a pointer that misses has no one to tell, except a failed
     /// copy, which is shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
@@ -152,14 +165,18 @@ impl State {
         let Some(focus) = self.focus(client) else {
             return;
         };
-        let (placement, _) = self.client_view(client);
-        if !placement.places_on(focus.window) && !self.completes_grab(client, event) {
-            tracing::debug!(%client, "mouse event placed with a frame of another window dropped");
-            if let Some(entry) = self.clients.get_mut(&client) {
-                entry.clicks = None;
+        let placement = match self.client_view(client, focus.window) {
+            ClientView::Current(placement, _) => placement,
+            ClientView::Stale(placement) if self.completes_grab(client, event) => placement,
+            ClientView::Stale(_) => {
+                tracing::debug!(%client, "mouse event placed with a frame of another window dropped");
+                if let Some(entry) = self.clients.get_mut(&client) {
+                    entry.clicks = None;
+                }
+                self.stop_edge_scroll(client);
+                return;
             }
-            return;
-        }
+        };
         if self.on_bar(client, event, placement.bar) {
             return;
         }
@@ -175,18 +192,22 @@ impl State {
         }
     }
 
-    /// How the frame `client` took last lays out the window, and the window
-    /// rows its terminal shows: from the frame's first row, as many as the
-    /// terminal has less the status bar's.
-    fn client_view(&self, client: ClientId) -> (Placement, Range<u16>) {
+    /// How the frame `client` took last lays out `window`, the window on
+    /// show to it, and the window rows its terminal shows: from the frame's
+    /// first row, as many as the terminal has less the status bar's.
+    /// [`ClientView::Stale`] when that frame shows another window.
+    fn client_view(&self, client: ClientId, window: WindowId) -> ClientView {
         let Some(entry) = self.clients.get(&client) else {
-            return (Placement::default(), 0..0);
+            return ClientView::Current(Placement::default(), 0..0);
         };
         let placement = entry.offsets.shown(entry.tx.frame_waiting());
+        if !placement.places_on(window) {
+            return ClientView::Stale(placement);
+        }
         let bar = u16::from(placement.bar.is_some());
         let rows = entry.size.rows.saturating_sub(bar);
         let top = placement.offset.1;
-        (placement, top..top.saturating_add(rows))
+        ClientView::Current(placement, top..top.saturating_add(rows))
     }
 
     /// Whether `event` is a press, a move or the wheel on the row `bar` of
