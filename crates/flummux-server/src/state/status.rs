@@ -37,20 +37,18 @@ pub(super) struct StatusState {
     pub(super) running: HashMap<RunId, Run>,
     /// The identity of the next run started.
     next_run: u64,
-    /// The `#(command)`s the latest tick could not start because
-    /// [`MAX_STATUS_COMMANDS`] runs went on, in the order the formats name
-    /// them. Each starts once a run ends and frees a place.
-    pub(super) deferred: Vec<String>,
+    /// The `#(command)`s owed a run, in the order the formats name them:
+    /// each tick marks every configured command that has no shown run going
+    /// on, and [`State::start_status_commands`] starts them.
+    pub(super) owed: Vec<String>,
 }
 
 impl StatusState {
-    /// Forgets the outputs, and the deferred starts, of every command not in
-    /// `commands`. Their runs still going stay counted until they end, and
-    /// their lines are ignored even if a later reload names the command
-    /// again.
+    /// Forgets the outputs of every command not in `commands`. Their runs
+    /// still going stay counted until they end, and their lines are ignored
+    /// even if a later reload names the command again.
     pub(super) fn keep_only(&mut self, commands: &[String]) {
         self.outputs.retain(|command, _| commands.contains(command));
-        self.deferred.retain(|command| commands.contains(command));
         for run in self.running.values_mut() {
             run.shows &= commands.contains(&run.command);
         }
@@ -209,11 +207,10 @@ impl State {
         }
     }
 
-    /// Ticks the status bar if its tick is due: reads the local time,
-    /// starts a run of each `#(command)` that is not running while fewer
-    /// than [`MAX_STATUS_COMMANDS`] runs go on, defers the rest until runs
-    /// end, and sets the next tick `status-interval` from now, or none when
-    /// the interval is 0.
+    /// Ticks the status bar if its tick is due: reads the local time, owes a
+    /// run to each `#(command)` with no shown run going on and starts those
+    /// that may start, and sets the next tick `status-interval` from now, or
+    /// none when the interval is 0.
     pub(crate) fn status_tick(&mut self) {
         let now = self.now();
         if self.status_due(now).is_none_or(|due| due > now) {
@@ -224,7 +221,7 @@ impl State {
             None => Timer::Idle,
         };
         self.effects.push(Effect::Status(StatusWork::ReadClock));
-        self.status.deferred = self
+        self.status.owed = self
             .config
             .status
             .commands
@@ -232,7 +229,7 @@ impl State {
             .filter(|command| !self.status.runs(command, true))
             .cloned()
             .collect();
-        self.start_deferred();
+        self.start_status_commands();
     }
 
     /// Whether the bar is on and a client is attached, so that the bar is
@@ -245,18 +242,25 @@ impl State {
                 .any(|client| client.attached.is_some())
     }
 
-    /// Starts the deferred `#(command)`s, in order, while fewer than
-    /// [`MAX_STATUS_COMMANDS`] runs go on, the bar is on and a client is
-    /// attached; otherwise they wait for the next tick. A command with a run
-    /// going on, one a reload dropped and named again, waits for it to end.
-    fn start_deferred(&mut self) {
+    /// Starts, in order, each `#(command)` owed a run that may start now.
+    /// One may start only while the bar is on, a client is attached, the
+    /// command is still configured, fewer than [`MAX_STATUS_COMMANDS`] runs
+    /// go on and no run of it goes on (one a reload dropped included); one
+    /// that may not stays owed. This is the only place a status command
+    /// starts, and it is called on every event that can make that condition
+    /// hold: a tick, a run ending, a client attaching and a reload.
+    pub(super) fn start_status_commands(&mut self) {
         if !self.status_shown() {
             return;
         }
-        for command in std::mem::take(&mut self.status.deferred) {
+        let owed = std::mem::take(&mut self.status.owed);
+        for command in owed {
+            if !self.config.status.commands.contains(&command) {
+                continue;
+            }
             let full = self.status.running.len() >= MAX_STATUS_COMMANDS;
             if full || self.status.runs(&command, false) {
-                self.status.deferred.push(command);
+                self.status.owed.push(command);
                 continue;
             }
             let run = RunId(self.status.next_run);
@@ -275,7 +279,7 @@ impl State {
     /// Takes in what status work reports. A reading of the clock, and a
     /// run's line if it printed one, are shown from the next render; the
     /// line of a run whose command a reload dropped is ignored. A run that
-    /// ends frees its place for a deferred command.
+    /// ends frees its place for a command owed a run.
     pub(crate) fn status_report(&mut self, report: StatusReport) {
         match report {
             StatusReport::Clock(time) => {
@@ -286,7 +290,7 @@ impl State {
                 let Some(ended) = self.status.running.remove(&run) else {
                     return;
                 };
-                self.start_deferred();
+                self.start_status_commands();
                 if let Some(output) = output.filter(|_| ended.shows) {
                     self.status.outputs.insert(ended.command, output);
                     self.status.stale = true;

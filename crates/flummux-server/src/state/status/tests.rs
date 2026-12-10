@@ -662,3 +662,190 @@ fn a_run_a_reload_dropped_holds_its_command_and_its_line_is_ignored_once_it_is_r
     assert!(h.state.status.outputs.is_empty(), "its line is ignored");
     assert_eq!(runs(&mut h), ["a"], "the restored a starts as it ends");
 }
+
+/// The commands `{prefix}0` to `{prefix}15`, in order.
+fn named(prefix: char) -> Vec<String> {
+    (0..16).map(|n| format!("{prefix}{n}")).collect()
+}
+
+/// Reports that every run going on in `h` ended, printing `x`.
+fn end_every_run(h: &mut Harness) {
+    let mut ended: Vec<RunId> = h.state.status.running.keys().copied().collect();
+    ended.sort();
+    for run in ended {
+        let output = Some("x".to_owned());
+        h.state.status_report(StatusReport::Job { run, output });
+    }
+}
+
+#[test]
+fn a_command_deferred_when_the_last_client_left_starts_when_one_attaches() {
+    let mut h = deferred_behind_sixteen(|o| o.status_interval = 0);
+    h.detach(1);
+    end_every_run(&mut h);
+    assert_eq!(runs(&mut h), [] as [String; 0], "no client is attached");
+    h.attach(1, Some("a")).unwrap();
+    assert_eq!(runs(&mut h), named('d'));
+}
+
+#[test]
+fn a_reload_that_turns_the_bar_on_starts_the_deferred_commands_once() {
+    let mut h = deferred_behind_sixteen(|o| o.status_interval = 0);
+    let with = |status| {
+        resolved(|o| {
+            o.status_right = all('d');
+            o.status_interval = 0;
+            o.status = status;
+        })
+    };
+    h.state.apply_config(with(Status::Off));
+    end_every_run(&mut h);
+    assert_eq!(runs(&mut h), [] as [String; 0], "the bar is off");
+    h.state.apply_config(with(Status::On));
+    assert_eq!(runs(&mut h), named('d'));
+    h.state.status_tick();
+    assert_eq!(runs(&mut h), [] as [String; 0], "none runs twice at once");
+}
+
+/// An event that can change whether a status command may start.
+#[derive(Debug, Clone, Copy)]
+enum Event {
+    Attach,
+    Detach,
+    /// A reload to `a0` to `a15`, ticking once.
+    ReloadA,
+    /// A reload to `b0` to `b15`, ticking every second.
+    ReloadB,
+    /// A reload that turns the bar off, naming `b0` to `b15`.
+    ReloadOff,
+    /// Every run going on ends.
+    RunsEnd,
+    /// A second passes and the bar ticks if it is due.
+    Tick,
+}
+
+const EVENTS: [Event; 7] = [
+    Event::Attach,
+    Event::Detach,
+    Event::ReloadA,
+    Event::ReloadB,
+    Event::ReloadOff,
+    Event::RunsEnd,
+    Event::Tick,
+];
+
+/// The configuration `prefix`'s 16 commands run under, `interval` seconds
+/// apart, with the bar `status`.
+fn sixteen(prefix: char, interval: u32, status: Status) -> ServerConfig {
+    resolved(|o| {
+        o.status_right = all(prefix);
+        o.status_interval = interval;
+        o.status = status;
+    })
+}
+
+/// Whether the bar is on and client 1 is attached.
+fn shown(h: &Harness) -> bool {
+    h.state.config.status.position.is_some() && h.state.clients[&ClientId(1)].attached.is_some()
+}
+
+/// The configurations the reloads apply: `ReloadA`'s, `ReloadB`'s and
+/// `ReloadOff`'s.
+struct Reloads([ServerConfig; 3]);
+
+impl Reloads {
+    fn new() -> Reloads {
+        Reloads([
+            sixteen('a', 0, Status::On),
+            sixteen('b', 1, Status::On),
+            sixteen('b', 1, Status::Off),
+        ])
+    }
+}
+
+/// Makes `event` happen to `h`, reloading from `reloads`.
+fn happen(h: &mut Harness, reloads: &Reloads, event: Event) {
+    match event {
+        Event::Attach => {
+            h.attach(1, Some("a")).unwrap();
+        }
+        Event::Detach if h.state.clients[&ClientId(1)].attached.is_some() => h.detach(1),
+        Event::Detach => {}
+        Event::ReloadA => h.state.apply_config(reloads.0[0].clone()),
+        Event::ReloadB => h.state.apply_config(reloads.0[1].clone()),
+        Event::ReloadOff => h.state.apply_config(reloads.0[2].clone()),
+        Event::RunsEnd => end_every_run(h),
+        Event::Tick => {
+            h.clock.advance(Duration::from_secs(1));
+            h.state.status_tick();
+        }
+    }
+}
+
+/// Checks what the latest event started: nothing while the bar is not
+/// shown, only configured commands, never two runs of one command at once
+/// and never more than [`MAX_STATUS_COMMANDS`] runs.
+fn check_starts(h: &mut Harness, events: &[Event]) {
+    let started = runs(h);
+    assert!(shown(h) || started.is_empty(), "{events:?}: {started:?}");
+    let commands = &h.state.config.status.commands;
+    assert!(started.iter().all(|c| commands.contains(c)), "{events:?}");
+    let running = &h.state.status.running;
+    assert!(running.len() <= MAX_STATUS_COMMANDS, "{events:?}");
+    let mut names: Vec<&String> = running.values().map(|run| &run.command).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(
+        names.len(),
+        running.len(),
+        "{events:?}: a command runs twice"
+    );
+}
+
+/// Shows the bar, then ends runs and ticks if due, without the clock
+/// moving, until no run goes on: every configured command must have run.
+fn check_every_command_runs(h: &mut Harness, reloads: &Reloads, events: &[Event]) {
+    if h.state.config.status.position.is_none() {
+        happen(h, reloads, Event::ReloadB);
+    }
+    happen(h, reloads, Event::Attach);
+    for _ in 0..8 {
+        h.state.status_tick();
+        check_starts(h, events);
+        if h.state.status.running.is_empty() {
+            break;
+        }
+        end_every_run(h);
+        check_starts(h, events);
+    }
+    let missing: Vec<&String> = (h.state.config.status.commands.iter())
+        .filter(|command| !h.state.status.outputs.contains_key(*command))
+        .collect();
+    assert_eq!(missing, [] as [&String; 0], "{events:?}");
+}
+
+#[test]
+fn every_order_of_events_keeps_the_status_command_invariants() {
+    let mut orders: Vec<Vec<Event>> = vec![Vec::new()];
+    for _ in 0..5 {
+        orders = (orders.iter())
+            .flat_map(|order| {
+                EVENTS.iter().map(move |event| {
+                    let mut longer = order.clone();
+                    longer.push(*event);
+                    longer
+                })
+            })
+            .collect();
+    }
+    let reloads = Reloads::new();
+    for events in orders {
+        let start = reloads.0[1].clone();
+        let (mut h, _rx) = Harness::viewing_configured(start, INPUT_BACKLOG, Size::new(80, 24));
+        for (done, event) in events.iter().enumerate() {
+            happen(&mut h, &reloads, *event);
+            check_starts(&mut h, &events[..=done]);
+        }
+        check_every_command_runs(&mut h, &reloads, &events);
+    }
+}

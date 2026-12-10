@@ -171,6 +171,7 @@ impl State {
         self.status.stale = true;
         self.status.timer = status::Timer::Unarmed;
         self.status.keep_only(&self.config.status.commands);
+        self.start_status_commands();
         self.rejudge_waits();
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {

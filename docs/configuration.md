@@ -946,8 +946,9 @@ its end, and its line is ignored, even if a later reload names the command
 again; until then its command does not start again, and it counts toward the
 16 runs that can go on at once.
 A command that a tick cannot start because 16 runs are going on starts as
-soon as one of them ends, even with `status-interval = 0`, if the bar is
-still on and a client attached.
+soon as it can, even with `status-interval = 0`: when one of them ends, if
+the bar is still on and a client attached, or else when a client attaches or
+a reload turns the bar back on.
 
 ```toml
 [options]

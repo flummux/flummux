@@ -790,8 +790,12 @@ the cost of not rewriting the tree.
   a message; the line of a run whose command a reload took out of the
   formats is ignored, even once a later reload names the command again (each
   run has an identity its report carries), but its run counts as running until it ends, so neither limit is
-  lost across reloads. A command that a tick cannot start because 16 runs go
-  on is deferred, and starts as soon as a run ends. The output is a value, never parsed as a format or a style. Each
+  lost across reloads. A tick owes each command a run, and one function
+  starts the commands owed one, under a single condition: the bar is on, a
+  client is attached, the command is still in the formats, fewer than 16
+  runs go on and none of its own does. It is called on every event that can
+  make that condition hold: a tick, a run ending, a client attaching and a
+  reload. The output is a value, never parsed as a format or a style. Each
   tick also reads the local time on the blocking pool, because a time zone
   lookup can read files; a reading that does not finish is logged and changes
   nothing.
