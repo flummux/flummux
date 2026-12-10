@@ -322,3 +322,21 @@ fn expansions_that_share_bytes_are_bounded_together() {
     let (_, alone) = thrice(padded, &user, &mut Budget::new(MAX_STEPS));
     assert_eq!(alone, [Ok(()), Ok(()), Ok(())]);
 }
+
+#[test]
+fn an_expansion_over_its_own_bytes_is_too_large_while_shared_bytes_remain() {
+    let format = Format::parse("#{p40000:@unset}#{p40000:@unset}", Scope::Pane, "x").unwrap();
+    let (row, user) = (sample(), UserOptions::default());
+    let mut budget = Budget::new(MAX_STEPS).with_bytes(MAX_EXPANDED_BYTES + 1);
+    assert_eq!(
+        format.expand_text(
+            &Context {
+                row: &row,
+                user: &user
+            },
+            &mut String::new(),
+            &mut budget
+        ),
+        Err(ExpandError::TooLarge)
+    );
+}
