@@ -3,12 +3,12 @@
 //! end it.
 
 use super::{
-    DRAG, PRESS, RELEASE, buffers, copying, mouse, nothing, release_at_column_5_copies_hello,
-    side_by_side, wants_mouse,
+    DRAG, PRESS, RELEASE, act, buffers, copying, enter, mouse, nothing,
+    release_at_column_5_copies_hello, side_by_side, wants_mouse,
 };
 use crate::keys::{Button, MouseKind};
 use crate::outbox::OutboxReceiver;
-use crate::state::harness::{Harness, P0, P1};
+use crate::state::harness::{Harness, P0, P1, human};
 
 const RIGHT_PRESS: MouseKind = MouseKind::Press(Button::Right);
 const RIGHT_RELEASE: MouseKind = MouseKind::Release(Button::Right);
@@ -132,13 +132,48 @@ fn a_program_hears_every_button_pressed_on_it_and_each_release() {
 }
 
 #[test]
-fn a_program_hears_a_second_press_off_its_pane_as_part_of_its_gesture() {
-    let events = [(RIGHT_PRESS, 50), (PRESS, 10), (RELEASE, 10)];
+fn a_press_off_a_programs_pane_ends_its_gesture() {
+    let events = [
+        (RIGHT_PRESS, 50),
+        (PRESS, 10),
+        (RIGHT_DRAG, 11),
+        (RIGHT_RELEASE, 11),
+        (RELEASE, 11),
+    ];
     let (h, _rx, heard) = heard_by_a_program(SGR, &events);
-    let expected: [&[u8]; 3] = [b"\x1b[<2;10;6M", b"\x1b[<0;1;6M", b"\x1b[<0;1;6m"];
+    assert_eq!(heard, [b"\x1b[<2;10;6M".to_vec()]);
+    assert_eq!(h.focus_of(0).0, P0);
+}
+
+#[test]
+fn a_program_hears_drags_only_of_buttons_whose_press_it_heard() {
+    let events = [(PRESS, 50), (RIGHT_DRAG, 51), (DRAG, 52), (RELEASE, 52)];
+    let (_h, _rx, heard) = heard_by_a_program(SGR, &events);
+    let expected: [&[u8]; 3] = [b"\x1b[<0;10;6M", b"\x1b[<32;12;6M", b"\x1b[<0;12;6m"];
     assert_eq!(heard, expected.map(<[u8]>::to_vec));
-    assert_eq!(h.focus_of(0).0, P0, "the left press selected no pane");
-    assert_eq!(buffers(&h), 0);
+}
+
+#[test]
+fn a_press_copy_mode_takes_does_not_join_a_programs_gesture() {
+    for col in [50, 10] {
+        let (mut h, _rx, _) = heard_by_a_program(SGR, &[(PRESS, 50)]);
+        h.run(human(1), enter(P1)).unwrap();
+        mouse(&mut h, RIGHT_PRESS, col, 5);
+        h.run(human(1), act(P1, "cancel")).unwrap();
+        steps(&mut h, &[(RIGHT_DRAG, 52, 5), (RIGHT_RELEASE, 52, 5)]);
+        assert_eq!(h.typed(1), nothing(), "the right press at column {col}");
+    }
+}
+
+#[test]
+fn a_press_after_the_grabbed_pane_left_the_screen_reaches_the_pane_under_it() {
+    let (mut h, _rx, _) = heard_by_a_program(SGR, &[(PRESS, 50)]);
+    let (_, shown) = h.new_window(0, true);
+    wants_mouse(&mut h, shown);
+    steps(&mut h, &[(RIGHT_PRESS, 10, 5), (RIGHT_RELEASE, 10, 5)]);
+    let expected: [&[u8]; 2] = [b"\x1b[<2;11;6M", b"\x1b[<2;11;6m"];
+    assert_eq!(h.typed(shown.0), expected.map(<[u8]>::to_vec));
+    assert_eq!(h.typed(1), nothing());
 }
 
 #[test]
