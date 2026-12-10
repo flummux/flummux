@@ -629,14 +629,25 @@ fn a_cursor_moved_away_and_back_searches_from_itself() {
     );
 }
 
+/// A copy of 100 lines of `x` then `needle`, its cursor at the top.
+fn needle_at_top() -> (CopyMode, Ctx<'static>) {
+    let (mut c, vi) = needle_after(100);
+    c.motion(Motion::HistoryTop, &vi);
+    (c, vi)
+}
+
+/// A downward search for `text` that goes on from the last one (`n`).
+fn repeat(text: &str) -> SearchRun {
+    SearchRun {
+        repeat: true,
+        ..run(text, SearchDirection::Down)
+    }
+}
+
 #[test]
 fn a_stopped_search_moved_away_and_back_starts_afresh() {
-    let (mut c, vi) = needle_after(100);
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
     c.search(&run("needle", SearchDirection::Down), &vi, TIGHT);
     c.motion(Motion::CursorDown, &vi);
     c.motion(Motion::CursorUp, &vi);
@@ -649,12 +660,8 @@ fn a_stopped_search_moved_away_and_back_starts_afresh() {
 
 #[test]
 fn swapping_the_selection_ends_twice_starts_a_stopped_search_afresh() {
-    let (mut c, vi) = needle_after(100);
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
     c.begin_selection();
     c.motion(Motion::CursorDown, &vi);
     assert_eq!(
@@ -673,12 +680,8 @@ fn swapping_the_selection_ends_twice_starts_a_stopped_search_afresh() {
 
 #[test]
 fn swapping_ends_that_coincide_keeps_a_stopped_search_going() {
-    let (mut c, vi) = needle_after(100);
-    let again = SearchRun {
-        repeat: true,
-        ..run("needle", SearchDirection::Down)
-    };
-    c.motion(Motion::HistoryTop, &vi);
+    let (mut c, vi) = needle_at_top();
+    let again = repeat("needle");
     assert_eq!(
         c.search(&run("needle", SearchDirection::Down), &vi, TIGHT),
         SearchEnd::Stopped

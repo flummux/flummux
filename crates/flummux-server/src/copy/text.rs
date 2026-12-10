@@ -322,12 +322,7 @@ mod tests {
 
     #[test]
     fn text_stops_after_the_limit() {
-        let output = vec!["123456789"; 30].join("\r\n");
-        let mut c = copy_of(20, 3, 100, output.as_bytes());
-        let vi = ctx(3, ModeKeys::Vi);
-        c.motion(Motion::HistoryTop, &vi);
-        c.begin_selection();
-        c.motion(Motion::HistoryBottom, &vi);
+        let c = thirty_selected(false);
         let text = c.selection_text(ModeKeys::Vi, 50);
         assert!(text.len() > 50 && text.len() <= 51, "{}", text.len());
         assert!(c.line_text(0, 3).len() <= 4);
