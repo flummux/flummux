@@ -62,6 +62,7 @@ pub(crate) struct CopyMode {
     selections: u64,
     rect: bool,
     exit_at_bottom: bool,
+    searched: Option<search::Searched>,
 }
 
 /// Whether `cell` shows nothing: a space, a tab's blank or an empty cell.
@@ -101,6 +102,7 @@ impl CopyMode {
             selections: 0,
             rect: false,
             exit_at_bottom,
+            searched: None,
         };
         copy.cursor = copy.clamped(copy.cursor, None);
         copy.fit(rows);

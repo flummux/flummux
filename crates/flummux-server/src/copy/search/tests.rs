@@ -1,9 +1,12 @@
 use flummux_config::ModeKeys;
 
-use super::SearchText;
 use super::piece::{Needle, Piece};
+use super::{
+    LastSearch, SEARCH_BUDGET, SearchDirection, SearchEnd, SearchLimits, SearchRun, SearchText,
+};
+use crate::buffers::MAX_BUFFER_BYTES as MAX;
 use crate::copy::tests::{copy_of, ctx};
-use crate::copy::{CopyMode, Ctx, Motion, Pos};
+use crate::copy::{CopyAction, CopyMode, Ctx, Motion, Pos};
 
 /// A 3-row vi copy of `output` at `cols` columns, every line kept, cursor
 /// at the top.
@@ -106,5 +109,278 @@ fn queries_find_first_last_and_all_in_a_range() {
     assert_eq!(
         q.cells_of(&wide, at, &n),
         (Pos { line: 0, col: 3 }, Pos { line: 0, col: 5 })
+    );
+}
+
+fn last(text: &str, direction: SearchDirection) -> LastSearch {
+    LastSearch {
+        text: SearchText::new(text).unwrap(),
+        direction,
+    }
+}
+
+fn run(text: &str, direction: SearchDirection) -> SearchRun {
+    SearchRun {
+        last: last(text, direction),
+        reverse: false,
+        repeat: false,
+        count: 1,
+    }
+}
+
+const WRAP: SearchLimits = SearchLimits {
+    wrap: true,
+    budget: SEARCH_BUDGET,
+};
+
+#[test]
+fn forward_and_backward_land_on_match_starts_as_tmux_does() {
+    let (mut c, vi) = vi_at_top(40, b"alpha Beta\r\nfoo bar\r\nbeta gamma\r\nBETA end\r\nx");
+    let again = |c: &mut CopyMode, d| {
+        c.search(
+            &SearchRun {
+                repeat: true,
+                ..run("beta", d)
+            },
+            &vi,
+            WRAP,
+        )
+    };
+    assert_eq!(
+        c.search(&run("beta", SearchDirection::Down), &vi, WRAP),
+        SearchEnd::Found
+    );
+    assert_eq!(c.cursor(), Pos { line: 0, col: 6 });
+    again(&mut c, SearchDirection::Down);
+    assert_eq!(c.cursor(), Pos { line: 2, col: 0 });
+    again(&mut c, SearchDirection::Down);
+    assert_eq!(c.cursor(), Pos { line: 3, col: 0 });
+    again(&mut c, SearchDirection::Down);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 6 }, "wrapped to the top");
+    c.search(&run("gam", SearchDirection::Up), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 2, col: 5 });
+}
+
+#[test]
+fn an_uppercase_letter_makes_the_search_exact() {
+    let (mut c, vi) = vi_at_top(40, b"alpha Beta\r\nbeta\r\nBETA");
+    c.search(&run("Beta", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 6 });
+    assert_eq!(
+        c.search(&run("Beta", SearchDirection::Down), &vi, WRAP),
+        SearchEnd::Found
+    );
+    assert_eq!(
+        c.cursor(),
+        Pos { line: 0, col: 6 },
+        "the sole match is found again"
+    );
+}
+
+#[test]
+fn text_is_literal() {
+    let (mut c, vi) = vi_at_top(40, b"abc a.c [x]");
+    c.search(&run("a.c", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 4 });
+    c.search(&run("[x]", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 8 });
+}
+
+#[test]
+fn overlapping_starts_are_each_found() {
+    let (mut c, vi) = vi_at_top(40, b"aaa");
+    c.search(&run("aa", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 1 });
+    c.search(&run("aa", SearchDirection::Up), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 0 });
+}
+
+#[test]
+fn a_match_crosses_wrapped_rows_but_not_a_line_end() {
+    let (mut c, vi) = vi_at_top(4, b"xxhello\r\nhel\r\nlo");
+    c.search(&run("hello", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(
+        c.search(&run("hello", SearchDirection::Down), &vi, WRAP),
+        SearchEnd::Found
+    );
+    assert_eq!(
+        c.cursor(),
+        Pos { line: 0, col: 2 },
+        "hel/lo split by a line end is no match"
+    );
+}
+
+#[test]
+fn without_wrap_a_search_stops_at_the_end() {
+    let (mut c, vi) = vi_at_top(40, b"x\r\nfoo\r\nx");
+    let no_wrap = SearchLimits {
+        wrap: false,
+        budget: SEARCH_BUDGET,
+    };
+    c.move_to(Pos { line: 2, col: 0 }, &vi);
+    assert_eq!(
+        c.search(&run("foo", SearchDirection::Down), &vi, no_wrap),
+        SearchEnd::Absent
+    );
+    assert_eq!(c.cursor(), Pos { line: 2, col: 0 });
+    assert_eq!(
+        c.search(&run("foo", SearchDirection::Up), &vi, no_wrap),
+        SearchEnd::Found
+    );
+}
+
+#[test]
+fn nothing_found_changes_nothing() {
+    let (mut c, vi) = vi_at_top(40, b"alpha\r\nbeta");
+    c.act(CopyAction::BeginSelection, 1, &vi, MAX);
+    let before = (c.cursor(), c.top(), c.selection);
+    assert_eq!(
+        c.search(&run("zzz", SearchDirection::Down), &vi, WRAP),
+        SearchEnd::Absent
+    );
+    assert_eq!((c.cursor(), c.top(), c.selection), before);
+    assert_eq!(c.last_search().map(|l| l.text.as_str()), Some("zzz"));
+}
+
+#[test]
+fn a_count_repeats_and_reverse_goes_the_other_way() {
+    let (mut c, vi) = vi_at_top(40, b"a1 a2 a3 a4");
+    c.search(
+        &SearchRun {
+            count: 3,
+            ..run("a", SearchDirection::Down)
+        },
+        &vi,
+        WRAP,
+    );
+    assert_eq!(c.cursor(), Pos { line: 0, col: 9 });
+    c.search(
+        &SearchRun {
+            reverse: true,
+            repeat: true,
+            ..run("a", SearchDirection::Down)
+        },
+        &vi,
+        WRAP,
+    );
+    assert_eq!(c.cursor(), Pos { line: 0, col: 6 });
+}
+
+#[test]
+fn a_count_stops_at_the_first_repeat_that_finds_nothing() {
+    let (mut c, vi) = vi_at_top(40, b"x a1 a2");
+    let no_wrap = SearchLimits {
+        wrap: false,
+        budget: SEARCH_BUDGET,
+    };
+    let five = SearchRun {
+        count: 5,
+        ..run("a", SearchDirection::Down)
+    };
+    assert_eq!(c.search(&five, &vi, no_wrap), SearchEnd::Found);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 5 });
+}
+
+#[test]
+fn a_jump_off_screen_puts_the_line_a_quarter_above_the_bottom() {
+    let output: Vec<u8> = (0..100)
+        .map(|i| {
+            if i == 60 {
+                "target\r\n".to_owned()
+            } else {
+                format!("{i}\r\n")
+            }
+        })
+        .collect::<String>()
+        .into_bytes();
+    let mut c = copy_of(20, 8, 200, &output);
+    let vi = ctx(8, ModeKeys::Vi);
+    c.motion(Motion::HistoryTop, &vi);
+    c.search(&run("target", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.cursor().line, 60);
+    assert_eq!(
+        c.top(),
+        60 + 2 - 8,
+        "gap = 8 / 4 = 2: the line is on row 6 of rows 0..8, the second from the bottom"
+    );
+    c.move_to(
+        Pos {
+            line: c.top() + 1,
+            col: 0,
+        },
+        &vi,
+    );
+    let top = c.top();
+    c.search(&run("target", SearchDirection::Down), &vi, WRAP);
+    assert_eq!(c.top(), top, "a match on screen does not move the view");
+}
+
+#[test]
+fn a_stopped_search_resumes_only_where_it_stopped() {
+    let mut output = "x\r\n".repeat(100);
+    output.push_str("needle");
+    let mut c = copy_of(20, 4, 1000, output.as_bytes());
+    let vi = ctx(4, ModeKeys::Vi);
+    let tight = SearchLimits {
+        wrap: true,
+        budget: 1,
+    };
+    let new = run("needle", SearchDirection::Down);
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(
+        c.search(&new, &vi, tight),
+        SearchEnd::Stopped,
+        "rows 0..64 scanned"
+    );
+    assert_eq!(c.cursor(), Pos { line: 0, col: 0 });
+    assert_eq!(
+        c.search(&again, &vi, tight),
+        SearchEnd::Found,
+        "went on at row 64"
+    );
+    assert_eq!(c.cursor(), Pos { line: 100, col: 0 });
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(c.search(&new, &vi, tight), SearchEnd::Stopped);
+    c.motion(Motion::CursorDown, &vi);
+    assert_eq!(
+        c.search(&again, &vi, tight),
+        SearchEnd::Stopped,
+        "a moved cursor starts afresh: rows 1..65"
+    );
+    assert_eq!(c.search(&again, &vi, tight), SearchEnd::Found);
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(c.search(&new, &vi, tight), SearchEnd::Stopped);
+    assert_eq!(
+        c.search(&new, &vi, tight),
+        SearchEnd::Stopped,
+        "a new search never resumes"
+    );
+}
+
+#[test]
+fn a_count_spends_one_budget() {
+    let mut output = "x\r\n".repeat(200);
+    output.push_str("needle");
+    let mut c = copy_of(20, 4, 1000, output.as_bytes());
+    let vi = ctx(4, ModeKeys::Vi);
+    let tight = SearchLimits {
+        wrap: true,
+        budget: 1,
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    let many = SearchRun {
+        count: 65_535,
+        ..run("x", SearchDirection::Down)
+    };
+    assert_eq!(c.search(&many, &vi, tight), SearchEnd::Found);
+    assert_eq!(
+        c.cursor(),
+        Pos { line: 1, col: 0 },
+        "the budget spent, later repeats do not run"
     );
 }

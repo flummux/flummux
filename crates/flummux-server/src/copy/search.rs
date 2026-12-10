@@ -2,11 +2,20 @@
 //! search a pane remembers.
 
 mod piece;
+mod scan;
 #[cfg(test)]
 mod tests;
 
+use self::piece::Needle;
+use self::scan::{Scan, Step};
+use super::{CopyMode, Ctx, Pos};
+
 /// The most bytes a search's text may hold.
 pub(crate) const MAX_SEARCH_BYTES: usize = 256;
+
+/// The most bytes of text one search command builds, all its repeats
+/// together, once its first piece is built.
+pub(crate) const SEARCH_BUDGET: usize = 4 << 20;
 
 /// Which way a search goes through the copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,4 +96,136 @@ pub(crate) struct LastSearch {
     pub(crate) text: SearchText,
     /// Which way it went.
     pub(crate) direction: SearchDirection,
+}
+
+/// What bounds a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SearchLimits {
+    /// Whether a search that reaches one end goes on from the other.
+    pub(crate) wrap: bool,
+    /// The bytes of text the search may build.
+    pub(crate) budget: usize,
+}
+
+/// One search command, as the copy runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SearchRun {
+    /// The search: its text and the direction it remembers.
+    pub(crate) last: LastSearch,
+    /// Whether this run goes against `last`'s direction.
+    pub(crate) reverse: bool,
+    /// Whether this run repeats a search, so it may go on where one
+    /// stopped.
+    pub(crate) repeat: bool,
+    /// How many times to search, each from the match before.
+    pub(crate) count: u32,
+}
+
+/// How a search command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchEnd {
+    /// The cursor moved to a match.
+    Found,
+    /// There is no match.
+    Absent,
+    /// The budget was spent before a match; searching again goes on.
+    Stopped,
+}
+
+/// The search run in this copy mode, and where it stopped if its budget
+/// ran out.
+#[derive(Debug, Clone)]
+pub(crate) struct Searched {
+    last: LastSearch,
+    needle: Needle,
+    resume: Option<Resume>,
+}
+
+/// Where a stopped search goes on, valid while the cursor is still where
+/// it was when the search stopped.
+#[derive(Debug, Clone, Copy)]
+struct Resume {
+    cursor: Pos,
+    scan: Scan,
+}
+
+impl CopyMode {
+    /// Runs `run`: moves the cursor to the match `count` matches on and
+    /// shows it, or leaves everything as it was when the first search finds
+    /// nothing. The run is remembered as this copy mode's search.
+    pub(crate) fn search(
+        &mut self,
+        run: &SearchRun,
+        ctx: &Ctx<'_>,
+        limits: SearchLimits,
+    ) -> SearchEnd {
+        let direction = if run.reverse {
+            run.last.direction.flipped()
+        } else {
+            run.last.direction
+        };
+        let needle = Needle::new(&run.last.text);
+        let resume = self.searched.take().and_then(|s| {
+            let same = run.repeat && s.last.text == run.last.text;
+            s.resume
+                .filter(|r| same && r.cursor == self.cursor && r.scan.direction() == direction)
+        });
+        let mut scan = resume.map_or_else(|| Scan::new(self.cursor, direction), |r| r.scan);
+        let mut budget = limits.budget;
+        let mut found = false;
+        let mut stopped = None;
+        for _ in 0..run.count.max(1) {
+            if found && budget == 0 {
+                break;
+            }
+            match self.run_scan(scan, &needle, limits.wrap, &mut budget) {
+                Step::Found(pos) => {
+                    found = true;
+                    self.cursor = self.clamped(pos, Some(ctx.keys));
+                    scan = Scan::new(self.cursor, direction);
+                }
+                Step::Absent => break,
+                Step::Stopped(at) => {
+                    stopped = (!found).then_some(Resume {
+                        cursor: self.cursor,
+                        scan: at,
+                    });
+                    break;
+                }
+            }
+        }
+        if found {
+            self.show_line(self.cursor.line, ctx.rows);
+        }
+        let end = match (found, stopped.is_some()) {
+            (true, _) => SearchEnd::Found,
+            (false, true) => SearchEnd::Stopped,
+            (false, false) => SearchEnd::Absent,
+        };
+        self.searched = Some(Searched {
+            last: run.last.clone(),
+            needle,
+            resume: stopped,
+        });
+        end
+    }
+
+    /// The search run in this copy mode, if any.
+    pub(crate) fn last_search(&self) -> Option<&LastSearch> {
+        self.searched.as_ref().map(|s| &s.last)
+    }
+
+    /// Leaves the view alone when `line` is on show; else puts `line` a
+    /// quarter of the view above its bottom, as tmux does, within the
+    /// copy's ends.
+    fn show_line(&mut self, line: usize, rows: u16) {
+        let rows = usize::from(rows.max(1));
+        if (self.top..self.top + rows).contains(&line) {
+            return;
+        }
+        let gap = (rows / 4).max(1);
+        self.top = (line + gap)
+            .saturating_sub(rows)
+            .min(self.max_top_rows(rows));
+    }
 }
