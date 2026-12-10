@@ -13,7 +13,7 @@ use crate::command::Axis;
 use crate::copy::CopyMode;
 use crate::floating::Floats;
 use crate::format::Span;
-use crate::keys::PrefixDecoder;
+use crate::keys::{Button, PrefixDecoder};
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
@@ -191,6 +191,29 @@ pub(crate) struct Pane {
     pub(crate) respawned: bool,
     /// The pane's copy mode, while it is in it.
     pub(crate) copy: Option<Box<CopyMode>>,
+    /// The pane's latest stay in copy mode: the current one while
+    /// [`Pane::copy`] is set.
+    pub(crate) copy_run: CopyRun,
+}
+
+/// One stay of a pane in copy mode, from entering it to leaving it: the
+/// pane's count of the times it entered copy mode. It is part of a
+/// [`SelectionRun`], so state bound to a selection cannot act on a later
+/// stay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CopyRun(pub(crate) u64);
+
+/// One selection in one stay of a pane in copy mode, from its start to its
+/// end: a selection started in its place, or dropped, by any viewer ends
+/// it, while moving its ends does not. State bound to a selection, such as
+/// a selecting drag or a double click's waiting copy, compares it with the
+/// pane's current selection, so it cannot act on another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SelectionRun {
+    /// The stay in copy mode.
+    pub(crate) copy: CopyRun,
+    /// How many times a selection was started or dropped in that stay.
+    pub(crate) selection: u64,
 }
 
 /// What a pane's process was started with.
@@ -461,7 +484,11 @@ pub(crate) struct Focus {
     pub(crate) pane: PaneId,
 }
 
-/// What a pressed mouse button is doing until it comes up.
+/// What a pressed mouse button is doing until it comes up. It belongs to
+/// the buttons whose presses made it (the left button for a border drag
+/// and a selecting drag, and each button its program heard pressed for a
+/// program's): only their drags carry it on, and only their releases end
+/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grab {
     /// Dragging the border on the far side of `pane` along `axis`.
@@ -471,8 +498,125 @@ pub(crate) enum Grab {
         /// The axis of the split whose border moves.
         axis: Axis,
     },
-    /// Held inside `pane`, whose program hears the drag and the release.
-    Pane(PaneId),
+    /// Held inside `pane`, whose program heard the press of each of
+    /// `buttons`: it hears the drags while its pane is not in copy mode,
+    /// and each of their releases while its pane is still on show
+    /// (`State::mouse` names when it is dropped). It ends when the last of
+    /// them comes up.
+    Program {
+        /// The pane.
+        pane: PaneId,
+        /// The buttons held whose presses the program heard.
+        buttons: Buttons,
+    },
+    /// Held inside a pane whose press copy mode took: a drag selects.
+    Select(Selecting),
+}
+
+impl Grab {
+    /// The pane the button is held in; `None` for a border drag.
+    pub(crate) fn pane(self) -> Option<PaneId> {
+        match self {
+            Grab::Border { .. } => None,
+            Grab::Program { pane, .. } => Some(pane),
+            Grab::Select(selecting) => Some(selecting.pane),
+        }
+    }
+
+    /// Whether `button` is one of the buttons it belongs to.
+    pub(crate) fn held_by(self, button: Button) -> bool {
+        match self {
+            Grab::Border { .. } | Grab::Select(_) => button == Button::Left,
+            Grab::Program { buttons, .. } => buttons.contains(button),
+        }
+    }
+}
+
+/// A set of mouse buttons.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Buttons(u8);
+
+impl Buttons {
+    /// The bit standing for `button`.
+    fn bit(button: Button) -> u8 {
+        match button {
+            Button::Left => 1,
+            Button::Middle => 2,
+            Button::Right => 4,
+        }
+    }
+
+    /// This set with `button` in it.
+    pub(crate) fn with(self, button: Button) -> Buttons {
+        Buttons(self.0 | Self::bit(button))
+    }
+
+    /// This set without `button`.
+    pub(crate) fn without(self, button: Button) -> Buttons {
+        Buttons(self.0 & !Self::bit(button))
+    }
+
+    /// Whether `button` is in it.
+    pub(crate) fn contains(self, button: Button) -> bool {
+        self.0 & Self::bit(button) != 0
+    }
+
+    /// Whether it has no button.
+    pub(crate) fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// A client's recent left presses that copy mode took, counted to tell a
+/// double or triple click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Clicks {
+    /// The pane pressed in.
+    pub(crate) pane: PaneId,
+    /// When the last press was.
+    pub(crate) at: Instant,
+    /// How many presses in a row: 1, 2 or 3.
+    pub(crate) count: u8,
+}
+
+/// The copy of the word or line a double or triple click selected, waiting
+/// to see whether a third press comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WaitingCopy {
+    /// The pane.
+    pub(crate) pane: PaneId,
+    /// The selection the click made: the copy is made only while it lasts.
+    pub(crate) run: SelectionRun,
+    /// When it is made.
+    pub(crate) due: Instant,
+}
+
+/// A left button held in a pane to select its text in copy mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Selecting {
+    /// The pane.
+    pub(crate) pane: PaneId,
+    /// The cell pressed, column then row from the pane's top-left corner:
+    /// the selection's anchor.
+    pub(crate) from: (u16, u16),
+    /// The selection, once a drag has started it: the rest of the drag
+    /// acts only while it lasts.
+    pub(crate) run: Option<SelectionRun>,
+    /// The scrolling while the drag rests on the pane's top or bottom row.
+    pub(crate) edge: Option<EdgeScroll>,
+}
+
+/// A selecting drag resting on a pane's top or bottom row, which scrolls
+/// copy mode a line at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EdgeScroll {
+    /// Whether it scrolls up, on the top row, rather than down.
+    pub(crate) up: bool,
+    /// The pane's column the pointer is in: each line it moves puts the
+    /// cursor there, as far as that line allows.
+    pub(crate) col: u16,
+    /// When it next moves a line.
+    pub(crate) next: Instant,
 }
 
 /// Where a client stands with the reporting modes its terminal should have.
@@ -558,6 +702,10 @@ pub(crate) struct ClientEntry {
     pub(crate) picker: Option<Picker>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
+    /// Its recent clicks, for telling a double or triple click.
+    pub(crate) clicks: Option<Clicks>,
+    /// Its double or triple click's copy, while it waits.
+    pub(crate) waiting_copy: Option<WaitingCopy>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
     /// Whether the paste in progress began while a floating box was on its

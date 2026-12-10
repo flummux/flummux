@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use flummux_protocol::Size;
 
-use crate::copy::CopyAction;
+use crate::copy::{AtCell, CopyAction};
 use crate::model::{AgentId, ClientId, PaneId, SessionId, WindowId};
 
 pub use arrange::{LayoutChoice, Preset};
@@ -582,6 +582,19 @@ pub enum Command {
         count: u32,
         /// The client whose host clipboard a copy also goes to.
         clipboard: Option<ClientId>,
+    },
+    /// Run a copy-mode step at a cell of a pane's view, as the mouse does:
+    /// move the copy-mode cursor there, then do what `then` says.
+    CopyModeAt {
+        /// The pane, in copy mode.
+        pane: PaneId,
+        /// The cell's column, from the view's left edge.
+        col: u16,
+        /// The cell's row, from the view's top; a row past the view's
+        /// last counts as its last.
+        row: u16,
+        /// What to do once the cursor is on the cell.
+        then: AtCell,
     },
 }
 

@@ -3,7 +3,7 @@
 
 use flummux_config::ModeKeys;
 
-use super::{CopyMode, Ctx, Motion};
+use super::{CopyMode, Ctx, Motion, Pos};
 
 /// One copy-mode command, as `send-keys -X NAME` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,31 @@ pub enum CopyAction {
     Cancel,
     /// Copies text into a paste buffer.
     Copy(CopyWhat),
+}
+
+/// What a copy-mode step at a cell does once the cursor is on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtCell {
+    /// Nothing more.
+    Move,
+    /// Starts a selection by character there.
+    BeginSelection,
+    /// Selects the word there.
+    SelectWord,
+    /// Selects the line there.
+    SelectLine,
+}
+
+impl AtCell {
+    /// The copy-mode command run once the cursor is on the cell, if any.
+    pub(crate) fn action(self) -> Option<CopyAction> {
+        match self {
+            AtCell::Move => None,
+            AtCell::BeginSelection => Some(CopyAction::BeginSelection),
+            AtCell::SelectWord => Some(CopyAction::SelectWord),
+            AtCell::SelectLine => Some(CopyAction::SelectLine),
+        }
+    }
 }
 
 /// A change to the rectangle setting.
@@ -164,7 +189,7 @@ pub(super) const NAMES: &[(&str, CopyAction)] = &[
     ),
     (
         "copy-selection-and-cancel",
-        copy(CopySource::Selection, false, AfterCopy::Cancel),
+        CopyAction::COPY_SELECTION_AND_CANCEL,
     ),
     (
         "append-selection",
@@ -205,6 +230,11 @@ pub(super) const ALIASES: &[(&str, &str)] = &[
 ];
 
 impl CopyAction {
+    /// `copy-selection-and-cancel`: what releasing a mouse drag runs, and
+    /// what copies the word or line a double or triple click selected.
+    pub(crate) const COPY_SELECTION_AND_CANCEL: CopyAction =
+        copy(CopySource::Selection, false, AfterCopy::Cancel);
+
     /// The command named `name`, or one of the `copy-pipe` names; `None`
     /// for any other name.
     pub(crate) fn from_name(name: &str) -> Option<CopyAction> {
@@ -299,6 +329,15 @@ impl CopyMode {
             text,
             append: what.append,
             then: what.then,
+        }
+    }
+
+    /// Moves the cursor to `pos`, as [`Self::move_to`] does, then runs
+    /// what `then` asks for there.
+    pub(crate) fn act_at(&mut self, pos: Pos, then: AtCell, ctx: &Ctx<'_>) {
+        self.move_to(pos, ctx);
+        if let Some(action) = then.action() {
+            self.act(action, 1, ctx, 0);
         }
     }
 }

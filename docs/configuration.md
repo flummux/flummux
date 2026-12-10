@@ -347,7 +347,8 @@ under the table the client is then in, or by the tree it opened: in
 pane. Only a key whose binding can switch the key table is seen by the keys
 after it. Any other change in the middle of a read is not seen by the keys
 that follow it in the same read, including a focus change made by the
-client's own key, as well as one by another client or an agent, or a pane
+client's own key, as well as one by another client or an agent, or by its
+mouse (a drag that enters copy mode, a release that leaves it), or a pane
 closing: they are read under the table the client was in. So in `C-b o x`,
 `x` is read under the table of the pane that had focus before `o`, and is
 dropped if that pane is in copy mode. Issue #178 tracks reading one key at a
@@ -536,7 +537,13 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   `mode-keys = "vi"`, instead of the root table; see [Key tables](#key-tables).
 - **The mouse.** The wheel over a pane in copy mode scrolls the copy, also on
   the alternate screen and when the program asked for the mouse. No mouse
-  report reaches the program, and a click still selects the pane.
+  report reaches the program, and a click still selects the pane. A left drag
+  selects and its release copies and leaves copy mode, and a double or triple
+  click selects a word or a line, as outside copy mode (see [mouse](#mouse)),
+  also when the program asked for the mouse. The one exception: a program
+  that heard a press before its pane entered copy mode hears that press's
+  release, unless the pane was hidden or respawned meanwhile (see
+  [mouse](#mouse)).
 - **Selecting.** `begin-selection` sets an anchor at the cursor, and the
   selection runs from it to the cursor: under vi keys it holds the cell under
   the cursor, under emacs keys it stops before it, as in tmux.
@@ -626,7 +633,7 @@ As in tmux, the prefix key always wins, so with the default prefix `C-b`
 (emacs `cursor-left`, vi `page-up`) is reached only after the prefix is
 changed.
 
-Copy mode has no search, jumps, marks or mouse selection yet: see
+Copy mode has no search, jumps or marks yet: see
 [Not supported yet](#not-supported-yet). A pane in copy mode holds its copy as
 well as its live history, so it can take up to twice its history's memory
 while output streams in.
@@ -1159,7 +1166,32 @@ show asks for it (mode 1003)) and the server acts on it:
   older X10 form otherwise (X10 cannot report coordinates past 222, the UTF-8
   form past 2014). That includes the click that focused the pane and the
   mouse wheel. A program that asked for all motion is also told where the
-  pointer moves over its pane with no button held.
+  pointer moves over its pane with no button held. Such a program gets the
+  presses, drags, releases and the wheel, and nothing is selected over it: to
+  select there, enter copy mode first (`prefix [`) or use your terminal's own
+  selection (often Shift-drag).
+- Pressing the left button in any other pane and dragging puts the pane in
+  [copy mode](#copy-mode) and selects from the cell pressed to the cell under
+  the pointer. The cell under the pointer follows `mode-keys` as the keys'
+  cursor does: under vi keys it is included, under emacs keys the selection
+  stops before it. A drag outside the pane it began in (over a border, another
+  pane or beyond the window) selects to the nearest cell of that pane.
+- Releasing the button copies the selection as `copy-selection-and-cancel`
+  does: into a new buffer and to your terminal's clipboard unless
+  `set-clipboard = "off"`, and copy mode ends. A click with no drag copies
+  nothing and does not enter copy mode.
+- A double click selects a word and a triple click a line, each press within
+  300 ms of the one before in the same pane. The selection is copied 300 ms
+  after the last click, or at once when you press again before then, unless
+  that press is the third click of a triple.
+- A drag held on the pane's top or bottom row, or beyond it, scrolls: a line
+  at once, then a line every 50 ms until the pointer leaves that row, the
+  button comes up or the copy has no more lines that way.
+- A gesture belongs to whoever took its press: the program that heard a press
+  hears its release, even if its pane entered copy mode meanwhile, unless the
+  pane was hidden, closed or respawned meanwhile, `mouse` was turned off or
+  the client left. A program never hears a drag or release whose press copy
+  mode took.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll
@@ -1650,7 +1682,7 @@ command line: see
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
-| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions, selecting with the mouse | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
@@ -1825,7 +1857,7 @@ sends nothing.
 
 ## Not supported yet
 
-- In copy mode: search and jumps (`search-*`, `jump-*`), mouse selection,
+- In copy mode: search and jumps (`search-*`, `jump-*`),
   marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
   `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
   `stop-selection`, `pipe`, `copy-pipe` with a command, `copy-mode -q`,
@@ -1837,6 +1869,9 @@ sends nothing.
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
   variables; reading the host clipboard (`get-clipboard`), so a program's OSC
   52 query is never answered
+- Mouse key bindings (`MouseDrag1Pane`, `DoubleClick1Pane`, …),
+  `send-keys -M`, `copy-mode -M`, extending a double or triple click by
+  dragging, and middle-click paste
 - `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `other-pane-width` and `other-pane-height`

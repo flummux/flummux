@@ -113,8 +113,9 @@ command_kinds! {
     /// [`Command::BreakPane`].
     BreakPane => "pane.break", OwnPanes;
     /// [`Command::ScrollPane`], and copy mode: [`Command::EnterCopyMode`]
-    /// and [`Command::CopyModeAction`].
-    ScrollPane(ScrollPane, EnterCopyMode, CopyModeAction) => "pane.scroll", OwnPanes;
+    /// and [`Command::CopyModeAction`], and the mouse's
+    /// [`Command::CopyModeAt`].
+    ScrollPane(ScrollPane, EnterCopyMode, CopyModeAction, CopyModeAt) => "pane.scroll", OwnPanes;
     /// Drawing on a client's screen: [`Command::DisplayMessage`],
     /// [`Command::DisplayPanes`] and [`Command::ChooseTree`].
     DisplayMessage(DisplayMessage, DisplayPanes, ChooseTree) => "client.message", Dangerous;
@@ -311,6 +312,15 @@ mod tests {
                     action: crate::copy::CopyAction::Cancel,
                     count: 1,
                     clipboard: None,
+                },
+                CommandKind::ScrollPane,
+            ),
+            (
+                Command::CopyModeAt {
+                    pane: PaneId(0),
+                    col: 0,
+                    row: 0,
+                    then: crate::copy::AtCell::Move,
                 },
                 CommandKind::ScrollPane,
             ),

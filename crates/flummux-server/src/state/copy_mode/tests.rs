@@ -6,10 +6,12 @@ use std::fmt::Write as _;
 use flummux_config::StatusPosition;
 use flummux_protocol::{Color, Size};
 
-use super::super::harness::{Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human};
+use super::super::harness::{
+    Command, Harness, INPUT_BACKLOG, P0, P1, PaneId, human, past_the_buffer_limit,
+};
 use crate::buffers::{BufferError, MAX_BUFFER_BYTES};
 use crate::command::{Axis, CommandError, Outcome};
-use crate::copy::CopyAction;
+use crate::copy::{AtCell, CopyAction};
 use crate::model::{ClientId, SessionId};
 use crate::outbox::OutboxReceiver;
 use crate::render::PaneView;
@@ -278,12 +280,7 @@ fn alternate_screen_copies_the_screen_alone() {
 
 #[test]
 fn a_too_large_copy_fails_and_stays_in_copy_mode() {
-    let config = config_from("[options]\nhistory-limit = 20000\n");
-    let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-    let line = format!("{}\r\n", "x".repeat(79));
-    for _ in 0..14 {
-        h.state.pane_output(P0, line.repeat(1000).as_bytes());
-    }
+    let (mut h, _rx) = past_the_buffer_limit();
     h.run(human(1), enter(P0)).unwrap();
     acts(
         &mut h,
@@ -416,4 +413,27 @@ fn a_resize_keeps_the_view_at_the_bottom_and_the_cursor_on_show() {
         assert_eq!(most, copy.position(h.pane(0).size.rows).1, "{rows} rows");
         assert!(pane.snapshot.cursor.visible, "{rows} rows");
     }
+}
+
+#[test]
+fn copy_mode_at_selects_a_word_at_a_cell_and_needs_copy_mode() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    h.state.pane_output(P0, b"hello world");
+    let at = |then| Command::CopyModeAt {
+        pane: P0,
+        col: 7,
+        row: 0,
+        then,
+    };
+    assert!(matches!(
+        h.run(human(1), at(AtCell::SelectWord)),
+        Err(CommandError::NotInCopyMode(P0))
+    ));
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), at(AtCell::SelectWord)).unwrap();
+    h.run(human(1), act(P0, "copy-selection")).unwrap();
+    assert_eq!(
+        h.state.buffers.newest_automatic().map(|b| b.text.as_str()),
+        Some("world")
+    );
 }

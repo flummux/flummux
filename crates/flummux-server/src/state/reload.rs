@@ -183,7 +183,7 @@ impl State {
             held.push((id, client.keys.reset()));
             client.needs_full = true;
             if !mouse_on {
-                client.grab = None;
+                client.waiting_copy = None;
             }
         }
         let attached: Vec<ClientId> = self
@@ -197,6 +197,11 @@ impl State {
             self.resize_floats(id);
         }
         held.sort_unstable_by_key(|(id, _)| *id);
+        if !mouse_on {
+            for &(id, _) in &held {
+                self.end_gesture(id);
+            }
+        }
         for (id, actions) in held {
             if actions.iter().any(InputAction::is_use) {
                 self.mark_used(id);
