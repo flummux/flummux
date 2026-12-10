@@ -60,6 +60,45 @@ fn expand_in(
     Ok(out)
 }
 
+/// A row that answers as `row` does, on a host named `host`.
+pub(super) struct Hosted<'r> {
+    /// The row that answers everything but the host's name.
+    pub(super) row: &'r dyn Fields,
+    /// The host's name.
+    pub(super) host: &'static str,
+}
+
+impl Fields for Hosted<'_> {
+    fn value(&self, var: Variable) -> Option<Value<'_>> {
+        self.row.value(var)
+    }
+
+    fn local_time(&self) -> Option<&LocalTime> {
+        self.row.local_time()
+    }
+
+    fn job_output(&self, command: &str) -> Option<&str> {
+        self.row.job_output(command)
+    }
+
+    fn host_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.host)
+    }
+}
+
+/// The expansion of `text`, parsed for rows of `scope`, against the
+/// [`sample`] row of `scope` on a host named `host`, or the text of the
+/// error it gives.
+pub(super) fn hosted(text: &str, scope: Scope, host: &'static str) -> Result<String, String> {
+    let pane = sample();
+    let row: &dyn Fields = match scope {
+        Scope::Session => &pane.window.session,
+        Scope::Window => &pane.window,
+        Scope::Pane => &pane,
+    };
+    expand_in(text, scope, &Hosted { row, host }, &UserOptions::default())
+}
+
 /// The budget of one expansion alone.
 fn one() -> Budget {
     Budget::new(MAX_STEPS)
@@ -125,18 +164,25 @@ fn every_variable_has_its_value() {
         ("pane_dead_status", ""),
         ("pane_dead_signal", ""),
     ];
-    let host = crate::host::host_name();
-    let short = crate::host::short(&host).to_owned();
-    let expected: Vec<(&str, String)> = expected
+    let expected: Vec<(&str, &str)> = expected
         .into_iter()
-        .map(|(name, value)| (name, value.to_owned()))
-        .chain([("host", host), ("host_short", short)])
+        .chain([("host", "box.example.org"), ("host_short", "box")])
         .collect();
     assert_eq!(expected.len(), Variable::ALL.len());
+    let pane = sample();
+    let row = Hosted {
+        row: &pane,
+        host: "box.example.org",
+    };
     for (name, value) in expected {
         assert_eq!(
-            expand(&format!("#{{{name}}}"), Scope::Pane),
-            Ok(value),
+            expand_in(
+                &format!("#{{{name}}}"),
+                Scope::Pane,
+                &row,
+                &UserOptions::default()
+            ),
+            Ok(value.to_owned()),
             "{name}"
         );
     }

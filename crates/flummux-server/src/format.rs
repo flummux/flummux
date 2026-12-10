@@ -152,6 +152,13 @@ pub(crate) trait Fields {
     fn job_output(&self, _command: &str) -> Option<&str> {
         None
     }
+
+    /// The name of the host the row's server runs on, which `#H` and `#h`
+    /// show. Rows leave it to the default, the server's own; tests give a
+    /// fixed one.
+    fn host_name(&self) -> Cow<'_, str> {
+        Cow::Owned(crate::host::host_name())
+    }
 }
 
 /// Why a format was refused.

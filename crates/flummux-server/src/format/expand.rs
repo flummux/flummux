@@ -352,13 +352,13 @@ impl Evaluator<'_> {
         self.spend(written)
     }
 
-    /// The value of `variable`: the host's name, which is the same for
-    /// every row, or what the row answers.
+    /// The value of `variable`: the row's host name, whole or up to its
+    /// first `.`, or what the row answers.
     fn value(&self, variable: Variable) -> Option<Value<'_>> {
         match variable {
-            Variable::Host => Some(Value::Text(host::host_name().into())),
+            Variable::Host => Some(Value::Text(self.ctx.row.host_name())),
             Variable::HostShort => Some(Value::Text(
-                host::short(&host::host_name()).to_owned().into(),
+                host::short(&self.ctx.row.host_name()).to_owned().into(),
             )),
             _ => self.ctx.row.value(variable),
         }

@@ -1,7 +1,7 @@
 //! Tests of what the status bar adds to the format engine: the `=N:` and
 //! `pN:` modifiers of every format, and the status formats.
 
-use super::tests::sample;
+use super::tests::{Hosted, hosted, sample};
 use super::*;
 use crate::command::PaneRow;
 
@@ -255,54 +255,46 @@ fn status_line_style_words_are_named_as_not_supported() {
     }
 }
 
-/// The expansion of `text`, parsed as `list-sessions -F`'s format, against
-/// [`sample`]'s session, or the text of the error it gives.
-fn session_listed(text: &str) -> Result<String, String> {
-    let format =
-        Format::parse(text, Scope::Session, "list-sessions").map_err(|error| error.to_string())?;
-    let mut out = String::new();
-    format
-        .expand_text(
-            &Context {
-                row: &sample().window.session,
-                user: &UserOptions::default(),
-            },
-            &mut out,
-            &mut Budget::new(MAX_STEPS),
-        )
-        .map_err(|error| error.to_string())?;
-    Ok(out)
-}
+const BOX: &str = "box.example.org";
 
 #[test]
 fn the_host_name_is_in_every_format() {
-    let host = crate::host::host_name();
-    assert_eq!(plain("#H"), Ok(host.clone()));
-    assert_eq!(plain("#{host}"), Ok(host.clone()));
-    assert_eq!(status("#H"), Ok(host.clone()));
-    assert_eq!(session_listed("#H"), Ok(host));
-}
-
-#[test]
-fn the_short_host_name_ends_at_the_first_dot() {
-    let short = crate::host::short(&crate::host::host_name()).to_owned();
-    assert!(!short.contains('.'), "{short:?}");
-    assert_eq!(plain("#h"), Ok(short.clone()));
-    assert_eq!(plain("#{host_short}"), Ok(short.clone()));
-    assert_eq!(session_listed("#h"), Ok(short));
-}
-
-#[test]
-fn a_host_name_can_be_tested_and_cut() {
-    let host = crate::host::host_name();
-    let held = if host.is_empty() || host == "0" {
-        "no"
-    } else {
-        "yes"
+    for text in ["#H", "#{host}"] {
+        assert_eq!(hosted(text, Scope::Pane, BOX), Ok(BOX.into()), "{text}");
+    }
+    for text in ["#h", "#{host_short}"] {
+        assert_eq!(hosted(text, Scope::Pane, BOX), Ok("box".into()), "{text}");
+    }
+    assert_eq!(hosted("#H #h", Scope::Session, BOX), Ok(format!("{BOX} box")));
+    let timed = Timed(sample());
+    let row = Hosted {
+        row: &timed,
+        host: BOX,
     };
-    assert_eq!(plain("#{?host,yes,no}"), Ok(held.into()));
-    let first: String = host.chars().take(1).collect();
-    assert_eq!(plain("#{=1:host}"), Ok(first));
+    assert_eq!(status_in("#H #h", &row), Ok(format!("{BOX} box")));
+}
+
+#[test]
+fn a_host_name_can_be_tested_cut_and_escaped() {
+    for (host, held) in [("box", "yes"), ("", "no"), ("0", "no")] {
+        assert_eq!(
+            hosted("#{?host,yes,no}", Scope::Pane, host),
+            Ok(held.into()),
+            "{host:?}"
+        );
+    }
+    let wide = "世界.example";
+    assert_eq!(hosted("#{=1:host}", Scope::Pane, wide), Ok(String::new()));
+    assert_eq!(hosted("#{=2:host}", Scope::Pane, wide), Ok("世".into()));
+    assert_eq!(hosted("#h", Scope::Pane, wide), Ok("世界".into()));
+    let odd = "a\\b\u{7}.x";
+    assert_eq!(hosted("#H", Scope::Pane, odd), Ok("a\\134b\\007.x".into()));
+    assert_eq!(hosted("#h", Scope::Pane, odd), Ok("a\\134b\\007".into()));
+}
+
+#[test]
+fn a_row_that_names_no_host_gives_the_server_s() {
+    assert_eq!(sample().host_name(), crate::host::host_name());
 }
 
 #[test]
