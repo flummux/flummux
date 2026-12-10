@@ -76,6 +76,14 @@ fn within(rect: Rect, event: &MouseEvent) -> Option<(u16, u16)> {
     Some((col - rect.col, row - rect.row))
 }
 
+/// The rows of `rect` among the window rows `seen`, or `None` when the two
+/// share no row.
+fn seen_rows(rect: Rect, seen: &Range<u16>) -> Option<Range<u16>> {
+    let top = rect.row.max(seen.start);
+    let bottom = rect.bottom().min(seen.end);
+    (top < bottom).then_some(top..bottom)
+}
+
 /// The grab a press of `button` leaves, given the grab `held` once the
 /// press made `pressed`: the press's button joins the grab of a program
 /// that heard the press (its report reached the pane), on the pane it was
@@ -1072,6 +1080,23 @@ mod tests {
             rows: 0,
         };
         assert_eq!(within(empty, &event(MouseKind::WheelUp, 3, 3)), None);
+    }
+
+    #[test]
+    fn the_rows_seen_of_a_pane_are_those_it_shares_with_the_view() {
+        let pane = Rect {
+            col: 0,
+            row: 0,
+            cols: 80,
+            rows: 12,
+        };
+        assert_eq!(seen_rows(pane, &(5..15)), Some(5..12), "overlapping");
+        assert_eq!(seen_rows(pane, &(0..24)), Some(0..12), "the whole pane");
+        assert_eq!(seen_rows(pane, &(12..22)), None, "touching");
+        assert_eq!(seen_rows(pane, &(14..24)), None, "disjoint below");
+        let below = Rect { row: 14, ..pane };
+        assert_eq!(seen_rows(below, &(0..10)), None, "disjoint above");
+        assert_eq!(seen_rows(below, &(0..15)), Some(14..15), "one row");
     }
 
     #[test]

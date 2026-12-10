@@ -5,7 +5,7 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use super::within;
+use super::{seen_rows, within};
 use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction, Motion, Pos};
 use crate::keys::{Button, MouseEvent};
@@ -221,7 +221,10 @@ impl State {
     /// click. The grab ends if the pane is no longer on show, or if the
     /// selection the drag began ended. On the top or bottom row of the
     /// part of the pane the client shows (the window rows `seen`), or
-    /// beyond it, the drag also scrolls: see [`Self::drag_edge`].
+    /// beyond it, the drag also scrolls: see [`Self::drag_edge`]. When the
+    /// client shows no row of the pane, the pane's own top and bottom rows
+    /// count: another viewer panned it out of sight, which does not hide
+    /// it.
     pub(super) fn drag_select(
         &mut self,
         client: ClientId,
@@ -249,11 +252,10 @@ impl State {
             return;
         }
         self.mouse_at(client, pane, cell, AtCell::Move);
-        let top = rect.row.max(seen.start);
-        let bottom = rect.bottom().min(seen.end);
-        let up = if event.row <= top {
+        let rows = seen_rows(rect, &seen).unwrap_or(rect.row..rect.bottom());
+        let up = if event.row <= rows.start {
             Some(true)
-        } else if event.row.saturating_add(1) >= bottom {
+        } else if event.row.saturating_add(1) >= rows.end {
             Some(false)
         } else {
             None

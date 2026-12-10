@@ -1237,7 +1237,9 @@ show asks for it (mode 1003)) and the server acts on it:
 - A drag held on the top or bottom row of the part of the pane your terminal
   shows, or beyond it, scrolls: a line at once, then a line every 50 ms
   until the pointer leaves that row, the button comes up or the copy has no
-  more lines that way.
+  more lines that way. When your terminal shows none of the pane, because
+  another client moved the part it shows, the pane's own top and bottom rows
+  count.
 - A gesture belongs to whoever took its press: the program that heard a press
   hears its release, even if its pane entered copy mode meanwhile, unless the
   pane was hidden (even if it is shown again before the release), closed or

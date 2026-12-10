@@ -483,7 +483,10 @@ made by the client's next press that is not the third of its click, or when
 its time comes, whichever is first. A pane closed or no longer on show is
 checked at every step. A drag resting on the top or bottom row of the
 part of the pane the client shows scrolls a line at a time, each line
-putting the cursor in the pointer's column as far as that line allows. A
+putting the cursor in the pointer's column as far as that line allows.
+When the client shows no row of the pane, because another viewer panned
+its view away, the pane's own top and bottom rows are the edges: a pan
+does not hide the pane, so it does not end the drag. A
 selection is anchored at the pressed cell of the view the first drag sees,
 as tmux's is: copy mode freezes its copy at that drag, not at the press, so
 output that scrolls the pane in between moves the anchor with it, in sight

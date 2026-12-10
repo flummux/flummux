@@ -9,7 +9,7 @@ use super::super::harness::{
     Command, Harness, P0, P1, PaneId, WindowId, drain, human, panned, past_the_buffer_limit,
     respawn_restarted, row_message, side_by_side, viewed_by_largest,
 };
-use crate::command::WindowTarget;
+use crate::command::{Axis, WindowTarget};
 use crate::copy::CopyAction;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{ClientId, SessionId};
@@ -588,6 +588,28 @@ fn a_drag_on_the_last_row_a_panned_client_shows_scrolls_down() {
         "the client shows rows 0 to 9; the edge stepped down from 9"
     );
     assert!(h.state.next_deadline().is_some());
+}
+
+#[test]
+fn a_drag_below_a_pane_panned_out_of_sight_scrolls_down() {
+    let (mut h, [_one, mut two]) = viewed_by_largest([Size::new(80, 24), Size::new(80, 10)]);
+    h.split(0, Axis::TopBottom, false);
+    h.settle();
+    h.print_lines(0, 60);
+    h.print_lines(1, 30);
+    h.run(human(1), enter(P0)).unwrap();
+    h.run(human(1), act(P0, "page-up")).unwrap();
+    h.state.render_dirty();
+    drain(&mut two);
+    h.state.mouse(ClientId(2), at(PRESS, 0, 5));
+    h.human_selects(1);
+    h.state.render_dirty();
+    drain(&mut two);
+    let (_, seen) = h.state.client_view(ClientId(2));
+    assert_eq!(seen, 14..24, "%0 is rows 0 to 11: none of it is shown");
+    let before = offset(&h);
+    h.state.mouse(ClientId(2), at(DRAG, 0, 0));
+    assert_eq!(offset(&h), before - 1, "window row 14 is below %0");
 }
 
 mod buttons;
