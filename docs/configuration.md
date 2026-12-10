@@ -1187,8 +1187,10 @@ show asks for it (mode 1003)) and the server acts on it:
   at once, then a line every 50 ms until the pointer leaves that row, the
   button comes up or the copy has no more lines that way.
 - A gesture belongs to whoever took its press: the program that heard a press
-  hears its release, even if its pane entered copy mode meanwhile, and a
-  program never hears a drag or release whose press copy mode took.
+  hears its release, even if its pane entered copy mode meanwhile, unless the
+  pane was hidden, closed or respawned meanwhile, `mouse` was turned off or
+  the client left. A program never hears a drag or release whose press copy
+  mode took.
 - Otherwise the wheel over a pane scrolls its history by 3 lines a turn. On the
   alternate screen, where programs such as `less` and Vim draw, a turn sends 3
   Up or Down arrow keys instead, unless the program turned alternate scroll

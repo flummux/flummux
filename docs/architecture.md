@@ -425,9 +425,12 @@ drawn after the fit, in the client's own coordinates.
 module, not taken from key-table entries as tmux's `MouseDrag1Pane` and its
 kin are. Each step of a gesture is a `Command` dispatched as the person at the
 client (`Actor::Human`), so policy and side checks apply as for a key. A
-gesture belongs to whoever took its press: a program that heard a press always
-hears that gesture's release, even if its pane entered copy mode meanwhile,
-and never a report of a gesture copy mode took. `CopyModeAt`, the step that
+gesture belongs to whoever took its press: a program that heard a press hears
+that gesture's release, even if its pane entered copy mode meanwhile, and
+never a report of a gesture copy mode took. The release is not sent when the
+pane is no longer on show to that client (hidden, closed or respawned
+meanwhile) or the gesture was dropped (the mouse turned off by a reload, or
+the client gone). `CopyModeAt`, the step that
 moves the copy-mode cursor to a cell and selects there, has kind
 `pane.scroll`, and no agent tool or command line reaches it.
 
@@ -857,9 +860,10 @@ the cost of not rewriting the tree.
   requirement on how `serve` is driven, not one the code checks.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
-  changes, a selecting mouse drag held on a pane's top or bottom row (every
-  50 ms), a double or triple click's copy (300 ms after it)) are checked before each step of a batch (a turn and a message),
-  ahead of the 16 ms frame gap. A due one is acted on there, and the batch
+  changes, a selecting mouse drag held on a pane's top or bottom row, every
+  50 ms, and a double or triple click's copy, 300 ms after it) are checked
+  before each step of a batch (a turn and a message), ahead of the 16 ms
+  frame gap. A due one is acted on there, and the batch
   ends and renders. So a timer is acted on at most one step late: the turn
   and the message under way when it came due (a turn is at most about
   1.5 ms at 500×200, as measured above), or a render under way. A held

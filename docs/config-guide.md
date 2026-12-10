@@ -739,7 +739,8 @@ These are deliberately not built yet.
   reach no box or pane numbers that come up and are not given to the pane.
   A read is decoded whole before its keys act (issue #178). Keys after
   `C-b s` in one read do reach the new tree.
-- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no marks, brackets, paragraphs, `goto-line` or `scroll-middle`,
+- Copy mode has no search or jumps (`/`, `?`, `n`, `f`, `t`, …), no marks,
+  brackets, paragraphs, `goto-line` or `scroll-middle`,
   no digit counts (`5j`: use `send-keys -X -N 5 cursor-down`), no
   `refresh-from-pane`, `stop-selection`, `pipe` or `copy-pipe` with a
   command, no `copy-mode -q`, `-H`, `-M`, `-S`, `-d` or `-s`, and no

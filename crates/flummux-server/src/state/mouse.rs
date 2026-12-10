@@ -4,8 +4,8 @@
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
 //! is. Only the button being held and the last clicks are remembered here,
-//! per client, like the key decoder's half-typed key. A gesture belongs to whoever took its
-//! press: the program, or copy mode.
+//! per client, like the key decoder's half-typed key. A gesture belongs to
+//! whoever took its press: the program, or copy mode.
 
 mod select;
 
@@ -95,8 +95,10 @@ impl State {
     /// pointer that misses has no one to tell, except a failed copy, which is
     /// shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
-    /// went into copy mode meanwhile, so no program is left with a button
-    /// held.
+    /// went into copy mode meanwhile, as long as its pane is still on show to
+    /// the client. A release is not sent when the pane was hidden, closed or
+    /// respawned meanwhile, or when the gesture was dropped because the mouse
+    /// was turned off or the client left.
     pub(crate) fn mouse(&mut self, client: ClientId, event: MouseEvent) {
         let Some(focus) = self.focus(client) else {
             return;
