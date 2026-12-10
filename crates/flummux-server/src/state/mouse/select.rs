@@ -1,14 +1,21 @@
 //! Selecting with the mouse: a left press that copy mode takes, the drag
-//! that selects from it and the release that copies.
+//! that selects from it and the release that copies, and double and triple
+//! clicks, whose word or line is copied a moment later.
+
+use std::time::{Duration, Instant};
 
 use super::within;
 use crate::command::{Actor, Command, CommandError};
 use crate::copy::{AtCell, CopyAction};
 use crate::keys::{Button, MouseEvent};
 use crate::layout::Rect;
-use crate::model::{ClientId, Focus, Grab, PaneId, Selecting};
+use crate::model::{ClientId, Clicks, Focus, Grab, PaneId, Selecting};
 use crate::screen::MouseReport;
 use crate::state::State;
+
+/// How soon after a press the next counts toward a double or triple
+/// click, and how long the word or line it selects waits to be copied.
+const CLICK_TIME: Duration = Duration::from_millis(300);
 
 impl State {
     /// What a press in `pane`, drawn at `rect`, grabs. The program takes it
@@ -30,6 +37,7 @@ impl State {
                 .pane_input_modes(pane)
                 .is_some_and(|modes| modes.mouse != MouseReport::Off);
         if program {
+            self.set_clicks(client, None);
             self.forward_mouse(client, focus, pane, event);
             return Some(Grab::Program(pane));
         }
@@ -37,11 +45,132 @@ impl State {
             return None;
         }
         let from = within(rect, &event)?;
-        Some(Grab::Select(Selecting {
-            pane,
-            from,
-            started: false,
-        }))
+        let then = match self.click(client, pane) {
+            1 => {
+                return Some(Grab::Select(Selecting {
+                    pane,
+                    from,
+                    started: false,
+                }));
+            }
+            2 => AtCell::SelectWord,
+            _ => AtCell::SelectLine,
+        };
+        self.ensure_copy_mode(client, pane);
+        self.mouse_at(client, pane, from, then);
+        if self.in_copy_mode(pane) {
+            let due = self.now() + CLICK_TIME;
+            if let Some(clicks) = self.clients.get_mut(&client).and_then(|c| c.clicks.as_mut()) {
+                clicks.copy_due = Some(due);
+            }
+        }
+        None
+    }
+
+    /// Counts a left press in `pane` that copy mode takes: the second or
+    /// third within [`CLICK_TIME`] of the one before in the same pane makes
+    /// a double or triple click, and a fourth starts again at one.
+    fn click(&mut self, client: ClientId, pane: PaneId) -> u8 {
+        let now = self.now();
+        let before = self.clients.get(&client).and_then(|c| c.clicks);
+        let count = match before {
+            Some(clicks)
+                if clicks.pane == pane
+                    && clicks.count < 3
+                    && now.saturating_duration_since(clicks.at) <= CLICK_TIME =>
+            {
+                clicks.count + 1
+            }
+            _ => 1,
+        };
+        self.set_clicks(
+            client,
+            Some(Clicks {
+                pane,
+                at: now,
+                count,
+                copy_due: None,
+            }),
+        );
+        count
+    }
+
+    /// Before a press of `client` acts, makes the copy a double or triple
+    /// click left waiting, unless this press, a left one in `pressed`,
+    /// turns that double click into a triple. A press anywhere but in a
+    /// pane with the left button counts toward no click.
+    pub(super) fn copy_before_press(&mut self, client: ClientId, pressed: Option<PaneId>) {
+        let now = self.now();
+        let Some(clicks) = self.clients.get(&client).and_then(|c| c.clicks) else {
+            return;
+        };
+        let triple = pressed == Some(clicks.pane)
+            && clicks.count == 2
+            && now.saturating_duration_since(clicks.at) <= CLICK_TIME;
+        if clicks.copy_due.is_some() && !triple {
+            self.set_clicks(
+                client,
+                Some(Clicks {
+                    copy_due: None,
+                    ..clicks
+                }),
+            );
+            self.click_copy(client, clicks.pane);
+        }
+        if pressed.is_none() {
+            self.set_clicks(client, None);
+        }
+    }
+
+    /// Makes every double or triple click's copy that is due.
+    pub(crate) fn mouse_due(&mut self) {
+        let now = self.now();
+        for client in self.clients_due(now, |entry| entry.clicks?.copy_due) {
+            let Some(clicks) = self.clients.get_mut(&client).and_then(|c| c.clicks.as_mut()) else {
+                continue;
+            };
+            clicks.copy_due = None;
+            let pane = clicks.pane;
+            self.click_copy(client, pane);
+        }
+    }
+
+    /// When the mouse next has something to do: the first double or triple
+    /// click's copy that waits.
+    pub(crate) fn mouse_deadline(&self) -> Option<Instant> {
+        self.clients
+            .values()
+            .filter_map(|entry| entry.clicks?.copy_due)
+            .min()
+    }
+
+    /// Copies what a double or triple click selected in `pane`, unless the
+    /// pane is no longer on show to `client`.
+    fn click_copy(&mut self, client: ClientId, pane: PaneId) {
+        let shown = self
+            .focus(client)
+            .is_some_and(|focus| self.shown_rect(focus, pane).is_some());
+        if shown {
+            self.mouse_copy(client, pane);
+        }
+    }
+
+    fn set_clicks(&mut self, client: ClientId, clicks: Option<Clicks>) {
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.clicks = clicks;
+        }
+    }
+
+    /// Puts `pane` in copy mode, as `copy-mode` does, if it is not in it.
+    fn ensure_copy_mode(&mut self, client: ClientId, pane: PaneId) {
+        if !self.in_copy_mode(pane) {
+            let enter = Command::EnterCopyMode {
+                pane,
+                page_up: false,
+                exit_at_bottom: false,
+            };
+            self.mouse_command(client, enter);
+        }
     }
 
     /// Moves the selection's free end, the copy-mode cursor, to the cell
@@ -62,14 +191,7 @@ impl State {
             return;
         };
         if !selecting.started {
-            if !self.in_copy_mode(pane) {
-                let enter = Command::EnterCopyMode {
-                    pane,
-                    page_up: false,
-                    exit_at_bottom: false,
-                };
-                self.mouse_command(client, enter);
-            }
+            self.ensure_copy_mode(client, pane);
             self.mouse_at(client, pane, selecting.from, AtCell::BeginSelection);
             selecting.started = true;
             self.set_grab(client, Some(Grab::Select(selecting)));

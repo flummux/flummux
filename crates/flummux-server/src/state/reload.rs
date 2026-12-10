@@ -184,6 +184,7 @@ impl State {
             client.needs_full = true;
             if !mouse_on {
                 client.grab = None;
+                client.clicks = None;
             }
         }
         let attached: Vec<ClientId> = self

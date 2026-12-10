@@ -1,6 +1,8 @@
 //! Mouse gestures that select: who a gesture belongs to, drags that select
 //! in copy mode and the copies they make.
 
+use std::time::Duration;
+
 use flummux_protocol::{ServerMessage, Size};
 
 use super::super::harness::{
@@ -291,5 +293,111 @@ fn a_too_large_mouse_copy_is_shown_and_stays_in_copy_mode() {
         row_message(&h)
     );
     assert!(copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
+}
+
+/// Presses and releases the left button at `col`, `row` on client 1.
+fn click(h: &mut Harness, col: u16, row: u16) {
+    mouse(h, PRESS, col, row);
+    mouse(h, RELEASE, col, row);
+}
+
+/// Side-by-side panes, `%0` showing `hello world` above `second`.
+fn two_lines() -> Harness {
+    let (mut h, _rx) = side_by_side();
+    h.state.pane_output(P0, b"hello world\r\nsecond");
+    h
+}
+
+/// Moves the clock on `ms` milliseconds and acts on the mouse's timers.
+fn later(h: &mut Harness, ms: u64) {
+    h.clock.advance(Duration::from_millis(ms));
+    h.state.mouse_due();
+}
+
+#[test]
+fn a_double_click_selects_a_word_and_copies_it_300_ms_later() {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    click(&mut h, 7, 0);
+    assert!(copying(&h, 0));
+    assert_eq!(buffers(&h), 0);
+    assert!(h.state.next_deadline().is_some());
+    later(&mut h, 299);
+    assert_eq!(buffers(&h), 0);
+    later(&mut h, 1);
+    assert_eq!(newest(&h).as_deref(), Some("world"));
+    assert!(!copying(&h, 0));
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn a_triple_click_copies_the_line_once() {
+    let mut h = two_lines();
+    for _ in 0..3 {
+        click(&mut h, 7, 0);
+    }
+    later(&mut h, 300);
+    assert_eq!(buffers(&h), 1);
+    assert_eq!(newest(&h).as_deref(), Some("hello world\n"));
+}
+
+#[test]
+fn clicks_more_than_300_ms_apart_are_single() {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    h.clock.advance(Duration::from_millis(301));
+    click(&mut h, 7, 0);
+    assert!(!copying(&h, 0));
+}
+
+#[test]
+fn clicks_in_two_panes_are_single() {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    click(&mut h, 45, 0);
+    assert!(!copying(&h, 0));
+    assert!(!copying(&h, 1));
+}
+
+#[test]
+fn a_fourth_click_makes_the_waiting_copy_first() {
+    let mut h = two_lines();
+    for _ in 0..4 {
+        click(&mut h, 7, 0);
+    }
+    assert_eq!(newest(&h).as_deref(), Some("hello world\n"));
+    assert!(!copying(&h, 0));
+    assert_eq!(h.state.next_deadline(), None);
+}
+
+#[test]
+fn a_double_click_whose_copy_mode_ended_copies_nothing() {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    click(&mut h, 7, 0);
+    h.run(human(1), act(P0, "cancel")).unwrap();
+    later(&mut h, 300);
+    assert_eq!(buffers(&h), 0);
+    assert_eq!(row_message(&h), None);
+}
+
+#[test]
+fn a_double_click_over_a_program_that_asked_reaches_it() {
+    let mut h = two_lines();
+    wants_mouse(&mut h, P1);
+    click(&mut h, 50, 5);
+    click(&mut h, 50, 5);
+    assert_eq!(h.typed(1).len(), 4);
+    assert!(!copying(&h, 1));
+}
+
+#[test]
+fn a_reload_that_turns_the_mouse_off_drops_a_waiting_copy() {
+    let mut h = two_lines();
+    click(&mut h, 7, 0);
+    click(&mut h, 7, 0);
+    h.state.apply_config(config_from("[options]\nmouse = false\n"));
+    later(&mut h, 300);
     assert_eq!(buffers(&h), 0);
 }

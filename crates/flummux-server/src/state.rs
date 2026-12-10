@@ -438,6 +438,7 @@ impl State {
                 floats: Floats::default(),
                 picker: None,
                 grab: None,
+                clicks: None,
                 host_focused: true,
                 swallow_paste: false,
                 agent: None,

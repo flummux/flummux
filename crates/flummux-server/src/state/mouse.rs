@@ -3,8 +3,8 @@
 //! mode.
 //!
 //! Every change goes through [`State::dispatch`] as the human whose pointer it
-//! is. Only the button being held is remembered here, per client, like the
-//! key decoder's half-typed key. A gesture belongs to whoever took its
+//! is. Only the button being held and the last clicks are remembered here,
+//! per client, like the key decoder's half-typed key. A gesture belongs to whoever took its
 //! press: the program, or copy mode.
 
 mod select;
@@ -198,7 +198,13 @@ impl State {
     }
 
     fn mouse_press(&mut self, client: ClientId, focus: Focus, event: MouseEvent, button: Button) {
-        match self.hit(focus, &event) {
+        let hit = self.hit(focus, &event);
+        let pressed = match hit {
+            Hit::Pane(pane, _) if button == Button::Left => Some(pane),
+            _ => None,
+        };
+        self.copy_before_press(client, pressed);
+        match hit {
             Hit::Pane(pane, rect) => {
                 if button == Button::Left && pane != focus.pane {
                     let select = Command::SelectPane {

@@ -489,6 +489,21 @@ impl Grab {
     }
 }
 
+/// A client's recent left presses that copy mode took, counted to tell a
+/// double or triple click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Clicks {
+    /// The pane pressed in.
+    pub(crate) pane: PaneId,
+    /// When the last press was.
+    pub(crate) at: Instant,
+    /// How many presses in a row: 1, 2 or 3.
+    pub(crate) count: u8,
+    /// When the word or line a double or triple click selected is copied,
+    /// while that copy waits.
+    pub(crate) copy_due: Option<Instant>,
+}
+
 /// A left button held in a pane to select its text in copy mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Selecting {
@@ -584,6 +599,8 @@ pub(crate) struct ClientEntry {
     pub(crate) picker: Option<Picker>,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
+    /// Its recent clicks, for telling a double or triple click.
+    pub(crate) clicks: Option<Clicks>,
     /// Whether its terminal has focus, as far as it has said.
     pub(crate) host_focused: bool,
     /// Whether the paste in progress began while a floating box was on its
