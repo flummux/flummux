@@ -345,13 +345,9 @@ impl State {
             Command::DetachClient { client } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),
-            Command::SplitPane {
-                pane,
-                axis,
-                command,
-                cwd,
-                focus,
-            } => self.split_pane(actor, pane, axis, spawn::Launch { command, cwd }, focus),
+            Command::SplitPane { pane, .. } | Command::RespawnPane { pane, .. } => {
+                self.execute_launch(actor, pane, cmd)
+            }
             Command::NewWindow {
                 session,
                 command,
@@ -381,12 +377,6 @@ impl State {
                 axis,
                 focus,
             } => self.join_pane(pane, beside, axis, focus),
-            Command::RespawnPane {
-                pane,
-                kill,
-                command,
-                cwd,
-            } => self.respawn_pane(pane, kill, command, cwd),
             Command::ScrollPane { pane, lines } => self.scroll_pane(pane, lines),
             Command::DisplayMessage { client, text } => self.show_message(client, &text),
             Command::DisplayPanes { client } => self.display_panes(client),
@@ -415,7 +405,8 @@ impl State {
             | Command::PasteBuffer { .. } => self.execute_buffer(actor, cmd),
             Command::EnterCopyMode { pane, .. }
             | Command::CopyModeAction { pane, .. }
-            | Command::CopyModeAt { pane, .. } => self.execute_copy_mode(actor, pane, &cmd),
+            | Command::CopyModeAt { pane, .. }
+            | Command::CopyModeSearch { pane, .. } => self.execute_copy_mode(actor, pane, &cmd),
         }
     }
 

@@ -27,14 +27,14 @@ use crate::command::{
     Axis, CaptureRange, Command, Direction, DisplayText, PaneFields, PaneScope, PaneTarget,
     Requester, TreeOptions, WindowScope, WindowTarget,
 };
-use crate::floating::Renaming;
+use crate::floating::{Renaming, Searching};
 use crate::format::Format;
 use crate::keys::{Key, KeyNameError, encode_key};
 use crate::model::{ClientId, Focus, PaneId};
 use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
-pub(crate) use copy::CopyBinding;
+pub(crate) use copy::{CopyBinding, SearchBinding};
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -261,23 +261,25 @@ impl Binding {
         }
     }
 
-    /// An error when it is a rename with no `NAME`: only a key can ask the
-    /// person for one.
+    /// An error when it is a rename with no `NAME` or a search with no
+    /// `PATTERN`: only a key can ask the person for one.
     ///
     /// # Errors
     ///
     /// [`CommandLineError::MissingArgument`] for `rename-session` or
-    /// `rename-window` without `NAME`.
-    pub(crate) fn needs_a_name(&self) -> Result<(), CommandLineError> {
-        let command = match self {
-            Binding::RenameSession { name: None, .. } => "rename-session",
-            Binding::RenameWindow { name: None, .. } => "rename-window",
+    /// `rename-window` without `NAME`, and for `send-keys -X
+    /// search-forward` or `search-backward` without `PATTERN`.
+    pub(crate) fn needs_an_argument(&self) -> Result<(), CommandLineError> {
+        let (command, flag) = match self {
+            Binding::RenameSession { name: None, .. } => ("rename-session", "NAME"),
+            Binding::RenameWindow { name: None, .. } => ("rename-window", "NAME"),
+            Binding::Copy(CopyBinding::Search {
+                search: SearchBinding::New { text: None, .. },
+                ..
+            }) => ("send-keys", "PATTERN"),
             _ => return Ok(()),
         };
-        Err(CommandLineError::MissingArgument {
-            command,
-            flag: "NAME",
-        })
+        Err(CommandLineError::MissingArgument { command, flag })
     }
 
     /// Whether it is a `choose-tree` that runs a template on its choice.
@@ -585,6 +587,15 @@ pub(crate) fn rename_prompt(binding: &Binding, focus: Focus) -> Option<Renaming>
     }
 }
 
+/// What a search `binding` that has no pattern asks the client for, when it
+/// is aimed at `focus` (`State::aim`); `None` for any other binding.
+pub(crate) fn search_prompt(binding: &Binding, focus: Focus) -> Option<Searching> {
+    match binding {
+        Binding::Copy(copy) => copy.prompt(focus.pane),
+        _ => None,
+    }
+}
+
 /// The command of `binding` that changes what `client` shows or how it
 /// takes its keys, when it is looking at `focus`; `None` for any other
 /// binding.
@@ -689,7 +700,7 @@ pub(crate) fn command_for(
         | Binding::CapturePane { .. }
         | Binding::DisplayMessage { print: true, .. } => return read_command(binding, focus),
         Binding::Buffer(ref buffer) => return buffer.command(requester, Some(focus.pane)),
-        Binding::Copy(ref copy) => copy.command(requester, focus.pane),
+        Binding::Copy(ref copy) => return copy.command(requester, focus.pane),
     };
     Some(command)
 }

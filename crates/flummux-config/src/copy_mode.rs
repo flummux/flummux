@@ -43,6 +43,10 @@ const COPY_KEYS: &[(&str, &[&str], &[&str])] = &[
     ("select-line", &[], &["V"]),
     ("rectangle-toggle", &["R"], &["v", "C-v"]),
     ("other-end", &[], &["o"]),
+    ("search-forward", &["C-s"], &["/"]),
+    ("search-backward", &["C-r"], &["?"]),
+    ("search-again", &["n"], &["n"]),
+    ("search-reverse", &["N"], &["N"]),
 ];
 
 /// The bindings of `keys` in `table`, named `name`, each running

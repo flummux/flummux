@@ -526,8 +526,15 @@ closing key's choice opens (such as the pane numbers), and run no binding.
 
 The third kind of box takes a line of text: the rename prompt, opened by
 `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
-run from a key). It is typed into at once: it has no answer guard, since it
-takes no key a person was already typing, and what reaches it goes through a
+run from a key). The copy-mode search prompt (`/`, `?`, a `send-keys -X
+search-forward` or `search-backward` with no pattern, run from a key) is a
+second user of the same box (`Opener::Search`), which starts empty and runs
+the search as the person on Enter. A name takes no hidden character (a
+control, bidi formatting or zero-width character); a search takes every
+character a copy's text can hold, so a zero-width joiner typed into it is
+searched for, and the box shows each hidden one as U+FFFD. It is typed into at once: it has no
+answer guard, since it takes no key a person was already typing, and what
+reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
 same read after the Enter or the cancel are swallowed too, in every part of a
@@ -737,6 +744,96 @@ main pane last in the layout order, as it is last on the screen, and the next
 preset puts it first again. Changing what a border inside a chain does under
 `resize-pane` (it moves against the rest of the chain, not one neighbour) is
 the cost of not rewriting the tree.
+
+### Copy-mode search: literal text on the state task, within a budget
+
+A search in copy mode runs on the state task, over the copy mode's frozen copy
+of the history, never the live terminal. It builds text from the copy in
+pieces of 64 rows (the text a copy of the same cells gives: rows joined by
+wrapping are joined, a wide character is one character, blanks past a line's
+end are left out) and finds its pattern in them literally with `str::find`
+and `str::rfind`, with smart case: a pattern with no uppercase letter is
+matched against text folded to lowercase one character for one, so positions
+in the text map back to cells. Plain text, not regular expressions: measured
+on an Apple M2 over 50,000 lines of 80 columns with no match, `regex-lite`
+(already a dependency) takes 47–64 ms for a plain word and far longer for an
+alternation or a pathological pattern, and its cost per byte depends on the
+pattern, so no count of bytes bounds its time on the state task. A literal
+search costs a few nanoseconds per byte of text whatever the pattern, so a
+count of bytes does bound it. The names stay tmux's (`search-forward` and the
+rest), so a regular-expression engine can be added later behind the same
+`Needle` seam.
+
+One search command, all of its `-N` repeats together, stops building text
+once it has built `SEARCH_BUDGET` = 2 MiB, so it builds at most that and one
+piece more. A piece is 64 rows of the copy and, when the last of them wraps,
+the rows after it that a match can run into: they are read whole until they
+give 255 characters (a match is at most 256 bytes), so at most 255
+characters and one row, and the characters past 255 are then cut off. A
+piece costs every byte of text built for it, the cut-off bytes included, or
+the cells read to build it when those are more: finding where a row's text
+ends may read every cell of the row, and history keeps blank cells that are
+not default ones (a coloured background), so rows of them, which build
+little text, still spend the budget at the pace their cells are read. A
+cell gives at most 17 characters (one and 16 combining marks) of at most 4
+bytes each, so a row of C columns builds at most 68·C bytes and reads at
+most C cells, and one command costs at most `SEARCH_BUDGET` plus 65 such
+rows and 1,020 bytes (255 characters) more. A `-N` repeat starts
+only while budget is left, and every piece that finds a match holds the
+match's text and so costs at least a byte, so repeats never run unbudgeted.
+A counted search whose budget runs out after at least one match succeeds at
+the last match it reached, short of the count; one that runs out before any
+match stops as described next.
+Measured in a release build on an Apple M2, a search that spends the whole
+budget without a match takes about 12 ms; 4 MiB took 24 ms at best, more than
+one key should hold the server for, so a history of 50,000 lines of 80
+columns with no match takes a search and one `n`. A
+search that spends the budget stops with an error saying so, leaves the cursor
+where it was and remembers where it stopped: `search-again` next, with the
+cursor not moved since, goes on from there, keeping its starting point for the
+wrap. Every command scans at least one piece, so repeating always makes
+progress. A time bound (tmux stops after 10 s) is not deterministic or
+testable; continuing by itself across turns would need a scheduler hook and
+rules for the keys typed meanwhile; an index of the whole copy would cost
+O(history) on every `prefix [`.
+
+Highlighting is bounded by what shows, not by the history: a frame of a pane
+in copy mode builds text for the rows on show and at most 255 characters on
+either side (a match is at most 256 bytes), reading at most one row past
+those characters, finds the matches in it and paints them in
+`copy-mode-match-style` and the one at the cursor in
+`copy-mode-current-match-style`, with the selection over them. Matches are
+mapped to cells and painted in one forward walk, so a frame costs time in
+proportion to the cells on show plus the matches, not their product. The
+pass has a budget of its own, measured like a search's and sized from the
+view, not the copy: a view of R rows and C columns may cost (R + 2)·(68·C + 1)
+bytes and 510 characters (2,040 bytes) more, what its rows and a match's
+reach on either side cost at most when the copy is no wider than the view, so
+then it never runs out. A copy keeps the width it was frozen at, so after the
+pane narrows its rows can be wider than the view; the pass then reads no
+further row once it has spent the budget, so a frame costs at most the budget,
+one row of the copy and 255 characters more, and the rows after are not
+marked. The match a search put the cursor on is still marked: when the pass
+stopped short of it, its own row and the rows it runs into are read for it,
+at most two rows and 255 characters more. Each row is read once.
+Measured in a release build on an Apple M2, a 500×200 view of 99,800
+one-letter matches (every cell but each row's last) takes about 2 ms per
+frame, against about 0.3 ms with no search; a view with fewer matches costs
+less. The highlights
+are composed into the frame by the server, so nothing new crosses the wire.
+Searching is a `Command` (`CopyModeSearch`, kind `pane.scroll`), also checked
+as `pane.read`, since whether it finds a match tells what the history holds.
+
+The text typed into a search belongs to whoever typed it: the remembered
+search (`LastSearch`) records the agent that typed it, or none for a person.
+A person may repeat any search, so `n` after an agent's search goes on with
+it. An agent may repeat only a search it typed; any other repeat fails as
+`no search to repeat`, as if none were remembered, before it searches. The
+policy checks authorise the pane, not another actor's text, and a repeat that
+ran would tell the agent, besides any error quoting the text, whether that
+text occurs in a copy it can fill with output of its choosing: a one-bit
+oracle that guessing can turn into the text. So no reply, error or audit line
+an agent gets holds search text it did not supply.
 
 ### Concurrency: tokio, with an actor owning the state
 
@@ -1122,7 +1219,7 @@ killing a session.
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
-  `capture-pane` read and a wait on output), `pane.respawn` and `pane.zoom`, and `session.kill`,
+  `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn` and `pane.zoom`, and `session.kill`,
   `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,

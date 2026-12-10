@@ -92,7 +92,7 @@ impl State {
         if let Some(copy) = &pane.copy {
             let modes = pane.screen.pane_modes().term;
             let (look, keys) = (&self.config.look, self.config.copy.keys);
-            let snapshot = copy.snapshot(pane.size, modes, &look.mode, keys);
+            let snapshot = copy.snapshot(pane.size, modes, look, keys);
             return (snapshot, Some(copy.position(pane.size.rows)));
         }
         let (offset, history) = pane.screen.scroll_position();

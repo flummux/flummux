@@ -312,7 +312,7 @@ fn killing_a_pane_in_copy_mode_is_clean() {
 }
 
 /// How `%0` is drawn in session `$0`'s view.
-fn drawn(h: &Harness) -> PaneView {
+pub(super) fn drawn(h: &Harness) -> PaneView {
     let view = h.state.view(SessionId(0)).unwrap();
     view.panes.into_iter().next().unwrap()
 }

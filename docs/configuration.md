@@ -94,6 +94,9 @@ status-right-length = 40
 window-status-format = "#I:#W#{?window_flags,#{window_flags}, }"
 window-status-current-format = "#I:#W#{?window_flags,#{window_flags}, }"
 window-status-separator = " "
+wrap-search = true                   # a copy-mode search goes on from the other end
+copy-mode-match-style = "bg=cyan,fg=black"            # search matches in copy mode
+copy-mode-current-match-style = "bg=magenta,fg=black" # the match at the cursor
 
 [actions]                            # action = key, or [keys]; [] unbinds
 new-window = "c"
@@ -445,7 +448,7 @@ a command line:
 | `detach-client` | Detach this client |
 | `new-window` | Open a window |
 | `send-prefix [-2]` | Send the prefix key to the pane; `-2` sends `prefix2` |
-| `send-keys -X [-N COUNT] NAME` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
+| `send-keys -X [-N COUNT] NAME [PATTERN]` (`send`) | Run the copy-mode command `NAME` on the active pane, `COUNT` times for a movement or a search; a search's `PATTERN` is required here: see [Copy mode](#copy-mode). `-X` cannot be combined with `-l` |
 | `send-keys [-l] KEY…` (`send`) | Type into the active pane. An argument naming a key (`C-w`, `Up`, `Enter`) is sent as that key, encoded for the pane's current modes; anything else is typed as text. `-l` types every argument as text. Flags end at the first key |
 | `next-window`, `previous-window`, `last-window` | Move between windows |
 | `last-pane` | Select the previously active pane |
@@ -560,6 +563,31 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   joined by newlines, with none at the end. A copy with no selection makes no
   buffer. More than a buffer's 1 MiB is refused (`buffer too large`), and copy
   mode stays on.
+- **Searching.** `/` and `?` under vi keys (`C-s` and `C-r` under emacs
+  keys) open a prompt, `Search down` or `Search up`, that takes the text to
+  look for; Enter searches, Escape cancels, and typing searches nothing until
+  Enter. The text is plain: no character is special (`a.c` does not match
+  `abc`). A text with no uppercase letter ignores case (`beta` finds `Beta`);
+  one with an uppercase letter matches case exactly. The cursor moves to the
+  start of the next match after it (`/`) or the last one before it (`?`),
+  and the view moves only when the match is off screen. A match that starts
+  in the blanks at the end of a wrapped row puts the cursor as far right as
+  it may rest on that row; until the cursor moves, that match is the one at
+  the cursor and the next search starts from it. A match can cross
+  rows joined by wrapping, never a line end, and finds the text a copy of the
+  same cells would give. With `wrap-search = true` (the default) a search
+  that reaches one end goes on from the other. `n` repeats the last search the
+  way it went and `N` the other way; the last search belongs to the pane and
+  is kept after copy mode ends, so `n` in a later copy mode repeats it. An
+  agent may repeat only a search it typed itself: a repeat of anyone else's
+  fails with `no search to repeat`, as if there were none. Every
+  match on show is drawn in `copy-mode-match-style`, the one at the cursor in
+  `copy-mode-current-match-style`, until copy mode ends. A search that finds
+  nothing fails with `no match for "TEXT"` on the message row and moves
+  nothing. One search stops once it has read 2 MiB of the copy's text, so a
+  key never holds the server up for long; past that it stops with
+  `search for "TEXT" stopped part way: search again to go on`, and `n` goes
+  on from where it stopped.
 - **Ending.** `cancel` and the `…-and-cancel` copies end copy mode, and so do
   the pane closing and `respawn-pane` starting a new program in it. Typing (`send-keys` without `-X`, `paste-buffer`, a paste
   from your terminal) reaches the program and leaves copy mode on.
@@ -589,7 +617,16 @@ repeats a movement; a selection or copy ignores it. The names are tmux's:
   `copy-pipe-end-of-line-and-cancel`, `copy-pipe-line` and
   `copy-pipe-line-and-cancel`. A command after one is an error (`invalid
   argument "pbcopy" for send-keys`): the host clipboard is reached through
-  `set-clipboard` instead.
+  `set-clipboard` instead;
+- searching: `search-forward [PATTERN]` and `search-backward [PATTERN]`
+  (also spelled `search-forward-text` and `search-backward-text`),
+  `search-again` and `search-reverse`. `PATTERN` is 1 to 256 bytes of plain
+  text with no control character. Without it, from a key, the search prompt
+  asks for it; from the command line or a `choose-tree` template that is an
+  error (`send-keys needs PATTERN`). `-N` repeats a search, each from the
+  match before. The repeats share one search's 2 MiB: when it runs out after
+  at least one match, the search succeeds at the last match it reached,
+  short of the count.
 
 The built-in tables bind these keys, each to `send-keys -X` and the command:
 
@@ -628,12 +665,16 @@ The built-in tables bind these keys, each to `send-keys -X` and the command:
 | `select-line` | | `V` |
 | `rectangle-toggle` | `R` | `v`, `C-v` |
 | `other-end` | | `o` |
+| `search-forward` | `C-s` | `/` |
+| `search-backward` | `C-r` | `?` |
+| `search-again` | `n` | `n` |
+| `search-reverse` | `N` | `N` |
 
 As in tmux, the prefix key always wins, so with the default prefix `C-b`
 (emacs `cursor-left`, vi `page-up`) is reached only after the prefix is
 changed.
 
-Copy mode has no search, jumps or marks yet: see
+Copy mode has no jumps or marks yet: see
 [Not supported yet](#not-supported-yet). A pane in copy mode holds its copy as
 well as its live history, so it can take up to twice its history's memory
 while output streams in.
@@ -1266,6 +1307,9 @@ for at least 1 ms, as with `mouse`.
 | `status-left-length`, `status-right-length` | The most cells `status-left` and `status-right` take, `0` to `32767` |
 | `window-status-format`, `window-status-current-format` | Status formats of a window's entry in the bar's window list; the session's active window uses the second |
 | `window-status-separator` | Status format drawn between two entries of the window list |
+| `wrap-search` | Whether a copy-mode search that reaches one end of the copy goes on from the other, back to where it began (default `true`); with `false` it fails at the end. See [Copy mode](#copy-mode) |
+| `copy-mode-match-style` | The style of the search matches on show in copy mode (default `"bg=cyan,fg=black"`): its colours and attributes replace the cells' own, and the selection is drawn over it. An invalid style is an error naming `copy-mode-match-style` |
+| `copy-mode-current-match-style` | The style of the search match at the copy-mode cursor (default `"bg=magenta,fg=black"`), as `copy-mode-match-style`. An invalid style is an error naming `copy-mode-current-match-style` |
 
 **Output cost.** A pane's output is fed to the terminal in turns of bounded
 work, the longest about 1.5 ms at 500×200 in a release build. Panes, keystrokes
@@ -1312,7 +1356,9 @@ window or session the prompt was opened for (what `-t` named, or what the
 client was looking at), as you, even if the window you are looking at has
 changed since; a refusal (a duplicate or invalid session name, a target that
 has gone) shows on the message row. Enter with an empty line renames nothing.
-This is the only prompt flummux has; there is no general `command-prompt`.
+The copy-mode search prompt is the same box (see [Copy mode](#copy-mode)), which
+starts empty and searches on Enter; these are the only prompts flummux has;
+there is no general `command-prompt`.
 
 `allow-rename = true` lets a program name its window: `ESC k NAME ESC \` (or
 ended by BEL) renames the window of the pane that wrote it, made visible as
@@ -1682,7 +1728,7 @@ command line: see
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
-| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions, selecting with the mouse | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
+| `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions, selecting with the mouse, a search in copy mode (also `pane.read`) | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
@@ -1691,7 +1737,7 @@ command line: see
 | `window.rename` | `rename-window` (`renamew`), the `rename-window` action | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `server.kill` | `kill-server` | dangerous: denied | dangerous: denied |
 | `server.list` | `list-sessions` (`ls`), `list-windows` (`lsw`), `list-panes` (`lsp`), `has-session` (`has`), `display-message -p`, the `list-sessions`, `list-windows` and `list-panes` agent tools | safe: allowed (ids, names, sizes, pane titles, foreground command names, process ids, history sizes and the agent that created each pane, not the text a pane shows) | safe: allowed (same) |
-| `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools | safe: allowed | dangerous: denied (a pane can show secrets) |
+| `pane.read` | `capture-pane` (`capturep`), the `capture-pane` and `wait-for-output` agent tools, a search in copy mode | safe: allowed | dangerous: denied (a pane can show secrets) |
 | `client.switch` | `switch-client -T` (`switchc`) | dangerous: denied | dangerous: denied |
 | `buffer.write` | `set-buffer` (`setb`), `delete-buffer` (`deleteb`), the `delete-buffer` action, a `paste-buffer -d`, a copy in copy mode | safe: allowed on a paste buffer the agent wrote, and on a new buffer it names with `-b` | dangerous: denied (a new automatic buffer is what `prefix ]` pastes) |
 | `buffer.read` | `list-buffers` (`lsb`), `paste-buffer` (`pasteb`), the `paste-buffer` action | safe: allowed on a paste buffer the agent wrote (`list-buffers`: when it wrote every buffer, or there is none) | dangerous: denied (a buffer can hold what you copied, a password included) |
@@ -1857,13 +1903,20 @@ sends nothing.
 
 ## Not supported yet
 
-- In copy mode: search and jumps (`search-*`, `jump-*`),
+- In copy mode: jumps (`jump-*`),
   marks, brackets, paragraphs, `goto-line`, `scroll-middle`, `scroll-top`,
   `scroll-bottom`, digit counts (`5j`; use `-N`), `refresh-from-pane`,
   `stop-selection`, `pipe`, `copy-pipe` with a command, `copy-mode -q`,
-  `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`, `copy-mode-match-style`,
+  `-H`, `-M`, `-S`, `-d` and `-s`, `send-keys -t`,
   `copy-mode-mark-style`, line numbers and the position indicator's format.
-  A resize does not reflow the copy
+  A resize does not reflow the copy. Searching is plain text only: no
+  regular expressions, no incremental search
+  (`search-forward-incremental`, `search-backward-incremental`; `C-s` and
+  `C-r` open the same prompt as `/` and `?`), no search for the word under
+  the cursor (vi `*` and `#`), no match count in the position indicator and
+  no search format variables (`pane_search_string`, `search_present`,
+  `search_match`, `search_count`); a search that stops at its budget does not
+  go on by itself
 - The status bar options [listed under it](#status-bar) as not built
 - `show-buffer`, `save-buffer`, `load-buffer`, `choose-buffer`,
   `list-buffers -F`, `set-buffer -t`, `paste-buffer -S` and buffer format
@@ -1882,5 +1935,5 @@ sends nothing.
   `rename-window` or a program's `ESC k` stops one window following its pane
 - `allow-set-title`: a program's `OSC 0` and `OSC 2` always set the pane's
   title, which only listings and `set-titles-string` show
-- A general `command-prompt`: the rename prompt is the only prompt, and takes
-  a single line with no cursor movement, history or completion
+- A general `command-prompt`: the rename and search prompts are the only
+  prompts, and take a single line with no cursor movement, history or completion

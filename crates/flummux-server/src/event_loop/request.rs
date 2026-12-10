@@ -6,9 +6,9 @@ use flummux_protocol::{ClientMessage, ServerMessage, Size};
 
 use super::agent::AGENT_ONLY;
 use super::{Flow, StateMsg, UNATTACHED_SIZE};
-use crate::bindings::{Binding, command_for, rename_prompt, send_keys_command};
+use crate::bindings::{Binding, command_for, rename_prompt, search_prompt, send_keys_command};
 use crate::command::{Actor, Command, CommandError, Outcome, Requester};
-use crate::floating::{ReadSoFar, Renaming};
+use crate::floating::{ReadSoFar, Renaming, Searching};
 use crate::keys::InputAction;
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
@@ -90,6 +90,8 @@ enum KeyAction {
     Run(Command),
     /// Asks the person for a new name, which only a key can do.
     Prompt(Renaming),
+    /// Asks the person for the text of a search, which only a key can do.
+    Search(Searching),
     /// Does nothing: the key is unbound or has nothing to run.
     Nothing,
 }
@@ -489,6 +491,7 @@ impl State {
             KeyAction::Nothing => Ok(()),
             KeyAction::Run(cmd) => self.dispatch(&human(client), cmd).map(|_| ()),
             KeyAction::Prompt(renaming) => self.open_rename_prompt(client, renaming),
+            KeyAction::Search(searching) => self.open_search_prompt(client, searching),
         }
     }
 
@@ -521,8 +524,12 @@ impl State {
                 let Some(binding) = self.resolve_binding(&bound.binding, focus) else {
                     return Ok(KeyAction::Nothing);
                 };
-                if let Some(renaming) = rename_prompt(binding, self.aim(binding, focus)?) {
+                let aimed = self.aim(binding, focus)?;
+                if let Some(renaming) = rename_prompt(binding, aimed) {
                     return Ok(KeyAction::Prompt(renaming));
+                }
+                if let Some(searching) = search_prompt(binding, aimed) {
+                    return Ok(KeyAction::Search(searching));
                 }
                 let requester = Requester::Attached(client);
                 let command = self.command_for_binding(binding, requester, focus)?;

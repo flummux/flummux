@@ -58,6 +58,13 @@ impl State {
             Renaming::Window(window) => Command::RenameWindow { window, name },
             Renaming::Session(session) => Command::RenameSession { session, name },
         };
+        self.run_typed(client, command);
+    }
+
+    /// Runs `command`, which a prompt's answer stands for, as the person at
+    /// `client` who typed it, and shows a refusal on the client's screen, as
+    /// a failed key is.
+    pub(in crate::state) fn run_typed(&mut self, client: ClientId, command: Command) {
         if let Err(err) = self.dispatch(&Actor::Human { client }, command) {
             self.show_failed_key(client, &err);
         }
@@ -65,7 +72,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::state) mod tests {
     use std::time::Duration;
 
     use flummux_protocol::Size;
@@ -79,10 +86,10 @@ mod tests {
     const ESCAPE_HELD: Duration = Duration::from_secs(1);
 
     /// What no box on client 1's screen is.
-    const NO_TITLES: [&str; 0] = [];
+    pub(in crate::state) const NO_TITLES: [&str; 0] = [];
 
     /// The titles of client 1's boxes, the one on screen first.
-    fn titles(h: &Harness) -> Vec<&str> {
+    pub(in crate::state) fn titles(h: &Harness) -> Vec<&str> {
         let floats = h.state.floats_on(ClientId(1));
         floats.iter().map(|f| f.content.title.as_str()).collect()
     }

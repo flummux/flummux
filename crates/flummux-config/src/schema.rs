@@ -148,6 +148,13 @@ pub struct Options {
     pub window_status_current_format: String,
     /// Status format drawn between two entries of the window list.
     pub window_status_separator: String,
+    /// Whether a copy-mode search that reaches one end of the history goes
+    /// on from the other.
+    pub wrap_search: bool,
+    /// Style of the search matches on show in copy mode.
+    pub copy_mode_match_style: String,
+    /// Style of the search match that holds the copy-mode cursor.
+    pub copy_mode_current_match_style: String,
 }
 
 impl Default for Options {
@@ -204,6 +211,9 @@ impl Default for Options {
             window_status_format: WINDOW_STATUS_FORMAT.into(),
             window_status_current_format: WINDOW_STATUS_FORMAT.into(),
             window_status_separator: " ".into(),
+            wrap_search: true,
+            copy_mode_match_style: "bg=cyan,fg=black".into(),
+            copy_mode_current_match_style: "bg=magenta,fg=black".into(),
         }
     }
 }

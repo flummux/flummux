@@ -56,6 +56,7 @@ impl Command {
             | Self::EnterCopyMode { pane, .. }
             | Self::CopyModeAction { pane, .. }
             | Self::CopyModeAt { pane, .. }
+            | Self::CopyModeSearch { pane, .. }
             | Self::CapturePane { pane, .. }
             | Self::WaitPane { pane, .. }
             | Self::PasteBuffer { pane, .. } => Some(CommandTarget::Pane(*pane)),
@@ -197,6 +198,14 @@ mod tests {
                     col: 0,
                     row: 0,
                     then: crate::copy::AtCell::Move,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::CopyModeSearch {
+                    pane,
+                    search: crate::copy::CopySearch::Reverse,
+                    count: 1,
                 },
                 Some("%2"),
             ),
@@ -433,7 +442,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 46, "one case per command and scope");
+        assert_eq!(cases.len(), 47, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());
