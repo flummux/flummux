@@ -243,17 +243,37 @@ impl Piece {
             while self.at.get(i).is_some_and(|a| a.0 < start) {
                 i += 1;
             }
-            let last = self.pos_at(i + needle.reach());
-            let wide = copy
-                .lines
-                .cells(last.line)
-                .get(usize::from(last.col))
-                .is_some_and(|c| c.width == CellWidth::Wide);
-            let end = Pos {
-                line: last.line,
-                col: last.col.saturating_add(if wide { 2 } else { 1 }),
-            };
-            (self.pos_at(i), end)
+            self.span_of(copy, needle, i)
         })
+    }
+
+    /// The first cell and the cell just past the last of the match of
+    /// `needle` that starts at `pos`, if one does in the piece.
+    pub(super) fn match_at(
+        &self,
+        copy: &CopyMode,
+        needle: &Needle,
+        pos: Pos,
+    ) -> Option<(Pos, Pos)> {
+        let i = self.at.partition_point(|a| a.1 < pos);
+        let &(byte, at) = self.at.get(i)?;
+        let starts = at == pos && self.text[byte..].starts_with(needle.text.as_str());
+        starts.then(|| self.span_of(copy, needle, i))
+    }
+
+    /// The first cell and the cell just past the last of the match of
+    /// `needle` whose first character is the `i`th.
+    fn span_of(&self, copy: &CopyMode, needle: &Needle, i: usize) -> (Pos, Pos) {
+        let last = self.pos_at(i + needle.reach());
+        let wide = copy
+            .lines
+            .cells(last.line)
+            .get(usize::from(last.col))
+            .is_some_and(|c| c.width == CellWidth::Wide);
+        let end = Pos {
+            line: last.line,
+            col: last.col.saturating_add(if wide { 2 } else { 1 }),
+        };
+        (self.pos_at(i), end)
     }
 }

@@ -600,3 +600,22 @@ fn a_stopped_search_moved_away_and_back_starts_afresh() {
         "rows 0..64 again, not on from row 64"
     );
 }
+
+#[test]
+fn the_match_landed_on_is_current_where_it_overlaps_another() {
+    let (mut c, vi) = vi_at_top(12, b"ababa");
+    c.motion(Motion::EndOfLine, &vi);
+    c.search(&run("aba", SearchDirection::Up), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(drawn(&c, 12, 3)[0], "MMCCC.......");
+}
+
+#[test]
+fn the_match_landed_on_is_drawn_over_a_match_after_it() {
+    let (mut c, vi) = vi_at_top(12, b"abababa");
+    c.motion(Motion::EndOfLine, &vi);
+    c.search(&run("aba", SearchDirection::Up), &vi, WRAP);
+    c.search(&run("aba", SearchDirection::Up), &vi, WRAP);
+    assert_eq!(c.cursor(), Pos { line: 0, col: 2 });
+    assert_eq!(drawn(&c, 12, 3)[0], "MMCCCMM.....");
+}
