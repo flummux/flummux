@@ -461,11 +461,8 @@ mod tests {
         for keys in ["vi", "emacs"] {
             let mut h = numbered_over_copy_mode(&format!("mode-keys = \"{keys}\""));
             h.input(1, b"0");
-            assert!(!numbers_up(&h), "{keys}");
-            assert_eq!(active(&h), P0, "{keys}");
+            assert_closed_on(&mut h, P0);
             assert!(in_copy_mode(&h, 1), "{keys}");
-            assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
-            assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
         }
     }
 
