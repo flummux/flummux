@@ -801,6 +801,17 @@ are composed into the frame by the server, so nothing new crosses the wire.
 Searching is a `Command` (`CopyModeSearch`, kind `pane.scroll`), also checked
 as `pane.read`, since whether it finds a match tells what the history holds.
 
+The text typed into a search belongs to whoever typed it: the remembered
+search (`LastSearch`) records the agent that typed it, or none for a person.
+A person may repeat any search, so `n` after an agent's search goes on with
+it. An agent may repeat only a search it typed; any other repeat fails as
+`no search to repeat`, as if none were remembered, before it searches. The
+policy checks authorise the pane, not another actor's text, and a repeat that
+ran would tell the agent, besides any error quoting the text, whether that
+text occurs in a copy it can fill with output of its choosing: a one-bit
+oracle that guessing can turn into the text. So no reply, error or audit line
+an agent gets holds search text it did not supply.
+
 ### Concurrency: tokio, with an actor owning the state
 
 `rmcp` requires `tokio`, and we use it throughout.

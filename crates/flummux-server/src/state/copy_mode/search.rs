@@ -1,7 +1,7 @@
 //! Searching a pane in copy mode, and the search the pane remembers.
 
 use super::super::State;
-use crate::command::{Command, CommandError, Outcome};
+use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::copy::{
     CopySearch, LastSearch, MAX_SEARCH_BYTES, SEARCH_BUDGET, SearchDirection, SearchEnd,
     SearchLimits, SearchRun, SearchText,
@@ -63,18 +63,21 @@ impl State {
         self.run_typed(client, command);
     }
 
-    /// Runs `search` on `pane`'s copy `count` times, each from the match
-    /// before, and remembers it as the pane's last search whatever it
-    /// finds. A repeat repeats this copy mode's search, else the pane's.
+    /// Runs `search` on `pane`'s copy `count` times as `actor`, each from
+    /// the match before, and remembers it as the pane's last search
+    /// whatever it finds. A repeat repeats this copy mode's search, else
+    /// the pane's, if `actor` may repeat it ([`LastSearch::repeatable_by`]).
     ///
     /// # Errors
     ///
     /// [`CommandError::NotInCopyMode`] when `pane` is not in copy mode,
-    /// [`CommandError::NoSearch`] for a repeat with no search to repeat,
+    /// [`CommandError::NoSearch`] for a repeat with no search `actor` may
+    /// repeat,
     /// [`CommandError::SearchNotFound`] when there is no match, and
     /// [`CommandError::SearchStopped`] when the budget ran out first.
     pub(super) fn copy_mode_search(
         &mut self,
+        actor: &Actor,
         pane: PaneId,
         search: &CopySearch,
         count: u32,
@@ -88,10 +91,13 @@ impl State {
             CopySearch::New { text, direction } => Some(LastSearch {
                 text: text.clone(),
                 direction: *direction,
+                by: actor.agent(),
             }),
-            CopySearch::Again | CopySearch::Reverse => {
-                copy.last_search().or(target.last_search.as_ref()).cloned()
-            }
+            CopySearch::Again | CopySearch::Reverse => copy
+                .last_search()
+                .or(target.last_search.as_ref())
+                .filter(|last| last.repeatable_by(actor.agent()))
+                .cloned(),
         };
         let Some(last) = last else {
             target.copy = Some(copy);

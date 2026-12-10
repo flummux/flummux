@@ -11,6 +11,7 @@ pub(super) use self::marks::paint_marks;
 use self::piece::Needle;
 use self::scan::{Scan, Step};
 use super::{CopyMode, Ctx, Pos};
+use crate::model::AgentId;
 
 /// The most bytes a search's text may hold.
 pub(crate) const MAX_SEARCH_BYTES: usize = 256;
@@ -100,6 +101,17 @@ pub(crate) struct LastSearch {
     pub(crate) text: SearchText,
     /// Which way it went.
     pub(crate) direction: SearchDirection,
+    /// The agent that typed its text, or `None` when a person did.
+    pub(crate) by: Option<AgentId>,
+}
+
+impl LastSearch {
+    /// Whether `agent`, or a person when `None`, may repeat this search. A
+    /// person may repeat any search; an agent only one whose text it typed,
+    /// so that no agent is told another's text, nor whether it occurs.
+    pub(crate) fn repeatable_by(&self, agent: Option<AgentId>) -> bool {
+        agent.is_none_or(|agent| self.by == Some(agent))
+    }
 }
 
 /// What bounds a search.

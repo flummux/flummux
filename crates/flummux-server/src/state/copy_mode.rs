@@ -45,7 +45,7 @@ impl State {
             Command::CopyModeAt { col, row, then, .. } => self.copy_mode_at(pane, col, row, then),
             Command::CopyModeSearch {
                 ref search, count, ..
-            } => self.copy_mode_search(pane, search, count),
+            } => self.copy_mode_search(actor, pane, search, count),
             _ => Err(CommandError::NotInCopyMode(pane)),
         }
     }

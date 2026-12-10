@@ -128,6 +128,7 @@ fn last(text: &str, direction: SearchDirection) -> LastSearch {
     LastSearch {
         text: SearchText::new(text).unwrap(),
         direction,
+        by: None,
     }
 }
 

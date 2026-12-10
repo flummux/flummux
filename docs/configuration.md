@@ -578,7 +578,9 @@ can end it. `copy-mode` (`prefix [`) enters it, and `copy-mode -u`
   same cells would give. With `wrap-search = true` (the default) a search
   that reaches one end goes on from the other. `n` repeats the last search the
   way it went and `N` the other way; the last search belongs to the pane and
-  is kept after copy mode ends, so `n` in a later copy mode repeats it. Every
+  is kept after copy mode ends, so `n` in a later copy mode repeats it. An
+  agent may repeat only a search it typed itself: a repeat of anyone else's
+  fails with `no search to repeat`, as if there were none. Every
   match on show is drawn in `copy-mode-match-style`, the one at the cursor in
   `copy-mode-current-match-style`, until copy mode ends. A search that finds
   nothing fails with `no match for "TEXT"` on the message row and moves
