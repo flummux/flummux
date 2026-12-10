@@ -387,6 +387,50 @@ fn a_stopped_search_resumes_only_where_it_stopped() {
 }
 
 #[test]
+fn a_search_stopped_after_wrapping_finds_nothing_once_wrap_is_off() {
+    let (mut c, vi) = needle_after(100);
+    let again = SearchRun {
+        repeat: true,
+        ..run("x", SearchDirection::Down)
+    };
+    assert_eq!(
+        c.search(&run("x", SearchDirection::Down), &vi, TIGHT),
+        SearchEnd::Stopped,
+        "the rows after the cursor hold no x: it wrapped, then the budget ran out"
+    );
+    let cursor = c.cursor();
+    let mut still_wrapping = c.clone();
+    let no_wrap = SearchLimits {
+        wrap: false,
+        budget: SEARCH_BUDGET,
+    };
+    assert_eq!(c.search(&again, &vi, no_wrap), SearchEnd::Absent);
+    assert_eq!(c.cursor(), cursor);
+    assert_eq!(still_wrapping.search(&again, &vi, WRAP), SearchEnd::Found);
+    assert_eq!(still_wrapping.cursor(), Pos { line: 0, col: 0 });
+}
+
+#[test]
+fn a_search_stopped_before_wrapping_goes_on_with_wrap_off() {
+    let (mut c, vi) = needle_after(100);
+    let no_wrap_tight = SearchLimits {
+        wrap: false,
+        budget: 1,
+    };
+    c.motion(Motion::HistoryTop, &vi);
+    assert_eq!(
+        c.search(&run("needle", SearchDirection::Down), &vi, no_wrap_tight),
+        SearchEnd::Stopped
+    );
+    let again = SearchRun {
+        repeat: true,
+        ..run("needle", SearchDirection::Down)
+    };
+    assert_eq!(c.search(&again, &vi, no_wrap_tight), SearchEnd::Found);
+    assert_eq!(c.cursor(), Pos { line: 100, col: 0 });
+}
+
+#[test]
 fn a_count_spends_one_budget() {
     let (mut c, vi) = needle_after(200);
     let tight = TIGHT;
