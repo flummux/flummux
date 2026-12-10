@@ -343,17 +343,34 @@ mod tests {
     }
 
     /// Opens `fifo` and waits for the run of [`holding`] to say `up` on it.
-    async fn when_up(fifo: std::path::PathBuf) -> std::fs::File {
-        let reader = tokio::task::spawn_blocking(move || {
+    /// Past `guard` it releases its blocked reader and panics.
+    async fn when_up(fifo: std::path::PathBuf, guard: Duration) -> std::fs::File {
+        let path = fifo.clone();
+        let mut reader = tokio::task::spawn_blocking(move || {
             let mut held = std::fs::File::open(&fifo)?;
             let mut up = [0; 3];
             held.read_exact(&mut up).map(|()| held)
         });
-        timeout(GUARD, reader)
-            .await
-            .expect("the command started")
-            .unwrap()
-            .unwrap()
+        if let Ok(held) = timeout(guard, &mut reader).await {
+            return held.unwrap().unwrap();
+        }
+        // A FIFO opened for reading and writing never blocks, on Linux or
+        // macOS, so this frees the reader's open and its read.
+        let mut release = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        std::io::Write::write_all(&mut release, b"bad").unwrap();
+        let _ = reader.await;
+        panic!("the command did not start");
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "the command did not start")]
+    async fn a_command_that_never_starts_fails_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        when_up(make_fifo(dir.path()), Duration::from_millis(50)).await;
     }
 
     /// Waits for every writer of `held` to be gone.
@@ -371,7 +388,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fifo = make_fifo(dir.path());
         let run = tokio::spawn(run_job(holding(&fifo), JobLimits::DEFAULT));
-        let held = when_up(fifo).await;
+        let held = when_up(fifo, GUARD).await;
         run.abort();
         assert!(run.await.unwrap_err().is_cancelled());
         assert_closed(held).await;
@@ -383,7 +400,7 @@ mod tests {
         let fifo = make_fifo(dir.path());
         let (stop, runs) = runs();
         let run = tokio::spawn(runs.run(holding(&fifo), JobLimits::DEFAULT));
-        let held = when_up(fifo).await;
+        let held = when_up(fifo, GUARD).await;
         assert!(stop.stop_by(Instant::now() + GUARD).await, "the run ended");
         assert_eq!(run.await.unwrap(), Err(Stopped));
         assert_closed(held).await;
