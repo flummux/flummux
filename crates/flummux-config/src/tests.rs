@@ -397,6 +397,22 @@ fn copy_mode_options_default_and_parse() {
     assert!(err.to_string().contains("emacs") && err.to_string().contains("vi"));
 }
 
+#[test]
+fn search_options_default_and_parse() {
+    let d = Config::default().options;
+    assert!(d.wrap_search);
+    assert_eq!(d.copy_mode_match_style, "bg=cyan,fg=black");
+    assert_eq!(d.copy_mode_current_match_style, "bg=magenta,fg=black");
+    let c: Config = toml::from_str(
+        "[options]\nwrap-search = false\ncopy-mode-match-style = \"bg=red\"\ncopy-mode-current-match-style = \"reverse\"\n",
+    )
+    .unwrap();
+    assert!(!c.options.wrap_search);
+    assert_eq!(c.options.copy_mode_match_style, "bg=red");
+    assert_eq!(c.options.copy_mode_current_match_style, "reverse");
+    assert!(toml::from_str::<Config>("[options]\nwrap-search = \"yes\"\n").is_err());
+}
+
 /// The binding of `key` in `table` that wins: the last one in `specs`.
 fn bound_in<'a>(specs: &'a [BindingSpec], table: &Table, key: &str) -> Option<&'a BindingSpec> {
     specs.iter().rfind(|s| s.table == *table && s.key == key)
