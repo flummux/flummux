@@ -7,7 +7,7 @@ use crate::command::{Axis, Command};
 use crate::keys::{Button, MouseKind};
 use crate::model::{Clicks, ClientId, Grab, PaneId, WindowId};
 use crate::outbox::OutboxReceiver;
-use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human, select_window};
+use crate::state::harness::{Harness, P0, P1, P2, P3, drain, select_window};
 
 /// Clients 1 and 2 (80x24) on session `a`, whose window `@0` holds `%0`
 /// (columns 0 to 39, active) and `%1` (41 to 79) and whose window `@1`,
@@ -36,14 +36,6 @@ fn frame_taken(panes: &[PaneId]) -> (Harness, [OutboxReceiver; 2]) {
     (h, [one, two])
 }
 
-/// Client 2 runs `cmd`, which changes session `a`'s active window; client
-/// 1's frame of the new one waits in its outbox.
-fn switched_by_client_2(h: &mut Harness, cmd: Command) {
-    h.run(human(2), cmd).unwrap();
-    h.state.render_dirty();
-    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
-}
-
 /// Client 2 switches session `a` to `@1`.
 fn select_1() -> Command {
     select_window(WindowId(1))
@@ -58,7 +50,7 @@ fn break_out(pane: PaneId) -> Command {
 #[test]
 fn a_click_placed_with_a_frame_of_another_window_is_dropped() {
     let (mut h, [mut one, _two]) = frame_taken(&[P3]);
-    switched_by_client_2(&mut h, select_1());
+    h.run_as_client_2(select_1());
     mouse(&mut h, PRESS, 50, 5);
     mouse(&mut h, RELEASE, 50, 5);
     assert_eq!(h.focus_of(2), (P2, None), "nothing is focused");
@@ -89,7 +81,7 @@ fn a_client_that_has_taken_no_frame_has_its_click_placed_as_before() {
 fn a_wheel_turn_placed_with_a_frame_of_another_window_scrolls_nothing() {
     let (mut h, [mut one, _two]) = frame_taken(&[]);
     h.print_lines(3, 60);
-    switched_by_client_2(&mut h, select_1());
+    h.run_as_client_2(select_1());
     mouse(&mut h, MouseKind::WheelUp, 50, 5);
     assert_eq!(h.pane(3).screen.scroll_position().0, 0);
     drain(&mut one);
@@ -113,7 +105,7 @@ fn gesture(h: &Harness) -> (Option<Grab>, Option<Clicks>) {
 /// asserts the dropped drag leaves it as it was and the release leaves no
 /// grab and no run of clicks.
 fn switch_mid_drag(h: &mut Harness) -> Option<Grab> {
-    switched_by_client_2(h, select_1());
+    h.run_as_client_2(select_1());
     let held = gesture(h).0;
     mouse(h, DRAG, 55, 5);
     assert_eq!(gesture(h).0, held, "a dropped drag leaves the grab alone");
@@ -127,7 +119,7 @@ fn a_program_grab_whose_pane_moved_to_the_new_window_drops_its_drag_and_hears_it
     let (mut h, [_one, _two]) = frame_taken(&[P1]);
     mouse(&mut h, PRESS, 50, 5);
     assert_eq!(h.typed(1), [b"\x1b[<0;10;6M".to_vec()]);
-    switched_by_client_2(&mut h, break_out(P1));
+    h.run_as_client_2(break_out(P1));
     let held = gesture(&h).0;
     assert!(matches!(held, Some(Grab::Program { .. })), "{held:?}");
     mouse(&mut h, DRAG, 55, 5);
@@ -152,7 +144,7 @@ fn a_selecting_drag_whose_pane_moved_to_the_new_window_copies_what_it_selected()
     h.state.pane_output(P0, b"hello world");
     mouse(&mut h, PRESS, 0, 0);
     mouse(&mut h, DRAG, 4, 0);
-    switched_by_client_2(&mut h, break_out(P0));
+    h.run_as_client_2(break_out(P0));
     mouse(&mut h, DRAG, 10, 0);
     mouse(&mut h, RELEASE, 10, 0);
     assert_eq!(
@@ -219,7 +211,7 @@ fn edge_scroll_cut_off_by_break_pane() -> (Harness, [OutboxReceiver; 2]) {
     mouse(&mut h, DRAG, 0, 0);
     assert_eq!(offset(&h), 1);
     assert!(h.state.mouse_deadline().is_some());
-    switched_by_client_2(&mut h, break_out(P0));
+    h.run_as_client_2(break_out(P0));
     mouse(&mut h, DRAG, 0, 10);
     (h, outboxes)
 }

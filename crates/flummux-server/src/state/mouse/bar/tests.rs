@@ -5,7 +5,7 @@ use crate::keys::{Button, Mods, MouseEvent, MouseKind};
 use crate::model::{ClientId, WindowId};
 use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, human, select_window};
+use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, select_window};
 use flummux_config::StatusPosition;
 
 const LEFT: MouseKind = MouseKind::Press(Button::Left);
@@ -128,17 +128,10 @@ fn behind_client_2(position: StatusPosition) -> (Harness, [OutboxReceiver; 2], [
     (h, [one, two], [WindowId(0), w1, w2])
 }
 
-/// Client 2 runs `cmd`; client 1's frame of the result waits in its outbox.
-fn changed_by_client_2(h: &mut Harness, cmd: Command) {
-    h.run(human(2), cmd).unwrap();
-    h.state.render_dirty();
-    assert!(h.state.clients[&ClientId(1)].tx.frame_waiting());
-}
-
 #[test]
 fn a_press_or_turn_placed_with_a_frame_of_another_window_is_dropped() {
     let (mut h, [mut one_rx, _two], [_, one, two]) = behind_client_2(StatusPosition::Bottom);
-    changed_by_client_2(&mut h, select_window(one));
+    h.run_as_client_2(select_window(one));
     press(&mut h, LEFT, 14, 23);
     press(&mut h, MouseKind::WheelDown, 5, 23);
     assert_eq!(active(&h), one);
@@ -150,7 +143,7 @@ fn a_press_or_turn_placed_with_a_frame_of_another_window_is_dropped() {
 #[test]
 fn a_click_on_a_window_closed_since_the_frame_changes_nothing() {
     let (mut h, [_one, _two], [first, _, closed]) = behind_client_2(StatusPosition::Bottom);
-    changed_by_client_2(&mut h, Command::KillWindow { window: closed });
+    h.run_as_client_2(Command::KillWindow { window: closed });
     press(&mut h, LEFT, 14, 23);
     assert_eq!(active(&h), first);
 }

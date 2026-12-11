@@ -312,6 +312,14 @@ impl Harness {
         [one, two]
     }
 
+    /// Client 2 runs `cmd` and the screens are drawn; client 1's frame of the
+    /// result waits in its outbox ([`Harness::attach_two_clients`]).
+    pub(super) fn run_as_client_2(&mut self, cmd: Command) {
+        self.run(human(2), cmd).unwrap();
+        self.state.render_dirty();
+        assert!(self.state.clients[&ClientId(1)].tx.frame_waiting());
+    }
+
     /// Client `n`'s human shows `text` on its message row.
     pub(super) fn show_message(&mut self, n: u64, text: &str) {
         let show = Command::DisplayMessage {
