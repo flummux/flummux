@@ -1,8 +1,8 @@
 //! The action requests an agent sends (issue #16): splitting, creating,
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
-//! renaming panes, windows and sessions, respawning and highlighting a pane, showing a
-//! message, detaching clients, stopping the server and sourcing a file. Each
-//! maps to the [`Command`] it stands for, and its outcome to the reply the
+//! renaming panes, windows and sessions, respawning and highlighting a pane,
+//! showing a message, detaching clients, stopping the server and sourcing a
+//! file. Each maps to the [`Command`] it stands for, and its outcome to the reply the
 //! agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};

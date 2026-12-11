@@ -1230,8 +1230,9 @@ killing a session.
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
-  `pane.join`, `pane.swap`, `pane.kill`, `pane.read`, `pane.respawn` and `pane.highlight` are
-  allowed on a pane the agent created (`pane.swap` on both panes it swaps) and are
+  `pane.join`, `pane.swap`, `pane.kill`, `pane.read`, `pane.respawn` and
+  `pane.highlight` are allowed on a pane the agent created (`pane.swap` on
+  both panes it swaps) and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `window.layout`,
   `session.rename` and `window.rename` are judged by every pane inside: allowed when the agent
@@ -1258,6 +1259,21 @@ killing a session.
   removes the pane: it stays dead, with the start error on it.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
+- **Why `pane.highlight` is shaped as it is.** It is an own-panes kind
+  because on a person's pane, drawing their eye is a kind of message on their
+  screen, which is theirs to grant, while on the agent's own pane it can
+  already pulse the border by typing. It is not `client.message`, which
+  targets a client, not a pane, and is not harmless on the agent's own pane.
+  The duration is 100 ms (one tick, anything shorter draws nothing) to 10 s
+  (long enough to find a pane): with the bound of 5 per 60 s, one agent can
+  never keep a border pulsing, as 5 x 10 s leaves 10 s of every minute quiet.
+  A second highlight restarts the pulse with its own duration, as a second
+  typing pulse does, because extending would let repeated calls build an
+  arbitrarily long highlight. The caller never picks the effects:
+  `pane-highlight-pulse = []` is the person's protection against flashing and
+  must hold for every pulse. A highlight never moves focus, otherwise it
+  would be a way round `pane.focus` and `window.focus`. The default duration
+  and the range check live in the state, so every front end gets the same.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
@@ -1277,8 +1293,8 @@ killing a session.
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
-  `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and `session.kill`,
-  `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
+  `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and
+  `session.kill`, `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,

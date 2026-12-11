@@ -242,7 +242,7 @@ impl State {
     /// splitting, resizing, killing, breaking out or joining a pane, or
     /// rearranging panes, causes in each window it unzooms, then `pane.kill`
     /// on a pane whose running program a respawn stops, then what it does
-    /// with paste buffers and the clipboard besides, then the panes it adds.
+    /// with paste buffers and the clipboard besides, then the panes it adds, then the highlights it starts.
     /// Returns the kinds whose check asks the user, in that order and
     /// without repeats; empty when every check allows. The only place the
     /// server asks `policy`.

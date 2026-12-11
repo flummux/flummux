@@ -72,7 +72,10 @@ target_tool!(
     reply: ReplyKind::Waited,
     hints: Hints::READS,
     |target, params| {
-        let quiet_ms = params.quiet.map(|seconds| millis("quiet", seconds, &WAIT_MS_RANGE)).transpose()?;
+        let quiet_ms = params
+            .quiet
+            .map(|seconds| millis("quiet", seconds, &WAIT_MS_RANGE))
+            .transpose()?;
         let timeout_ms = millis(
             "timeout",
             params.timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS),

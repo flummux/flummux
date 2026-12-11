@@ -62,7 +62,7 @@ pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
 pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
 pane-highlight-pulse = ["colour", "brightness"]
-highlight-pane-colour = "magenta"         # highlight-pane's pulse
+highlight-pane-colour = "magenta"    # highlight-pane's pulse
 set-clipboard = "external"           # on | external | off: who sets the host clipboard
 buffer-limit = 50                    # automatic paste buffers kept
 main-pane-width = 80                 # columns of the main pane in main-vertical layouts
@@ -1729,8 +1729,9 @@ command line: see
   agent, not against a host that reconnects or runs several bridges. `0` lets
   agents create none. The lists do not lift it, and no value means unlimited:
   to lift it in practice, set a large number such as `pane-limit = 1000`.
-- An agent may start at most 5 highlights (`highlight-pane`, kind `pane.highlight`) in any 60 seconds, counted per
-  agent, and so per bridge connection. A sixth is refused before any prompt
+- An agent may start at most 5 highlights (`highlight-pane`, kind
+  `pane.highlight`) in any 60 seconds, counted per agent, and so per bridge
+  connection. A sixth is refused before any prompt
   with `agents may highlight at most 5 panes a minute`; the lists do not lift
   it, and refused or failed calls do not count.
 - `confirm-timeout` (default 30000) is how many milliseconds you have to answer

@@ -62,8 +62,8 @@ const HALF_PERIOD: u64 = PULSE_PERIOD / 2;
 pub(crate) const PULSE_TICKS: u64 = 30;
 
 /// The border style of a highlight `age` ticks after it began and pulsing for
-/// `length` ticks, over a `base` border style. Only the foreground and attributes pulse; the background is
-/// the base's.
+/// `length` ticks, over a `base` border style. Only the foreground and
+/// attributes pulse; the background is the base's.
 ///
 /// The wave is a triangle: at the start of each period the border is fully
 /// highlighted, half a period later fully base, and back again.
