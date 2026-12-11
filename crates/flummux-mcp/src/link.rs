@@ -220,6 +220,7 @@ fn kind(message: &ServerMessage) -> &'static str {
         ServerMessage::SetClipboard { .. } => "set clipboard",
         ServerMessage::Title { .. } => "title",
         ServerMessage::Bell => "bell",
+        ServerMessage::Warning { .. } => "warning",
     }
 }
 
