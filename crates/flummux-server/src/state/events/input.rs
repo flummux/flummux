@@ -287,18 +287,7 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.display_message_for(client, text, self.config.display_time)
-    }
-
-    /// Shows `text` to `client` as [`State::display_message`] does, but for
-    /// `lasts` from when it is shown, or until a key when that is `None`.
-    pub(in crate::state) fn display_message_for(
-        &mut self,
-        client: ClientId,
-        text: String,
-        lasts: Option<Duration>,
-    ) -> Result<Outcome, CommandError> {
-        self.display_spans(client, plain(text), lasts)
+        self.display_spans(client, plain(text), self.config.display_time)
     }
 
     /// Shows `spans` to `client`, as [`State::display_message`] shows a
@@ -341,21 +330,10 @@ impl State {
         self.show_spans_on_row(client, plain(text), self.config.display_time)
     }
 
-    /// Shows `text` on `client`'s bottom row, as [`State::show_on_row`]
-    /// does, but for `lasts` from now, or until a key when that is `None`.
-    pub(in crate::state) fn show_on_row_for(
-        &mut self,
-        client: ClientId,
-        text: String,
-        lasts: Option<Duration>,
-    ) -> Result<Outcome, CommandError> {
-        self.show_spans_on_row(client, plain(text), lasts)
-    }
-
     /// Shows `spans` on `client`'s bottom row, as [`State::show_on_row`]
     /// shows a text, but for `lasts` from now, or until a key when that is
     /// `None`.
-    fn show_spans_on_row(
+    pub(in crate::state) fn show_spans_on_row(
         &mut self,
         client: ClientId,
         spans: Vec<Span>,
@@ -487,7 +465,7 @@ impl State {
 }
 
 /// `text` as a message in the row's own style.
-fn plain(text: String) -> Vec<Span> {
+pub(in crate::state) fn plain(text: String) -> Vec<Span> {
     vec![Span {
         style: MESSAGE_STYLE,
         text,

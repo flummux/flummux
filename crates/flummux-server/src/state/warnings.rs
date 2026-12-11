@@ -6,6 +6,7 @@ use std::path::Path;
 use flummux_protocol::ServerMessage;
 
 use super::State;
+use super::events::plain;
 use crate::command::{CommandError, Outcome, Requester};
 use crate::model::ClientId;
 
@@ -32,7 +33,7 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.display_message_for(client, text, None)
+        self.display_spans(client, plain(text), None)
     }
 
     /// Logs `warnings`, what the configuration the server started with warns
@@ -157,9 +158,16 @@ mod tests {
     #[test]
     fn a_lasting_message_on_the_row_waits_for_a_key() {
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(200, 24));
-        h.state.display_message(ClientId(1), "plain".into()).unwrap();
-        assert!(row(&h, 1).unwrap().1.is_some(), "display-time applies to a plain message");
-        h.state.display_lasting(ClientId(1), "warning: x".into()).unwrap();
+        h.state
+            .display_message(ClientId(1), "plain".into())
+            .unwrap();
+        assert!(
+            row(&h, 1).unwrap().1.is_some(),
+            "display-time applies to a plain message"
+        );
+        h.state
+            .display_lasting(ClientId(1), "warning: x".into())
+            .unwrap();
         assert_eq!(row(&h, 1), Some(("warning: x".to_owned(), None)));
         h.press(1, b"x");
         assert_eq!(row(&h, 1), None);
@@ -315,9 +323,7 @@ mod tests {
     #[test]
     fn a_reload_drops_the_start_warnings_and_a_failed_one_keeps_them() {
         let (mut failed, _rx) = holding();
-        failed
-            .state
-            .config_loaded(0, Err(load_error("/x.toml")));
+        failed.state.config_loaded(0, Err(load_error("/x.toml")));
         failed.attach(1, Some("a")).unwrap();
         assert_eq!(row(&failed, 1), Some((format!("warning: {H}"), None)));
 

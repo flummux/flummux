@@ -18,6 +18,7 @@ use crate::screen::PaneModes;
 mod deadlines;
 mod frames;
 mod input;
+pub(super) use input::plain;
 mod switch;
 mod titles;
 
