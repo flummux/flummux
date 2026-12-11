@@ -345,6 +345,37 @@ pub(crate) fn check_pane_limit(
     Ok(())
 }
 
+/// The most highlights one agent may start in any [`HIGHLIGHT_WINDOW`].
+pub(crate) const HIGHLIGHT_LIMIT: usize = 5;
+
+/// The span in which an agent may start at most [`HIGHLIGHT_LIMIT`]
+/// highlights.
+pub(crate) const HIGHLIGHT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Why an agent may not start another highlight.
+const HIGHLIGHT_RATE: &str = "agents may highlight at most 5 panes a minute";
+
+/// Decides whether `actor` may start another highlight when it started
+/// `recent` in the last [`HIGHLIGHT_WINDOW`]. Humans and kinds other than
+/// `pane.highlight` are never limited, no list lifts the limit, and it never
+/// asks the user.
+pub(crate) fn check_highlight_rate(
+    actor: &Actor,
+    kind: CommandKind,
+    recent: usize,
+) -> Result<(), Denied> {
+    if matches!(actor, Actor::Agent { .. })
+        && kind == CommandKind::HighlightPane
+        && recent >= HIGHLIGHT_LIMIT
+    {
+        return Err(Denied {
+            kind,
+            reason: HIGHLIGHT_RATE,
+        });
+    }
+    Ok(())
+}
+
 /// Why a dangerous kind, or an own-pane kind on a pane or buffer the agent
 /// did not make, is refused when the config did not allow it.
 fn dangerous_reason(kind: CommandKind) -> &'static str {
@@ -782,6 +813,19 @@ mod tests {
             &[CommandKind::HighlightPane],
             "agents may not highlight a pane they did not create unless allowed in [agents] allow",
         );
+    }
+
+    #[test]
+    fn the_highlight_rate_bounds_agents_only() {
+        let kind = CommandKind::HighlightPane;
+        assert!(check_highlight_rate(&agent(1), kind, HIGHLIGHT_LIMIT - 1).is_ok());
+        let over = check_highlight_rate(&agent(1), kind, HIGHLIGHT_LIMIT).unwrap_err();
+        assert_eq!(
+            (over.kind, over.reason),
+            (kind, "agents may highlight at most 5 panes a minute")
+        );
+        assert!(check_highlight_rate(&human(), kind, 100).is_ok());
+        assert!(check_highlight_rate(&agent(1), CommandKind::SplitPane, 100).is_ok());
     }
 
     #[test]

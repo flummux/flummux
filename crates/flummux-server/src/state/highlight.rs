@@ -1,14 +1,53 @@
 //! `highlight-pane`: pulsing a pane's border to draw the eye to it.
 
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Instant;
+
 use flummux_protocol::HIGHLIGHT_MS_RANGE;
 
 use super::State;
-use crate::command::{CommandError, Outcome};
-use crate::model::{Cause, PaneId};
+use crate::command::{Actor, CommandError, Outcome};
+use crate::model::{AgentId, Cause, PaneId};
+use crate::policy::HIGHLIGHT_WINDOW;
 use crate::render::ticks_for;
 
 /// How long a highlight pulses when it names no time, in milliseconds.
 pub(crate) const DEFAULT_HIGHLIGHT_MS: u32 = 3_000;
+
+/// When each agent started the highlights that still count against its
+/// limit; at most [`HIGHLIGHT_LIMIT`](crate::policy::HIGHLIGHT_LIMIT) each.
+#[derive(Debug, Default)]
+pub(super) struct HighlightLog {
+    /// The starts, oldest first.
+    starts: BTreeMap<AgentId, VecDeque<Instant>>,
+}
+
+impl HighlightLog {
+    /// How many highlights `agent` started in the window ending at `now`.
+    pub(super) fn recent(&self, agent: AgentId, now: Instant) -> usize {
+        self.starts.get(&agent).map_or(0, |starts| {
+            starts.iter().filter(|start| within(**start, now)).count()
+        })
+    }
+
+    /// Notes that `agent` started a highlight at `now`, dropping the starts
+    /// the window has left behind.
+    pub(super) fn record(&mut self, agent: AgentId, now: Instant) {
+        let starts = self.starts.entry(agent).or_default();
+        starts.retain(|start| within(*start, now));
+        starts.push_back(now);
+    }
+
+    /// Drops everything noted about `agent`.
+    pub(super) fn forget(&mut self, agent: AgentId) {
+        self.starts.remove(&agent);
+    }
+}
+
+/// Whether a highlight started at `start` still counts at `now`.
+fn within(start: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(start) < HIGHLIGHT_WINDOW
+}
 
 impl State {
     /// Pulses `pane`'s border for `duration_ms` milliseconds, the default
@@ -22,6 +61,7 @@ impl State {
     /// unknown pane. Neither changes anything.
     pub(super) fn highlight_pane(
         &mut self,
+        actor: &Actor,
         pane: PaneId,
         duration_ms: Option<u32>,
     ) -> Result<Outcome, CommandError> {
@@ -33,6 +73,9 @@ impl State {
             return Err(CommandError::PaneNotFound(pane));
         }
         self.start_mark(pane, Cause::Asked, ticks_for(ms));
+        if let Some(agent) = actor.agent() {
+            self.highlights.record(agent, self.clock.now());
+        }
         Ok(Outcome::PaneHighlighted)
     }
 }
@@ -47,9 +90,12 @@ mod tests {
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, denied_kind, human,
     };
+    use std::time::{Duration, Instant};
+
     use super::*;
+    use crate::clock::Clock;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
-    use crate::model::{Cause, PaneId, SessionId};
+    use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{BorderStyle, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
     use crate::testing::config_from;
@@ -274,5 +320,109 @@ mod tests {
         assert!(line.ends_with(": for 0.5 s"), "{line}");
         let line = h.state.describe(&highlight(P1, None), &[]);
         assert!(line.ends_with(": for 3 s"), "{line}");
+    }
+
+    const RATE: &str = "agents may highlight at most 5 panes a minute";
+
+    /// Whether `result` is a denial with the rate bound's reason.
+    fn is_rate_refusal(result: &Result<Outcome, CommandError>) -> bool {
+        matches!(result, Err(CommandError::Denied(denied)) if denied.reason == RATE)
+    }
+
+    /// Agent 7 highlighting its own `%1`, `count` times.
+    fn own_highlights(h: &mut Harness, count: usize) {
+        for _ in 0..count {
+            let result = h.run(agent(7), highlight(P1, Some(100)));
+            assert_eq!(result.ok(), Some(Outcome::PaneHighlighted));
+        }
+    }
+
+    #[test]
+    fn an_agents_sixth_highlight_in_a_minute_is_refused() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        own_highlights(&mut h, 5);
+        assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
+        let person = h.run(human(1), highlight(P1, None));
+        assert_eq!(person.ok(), Some(Outcome::PaneHighlighted));
+    }
+
+    #[test]
+    fn the_rate_window_slides_at_sixty_seconds() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        own_highlights(&mut h, 5);
+        h.clock.advance(Duration::from_millis(59_999));
+        assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
+        h.clock.advance(Duration::from_millis(1));
+        own_highlights(&mut h, 1);
+    }
+
+    #[test]
+    fn refused_and_failed_highlights_do_not_count() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        for _ in 0..5 {
+            let out_of_range = h.run(agent(7), highlight(P1, Some(50)));
+            assert!(matches!(
+                out_of_range,
+                Err(CommandError::HighlightTimeOutOfRange { ms: 50 })
+            ));
+            let denied = h.run(agent(7), highlight(P0, None));
+            assert_eq!(denied_kind(&denied), Some(CommandKind::HighlightPane));
+        }
+        own_highlights(&mut h, 5);
+    }
+
+    #[test]
+    fn the_bound_wins_over_a_request_prompt() {
+        let config = config_from("[agents]\nrequest = [\"pane.highlight\"]\n");
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        assert_eq!(h.agent_split(7, 0), P1);
+        let now = h.clock.now();
+        for _ in 0..5 {
+            h.state.highlights.record(AgentId(7), now);
+        }
+        assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
+    }
+
+    #[test]
+    fn each_agent_has_its_own_count_and_a_person_none() {
+        let policy = Policy::with_dangerous([CommandKind::HighlightPane], InputMode::OwnPanes);
+        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        assert_eq!(h.agent_split(7, 0), P1);
+        own_highlights(&mut h, 5);
+        assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
+        let other = h.run(agent(8), highlight(P1, None));
+        assert_eq!(other.ok(), Some(Outcome::PaneHighlighted));
+        let person = h.run(human(1), highlight(P1, None));
+        assert_eq!(person.ok(), Some(Outcome::PaneHighlighted));
+    }
+
+    #[test]
+    fn the_log_prunes_old_starts_and_forgets() {
+        let (agent, t0) = (AgentId(1), Instant::now());
+        let mut log = HighlightLog::default();
+        for _ in 0..5 {
+            log.record(agent, t0);
+        }
+        assert_eq!(log.recent(agent, t0), 5);
+        let later = t0 + Duration::from_secs(61);
+        assert_eq!(log.recent(agent, later), 0);
+        log.record(agent, later);
+        assert_eq!(log.starts[&agent].len(), 1);
+        log.forget(agent);
+        assert_eq!(log.recent(agent, later), 0);
+    }
+
+    #[test]
+    fn a_disconnected_agents_count_is_forgotten() {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let _rx2 = h.client(2, 80, 24);
+        let id = h.state.register_agent(ClientId(2), None, None).unwrap();
+        let now = h.clock.now();
+        for _ in 0..5 {
+            h.state.highlights.record(id, now);
+        }
+        assert_eq!(h.state.highlights.recent(id, now), 5);
+        h.state.remove_client(ClientId(2));
+        assert_eq!(h.state.highlights.recent(id, now), 0);
     }
 }

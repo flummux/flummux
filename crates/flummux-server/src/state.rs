@@ -90,6 +90,7 @@ mod warnings;
 mod windows;
 
 use capture::CAPTURE_CELLS;
+use highlight::HighlightLog;
 use output::Backlog;
 #[cfg(test)]
 pub(crate) use pending::Probe;
@@ -170,6 +171,8 @@ pub(crate) struct State {
     tick: u64,
     /// Where input arrival times come from.
     clock: Box<dyn Clock>,
+    /// When each agent started its latest highlights.
+    highlights: HighlightLog,
     /// The configuration file and environment a reload needs.
     reload: ReloadEnv,
     /// Work for the event loop, queued by commands.
@@ -249,6 +252,7 @@ impl State {
             gone: Vec::new(),
             tick: 0,
             clock,
+            highlights: HighlightLog::default(),
             reload,
             effects: Vec::new(),
             reloads_issued: 0,
@@ -355,7 +359,9 @@ impl State {
             Command::SplitPane { pane, .. } | Command::RespawnPane { pane, .. } => {
                 self.execute_launch(actor, pane, cmd)
             }
-            Command::HighlightPane { pane, duration_ms } => self.highlight_pane(pane, duration_ms),
+            Command::HighlightPane { pane, duration_ms } => {
+                self.highlight_pane(actor, pane, duration_ms)
+            }
             Command::NewWindow {
                 session,
                 command,
@@ -458,6 +464,7 @@ impl State {
         }
         let removed = self.clients.remove(&id);
         if let Some(seat) = removed.and_then(|entry| entry.agent) {
+            self.highlights.forget(seat.id);
             tracing::info!(agent = %seat.id, label = %seat.label, "agent disconnected");
         }
         self.settle_gone(id);

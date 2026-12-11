@@ -292,13 +292,24 @@ impl State {
                 asked.push(kind);
             }
         }
-        if let Actor::Agent { id, .. } = actor
-            && policy::creates_pane(cmd.kind())
-        {
-            policy::check_pane_limit(policy, actor, cmd.kind(), self.panes_owned_by(*id))
+        self.check_counts(actor, cmd)?;
+        Ok(asked)
+    }
+
+    /// Refuses `cmd` when it would take `actor` past a bound the lists never
+    /// lift: the most panes an agent owns, the most highlights it starts a
+    /// minute.
+    fn check_counts(&self, actor: &Actor, cmd: &Command) -> Result<(), CommandError> {
+        let Actor::Agent { id, .. } = actor else {
+            return Ok(());
+        };
+        let kind = cmd.kind();
+        if policy::creates_pane(kind) {
+            policy::check_pane_limit(&self.config.policy, actor, kind, self.panes_owned_by(*id))
                 .map_err(CommandError::Denied)?;
         }
-        Ok(asked)
+        let recent = self.highlights.recent(*id, self.clock.now());
+        policy::check_highlight_rate(actor, kind, recent).map_err(CommandError::Denied)
     }
 
     /// Who created the zoomed pane of each window `cmd` would unzoom: the
