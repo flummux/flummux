@@ -147,7 +147,12 @@ impl State {
         let mut env = self.pane_env.clone();
         env.push(("TERM".to_owned(), self.config.panes.term.clone()));
         env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
-        SpawnSpec { argv, cwd, env }
+        SpawnSpec {
+            argv,
+            arg0: None,
+            cwd,
+            env,
+        }
     }
 
     /// Handles how `pane`'s start went. A started process gets its probe

@@ -53,6 +53,9 @@ pub(crate) const TEARDOWN_GRACE: Duration = Duration::from_secs(1);
 pub(crate) struct SpawnSpec {
     /// The program followed by its arguments. Must not be empty.
     pub(crate) argv: Vec<String>,
+    /// The name the program sees as its argv[0] when not `argv[0]` (`-zsh`
+    /// for a login shell).
+    pub(crate) arg0: Option<String>,
     /// The working directory, or the server's when `None`.
     pub(crate) cwd: Option<PathBuf>,
     /// Variables added to the inherited environment.
@@ -345,7 +348,7 @@ impl PaneSpawner for PtySpawner {
         }
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
-            arg0: None,
+            arg0: spec.arg0.map(OsString::from),
             cwd: spec.cwd,
             env: spec
                 .env
@@ -674,6 +677,7 @@ mod tests {
     fn spec(argv: &[&str]) -> SpawnSpec {
         SpawnSpec {
             argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+            arg0: None,
             cwd: None,
             env: Vec::new(),
         }
@@ -741,6 +745,17 @@ mod tests {
             }
         }
         out
+    }
+
+    #[tokio::test]
+    async fn the_specs_arg0_is_the_programs_name() {
+        let spec = SpawnSpec {
+            arg0: Some("fx-arg0".to_owned()),
+            ..sh(r#"printf '[%s]' "$0""#)
+        };
+        let (_handle, mut rx) = start(spec);
+        let out = collect_until_exit(&mut rx).await;
+        assert!(out.contains("[fx-arg0]"), "{out}");
     }
 
     async fn collect_until_exit(rx: &mut mpsc::Receiver<PaneEvent>) -> String {
