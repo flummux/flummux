@@ -177,6 +177,9 @@ pub(crate) struct State {
     reloads_issued: u64,
     /// The latest reload, until its result arrives.
     pending_reload: Option<reload::PendingReload>,
+    /// What the configuration the server started with warns about, until
+    /// the first client attaches or a reload replaces the configuration.
+    start_warnings: Vec<String>,
     /// The output read from panes and not yet fed, in the order the panes'
     /// turns come. At most one per pane.
     backlogs: VecDeque<Backlog>,
@@ -249,6 +252,7 @@ impl State {
             effects: Vec::new(),
             reloads_issued: 0,
             pending_reload: None,
+            start_warnings: Vec::new(),
             backlogs: VecDeque::new(),
             feed_budget: FEED_BUDGET,
             input_backlog: INPUT_BACKLOG,

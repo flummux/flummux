@@ -3,7 +3,7 @@
 
 use std::process::Output;
 
-use crate::harness::{Harness, READY_THEN_CAT};
+use crate::harness::{DETACH, Harness, READY_THEN_CAT};
 
 /// Runs `source-file` from the command line on a server that started
 /// quietly, with `config` as the file it reads.
@@ -35,4 +35,28 @@ async fn warning_false_keeps_source_file_on_the_command_line_quiet() {
         out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
         "{out:?}"
     );
+}
+
+/// What the client drew once it took over the terminal: everything after it
+/// entered the alternate screen, so the warning the pre-start check printed
+/// on stderr does not count.
+fn drawn(out: &str) -> &str {
+    const ENTER_ALTERNATE_SCREEN: &str = "\x1b[?1049h";
+    out.split_once(ENTER_ALTERNATE_SCREEN)
+        .unwrap_or_else(|| panic!("the client never entered the alternate screen: {out:?}"))
+        .1
+}
+
+#[tokio::test]
+async fn the_client_that_starts_the_server_shows_the_warning() {
+    let h = Harness::new("aw3");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
+    let mut term = h.run(&["new", "--", "/bin/sh", "-c", READY_THEN_CAT], &[]);
+    term.read_until("any key closes").await;
+    let out = term.output();
+    assert!(drawn(&out).contains("pane.focus"), "{out:?}");
+    term.write(b"q").await;
+    term.write(DETACH).await;
+    term.read_until("[detached").await;
+    assert!(term.finish().await.success());
 }

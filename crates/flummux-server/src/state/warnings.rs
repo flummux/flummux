@@ -35,6 +35,27 @@ impl State {
         self.display_message_for(client, text, None)
     }
 
+    /// Logs `warnings`, what the configuration the server started with warns
+    /// about, and holds them for the first client that attaches.
+    pub(crate) fn hold_start_warnings(&mut self, warnings: Vec<String>) {
+        for warning in &warnings {
+            tracing::warn!("{warning}");
+        }
+        self.start_warnings = warnings;
+    }
+
+    /// Shows `client` the held start warnings, if any, until it types a
+    /// key, and holds none from then on.
+    pub(super) fn show_start_warnings(&mut self, client: ClientId) {
+        let warnings = std::mem::take(&mut self.start_warnings);
+        if warnings.is_empty() {
+            return;
+        }
+        if let Err(err) = self.display_lasting(client, notice(None, &warnings)) {
+            tracing::debug!(%client, "start warnings not shown: {err}");
+        }
+    }
+
     /// Tells `requester` that the reload of `path` succeeded, and what the
     /// new configuration warns about: a client that pressed a key is shown
     /// both until it types a key, a command-line client is sent each warning
@@ -253,5 +274,66 @@ mod tests {
         h.state.config_loaded(1, Ok(config_from(GRANT)));
         let shown = format!("Reloaded {CONFIG}; warning: {W}");
         assert_eq!(row(&h, 1), Some((shown, None)));
+    }
+
+    const H: &str = "agents may run dangerous actions: pane.focus";
+
+    /// A harness holding `H` as its start warnings, with client 1 connected
+    /// and session `a` created, and nobody attached.
+    fn holding() -> (Harness, OutboxReceiver) {
+        let mut h = Harness::safe();
+        let rx = h.client(1, 200, 24);
+        h.create(Some("a"));
+        h.state.hold_start_warnings(vec![H.to_owned()]);
+        (h, rx)
+    }
+
+    #[test]
+    fn the_first_client_to_attach_is_shown_the_start_warnings_once() {
+        let (mut h, _rx) = holding();
+        let _other = h.client(2, 200, 24);
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), Some((format!("warning: {H}"), None)));
+        h.attach(2, Some("a")).unwrap();
+        assert_eq!(row(&h, 2), None);
+        h.detach(1);
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), None);
+    }
+
+    #[test]
+    fn a_failed_attach_keeps_the_start_warnings() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 200, 24);
+        h.state.hold_start_warnings(vec![H.to_owned()]);
+        assert!(h.attach(1, None).is_err(), "no session yet");
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), Some((format!("warning: {H}"), None)));
+    }
+
+    #[test]
+    fn a_reload_drops_the_start_warnings_and_a_failed_one_keeps_them() {
+        let (mut failed, _rx) = holding();
+        failed
+            .state
+            .config_loaded(0, Err(load_error("/x.toml")));
+        failed.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&failed, 1), Some((format!("warning: {H}"), None)));
+
+        let (mut loaded, _rx) = holding();
+        loaded.state.apply_config(config_from(""));
+        loaded.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&loaded, 1), None);
+    }
+
+    #[test]
+    fn no_start_warnings_show_nothing() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 200, 24);
+        h.create(Some("a"));
+        h.state.hold_start_warnings(Vec::new());
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), None);
     }
 }

@@ -168,12 +168,15 @@ impl State {
     /// redraw, a tree on screen laid out again in the rows the status bar now
     /// leaves. Bytes a client's decoder held and hands on are acted on as
     /// input, and a client whose handed-on input is a use becomes the one
-    /// `window-size = "latest"` follows.
+    /// `window-size = "latest"` follows. The warnings the server started
+    /// with are no longer held for a client: the new configuration's own
+    /// went to whoever asked for the reload.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
         for warning in config.warnings() {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        self.start_warnings.clear();
         self.status.stale = true;
         self.status.timer = status::Timer::Unarmed;
         self.status.keep_only(&self.config.status.commands);

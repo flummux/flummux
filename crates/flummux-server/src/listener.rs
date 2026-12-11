@@ -142,16 +142,15 @@ pub async fn serve(opts: ServeOptions) -> Result<ServeOutcome, ServeError> {
     tracing::info!(socket = %paths.socket.display(), "listening");
     let (inbox, rx) = mpsc::channel(INBOX);
     let env = pane_env(&paths.socket);
-    for warning in config.warnings() {
-        tracing::warn!("{warning}");
-    }
+    let warnings = config.warnings();
     let reload = ReloadEnv {
         source: config_source,
         home,
         shell,
     };
     let (teardowns, panes) = mpsc::channel(1);
-    let state = pty_state(config, env, reload, &inbox, teardowns);
+    let mut state = pty_state(config, env, reload, &inbox, teardowns);
+    state.hold_start_warnings(warnings);
     let signals = tokio::spawn(forward_signals(handlers, inbox.clone()));
     let (animating, animating_rx) = watch::channel(false);
     tokio::spawn(tick_while_animating(inbox.clone(), animating_rx));
