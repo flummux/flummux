@@ -606,6 +606,7 @@ mod tests {
                 highlight: colour,
             },
             age,
+            length: PULSE_TICKS,
         }
     }
 

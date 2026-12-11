@@ -16,6 +16,7 @@ use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::pty::{PaneStart, SpawnSpec};
+use crate::render::Pulse;
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
@@ -49,6 +50,14 @@ pub(super) struct Harness {
 }
 
 impl Harness {
+    /// The pulse `pane`'s border is drawn with in session `$0`'s view.
+    pub(super) fn border(&self, pane: PaneId) -> Option<Pulse> {
+        let view = self.state.view(SessionId(0)).unwrap();
+        let rects = self.window_of(0).visible_rects();
+        let index = rects.iter().position(|(id, _)| *id == pane).unwrap();
+        view.panes[index].border
+    }
+
     pub(super) fn new(policy: Policy, backlog_bytes: usize) -> Harness {
         let config = ServerConfig {
             policy,

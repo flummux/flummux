@@ -66,6 +66,7 @@ mod floating;
 mod focus;
 #[cfg(test)]
 mod harness;
+mod highlight;
 mod join;
 mod kill;
 mod layouts;

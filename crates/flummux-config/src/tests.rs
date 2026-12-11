@@ -38,6 +38,7 @@ fn empty_file_is_the_defaults() {
         config.options.pane_highlight_pulse,
         [PulseEffect::Colour, PulseEffect::Brightness]
     );
+    assert_eq!(config.options.highlight_pane_colour, "magenta");
 }
 
 #[test]

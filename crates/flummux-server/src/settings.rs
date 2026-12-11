@@ -573,7 +573,7 @@ mod tests {
 
     #[test]
     fn errors_carry_location() {
-        let cases: [(&str, Edit); 5] = [
+        let cases: [(&str, Edit); 6] = [
             ("[options] pane-border-style", |o| {
                 o.pane_border_style = "fg=grene".into();
             }),
@@ -582,6 +582,9 @@ mod tests {
             }),
             ("[options] pane-highlight-colour", |o| {
                 o.pane_highlight_colour = "#12".into();
+            }),
+            ("[options] highlight-pane-colour", |o| {
+                o.highlight_pane_colour = "bleu".into();
             }),
             ("[options] display-panes-colour", |o| {
                 o.display_panes_colour = "bleu".into();

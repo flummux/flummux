@@ -32,13 +32,23 @@ pub(crate) struct Pulse {
     pub(crate) options: PulseOptions,
     /// Ticks since the highlight began.
     pub(crate) age: u64,
+    /// Ticks the highlight pulses before it turns steady.
+    pub(crate) length: u64,
 }
 
 impl Pulse {
     /// The style of a border cell drawn in `base` without the highlight.
     pub(crate) fn style(self, base: BorderStyle) -> BorderStyle {
-        border_style(self.options, base, self.age)
+        border_style(self.options, base, self.age, self.length)
     }
+}
+
+/// Milliseconds in one tick of the pulse clock.
+pub(crate) const TICK_MS: u64 = 100;
+
+/// The whole ticks that cover `ms` milliseconds, rounding up.
+pub(crate) fn ticks_for(ms: u32) -> u64 {
+    u64::from(ms).div_ceil(TICK_MS)
 }
 
 /// Ticks in one pulse cycle.
@@ -51,18 +61,18 @@ const HALF_PERIOD: u64 = PULSE_PERIOD / 2;
 /// ends on any other.
 pub(crate) const PULSE_TICKS: u64 = 30;
 
-/// The border style of a highlight `age` ticks after it began, over a `base`
-/// border style. Only the foreground and attributes pulse; the background is
+/// The border style of a highlight `age` ticks after it began and pulsing for
+/// `length` ticks, over a `base` border style. Only the foreground and attributes pulse; the background is
 /// the base's.
 ///
 /// The wave is a triangle: at the start of each period the border is fully
 /// highlighted, half a period later fully base, and back again.
-fn border_style(options: PulseOptions, base: BorderStyle, age: u64) -> BorderStyle {
+fn border_style(options: PulseOptions, base: BorderStyle, age: u64, length: u64) -> BorderStyle {
     let steady = BorderStyle {
         fg: options.highlight,
         ..base
     };
-    if age >= PULSE_TICKS || !(options.colour || options.brightness) {
+    if age >= length || !(options.colour || options.brightness) {
         return steady;
     }
     let phase = age % PULSE_PERIOD;
@@ -119,6 +129,7 @@ mod tests {
                 ..BorderStyle::PLAIN
             },
             age,
+            PULSE_TICKS,
         )
     }
 
@@ -130,7 +141,10 @@ mod tests {
         };
         let options = PulseOptions::default();
         for age in [0, 5, PULSE_TICKS] {
-            assert_eq!(border_style(options, base, age).bg, Color::Indexed(4));
+            assert_eq!(
+                border_style(options, base, age, PULSE_TICKS).bg,
+                Color::Indexed(4)
+            );
         }
     }
 
@@ -255,7 +269,11 @@ mod tests {
             ..PulseOptions::default()
         };
         for age in 0..PULSE_TICKS {
-            assert_eq!(border_style(colour, base, age).attrs, base.attrs, "{age}");
+            assert_eq!(
+                border_style(colour, base, age, PULSE_TICKS).attrs,
+                base.attrs,
+                "{age}"
+            );
         }
         let brightness = PulseOptions {
             colour: false,
@@ -263,11 +281,32 @@ mod tests {
         };
         let bold = Attrs::BOLD | Attrs::UNDERLINE;
         let dim = Attrs::DIM | Attrs::UNDERLINE;
-        assert_eq!(border_style(brightness, base, 0).attrs, bold);
-        assert_eq!(border_style(brightness, base, 5).attrs, dim);
+        assert_eq!(border_style(brightness, base, 0, PULSE_TICKS).attrs, bold);
+        assert_eq!(border_style(brightness, base, 5, PULSE_TICKS).attrs, dim);
         assert_eq!(
-            border_style(brightness, base, PULSE_TICKS).attrs,
+            border_style(brightness, base, PULSE_TICKS, PULSE_TICKS).attrs,
             base.attrs
         );
+    }
+
+    #[test]
+    fn ticks_round_up_to_whole_ticks() {
+        assert_eq!(ticks_for(1), 1);
+        assert_eq!(ticks_for(100), 1);
+        assert_eq!(ticks_for(101), 2);
+        assert_eq!(ticks_for(3_000), PULSE_TICKS);
+        assert_eq!(ticks_for(10_000), 100);
+    }
+
+    #[test]
+    fn a_pulse_turns_steady_at_its_own_length() {
+        let options = PulseOptions::default();
+        let base = BorderStyle::PLAIN;
+        assert_eq!(
+            border_style(options, base, 4, 5),
+            border_style(options, base, 4, PULSE_TICKS)
+        );
+        assert_eq!(border_style(options, base, 5, 5), STEADY);
+        assert_ne!(border_style(options, base, 5, PULSE_TICKS), STEADY);
     }
 }

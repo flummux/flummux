@@ -55,6 +55,8 @@ pub(crate) struct Look {
     pub(crate) lines: BorderLines,
     /// The highlight pulse.
     pub(crate) pulse: PulseOptions,
+    /// The colour of a pulse someone asked for with `highlight-pane`.
+    pub(crate) highlight_pane: Color,
     /// The style of the selection in copy mode.
     pub(crate) mode: BorderStyle,
     /// The style of the search matches on show in copy mode.
@@ -73,6 +75,7 @@ impl Default for Look {
             },
             lines: BorderLines::Single,
             pulse: PulseOptions::default(),
+            highlight_pane: Color::Indexed(5),
             mode: BorderStyle {
                 fg: Color::Indexed(0),
                 bg: Color::Indexed(3),
@@ -104,6 +107,8 @@ impl Look {
         };
         let highlight = parse_colour(&options.pane_highlight_colour)
             .map_err(|message| SettingsError::option("pane-highlight-colour", message))?;
+        let highlight_pane = parse_colour(&options.highlight_pane_colour)
+            .map_err(|message| SettingsError::option("highlight-pane-colour", message))?;
         let pulse_has = |effect| options.pane_highlight_pulse.contains(&effect);
         Ok(Look {
             border: style("pane-border-style", &options.pane_border_style)?,
@@ -117,6 +122,7 @@ impl Look {
                 brightness: pulse_has(PulseEffect::Brightness),
                 highlight,
             },
+            highlight_pane,
             mode: style("mode-style", &options.mode_style)?,
             copy_match: style("copy-mode-match-style", &options.copy_mode_match_style)?,
             copy_current_match: style(
@@ -384,6 +390,7 @@ mod tests {
         assert_eq!(look.active_border.fg, Color::Indexed(2));
         assert_eq!(look.lines, BorderLines::Single);
         assert_eq!(look.pulse.highlight, Color::Indexed(3));
+        assert_eq!(look.highlight_pane, Color::Indexed(5));
         assert!(look.pulse.colour && look.pulse.brightness);
     }
 }

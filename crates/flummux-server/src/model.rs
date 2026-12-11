@@ -18,7 +18,7 @@ use crate::keys::{Button, PrefixDecoder};
 use crate::layout::{Layout, Rect, Separator};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
-use crate::render::{Grid, PULSE_TICKS, styled_cells};
+use crate::render::{Grid, styled_cells};
 use crate::screen::Screen;
 
 /// The most characters [`visible_label`] keeps.
@@ -169,6 +169,9 @@ pub(crate) struct Pane {
     /// typed into it. An agent's own pane keeps the mark; any other pane
     /// loses it when the pulse ends.
     pub(crate) highlight: Option<Highlight>,
+    /// When `highlight-pane` last pulsed the pane. It runs beside
+    /// [`Pane::highlight`], which is drawn over it while it runs.
+    pub(crate) asked: Option<Highlight>,
     /// When the update its screen holds frames for began, if one is open.
     pub(crate) sync_since: Option<Instant>,
     /// The terminal replies refused because this pane's reply budget
@@ -325,13 +328,36 @@ impl Pane {
         }
     }
 
-    /// The age of the highlight on show at state tick `tick`: `Some` while
-    /// the pane is highlighted and either an agent owns it or its pulse
-    /// still runs, `None` otherwise.
-    pub(crate) fn highlight_age(&self, tick: u64) -> Option<u64> {
-        let age = self.highlight?.age(tick);
-        (self.owner.is_some() || age < PULSE_TICKS).then_some(age)
+    /// The highlight on show at state tick `tick` and what it marks: agent
+    /// activity while its pulse runs, else a requested highlight while its
+    /// time runs, else the steady mark of an agent's own pane; `None` for a
+    /// plain border.
+    pub(crate) fn border_mark(&self, tick: u64) -> Option<(Cause, Highlight)> {
+        let activity = self.highlight.filter(|mark| mark.running(tick));
+        let asked = self.asked.filter(|mark| mark.running(tick));
+        let steady = self.highlight.filter(|_| self.owner.is_some());
+        activity
+            .map(|mark| (Cause::Activity, mark))
+            .or(asked.map(|mark| (Cause::Asked, mark)))
+            .or(steady.map(|mark| (Cause::Activity, mark)))
     }
+
+    /// Whether either highlight timer still runs at state tick `tick`.
+    pub(crate) fn pulsing(&self, tick: u64) -> bool {
+        [self.highlight, self.asked]
+            .into_iter()
+            .flatten()
+            .any(|mark| mark.running(tick))
+    }
+}
+
+/// What a pane's highlight marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// An agent created the pane or typed into it.
+    Activity,
+    /// A person or an agent asked for it with `highlight-pane`.
+    Asked,
 }
 
 /// A pane's highlight.
@@ -339,12 +365,19 @@ impl Pane {
 pub(crate) struct Highlight {
     /// The state tick at which it was set.
     pub(crate) started: u64,
+    /// How many ticks it pulses.
+    pub(crate) ticks: u64,
 }
 
 impl Highlight {
     /// How many ticks it has lasted at state tick `now`.
     pub(crate) fn age(self, now: u64) -> u64 {
         now.saturating_sub(self.started)
+    }
+
+    /// Whether its pulse still runs at state tick `now`.
+    pub(crate) fn running(self, now: u64) -> bool {
+        self.age(now) < self.ticks
     }
 }
 
