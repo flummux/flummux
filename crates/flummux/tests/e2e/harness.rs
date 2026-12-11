@@ -148,6 +148,7 @@ impl Harness {
     fn run_on_terminal(&self, argv: Vec<OsString>, extra: &[(&str, &str)]) -> Terminal {
         let cmd = PtyCommand {
             argv,
+            arg0: None,
             cwd: Some(self.dir.path().to_owned()),
             env: self.env(extra),
             clear_env: true,

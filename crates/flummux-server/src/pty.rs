@@ -345,6 +345,7 @@ impl PaneSpawner for PtySpawner {
         }
         let command = PtyCommand {
             argv: spec.argv.into_iter().map(OsString::from).collect(),
+            arg0: None,
             cwd: spec.cwd,
             env: spec
                 .env
