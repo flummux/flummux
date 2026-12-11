@@ -223,6 +223,9 @@ pub(crate) struct SelectionRun {
 pub(crate) struct Launched {
     /// The program and its arguments, as run.
     pub(crate) argv: Vec<String>,
+    /// The name its program saw as argv[0] when not `argv[0]`, so a respawn
+    /// of a login shell starts one again.
+    pub(crate) arg0: Option<String>,
     /// The working directory; the server's when `None`.
     pub(crate) cwd: Option<PathBuf>,
 }
