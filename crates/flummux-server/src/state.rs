@@ -355,6 +355,7 @@ impl State {
             Command::SplitPane { pane, .. } | Command::RespawnPane { pane, .. } => {
                 self.execute_launch(actor, pane, cmd)
             }
+            Command::HighlightPane { pane, duration_ms } => self.highlight_pane(pane, duration_ms),
             Command::NewWindow {
                 session,
                 command,

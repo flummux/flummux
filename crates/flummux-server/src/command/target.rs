@@ -52,6 +52,7 @@ impl Command {
             | Self::JoinPane { pane, .. }
             | Self::SwapPane { pane, .. }
             | Self::RespawnPane { pane, .. }
+            | Self::HighlightPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::EnterCopyMode { pane, .. }
             | Self::CopyModeAction { pane, .. }
@@ -307,6 +308,16 @@ mod tests {
         )]
     }
 
+    fn highlight_cases() -> Cases {
+        vec![(
+            Command::HighlightPane {
+                pane: PaneId(2),
+                duration_ms: None,
+            },
+            Some("%2"),
+        )]
+    }
+
     fn kill_and_rename_cases() -> Cases {
         let (session, window) = (SessionId(0), WindowId(1));
         vec![
@@ -435,6 +446,7 @@ mod tests {
             client_and_session_cases(),
             pane_and_window_cases(),
             respawn_cases(),
+            highlight_cases(),
             copy_mode_cases(),
             kill_and_rename_cases(),
             arrange_cases(),

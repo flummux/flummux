@@ -374,6 +374,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::RespawnPane => {
             "agents may not start a program in a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::HighlightPane => {
+            "agents may not highlight a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
         }
@@ -425,7 +428,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 14] = [
+    const OWN_PANES: [CommandKind; 15] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -440,6 +443,7 @@ mod tests {
         CommandKind::WindowLayout,
         CommandKind::SwapPane,
         CommandKind::RespawnPane,
+        CommandKind::HighlightPane,
     ];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
@@ -616,6 +620,8 @@ mod tests {
         agent_buffer_read_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferRead,
         agent_window_layout_allowed_on_own_panes_denied_on_others_allowed_when_listed: WindowLayout,
         agent_swap_pane_allowed_on_own_panes_denied_on_others_allowed_when_listed: SwapPane,
+        agent_highlight_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed:
+            HighlightPane,
     });
 
     #[test]
@@ -771,6 +777,14 @@ mod tests {
     }
 
     #[test]
+    fn a_highlight_of_a_persons_pane_is_denied_with_its_own_reason() {
+        assert_denied_on_a_persons(
+            &[CommandKind::HighlightPane],
+            "agents may not highlight a pane they did not create unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
     fn deny_and_request_apply_to_own_panes_too() {
         let denied = from_lists(&[], &[], &["pane.kill"]).unwrap();
         let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
@@ -865,6 +879,7 @@ mod tests {
                 "window.layout",
                 "pane.swap",
                 "pane.respawn",
+                "pane.highlight",
                 "client.clipboard",
             ]
         );
@@ -872,7 +887,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

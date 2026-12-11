@@ -1781,6 +1781,7 @@ command line: see
 | `window.layout` | `select-layout` (`selectl`), `next-layout` (`nextl`), `previous-layout` (`prevl`), `rotate-window` (`rotatew`), the `select-layout` and `rotate-window` actions, the `select-layout` and `rotate-window` agent tools | safe: allowed when the agent created every pane in the window (`rotate-window` also needs `pane.focus`, and unzooming a pane the agent did not create also needs `pane.zoom`) | dangerous: denied |
 | `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
+| `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the

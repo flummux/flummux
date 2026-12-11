@@ -391,6 +391,9 @@ pub enum SwapWith {
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
 /// server refuses a value outside this range; it never clamps one.
 pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
+/// The milliseconds a highlight's `duration_ms` may be. The server refuses a
+/// value outside this range; it never clamps one.
+pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
 /// The most bytes of [`AgentReply::Waited`]'s text: the latest are kept.
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
@@ -1030,6 +1033,11 @@ mod tests {
                 b"\x22\x00\x00\x00\x00",
             ),
         ]
+    }
+
+    #[test]
+    fn highlight_bounds_are_pinned() {
+        assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
     }
 
     #[test]

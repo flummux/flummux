@@ -156,6 +156,8 @@ command_kinds! {
     SwapPane => "pane.swap", OwnPanes;
     /// [`Command::RespawnPane`].
     RespawnPane => "pane.respawn", OwnPanes;
+    /// [`Command::HighlightPane`].
+    HighlightPane => "pane.highlight", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -529,6 +531,18 @@ mod tests {
         assert_eq!(respawn.kind(), CommandKind::RespawnPane);
         assert_eq!(respawn.focus_kinds(), []);
         assert_eq!(CommandKind::RespawnPane.to_string(), "pane.respawn");
+    }
+
+    #[test]
+    fn highlight_is_its_own_kind() {
+        let highlight = Command::HighlightPane {
+            pane: PaneId(0),
+            duration_ms: None,
+        };
+        assert_eq!(highlight.kind(), CommandKind::HighlightPane);
+        assert_eq!(highlight.focus_kinds(), []);
+        assert_eq!(CommandKind::HighlightPane.to_string(), "pane.highlight");
+        assert!(CommandKind::HighlightPane.allowed_by_default());
     }
 
     #[test]

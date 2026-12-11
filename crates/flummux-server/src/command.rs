@@ -373,6 +373,15 @@ pub enum Command {
         /// The working directory; the pane's last when `None`.
         cwd: Option<PathBuf>,
     },
+    /// Pulse a pane's border to draw the eye to it. Nothing else changes: no
+    /// focus, zoom, window or content.
+    HighlightPane {
+        /// The pane to highlight.
+        pane: PaneId,
+        /// How long it pulses, in milliseconds; the default time when
+        /// `None`.
+        duration_ms: Option<u32>,
+    },
     /// Move what a pane shows back into its history, or forward again. Only
     /// the view moves; the pane's program notices nothing.
     ScrollPane {
