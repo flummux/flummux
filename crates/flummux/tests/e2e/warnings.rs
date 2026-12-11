@@ -51,12 +51,11 @@ fn drawn(out: &str) -> &str {
 async fn the_client_that_starts_the_server_shows_the_warning() {
     let h = Harness::new("aw3");
     h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
-    let mut term = h.run(&["new", "--", "/bin/sh", "-c", READY_THEN_CAT], &[]);
+    let mut term = h.run_held(&["new", "--", "/bin/sh", "-c", READY_THEN_CAT]);
     term.read_until("any key closes").await;
     let out = term.output();
     assert!(drawn(&out).contains("pane.focus"), "{out:?}");
     term.write(b"q").await;
     term.write(DETACH).await;
-    term.read_until("[detached").await;
-    assert!(term.finish().await.success());
+    term.release_after("[detached").await;
 }
