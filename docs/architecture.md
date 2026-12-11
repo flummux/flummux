@@ -648,7 +648,7 @@ its keys act (issue #178).
 so it needs no change to the wire protocol and the client stays thin. Each
 session's bar is expanded once into a `StatusLine` (the left, each window's
 entry, the separator and the right, as runs of styled text) and cached in the
-state; each client lays the line out at its own width (`render::status_cells`)
+state; each client lays the line out at its own width (`render::status_row`)
 and draws it on its own first or last row. The line is expanded only for a
 session with an attached client, and only when it may have changed: a command
 ran, a status reading arrived, the config was reloaded, a window's name
@@ -660,7 +660,7 @@ sized from its attached clients' areas under `window-size`, not their
 terminals, so the session has one size and the layout never shrinks after
 sizing. A message
 takes the bar's row while the bar is on. With the mouse on and the bar at the
-top, pointer positions are moved up a row before they are acted on. The bar's
+top, pointer positions are moved up a row before they are acted on. Each frame's placement also keeps the columns of each window's entry on its bar (none while a message covers it), so a left press on one dispatches `select-window` for it as the person at the client, and the wheel over one `previous-window` or `next-window`; an event placed with a frame of another window is dropped first, as anywhere. The bar's
 expansions share a budget of 65,536 steps (16 times less than a listing's) and
 262,144 bytes, so
 a session with thousands of windows or a costly format cannot hold the state

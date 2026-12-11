@@ -762,7 +762,7 @@ These are deliberately not built yet.
   read under the table of the pane that had focus before `o`. Issue #178
   tracks reading one key at a time.
 - The status bar has one row; `status-justify`, the `*-style` options but
-  `status-style`, clicking a window in the bar and the bell and activity flags
+  `status-style`, and the bell and activity flags
   are not built.
 - Formats have no modifiers but `E:`, `=N:` and `pN:` (`t:`, `m:`, `e|…|:`,
   …), and commands (`#()`) only in the status formats.
