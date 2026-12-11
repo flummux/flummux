@@ -10,8 +10,8 @@ use crate::model::{
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
-    Bar, Look, Numbered, PaneView, Panel, Pulse, PulseOptions, View, bar_row, compose_window, diff,
-    fit_window, frame_with_status, overlay_float, overlay_message, overlay_message_at,
+    Bar, Cue, Look, Numbered, PaneView, Panel, Pulse, PulseOptions, View, bar_row, compose_window,
+    diff, fit_window, frame_with_status, overlay_float, overlay_message, overlay_message_at,
     overlay_pane_numbers, status_row, window_area,
 };
 use crate::screen::Snapshot;
@@ -79,7 +79,7 @@ impl State {
                     options: pulse_options(&self.config.look, cause),
                     age: mark.age(self.tick),
                     length: mark.ticks,
-                    requested: cause == Cause::Asked,
+                    cue: cue(cause, pane.owner.is_some()),
                 }),
             });
         }
@@ -224,6 +224,16 @@ fn pulse_options(look: &Look, cause: Cause) -> PulseOptions {
             highlight: look.highlight_pane,
             ..look.pulse
         },
+    }
+}
+
+/// What a highlight that marks `cause` shows, on a pane an agent created
+/// when `owned`.
+fn cue(cause: Cause, owned: bool) -> Cue {
+    match (cause, owned) {
+        (Cause::Activity, _) => Cue::Mark,
+        (Cause::Asked, false) => Cue::Request,
+        (Cause::Asked, true) => Cue::RequestOverMark,
     }
 }
 

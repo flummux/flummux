@@ -22,7 +22,7 @@ use crate::screen::Snapshot;
 
 pub(crate) use compose::{PaneView, View, compose, compose_window, fit_window};
 pub(crate) use floating::{Panel, full_panel, lay_out, overlay_float};
-pub(crate) use highlight::{PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
+pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
 pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at, styled_cells};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};

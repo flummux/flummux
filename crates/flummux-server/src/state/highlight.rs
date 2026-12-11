@@ -97,7 +97,7 @@ mod tests {
     use crate::command::{CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
-    use crate::render::{PULSE_TICKS, Pulse, PulseOptions, ticks_for};
+    use crate::render::{Cue, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
     use crate::settings::ServerConfig;
     use crate::testing::config_from;
 
@@ -131,7 +131,7 @@ mod tests {
                 options: asked(),
                 age: 0,
                 length: 5,
-                requested: true
+                cue: Cue::Request
             })
         );
         h.ticks(4);
@@ -146,6 +146,8 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_agent_split();
         h.ticks(PULSE_TICKS);
         h.state.start_mark(P1, Cause::Asked, 5);
+        let cue = h.border(P1).map(|pulse| pulse.cue);
+        assert_eq!(cue, Some(Cue::RequestOverMark));
         h.ticks(5);
         h.assert_agent_mark_steady(P1);
     }
@@ -162,7 +164,7 @@ mod tests {
                 options: PulseOptions::default(),
                 age: 0,
                 length: PULSE_TICKS,
-                requested: false
+                cue: Cue::Mark
             })
         );
         h.ticks(PULSE_TICKS);
@@ -172,7 +174,7 @@ mod tests {
                 options: asked(),
                 age: 32,
                 length: 50,
-                requested: true
+                cue: Cue::Request
             })
         );
     }
@@ -189,7 +191,7 @@ mod tests {
                 options: PulseOptions::default(),
                 age: 1,
                 length: PULSE_TICKS,
-                requested: false
+                cue: Cue::Mark
             })
         );
     }
@@ -206,7 +208,7 @@ mod tests {
                 options: asked(),
                 age: 0,
                 length: 3,
-                requested: true
+                cue: Cue::Request
             })
         );
         h.ticks(3);

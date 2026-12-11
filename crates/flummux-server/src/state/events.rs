@@ -328,7 +328,7 @@ mod tests {
     use super::*;
     use crate::command::{Axis, CommandError, CommandKind, WindowTarget};
     use crate::outbox::OutboxReceiver;
-    use crate::render::{Pulse, PulseOptions};
+    use crate::render::{Cue, Pulse, PulseOptions};
     use crate::testing::config_from;
 
     #[test]
@@ -361,7 +361,7 @@ mod tests {
             options: PulseOptions::default(),
             age,
             length: PULSE_TICKS,
-            requested: false,
+            cue: Cue::Mark,
         }
     }
 

@@ -93,13 +93,12 @@ Consequences:
   into pulses for 3 s, and every agent command is logged with the agent,
   kind, target and verdict. A highlight someone asks for
   (`highlight-pane`) is drawn in `highlight-pane-colour` on a timer of its own,
-  under the activity pulse, on a border two panes share as on the pane's own,
-  so typing is never hidden or recoloured. Otherwise, where two panes'
-  marks of different kinds meet on a two-pane border, each shows on its own
-  pane's half; with more panes a request gives way to a steady mark, and
-  marks of one kind go to the later pane. So a request never hides which
-  panes an agent owns, and typing in one pane never hides its neighbour's
-  steady mark on the neighbour's half.
+  under the activity pulse and in place of the steady mark on the pane's own
+  border. On a border cell two panes share, a request shows only where no
+  other pane's mark would be drawn: marks meet as they would without any
+  request (the later pane wins), and of two requests the later pane wins. So
+  a request never hides typing or another pane's mark, and may itself
+  be partly hidden next to a marked pane.
 
 A client's key table is state too. Which table its next key is looked up in
 (the prefix table after the prefix, a table declared under `[key-tables]`, or
