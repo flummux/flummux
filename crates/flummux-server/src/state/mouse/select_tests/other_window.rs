@@ -2,14 +2,12 @@
 //! session's active one: another client switched the window while this
 //! client's frame of the new one waited in its outbox.
 
-use flummux_protocol::Size;
-
 use super::{DRAG, PRESS, RELEASE, buffers, later, mouse, newest, nothing, offset, wants_mouse};
-use crate::command::{Axis, Command, WindowTarget};
+use crate::command::{Axis, Command};
 use crate::keys::{Button, MouseKind};
-use crate::model::{Clicks, ClientId, Grab, PaneId, SessionId, WindowId};
-use crate::outbox::{self, OutboxReceiver};
-use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human};
+use crate::model::{Clicks, ClientId, Grab, PaneId, WindowId};
+use crate::outbox::OutboxReceiver;
+use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human, select_window};
 
 /// Clients 1 and 2 (80x24) on session `a`, whose window `@0` holds `%0`
 /// (columns 0 to 39, active) and `%1` (41 to 79) and whose window `@1`,
@@ -18,18 +16,13 @@ use crate::state::harness::{Harness, P0, P1, P2, P3, drain, human};
 /// waiting there.
 fn two_windows() -> (Harness, [OutboxReceiver; 2]) {
     let mut h = Harness::safe();
-    let (tx, one) = outbox::channel(8);
-    h.state.add_client(ClientId(1), tx, Size::new(80, 24));
-    let two = h.client(2, 80, 24);
-    h.create(Some("a"));
-    h.attach(1, Some("a")).unwrap();
-    h.attach(2, Some("a")).unwrap();
+    let outboxes = h.attach_two_clients();
     h.split(0, Axis::LeftRight, false);
     h.new_window(0, false);
     h.split(2, Axis::LeftRight, false);
     h.settle();
     h.state.render_dirty();
-    (h, [one, two])
+    (h, outboxes)
 }
 
 /// [`two_windows`] once client 1 has taken its first frame, with the
@@ -53,10 +46,7 @@ fn switched_by_client_2(h: &mut Harness, cmd: Command) {
 
 /// Client 2 switches session `a` to `@1`.
 fn select_1() -> Command {
-    Command::SelectWindow {
-        session: SessionId(0),
-        target: WindowTarget::Id(WindowId(1)),
-    }
+    select_window(WindowId(1))
 }
 
 /// Client 2's `break-pane` of `pane` out of `@0` into a new window that

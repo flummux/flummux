@@ -300,6 +300,27 @@ impl Harness {
         rx
     }
 
+    /// Clients 1 and 2 (80x24) attached to a new session `a`: client 1's
+    /// outbox keeps only the latest frame, client 2's records them all.
+    pub(super) fn attach_two_clients(&mut self) -> [OutboxReceiver; 2] {
+        let (tx, one) = outbox::channel(8);
+        self.state.add_client(ClientId(1), tx, Size::new(80, 24));
+        let two = self.client(2, 80, 24);
+        self.create(Some("a"));
+        self.attach(1, Some("a")).unwrap();
+        self.attach(2, Some("a")).unwrap();
+        [one, two]
+    }
+
+    /// Client `n`'s human shows `text` on its message row.
+    pub(super) fn show_message(&mut self, n: u64, text: &str) {
+        let show = Command::DisplayMessage {
+            client: ClientId(n),
+            text: text.into(),
+        };
+        self.run(human(n), show).unwrap();
+    }
+
     pub(super) fn attach(&mut self, n: u64, target: Option<&str>) -> Result<Outcome, CommandError> {
         let cmd = Command::AttachClient {
             client: ClientId(n),
@@ -779,6 +800,14 @@ pub(super) fn drain(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
 pub(super) fn human(n: u64) -> Actor {
     Actor::Human {
         client: ClientId(n),
+    }
+}
+
+/// `select-window` of `window` in session `$0`.
+pub(super) fn select_window(window: WindowId) -> Command {
+    Command::SelectWindow {
+        session: SessionId(0),
+        target: crate::command::WindowTarget::Id(window),
     }
 }
 

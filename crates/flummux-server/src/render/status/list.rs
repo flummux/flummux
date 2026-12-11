@@ -175,8 +175,9 @@ mod tests {
     #[test]
     fn a_list_that_fits_is_whole() {
         let entries = [entry("0:sh*"), entry("1:vi-")];
-        let cells = list_cells(&entries, both(&entry(" ")), Some(0), 20, STYLE).cells;
-        assert_eq!(chars(&cells), "0:sh* 1:vi-");
+        let list = list_cells(&entries, both(&entry(" ")), Some(0), 20, STYLE);
+        assert_eq!(chars(&list.cells), "0:sh* 1:vi-");
+        assert_eq!(list.entries, [0..5, 6..11]);
     }
 
     #[test]
@@ -207,10 +208,12 @@ mod tests {
     #[test]
     fn a_wide_character_cut_at_the_list_edge_is_a_space() {
         let entries = [entry("世世世世"), entry("1:x")];
-        let cells = list_cells(&entries, both(&[]), Some(1), 7, STYLE).cells;
+        let list = list_cells(&entries, both(&[]), Some(1), 7, STYLE);
+        let cells = list.cells;
         assert_eq!(chars(&cells), "< 世 1:x");
         assert_eq!(cells[1].width, CellWidth::Normal);
         assert_eq!(cells[1].bg, STYLE.bg);
+        assert_eq!(list.entries, [2..4, 4..7]);
 
         let entries = [entry("0:a"), entry("世世")];
         let cells = list_cells(&entries, both(&[]), Some(0), 5, STYLE).cells;
@@ -228,13 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn a_list_that_fits_has_each_entry_where_it_is_drawn() {
-        let entries = [entry("0:sh*"), entry("1:vi-")];
-        let list = list_cells(&entries, both(&entry(" ")), Some(0), 20, STYLE);
-        assert_eq!(list.entries, [0..5, 6..11]);
-    }
-
-    #[test]
     fn a_shifted_list_leaves_its_markers_out_of_every_entry() {
         let list = list_cells(&ten_windows(), both(&[]), Some(8), 20, STYLE);
         assert_eq!(chars(&list.cells), "< 6:win 7:win 8:win>");
@@ -245,12 +241,5 @@ mod tests {
                 .chain(&list.entries[9..])
                 .all(Range::is_empty)
         );
-    }
-
-    #[test]
-    fn a_wide_character_cut_by_a_marker_leaves_its_entry() {
-        let entries = [entry("世世世世"), entry("1:x")];
-        let list = list_cells(&entries, both(&[]), Some(1), 7, STYLE);
-        assert_eq!(list.entries, [2..4, 4..7]);
     }
 }

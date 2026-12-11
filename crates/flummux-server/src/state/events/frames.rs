@@ -433,11 +433,7 @@ mod tests {
                 },
             ]
         );
-        let show = Command::DisplayMessage {
-            client: ClientId(1),
-            text: "hi".into(),
-        };
-        h.run(human(1), show).unwrap();
+        h.show_message(1, "hi");
         h.state.render_dirty();
         assert_eq!(entries(&h), []);
     }

@@ -302,20 +302,8 @@ mod tests {
             separator: spans(" "),
             ..StatusLine::default()
         };
-        let cells = status_row(&bar(&line, 10, 40), 20).cells;
-        assert_eq!(chars(&cells), "[a] 0:sh* 1:vi-     ");
-    }
-
-    #[test]
-    fn each_entry_is_placed_after_the_left() {
-        let line = StatusLine {
-            left: spans("[a] "),
-            windows: vec![spans("0:sh*"), spans("1:vi-")],
-            current: Some(0),
-            separator: spans(" "),
-            ..StatusLine::default()
-        };
         let row = status_row(&bar(&line, 10, 40), 20);
+        assert_eq!(chars(&row.cells), "[a] 0:sh* 1:vi-     ");
         assert_eq!(row.entries, [4..9, 10..15]);
     }
 

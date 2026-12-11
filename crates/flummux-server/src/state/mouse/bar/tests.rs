@@ -1,14 +1,12 @@
 use std::time::Duration;
 
-use flummux_config::StatusPosition;
-use flummux_protocol::Size;
-
-use crate::command::{Command, WindowTarget};
+use crate::command::Command;
 use crate::keys::{Button, Mods, MouseEvent, MouseKind};
-use crate::model::{ClientId, SessionId, WindowId};
-use crate::outbox::{self, OutboxReceiver};
+use crate::model::{ClientId, WindowId};
+use crate::outbox::OutboxReceiver;
 use crate::settings::ServerConfig;
-use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, human};
+use crate::state::harness::{Harness, INPUT_BACKLOG, P0, drain, human, select_window};
+use flummux_config::StatusPosition;
 
 const LEFT: MouseKind = MouseKind::Press(Button::Left);
 const RELEASE: MouseKind = MouseKind::Release(Button::Left);
@@ -121,12 +119,7 @@ fn behind_client_2(position: StatusPosition) -> (Harness, [OutboxReceiver; 2], [
     bar_options(&mut config.options, position);
     let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
     let mut h = Harness::configured(resolved, INPUT_BACKLOG);
-    let (tx, mut one) = outbox::channel(8);
-    h.state.add_client(ClientId(1), tx, Size::new(80, 24));
-    let two = h.client(2, 80, 24);
-    h.create(Some("a"));
-    h.attach(1, Some("a")).unwrap();
-    h.attach(2, Some("a")).unwrap();
+    let [mut one, two] = h.attach_two_clients();
     let (w1, _) = h.new_window(0, false);
     let (w2, _) = h.new_window(0, false);
     h.settle();
@@ -145,11 +138,7 @@ fn changed_by_client_2(h: &mut Harness, cmd: Command) {
 #[test]
 fn a_press_or_turn_placed_with_a_frame_of_another_window_is_dropped() {
     let (mut h, [mut one_rx, _two], [_, one, two]) = behind_client_2(StatusPosition::Bottom);
-    let select = Command::SelectWindow {
-        session: SessionId(0),
-        target: WindowTarget::Id(one),
-    };
-    changed_by_client_2(&mut h, select);
+    changed_by_client_2(&mut h, select_window(one));
     press(&mut h, LEFT, 14, 23);
     press(&mut h, MouseKind::WheelDown, 5, 23);
     assert_eq!(active(&h), one);
@@ -169,11 +158,7 @@ fn a_click_on_a_window_closed_since_the_frame_changes_nothing() {
 #[test]
 fn a_message_over_the_bar_hides_its_entries() {
     let (mut h, _rx, [first, one, _]) = three_windows(StatusPosition::Bottom);
-    let show = Command::DisplayMessage {
-        client: ClientId(1),
-        text: "hi".into(),
-    };
-    h.run(human(1), show).unwrap();
+    h.show_message(1, "hi");
     h.state.render_dirty();
     press(&mut h, LEFT, 10, 23);
     assert_eq!(active(&h), first);
