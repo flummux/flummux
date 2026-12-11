@@ -343,6 +343,16 @@ pub enum AgentRequest {
         /// `None`.
         cwd: Option<PathBuf>,
     },
+    /// Pulses a pane's border to draw the person's eye to it. Answered `Done`
+    /// once the pulse has started.
+    HighlightPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// How long the pulse runs in milliseconds, within
+        /// [`HIGHLIGHT_MS_RANGE`] (100 to 10,000); `None` means 3000. The
+        /// server refuses any other value.
+        duration_ms: Option<u32>,
+    },
 }
 
 /// One of tmux's preset layouts, in the order `next-layout` visits them.
@@ -1035,6 +1045,25 @@ mod tests {
         ]
     }
 
+    fn highlight_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::HighlightPane {
+                    pane: Some(2),
+                    duration_ms: Some(1000),
+                },
+                b"\x23\x01\x02\x01\xe8\x07",
+            ),
+            (
+                AgentRequest::HighlightPane {
+                    pane: None,
+                    duration_ms: None,
+                },
+                b"\x23\x00\x00",
+            ),
+        ]
+    }
+
     #[test]
     fn highlight_bounds_are_pinned() {
         assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
@@ -1059,6 +1088,7 @@ mod tests {
             join_requests(),
             arrange_requests(),
             respawn_requests(),
+            highlight_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");
