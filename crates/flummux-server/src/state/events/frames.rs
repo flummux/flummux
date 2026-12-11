@@ -10,7 +10,7 @@ use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
     frame_with_status, overlay_float, overlay_message, overlay_message_at, overlay_pane_numbers,
-    status_cells, window_area,
+    status_row, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
@@ -243,7 +243,7 @@ fn send_frame(
     let message = client.message.as_ref().map(|message| &message.cells[..]);
     let bar_at = bar_row(client.size, position);
     if let (Some(bar), Some(row)) = (bar, bar_at) {
-        let cells = status_cells(&bar, client.size.cols);
+        let cells = status_row(&bar, client.size.cols).cells;
         grid = frame_with_status(grid, client.size, row, &cells);
     }
     if let Some(tree) = tree {
