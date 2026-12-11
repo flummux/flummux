@@ -130,7 +130,8 @@ impl State {
     /// Handles the result of load `seq`. Only the latest request counts, so
     /// a slow older read cannot replace a newer one's configuration. A
     /// failed load is logged and changes nothing. Its requester, and every
-    /// agent waiting for it, hears how it went.
+    /// agent waiting for it, hears how it went; a requester also hears what
+    /// the new configuration warns about.
     pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, LoadError>) {
         if seq != self.reloads_issued {
             tracing::debug!(
@@ -148,12 +149,17 @@ impl State {
         let Some(PendingReload { requester, path }) = pending else {
             return;
         };
-        let result = match applied {
-            Ok(()) => Ok(format!("Reloaded {}", path.display())),
-            Err(error) => Err(error.to_string()),
-        };
-        self.answer_reloads(&result);
-        self.report(requester, result);
+        match applied {
+            Ok(()) => {
+                self.answer_reloads(&Ok(format!("Reloaded {}", path.display())));
+                self.report_reloaded(requester, &path);
+            }
+            Err(error) => {
+                let result = Err(error.to_string());
+                self.answer_reloads(&result);
+                self.report(requester, result);
+            }
+        }
     }
 
     /// Runs on `config` from now on. Windows and panes that exist keep their

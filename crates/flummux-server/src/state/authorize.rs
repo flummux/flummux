@@ -5,7 +5,7 @@
 use super::{Grant, State};
 use crate::buffers::Buffer;
 use crate::command::{
-    Actor, Ask, BufferPin, Command, CommandError, CommandKind, CommandTarget, Outcome,
+    Actor, Ask, BufferPin, Command, CommandError, CommandKind, CommandTarget, Outcome, Requester,
 };
 use crate::model::{AgentId, ClientId, Pane, PaneId, SessionId, Window, WindowId};
 use crate::policy::{self, Denied, PaneOwner, Verdict};
@@ -562,14 +562,19 @@ impl State {
 /// `cmd` with the clipboard it sets, if any, made that of `by`, the client
 /// whose person confirmed it: the prompt says "sets the clipboard", meaning
 /// theirs, and a prompt can be shown on a client other than the one used
-/// most recently when the agent asked.
+/// most recently when the agent asked. A `source-file` with no requester
+/// has `by` as its requester, who is shown what the new configuration warns
+/// about.
 fn to_confirmer(mut cmd: Command, by: ClientId) -> Command {
-    if let Command::SetBuffer {
-        clipboard: Some(client),
-        ..
-    } = &mut cmd
-    {
-        *client = by;
+    match &mut cmd {
+        Command::SetBuffer {
+            clipboard: Some(client),
+            ..
+        } => *client = by,
+        Command::SourceFile { requester, .. } if requester.is_none() => {
+            *requester = Some(Requester::Attached(by));
+        }
+        _ => {}
     }
     cmd
 }
