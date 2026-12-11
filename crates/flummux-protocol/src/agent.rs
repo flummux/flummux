@@ -1065,6 +1065,13 @@ mod tests {
     }
 
     #[test]
+    fn the_highlight_request_encoding_is_frozen() {
+        for (request, expected) in highlight_requests() {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
+    }
+
+    #[test]
     fn highlight_bounds_are_pinned() {
         assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
     }
@@ -1088,7 +1095,6 @@ mod tests {
             join_requests(),
             arrange_requests(),
             respawn_requests(),
-            highlight_requests(),
         ];
         for (request, expected) in tables.into_iter().flatten() {
             assert_eq!(bytes(&request), expected, "{request:?}");

@@ -420,8 +420,7 @@ mod tests {
         }
         let missing = PaneId(9);
         for command in [swap(missing, P0, true), swap(P0, missing, true)] {
-            let result = h.run(human(1), command);
-            assert!(matches!(result, Err(CommandError::PaneNotFound(id)) if id == missing));
+            h.assert_pane_not_found(human(1), command, missing);
         }
     }
 

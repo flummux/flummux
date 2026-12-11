@@ -328,7 +328,7 @@ mod tests {
     use super::*;
     use crate::command::{Axis, CommandError, CommandKind, WindowTarget};
     use crate::outbox::OutboxReceiver;
-    use crate::render::{BorderStyle, Pulse, PulseOptions};
+    use crate::render::{Pulse, PulseOptions};
     use crate::testing::config_from;
 
     #[test]
@@ -348,12 +348,11 @@ mod tests {
         assert_eq!(h.state.focus(ClientId(1)), Some(focus));
     }
 
-    /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0`
-    /// active and nothing waiting to be drawn.
-    fn split_pair() -> (Harness, OutboxReceiver) {
-        let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        h.take_dirty(0);
-        (h, rx)
+    /// Client 1 viewing session `$0` of a server that lets agents type
+    /// into any pane, with an input queue of `backlog_bytes`.
+    fn viewing_any_input(backlog_bytes: usize) -> (Harness, OutboxReceiver) {
+        let policy = Policy::with_dangerous([], InputMode::Any);
+        Harness::viewing_under(policy, backlog_bytes, Size::new(80, 24))
     }
 
     /// The pulse `age` ticks after a highlight began.
@@ -380,14 +379,12 @@ mod tests {
         assert!(!h.state.is_animating(), "the pulse ends after PULSE_TICKS");
         h.state.tick();
         assert!(!h.take_dirty(0), "a steady highlight needs no redraw");
-        let steady = h.border(P1).unwrap().style(BorderStyle::PLAIN);
-        assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
+        h.assert_agent_mark_steady(P1);
     }
 
     #[test]
     fn an_agents_typing_pulses_a_persons_pane_then_ends() {
-        let policy = Policy::with_dangerous([], InputMode::Any);
-        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) = viewing_any_input(INPUT_BACKLOG);
         h.split(0, Axis::LeftRight, false);
         h.take_dirty(0);
         h.run(agent(1), type_into(1)).unwrap();
@@ -404,24 +401,19 @@ mod tests {
     #[test]
     fn an_agents_typing_restarts_the_pulse_on_its_own_pane() {
         let (mut h, _rx) = Harness::viewing_agent_split();
-        for _ in 0..PULSE_TICKS + 3 {
-            h.state.tick();
-        }
+        h.ticks(PULSE_TICKS + 3);
         h.run(agent(7), type_into(1)).unwrap();
         assert_eq!(h.border(P1), Some(pulse_at(0)));
-        for _ in 0..PULSE_TICKS {
-            h.state.tick();
-        }
+        h.ticks(PULSE_TICKS);
         let steady = h.border(P1).expect("an agent's pane keeps its mark");
         assert_eq!(steady, pulse_at(PULSE_TICKS));
     }
 
     #[test]
     fn a_persons_typing_marks_nothing() {
-        let (mut h, _rx) = split_pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.run(human(1), type_into(0)).unwrap();
-        assert_eq!(h.border(P0), None);
-        assert!(!h.state.is_animating());
+        h.assert_unmarked(P0);
     }
 
     #[test]
@@ -432,21 +424,18 @@ mod tests {
         };
         assert_eq!(denied.kind, CommandKind::SendInput);
         assert_eq!(denied.kind.to_string(), "pane.input");
-        assert_eq!(h.border(P0), None);
-        assert!(!h.state.is_animating());
+        h.assert_unmarked(P0);
     }
 
     #[test]
     fn typing_refused_as_busy_marks_nothing() {
-        let policy = Policy::with_dangerous([], InputMode::Any);
-        let (mut h, _rx) = Harness::viewing_under(policy, 1, Size::new(80, 24));
+        let (mut h, _rx) = viewing_any_input(1);
         h.run(human(1), type_into(0)).unwrap();
         assert!(matches!(
             h.run(agent(1), type_into(0)),
             Err(CommandError::PaneBusy(P0))
         ));
-        assert_eq!(h.border(P0), None);
-        assert!(!h.state.is_animating());
+        h.assert_unmarked(P0);
     }
 
     #[test]
@@ -457,9 +446,8 @@ mod tests {
         h.split(0, Axis::LeftRight, false);
         h.run(agent(1), type_into(1)).unwrap();
         for age in 0..PULSE_TICKS {
-            let drawn = h.border(P1).unwrap().style(BorderStyle::PLAIN);
             assert_eq!(
-                (drawn.fg, drawn.attrs),
+                h.steady_mark(P1),
                 (Color::Indexed(3), Attrs::EMPTY),
                 "age {age}"
             );
@@ -470,7 +458,7 @@ mod tests {
 
     #[test]
     fn rehighlighting_restarts_the_pulse() {
-        let (mut h, _rx) = split_pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.restart_pulse(P1);
         for _ in 1..PULSE_TICKS {
             h.state.tick();
@@ -508,7 +496,7 @@ mod tests {
 
     #[test]
     fn zoomed_view_carries_the_active_panes_highlight() {
-        let (mut h, _rx) = split_pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.restart_pulse(P0);
         h.state.tick();
         h.run(

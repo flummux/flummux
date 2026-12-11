@@ -296,26 +296,25 @@ mod tests {
         ]
     }
 
-    fn respawn_cases() -> Cases {
-        vec![(
-            Command::RespawnPane {
-                pane: PaneId(2),
-                kill: false,
-                command: None,
-                cwd: None,
-            },
-            Some("%2"),
-        )]
-    }
-
-    fn highlight_cases() -> Cases {
-        vec![(
-            Command::HighlightPane {
-                pane: PaneId(2),
-                duration_ms: None,
-            },
-            Some("%2"),
-        )]
+    fn pane_action_cases() -> Cases {
+        vec![
+            (
+                Command::RespawnPane {
+                    pane: PaneId(2),
+                    kill: false,
+                    command: None,
+                    cwd: None,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::HighlightPane {
+                    pane: PaneId(2),
+                    duration_ms: None,
+                },
+                Some("%2"),
+            ),
+        ]
     }
 
     fn kill_and_rename_cases() -> Cases {
@@ -445,8 +444,7 @@ mod tests {
         let cases = [
             client_and_session_cases(),
             pane_and_window_cases(),
-            respawn_cases(),
-            highlight_cases(),
+            pane_action_cases(),
             copy_mode_cases(),
             kill_and_rename_cases(),
             arrange_cases(),

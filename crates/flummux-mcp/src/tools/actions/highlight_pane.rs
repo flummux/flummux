@@ -62,11 +62,20 @@ mod tests {
     #[test]
     fn the_target_and_the_seconds_map() {
         let args = json!({"target": "%3", "duration": 0.5});
-        assert_eq!(request("highlight-pane", &args), highlight(Some(3), Some(500)));
+        assert_eq!(
+            request("highlight-pane", &args),
+            highlight(Some(3), Some(500))
+        );
         let longest = json!({"duration": 10});
-        assert_eq!(request("highlight-pane", &longest), highlight(None, Some(10_000)));
+        assert_eq!(
+            request("highlight-pane", &longest),
+            highlight(None, Some(10_000))
+        );
         let shortest = json!({"duration": 0.1});
-        assert_eq!(request("highlight-pane", &shortest), highlight(None, Some(100)));
+        assert_eq!(
+            request("highlight-pane", &shortest),
+            highlight(None, Some(100))
+        );
     }
 
     #[test]

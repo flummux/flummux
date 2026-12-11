@@ -972,6 +972,7 @@ fn an_agents_sixth_highlight_in_a_minute_is_refused_on_the_wire() {
     for _ in 0..5 {
         assert_eq!(w.ask(highlight(Some(2), None)), Ok(AgentReply::Done));
     }
-    let refused = Err("pane.highlight denied: agents may highlight at most 5 panes a minute".to_string());
+    let refused =
+        Err("pane.highlight denied: agents may highlight at most 5 panes a minute".to_string());
     assert_eq!(w.ask(highlight(Some(2), None)), refused);
 }

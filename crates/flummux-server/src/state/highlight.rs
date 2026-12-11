@@ -82,7 +82,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::{Attrs, Color};
+    use flummux_protocol::Color;
 
     use flummux_config::InputMode;
     use flummux_protocol::Size;
@@ -94,10 +94,10 @@ mod tests {
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::{Axis, CommandError, CommandKind, Outcome};
+    use crate::command::{CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
-    use crate::render::{BorderStyle, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
+    use crate::render::{PULSE_TICKS, Pulse, PulseOptions, ticks_for};
     use crate::settings::ServerConfig;
     use crate::testing::config_from;
 
@@ -109,22 +109,21 @@ mod tests {
         }
     }
 
-    /// Client 1 viewing a person's `%0 | %1` with nothing waiting to be drawn.
-    fn pair() -> (Harness, OutboxReceiver) {
-        let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
-        h.take_dirty(0);
-        (h, rx)
+    /// Client 1 viewing session `$0`, under a policy that lists
+    /// `pane.highlight`.
+    fn listed() -> (Harness, OutboxReceiver) {
+        let policy = Policy::with_dangerous([CommandKind::HighlightPane], InputMode::OwnPanes);
+        Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24))
     }
 
-    fn ticks(h: &mut Harness, count: u64) {
-        for _ in 0..count {
-            h.state.tick();
-        }
+    /// Asserts that `result` is a highlight that started.
+    fn assert_highlighted(result: Result<Outcome, CommandError>) {
+        assert_eq!(result.ok(), Some(Outcome::PaneHighlighted));
     }
 
     #[test]
     fn a_requested_highlight_pulses_in_its_colour_then_ends_on_a_persons_pane() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.start_mark(P1, Cause::Asked, 5);
         assert_eq!(
             h.border(P1),
@@ -134,29 +133,27 @@ mod tests {
                 length: 5
             })
         );
-        ticks(&mut h, 4);
+        h.ticks(4);
         h.take_dirty(0);
         h.state.tick();
         assert!(h.take_dirty(0), "the tick that ends it is drawn");
-        assert_eq!(h.border(P1), None);
-        assert!(!h.state.is_animating());
+        h.assert_unmarked(P1);
     }
 
     #[test]
     fn a_requested_highlight_on_an_agents_pane_returns_to_its_steady_mark() {
         let (mut h, _rx) = Harness::viewing_agent_split();
-        ticks(&mut h, PULSE_TICKS);
+        h.ticks(PULSE_TICKS);
         h.state.start_mark(P1, Cause::Asked, 5);
-        ticks(&mut h, 5);
-        let steady = h.border(P1).unwrap().style(BorderStyle::PLAIN);
-        assert_eq!((steady.fg, steady.attrs), (Color::Indexed(3), Attrs::EMPTY));
+        h.ticks(5);
+        h.assert_agent_mark_steady(P1);
     }
 
     #[test]
     fn activity_wins_over_a_requested_highlight_and_it_resumes() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.start_mark(P1, Cause::Asked, 50);
-        ticks(&mut h, 2);
+        h.ticks(2);
         h.state.restart_pulse(P1);
         assert_eq!(
             h.border(P1),
@@ -166,7 +163,7 @@ mod tests {
                 length: PULSE_TICKS
             })
         );
-        ticks(&mut h, PULSE_TICKS);
+        h.ticks(PULSE_TICKS);
         assert_eq!(
             h.border(P1),
             Some(Pulse {
@@ -179,9 +176,9 @@ mod tests {
 
     #[test]
     fn a_requested_highlight_does_not_hide_a_running_typing_pulse() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.restart_pulse(P1);
-        ticks(&mut h, 1);
+        h.ticks(1);
         h.state.start_mark(P1, Cause::Asked, 50);
         assert_eq!(
             h.border(P1),
@@ -195,9 +192,9 @@ mod tests {
 
     #[test]
     fn a_second_request_restarts_with_its_own_length() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.state.start_mark(P1, Cause::Asked, 50);
-        ticks(&mut h, 10);
+        h.ticks(10);
         h.state.start_mark(P1, Cause::Asked, 3);
         assert_eq!(
             h.border(P1),
@@ -207,13 +204,13 @@ mod tests {
                 length: 3
             })
         );
-        ticks(&mut h, 3);
+        h.ticks(3);
         assert!(!h.state.is_animating());
     }
 
     #[test]
     fn a_requested_highlight_under_zoom_is_not_drawn() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.run(
             human(1),
             Command::ZoomPane {
@@ -233,16 +230,16 @@ mod tests {
 
     #[test]
     fn a_person_highlights_any_pane_for_the_default_time() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         let result = h.run(human(1), highlight(P0, None));
-        assert_eq!(result.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(result);
         assert_eq!(h.pane(0).asked.unwrap().ticks, PULSE_TICKS);
         assert_eq!(ticks_for(DEFAULT_HIGHLIGHT_MS), PULSE_TICKS);
     }
 
     #[test]
     fn the_duration_is_bounded() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         for bad in [99, 10_001] {
             let refused = h.run(human(1), highlight(P0, Some(bad)));
             let Err(error) = refused else {
@@ -265,7 +262,7 @@ mod tests {
     fn an_agent_highlights_its_own_pane_but_not_a_persons() {
         let (mut h, _rx) = Harness::viewing_agent_split();
         let own = h.run(agent(7), highlight(P1, None));
-        assert_eq!(own.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(own);
         let persons = h.run(agent(7), highlight(P0, None));
         assert_eq!(denied_kind(&persons), Some(CommandKind::HighlightPane));
         assert_eq!(h.pane(0).asked, None);
@@ -273,10 +270,9 @@ mod tests {
 
     #[test]
     fn listing_pane_highlight_lets_an_agent_highlight_any_pane() {
-        let policy = Policy::with_dangerous([CommandKind::HighlightPane], InputMode::OwnPanes);
-        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) = listed();
         let result = h.run(agent(7), highlight(P0, None));
-        assert_eq!(result.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(result);
     }
 
     #[test]
@@ -295,17 +291,15 @@ mod tests {
         let missing = PaneId(9);
         let denied = h.run(agent(7), highlight(missing, None));
         assert_eq!(denied_kind(&denied), Some(CommandKind::HighlightPane));
-        let policy = Policy::with_dangerous([CommandKind::HighlightPane], InputMode::OwnPanes);
-        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) = listed();
         for actor in [agent(7), human(1)] {
-            let result = h.run(actor, highlight(missing, None));
-            assert!(matches!(result, Err(CommandError::PaneNotFound(pane)) if pane == missing));
+            h.assert_pane_not_found(actor, highlight(missing, None), missing);
         }
     }
 
     #[test]
     fn a_highlighted_pane_that_closes_stops_animating() {
-        let (mut h, _rx) = pair();
+        let (mut h, _rx) = Harness::viewing_pair();
         h.run(human(1), highlight(P1, None)).unwrap();
         assert!(h.state.is_animating());
         h.run(human(1), Command::KillPane { pane: P1 }).unwrap();
@@ -315,7 +309,7 @@ mod tests {
 
     #[test]
     fn the_prompt_says_how_long() {
-        let (h, _rx) = pair();
+        let (h, _rx) = Harness::viewing_pair();
         let line = h.state.describe(&highlight(P1, Some(500)), &[]);
         assert!(line.starts_with("highlight-pane %1"), "{line}");
         assert!(line.ends_with(": for 0.5 s"), "{line}");
@@ -334,7 +328,7 @@ mod tests {
     fn own_highlights(h: &mut Harness, count: usize) {
         for _ in 0..count {
             let result = h.run(agent(7), highlight(P1, Some(100)));
-            assert_eq!(result.ok(), Some(Outcome::PaneHighlighted));
+            assert_highlighted(result);
         }
     }
 
@@ -344,7 +338,7 @@ mod tests {
         own_highlights(&mut h, 5);
         assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
         let person = h.run(human(1), highlight(P1, None));
-        assert_eq!(person.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(person);
     }
 
     #[test]
@@ -386,15 +380,14 @@ mod tests {
 
     #[test]
     fn each_agent_has_its_own_count_and_a_person_none() {
-        let policy = Policy::with_dangerous([CommandKind::HighlightPane], InputMode::OwnPanes);
-        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(80, 24));
+        let (mut h, _rx) = listed();
         assert_eq!(h.agent_split(7, 0), P1);
         own_highlights(&mut h, 5);
         assert!(is_rate_refusal(&h.run(agent(7), highlight(P1, None))));
         let other = h.run(agent(8), highlight(P1, None));
-        assert_eq!(other.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(other);
         let person = h.run(human(1), highlight(P1, None));
-        assert_eq!(person.ok(), Some(Outcome::PaneHighlighted));
+        assert_highlighted(person);
     }
 
     #[test]
