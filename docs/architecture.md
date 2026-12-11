@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -91,7 +91,9 @@ Consequences:
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
-  kind, target and verdict.
+  kind, target and verdict. A highlight someone asks for
+  (`highlight-pane`) is drawn in `highlight-pane-colour` on a timer of its own,
+  under the activity pulse, so typing is never hidden or recoloured.
 
 A client's key table is state too. Which table its next key is looked up in
 (the prefix table after the prefix, a table declared under `[key-tables]`, or
@@ -1228,7 +1230,7 @@ killing a session.
 - **Safe by default:** actions that only add (a session, a window, a split) are
   allowed to agents.
 - **Safe on an agent's own panes:** `pane.resize`, `pane.scroll`, `pane.break`,
-  `pane.join`, `pane.swap`, `pane.kill`, `pane.read` and `pane.respawn` are
+  `pane.join`, `pane.swap`, `pane.kill`, `pane.read`, `pane.respawn` and `pane.highlight` are
   allowed on a pane the agent created (`pane.swap` on both panes it swaps) and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `window.layout`,
@@ -1254,6 +1256,8 @@ killing a session.
   denies `pane.kill` has said an agent may not. `pane.respawn` alone only
   starts a program in a dead pane. A respawn whose program cannot start never
   removes the pane: it stays dead, with the start error on it.
+- An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
+  `pane-limit`, refused before any prompt whatever the lists say.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each
@@ -1273,7 +1277,7 @@ killing a session.
   `has-session`). Safe on panes the agent created, dangerous on others:
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
-  `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn` and `pane.zoom`, and `session.kill`,
+  `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and `session.kill`,
   `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
