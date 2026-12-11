@@ -85,6 +85,7 @@ mod sizing;
 mod spawn;
 mod status;
 mod tree;
+mod warnings;
 mod windows;
 
 use capture::CAPTURE_CELLS;

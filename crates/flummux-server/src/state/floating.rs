@@ -121,7 +121,7 @@ impl State {
         for (float, ending) in ended {
             if ending == Ending::CannotShow
                 && !float.asks()
-                && let Err(err) = self.show_on_row(client, float.content.body.clone())
+                && let Err(err) = self.show_on_row_for(client, float.content.body.clone(), float.lasts)
             {
                 tracing::debug!(%client, %err, "no row for a box that cannot show");
             }

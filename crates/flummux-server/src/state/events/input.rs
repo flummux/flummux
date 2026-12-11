@@ -4,6 +4,8 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
+use std::time::Duration;
+
 use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
@@ -272,7 +274,7 @@ impl State {
                 format.expand_styled(&ctx, MESSAGE_STYLE)?
             }
         };
-        self.display_spans(client, spans)
+        self.display_spans(client, spans, self.config.display_time)
     }
 
     /// Shows `text` to `client`: on its bottom row, as
@@ -285,28 +287,41 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.display_spans(client, plain(text))
+        self.display_message_for(client, text, self.config.display_time)
+    }
+
+    /// Shows `text` to `client` as [`State::display_message`] does, but for
+    /// `lasts` from when it is shown, or until a key when that is `None`.
+    pub(in crate::state) fn display_message_for(
+        &mut self,
+        client: ClientId,
+        text: String,
+        lasts: Option<Duration>,
+    ) -> Result<Outcome, CommandError> {
+        self.display_spans(client, plain(text), lasts)
     }
 
     /// Shows `spans` to `client`, as [`State::display_message`] shows a
-    /// text: the box shows their text without its styles.
-    fn display_spans(
+    /// text: the box shows their text without its styles. The message lasts
+    /// `lasts` from when it is shown, or until a key when that is `None`.
+    pub(in crate::state) fn display_spans(
         &mut self,
         client: ClientId,
         spans: Vec<Span>,
+        lasts: Option<Duration>,
     ) -> Result<Outcome, CommandError> {
         let text: String = spans.iter().map(|span| span.text.as_str()).collect();
         let too_wide = self.clients.get(&client).is_some_and(|entry| {
             entry.attached.is_some() && text_width(&text) > usize::from(entry.size.cols)
         });
         if !too_wide {
-            return self.show_spans_on_row(client, spans);
+            return self.show_spans_on_row(client, spans, lasts);
         }
         self.clear_message(client);
         let float = Float {
             content: Content::new(MESSAGE_TITLE, &text, Some(MESSAGE_FOOTER)),
             keys: Vec::new(),
-            lasts: self.config.display_time,
+            lasts,
             opener: Opener::Message,
             entry: None,
             tree: None,
@@ -323,17 +338,30 @@ impl State {
         client: ClientId,
         text: String,
     ) -> Result<Outcome, CommandError> {
-        self.show_spans_on_row(client, plain(text))
+        self.show_spans_on_row(client, plain(text), self.config.display_time)
+    }
+
+    /// Shows `text` on `client`'s bottom row, as [`State::show_on_row`]
+    /// does, but for `lasts` from now, or until a key when that is `None`.
+    pub(in crate::state) fn show_on_row_for(
+        &mut self,
+        client: ClientId,
+        text: String,
+        lasts: Option<Duration>,
+    ) -> Result<Outcome, CommandError> {
+        self.show_spans_on_row(client, plain(text), lasts)
     }
 
     /// Shows `spans` on `client`'s bottom row, as [`State::show_on_row`]
-    /// shows a text.
+    /// shows a text, but for `lasts` from now, or until a key when that is
+    /// `None`.
     fn show_spans_on_row(
         &mut self,
         client: ClientId,
         spans: Vec<Span>,
+        lasts: Option<Duration>,
     ) -> Result<Outcome, CommandError> {
-        let expiry = self.config.display_time.map(|time| self.clock.now() + time);
+        let expiry = lasts.map(|time| self.clock.now() + time);
         self.show_on_client(client, |entry| {
             entry.message = Some(Message::new(spans, entry.size.cols, expiry));
         })
