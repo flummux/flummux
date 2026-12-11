@@ -182,7 +182,10 @@ fn an_automatic_rename_on_its_deadline_redraws_the_bar() {
     h.clock.advance(RENAME_DELAY);
     h.state.rename_due();
     h.state.render_dirty();
-    assert_eq!(entries(&h.state.status.lines[&SessionId(0)].line), ["0:vim*"]);
+    assert_eq!(
+        entries(&h.state.status.lines[&SessionId(0)].line),
+        ["0:vim*"]
+    );
     let sent = drain(&mut rx);
     assert!(
         sent.iter().any(|m| matches!(m, ServerMessage::Frame(_))),

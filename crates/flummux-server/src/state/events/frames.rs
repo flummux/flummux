@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry, WindowId,
+    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
+    WindowId,
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
@@ -408,8 +409,13 @@ mod tests {
         let (one, _) = h.new_window(0, false);
         let (two, _) = h.new_window(0, false);
         h.state.render_dirty();
-        let entries =
-            |h: &Harness| h.state.clients[&ClientId(1)].offsets.shown(false).entries.clone();
+        let entries = |h: &Harness| {
+            h.state.clients[&ClientId(1)]
+                .offsets
+                .shown(false)
+                .entries
+                .clone()
+        };
         assert_eq!(
             entries(&h),
             [

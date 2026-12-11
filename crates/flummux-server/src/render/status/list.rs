@@ -66,7 +66,10 @@ pub(super) fn list_cells(
     }
     if all.len() <= cols {
         return List {
-            entries: spans.into_iter().map(|span| clip(span, 0, 0..cols)).collect(),
+            entries: spans
+                .into_iter()
+                .map(|span| clip(span, 0, 0..cols))
+                .collect(),
             cells: all,
         };
     }

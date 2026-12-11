@@ -886,7 +886,11 @@ mod tests {
 
     #[test]
     fn a_placement_finds_the_window_drawn_at_a_column() {
-        assert_eq!(Placement::default().window_at(5), None, "no frame, no entries");
+        assert_eq!(
+            Placement::default().window_at(5),
+            None,
+            "no frame, no entries"
+        );
         let shown = Placement {
             entries: vec![
                 StatusEntry {

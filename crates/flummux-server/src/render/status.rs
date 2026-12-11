@@ -101,7 +101,10 @@ pub(crate) fn status_row(bar: &Bar<'_>, cols: u16) -> StatusRow {
     };
     row.resize(usize::from(cols) - right.len(), blank);
     row.extend(right);
-    StatusRow { cells: row, entries }
+    StatusRow {
+        cells: row,
+        entries,
+    }
 }
 
 /// The cells of a part of the window list that the list, `reach - 2`
