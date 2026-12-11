@@ -39,13 +39,13 @@ impl State {
         let found = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
-        let (argv, arg0) = match command {
+        let (argv, name) = match command {
             Some(argv) => (argv, None),
             None => (found.launch.argv.clone(), found.launch.arg0.clone()),
         };
         let launch = Launched {
             argv,
-            arg0,
+            arg0: name,
             cwd: cwd.or_else(|| found.launch.cwd.clone()),
         };
         if launch.argv.is_empty() {
@@ -266,7 +266,11 @@ mod tests {
         assert_eq!(h.last_spawn().1.arg0, None);
         h.state.process_exited(P0, PaneExit::Status(0));
         assert!(h.run(human(1), respawn(P0, false)).is_ok());
-        assert_eq!(h.last_spawn().1.arg0, None, "a plain respawn runs it as it ran");
+        assert_eq!(
+            h.last_spawn().1.arg0,
+            None,
+            "a plain respawn runs it as it ran"
+        );
     }
 
     #[test]

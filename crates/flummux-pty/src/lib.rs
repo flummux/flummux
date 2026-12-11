@@ -61,7 +61,7 @@ impl PtySize {
 pub struct PtyCommand {
     /// The program followed by its arguments. Must not be empty.
     pub argv: Vec<OsString>,
-    /// The name the program sees as its own argv[0], when `Some`. `argv[0]`
+    /// The name the program sees as its own `argv[0]`, when `Some`. `argv[0]`
     /// is still the program that runs (looked up on `PATH` when it has no
     /// `/`); `None` gives the program `argv[0]` as its name.
     pub arg0: Option<OsString>,
@@ -111,7 +111,7 @@ impl Pty {
     }
 }
 
-/// Runs `cmd` on a new PTY of the given size. The child's argv[0] is
+/// Runs `cmd` on a new PTY of the given size. The child's `argv[0]` is
 /// `cmd.arg0` when set, else `argv[0]`.
 ///
 /// The child is a session leader whose controlling terminal is the PTY, with

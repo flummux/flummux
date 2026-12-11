@@ -100,14 +100,18 @@ impl State {
         size: Size,
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
-        let (argv, arg0) = match command {
+        let (argv, name) = match command {
             Some(argv) => (argv, None),
             None => (
                 self.config.panes.command.clone(),
                 self.config.panes.arg0.clone(),
             ),
         };
-        let launch = Launched { argv, arg0, cwd };
+        let launch = Launched {
+            argv,
+            arg0: name,
+            cwd,
+        };
         let spec = self.spawn_spec(id, &launch);
         spec.check()?;
         let program = program_name(&launch.argv[0]);

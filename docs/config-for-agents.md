@@ -85,7 +85,7 @@ TOML. Names are exact.
 | `base-index` | integer | `0` | an integer from 0 to 2147483647 |
 | `renumber-windows` | boolean | `false` | |
 | `default-shell` | string | `""` | `""` means `$SHELL`, else `/bin/sh` |
-| `default-command` | string | `""` | `""` runs the shell; else `default-shell -c <command>` |
+| `default-command` | string | `""` | `""` runs the shell as a login shell (argv[0] `-<name>`, as tmux); else `default-shell -c <command>` |
 | `default-terminal` | string | `"xterm-256color"` | not empty |
 | `pane-border-style` | string | `"default"` | a style |
 | `pane-active-border-style` | string | `"fg=green"` | a style |
