@@ -24,6 +24,7 @@ macro_rules! steps_from {
 mod break_pane;
 mod detach_client;
 mod display_message;
+mod highlight_pane;
 mod join_pane;
 mod kill_pane;
 mod kill_server;
@@ -50,6 +51,7 @@ use crate::tools::Route;
 use break_pane::BreakPane;
 use detach_client::DetachClient;
 use display_message::DisplayMessage;
+use highlight_pane::HighlightPane;
 use join_pane::JoinPane;
 use kill_pane::KillPane;
 use kill_server::KillServer;
@@ -97,6 +99,7 @@ pub(super) fn routes() -> Vec<Route> {
         SwapPane,
         RotateWindow,
         RespawnPane,
+        HighlightPane,
     ]
 }
 
@@ -111,7 +114,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 23] = [
+    const TOOLS: [&str; 24] = [
         "new-session",
         "new-window",
         "split-window",
@@ -135,6 +138,7 @@ mod tests {
         "swap-pane",
         "rotate-window",
         "respawn-pane",
+        "highlight-pane",
     ];
 
     fn the_route(name: &str) -> Route {
@@ -695,6 +699,7 @@ mod tests {
             ("join-pane", "window.focus"),
             ("kill-pane", "pane.kill"),
             ("respawn-pane", "pane.respawn"),
+            ("highlight-pane", "pane.highlight"),
             ("display-message", "client.message"),
             ("detach-client", "client.detach"),
             ("kill-session", "session.kill"),

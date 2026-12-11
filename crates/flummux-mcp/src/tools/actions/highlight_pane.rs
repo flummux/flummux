@@ -1,0 +1,84 @@
+//! `highlight-pane`: pulses a pane's border to draw the person's eye to it.
+
+use crate::tools::seconds::millis;
+use flummux_protocol::{AgentRequest, HIGHLIGHT_MS_RANGE};
+use rmcp::schemars::JsonSchema;
+use serde::Deserialize;
+
+/// Which pane, and for how long.
+#[derive(Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Params {
+    /// The pane, by its id, like "%3". Defaults to the pane this agent runs
+    /// in.
+    target: Option<String>,
+    /// Seconds the pulse runs: 0.1 to 10, default 3.
+    duration: Option<f64>,
+}
+
+target_params!(Params => Pane);
+
+target_tool!(
+    HighlightPane,
+    "highlight-pane",
+    Params,
+    concat!(
+        "Pulses the border of a flummux pane to draw the person's eye to it, for `duration` \
+            seconds (default 3, from 0.1 to 10), in the `highlight-pane-colour`, which tells it \
+            apart from the pulse an agent's typing makes. It changes nothing in the pane and \
+            moves no focus. Kind pane.highlight: allowed on panes this agent created, denied on \
+            others by default; at most 5 highlights a minute. ",
+        missing_target!(pane),
+    ),
+    |target, params| {
+        let duration_ms = params
+            .duration
+            .map(|seconds| millis("duration", seconds, &HIGHLIGHT_MS_RANGE))
+            .transpose()?;
+        Ok(AgentRequest::HighlightPane {
+            pane: target,
+            duration_ms,
+        })
+    }
+);
+
+#[cfg(test)]
+mod tests {
+    use crate::tools::InvalidParams;
+    use crate::tools::actions::tests::{prepare, request};
+    use flummux_protocol::AgentRequest;
+    use serde_json::json;
+
+    fn highlight(pane: Option<u32>, duration_ms: Option<u32>) -> AgentRequest {
+        AgentRequest::HighlightPane { pane, duration_ms }
+    }
+
+    #[test]
+    fn defaults_leave_the_pane_and_the_time_to_the_server() {
+        assert_eq!(request("highlight-pane", &json!({})), highlight(None, None));
+    }
+
+    #[test]
+    fn the_target_and_the_seconds_map() {
+        let args = json!({"target": "%3", "duration": 0.5});
+        assert_eq!(request("highlight-pane", &args), highlight(Some(3), Some(500)));
+        let longest = json!({"duration": 10});
+        assert_eq!(request("highlight-pane", &longest), highlight(None, Some(10_000)));
+        let shortest = json!({"duration": 0.1});
+        assert_eq!(request("highlight-pane", &shortest), highlight(None, Some(100)));
+    }
+
+    #[test]
+    fn out_of_range_durations_and_unknown_fields_are_refused() {
+        let refused = "duration must be between 0.1 and 10 seconds".to_owned();
+        for duration in [10.001, 0.05, -1.0] {
+            let result = prepare("highlight-pane", &json!({ "duration": duration }));
+            let Err(InvalidParams(message)) = result else {
+                panic!("{duration} was accepted");
+            };
+            assert_eq!(message, refused, "{duration}");
+        }
+        assert!(prepare("highlight-pane", &json!({"effects": []})).is_err());
+    }
+}

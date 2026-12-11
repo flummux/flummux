@@ -193,6 +193,31 @@ async fn an_agents_pane_has_its_border_in_the_highlight_colour() {
 }
 
 #[tokio::test]
+async fn an_agent_highlights_its_own_pane_in_the_highlight_pane_colour_but_not_a_persons() {
+    const ASKED: &str = "\x1b[38;2;14;15;16m";
+    const DENIED: &str = "pane.highlight denied: agents may not highlight a pane they did not create unless allowed in [agents] allow";
+    let h = Harness::new("mcp-asked");
+    h.write_default_config(
+        "[options]\nhighlight-pane-colour = \"#0e0f10\"\npane-highlight-pulse = []\n",
+    );
+    let mut term = attached_session(&h).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let arguments = format!(r#"{{"target":"%0","command":{MARKING}}}"#);
+    assert_made(&bridge.split(&arguments).await, "%1");
+    term.read_until(MARK).await;
+    assert!(!term.output().contains(ASKED), "{:?}", term.output());
+
+    let own = bridge
+        .call("highlight-pane", r#"{"target":"%1","duration":10}"#)
+        .await;
+    assert_ok(&own);
+    term.read_until(ASKED).await;
+    let theirs = bridge.call("highlight-pane", r#"{"target":"%0"}"#).await;
+    assert_tool_error(&theirs, DENIED);
+}
+
+#[tokio::test]
 async fn mcp_starts_a_server_when_none_is_running() {
     let h = Harness::new("mcp-start");
     let mut bridge = h.bridge();
