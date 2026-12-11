@@ -124,6 +124,20 @@ async fn cli_without_pane_uses_most_recent_session() {
     assert_no_write(&mut f.first);
 }
 
+#[tokio::test]
+async fn highlight_pane_from_the_command_line_prints_nothing() {
+    let mut f = Fixture::new().await;
+    let run = &["highlight-pane", "-t", "%0", "-d", "500"];
+    assert_eq!(f.run(run, None).await, None);
+    let missing = f.run(&["highlight-pane", "-t", "%9"], None).await;
+    assert_eq!(missing.as_deref(), Some("can't find pane: %9"));
+    let short = f.run(&["highlight-pane", "-d", "50"], None).await;
+    assert_eq!(
+        short.as_deref(),
+        Some("invalid argument \"50\" for highlight-pane")
+    );
+}
+
 /// Asserts that command-line `word` is refused.
 async fn assert_refused(word: &str) {
     let mut f = Fixture::new().await;

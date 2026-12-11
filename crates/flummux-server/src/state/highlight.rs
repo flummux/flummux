@@ -98,6 +98,7 @@ mod tests {
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{BorderStyle, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
+    use crate::settings::ServerConfig;
     use crate::testing::config_from;
 
     /// The requested-highlight options under the default look.
@@ -424,5 +425,25 @@ mod tests {
         assert_eq!(h.state.highlights.recent(id, now), 5);
         h.state.remove_client(ClientId(2));
         assert_eq!(h.state.highlights.recent(id, now), 0);
+    }
+
+    #[test]
+    fn a_bound_key_highlights_the_active_pane() {
+        let config = config_from("[bindings]\nh = \"highlight-pane -d 500\"\n");
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        h.press(1, b"\x02h");
+        assert_eq!(h.pane(0).asked.map(|asked| asked.ticks), Some(5));
+        assert!(h.typed(0).is_empty());
+    }
+
+    #[test]
+    fn a_binding_with_a_bad_duration_fails_the_config_load() {
+        let config = flummux_config::parse("[bindings]\nh = \"highlight-pane -d 50\"\n").unwrap();
+        let error = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap_err();
+        assert_eq!(error.at, "[bindings] \"h\"");
+        assert!(
+            error.message.contains("invalid argument \"50\""),
+            "{error:?}"
+        );
     }
 }
