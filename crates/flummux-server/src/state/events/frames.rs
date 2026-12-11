@@ -79,6 +79,7 @@ impl State {
                     options: pulse_options(&self.config.look, cause),
                     age: mark.age(self.tick),
                     length: mark.ticks,
+                    requested: cause == Cause::Asked,
                 }),
             });
         }

@@ -317,14 +317,15 @@ fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> 
     Some(usize::from(a_first != first_half))
 }
 
-/// The style of the last highlighted pane whose grown rectangle covers the
-/// cell at `col`, `row`.
+/// The highlight drawn on the cell at `col`, `row`: of the panes whose grown
+/// rectangles cover it, the one with the highest [`Pulse::rank`], the last
+/// such pane on a tie.
 fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<Pulse> {
     panes
         .iter()
-        .rev()
-        .find(|pane| pane.border.is_some() && grown(pane.rect).contains(col, row))
-        .and_then(|pane| pane.border)
+        .filter(|pane| grown(pane.rect).contains(col, row))
+        .filter_map(|pane| pane.border)
+        .max_by_key(|pulse| pulse.rank())
 }
 
 /// `rect` extended by one cell on every side.
@@ -607,6 +608,7 @@ mod tests {
             },
             age,
             length: PULSE_TICKS,
+            requested: false,
         }
     }
 
@@ -674,6 +676,27 @@ mod tests {
         assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
         let g = draw(Size::new(7, 5), &side_by_side(Some(OTHER), Some(HIGHLIGHT)));
         assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
+    }
+
+    #[test]
+    fn a_shared_cell_shows_running_activity_then_a_request_then_a_steady_mark() {
+        let steady = pulse(HIGHLIGHT_FG, PULSE_TICKS);
+        let asked = Pulse {
+            requested: true,
+            ..OTHER
+        };
+        for (left, right, shown) in [
+            (asked, steady, OTHER_FG),
+            (steady, asked, OTHER_FG),
+            (HIGHLIGHT, asked, HIGHLIGHT_FG),
+            (asked, HIGHLIGHT, HIGHLIGHT_FG),
+        ] {
+            let g = draw(Size::new(7, 5), &side_by_side(Some(left), Some(right)));
+            assert!(
+                (0..5).all(|row| at(&g, row, 3).fg == shown),
+                "{left:?} {right:?}"
+            );
+        }
     }
 
     #[test]

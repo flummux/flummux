@@ -34,12 +34,26 @@ pub(crate) struct Pulse {
     pub(crate) age: u64,
     /// Ticks the highlight pulses before it turns steady.
     pub(crate) length: u64,
+    /// Whether someone asked for it with `highlight-pane`, rather than an
+    /// agent's activity starting it.
+    pub(crate) requested: bool,
 }
 
 impl Pulse {
     /// The style of a border cell drawn in `base` without the highlight.
     pub(crate) fn style(self, base: BorderStyle) -> BorderStyle {
         border_style(self.options, base, self.age, self.length)
+    }
+
+    /// Which highlight wins a border cell that two panes share: a running
+    /// activity pulse, then a requested highlight, then a steady agent
+    /// mark, so that no highlight can hide an agent's typing.
+    pub(crate) fn rank(self) -> u8 {
+        match (self.requested, self.age < self.length) {
+            (false, true) => 2,
+            (true, _) => 1,
+            (false, false) => 0,
+        }
     }
 }
 

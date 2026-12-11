@@ -130,7 +130,8 @@ mod tests {
             Some(Pulse {
                 options: asked(),
                 age: 0,
-                length: 5
+                length: 5,
+                requested: true
             })
         );
         h.ticks(4);
@@ -160,7 +161,8 @@ mod tests {
             Some(Pulse {
                 options: PulseOptions::default(),
                 age: 0,
-                length: PULSE_TICKS
+                length: PULSE_TICKS,
+                requested: false
             })
         );
         h.ticks(PULSE_TICKS);
@@ -169,7 +171,8 @@ mod tests {
             Some(Pulse {
                 options: asked(),
                 age: 32,
-                length: 50
+                length: 50,
+                requested: true
             })
         );
     }
@@ -185,7 +188,8 @@ mod tests {
             Some(Pulse {
                 options: PulseOptions::default(),
                 age: 1,
-                length: PULSE_TICKS
+                length: PULSE_TICKS,
+                requested: false
             })
         );
     }
@@ -201,7 +205,8 @@ mod tests {
             Some(Pulse {
                 options: asked(),
                 age: 0,
-                length: 3
+                length: 3,
+                requested: true
             })
         );
         h.ticks(3);

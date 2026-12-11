@@ -361,6 +361,7 @@ mod tests {
             options: PulseOptions::default(),
             age,
             length: PULSE_TICKS,
+            requested: false,
         }
     }
 
