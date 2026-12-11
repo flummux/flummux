@@ -98,8 +98,10 @@ impl State {
     }
 
     /// Tells `requester`, if there is one, how its request went: `Ok` with
-    /// what to show on success, `Err` with why it failed. A reload's and a
-    /// pane start's requesters are told this way, each exactly once.
+    /// what to show on success, `Err` with why it failed. A pane start's
+    /// requester, and a failed or superseded reload's, are told this way,
+    /// each exactly once; a successful reload is told through
+    /// [`State::report_reloaded`].
     pub(super) fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
         match requester {
             Some(Requester::Attached(client)) => {

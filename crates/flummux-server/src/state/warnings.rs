@@ -84,20 +84,16 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    use flummux_protocol::Size;
-
-    use std::path::PathBuf;
-
     use flummux_config::{Agents, ConfigSource};
-    use flummux_protocol::ServerMessage;
+    use flummux_protocol::Size;
 
     use super::super::authorize::Confirmed;
     use super::super::harness::{Harness, INPUT_BACKLOG, agent, human};
     use super::*;
-    use crate::command::{Command, CommandKind, Requester};
-    use crate::model::ClientId;
+    use crate::command::{Command, CommandKind};
     use crate::outbox::OutboxReceiver;
     use crate::policy::Policy;
     use crate::testing::{config_from, load_error};
@@ -105,6 +101,8 @@ mod tests {
     const GRANT: &str = "[agents]\nallow = [\"pane.read\", \"pane.focus\"]\n";
     const W: &str = "agents may run dangerous actions: pane.read, pane.focus (set warning = false in [agents] to hide this)";
     const CONFIG: &str = "/path/config.toml";
+    const H: &str = "agents may run dangerous actions: pane.focus";
+    const LONG: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 
     fn with_source(h: &mut Harness) {
         h.state.reload.source = Some(ConfigSource {
@@ -132,8 +130,6 @@ mod tests {
     fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
         std::iter::from_fn(|| rx.try_recv().ok()).collect()
     }
-
-    const LONG: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
 
     fn row(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
         let message = h.state.clients.get(&ClientId(n))?.message.as_ref()?;
@@ -283,8 +279,6 @@ mod tests {
         let shown = format!("Reloaded {CONFIG}; warning: {W}");
         assert_eq!(row(&h, 1), Some((shown, None)));
     }
-
-    const H: &str = "agents may run dangerous actions: pane.focus";
 
     /// A harness holding `H` as its start warnings, with client 1 connected
     /// and session `a` created, and nobody attached.

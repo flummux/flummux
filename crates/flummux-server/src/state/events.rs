@@ -18,9 +18,10 @@ use crate::screen::PaneModes;
 mod deadlines;
 mod frames;
 mod input;
-pub(super) use input::plain;
 mod switch;
 mod titles;
+
+pub(super) use input::plain;
 
 /// How long a synchronized update may hold its pane's frames. The release
 /// is acted on within one step of the state task after that, or once the

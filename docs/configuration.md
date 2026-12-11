@@ -1739,8 +1739,8 @@ command line: see
   `pane.swap`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
   example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
-  this)`. `warning = false` turns it off. It is shown to you, and stays until
-  you type a key: a reload shows `Reloaded PATH; warning: …` on the client that
+  this)`. `warning = false` turns it off. It is shown to you, and on screen it
+  stays until you type a key: a reload shows `Reloaded PATH; warning: …` on the client that
   ran it (or on the client that confirmed an agent's reload),
   `flummux source-file` prints each warning to stderr as `flummux: warning: …`
   and still exits 0, and when a server starts, the first client to attach to it
@@ -1895,8 +1895,8 @@ with the socket in its environment. See also
 `source-file` re-reads the file the server started with; `source-file PATH`
 reads another (`~/` is expanded, and the path must be absolute). The file is
 read off the server's main loop, so a slow disk does not stall it. What the
-new file warns about is shown to whoever reloaded it (see [Agent
-policy](#agent-policy)).
+new file warns about is shown to whoever reloaded it, or for an agent's reload to the person who
+confirmed it (see [Agent policy](#agent-policy)).
 
 Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every

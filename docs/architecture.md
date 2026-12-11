@@ -1342,9 +1342,10 @@ killing a session.
   what an agent's shell may run is the agent's own permission system's job.
   See [what the policy does not cover](configuration.md#what-the-policy-does-not-cover).
 - Allowing a dangerous action produces a warning whenever the config is loaded,
-  unless `warning = false`. The server shows it on screen: to whoever reloaded
-  the config (on the command line, on stderr), and at start to the first client
-  that attaches, until a key. `request` asks for the user's confirmation: a
+  unless `warning = false`. The server shows it to whoever reloaded the config
+  (for an agent's reload, the person who confirmed it; from the command line,
+  on stderr) and, at start, to the first client that attaches; on screen it
+  stays until a key. `request` asks for the user's confirmation: a
   floating box on the client used last names the agent and the whole action,
   never cut and wrapped by width so that no character is lost and a space at
   a break starts the next row, `y` allows it once, and `n`, Escape, `confirm-timeout` (timed
