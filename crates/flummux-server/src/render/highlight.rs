@@ -45,20 +45,44 @@ impl Pulse {
         border_style(self.options, base, self.age, self.length)
     }
 
-    /// Which highlight wins a border cell that two panes share: a running
-    /// activity pulse, then a requested highlight on a cell its pane `owns`
-    /// (its half of a two-pane border), then a steady agent mark, then a
-    /// requested highlight anywhere else. So no highlight can hide an
-    /// agent's typing, and a request never hides another pane's mark
-    /// outside its own half.
-    pub(crate) fn rank(self, owns: bool) -> u8 {
-        match (self.requested, self.age < self.length, owns) {
-            (false, true, _) => 3,
-            (true, _, true) => 2,
-            (false, false, _) => 1,
-            (true, _, false) => 0,
+    /// Whether this highlight, on a pane drawn after `earlier`'s, wins a
+    /// border cell the two panes share. `owns` is `Some(true)` when this
+    /// pane owns the cell in a two-pane window, `Some(false)` when the
+    /// earlier pane does, and `None` with more panes.
+    ///
+    /// A running activity pulse and a request: activity wins, so no request
+    /// hides or recolours an agent's typing. Two marks of one kind: the
+    /// later pane wins. Any other pair: the owner of the cell wins on a
+    /// two-pane border, so each pane's mark shows on its own half; with
+    /// more panes a request gives way and otherwise the later pane wins, so
+    /// a request never hides which panes an agent owns.
+    pub(crate) fn wins_over(self, earlier: Self, owns: Option<bool>) -> bool {
+        match (self.kind(), earlier.kind()) {
+            (Kind::Activity, Kind::Requested) => true,
+            (Kind::Requested, Kind::Activity) => false,
+            (later, first) if later == first => true,
+            (later, _) => owns.unwrap_or(later != Kind::Requested),
         }
     }
+
+    fn kind(self) -> Kind {
+        match (self.requested, self.age < self.length) {
+            (true, _) => Kind::Requested,
+            (false, true) => Kind::Activity,
+            (false, false) => Kind::Steady,
+        }
+    }
+}
+
+/// What a highlight marks, for choosing between two on a shared border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// An agent's activity pulse, still running.
+    Activity,
+    /// A highlight someone asked for with `highlight-pane`.
+    Requested,
+    /// The steady mark of a pane an agent created.
+    Steady,
 }
 
 /// Milliseconds in one tick of the pulse clock.

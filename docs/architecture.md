@@ -94,9 +94,12 @@ Consequences:
   kind, target and verdict. A highlight someone asks for
   (`highlight-pane`) is drawn in `highlight-pane-colour` on a timer of its own,
   under the activity pulse, on a border two panes share as on the pane's own,
-  so typing is never hidden or recoloured. On a shared border it gives way
-  to another pane's steady mark except on its own half of a two-pane
-  border, so a request never hides which panes an agent owns.
+  so typing is never hidden or recoloured. Otherwise, where two panes'
+  marks of different kinds meet on a two-pane border, each shows on its own
+  pane's half; with more panes a request gives way to a steady mark, and
+  marks of one kind go to the later pane. So a request never hides which
+  panes an agent owns, and typing in one pane never hides its neighbour's
+  steady mark on the neighbour's half.
 
 A client's key table is state too. Which table its next key is looked up in
 (the prefix table after the prefix, a table declared under `[key-tables]`, or

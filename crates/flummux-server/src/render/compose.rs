@@ -318,17 +318,24 @@ fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> 
 }
 
 /// The highlight drawn on the cell at `col`, `row`: of the panes whose grown
-/// rectangles cover it, the one with the highest [`Pulse::rank`], given
-/// whether the pane owns the cell in a two-pane window (see
-/// [`two_pane_owner`]), the last such pane on a tie.
+/// rectangles cover it, taken in order, each one that [`Pulse::wins_over`]
+/// the highlight so far replaces it, given which pane owns the cell in a
+/// two-pane window (see [`two_pane_owner`]).
 fn highlight_at(view: &View, axis: Axis, col: u16, row: u16) -> Option<Pulse> {
     let owner = two_pane_owner(view, axis, col, row);
     view.panes
         .iter()
         .enumerate()
         .filter(|(_, pane)| grown(pane.rect).contains(col, row))
-        .filter_map(|(index, pane)| Some((pane.border?, owner == Some(index))))
-        .max_by_key(|&(pulse, owns)| pulse.rank(owns))
+        .filter_map(|(index, pane)| Some((pane.border?, index)))
+        .reduce(|earlier, (pulse, index)| {
+            let owns = owner.map(|owner| owner == index);
+            if pulse.wins_over(earlier.0, owns) {
+                (pulse, index)
+            } else {
+                earlier
+            }
+        })
         .map(|(pulse, _)| pulse)
 }
 
@@ -695,14 +702,8 @@ mod tests {
     }
 
     #[test]
-    fn running_activity_wins_every_cell_of_a_shared_border() {
-        let steady = pulse(OTHER_FG, PULSE_TICKS);
-        for (left, right) in [
-            (HIGHLIGHT, ASKED),
-            (ASKED, HIGHLIGHT),
-            (HIGHLIGHT, steady),
-            (steady, HIGHLIGHT),
-        ] {
+    fn running_activity_wins_every_cell_a_request_shares() {
+        for (left, right) in [(HIGHLIGHT, ASKED), (ASKED, HIGHLIGHT)] {
             assert_eq!(
                 shared_column(left, right),
                 [HIGHLIGHT_FG; 5],
@@ -711,12 +712,36 @@ mod tests {
         }
     }
 
+    /// Asserts that `a` and `b` each show on their own pane's half of the
+    /// shared border, whichever side each is on.
+    fn assert_split(a: Pulse, b: Pulse) {
+        let (a_fg, b_fg) = (a.options.highlight, b.options.highlight);
+        assert_eq!(shared_column(a, b), [a_fg, a_fg, a_fg, b_fg, b_fg]);
+        assert_eq!(shared_column(b, a), [b_fg, b_fg, b_fg, a_fg, a_fg]);
+    }
+
     #[test]
     fn a_request_and_a_steady_mark_split_a_two_pane_border() {
-        let steady = pulse(HIGHLIGHT_FG, PULSE_TICKS);
-        let (s, o) = (HIGHLIGHT_FG, OTHER_FG);
-        assert_eq!(shared_column(ASKED, steady), [o, o, o, s, s]);
-        assert_eq!(shared_column(steady, ASKED), [s, s, s, o, o]);
+        assert_split(ASKED, pulse(HIGHLIGHT_FG, PULSE_TICKS));
+    }
+
+    #[test]
+    fn running_activity_and_a_steady_mark_split_a_two_pane_border() {
+        assert_split(HIGHLIGHT, pulse(OTHER_FG, PULSE_TICKS));
+    }
+
+    #[test]
+    fn marks_of_one_kind_go_to_the_later_pane() {
+        let other_steady = pulse(OTHER_FG, PULSE_TICKS);
+        let asked_first = Pulse {
+            requested: true,
+            ..HIGHLIGHT
+        };
+        assert_eq!(
+            shared_column(pulse(HIGHLIGHT_FG, PULSE_TICKS), other_steady),
+            [OTHER_FG; 5]
+        );
+        assert_eq!(shared_column(asked_first, ASKED), [OTHER_FG; 5]);
     }
 
     #[test]
@@ -728,6 +753,21 @@ mod tests {
         assert!((0..3).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
         assert!((3..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
         assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT_FG));
+    }
+
+    #[test]
+    fn beyond_two_panes_activity_and_a_steady_mark_go_to_the_later_pane() {
+        let steady = pulse(OTHER_FG, PULSE_TICKS);
+        for (first, second, winner) in [
+            (HIGHLIGHT, steady, OTHER_FG),
+            (steady, HIGHLIGHT, HIGHLIGHT_FG),
+        ] {
+            let mut view = three(0);
+            view.panes[0].border = Some(first);
+            view.panes[1].border = Some(second);
+            let g = draw(Size::new(7, 5), &view);
+            assert!((0..3).all(|row| at(&g, row, 3).fg == winner), "{first:?}");
+        }
     }
 
     #[test]
