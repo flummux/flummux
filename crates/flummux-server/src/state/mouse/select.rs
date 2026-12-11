@@ -316,7 +316,7 @@ impl State {
         let ClientView::Current(placement, seen) = self.client_view(client, focus.window) else {
             return DragPlace::Stale;
         };
-        let at = on_window(placement, pointer);
+        let at = on_window(&placement, pointer);
         let Some(cell) = within(rect, at) else {
             return DragPlace::Gone;
         };

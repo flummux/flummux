@@ -93,7 +93,7 @@ fn within(rect: Rect, at: (u16, u16)) -> Option<(u16, u16)> {
 /// shown a frame laid out by `placement`: a row under a status bar at the
 /// top is a row up, the bar's own row is the window row nearest it, and
 /// the frame's offset into the window is added.
-fn on_window(placement: Placement, at: (u16, u16)) -> (u16, u16) {
+fn on_window(placement: &Placement, at: (u16, u16)) -> (u16, u16) {
     let (col, row) = at;
     let row = match placement.bar {
         Some(bar) if row == bar => bar.saturating_sub(u16::from(bar != 0)),
@@ -181,7 +181,7 @@ impl State {
             return;
         }
         let pointer = (event.col, event.row);
-        let (col, row) = on_window(placement, pointer);
+        let (col, row) = on_window(&placement, pointer);
         let event = MouseEvent { col, row, ..event };
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
@@ -200,7 +200,7 @@ impl State {
         let Some(entry) = self.clients.get(&client) else {
             return ClientView::Current(Placement::default(), 0..0);
         };
-        let placement = entry.offsets.shown(entry.tx.frame_waiting());
+        let placement = entry.offsets.shown(entry.tx.frame_waiting()).clone();
         if !placement.places_on(window) {
             return ClientView::Stale(placement);
         }

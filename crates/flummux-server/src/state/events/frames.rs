@@ -2,9 +2,10 @@
 //! whose screens changed.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, WindowId,
+    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry, WindowId,
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
@@ -234,17 +235,21 @@ fn send_frame(
     tree: Option<&Panel>,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
-    bar: Option<Bar<'_>>,
+    bar: Option<(Bar<'_>, &[WindowId])>,
 ) -> FrameDelivery {
-    let position = bar.map(|bar| bar.position);
+    let position = bar.map(|(bar, _)| bar.position);
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, window_area(client.size, position), look);
     let message = client.message.as_ref().map(|message| &message.cells[..]);
     let bar_at = bar_row(client.size, position);
-    if let (Some(bar), Some(row)) = (bar, bar_at) {
-        let cells = status_row(&bar, client.size.cols).cells;
-        grid = frame_with_status(grid, client.size, row, &cells);
+    let mut entries = Vec::new();
+    if let (Some((bar, windows)), Some(row)) = (bar, bar_at) {
+        let status = status_row(&bar, client.size.cols);
+        grid = frame_with_status(grid, client.size, row, &status.cells);
+        if message.is_none() {
+            entries = bar_entries(status.entries, windows);
+        }
     }
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
@@ -276,11 +281,23 @@ fn send_frame(
             offset,
             bar: bar_at,
             window: Some(shown),
+            entries,
         };
         client.offsets.queue(placement, replaced);
         client.needs_full = false;
     }
     delivery
+}
+
+/// The entries the bar shows: `columns` of each of `windows`, by index,
+/// leaving out those not shown.
+fn bar_entries(columns: Vec<Range<u16>>, windows: &[WindowId]) -> Vec<StatusEntry> {
+    columns
+        .into_iter()
+        .zip(windows)
+        .filter(|(cols, _)| !cols.is_empty())
+        .map(|(cols, &window)| StatusEntry { cols, window })
+        .collect()
 }
 
 #[cfg(test)]
@@ -290,7 +307,7 @@ mod tests {
     use flummux_protocol::Color;
 
     use crate::command::Axis;
-    use crate::model::{ClientId, PaneId, SessionId};
+    use crate::model::{ClientId, PaneId, SessionId, StatusEntry};
     use crate::state::harness::{Command, Harness, WindowId, human, panned};
 
     /// Renders what changed and returns how many cells of client 1's last
@@ -380,5 +397,42 @@ mod tests {
         assert_eq!(shown.rect.size(), Size::new(80, 24));
         assert_eq!(shown.snapshot.cells[0].ch, 'z');
         assert_eq!((view.separators.len(), view.active), (0, 0));
+    }
+
+    #[test]
+    fn a_frame_records_where_each_window_entry_is_drawn_unless_a_message_covers_it() {
+        let (mut h, _rx) = Harness::viewing_options(|o| {
+            o.window_status_format = "#I:w".into();
+            o.window_status_current_format = "#I:w*".into();
+        });
+        let (one, _) = h.new_window(0, false);
+        let (two, _) = h.new_window(0, false);
+        h.state.render_dirty();
+        let entries =
+            |h: &Harness| h.state.clients[&ClientId(1)].offsets.shown(false).entries.clone();
+        assert_eq!(
+            entries(&h),
+            [
+                StatusEntry {
+                    cols: 4..8,
+                    window: WindowId(0)
+                },
+                StatusEntry {
+                    cols: 9..12,
+                    window: one
+                },
+                StatusEntry {
+                    cols: 13..16,
+                    window: two
+                },
+            ]
+        );
+        let show = Command::DisplayMessage {
+            client: ClientId(1),
+            text: "hi".into(),
+        };
+        h.run(human(1), show).unwrap();
+        h.state.render_dirty();
+        assert_eq!(entries(&h), []);
     }
 }
