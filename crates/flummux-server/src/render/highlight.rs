@@ -46,13 +46,17 @@ impl Pulse {
     }
 
     /// Which highlight wins a border cell that two panes share: a running
-    /// activity pulse, then a requested highlight, then a steady agent
-    /// mark, so that no highlight can hide an agent's typing.
-    pub(crate) fn rank(self) -> u8 {
-        match (self.requested, self.age < self.length) {
-            (false, true) => 2,
-            (true, _) => 1,
-            (false, false) => 0,
+    /// activity pulse, then a requested highlight on a cell its pane `owns`
+    /// (its half of a two-pane border), then a steady agent mark, then a
+    /// requested highlight anywhere else. So no highlight can hide an
+    /// agent's typing, and a request never hides another pane's mark
+    /// outside its own half.
+    pub(crate) fn rank(self, owns: bool) -> u8 {
+        match (self.requested, self.age < self.length, owns) {
+            (false, true, _) => 3,
+            (true, _, true) => 2,
+            (false, false, _) => 1,
+            (true, _, false) => 0,
         }
     }
 }

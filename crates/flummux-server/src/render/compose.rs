@@ -272,7 +272,7 @@ fn draw_borders(cells: &mut [Cell], window: Size, view: &View, look: &Look) {
                 } else {
                     look.border
                 };
-                if let Some(pulse) = highlight_at(&view.panes, col, row) {
+                if let Some(pulse) = highlight_at(view, sep.axis, col, row) {
                     style = pulse.style(style);
                 }
                 cell.fg = style.fg;
@@ -318,14 +318,18 @@ fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> 
 }
 
 /// The highlight drawn on the cell at `col`, `row`: of the panes whose grown
-/// rectangles cover it, the one with the highest [`Pulse::rank`], the last
-/// such pane on a tie.
-fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<Pulse> {
-    panes
+/// rectangles cover it, the one with the highest [`Pulse::rank`], given
+/// whether the pane owns the cell in a two-pane window (see
+/// [`two_pane_owner`]), the last such pane on a tie.
+fn highlight_at(view: &View, axis: Axis, col: u16, row: u16) -> Option<Pulse> {
+    let owner = two_pane_owner(view, axis, col, row);
+    view.panes
         .iter()
-        .filter(|pane| grown(pane.rect).contains(col, row))
-        .filter_map(|pane| pane.border)
-        .max_by_key(|pulse| pulse.rank())
+        .enumerate()
+        .filter(|(_, pane)| grown(pane.rect).contains(col, row))
+        .filter_map(|(index, pane)| Some((pane.border?, owner == Some(index))))
+        .max_by_key(|&(pulse, owns)| pulse.rank(owns))
+        .map(|(pulse, _)| pulse)
 }
 
 /// `rect` extended by one cell on every side.
@@ -678,25 +682,52 @@ mod tests {
         assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
     }
 
+    /// A requested highlight in `OTHER_FG`.
+    const ASKED: Pulse = Pulse {
+        requested: true,
+        ..OTHER
+    };
+
+    /// The colours of the shared border's cells in `side_by_side`, top down.
+    fn shared_column(left: Pulse, right: Pulse) -> Vec<Color> {
+        let g = draw(Size::new(7, 5), &side_by_side(Some(left), Some(right)));
+        (0..5).map(|row| at(&g, row, 3).fg).collect()
+    }
+
     #[test]
-    fn a_shared_cell_shows_running_activity_then_a_request_then_a_steady_mark() {
-        let steady = pulse(HIGHLIGHT_FG, PULSE_TICKS);
-        let asked = Pulse {
-            requested: true,
-            ..OTHER
-        };
-        for (left, right, shown) in [
-            (asked, steady, OTHER_FG),
-            (steady, asked, OTHER_FG),
-            (HIGHLIGHT, asked, HIGHLIGHT_FG),
-            (asked, HIGHLIGHT, HIGHLIGHT_FG),
+    fn running_activity_wins_every_cell_of_a_shared_border() {
+        let steady = pulse(OTHER_FG, PULSE_TICKS);
+        for (left, right) in [
+            (HIGHLIGHT, ASKED),
+            (ASKED, HIGHLIGHT),
+            (HIGHLIGHT, steady),
+            (steady, HIGHLIGHT),
         ] {
-            let g = draw(Size::new(7, 5), &side_by_side(Some(left), Some(right)));
-            assert!(
-                (0..5).all(|row| at(&g, row, 3).fg == shown),
+            assert_eq!(
+                shared_column(left, right),
+                [HIGHLIGHT_FG; 5],
                 "{left:?} {right:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_request_and_a_steady_mark_split_a_two_pane_border() {
+        let steady = pulse(HIGHLIGHT_FG, PULSE_TICKS);
+        let (s, o) = (HIGHLIGHT_FG, OTHER_FG);
+        assert_eq!(shared_column(ASKED, steady), [o, o, o, s, s]);
+        assert_eq!(shared_column(steady, ASKED), [s, s, s, o, o]);
+    }
+
+    #[test]
+    fn a_request_never_hides_a_neighbours_steady_mark() {
+        let mut view = three(0);
+        view.panes[0].border = Some(ASKED);
+        view.panes[1].border = Some(pulse(HIGHLIGHT_FG, PULSE_TICKS));
+        let g = draw(Size::new(7, 5), &view);
+        assert!((0..3).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
+        assert!((3..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
+        assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT_FG));
     }
 
     #[test]
