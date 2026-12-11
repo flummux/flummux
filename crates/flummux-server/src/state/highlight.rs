@@ -433,7 +433,7 @@ mod tests {
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
         h.press(1, b"\x02h");
         assert_eq!(h.pane(0).asked.map(|asked| asked.ticks), Some(5));
-        assert!(h.typed(0).is_empty());
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
 
     #[test]
