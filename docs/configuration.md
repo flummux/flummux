@@ -1509,7 +1509,8 @@ tmux. Floating boxes are centred on the whole terminal, the bar included;
 positions are moved up a row, so clicks, drags and the wheel hit what is drawn
 under the pointer. A left click on a window's entry selects that window and
 the wheel over one steps to the previous or next window (see [mouse](#mouse));
-anything else on the bar's row does nothing. A press there ends any drag. A drag or a release on the bar's row
+any other press, a motion, or the wheel elsewhere on the bar's row does
+nothing. A press there ends any drag. A drag or a release on the bar's row
 is acted on at the nearest window row, so a border drag or a program's grab
 ends normally.
 
