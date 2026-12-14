@@ -21,7 +21,7 @@ ones are checked in review.
 | Formatting, clippy (pedantic, `-D warnings`), tests, rustdoc warnings, **code duplication**, supply chain, unused deps all pass | CI (`.github/workflows/ci.yml`) |
 | `unsafe` appears only in `crates/flummux-pty/src/spawn.rs` and `foreground.rs`; every other crate root has `#![forbid(unsafe_code)]` | `scripts/check-unsafe-confinement.sh`, run by CI |
 | The workspace compiles with the declared `rust-version` (`Cargo.toml`) | CI's `msrv` job (Linux; runs on every pull request, not a required check) |
-| Nothing is merged into `main` unless CI's `gate` job passes on macOS and Linux | Required status checks on `main` (the two `gate` jobs) |
+| Nothing is merged into `main` unless CI's `gate` job passes on Linux | Required status check on `main` (`gate (ubuntu-latest)`) |
 
 **Code duplication** is checked by jscpd (`.jscpd.json`). It rejects exact
 copies, copies with renamed identifiers, and functions whose syntax trees are
@@ -103,10 +103,9 @@ reason is itself a lint error.
 
 ## Commands
 
-CI (`.github/workflows/ci.yml`) runs every automated check on Linux, and on
-macOS for pull requests into `main` and pushes to `main` (the MSRV check is
-Linux only). A pull request into any other branch gets no macOS run in CI.
-Run them locally before opening a pull request:
+CI (`.github/workflows/ci.yml`) runs every automated check on Linux only;
+macOS has no CI run. Run them locally, on a Mac too, before opening a pull
+request:
 
 ```sh
 cargo fmt --all --check
