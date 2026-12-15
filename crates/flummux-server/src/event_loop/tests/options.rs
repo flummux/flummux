@@ -52,6 +52,25 @@ fn an_options_value_is_escaped_and_never_expanded() {
     assert_eq!(printed(&mut state, &line, None), format!("{text}|{text}\n"));
 }
 
+/// A listing is whole or an error, so one session's value can fail it for all.
+#[test]
+fn a_value_that_makes_no_style_fails_the_whole_listing() {
+    let config = config_from("[user-options]\naccent = \"blue\"\n");
+    let mut state = configured_state(config, Limits::default(), Foreground::default());
+    scripting::new_session(&mut state, "a");
+    scripting::new_session(&mut state, "b");
+    let styled = ["list-sessions", "-F", "#[fg=#{@accent}]#S"];
+    let whole = "#[fg=blue]a\n#[fg=blue]b\n";
+    assert_eq!(printed(&mut state, &styled, None), whole);
+    for value in ["nope", ""] {
+        printed(&mut state, &["set", "-t", "b", "@accent", value], None);
+        let error = format!("invalid style #[fg={value}]: unknown colour \"{value}\"");
+        assert_eq!(run(&mut state, &styled, None), (Some(error), String::new()));
+    }
+    printed(&mut state, &["set", "-t", "b", "-u", "@accent"], None);
+    assert_eq!(printed(&mut state, &styled, None), whole);
+}
+
 #[test]
 fn set_option_names_a_missing_session() {
     let mut state = one_session(Limits::default(), "a", b"");
