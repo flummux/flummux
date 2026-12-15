@@ -663,8 +663,9 @@ pub(crate) struct Placement {
     /// composed; `None` in the placement of no frame, before the client
     /// takes its first.
     pub(crate) window: Option<WindowId>,
-    /// The window-list entries drawn on its status bar row, left to right;
-    /// none when it has no bar or a message covers the bar.
+    /// The window-list entries drawn on its status bar row, left to right,
+    /// less any columns a box covers; none when it has no bar or a message
+    /// covers the bar.
     pub(crate) entries: Vec<StatusEntry>,
 }
 

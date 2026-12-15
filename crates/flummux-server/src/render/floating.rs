@@ -134,6 +134,14 @@ impl Panel {
         Panel { body, ..self }
     }
 
+    /// Whether the panel fits a grid of `size`, so that
+    /// [`overlay_float`] draws it.
+    pub(crate) fn fits(&self, size: Size) -> bool {
+        let rect = self.rect;
+        usize::from(rect.col) + usize::from(rect.cols) <= usize::from(size.cols)
+            && usize::from(rect.row) + usize::from(rect.rows) <= usize::from(size.rows)
+    }
+
     /// The columns and rows inside the frame and its blanks that the body
     /// fills.
     pub(crate) fn body_size(&self) -> Size {
@@ -175,8 +183,7 @@ fn label(text: &str, cols: u16) -> Vec<Cell> {
 /// drawn, yet the cursor is still hidden and pastes are still bracketed.
 pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     let rect = panel.rect;
-    let fits = usize::from(rect.col) + usize::from(rect.cols) <= usize::from(grid.size.cols)
-        && usize::from(rect.row) + usize::from(rect.rows) <= usize::from(grid.size.rows);
+    let fits = panel.fits(grid.size);
     if fits {
         clear_edges(grid, rect);
         draw_frame(grid, rect, look);

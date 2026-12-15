@@ -660,7 +660,7 @@ sized from its attached clients' areas under `window-size`, not their
 terminals, so the session has one size and the layout never shrinks after
 sizing. A message
 takes the bar's row while the bar is on. With the mouse on and the bar at the
-top, pointer positions are moved up a row before they are acted on. Each frame's placement also keeps the columns of each window's entry on its bar (none while a message covers it), so a left press on one dispatches `select-window` for it as the person at the client, and the wheel over one `previous-window` or `next-window`; an event placed with a frame of another window is dropped first, as anywhere. The bar's
+top, pointer positions are moved up a row before they are acted on. Each frame's placement also keeps the columns of each window's entry on its bar (none while a message covers it, and none of the columns a box covers), so a left press on one dispatches `select-window` for it as the person at the client, and the wheel over one `previous-window` or `next-window`; an event placed with a frame of another window is dropped first, as anywhere. The bar's
 expansions share a budget of 65,536 steps (16 times less than a listing's) and
 262,144 bytes, so
 a session with thousands of windows or a costly format cannot hold the state

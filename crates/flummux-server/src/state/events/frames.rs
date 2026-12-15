@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::layout::Rect;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
     WindowId,
@@ -262,6 +263,9 @@ fn send_frame(
     }
     if let (None, Some(shown)) = (tree, client.floats.shown()) {
         overlay_float(&mut grid, &shown.panel, look);
+        if let Some(row) = bar_at.filter(|_| shown.panel.fits(grid.size)) {
+            entries = uncovered(entries, shown.panel.rect, row);
+        }
     }
     let waiting = client.tx.frame_waiting();
     if waiting {
@@ -301,6 +305,28 @@ fn bar_entries(columns: Vec<Range<u16>>, windows: &[WindowId]) -> Vec<StatusEntr
         .collect()
 }
 
+/// The columns of `entries`, on the bar at `row`, that a box drawn at
+/// `rect` leaves in sight: an entry the box covers in part keeps the columns
+/// either side of it.
+fn uncovered(entries: Vec<StatusEntry>, rect: Rect, row: u16) -> Vec<StatusEntry> {
+    if !(rect.row..rect.row.saturating_add(rect.rows)).contains(&row) {
+        return entries;
+    }
+    let (left, right) = (rect.col, rect.col.saturating_add(rect.cols));
+    entries
+        .into_iter()
+        .flat_map(|StatusEntry { cols, window }| {
+            [
+                cols.start..cols.end.min(left),
+                cols.start.max(right)..cols.end,
+            ]
+            .into_iter()
+            .filter(|cols| !cols.is_empty())
+            .map(move |cols| StatusEntry { cols, window })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use flummux_protocol::Size;
@@ -308,7 +334,9 @@ mod tests {
     use flummux_protocol::Color;
 
     use crate::command::Axis;
+    use crate::floating::tests::float;
     use crate::model::{ClientId, PaneId, SessionId, StatusEntry};
+    use crate::outbox::OutboxReceiver;
     use crate::state::harness::{Command, Harness, WindowId, human, panned};
 
     /// Renders what changed and returns how many cells of client 1's last
@@ -400,22 +428,27 @@ mod tests {
         assert_eq!((view.separators.len(), view.active), (0, 0));
     }
 
-    #[test]
-    fn a_frame_records_where_each_window_entry_is_drawn_unless_a_message_covers_it() {
-        let (mut h, _rx) = Harness::viewing_options(|o| {
+    /// Client 1 viewing a session of three windows listed on its bar as
+    /// `0:w*`, `1:w` and `2:w`, with the ids of the last two.
+    fn three_listed() -> (Harness, OutboxReceiver, [WindowId; 2]) {
+        let (mut h, rx) = Harness::viewing_options(|o| {
             o.window_status_format = "#I:w".into();
             o.window_status_current_format = "#I:w*".into();
         });
         let (one, _) = h.new_window(0, false);
         let (two, _) = h.new_window(0, false);
+        (h, rx, [one, two])
+    }
+
+    /// The window-list entries recorded with client 1's last frame.
+    fn entries(h: &Harness) -> &[StatusEntry] {
+        &h.state.clients[&ClientId(1)].offsets.shown(false).entries
+    }
+
+    #[test]
+    fn a_frame_records_where_each_window_entry_is_drawn_unless_a_message_covers_it() {
+        let (mut h, _rx, [one, two]) = three_listed();
         h.state.render_dirty();
-        let entries = |h: &Harness| {
-            h.state.clients[&ClientId(1)]
-                .offsets
-                .shown(false)
-                .entries
-                .clone()
-        };
         assert_eq!(
             entries(&h),
             [
@@ -436,5 +469,26 @@ mod tests {
         h.show_message(1, "hi");
         h.state.render_dirty();
         assert_eq!(entries(&h), []);
+    }
+
+    #[test]
+    fn a_frame_records_only_the_entry_columns_a_box_leaves_in_sight() {
+        let (mut h, _rx, [one, _]) = three_listed();
+        let tall = format!("{}{}", "x".repeat(56), "\nx".repeat(21));
+        h.state.open_float(ClientId(1), float(&tall, &[], None));
+        h.state.render_dirty();
+        assert_eq!(
+            entries(&h),
+            [
+                StatusEntry {
+                    cols: 4..8,
+                    window: WindowId(0)
+                },
+                StatusEntry {
+                    cols: 9..10,
+                    window: one
+                },
+            ]
+        );
     }
 }
