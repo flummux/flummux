@@ -10,7 +10,7 @@ use super::{
 use crate::harness::{GUARD, Harness, READY_THEN_CAT};
 
 /// Every tool the bridge offers, sorted.
-const TOOLS: [&str; 34] = [
+const TOOLS: [&str; 35] = [
     "break-pane",
     "capture-pane",
     "delete-buffer",
@@ -40,6 +40,7 @@ const TOOLS: [&str; 34] = [
     "select-window",
     "send-keys",
     "set-buffer",
+    "set-option",
     "source-file",
     "split-window",
     "swap-pane",
@@ -54,6 +55,9 @@ const READ_DENIED: &str = "pane.read denied: agents may not read a pane they did
 /// What the default policy tells an agent that asks to stop the server.
 const KILL_SERVER_DENIED: &str =
     "server.kill denied: agents may not stop the server unless allowed in [agents] allow";
+/// What the default policy tells an agent that tags a session with a pane it
+/// did not create.
+const OPTION_DENIED: &str = "session.option denied: agents may not set an option of a session with a pane they did not create unless allowed in [agents] allow";
 /// A tool result that succeeded with nothing to say.
 const DONE: &str = r#""structuredContent":{}"#;
 
@@ -316,4 +320,22 @@ async fn an_agent_lays_out_and_swaps_panes_in_its_own_window() {
     let rotating = bridge.call("rotate-window", r#"{"target":"@0"}"#).await;
     assert!(rotating.contains(r#""isError":true"#), "{rotating}");
     assert!(rotating.contains("pane.focus denied"), "{rotating}");
+}
+
+#[tokio::test]
+async fn an_agents_tag_on_its_own_session_shows_in_a_persons_listing() {
+    let h = Harness::new("mcp-option");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let opening = r#"{"name":"agents","command":["/bin/sh","-c","exec cat"]}"#;
+    assert_ok(&bridge.call("new-session", opening).await);
+    let own = r#"{"target":"$1","name":"@ticket","value":"42"}"#;
+    let set = bridge.call("set-option", own).await;
+    assert_ok(&set);
+    assert!(set.contains(DONE), "{set}");
+    let theirs = r#"{"target":"$0","name":"@ticket","value":"42"}"#;
+    assert_tool_error(&bridge.call("set-option", theirs).await, OPTION_DENIED);
+    let tags = ["list-sessions", "-F", "#{session_name} #{@ticket}"];
+    assert_eq!(h.script_ok(&tags).await, "agents 42\nwork \n");
 }

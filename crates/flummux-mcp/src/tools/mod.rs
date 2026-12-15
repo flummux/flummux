@@ -454,6 +454,7 @@ mod tests {
             ("select-window", Hints::SETS),
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),
+            ("set-option", Hints::SETS),
             ("source-file", Hints::SETS),
             ("new-session", Hints::DESTROYS),
             ("new-window", Hints::DESTROYS),
@@ -530,6 +531,7 @@ mod tests {
             ("rename-window", "window"),
             ("kill-session", "session"),
             ("rename-session", "session"),
+            ("set-option", "session"),
         ];
         let routes = routes();
         for (name, noun) in table {

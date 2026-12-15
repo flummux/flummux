@@ -109,6 +109,7 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rotate-window` | `window.layout` | `target` (a window), `direction` (`up` or `down`) | Denied until `pane.focus` is allowed, since it changes the active pane; then allowed when the agent created every pane in the window |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
+| `set-option` | `session.option` | `target` (a session), `name` (with its `@`), `value` or `unset` | Allowed when the agent created every pane in the session |
 
 ### Type
 
