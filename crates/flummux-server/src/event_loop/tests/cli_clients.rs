@@ -41,6 +41,9 @@ fn switch_client_moves_the_client_that_connected_last_on_the_panes_session() {
     let to_b = ["switch-client", "-t", "b"];
     assert_eq!(run(&mut wire, &to_b, Some(0)), None);
     assert_eq!(shown_sessions(&wire), [Some(0), Some(1), Some(1)]);
+    wire.state.render_dirty();
+    let told = wire.queued(3);
+    assert!(told.is_empty(), "client 3 was on b already: {told:?}");
     assert_eq!(run(&mut wire, &to_b, Some(0)), None);
     assert_eq!(shown_sessions(&wire), [Some(1), Some(1), Some(1)]);
     let none_left = run(&mut wire, &to_b, Some(0));
