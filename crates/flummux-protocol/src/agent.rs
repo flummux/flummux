@@ -353,6 +353,19 @@ pub enum AgentRequest {
         /// server refuses any other value.
         duration_ms: Option<u32>,
     },
+    /// Sets or unsets one option of a session, as `set-option` does. Answered
+    /// `Done` once it is applied; the server refuses a name it cannot set, a
+    /// value or a name beyond its bounds, and a session the agent may not
+    /// change.
+    SetOption {
+        /// The session; `None` means the session that holds the agent's
+        /// origin pane.
+        session: Option<u32>,
+        /// The option as `set-option` spells it: a user option with its `@`.
+        name: String,
+        /// The new value; `None` unsets the option.
+        value: Option<String>,
+    },
 }
 
 /// One of tmux's preset layouts, in the order `next-layout` visits them.
@@ -1062,6 +1075,31 @@ mod tests {
                 b"\x23\x00\x00",
             ),
         ]
+    }
+
+    #[test]
+    fn the_set_option_request_encoding_is_frozen() {
+        let table: Table<AgentRequest> = vec![
+            (
+                AgentRequest::SetOption {
+                    session: Some(2),
+                    name: "@x".into(),
+                    value: Some("1".into()),
+                },
+                b"\x24\x01\x02\x02@x\x01\x011",
+            ),
+            (
+                AgentRequest::SetOption {
+                    session: None,
+                    name: "@x".into(),
+                    value: None,
+                },
+                b"\x24\x00\x02@x\x00",
+            ),
+        ];
+        for (request, expected) in table {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
     }
 
     #[test]

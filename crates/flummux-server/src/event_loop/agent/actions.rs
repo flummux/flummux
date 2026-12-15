@@ -1,9 +1,9 @@
 //! The action requests an agent sends (issue #16): splitting, creating,
 //! selecting, resizing, zooming, scrolling, breaking, joining, killing and
 //! renaming panes, windows and sessions, respawning and highlighting a pane,
-//! showing a message, detaching clients, stopping the server and sourcing a
-//! file. Each maps to the [`Command`] it stands for, and its outcome to the reply the
-//! agent gets.
+//! setting an option of a session, showing a message, detaching clients,
+//! stopping the server and sourcing a file. Each maps to the [`Command`] it
+//! stands for, and its outcome to the reply the agent gets.
 
 use flummux_protocol::{AgentReply, AgentRequest, PaneDirection, PaneStep, SplitAxis};
 
@@ -104,6 +104,7 @@ fn command(
             KillPane => pane_id(pane);
             RespawnPane => pane_id(pane), kill, command, cwd;
             HighlightPane => pane_id(pane), duration_ms;
+            SetOption => session_id(session), name, value;
             KillSession => session_id(session);
             KillWindow => window_id(window);
             RenameSession => session_id(session), name;
@@ -329,7 +330,8 @@ fn reply_to(
             | CommandKind::JoinPane
             | CommandKind::WindowLayout
             | CommandKind::SwapPane
-            | CommandKind::HighlightPane,
+            | CommandKind::HighlightPane
+            | CommandKind::SetOption,
             _,
         ) => Reply::Now(Ok(AgentReply::Done)),
         (CommandKind::SourceFile, Outcome::ReloadQueued) => Reply::Later(Reload::agent()),

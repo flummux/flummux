@@ -25,6 +25,9 @@ const CLOSE_ALL: &str = "agents may not close a session or window with a pane th
 /// Why an agent may not rename a session or window with another's pane.
 const RENAME_ALL: &str = "agents may not rename a session or window with a pane they did not \
                           create unless allowed in [agents] allow";
+/// Why an agent may not set an option of a session with another's pane.
+const OPTION: &str = "agents may not set an option of a session with a pane they did not \
+                      create unless allowed in [agents] allow";
 /// Why an agent may not start a program in another's pane.
 const RESPAWN: &str =
     "agents may not start a program in a pane they did not create unless allowed in [agents] allow";
@@ -303,7 +306,7 @@ fn pane_rows() -> [OwnPanes; 5] {
 }
 
 /// The own-panes kinds' requests that aim at a window or a session.
-fn window_and_session_rows() -> [OwnPanes; 5] {
+fn window_and_session_rows() -> [OwnPanes; 6] {
     [
         OwnPanes {
             kind: "pane.zoom",
@@ -351,6 +354,17 @@ fn window_and_session_rows() -> [OwnPanes; 5] {
             own: 1,
             made: AgentReply::Done,
             reason: RENAME_ALL,
+        },
+        OwnPanes {
+            kind: "session.option",
+            on: |session| AgentRequest::SetOption {
+                session: Some(session),
+                name: "@x".into(),
+                value: Some("1".into()),
+            },
+            own: 1,
+            made: AgentReply::Done,
+            reason: OPTION,
         },
     ]
 }
@@ -535,7 +549,7 @@ fn an_agents_swap_without_a_target_names_its_origin_pane() {
 
 /// Every targeted action request with a `None` target: those that aim at a
 /// pane, then those that aim at a window or a session.
-fn untargeted() -> ([AgentRequest; 8], [AgentRequest; 11]) {
+fn untargeted() -> ([AgentRequest; 8], [AgentRequest; 12]) {
     let panes = [
         AgentRequest::SelectPane {
             pane: None,
@@ -589,6 +603,11 @@ fn untargeted() -> ([AgentRequest; 8], [AgentRequest; 11]) {
         AgentRequest::RotateWindow {
             window: None,
             down: false,
+        },
+        AgentRequest::SetOption {
+            session: None,
+            name: "@x".into(),
+            value: Some("1".into()),
         },
         message_to(None, "hi"),
         AgentRequest::DetachClient { session: None },
@@ -833,6 +852,14 @@ fn an_oversized_name_or_cwd_is_echoed_cut_short() {
             format!("invalid window name: {cut}"),
         ),
         (
+            AgentRequest::SetOption {
+                session: Some(1),
+                name: huge.clone(),
+                value: Some(huge.clone()),
+            },
+            format!("set-option cannot set {cut} (a user option is written @name)"),
+        ),
+        (
             new_session_of(None, None, far()),
             format!(
                 "cwd {}… is relative: give an absolute directory",
@@ -846,6 +873,26 @@ fn an_oversized_name_or_cwd_is_echoed_cut_short() {
         assert!(why.len() < 512, "a {}-byte error", why.len());
         assert_eq!(why, expected);
     }
+}
+
+#[test]
+fn an_agents_option_shows_to_the_person_until_it_is_unset() {
+    let mut w = Stage::new("");
+    let option = |value: Option<&str>| AgentRequest::SetOption {
+        session: Some(1),
+        name: "@x".into(),
+        value: value.map(str::to_owned),
+    };
+    let tags = ["list-sessions", "-F", "#{session_id}#{@x}"];
+    assert_eq!(w.ask(option(Some("!"))), Ok(AgentReply::Done));
+    assert!(w.wire.command_line(PERSON, &tags).contains("$1!\n"));
+    assert_eq!(w.ask(option(None)), Ok(AgentReply::Done));
+    assert!(w.wire.command_line(PERSON, &tags).contains("$1\n"));
+    let long = w.ask(option(Some(&"v".repeat(1025))));
+    assert_eq!(
+        long,
+        Err("the value of @x is longer than 1024 bytes".into())
+    );
 }
 
 /// A `DisplayMessage` request to the clients of `session`.
