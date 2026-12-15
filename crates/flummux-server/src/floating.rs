@@ -318,6 +318,9 @@ pub(crate) struct ReadSoFar {
     /// ended any box and uncovered another: the rest of the read was typed
     /// for the box that ended, so its keys are swallowed.
     pub(crate) typed_out: bool,
+    /// Whether a key of the read has already taken down the client's
+    /// message, so that no later key takes down one the read itself showed.
+    pub(crate) message_cleared: bool,
 }
 
 impl ReadSoFar {
@@ -327,6 +330,7 @@ impl ReadSoFar {
         Self {
             pasted,
             typed_out: false,
+            message_cleared: false,
         }
     }
 }

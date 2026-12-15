@@ -27,7 +27,7 @@ enum Boxed {
 
 /// The failures of one read's actions, kept until every action has run.
 #[derive(Default)]
-struct Failures {
+pub(crate) struct Failures {
     /// The last bound key's failure.
     failed_key: Option<CommandError>,
     /// The first busy pane that refused typing.
@@ -355,15 +355,15 @@ impl State {
     /// click is placed in the layout the client was shown, not in one
     /// refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
+        let now = self.now();
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
+        let mut failures = Failures::default();
         let mut rest = bytes;
         loop {
-            let (actions, used) = self.feed_keys_until_switch(client, rest);
+            let (actions, used) = self.feed_keys_until_switch(client, rest, now, &mut read);
             read.pasted |= holds_paste_action(&actions);
             let swallowed = read.typed_out;
-            if let Err(err) = self.act_on_read(client, actions, &mut read) {
-                tracing::debug!(%client, "key press failed: {err}");
-            }
+            self.act_on_read(client, actions, &mut read, &mut failures);
             if swallowed {
                 self.forget_typed_rest(client);
             }
@@ -371,6 +371,9 @@ impl State {
             if rest.is_empty() {
                 break;
             }
+        }
+        if let Err(err) = self.show_failures(client, failures) {
+            tracing::debug!(%client, "key press failed: {err}");
         }
         self.fit_to_latest(client);
     }
@@ -383,26 +386,25 @@ impl State {
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
         let mut read = ReadSoFar::new(holds_paste_action(&actions));
-        self.act_on_read(client, actions, &mut read)
+        let mut failures = Failures::default();
+        self.act_on_read(client, actions, &mut read, &mut failures);
+        self.show_failures(client, failures)
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere. `read` says what the boxes made of the read
     /// they came from so far, whatever part of it `actions` are: whether it
     /// held a paste, and whether a key ended a box so that the rest of the
-    /// read is swallowed.
-    ///
-    /// Shows one failure per batch on the client's screen: the last bound
-    /// key's failure, else a busy pane's refusal of typing. Returns that
-    /// failure, else the last other failure to forward typing (a pane that
-    /// is gone), for the caller to log, never to send back.
+    /// read is swallowed. The failures of the actions are added to
+    /// `failures`, which the caller shows with [`State::show_failures`] once
+    /// the whole read has been acted on.
     pub(crate) fn act_on_read(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
         read: &mut ReadSoFar,
-    ) -> Result<(), CommandError> {
-        let mut failures = Failures::default();
+        failures: &mut Failures,
+    ) {
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
@@ -418,6 +420,13 @@ impl State {
                 failures.note(client, err, is_key);
             }
         }
+    }
+
+    /// Shows one failure of a read on `client`'s screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
+    fn show_failures(&mut self, client: ClientId, failures: Failures) -> Result<(), CommandError> {
         let (shown, lost) = failures.settle(client);
         if let Some(err) = shown {
             self.show_failed_key(client, &err);

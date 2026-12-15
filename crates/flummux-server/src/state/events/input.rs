@@ -4,7 +4,7 @@
 //! closes a box that only shows, and a box that asks swallows every key but
 //! its answer.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::TermModes;
 
@@ -33,9 +33,11 @@ impl State {
     /// a click is placed in the layout the client was shown.
     #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
-        let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes);
+        let now = self.now();
+        let mut read = ReadSoFar::new(false);
+        let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes, now, &mut read);
         while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
-            let (more, count) = self.feed_keys_until_switch(client, rest);
+            let (more, count) = self.feed_keys_until_switch(client, rest, now, &mut read);
             actions.extend(more);
             used += count;
         }
@@ -64,13 +66,16 @@ impl State {
     /// and characters however the input is split across reads. An unknown
     /// client gets no actions and all of `bytes` used. Its session is not
     /// fitted to it here: [`State::client_input`] does that once every part
-    /// has been acted on.
+    /// has been acted on. The first part of `read` that types takes down the
+    /// client's message; no later part does, so a message the read itself
+    /// shows stays.
     pub(crate) fn feed_keys_until_switch(
         &mut self,
         client: ClientId,
         bytes: &[u8],
+        now: Instant,
+        read: &mut ReadSoFar,
     ) -> (Vec<InputAction>, usize) {
-        let now = self.clock.now();
         self.picker_takes_next_key(client);
         let base = self.base_table(client);
         let (mut actions, used, took_use) = self.clients.get_mut(&client).map_or_else(
@@ -91,7 +96,9 @@ impl State {
         if took_use {
             self.mark_used(client);
         }
-        self.clear_message_on_keys(client, &actions);
+        if !read.message_cleared {
+            read.message_cleared = self.clear_message_on_keys(client, &actions);
+        }
         let forgotten = self.picker_takes_prefix(client, &actions);
         actions.extend(forgotten);
         (actions, used)
@@ -99,12 +106,13 @@ impl State {
 
     /// Takes `client`'s message down if the decoder just reported a key typed:
     /// the prefix, or an action that is a key, the bytes of one or a paste.
-    /// Host focus reports and mouse events are not keys.
+    /// Host focus reports and mouse events are not keys. Returns whether
+    /// something was typed.
     pub(in crate::state) fn clear_message_on_keys(
         &mut self,
         client: ClientId,
         actions: &[InputAction],
-    ) {
+    ) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
@@ -115,6 +123,7 @@ impl State {
         if prefix_pressed || typed {
             self.clear_message(client);
         }
+        prefix_pressed || typed
     }
 
     /// Whether a box on `client`'s screen took `action`, the next action of
@@ -485,7 +494,8 @@ mod tests {
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
+    use crate::testing::config_from;
 
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
@@ -493,6 +503,42 @@ mod tests {
         let entry = LineEntry::new(prefill, 64);
         let float = Float::taking_line("Rename", None, entry, Opener::Message);
         h.state.open_float(ClientId(1), float);
+    }
+
+    /// Client 1 viewing a session with root `F6` bound to `command`.
+    fn f6_runs(command: &str) -> (Harness, OutboxReceiver) {
+        let config = config_from(&format!("[root-bindings]\nF6 = \"{command}\"\n"));
+        Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    #[test]
+    fn a_key_after_one_that_failed_in_its_read_leaves_the_failure_on_screen() {
+        for (command, failure) in [
+            ("send-keys -X cancel", "pane %0 is not in copy mode"),
+            ("select-window -t @9", "can't find window: @9"),
+        ] {
+            let (mut h, _rx) = f6_runs(command);
+            h.input(1, b"\x1b[17~x");
+            assert_eq!(row_message(&h).as_deref(), Some(failure));
+            assert_eq!(h.typed(0), [b"x".to_vec()], "the key after it still acts");
+            h.input(1, b"y");
+            assert_eq!(row_message(&h), None, "a key of the next read clears it");
+        }
+    }
+
+    #[test]
+    fn a_key_takes_down_the_message_shown_before_its_read_but_not_one_of_the_read() {
+        let (mut h, _rx) = f6_runs("display-message new");
+        h.show_message(1, "old");
+        h.input(1, b"a\x1b[17~b");
+        assert_eq!(row_message(&h).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn the_last_failure_of_a_read_is_the_one_shown() {
+        let (mut h, _rx) = f6_runs("send-keys -X cancel");
+        h.input(1, b"\x1b[17~\x029");
+        assert_eq!(row_message(&h).as_deref(), Some("can't find window: 9"));
     }
 
     /// Has client 1 type `bytes`, as the event loop acts on them.
