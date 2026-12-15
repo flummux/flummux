@@ -113,11 +113,6 @@ the key after `C-b r` in one read is read in the table `r` entered, and the
 keys after `C-b s` reach the tree it opened. A run of typing for a live pane is
 one action however long, as nothing it does changes what takes the next key, so
 a read costs time in proportion to its size. The decoder dispatches nothing.
-
-`switch-client -t` is the other form: it dispatches the `AttachClient` that
-choosing a session in `choose-tree` does, of kind `client.attach`, both built
-by `State::move_to_session`. The keys after it in the same read go to the
-session it moved to, whose pane may be in copy mode.
 Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
 client's active pane is in copy mode, `State::base_table` makes the one
 `mode-keys` picks the decoder's **base table** (the root table while a box or the pane numbers are
@@ -142,6 +137,12 @@ were read as keys of a copy table is over when that key ends. The cost: copy
 mode entered by a command (the command line, MCP) while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves
 the bytes that carry that bracket on to the program.
+
+`switch-client -t` moves the client to another session instead of switching its
+key table: it dispatches the `AttachClient` that choosing a session in
+`choose-tree` does, of kind `client.attach`, both built by
+`State::move_to_session`. A read stops after it too, since the new session's
+pane may be in copy mode.
 
 ## Workspace layout
 

@@ -1846,7 +1846,7 @@ command line: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command, `switch-client -t` (`switchc`), choosing a session in `choose-tree` | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |

@@ -6,9 +6,8 @@ use crate::model::{ClientId, SessionId};
 
 impl State {
     /// The command that shows `session` on `client`, or `None` when the
-    /// client shows it already. The one way a client that is attached goes
-    /// to another session: a choice in a tree and `switch-client -t` both
-    /// run it.
+    /// client shows it already. A choice in a tree and `switch-client -t`
+    /// both move a client with it.
     pub(crate) fn move_to_session(&self, client: ClientId, session: SessionId) -> Option<Command> {
         let attached = self.clients.get(&client).and_then(|entry| entry.attached);
         (attached != Some(session)).then(|| Command::AttachClient {
