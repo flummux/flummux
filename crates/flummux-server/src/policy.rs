@@ -69,13 +69,8 @@ pub(crate) struct Policy {
 }
 
 impl Policy {
-    /// The default: agents may create sessions, windows and panes and list
-    /// what the server has, and may type into, read, resize, scroll, break
-    /// out and close the panes they created, but not anyone else's. They
-    /// may zoom in only when they created every pane the zoom hides, or the
-    /// window's only pane, and zoom out only when they created the zoomed
-    /// pane, and may kill or rename a session or window only when they
-    /// created every pane in it. Everything else is refused.
+    /// The default: every kind as [`CommandKind::access`] classes it, typing
+    /// only into panes the agent created, and the default limits.
     #[cfg(test)]
     #[must_use]
     pub(crate) fn safe() -> Policy {

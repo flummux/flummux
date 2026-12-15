@@ -10,8 +10,9 @@
 //! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
 //! it is empty or `0`. `#[STYLE]` sets the style of what follows. `#{@name}`
-//! is the value of a user option ([`UserValues`]) and `#{E:@name}` that
-//! value expanded as a format, at most [`MAX_E_DEPTH`] deep. `#{=N:name}`
+//! is the value of a user option ([`UserValues`]) and `#{E:@name}` the
+//! configuration's value expanded as a format, at most [`MAX_E_DEPTH`] deep
+//! (a session's own value is inserted as text). `#{=N:name}`
 //! is the first `N` cells of a variable's or user option's value and
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
 //! `N` cells and `#{p-N:name}` on the left. In a status format
