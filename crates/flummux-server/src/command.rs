@@ -15,6 +15,7 @@ pub(crate) use display::Shown;
 pub use kind::CommandKind;
 pub(crate) use outcome::MAX_OUTPUT_BYTES;
 pub use outcome::{Ask, CommandError, Outcome};
+pub(crate) use rows::InSession;
 pub use rows::{BufferRow, PaneFields, PaneRow, SessionRow, WindowRow};
 pub use target::CommandTarget;
 pub use tree::TreeOptions;

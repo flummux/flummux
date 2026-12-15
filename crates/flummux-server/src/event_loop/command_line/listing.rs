@@ -8,8 +8,9 @@
 
 use std::borrow::Cow;
 
-use crate::command::{CommandError, PaneScope, WindowScope};
-use crate::format::{Budget, Context, ExpandError, Fields, Format, Scope, UserOptions};
+use crate::command::{CommandError, InSession, PaneScope, WindowScope};
+use crate::format::{Budget, Context, ExpandError, Fields, Format, Scope, UserValues};
+use crate::model::SessionId;
 
 /// The most steps the rows of one listing take to expand together: 32 rows
 /// at the bound of one expansion, or 128 a row at the bound of rows.
@@ -92,24 +93,25 @@ impl Listed {
 }
 
 /// The text of `rows`, listed as `listed`: each row's expansion of `format`,
-/// or of the default line when there is none, with the user options `user`.
+/// or of the default line when there is none, with the user options `user` gives
+/// for the row's session.
 ///
 /// # Errors
 ///
 /// The errors of [`listing`].
-pub(super) fn print<R: Fields>(
+pub(super) fn print<'u, R: Fields + InSession>(
     rows: &[R],
     listed: Listed,
     format: Option<&Format>,
-    user: &UserOptions,
+    user: &dyn Fn(SessionId) -> UserValues<'u>,
     limit: usize,
 ) -> Result<String, CommandError> {
     let format = format.map_or_else(|| Cow::Owned(listed.default_format()), Cow::Borrowed);
     listing(rows, &format, user, limit, listed.narrow())
 }
 
-/// Each row's expansion of `format` with the user options `user`, each
-/// followed by a newline.
+/// Each row's expansion of `format` with the user options `user` gives for
+/// the row's session, each followed by a newline.
 ///
 /// # Errors
 ///
@@ -119,16 +121,17 @@ pub(super) fn print<R: Fields>(
 /// past [`MAX_LISTING_STEPS`] together, and [`CommandError::Format`] at the
 /// first row whose expansion fails. Nothing is printed then: a listing cut
 /// short would look whole to a script.
-pub(super) fn listing<R: Fields>(
+pub(super) fn listing<'u, R: Fields + InSession>(
     rows: &[R],
     format: &Format,
-    user: &UserOptions,
+    user: &dyn Fn(SessionId) -> UserValues<'u>,
     limit: usize,
     narrow: &'static str,
 ) -> Result<String, CommandError> {
     let mut text = String::new();
     let mut budget = Budget::new(MAX_LISTING_STEPS);
     for row in rows {
+        let user = user(row.session_id());
         format
             .expand_text(&Context { row, user }, &mut text, &mut budget)
             .map_err(|error| match error {
@@ -154,7 +157,7 @@ mod tests {
     use crate::command::{
         MAX_OUTPUT_BYTES, Outcome, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
     };
-    use crate::format::{Format, Scope, Variable};
+    use crate::format::{Format, Scope, UserOptions, Variable};
     use crate::model::{PaneId, SessionId, WindowId};
 
     fn session_row(name: &str) -> SessionRow {
@@ -217,7 +220,8 @@ mod tests {
         format: Option<&Format>,
         limit: usize,
     ) -> Result<String, CommandError> {
-        super::super::output::output(outcome, format, &UserOptions::default(), limit)
+        let config = UserOptions::default();
+        super::super::output::output(outcome, format, &|_| UserValues::new(&config, None), limit)
     }
 
     /// What `outcome` prints with its default line and no bound to speak of.
@@ -285,6 +289,28 @@ mod tests {
         let format = Format::parse("#{pane_id} #{pane_pid}", Scope::Pane, "list-panes").unwrap();
         let text = output(&panes(PaneScope::All), Some(&format), MAX_OUTPUT_BYTES);
         assert_eq!(text.unwrap(), "%0 7\n");
+    }
+
+    #[test]
+    fn each_row_reads_the_options_of_its_own_session() {
+        let config = UserOptions::default();
+        let own = [("x".to_owned(), "1".to_owned())].into();
+        let user = |session| {
+            let own = (session == SessionId(1)).then_some(&own);
+            UserValues::new(&config, own)
+        };
+        let mut other = pane_row();
+        other.window.session.id = SessionId(1);
+        let format = Format::parse("[#{@x}]", Scope::Pane, "list-panes").unwrap();
+        let listed = Listed::Panes(PaneScope::All);
+        let text = print(
+            &[pane_row(), other],
+            listed,
+            Some(&format),
+            &user,
+            MAX_OUTPUT_BYTES,
+        );
+        assert_eq!(text.unwrap(), "[]\n[1]\n");
     }
 
     #[test]

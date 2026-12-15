@@ -65,8 +65,8 @@ impl State {
                 return None;
             }
             Ok(Some((outcome, format))) => {
-                let user = self.user_options();
-                match output(&outcome, format.as_ref(), user, self.output_bytes()) {
+                let user = |session| self.user_values(session);
+                match output(&outcome, format.as_ref(), &user, self.output_bytes()) {
                     Ok(text) => (None, text),
                     Err(err) => (Some(err.to_string()), String::new()),
                 }

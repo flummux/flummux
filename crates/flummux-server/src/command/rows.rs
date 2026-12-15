@@ -102,6 +102,30 @@ pub struct PaneRow {
     pub exit: Option<PaneExit>,
 }
 
+/// A row of something in a session.
+pub(crate) trait InSession {
+    /// The session the row is, or belongs to.
+    fn session_id(&self) -> SessionId;
+}
+
+impl InSession for SessionRow {
+    fn session_id(&self) -> SessionId {
+        self.id
+    }
+}
+
+impl InSession for WindowRow {
+    fn session_id(&self) -> SessionId {
+        self.session.id
+    }
+}
+
+impl InSession for PaneRow {
+    fn session_id(&self) -> SessionId {
+        self.window.session.id
+    }
+}
+
 /// One paste buffer, as a listing describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BufferRow {

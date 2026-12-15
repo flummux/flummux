@@ -10,7 +10,7 @@
 //! comparisons compare text, and `#{||:…}`, `#{&&:…}`, `#{!:A}` and
 //! `#{!!:A}` combine truths, each giving `1` or `0`; a value is true unless
 //! it is empty or `0`. `#[STYLE]` sets the style of what follows. `#{@name}`
-//! is the value of a user option ([`UserOptions`]) and `#{E:@name}` that
+//! is the value of a user option ([`UserValues`]) and `#{E:@name}` that
 //! value expanded as a format, at most [`MAX_E_DEPTH`] deep. `#{=N:name}`
 //! is the first `N` cells of a variable's or user option's value and
 //! `#{=-N:name}` its last; `#{pN:name}` pads it with spaces on the right to
@@ -63,8 +63,9 @@
 //! it. A `#[STYLE]` with a `#` in it is expanded and then read as a style,
 //! so a variable whose value is text is an error inside one
 //! ([`ExpandError::TextInStyle`]); numbers and user options are not. Only
-//! `E:` reads text as a format, and only a user option's, which the user
-//! wrote.
+//! `E:` reads text as a format, and only a user option's from the
+//! configuration, which the user wrote. A session's own value, which a
+//! command set and may come from an agent, is inserted as text there too.
 //!
 //! # Escaping
 //!
@@ -107,7 +108,7 @@ use time::Conversion;
 pub(crate) use time::LocalTime;
 #[cfg(test)]
 pub(crate) use time::sample_time;
-pub(crate) use user::UserOptions;
+pub(crate) use user::{UserOptions, UserValues};
 pub(crate) use variables::{Scope, Variable};
 
 /// The longest format, in bytes.
@@ -428,7 +429,9 @@ impl Format {
     /// Whether the format names `variable`, in any branch, following each
     /// `E:` into the user option of `user` it expands, each option at most
     /// once so that a cycle ends. An option that is unset or not a format
-    /// names nothing.
+    /// names nothing. Following the configuration's options is enough: a
+    /// session's own value, which a command set and may come from an agent,
+    /// is inserted as text under an `E:`, so it names nothing either.
     pub(crate) fn reaches(&self, variable: Variable, user: &UserOptions) -> bool {
         self.reaches_past(variable, user, &mut HashSet::new())
     }

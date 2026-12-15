@@ -21,10 +21,11 @@ impl State {
     /// nothing, and when the expansion passes a bound.
     pub(crate) fn host_title(&self, client: ClientId) -> Option<String> {
         let format = self.config.naming.titles.as_ref()?;
-        let row = self.pane_row_of(self.focus(client)?)?;
+        let focus = self.focus(client)?;
+        let row = self.pane_row_of(focus)?;
         let ctx = Context {
             row: &row,
-            user: self.user_options(),
+            user: self.user_values(focus.session),
         };
         let mut title = String::new();
         if let Err(err) = format.expand_text(&ctx, &mut title, &mut Budget::new(MAX_STEPS)) {

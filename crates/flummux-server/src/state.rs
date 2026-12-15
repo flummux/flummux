@@ -10,7 +10,7 @@ use crate::buffers::Buffers;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
-use crate::format::UserOptions;
+use crate::format::UserValues;
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, HostModesSent, Pane, PaneId, Session, SessionId, Window,
@@ -296,9 +296,12 @@ impl State {
         self.output_bytes
     }
 
-    /// The user options formats read.
-    pub(crate) fn user_options(&self) -> &UserOptions {
-        &self.config.user_options
+    /// The user options that formats showing something of `session` read: its
+    /// own over the configuration's, or the configuration's alone once it
+    /// has gone.
+    pub(crate) fn user_values(&self, session: SessionId) -> UserValues<'_> {
+        let own = self.sessions.get(&session).map(|s| s.options.user());
+        UserValues::new(&self.config.user_options, own)
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it

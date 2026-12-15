@@ -7,7 +7,7 @@ use std::time::Instant;
 use super::{Effect, State};
 use crate::command::PaneRow;
 use crate::format::{
-    Budget, Context, Fields, Format, LocalTime, Span, UserOptions, Value, Variable,
+    Budget, Context, Fields, Format, LocalTime, Span, UserValues, Value, Variable,
 };
 use crate::job::JobStart;
 use crate::model::{SessionId, WindowId};
@@ -189,7 +189,7 @@ impl State {
             })
             .collect();
         let current = rows.iter().position(|row| row.window.active)?;
-        let user = &self.config.user_options;
+        let user = self.user_values(session);
         let mut budget = Budget::new(STATUS_STEPS).with_bytes(STATUS_BYTES);
         let mut part = |format: &Format, row: &StatusRow<'_>| {
             expand_part(format, row, user, &mut budget, options.style)
@@ -411,7 +411,7 @@ pub(super) fn bar_of<'a>(
 fn expand_part(
     format: &Format,
     row: &dyn Fields,
-    user: &UserOptions,
+    user: UserValues<'_>,
     budget: &mut Budget,
     style: BorderStyle,
 ) -> Vec<Span> {
