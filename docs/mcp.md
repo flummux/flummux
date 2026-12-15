@@ -221,8 +221,8 @@ warning = true
 
 This lets an agent create sessions, windows and panes, list everything the
 server has, and type into, read, resize, scroll, break out, zoom and close the
-panes it created. It may rename or close a session or window only when it
-created every pane in it. It may not touch a pane it did not create, move
+panes it created. It may rename or close a session or window, or set a session's
+options, only when it created every pane in it. It may not touch a pane it did not create, move
 your focus, show text on your screen, detach you, reload the config or stop
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
@@ -417,9 +417,10 @@ the socket. See
 - Tools take ids, not names or tmux targets.
 - No tool attaches a person's client, and none reaches copy mode: an agent
   reaches it only through the command line (`copy-mode`, `send-keys -X`).
-  No tool reads the status bar, which is drawn in clients' frames only, or
-  sets its formats: a tool changes only what they show, such as a window's
-  name or an option of the session (`set-option`).
+  No tool reads the status bar, which is drawn in clients' frames only. Only a
+  `source-file` you confirm can change its formats; any other tool changes
+  only what they show, such as a window's name or an option of the session
+  (`set-option`).
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

@@ -46,6 +46,9 @@ By default:
   options (`session.option`) likewise. They may swap
   two panes (`pane.swap`) they both created. Making a swapped pane active, and
   rotating a window, also need `pane.focus`, which is denied.
+- An option an agent sets on its own session can fail a listing of yours: a
+  `-F` format that uses the option in a `#[…]` is an error when the value makes
+  no valid style there, and the listing then prints nothing for any session.
 - Agents may list sessions, windows and panes (`server.list`): their ids, names,
   sizes, each pane's title, the names of the commands in the panes' foreground,
   the process ids of the panes' programs, how much history each pane holds and
@@ -83,8 +86,8 @@ By default:
   about is ended without asking, and the agent is told to call again to be
   asked. Either way what the wait had read is discarded.
 - Agents may not attach, detach or resize clients, move a person's focus
-  between panes or windows, read, change or close a pane, or kill, rename or
-  set an option of a session or window holding one, they did not create, show messages on a
+  between panes or windows, read, change or close a pane, kill or rename a
+  session or window holding one, or set an option of a session holding one, they did not create, show messages on a
   person's screen, or stop the server. A pane can show secrets, so reading one
   is refused like changing it.
 - Agents may write paste buffers they name, paste, change and delete the
