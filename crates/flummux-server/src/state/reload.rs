@@ -98,8 +98,10 @@ impl State {
     }
 
     /// Tells `requester`, if there is one, how its request went: `Ok` with
-    /// what to show on success, `Err` with why it failed. A reload's and a
-    /// pane start's requesters are told this way, each exactly once.
+    /// what to show on success, `Err` with why it failed. A pane start's
+    /// requester, and a failed or superseded reload's, are told this way,
+    /// each exactly once; a successful reload is told through
+    /// [`State::report_reloaded`].
     pub(super) fn report(&mut self, requester: Option<Requester>, result: Result<String, String>) {
         match requester {
             Some(Requester::Attached(client)) => {
@@ -130,7 +132,8 @@ impl State {
     /// Handles the result of load `seq`. Only the latest request counts, so
     /// a slow older read cannot replace a newer one's configuration. A
     /// failed load is logged and changes nothing. Its requester, and every
-    /// agent waiting for it, hears how it went.
+    /// agent waiting for it, hears how it went; a requester also hears what
+    /// the new configuration warns about.
     pub(crate) fn config_loaded(&mut self, seq: u64, result: Result<ServerConfig, LoadError>) {
         if seq != self.reloads_issued {
             tracing::debug!(
@@ -148,12 +151,17 @@ impl State {
         let Some(PendingReload { requester, path }) = pending else {
             return;
         };
-        let result = match applied {
-            Ok(()) => Ok(format!("Reloaded {}", path.display())),
-            Err(error) => Err(error.to_string()),
-        };
-        self.answer_reloads(&result);
-        self.report(requester, result);
+        match applied {
+            Ok(()) => {
+                self.answer_reloads(&Ok(format!("Reloaded {}", path.display())));
+                self.report_reloaded(requester, &path);
+            }
+            Err(error) => {
+                let result = Err(error.to_string());
+                self.answer_reloads(&result);
+                self.report(requester, result);
+            }
+        }
     }
 
     /// Runs on `config` from now on. Windows and panes that exist keep their
@@ -162,12 +170,15 @@ impl State {
     /// redraw, a tree on screen laid out again in the rows the status bar now
     /// leaves. Bytes a client's decoder held and hands on are acted on as
     /// input, and a client whose handed-on input is a use becomes the one
-    /// `window-size = "latest"` follows.
+    /// `window-size = "latest"` follows. The warnings the server started
+    /// with are no longer held for a client: the new configuration's own
+    /// went to whoever asked for the reload.
     pub(crate) fn apply_config(&mut self, config: ServerConfig) {
         for warning in config.warnings() {
             tracing::warn!("{warning}");
         }
         self.config = config;
+        self.start_warnings.clear();
         self.status.stale = true;
         self.status.timer = status::Timer::Unarmed;
         self.status.keep_only(&self.config.status.commands);

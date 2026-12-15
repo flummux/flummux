@@ -1,0 +1,339 @@
+//! Showing the configuration's warnings to the person: a message that
+//! lasts until a key, and the notices built from it.
+
+use std::path::Path;
+
+use flummux_protocol::ServerMessage;
+
+use super::State;
+use super::events::plain;
+use crate::command::{CommandError, Outcome, Requester};
+use crate::model::ClientId;
+
+/// `lead` (if any) followed by `warning: W` for each warning, joined by
+/// `"; "`.
+pub(super) fn notice(lead: Option<&str>, warnings: &[String]) -> String {
+    let parts = lead
+        .map(str::to_owned)
+        .into_iter()
+        .chain(warnings.iter().map(|warning| format!("warning: {warning}")));
+    parts.collect::<Vec<_>>().join("; ")
+}
+
+impl State {
+    /// Shows `text` to `client` as [`State::display_message`] does, but it
+    /// stays, on the row or in a box, until the client types a key,
+    /// whatever `display-time` is.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::ClientNotFound`] if `client` is not connected.
+    pub(in crate::state) fn display_lasting(
+        &mut self,
+        client: ClientId,
+        text: String,
+    ) -> Result<Outcome, CommandError> {
+        self.display_spans(client, plain(text), None)
+    }
+
+    /// Logs `warnings`, what the configuration the server started with warns
+    /// about, and holds them for the first client that attaches.
+    pub(crate) fn hold_start_warnings(&mut self, warnings: Vec<String>) {
+        for warning in &warnings {
+            tracing::warn!("{warning}");
+        }
+        self.start_warnings = warnings;
+    }
+
+    /// Shows `client` the held start warnings, if any, until it types a
+    /// key, and holds none from then on.
+    pub(super) fn show_start_warnings(&mut self, client: ClientId) {
+        let warnings = std::mem::take(&mut self.start_warnings);
+        if warnings.is_empty() {
+            return;
+        }
+        if let Err(err) = self.display_lasting(client, notice(None, &warnings)) {
+            tracing::debug!(%client, "start warnings not shown: {err}");
+        }
+    }
+
+    /// Tells `requester` that the reload of `path` succeeded, and what the
+    /// new configuration warns about: a client that pressed a key is shown
+    /// both until it types a key, a command-line client is sent each warning
+    /// before its result.
+    pub(super) fn report_reloaded(&mut self, requester: Option<Requester>, path: &Path) {
+        let warnings = self.config.warnings();
+        let done = format!("Reloaded {}", path.display());
+        match requester {
+            Some(Requester::Attached(client)) if !warnings.is_empty() => {
+                let text = notice(Some(&done), &warnings);
+                if let Err(err) = self.display_lasting(client, text) {
+                    tracing::debug!(%client, "reload result not shown: {err}");
+                }
+            }
+            Some(Requester::Cli(client)) => {
+                for message in warnings {
+                    self.send_to(client, ServerMessage::Warning { message });
+                }
+                self.report(requester, Ok(done));
+            }
+            _ => self.report(requester, Ok(done)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    use flummux_config::{Agents, ConfigSource};
+    use flummux_protocol::Size;
+
+    use super::super::authorize::Confirmed;
+    use super::super::harness::{Harness, INPUT_BACKLOG, agent, human};
+    use super::*;
+    use crate::command::{Command, CommandKind};
+    use crate::outbox::OutboxReceiver;
+    use crate::policy::Policy;
+    use crate::testing::{config_from, load_error};
+
+    const GRANT: &str = "[agents]\nallow = [\"pane.read\", \"pane.focus\"]\n";
+    const W: &str = "agents may run dangerous actions: pane.read, pane.focus (set warning = false in [agents] to hide this)";
+    const CONFIG: &str = "/path/config.toml";
+    const H: &str = "agents may run dangerous actions: pane.focus";
+    const LONG: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+
+    fn with_source(h: &mut Harness) {
+        h.state.reload.source = Some(ConfigSource {
+            path: PathBuf::from(CONFIG),
+            required: true,
+        });
+    }
+
+    fn reloading(size: Size) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_sized(INPUT_BACKLOG, size);
+        with_source(&mut h);
+        (h, rx)
+    }
+
+    fn reload_from(h: &mut Harness, requester: Requester, config: &str) {
+        let command = Command::SourceFile {
+            path: None,
+            requester: Some(requester),
+        };
+        h.run(human(1), command).unwrap();
+        let seq = h.state.reloads_issued;
+        h.state.config_loaded(seq, Ok(config_from(config)));
+    }
+
+    fn sent(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
+        std::iter::from_fn(|| rx.try_recv().ok()).collect()
+    }
+
+    fn row(h: &Harness, n: u64) -> Option<(String, Option<Instant>)> {
+        let message = h.state.clients.get(&ClientId(n))?.message.as_ref()?;
+        Some((message.text(), message.expiry))
+    }
+
+    fn boxed(h: &Harness, n: u64) -> Option<(String, Option<Duration>)> {
+        let float = &h.state.clients.get(&ClientId(n))?.floats.shown()?.float;
+        Some((float.content.body.clone(), float.lasts))
+    }
+
+    #[test]
+    fn notice_joins_the_lead_and_each_warning() {
+        let warnings = ["a".to_owned(), "b".to_owned()];
+        assert_eq!(
+            notice(Some("Reloaded /c.toml"), &warnings),
+            "Reloaded /c.toml; warning: a; warning: b"
+        );
+        assert_eq!(notice(None, &warnings[..1]), "warning: a");
+    }
+
+    #[test]
+    fn a_lasting_message_on_the_row_waits_for_a_key() {
+        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(200, 24));
+        h.state
+            .display_message(ClientId(1), "plain".into())
+            .unwrap();
+        assert!(
+            row(&h, 1).unwrap().1.is_some(),
+            "display-time applies to a plain message"
+        );
+        h.state
+            .display_lasting(ClientId(1), "warning: x".into())
+            .unwrap();
+        assert_eq!(row(&h, 1), Some(("warning: x".to_owned(), None)));
+        h.press(1, b"x");
+        assert_eq!(row(&h, 1), None);
+    }
+
+    #[test]
+    fn a_lasting_message_too_wide_for_the_row_is_a_box_that_waits_for_a_key() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.display_lasting(ClientId(1), LONG.into()).unwrap();
+        assert_eq!(boxed(&h, 1), Some((LONG.to_owned(), None)));
+    }
+
+    #[test]
+    fn a_lasting_box_that_cannot_show_falls_back_to_a_lasting_row() {
+        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(20, 5));
+        h.state.display_lasting(ClientId(1), LONG.into()).unwrap();
+        assert_eq!(boxed(&h, 1), None);
+        assert_eq!(row(&h, 1).map(|(_, expiry)| expiry), Some(None));
+    }
+
+    #[test]
+    fn a_reload_from_a_key_shows_its_warnings_until_a_key() {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let _other = h.client(2, 300, 24);
+        h.attach(2, None).unwrap();
+        reload_from(&mut h, Requester::Attached(ClientId(1)), GRANT);
+        let shown = format!("Reloaded {CONFIG}; warning: {W}");
+        assert_eq!(row(&h, 1), Some((shown, None)));
+        assert_eq!(row(&h, 2), None, "only the requester is told");
+    }
+
+    #[test]
+    fn warning_false_leaves_the_plain_reload_message() {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let config = format!("{GRANT}warning = false\n");
+        reload_from(&mut h, Requester::Attached(ClientId(1)), &config);
+        let (text, expiry) = row(&h, 1).unwrap();
+        assert_eq!(text, format!("Reloaded {CONFIG}"));
+        assert!(expiry.is_some(), "display-time applies");
+    }
+
+    #[test]
+    fn a_prefix_clash_is_shown_too() {
+        let (mut h, _rx) = reloading(Size::new(300, 24));
+        let config = "[options]\nprefix = \"c\"\n";
+        reload_from(&mut h, Requester::Attached(ClientId(1)), config);
+        let (text, _) = row(&h, 1).unwrap();
+        let lead = format!("Reloaded {CONFIG}; warning: prefix \"c\" is also");
+        assert!(text.starts_with(&lead), "{text}");
+    }
+
+    #[test]
+    fn a_command_line_reload_is_sent_each_warning_before_its_result() {
+        let (mut h, _rx) = reloading(Size::new(80, 24));
+        let mut cli = h.client(2, 80, 24);
+        reload_from(&mut h, Requester::Cli(ClientId(2)), GRANT);
+        assert_eq!(
+            sent(&mut cli),
+            [
+                ServerMessage::Warning {
+                    message: W.to_owned()
+                },
+                ServerMessage::CommandResult {
+                    error: None,
+                    output: String::new()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_command_line_reload_sends_no_warning() {
+        let (mut h, _rx) = reloading(Size::new(80, 24));
+        let mut cli = h.client(2, 80, 24);
+        let command = Command::SourceFile {
+            path: None,
+            requester: Some(Requester::Cli(ClientId(2))),
+        };
+        h.run(human(1), command).unwrap();
+        let shown = load_error(CONFIG).to_string();
+        let seq = h.state.reloads_issued;
+        h.state.config_loaded(seq, Err(load_error(CONFIG)));
+        assert_eq!(
+            sent(&mut cli),
+            [ServerMessage::CommandResult {
+                error: Some(shown),
+                output: String::new()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_confirmed_agent_reload_reports_to_the_person_who_confirmed_it() {
+        let policy = Policy::from_config(&Agents {
+            request: vec!["config.reload".to_owned()],
+            ..Agents::default()
+        })
+        .unwrap();
+        let (mut h, _rx) = Harness::viewing_under(policy, INPUT_BACKLOG, Size::new(300, 24));
+        with_source(&mut h);
+        let command = Command::SourceFile {
+            path: None,
+            requester: None,
+        };
+        let grant = Confirmed::new(
+            agent(1),
+            vec![command],
+            vec![CommandKind::SourceFile],
+            ClientId(1),
+        );
+        h.state.dispatch_confirmed(grant).unwrap();
+        h.state.config_loaded(1, Ok(config_from(GRANT)));
+        let shown = format!("Reloaded {CONFIG}; warning: {W}");
+        assert_eq!(row(&h, 1), Some((shown, None)));
+    }
+
+    /// A harness holding `H` as its start warnings, with client 1 connected
+    /// and session `a` created, and nobody attached.
+    fn holding() -> (Harness, OutboxReceiver) {
+        let mut h = Harness::safe();
+        let rx = h.client(1, 200, 24);
+        h.create(Some("a"));
+        h.state.hold_start_warnings(vec![H.to_owned()]);
+        (h, rx)
+    }
+
+    #[test]
+    fn the_first_client_to_attach_is_shown_the_start_warnings_once() {
+        let (mut h, _rx) = holding();
+        let _other = h.client(2, 200, 24);
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), Some((format!("warning: {H}"), None)));
+        h.attach(2, Some("a")).unwrap();
+        assert_eq!(row(&h, 2), None);
+        h.detach(1);
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), None);
+    }
+
+    #[test]
+    fn a_failed_attach_keeps_the_start_warnings() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 200, 24);
+        h.state.hold_start_warnings(vec![H.to_owned()]);
+        assert!(h.attach(1, None).is_err(), "no session yet");
+        h.create(Some("a"));
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), Some((format!("warning: {H}"), None)));
+    }
+
+    #[test]
+    fn a_reload_drops_the_start_warnings_and_a_failed_one_keeps_them() {
+        let (mut failed, _rx) = holding();
+        failed.state.config_loaded(0, Err(load_error("/x.toml")));
+        failed.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&failed, 1), Some((format!("warning: {H}"), None)));
+
+        let (mut loaded, _rx) = holding();
+        loaded.state.apply_config(config_from(""));
+        loaded.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&loaded, 1), None);
+    }
+
+    #[test]
+    fn no_start_warnings_show_nothing() {
+        let mut h = Harness::safe();
+        let _rx = h.client(1, 200, 24);
+        h.create(Some("a"));
+        h.state.hold_start_warnings(Vec::new());
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(row(&h, 1), None);
+    }
+}

@@ -469,7 +469,7 @@ a command line:
 | `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. From the command line it shows on the latest client of the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
-| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
+| `source-file [PATH]` | Reload the config. A key bound to it shows `Reloaded PATH`, or the error, on the client that pressed it. If the file warns (see [Agent policy](#agent-policy)), the warnings follow, as `Reloaded PATH; warning: …`, and the message stays until a key. From the command line each warning goes to stderr. If a later `source-file` replaces it before it finishes, it shows `superseded by a later source-file` |
 | `kill-session [-t SESSION]` | Close `SESSION` (see [Targets](#targets)), or the current one, and every pane in it. Its clients are detached and show `[exited]` |
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
@@ -1739,9 +1739,13 @@ command line: see
   `pane.swap`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
   example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
-  this)`. `warning = false` turns it off. The client that starts the server
-  prints it to stderr and carries on; the server logs it at start and on every
-  reload.
+  this)`. `warning = false` turns it off. It is shown to you, and on screen it
+  stays until you type a key: a reload shows `Reloaded PATH; warning: …` on the client that
+  ran it (or on the client that confirmed an agent's reload),
+  `flummux source-file` prints each warning to stderr as `flummux: warning: …`
+  and still exits 0, and when a server starts, the first client to attach to it
+  shows `warning: …`. The client that starts a server also prints it to
+  stderr, and the server logs it at start and on every reload.
 
 ### Kinds and their defaults
 
@@ -1890,7 +1894,9 @@ with the socket in its environment. See also
 
 `source-file` re-reads the file the server started with; `source-file PATH`
 reads another (`~/` is expanded, and the path must be absolute). The file is
-read off the server's main loop, so a slow disk does not stall it.
+read off the server's main loop, so a slow disk does not stall it. What the
+new file warns about is shown to whoever reloaded it, or for an agent's reload to the person who
+confirmed it (see [Agent policy](#agent-policy)).
 
 Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every
@@ -1905,7 +1911,9 @@ bad, nothing changes and the error is logged.
 command in the running server as you, without an `[agents]` check, whichever
 pane it names (see [What the policy does not
 cover](#what-the-policy-does-not-cover)). It writes the command's output, if
-any, to stdout, then exits 0 or 1 with any error on stderr. A reader that stops
+any, to stdout, then exits 0 or 1 with any error on stderr. A warning, such as one
+`source-file` reports, goes to stderr as `flummux: warning: …` and does not
+change the exit status. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
 `detach-client`, `send-prefix` and `switch-client` are refused. `display-message` and `choose-tree` show on the

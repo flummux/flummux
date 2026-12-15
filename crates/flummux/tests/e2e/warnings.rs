@@ -1,0 +1,61 @@
+//! The configuration's warnings reach the person: on the command line and on
+//! the screen of the client that starts the server.
+
+use std::process::Output;
+
+use crate::harness::{DETACH, Harness, READY_THEN_CAT};
+
+/// Runs `source-file` from the command line on a server that started
+/// quietly, with `config` as the file it reads.
+async fn reload_from_the_command_line(name: &str, config: &str) -> Output {
+    let h = Harness::new(name);
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    let file = h.dir.path().join("grant.toml");
+    std::fs::write(&file, config).expect("write the config");
+    h.script(&["source-file", file.to_str().expect("a utf-8 path")])
+        .await
+}
+
+#[tokio::test]
+async fn source_file_on_the_command_line_prints_the_warning() {
+    let out = reload_from_the_command_line("aw1", "[agents]\nallow = [\"pane.focus\"]\n").await;
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "flummux: warning: agents may run dangerous actions: pane.focus (set warning = false in [agents] to hide this)\n"
+    );
+}
+
+#[tokio::test]
+async fn warning_false_keeps_source_file_on_the_command_line_quiet() {
+    let config = "[agents]\nallow = [\"pane.focus\"]\nwarning = false\n";
+    let out = reload_from_the_command_line("aw2", config).await;
+    assert!(
+        out.status.success() && out.stdout.is_empty() && out.stderr.is_empty(),
+        "{out:?}"
+    );
+}
+
+/// What the client drew once it took over the terminal: everything after it
+/// entered the alternate screen, so the warning the pre-start check printed
+/// on stderr does not count.
+fn drawn(out: &str) -> &str {
+    const ENTER_ALTERNATE_SCREEN: &str = "\x1b[?1049h";
+    out.split_once(ENTER_ALTERNATE_SCREEN)
+        .unwrap_or_else(|| panic!("the client never entered the alternate screen: {out:?}"))
+        .1
+}
+
+#[tokio::test]
+async fn the_client_that_starts_the_server_shows_the_warning() {
+    let h = Harness::new("aw3");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
+    let mut term = h.run_held(&["new", "--", "/bin/sh", "-c", READY_THEN_CAT]);
+    term.read_until("any key closes").await;
+    let out = term.output();
+    assert!(drawn(&out).contains("pane.focus"), "{out:?}");
+    term.write(b"q").await;
+    term.write(DETACH).await;
+    term.release_after("[detached").await;
+}

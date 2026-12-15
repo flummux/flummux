@@ -87,7 +87,8 @@ pub(crate) fn target(
 
 /// Runs `args` (a command word and its arguments) in the running server and
 /// waits for its answer. Writes the command's output, if any, to stdout as it
-/// is, and returns an error carrying the command's error.
+/// is, the command's warnings to stderr, and returns an error carrying the
+/// command's error.
 pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Result<ExitCode> {
     let server_var = std::env::var_os(SERVER_VAR);
     let pane_var = std::env::var_os(PANE_VAR);
@@ -139,12 +140,21 @@ async fn send(
 ) -> anyhow::Result<(String, Option<String>)> {
     let mut stream = crate::greeting::connect_and_greet(|| connect(socket)).await?;
     write_message(&mut stream, &ClientMessage::Command { args, pane }).await?;
-    match read_message::<_, ServerMessage>(&mut stream).await? {
-        Some(ServerMessage::CommandResult { error, output }) => Ok((output, error)),
-        Some(ServerMessage::Error { message }) => bail!(message),
-        Some(other) => bail!("unexpected reply to the command: {other:?}"),
-        None => bail!("the server closed the connection"),
+    loop {
+        match read_message::<_, ServerMessage>(&mut stream).await? {
+            Some(ServerMessage::Warning { message }) => print_warning(&message),
+            Some(ServerMessage::CommandResult { error, output }) => return Ok((output, error)),
+            Some(ServerMessage::Error { message }) => bail!(message),
+            Some(other) => bail!("unexpected reply to the command: {other:?}"),
+            None => bail!("the server closed the connection"),
+        }
     }
+}
+
+/// Writes `warning` to stderr as `flummux: warning: WARNING`. A stderr that
+/// cannot be written to loses the warning and nothing else.
+pub(crate) fn print_warning(warning: &str) {
+    let _ = writeln!(io::stderr(), "flummux: warning: {warning}");
 }
 
 #[cfg(test)]

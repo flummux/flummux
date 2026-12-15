@@ -154,6 +154,13 @@ pub enum ServerMessage {
     },
     /// A pane of the client's session rang its bell: ring the host terminal.
     Bell,
+    /// Something the command a command-line client sent warns about, queued
+    /// before the `CommandResult` that answers it. The command line writes it
+    /// to stderr as `flummux: warning: MESSAGE`.
+    Warning {
+        /// What the command warns about.
+        message: String,
+    },
 }
 
 /// Why a client was detached.
@@ -328,6 +335,17 @@ mod tests {
     #[test]
     fn bell_encoding_is_frozen() {
         assert_eq!(postcard::to_stdvec(&ServerMessage::Bell).unwrap(), [0x0d]);
+    }
+
+    #[test]
+    fn warning_encoding_is_frozen() {
+        let warning = ServerMessage::Warning {
+            message: "hi".into(),
+        };
+        assert_eq!(
+            postcard::to_stdvec(&warning).unwrap(),
+            [0x0e, 0x02, b'h', b'i']
+        );
     }
 
     #[test]

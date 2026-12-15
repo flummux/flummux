@@ -10,5 +10,6 @@ mod harness;
 mod mcp;
 mod script;
 mod sessions;
+mod warnings;
 #[cfg(not(feature = "mcp"))]
 mod without_mcp;

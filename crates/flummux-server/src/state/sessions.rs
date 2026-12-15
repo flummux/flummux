@@ -125,6 +125,7 @@ impl State {
             .get(&session)
             .map(|s| s.name.clone())
             .unwrap_or_default();
+        self.show_start_warnings(client);
         Ok(Outcome::Attached { session, name })
     }
 

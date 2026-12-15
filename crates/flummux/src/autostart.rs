@@ -1,6 +1,6 @@
 //! Connecting to the server, starting it first when it is not running.
 
-use std::io::{self, Write};
+use std::io;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -66,7 +66,7 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
     };
     let loaded = load_server_config(source, shell_env().as_deref()).map_err(anyhow::Error::new)?;
     for warning in loaded.warnings() {
-        let _ = writeln!(io::stderr(), "flummux: warning: {warning}");
+        crate::command::print_warning(&warning);
     }
     Ok(())
 }
