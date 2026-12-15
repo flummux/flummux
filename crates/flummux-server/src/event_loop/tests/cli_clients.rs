@@ -1,0 +1,88 @@
+//! Which client `switch-client -t` moves when a command line runs it.
+
+use super::wire::Wire;
+use super::*;
+
+/// Clients 1 and 2 attached to `w` (`$0`, pane 0), client 2 connected last
+/// though client 1 typed last; client 3 attached to `b` (`$1`, pane 1);
+/// client 4 runs command lines. Nothing is left queued.
+fn viewers() -> Wire {
+    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 4);
+    wire.request(1, new_session(true));
+    wire.request(4, new_detached("b"));
+    wire.state.start_queued_panes();
+    wire.request(2, attach_session("w", SIZE));
+    wire.request(3, attach_session("b", SIZE));
+    wire.request(1, ClientMessage::Input(b"x".to_vec()));
+    wire.state.render_dirty();
+    for n in 1..=4 {
+        wire.queued(n);
+    }
+    wire
+}
+
+/// Runs `line` as client 4 from `pane` and returns its error, if any.
+fn run(wire: &mut Wire, line: &[&str], pane: Option<u32>) -> Option<String> {
+    wire.request(4, command(line, pane));
+    match wire.queued(4).as_slice() {
+        [ServerMessage::CommandResult { error, .. }] => error.clone(),
+        told => panic!("{line:?}: {told:?}"),
+    }
+}
+
+/// The sessions clients 1, 2 and 3 show.
+fn shown_sessions(wire: &Wire) -> [Option<u32>; 3] {
+    [1, 2, 3].map(|n| wire.state.focus(ClientId(n)).map(|focus| focus.session.0))
+}
+
+#[test]
+fn switch_client_moves_the_client_that_connected_last_on_the_panes_session() {
+    let mut wire = viewers();
+    let to_b = ["switch-client", "-t", "b"];
+    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(shown_sessions(&wire), [Some(0), Some(1), Some(1)]);
+    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert_eq!(shown_sessions(&wire), [Some(1), Some(1), Some(1)]);
+    let none_left = run(&mut wire, &to_b, Some(0));
+    assert_eq!(none_left.as_deref(), Some("no client attached"));
+}
+
+#[test]
+fn switch_client_without_a_pane_moves_a_client_of_the_latest_session() {
+    let mut wire = viewers();
+    assert_eq!(run(&mut wire, &["switchc", "-t", "w"], None), None);
+    assert_eq!(
+        shown_sessions(&wire),
+        [Some(0); 3],
+        "b was attached to last"
+    );
+}
+
+#[test]
+fn switch_client_to_the_session_shown_draws_nothing() {
+    let mut wire = viewers();
+    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
+    wire.state.render_dirty();
+    assert_eq!(shown_sessions(&wire), [Some(0), Some(0), Some(1)]);
+    for n in [1, 2] {
+        let told = wire.queued(n);
+        assert!(told.is_empty(), "client {n}: {told:?}");
+    }
+}
+
+#[test]
+fn switch_client_names_a_missing_session_before_a_missing_client() {
+    let mut wire = viewers();
+    wire.request(3, ClientMessage::Input(b"\x02d".to_vec()));
+    for (target, error) in [
+        ("zz", "can't find session: zz"),
+        ("$9", "can't find session: $9"),
+        ("w", "no client attached"),
+    ] {
+        let line = ["switch-client", "-t", target];
+        assert_eq!(run(&mut wire, &line, Some(1)).as_deref(), Some(error));
+    }
+    let missing = run(&mut wire, &["switch-client", "-t", "zz"], Some(0));
+    assert_eq!(missing.as_deref(), Some("can't find session: zz"));
+    assert_eq!(shown_sessions(&wire), [Some(0), Some(0), None]);
+}

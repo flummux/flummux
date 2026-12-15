@@ -752,6 +752,7 @@ mod agent_input;
 mod agent_read;
 mod buffers;
 mod cli;
+mod cli_clients;
 mod clients;
 mod confirm;
 mod floating;

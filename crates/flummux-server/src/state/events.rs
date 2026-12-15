@@ -157,8 +157,8 @@ impl State {
         ids
     }
 
-    /// The client attached to `session` that connected last, which is where
-    /// a command line's messages are shown.
+    /// The client attached to `session` that connected last, which is the one
+    /// a command line acts on.
     pub(crate) fn latest_client_of(&self, session: SessionId) -> Option<ClientId> {
         self.clients_attached_to(session).pop()
     }
