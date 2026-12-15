@@ -1,10 +1,22 @@
-//! Switching a client into a key table.
+//! Switching a client into a key table or to another session.
 
 use super::State;
-use crate::command::{CommandError, Outcome};
-use crate::model::ClientId;
+use crate::command::{Command, CommandError, Outcome};
+use crate::model::{ClientId, SessionId};
 
 impl State {
+    /// The command that shows `session` on `client`, or `None` when the
+    /// client shows it already. The one way a client that is attached goes
+    /// to another session: a choice in a tree and `switch-client -t` both
+    /// run it.
+    pub(crate) fn move_to_session(&self, client: ClientId, session: SessionId) -> Option<Command> {
+        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
+        (attached != Some(session)).then(|| Command::AttachClient {
+            client,
+            target: Some(session.to_string()),
+        })
+    }
+
     /// Makes the next key `client` types be looked up in the key table named
     /// `table`, ending any repeat window. A paste in progress is not cut
     /// short.
@@ -67,6 +79,19 @@ mod tests {
     /// [`in_table`] with `head` before [`T`].
     fn in_table_after(head: &str) -> (Harness, OutboxReceiver) {
         in_table(&format!("{head}{T}"))
+    }
+
+    #[test]
+    fn moving_to_a_session_is_one_attach_and_nothing_when_already_there() {
+        let (mut h, _rx) = in_table("");
+        h.create(Some("b"));
+        let moved = |n| h.state.move_to_session(ClientId(1), SessionId(n));
+        let attach = Command::AttachClient {
+            client: ClientId(1),
+            target: Some("$1".into()),
+        };
+        assert_eq!(moved(1), Some(attach));
+        assert_eq!(moved(0), None);
     }
 
     fn switch(h: &mut Harness, table: &str) -> Result<Outcome, CommandError> {

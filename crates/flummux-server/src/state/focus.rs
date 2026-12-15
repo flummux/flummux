@@ -271,6 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_terminal_without_focus_tells_neither_pane() {
+        let (mut h, _rx) = detached();
+        h.create(Some("b"));
+        h.state.pane_output(P1, WANTS_FOCUS);
+        h.attach(1, Some("a")).unwrap();
+        h.state.host_focus(CLIENT, false);
+        h.requests(0);
+        h.requests(1);
+        h.attach(1, Some("b")).unwrap();
+        assert_eq!(h.typed(0), nothing());
+        assert_eq!(h.typed(1), nothing());
+        h.state.host_focus(CLIENT, true);
+        assert_eq!(h.typed(1), [IN.to_vec()]);
+    }
+
+    #[test]
     fn select_window_tells_both_panes() {
         let (mut h, _rx) = detached();
         h.attach(1, Some("a")).unwrap();

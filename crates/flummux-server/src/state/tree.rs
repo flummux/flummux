@@ -165,14 +165,7 @@ impl State {
         item: Item,
     ) -> Result<Vec<Command>, CommandError> {
         let (session, window, pane) = self.place_of(item)?;
-        let mut steps = Vec::new();
-        let attached = self.clients.get(&client).and_then(|entry| entry.attached);
-        if attached != Some(session) {
-            steps.push(Command::AttachClient {
-                client,
-                target: Some(session.to_string()),
-            });
-        }
+        let mut steps: Vec<Command> = self.move_to_session(client, session).into_iter().collect();
         let Some(window) = window else {
             return Ok(steps);
         };
