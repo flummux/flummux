@@ -37,6 +37,18 @@ fn decode_with(keys: &KeyTable, bytes: &[u8]) -> Vec<InputAction> {
     PrefixDecoder::default().feed(bytes, t0(), keys)
 }
 
+/// The actions of one step over `bytes` at `now`, the bytes it used and
+/// whether the read is done.
+fn step(
+    d: &mut PrefixDecoder,
+    bytes: &[u8],
+    now: Instant,
+    keys: &KeyTable,
+) -> (Vec<InputAction>, usize, bool) {
+    let decoded = d.decode_next(bytes, now, keys, false);
+    (decoded.actions, decoded.used, decoded.done)
+}
+
 fn forward(bytes: &[u8]) -> InputAction {
     InputAction::Forward(bytes.to_vec())
 }

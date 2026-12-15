@@ -302,8 +302,7 @@ mod tests {
     fn a_focus_report_after_the_prefix_leaves_it_pending() {
         let (mut h, _rx) = viewing_with_both_wanting_focus();
         for read in [&b"\x02"[..], IN, b"o"] {
-            let actions = h.state.feed_keys(CLIENT, read);
-            h.state.act_on(CLIENT, actions).unwrap();
+            h.state.run_read(CLIENT, read).unwrap();
         }
         assert_eq!(h.typed(0), [OUT.to_vec()]);
         assert_eq!(h.typed(1), [IN.to_vec()]);

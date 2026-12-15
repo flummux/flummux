@@ -219,9 +219,9 @@ fn agent_choose_tree_allowed_when_listed() {
 #[test]
 fn prefix_s_opens_a_tree() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-    h.press(1, b"\x02s");
+    h.input(1, b"\x02s");
     assert_eq!(trees(&h), 1);
-    h.press(1, b"\x02w");
+    h.input(1, b"\x02w");
     assert_eq!(trees(&h), 1, "C-b w opens a tree in place of the first");
 }
 
@@ -310,9 +310,7 @@ fn q_escape_and_c_g_close_the_tree() {
         let (mut h, _rx) = under_a_tree(test_config());
         h.input(1, read);
         h.clock.advance(Duration::from_secs(1));
-        for (client, actions) in h.state.expire_keys() {
-            h.state.act_on(client, actions).unwrap();
-        }
+        h.state.act_on_due_keys();
         assert_eq!(trees(&h), 0, "{read:?}");
         assert!(h.typed(0).iter().all(Vec::is_empty), "{read:?}");
     }

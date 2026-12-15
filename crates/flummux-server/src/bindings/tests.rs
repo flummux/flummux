@@ -1186,9 +1186,8 @@ fn choose_tree_refuses_a_second_template() {
 }
 
 #[test]
-fn choose_tree_binding_stops_decoding() {
+fn choose_tree_prints_nothing_and_has_no_target() {
     let binding = parse::parse_command("choose-tree").unwrap();
-    assert!(binding.changes_key_table());
     assert_eq!(binding.prints(), None);
     assert_eq!(binding.format(), None);
     assert!(binding.target().is_none());

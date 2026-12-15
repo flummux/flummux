@@ -318,3 +318,15 @@ fn the_held_rest_of_a_start_bracket_is_typed_text_after_escape_time() {
     assert_eq!(d.deadline(), None);
     assert_eq!(forwarded(&d.feed(b"a", due, &keys)), b"a");
 }
+
+#[test]
+fn a_step_never_splits_a_paste_or_parts_it_from_the_typing_before_it() {
+    let keys = table();
+    let mut d = PrefixDecoder::default();
+    let read = b"ab\x1b[200~x\x02cy\x1b[201~cd";
+    let paste = pasted(b"\x1b[200~x\x02cy\x1b[201~");
+    assert_eq!(
+        step(&mut d, read, t0(), &keys),
+        (vec![forward(b"ab"), paste], read.len() - 2, false)
+    );
+}

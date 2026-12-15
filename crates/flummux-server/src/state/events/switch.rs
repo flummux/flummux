@@ -55,10 +55,6 @@ mod tests {
     /// `F5`, then `b`, then `c` opens a window, through `t1` and `t2`.
     const CHAIN: &str = "[root-bindings]\nF5 = \"switch-client -T t1\"\n[key-tables.t1]\nb = \"switch-client -T t2\"\n[key-tables.t2]\nc = \"new-window\"";
 
-    /// How a read of client `n` reaches the state: [`Harness::press`] or
-    /// [`Harness::input`].
-    type Feed = fn(&mut Harness, u64, &[u8]);
-
     /// A read of client 1, then how many windows the session has and what
     /// the pane with the number was typed.
     type Step<'a> = (&'a [u8], usize, u32, &'a [&'a [u8]]);
@@ -89,9 +85,9 @@ mod tests {
     }
 
     /// Feeds the reads of `steps` as client 1, asserting after each.
-    fn walk(h: &mut Harness, feed: Feed, steps: &[Step<'_>]) {
+    fn walk(h: &mut Harness, steps: &[Step<'_>]) {
         for &(read, windows, pane, typed) in steps {
-            feed(h, 1, read);
+            h.input(1, read);
             assert_state(h, windows, pane, typed);
         }
     }
@@ -99,44 +95,44 @@ mod tests {
     /// Opens a box on client 1 that `y` answers, feeds it `read` once the
     /// answer guard has passed, and asserts the box is still shown and
     /// nothing ran or was typed.
-    fn assert_box_unanswered(h: &mut Harness, feed: Feed, read: &[u8]) {
+    fn assert_box_unanswered(h: &mut Harness, read: &[u8]) {
         h.state.open_float(ClientId(1), float("q", &[Y], None));
         h.clock.advance(ANSWER_GUARD);
-        feed(h, 1, read);
+        h.input(1, read);
         assert!(h.state.clients[&ClientId(1)].floats.shown().is_some());
         assert_state(h, 1, 0, &[]);
     }
 
     /// Switches client 1 to `table`, then walks `steps` as separate presses.
     fn enter(h: &mut Harness, table: &str, steps: &[Step<'_>]) {
-        switch(h, table).unwrap();
-        walk(h, Harness::press, steps);
+        assert_eq!(switch(h, table).unwrap(), Outcome::KeyTableSwitched);
+        walk(h, steps);
+    }
+
+    /// Has client 1, viewing a session of its own under [`T`], [`enter`] the
+    /// table `t`.
+    fn enter_t(steps: &[Step<'_>]) {
+        let (mut h, _rx) = in_table(T);
+        enter(&mut h, "t", steps);
     }
 
     /// Walks the chord that `r` switches with, and the chain of three keys,
     /// each in its own session.
-    fn chords(feed: Feed, via_r: &[Step<'_>], via_chain: &[Step<'_>]) {
+    fn chords(via_r: &[Step<'_>], via_chain: &[Step<'_>]) {
         let (mut h, _rx) = in_table_after(R_SWITCHES);
-        walk(&mut h, feed, via_r);
+        walk(&mut h, via_r);
         let (mut h, _rx) = in_table(CHAIN);
-        walk(&mut h, feed, via_chain);
+        walk(&mut h, via_chain);
     }
 
     #[test]
     fn the_next_key_is_looked_up_in_the_table_switched_to() {
-        let (mut h, _rx) = in_table(T);
-        assert_eq!(switch(&mut h, "t").unwrap(), Outcome::KeyTableSwitched);
-        walk(
-            &mut h,
-            Harness::press,
-            &[(b"h", 2, 0, &[]), (b"h", 2, 1, &[b"h"])],
-        );
+        enter_t(&[(b"h", 2, 0, &[]), (b"h", 2, 1, &[b"h"])]);
     }
 
     #[test]
     fn an_unbound_key_in_a_table_is_swallowed_and_ends_it() {
-        let (mut h, _rx) = in_table(T);
-        enter(&mut h, "t", &[(b"x", 1, 0, &[]), (b"x", 1, 0, &[b"x"])]);
+        enter_t(&[(b"x", 1, 0, &[]), (b"x", 1, 0, &[b"x"])]);
     }
 
     #[test]
@@ -147,7 +143,7 @@ mod tests {
 
         enter(&mut h, "r", &[(b"h", 4, 2, &[])]);
         h.clock.advance(Duration::from_millis(501));
-        walk(&mut h, Harness::press, &[(b"h", 4, 3, &[b"h"])]);
+        walk(&mut h, &[(b"h", 4, 3, &[b"h"])]);
     }
 
     #[test]
@@ -158,8 +154,7 @@ mod tests {
 
     #[test]
     fn the_prefix_in_a_table_goes_to_the_prefix_table() {
-        let (mut h, _rx) = in_table(T);
-        enter(&mut h, "t", &[(b"\x02c", 2, 0, &[])]);
+        enter_t(&[(b"\x02c", 2, 0, &[])]);
     }
 
     #[test]
@@ -168,21 +163,14 @@ mod tests {
         switch(&mut h, "t").unwrap();
         assert_eq!(h.state.feed_keys(ClientId(1), b"\x1b"), []);
         h.clock.advance(Duration::from_millis(10));
-        for (client, actions) in h.state.expire_keys() {
-            h.state.act_on(client, actions).unwrap();
-        }
+        h.state.act_on_due_keys();
         assert_state(&h, 2, 0, &[]);
     }
 
     #[test]
     fn a_paste_in_a_table_ends_it_and_reaches_the_pane_whole() {
-        let (mut h, _rx) = in_table(T);
         let paste: &[u8] = b"\x1b[200~hi\x1b[201~";
-        enter(
-            &mut h,
-            "t",
-            &[(paste, 1, 0, &[paste]), (b"h", 1, 0, &[b"h"])],
-        );
+        enter_t(&[(paste, 1, 0, &[paste]), (b"h", 1, 0, &[b"h"])]);
     }
 
     #[test]
@@ -198,7 +186,7 @@ mod tests {
         let (mut h, _rx) = in_table(T);
         switch(&mut h, "t").unwrap();
         h.state.apply_config(config_from(T));
-        walk(&mut h, Harness::press, &[(b"h", 1, 0, &[b"h"])]);
+        walk(&mut h, &[(b"h", 1, 0, &[b"h"])]);
     }
 
     #[test]
@@ -218,14 +206,13 @@ mod tests {
     fn switching_one_client_leaves_another_alone() {
         let (mut h, _rxs) = Harness::viewed_twice_configured(config_from(T), Size::new(80, 24));
         switch(&mut h, "t").unwrap();
-        h.press(2, b"h");
+        h.input(2, b"h");
         assert_state(&h, 1, 0, &[b"h"]);
     }
 
     #[test]
     fn a_bound_switch_runs_across_reads() {
         chords(
-            Harness::press,
             &[(b"\x02r", 1, 0, &[]), (b"h", 2, 0, &[])],
             &[
                 (b"\x1b[15~", 1, 0, &[]),
@@ -245,18 +232,14 @@ mod tests {
 
     #[test]
     fn a_chord_in_one_read_is_decoded_in_the_table_it_switches_to() {
-        chords(
-            Harness::input,
-            &[(b"\x02rh", 2, 0, &[])],
-            &[(b"\x1b[15~bc", 2, 0, &[])],
-        );
+        chords(&[(b"\x02rh", 2, 0, &[])], &[(b"\x1b[15~bc", 2, 0, &[])]);
     }
 
     #[test]
     fn a_switching_key_that_does_not_switch_leaves_the_rest_at_the_root() {
         let head = "[bindings]\nr = \"if-pane-command '^nomatch$' 'switch-client -T t'\"\n";
         let (mut h, _rx) = in_table_after(head);
-        walk(&mut h, Harness::input, &[(b"\x02rh", 1, 0, &[b"h"])]);
+        walk(&mut h, &[(b"\x02rh", 1, 0, &[b"h"])]);
     }
 
     #[test]
@@ -270,14 +253,14 @@ mod tests {
     #[test]
     fn a_paste_later_in_the_read_still_keeps_a_switching_root_key_from_answering() {
         let (mut h, _rx) = in_table_after("[root-bindings]\ny = \"switch-client -T t\"\n");
-        assert_box_unanswered(&mut h, Harness::input, b"y\x1b[200~x\x1b[201~");
+        assert_box_unanswered(&mut h, b"y\x1b[200~x\x1b[201~");
     }
 
     #[test]
     fn a_key_of_a_named_table_does_not_answer_a_box() {
         let (mut h, _rx) = in_table_after("[key-tables.a]\ny = \"new-window\"\n");
         switch(&mut h, "a").unwrap();
-        assert_box_unanswered(&mut h, Harness::press, b"y");
+        assert_box_unanswered(&mut h, b"y");
     }
 
     #[test]
@@ -287,7 +270,7 @@ mod tests {
         let window = h.window_of(0).id;
         let renaming = Renaming::Window(window);
         h.state.open_rename_prompt(ClientId(1), renaming).unwrap();
-        h.press(1, b"y");
+        h.input(1, b"y");
         let floats = h.state.floats_on(ClientId(1));
         assert_eq!(floats[0].content.body, "sh", "the prompt is up as it was");
         assert_state(&h, 1, 0, &[]);

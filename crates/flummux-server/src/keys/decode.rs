@@ -4,6 +4,7 @@
 //! `choose-tree` tree is on screen, a key typed without the prefix is a key
 //! even when the root table does not bind it.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::mouse::decode_sgr;
@@ -121,6 +122,9 @@ pub(crate) struct PrefixDecoder {
     typed: Option<Vec<u8>>,
     /// What the key being decoded cut into.
     pending: Option<Pending>,
+    /// Bytes to decode before the next of the client's input: one that cut a
+    /// key short, or those of a start bracket that did not complete.
+    replay: VecDeque<u8>,
     /// What the client did that its callers ask about.
     activity: Activity,
     /// Whether the next key typed is taken by something that runs no
@@ -156,6 +160,19 @@ enum RootKeys {
     AsKeys,
 }
 
+/// What one step of decoding came to.
+#[derive(Debug)]
+pub(crate) struct Decoded {
+    /// What the client's input asks for, in order: one action, or typing
+    /// for a live pane and the action that ended it.
+    pub(crate) actions: Vec<InputAction>,
+    /// How many bytes of the read it took.
+    pub(crate) used: usize,
+    /// Whether the read is decoded to its end, with nothing given back
+    /// still to be decoded.
+    pub(crate) done: bool,
+}
+
 impl Default for PrefixDecoder {
     /// A decoder between keys, whose base table is the root table.
     fn default() -> PrefixDecoder {
@@ -170,6 +187,7 @@ impl Default for PrefixDecoder {
             start_owed: false,
             typed: None,
             pending: None,
+            replay: VecDeque::new(),
             activity: Activity::default(),
             next_key_taken: false,
             root_keys: RootKeys::default(),
@@ -178,78 +196,102 @@ impl Default for PrefixDecoder {
 }
 
 impl PrefixDecoder {
-    /// Decodes `bytes`, which arrived at `now`, under `keys`' prefixes,
-    /// coalescing adjacent forwarded bytes into one action. A repeat that ran
-    /// out before `now` is over, and so are a held Escape that was due and a
-    /// paste that went quiet for [`PASTE_IDLE`], so the result does not depend
-    /// on whether a deadline was handled first. No key is acted on in
-    /// between, so a key that changes what takes the keys after it is not
-    /// honoured by the rest.
+    /// Decodes all of `bytes`, one [`PrefixDecoder::decode_next`] after
+    /// another, with no key acted on in between, so a key that changes what
+    /// takes the keys after it is not honoured by the rest.
     #[cfg(test)]
     pub(crate) fn feed(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Vec<InputAction> {
-        let (mut actions, mut used) = self.feed_until_switch(bytes, now, keys);
-        while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
-            let (more, count) = self.feed_until_switch(rest, now, keys);
-            actions.extend(more);
-            used += count;
+        let mut actions = Vec::new();
+        let mut rest = bytes;
+        loop {
+            let step = self.decode_next(rest, now, keys, false);
+            actions.extend(step.actions);
+            if step.done {
+                return actions;
+            }
+            rest = &rest[step.used..];
         }
-        actions
     }
 
-    /// Decodes `bytes` as [`PrefixDecoder::feed`] does, but only up to and
-    /// including the first key whose binding can change what takes the keys
-    /// after it (see [`KeyTable::changes_table`]), returning the actions so
-    /// far and how many of `bytes` they came from. The caller acts on them,
-    /// which may switch the table with [`PrefixDecoder::switch_table`] or
-    /// open a tree that takes every key, then decodes the rest. A key that
-    /// was due when `now` came and can change what takes the keys
-    /// stops the pass before any of `bytes`, so the count is 0; the next call
-    /// cannot stop that way again.
-    pub(crate) fn feed_until_switch(
-        &mut self,
-        bytes: &[u8],
-        now: Instant,
-        keys: &KeyTable,
-    ) -> (Vec<InputAction>, usize) {
-        self.feed_until_switch_decoding(bytes, now, keys, false)
-    }
-
-    /// Decodes `bytes` as [`PrefixDecoder::feed_until_switch`] does,
-    /// decoding every byte into keys when `every_byte`, whatever `keys` say,
-    /// as while a box that takes a line of text is up: the box is then given
-    /// only whole keys and whole characters, and never part of a paste,
-    /// however the input is split across reads.
-    pub(crate) fn feed_until_switch_decoding(
+    /// Decodes `bytes`, which arrived at `now`, under `keys`, up to and
+    /// including the first action they come to, so that the caller can act
+    /// on it before the rest is decoded: acting may switch the table with
+    /// [`PrefixDecoder::switch_table`], change the base table, or put up
+    /// something that takes the keys. The caller calls again with the bytes
+    /// not used until the read is done.
+    ///
+    /// A run of bytes forwarded to the pane is one action however long, and
+    /// a paste is never split, nor parted from the typing just before it. A
+    /// key left part way whose deadline had passed by `now` is a step of its
+    /// own, which uses none of `bytes`, so the result does not depend on
+    /// whether the deadline was handled first; a repeat that ran out and a
+    /// paste that went quiet for [`PASTE_IDLE`] are over too.
+    ///
+    /// Every byte is decoded into keys when `every_byte`, whatever `keys`
+    /// say, as while a box that takes a line of text is up: the box is then
+    /// given only whole keys and whole characters, and never part of a
+    /// paste, however the input is split across reads.
+    pub(crate) fn decode_next(
         &mut self,
         bytes: &[u8],
         now: Instant,
         keys: &KeyTable,
         every_byte: bool,
-    ) -> (Vec<InputAction>, usize) {
+    ) -> Decoded {
         self.take_next_base();
-        let (mut actions, expired_switch) = self.expire_checked(now, keys);
+        let mut out = Output::new(keys, now, self.root_keys == RootKeys::AsKeys);
+        out.decodes_all |= every_byte;
+        self.expire_into(&mut out);
+        let mut used = 0;
+        let mut stepped = false;
+        while !self.ends_step(&out) {
+            let Some(byte) = self.next_byte(bytes, &mut used) else {
+                break;
+            };
+            self.decode_byte(byte, &mut out);
+            stepped = true;
+        }
+        if stepped {
+            self.settle(&mut out);
+        }
+        let actions = out.finish();
         if actions.iter().any(InputAction::is_typed) {
             self.next_key_taken = false;
         }
-        if expired_switch {
-            return (actions, 0);
+        self.note_use(&actions);
+        Decoded {
+            actions,
+            used,
+            done: used == bytes.len() && self.replay.is_empty(),
         }
-        let mut out = Output::new(keys, now, self.root_keys == RootKeys::AsKeys);
-        out.decodes_all |= every_byte;
-        let mut used = 0;
-        for &byte in bytes {
-            self.decode_byte(byte, &mut out);
-            used += 1;
-            if out.stopped() {
-                break;
+    }
+
+    /// Whether what `out` holds ends the step: an action was decoded, and it
+    /// is not the typing just before a paste still being read.
+    fn ends_step(&self, out: &Output<'_>) -> bool {
+        out.acted() && !matches!(self.state, State::Paste { .. })
+    }
+
+    /// The next byte to decode: one to replay, else the one after the first
+    /// `used` of `bytes`, which it then counts. A start bracket held after
+    /// its `ESC` ended as a key, which that byte does not carry on between
+    /// keys, is given back first, so that the byte is read in the state the
+    /// bytes given back leave.
+    fn next_byte(&mut self, bytes: &[u8], used: &mut usize) -> Option<u8> {
+        if let Some(byte) = self.replay.pop_front() {
+            return Some(byte);
+        }
+        let byte = *bytes.get(*used)?;
+        let holds_on =
+            matches!(self.state, State::Normal) && self.paste_start.extends(PASTE_START, byte);
+        if self.start_owed && !holds_on {
+            self.release_owed();
+            if let Some(held) = self.replay.pop_front() {
+                return Some(held);
             }
         }
-        if used > 0 {
-            self.settle(&mut out);
-        }
-        actions.extend(out.finish());
-        self.note_use(&actions);
-        (actions, used)
+        *used += 1;
+        Some(byte)
     }
 
     /// While on, every byte is decoded into keys, and a key typed without the
@@ -374,8 +416,8 @@ impl PrefixDecoder {
 
     /// Says whether the next key typed is taken by something that runs no
     /// binding, the pane numbers: if it is a key typed after the prefix, it
-    /// opens no repeat window. Callers say so before each read and each
-    /// deadline, since what is on the client's screen changes between them.
+    /// opens no repeat window. Callers say so before each step, since what is
+    /// on the client's screen changes between them.
     pub(crate) fn set_next_key_taken(&mut self, taken: bool) {
         self.next_key_taken = taken;
     }
@@ -387,15 +429,15 @@ impl PrefixDecoder {
     }
 
     /// How many input bytes the decoder holds: those typed of a key in
-    /// progress, a control sequence's parameters and a character's bytes so
-    /// far. The `keys` fuzz target checks it stays within [`MAX_PENDING`].
+    /// progress, a control sequence's parameters, a character's bytes so far
+    /// and those to replay. The `keys` fuzz target checks it stays within [`MAX_PENDING`].
     pub(crate) fn pending_len(&self) -> usize {
         let held = match &self.state {
             State::Csi { params, .. } => params.len(),
             State::Utf8 { buf, .. } => buf.len(),
             _ => 0,
         };
-        self.typed.as_ref().map_or(0, Vec::len) + held
+        self.typed.as_ref().map_or(0, Vec::len) + held + self.replay.len()
     }
 
     /// When a held Escape becomes a key of its own, a key that stopped part
@@ -415,27 +457,27 @@ impl PrefixDecoder {
         }
     }
 
-    /// Ends a held Escape that nothing followed by `now`, returning the key
-    /// it was, or the bytes it was typed as in repeat mode. A root or repeat
-    /// key left part way that long is forwarded as typed, and the rest of a
-    /// start bracket held after its `ESC` ended as a key is decoded as if
-    /// typed then. A paste that
-    /// went quiet that long is over, and input after it is decoded again.
+    /// What comes of the deadlines that have passed by `now`, with no input
+    /// after them.
+    #[cfg(test)]
     pub(crate) fn expire(&mut self, now: Instant, keys: &KeyTable) -> Vec<InputAction> {
-        self.expire_checked(now, keys).0
+        self.feed(&[], now, keys)
     }
 
-    /// [`PrefixDecoder::expire`], and whether a key it ended can change what
-    /// takes the keys after it.
-    fn expire_checked(&mut self, now: Instant, keys: &KeyTable) -> (Vec<InputAction>, bool) {
-        if self.deadline().is_none_or(|due| now < due) {
-            return (Vec::new(), false);
+    /// Ends a held Escape that nothing followed by the time of `out`, adding
+    /// the key it was to `out`, or the bytes it was typed as in repeat mode.
+    /// A root or repeat key left part way that long is forwarded as typed,
+    /// and the rest of a start bracket held after its `ESC` ended as a key is
+    /// given back to be decoded as if typed then. A paste that went quiet
+    /// that long is over, and input after it is decoded again.
+    fn expire_into(&mut self, out: &mut Output<'_>) {
+        if self.deadline().is_none_or(|due| out.now < due) {
+            return;
         }
-        let mut out = Output::new(keys, now, self.root_keys == RootKeys::AsKeys);
         self.partial_due = None;
         match std::mem::take(&mut self.state) {
             State::Esc { meta, .. } => {
-                self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), &mut out);
+                self.emit(with_meta(KeyCode::Escape, Mods::default(), meta), out);
                 // An Escape that was a key and not forwarded may still be a
                 // start bracket's first byte: the pane must get the bracket
                 // whole, so the rest is held until it completes or fails.
@@ -448,14 +490,11 @@ impl PrefixDecoder {
                     "a paste had no end bracket in time; decoding keys again"
                 );
             }
-            State::Normal if self.start_owed => self.release_owed(&mut out),
-            _ => self.dropped(&mut out),
+            State::Normal if self.start_owed => self.release_owed(),
+            _ => self.dropped(out),
         }
+        out.flush();
         self.take_next_base();
-        let switches = out.stopped();
-        let actions = out.finish();
-        self.note_use(&actions);
-        (actions, switches)
     }
 
     /// Forgets a half-typed key and any repeat in progress, returning the
@@ -465,7 +504,8 @@ impl PrefixDecoder {
     /// key after the prefix stays held until it completes, when the pane is
     /// given all of it, or turns out to be a key, which is forgotten. One
     /// held after its `ESC` ended as a key stays held, to be decoded as typed
-    /// if the bracket does not complete.
+    /// if the bracket does not complete. Bytes to replay are kept too: they
+    /// come after the key that asked for the reset.
     pub(crate) fn reset(&mut self) -> Vec<InputAction> {
         let base = self.base;
         let typed = self.typed.take().filter(|typed| !typed.is_empty());
@@ -485,6 +525,7 @@ impl PrefixDecoder {
             base,
             root_keys: self.root_keys,
             next_base: self.next_base,
+            replay: std::mem::take(&mut self.replay),
             paste_start: self.paste_start,
             start_held,
             start_owed: self.start_owed && start_held,
@@ -558,14 +599,8 @@ impl PrefixDecoder {
         self.take_next_base();
     }
 
-    /// Decodes `byte`. A start bracket held after its `ESC` ended as a key,
-    /// which `byte` does not carry on between keys, is given back first, so
-    /// that `byte` is read in the state the bytes given back leave.
+    /// Decodes `byte` in the state the bytes before it left.
     fn step(&mut self, byte: u8, out: &mut Output<'_>) {
-        let holds_on = self.paste_start.extends(PASTE_START, byte);
-        if self.start_owed && !(holds_on && matches!(self.state, State::Normal)) {
-            self.release_owed(out);
-        }
         let state = std::mem::take(&mut self.state);
         if !matches!(state, State::Paste { .. }) && self.watch_paste_start(&state, byte, out) {
             return;
@@ -627,18 +662,17 @@ impl PrefixDecoder {
     }
 
     /// Gives back the bytes of a start bracket held after its `ESC` ended as
-    /// a key, which did not complete: they are decoded as if typed now, one
-    /// after another, in the state each leaves the decoder in, so a prefix
-    /// among them is followed by its key. The pane never had the bracket's
-    /// `ESC`, so they cannot begin a paste.
-    fn release_owed(&mut self, out: &mut Output<'_>) {
+    /// a key, which did not complete: they are replayed as if typed now, each
+    /// in the state the one before it left once acted on, so a prefix among
+    /// them is followed by its key. The pane never had the bracket's `ESC`,
+    /// so they cannot begin a paste.
+    fn release_owed(&mut self) {
         let seen = self.paste_start.seen();
         self.start_owed = false;
         self.start_held = false;
         self.paste_start = Bracket::default();
-        for &byte in PASTE_START.get(1..seen).unwrap_or_default() {
-            self.decode_byte(byte, out);
-        }
+        self.replay
+            .extend(PASTE_START.get(1..seen).unwrap_or_default());
     }
 
     fn repeat(&mut self, until: Instant, table: TableId, byte: u8, out: &mut Output<'_>) {
@@ -769,15 +803,15 @@ impl PrefixDecoder {
         }
     }
 
-    /// A key cut short by `byte`, which is then read as ordinary input, in
-    /// the base table set while the key was being decoded.
+    /// A key cut short by `byte`, which is then replayed between keys, in the
+    /// base table set while the key was being decoded.
     fn abort(&mut self, byte: u8, out: &mut Output<'_>) {
         if let Some(mut typed) = self.end_key() {
             typed.pop();
             self.give_back(typed, &mut out.forward);
         }
         self.take_next_base_after_key();
-        self.normal(byte, out);
+        self.replay.push_front(byte);
     }
 
     /// Gives the pane `typed`, the bytes of a key that fired nothing, by

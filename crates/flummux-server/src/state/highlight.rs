@@ -505,7 +505,7 @@ mod tests {
     fn a_bound_key_highlights_the_active_pane() {
         let config = config_from("[bindings]\nh = \"highlight-pane -d 500\"\n");
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-        h.press(1, b"\x02h");
+        h.input(1, b"\x02h");
         assert_eq!(h.pane(0).asked.map(|asked| asked.ticks), Some(5));
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }

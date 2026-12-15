@@ -84,7 +84,7 @@ impl State {
 
     /// The clients whose timer, as `timer` reads it, is due at `now`, in id
     /// order.
-    pub(in crate::state) fn clients_due(
+    pub(crate) fn clients_due(
         &self,
         now: Instant,
         timer: impl Fn(&ClientEntry) -> Option<Instant>,

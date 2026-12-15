@@ -133,11 +133,6 @@ mod tests {
             parse_command("send-keys -X search-reverse"),
             Ok(searching(SearchBinding::Reverse, 1))
         );
-        assert!(
-            parse_command("send-keys -X search-forward foo")
-                .unwrap()
-                .changes_key_table()
-        );
     }
 
     #[test]
@@ -254,16 +249,6 @@ mod tests {
                 SendKey::Key("a".parse::<Key>().unwrap()),
                 SendKey::Key("Enter".parse::<Key>().unwrap()),
             ]))
-        );
-    }
-
-    #[test]
-    fn copy_bindings_change_the_key_table() {
-        assert!(parse_command("copy-mode").unwrap().changes_key_table());
-        assert!(
-            parse_command("send-keys -X cancel")
-                .unwrap()
-                .changes_key_table()
         );
     }
 }

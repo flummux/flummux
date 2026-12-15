@@ -165,7 +165,7 @@ mod tests {
             .display_lasting(ClientId(1), "warning: x".into())
             .unwrap();
         assert_eq!(row(&h, 1), Some(("warning: x".to_owned(), None)));
-        h.press(1, b"x");
+        h.input(1, b"x");
         assert_eq!(row(&h, 1), None);
     }
 

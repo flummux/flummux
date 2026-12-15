@@ -165,21 +165,26 @@ impl<'a> Run<'a> {
 
     fn feed(&mut self, bytes: &[u8]) {
         self.fed.extend_from_slice(bytes);
-        let mut rest = bytes;
-        loop {
-            let (actions, used) = self.decoder.feed_until_switch(rest, self.now, self.keys);
-            self.decoder.take_prefix_press();
-            self.act(actions);
-            rest = rest.get(used..).unwrap_or_default();
-            if rest.is_empty() {
-                break;
-            }
-        }
+        self.run_read(bytes);
     }
 
     fn expire(&mut self) {
-        let actions = self.decoder.expire(self.now, self.keys);
-        self.act(actions);
+        self.run_read(&[]);
+    }
+
+    /// Decodes `bytes` a step at a time, acting on each step before the next,
+    /// as the server does.
+    fn run_read(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        loop {
+            let step = self.decoder.decode_next(rest, self.now, self.keys, false);
+            self.decoder.take_prefix_press();
+            self.act(step.actions);
+            if step.done {
+                break;
+            }
+            rest = rest.get(step.used..).unwrap_or_default();
+        }
     }
 
     /// Records `actions`, then switches the decoder's table if one of them

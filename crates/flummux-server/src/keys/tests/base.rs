@@ -535,8 +535,9 @@ fn the_pane_has_every_paste_start_bracket_whole_whatever_the_timeouts() {
 fn a_key_swallowed_as_a_box_ends_is_given_up_on_under_a_copy_base() {
     let keys = keys();
     let mut d = PrefixDecoder::default();
-    let read = d.feed_until_switch_decoding(b"\x1b[1", t0(), &keys, true);
-    assert_eq!(read, (vec![], 3), "a key begun while a line box is up");
+    let read = d.decode_next(b"\x1b[1", t0(), &keys, true);
+    assert_eq!(read.actions, [], "a key begun while a line box is up");
+    assert!(read.done);
     d.discard(t0(), &keys);
     d.set_base(VI);
     assert_eq!(d.feed(b";", ms(1), &keys), []);

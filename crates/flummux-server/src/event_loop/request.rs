@@ -317,7 +317,7 @@ impl State {
     /// Takes down the messages, floating boxes, pane numbers and requested
     /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
     /// had just been typed, and ends every pending reply that is due.
-    fn on_deadline(&mut self) {
+    pub(crate) fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_floats();
         self.rename_due();
@@ -330,52 +330,60 @@ impl State {
     }
 
     /// Acts on every key the clients held that is now due, as
-    /// [`State::input`] acts on a read, fitting each client's session to it
-    /// afterwards under `window-size = "latest"`.
+    /// [`State::client_input`] acts on a read in which nothing more arrived.
     pub(crate) fn act_on_due_keys(&mut self) {
-        for (client, actions) in self.expire_keys() {
-            if let Err(err) = self.act_on(client, actions) {
-                tracing::debug!(%client, "key press failed: {err}");
-            }
-            self.fit_to_latest(client);
+        let now = self.now();
+        for client in self.clients_due(now, |entry| entry.keys.deadline()) {
+            self.client_input(client, &[]);
         }
     }
 
-    /// Decodes and acts on one read of `client`'s input. The read is decoded
-    /// only up to a key whose binding can change what takes the keys after
-    /// it, which is acted on before the rest is decoded, so that the rest is
-    /// read in the table the client is then in, or by the tree it opened. A
-    /// read that held a paste, or began inside one, never lets a key in it
-    /// answer or close a box, however it is split, and once a key ends a box
-    /// that takes a line of text or a tree, or ends a box and uncovers
-    /// another, the keys after it in every part are swallowed, and what each
-    /// later part leaves in the decoder is forgotten with them, as
-    /// [`State::forget_typed_rest`] forgets it. Under `window-size = "latest"`
-    /// its session is fitted to it only once every part has been acted on: a
-    /// click is placed in the layout the client was shown, not in one
-    /// refitted to it.
+    /// Runs one read of `client`'s input, as [`State::run_read`] does,
+    /// logging what failed. Under `window-size = "latest"` its session is
+    /// fitted to it only once the whole read has been acted on: a click is
+    /// placed in the layout the client was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
+        if let Err(err) = self.run_read(client, bytes) {
+            tracing::debug!(%client, "key press failed: {err}");
+        }
+        self.fit_to_latest(client);
+    }
+
+    /// Decodes one action of `client`'s read of `bytes`, acts on it, then
+    /// decodes the next, so that whatever a key changes (a key table, the
+    /// focus, copy mode, a box or the pane numbers coming or going) holds
+    /// for every key after it, wherever the client's reads happen to split.
+    /// The whole read arrived at one moment, however long its commands take.
+    ///
+    /// A read that held a paste, or began inside one, never lets a key in it
+    /// answer or close a box, and once a key ends a box that takes a line of
+    /// text or a tree, or ends a box and uncovers another, the keys after it
+    /// in the read are swallowed, and what they leave in the decoder is
+    /// forgotten with them, as [`State::forget_typed_rest`] forgets it.
+    ///
+    /// # Errors
+    ///
+    /// The one failure of the read that [`State::show_failures`] picks, for
+    /// the caller to log, never to send back.
+    pub(crate) fn run_read(&mut self, client: ClientId, bytes: &[u8]) -> Result<(), CommandError> {
         let now = self.now();
         let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
         let mut failures = Failures::default();
         let mut rest = bytes;
         loop {
-            let (actions, used) = self.feed_keys_until_switch(client, rest, now, &mut read);
-            read.pasted |= holds_paste_action(&actions);
+            let step = self.decode_step(client, rest, now, &mut read);
+            read.pasted |= holds_paste_action(&step.actions);
             let swallowed = read.typed_out;
-            self.act_on_read(client, actions, &mut read, &mut failures);
+            self.act_on_read(client, step.actions, &mut read, &mut failures);
             if swallowed {
                 self.forget_typed_rest(client);
             }
-            rest = rest.get(used..).unwrap_or_default();
-            if rest.is_empty() {
+            if step.done {
                 break;
             }
+            rest = rest.get(step.used..).unwrap_or_default();
         }
-        if let Err(err) = self.show_failures(client, failures) {
-            tracing::debug!(%client, "key press failed: {err}");
-        }
-        self.fit_to_latest(client);
+        self.show_failures(client, failures)
     }
 
     /// Acts on what `client`'s input decoded to, in order, as one read.

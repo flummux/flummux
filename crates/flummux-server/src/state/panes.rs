@@ -689,8 +689,7 @@ mod tests {
     }
 
     fn type_keys(h: &mut Harness, bytes: &[u8]) -> Result<(), CommandError> {
-        let actions = h.state.feed_keys(ClientId(1), bytes);
-        h.state.act_on(ClientId(1), actions)
+        h.state.run_read(ClientId(1), bytes)
     }
 
     fn shown(h: &Harness) -> Option<String> {
