@@ -164,6 +164,8 @@ pub(crate) enum Binding {
     },
     /// Look up the client's next key in this key table.
     SwitchClient(String),
+    /// Show this session on the client instead of the one it shows.
+    SwitchSession(SessionRef),
     /// Open `choose-tree`'s tree on the client.
     ChooseTree(TreeOptions),
 
@@ -255,6 +257,7 @@ impl Binding {
             | Binding::SetOption(SetOptionBinding { target, .. }) => {
                 target.as_ref().map(BindingTarget::Session)
             }
+            Binding::SwitchSession(session) => Some(BindingTarget::Session(session)),
             _ => None,
         }
     }
@@ -610,10 +613,10 @@ fn client_command(binding: &Binding, client: ClientId, focus: Focus) -> Option<C
 }
 
 /// The command `binding` stands for when `requester` is looking at `focus`,
-/// or `None` for bindings that need the state's settings to become a
-/// command, and those the key handler deals with itself. A binding with a
-/// `-t` target acts on `focus`, so it must already be aimed at the focus its
-/// target names (`State::aim`).
+/// or `None` for bindings that need the state's settings or what the client
+/// shows to become a command, and those the key handler deals with itself. A
+/// binding with a `-t` target acts on `focus`, so it must already be aimed at
+/// the focus its target names (`State::aim`).
 pub(crate) fn command_for(
     binding: &Binding,
     requester: Requester,
@@ -681,6 +684,7 @@ pub(crate) fn command_for(
         | Binding::IfPaneCommand { .. }
         | Binding::JoinPane { .. }
         | Binding::Arrange(_)
+        | Binding::SwitchSession(_)
         | Binding::RespawnPane { .. } => return None,
         Binding::ListSessions(_)
         | Binding::ListWindows { .. }

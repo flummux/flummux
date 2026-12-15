@@ -1095,7 +1095,7 @@ fn a_spec_for_an_undeclared_table_is_refused() {
 }
 
 #[test]
-fn switch_client_parses_with_its_alias_and_needs_t() {
+fn switch_client_parses_with_its_alias_and_needs_a_flag() {
     for line in ["switch-client -T t", "switchc -Tt"] {
         assert_eq!(
             parse::parse_command(line),
@@ -1104,11 +1104,34 @@ fn switch_client_parses_with_its_alias_and_needs_t() {
         );
     }
     let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
-    assert_eq!(message("switch-client"), "switch-client needs -T");
+    assert_eq!(message("switch-client"), "switch-client needs -t|-T");
     assert_eq!(
         message("switch-client -c x -T t"),
         "unknown flag -c for switch-client"
     );
+}
+
+#[test]
+fn switch_client_t_names_a_session() {
+    for (line, name) in [
+        ("switch-client -t work", "work"),
+        ("switchc -t=work", "=work"),
+        ("switch-client -t '$1'", "$1"),
+    ] {
+        let binding = parse::parse_command(line).unwrap();
+        assert_eq!(
+            binding,
+            Binding::SwitchSession(name.parse().unwrap()),
+            "{line}"
+        );
+        assert!(matches!(binding.target(), Some(BindingTarget::Session(_))));
+    }
+    let message = |line: &str| parse::parse_command(line).unwrap_err().to_string();
+    assert_eq!(
+        message("switch-client -T root -t work"),
+        "-t cannot be combined with -T for switch-client"
+    );
+    assert_eq!(message("switch-client -t ''"), "empty target");
 }
 
 #[test]

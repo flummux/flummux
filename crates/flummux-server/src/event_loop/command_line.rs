@@ -171,7 +171,7 @@ fn refused(binding: &Binding) -> Option<&'static str> {
     match binding {
         Binding::Detach => Some("detach-client"),
         Binding::SendPrefix { .. } => Some("send-prefix"),
-        Binding::SwitchClient(_) => Some("switch-client"),
+        Binding::SwitchClient(_) | Binding::SwitchSession(_) => Some("switch-client"),
         _ => None,
     }
 }

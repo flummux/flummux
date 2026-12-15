@@ -51,13 +51,14 @@ mod tests {
 
     use flummux_protocol::Size;
 
+    use crate::bindings::TableId;
     use crate::command::{CommandError, Outcome};
     use crate::floating::ANSWER_GUARD;
     use crate::floating::Renaming;
     use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
     use crate::testing::config_from;
 
     /// Table `t` has `h` and Escape, which open a window; `r` repeats `h`.
@@ -311,5 +312,53 @@ mod tests {
         );
         let click: &[u8] = b"\x1b[<0;5;5M\x1b[<0;5;5m";
         enter(&mut h, "t", &[(click, 2, 0, &[]), (b"h", 2, 1, &[b"h"])]);
+    }
+
+    /// Client 1 viewing `a` (`$0`, `%0`), with `b` (`$1`, `%1`) beside it.
+    fn beside_b() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = in_table(
+            "[bindings]\ng = \"switch-client -t b\"\ni = \"switchc -t '$1'\"\n\
+             a = \"switch-client -t a\"\nz = \"switch-client -t zz\"\n",
+        );
+        h.create(Some("b"));
+        (h, rx)
+    }
+
+    fn session_shown(h: &Harness) -> Option<SessionId> {
+        h.state.clients[&ClientId(1)].attached
+    }
+
+    #[test]
+    fn a_key_moves_its_client_to_a_session() {
+        for key in [b"\x02g", b"\x02i"] {
+            let (mut h, _rx) = beside_b();
+            h.input(1, key);
+            assert_eq!(session_shown(&h), Some(SessionId(1)), "{key:?}");
+            h.input(1, b"x");
+            assert_eq!(h.typed(1), [b"x".to_vec()]);
+        }
+    }
+
+    #[test]
+    fn a_session_that_is_shown_or_missing_moves_nothing() {
+        let (mut h, _rx) = beside_b();
+        h.input(1, b"\x02a");
+        assert_eq!(session_shown(&h), Some(SessionId(0)));
+        assert_eq!(row_message(&h), None);
+        h.input(1, b"\x02z");
+        assert_eq!(session_shown(&h), Some(SessionId(0)));
+        assert_eq!(row_message(&h).as_deref(), Some("can't find session: zz"));
+    }
+
+    #[test]
+    fn keys_after_the_move_in_one_read_go_to_the_new_panes_copy_mode() {
+        let (mut h, _rx) = beside_b();
+        h.input(1, b"\x02g\x02[");
+        assert_eq!(h.state.base_table(ClientId(1)), TableId::COPY_MODE);
+        h.input(1, b"\x02a");
+        h.input(1, b"\x02gq");
+        assert_eq!(session_shown(&h), Some(SessionId(1)));
+        assert_eq!(h.state.base_table(ClientId(1)), TableId::ROOT, "q left it");
+        assert_eq!(h.typed(1), Vec::<Vec<u8>>::new());
     }
 }
