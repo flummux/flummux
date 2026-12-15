@@ -13,6 +13,7 @@ use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
+use crate::session_options::OptionError;
 use flummux_protocol::{HIGHLIGHT_MS_RANGE, MAX_WAIT_PATTERN, WAIT_MS_RANGE, excerpt};
 
 /// The most bytes of text one read may print: a quarter of
@@ -110,6 +111,8 @@ pub enum Outcome {
     SessionRenamed,
     /// A window was renamed.
     WindowRenamed,
+    /// An option of a session was set or unset.
+    OptionSet,
     /// The server is stopping.
     ServerKilled,
     /// A client's next key is looked up in another key table.
@@ -315,6 +318,9 @@ pub enum CommandError {
     /// A paste buffer could not be found, named or written.
     #[error(transparent)]
     Buffer(#[from] BufferError),
+    /// An option of a session could not be set or unset.
+    #[error(transparent)]
+    Option(#[from] OptionError),
     /// The command needs an attached client and there is none.
     #[error("no client attached")]
     NoClient,

@@ -38,9 +38,10 @@ impl Command {
     /// `State::authorize` checks the owner of a
     /// [`CommandTarget::Pane`] target, except for a split, judges
     /// `ZoomPane`, whose target is a window, by the owners of the panes the
-    /// zoom changes, judges the session and window kills and renames by
-    /// the owners of every pane inside, and judges the commands on paste
-    /// buffers by who wrote the buffers they use.
+    /// zoom changes, judges the session and window kills and renames and
+    /// the setting of a session's option by the owners of every pane inside,
+    /// and judges the commands on paste buffers by who wrote the buffers they
+    /// use.
     #[must_use]
     pub fn target(&self) -> Option<CommandTarget> {
         match self {
@@ -71,6 +72,7 @@ impl Command {
             | Self::SelectWindow { session, .. }
             | Self::KillSession { session }
             | Self::RenameSession { session, .. }
+            | Self::SetOption { session, .. }
             | Self::HasSession { session } => Some(CommandTarget::Session(*session)),
             Self::AttachClient { client, .. }
             | Self::DetachClient { client }
@@ -337,6 +339,14 @@ mod tests {
                 Some("@1"),
             ),
             (Command::KillServer, None),
+            (
+                Command::SetOption {
+                    session,
+                    name: "@x".into(),
+                    value: None,
+                },
+                Some("$0"),
+            ),
         ]
     }
 
@@ -452,7 +462,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 48, "one case per command and scope");
+        assert_eq!(cases.len(), 49, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

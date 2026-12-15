@@ -461,6 +461,24 @@ fn rows_acting() -> Vec<Row> {
             vec![],
             "switch-client client 3 to key table \"resize\"",
         ),
+        (
+            Command::SetOption {
+                session,
+                name: "@x".into(),
+                value: Some("1".into()),
+            },
+            vec![],
+            "set-option $0 \"a\": sets \"@x\" to \"1\"",
+        ),
+        (
+            Command::SetOption {
+                session,
+                name: "@x".into(),
+                value: None,
+            },
+            vec![],
+            "set-option $0 \"a\": unsets \"@x\"",
+        ),
     ]
 }
 

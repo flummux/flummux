@@ -399,6 +399,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         CommandKind::RenameSession | CommandKind::RenameWindow => {
             "agents may not rename a session or window with a pane they did not create unless allowed in [agents] allow"
         }
+        CommandKind::SetOption => {
+            "agents may not set an option of a session with a pane they did not create unless allowed in [agents] allow"
+        }
         CommandKind::CapturePane => {
             "agents may not read a pane they did not create unless allowed in [agents] allow"
         }
@@ -459,7 +462,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 15] = [
+    const OWN_PANES: [CommandKind; 16] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -475,6 +478,7 @@ mod tests {
         CommandKind::SwapPane,
         CommandKind::RespawnPane,
         CommandKind::HighlightPane,
+        CommandKind::SetOption,
     ];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
@@ -653,6 +657,7 @@ mod tests {
         agent_swap_pane_allowed_on_own_panes_denied_on_others_allowed_when_listed: SwapPane,
         agent_highlight_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed:
             HighlightPane,
+        agent_set_option_allowed_on_own_panes_denied_on_others_allowed_when_listed: SetOption,
     });
 
     #[test]
@@ -702,6 +707,10 @@ mod tests {
         assert_denied_on_a_persons(
             &[CommandKind::RenameSession, CommandKind::RenameWindow],
             "agents may not rename a session or window with a pane they did not create unless allowed in [agents] allow",
+        );
+        assert_denied_on_a_persons(
+            &[CommandKind::SetOption],
+            "agents may not set an option of a session with a pane they did not create unless allowed in [agents] allow",
         );
     }
 
@@ -924,6 +933,7 @@ mod tests {
                 "pane.swap",
                 "pane.respawn",
                 "pane.highlight",
+                "session.option",
                 "client.clipboard",
             ]
         );
@@ -931,7 +941,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.option, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

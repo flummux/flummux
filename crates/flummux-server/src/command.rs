@@ -444,6 +444,15 @@ pub enum Command {
         /// Its new name.
         name: String,
     },
+    /// Set or unset an option a session holds of its own.
+    SetOption {
+        /// The session whose option it is.
+        session: SessionId,
+        /// The option's name; a user option's is written with its `@`.
+        name: String,
+        /// Its new value, kept as given; `None` unsets it.
+        value: Option<String>,
+    },
     /// Give a window a new name, which follows the rules a session name
     /// does except that it may hold `:` and `.` and need not be unique.
     RenameWindow {

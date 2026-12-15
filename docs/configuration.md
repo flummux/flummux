@@ -1780,6 +1780,7 @@ command line: see
 | `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
 | `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
+| `session.option` | `set-option` (`set`), the `set-option` agent tool | safe: allowed when the agent created every pane in the session | dangerous: denied (an option can steer your scripts and shows in your status bar) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the

@@ -173,6 +173,27 @@ fn a_command_marks_the_bar_stale_and_a_rename_redraws_it() {
 }
 
 #[test]
+fn the_bar_reads_its_sessions_own_options() {
+    let (mut h, _rx) = Harness::viewing_config(|c| {
+        c.user_options.insert("x".into(), "config".into());
+        c.options.status_left = "#{@x}|#{E:@x}".into();
+    });
+    assert_eq!(text(&line_of(&h).left), "config|config");
+    let set = Command::SetOption {
+        session: SessionId(0),
+        name: "@x".into(),
+        value: Some("#(touch x)".into()),
+    };
+    h.run(human(1), set).unwrap();
+    h.state.render_dirty();
+    assert_eq!(
+        text(&h.state.status.lines[&SessionId(0)].line.left),
+        "#(touch x)|#(touch x)"
+    );
+    assert_eq!(runs(&mut h), Vec::<String>::new());
+}
+
+#[test]
 fn an_automatic_rename_on_its_deadline_redraws_the_bar() {
     let (mut h, mut rx) = Harness::viewing_options(|_| {});
     *h.foreground.lock().unwrap() = Some("vim".into());

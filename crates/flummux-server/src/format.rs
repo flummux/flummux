@@ -108,7 +108,9 @@ use time::Conversion;
 pub(crate) use time::LocalTime;
 #[cfg(test)]
 pub(crate) use time::sample_time;
-pub(crate) use user::{UserOptions, UserValues};
+pub(crate) use user::{
+    MAX_USER_OPTION_NAME, MAX_USER_OPTIONS, UserOptions, UserValues, is_user_option_name,
+};
 pub(crate) use variables::{Scope, Variable};
 
 /// The longest format, in bytes.

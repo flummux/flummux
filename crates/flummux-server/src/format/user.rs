@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 use super::{Format, FormatError, MAX_FORMAT_BYTES, Scope};
 use crate::settings::SettingsError;
 
-/// The most user options a configuration may set.
-const MAX_USER_OPTIONS: usize = 256;
+/// The most user options a configuration may set, and the most a session may
+/// hold of its own.
+pub(crate) const MAX_USER_OPTIONS: usize = 256;
 
 /// The longest user option name, in bytes.
-const MAX_USER_OPTION_NAME: usize = 64;
+pub(crate) const MAX_USER_OPTION_NAME: usize = 64;
 
 /// Where in the configuration user options are set.
 const TABLE: &str = "[user-options]";

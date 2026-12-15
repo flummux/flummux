@@ -72,6 +72,7 @@ mod kill;
 mod layouts;
 mod mouse;
 mod naming;
+mod options;
 mod output;
 mod panes;
 mod pending;
@@ -403,6 +404,11 @@ impl State {
             Command::KillWindow { window } => self.kill_window(window),
             Command::RenameSession { session, name } => self.rename_session(session, name),
             Command::RenameWindow { window, name } => self.rename_window(window, name),
+            Command::SetOption {
+                session,
+                name,
+                value,
+            } => self.set_option(session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
 

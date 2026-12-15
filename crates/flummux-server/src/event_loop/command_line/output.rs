@@ -53,6 +53,7 @@ pub(super) fn output<'u>(
         | Outcome::WindowKilled
         | Outcome::SessionRenamed
         | Outcome::WindowRenamed
+        | Outcome::OptionSet
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
@@ -156,6 +157,7 @@ mod tests {
             Outcome::WindowKilled,
             Outcome::SessionRenamed,
             Outcome::WindowRenamed,
+            Outcome::OptionSet,
             Outcome::ServerKilled,
             Outcome::KeyTableSwitched,
             Outcome::SessionFound { session },

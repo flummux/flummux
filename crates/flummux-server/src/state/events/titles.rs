@@ -77,6 +77,7 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::MAX_HOST_TITLE_BYTES;
+    use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, drain, human};
@@ -131,6 +132,22 @@ mod tests {
         h.run(human(1), rename).unwrap();
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), [r#"a:0:w - "edit""#]);
+    }
+
+    #[test]
+    fn a_title_follows_its_sessions_option() {
+        let (mut h, mut rx) =
+            viewing_titled("[options]\nset-titles = true\nset-titles-string = \"#{@x}\"");
+        h.state.render_dirty();
+        drain(&mut rx);
+        let set = Command::SetOption {
+            session: SessionId(0),
+            name: "@x".into(),
+            value: Some("1".into()),
+        };
+        h.run(human(1), set).unwrap();
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), ["1"]);
     }
 
     #[test]
