@@ -375,6 +375,22 @@ table whole. A colour written straight into a format doubles its `#`, as in
 `[options]`, such as `pane-active-border-style`, are not formats and do not
 read user options, so they name their colours themselves.
 
+One session can have a value of its own. With a `status-left` that takes its
+colour from the option:
+
+```toml
+[options]
+status-left = "#[fg=#{@accent}][#S] "
+
+[user-options]
+accent = "#89b4fa"
+```
+
+`flummux set-option -t work @accent red` turns the session `work` red and
+leaves the others blue, and `flummux set-option -u -t work @accent` undoes it.
+A reload keeps the session's value. See
+[A session's own options](configuration.md#a-sessions-own-options).
+
 ### Copying and pasting
 
 flummux keeps paste buffers, as tmux does. `prefix ]` pastes the newest one
@@ -536,6 +552,7 @@ r = "source-file"
 | `set -g history-limit 50000` | `history-limit = 50000` |
 | `set -g display-time 2000` | `display-time = 2000` |
 | `set -g focus-events on` | `focus-events = true` |
+| `set -g @name value` | `name = "value"` under `[user-options]`. `set -t SESSION @name value` works as it is, from a shell or a key |
 | `is_vim` and `bind h/j/k/l if-shell "$is_vim" ...` | `if-pane-command` matches the pane's foreground process name with a regular expression, with no shell and no `ps`. The pattern is the `grep` pattern minus the `ps` state prefix. The match is case-sensitive, where the `grep` was `-i`: a stopped Vim is not the foreground process, so no state check is needed |
 | `bind-key -n 'C-\' if-shell ...` (both tmux version branches) | One `[root-bindings]` entry. There is no version check to make |
 | `bind s send-keys C-w s`, `bind v send-keys C-w v` | `s = "send-keys C-w s"`, `v = "send-keys C-w v"` |
@@ -563,7 +580,8 @@ AI agents are subject to a policy that is safe by default. They may create
 sessions, windows and panes, and type into, read, resize, scroll, break out and
 close panes they created. They may zoom a window when they created every pane
 the zoom hides, or unzoom it when they created the zoomed pane, and kill or
-rename a session or window when they created every pane in it. They may not
+rename a session or window, or set a session's own options, when they created
+every pane in it. They may not
 move your focus, read, change or close your panes, or control your terminal. A
 pane an agent creates runs a program as you (your shell, or a program the
 agent names), so the policy is not a sandbox. It covers what an agent does
@@ -762,4 +780,6 @@ These are deliberately not built yet.
 - Layouts: `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `swap-pane` between windows. See [Layouts](configuration.md#layouts).
+- `set-option` sets the user options of one session only: no `-g` (use
+  `[user-options]`), no option of `[options]`, and no `show-options`.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

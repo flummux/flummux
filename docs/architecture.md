@@ -45,7 +45,7 @@ socket protocol.
 | **Server** | Long-lived daemon, auto-started on first use | Owns the PTYs, each pane's terminal state, the layouts and policy enforcement. |
 | **TUI client** | While attached | Raw-mode terminal I/O. Sends input to the server and draws the frames it receives. |
 | **CLI command** (`flummux split-window -h`, …) | One request | Scripting, like tmux commands. Runs as the human who owns the socket. Writes what the command outputs to stdout, as it is, and its error to stderr. |
-| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, detaching clients, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
+| **MCP bridge** (`flummux mcp`) | While the agent is connected | Speaks MCP over stdio to the agent and the flummux protocol to the server, starting the server if needed. It offers one tool for each action an agent can take (splitting, creating, selecting, resizing, zooming, scrolling, breaking, joining, laying out, swapping, rotating, killing, respawning, highlighting and renaming panes, windows and sessions, showing a message, detaching clients, setting a session's options, stopping the server and sourcing a file), plus `send-keys`, `capture-pane`, `wait-for-output`, the three listings and the paste buffer tools (`set-buffer`, `paste-buffer`, `delete-buffer` and `list-buffers`). Built only with the `mcp` feature, on by default. |
 
 The socket lives in a per-user runtime directory (`$XDG_RUNTIME_DIR` or
 `$TMPDIR`) with `0700` permissions. Access to the socket is the authentication
@@ -1146,7 +1146,8 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   a bad format in a binding is a config error, not a failure at each key
   press. The tree is expanded as often as needed against a `Context`: a row
   that answers variables (anything that implements `Fields`) and the user
-  options of `[user-options]`. A new consumer implements `Fields` for its row.
+  options of the row's session, its own before those of `[user-options]` (see
+  [Session options](#session-options)). A new consumer implements `Fields` for its row.
 - **Two sinks.** `expand_text` writes text for a terminal or a script: values
   are escaped (control characters and `\` as `\ooo`) and a style run is
   written back as `#[STYLE]`. `expand_styled` gives runs of text, each in its
@@ -1167,7 +1168,9 @@ each line against the listings' own rows (`SessionRow`, `WindowRow`,
   option as a format, in the context of the format that names it. The user
   wrote it in the config, so expanding it is as safe as the format itself.
   tmux's `E:` works on any variable, which on `pane_title` would run text a
-  program controls as a format.
+  program controls as a format. For the same reason `E:` expands only what the
+  config holds: a session's own value may come from an agent or a script, so
+  `E:` inserts it as text.
 - **Bounds by count, not time.** A format is at most 1024 bytes and nests at
   most 16 deep; an `E:` nests at most 8 deep; one expansion takes at most
   16,384 steps (each piece of the format it visits, each condition it tests
@@ -1216,6 +1219,37 @@ rows and, when its format may show `pane_current_command` (any format with an
 16 ms for 4096 panes. So the longest listing holds the state task for about
 35 ms.
 
+All of this was measured without session options. A session that has some adds
+one lookup, in a second map of at most 256 names, to each step that reads a
+user option.
+
+### Session options
+
+`set-option` gives one session options of its own while the server runs. They
+live in the `Session`, in a `SessionOptions` store
+(`crates/flummux-server/src/session_options.rs`), and `Command::SetOption` is
+the only writer.
+
+- **State, not configuration.** An option set at runtime belongs to its
+  session as its name does: a rename and a reload keep it, the end of the
+  session drops it, and nothing writes it to disk. The configuration stays
+  declarative, the file over the defaults. That is why there is no runtime
+  global: one that survived a reload would break that rule, one that did not
+  would surprise whoever set it, and `[user-options]` is the global form.
+- **Looked up by session as a row is written.** Every consumer of formats asks
+  the state for the options of the session its row belongs to. The rows do not
+  carry them: a window's and a pane's row each copy their session's row, so a
+  listing would copy one session's options up to 4096 times.
+- **Bounded.** A session holds at most 256 user options, each with a name of at
+  most 64 bytes and a value of at most 1024, the limits of `[user-options]`:
+  at most 272 KiB. A session needs a pane, so `pane-limit` bounds how many
+  sessions one agent can fill.
+- **One place decides what a name means.** The command, the wire request and
+  the MCP tool carry the name whole, with its `@`, and `session_options.rs`
+  says what can be set. The state asks it after the policy check, and the
+  parser of a command line asks it first. So every front end gives the same
+  answer, and the next option a session can have is added there.
+
 ## Safety
 
 Agents can do two different kinds of thing, and they are governed separately.
@@ -1233,10 +1267,14 @@ killing a session.
   both panes it swaps) and are
   dangerous on any other: a pane can show secrets, so reading another's is
   refused like changing it. `session.kill`, `window.kill`, `window.layout`,
-  `session.rename` and `window.rename` are judged by every pane inside: allowed when the agent
+  `session.rename`, `window.rename` and `session.option` are judged by every pane inside: allowed when the agent
   created all of them, dangerous otherwise, so an agent can clean up after
   itself. A pane's creator is its owner for good, through breaking a pane out
   and a reload.
+- **`session.option` is a kind of its own**, apart from `session.rename`: an
+  option can steer a person's scripts and shows in their status bar, so on
+  their session it is theirs to grant, and they can grant it without allowing
+  renames.
 - **`pane.zoom` is judged by the panes it hides or reveals**, not by the pane
   it zooms: zooming in is allowed when the agent created every pane the zoom
   hides, zooming out when it created the zoomed pane, and in a one-pane window
@@ -1296,7 +1334,7 @@ killing a session.
   `pane.resize`, `pane.scroll`, `pane.break`, `pane.join`, `pane.swap`,
   `pane.kill`, `pane.read` (the
   `capture-pane` read, a wait on output and a copy-mode search), `pane.respawn`, `pane.highlight` and `pane.zoom`, and
-  `session.kill`, `window.kill`, `window.layout`, `session.rename` and `window.rename` on every
+  `session.kill`, `window.kill`, `window.layout`, `session.rename`, `window.rename` and `session.option` on every
   pane inside (as above). Safe on paste buffers the agent wrote, dangerous on
   others: `buffer.write` and `buffer.read`. Dangerous: `client.attach`,
   `client.detach`, `client.resize`, `client.switch`, `pane.focus`,

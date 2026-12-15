@@ -111,6 +111,12 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
 | `set-option` | `session.option` | `target` (a session), `name` (with its `@`), `value` or `unset` | Allowed when the agent created every pane in the session |
 
+`set-option` gives the session a user option of its own, which your formats
+read as `#{@name}`: in your status bar, in `flummux list-sessions -F` and
+wherever else [a session's own options](configuration.md#a-sessions-own-options)
+show. It takes exactly one of `value`, kept as given, and `unset: true`, which
+removes the option. The `list-sessions` tool does not show options.
+
 ### Type
 
 | Tool | Kind | Takes | By default |
@@ -297,7 +303,7 @@ deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
   "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read",
   "session.kill", "window.kill", "session.rename", "window.rename",
-  "buffer.write", "window.layout", "pane.swap",
+  "buffer.write", "window.layout", "pane.swap", "session.option",
 ]
 pane-limit = 0
 ```
@@ -328,7 +334,8 @@ allow = ["config.reload"]
 
 An agent owns the panes it created, also after `break-pane` or `join-pane`
 moves one and after a reload. A session or window is judged by every pane in it: one pane
-the agent did not create makes it someone else's. `pane-limit` counts a pane
+the agent did not create makes it someone else's. The options an agent set on a
+session belong to the session, and stay when the agent has gone. `pane-limit` counts a pane
 from its creation, per agent.
 
 A paste buffer belongs to the agent that wrote it. Replacing its text gives
@@ -410,8 +417,9 @@ the socket. See
 - Tools take ids, not names or tmux targets.
 - No tool attaches a person's client, and none reaches copy mode: an agent
   reaches it only through the command line (`copy-mode`, `send-keys -X`).
-  No tool reads or changes the status bar, which is drawn in clients' frames
-  only.
+  No tool reads the status bar, which is drawn in clients' frames only, or
+  sets its formats: a tool changes only what they show, such as a window's
+  name or an option of the session (`set-option`).
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

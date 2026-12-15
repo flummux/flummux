@@ -42,7 +42,8 @@ By default:
   created every pane the zoom hides, or unzoom it when they created the zoomed
   pane. They may kill or rename a session or window (`session.kill`,
   `window.kill`, `session.rename`, `window.rename`) when they created every
-  pane in it, and rearrange a window (`window.layout`) likewise. They may swap
+  pane in it, and rearrange a window (`window.layout`) or set a session's own
+  options (`session.option`) likewise. They may swap
   two panes (`pane.swap`) they both created. Making a swapped pane active, and
   rotating a window, also need `pane.focus`, which is denied.
 - Agents may list sessions, windows and panes (`server.list`): their ids, names,
@@ -82,8 +83,8 @@ By default:
   about is ended without asking, and the agent is told to call again to be
   asked. Either way what the wait had read is discarded.
 - Agents may not attach, detach or resize clients, move a person's focus
-  between panes or windows, read, change or close a pane, or kill or rename a
-  session or window holding one, they did not create, show messages on a
+  between panes or windows, read, change or close a pane, or kill, rename or
+  set an option of a session or window holding one, they did not create, show messages on a
   person's screen, or stop the server. A pane can show secrets, so reading one
   is refused like changing it.
 - Agents may write paste buffers they name, paste, change and delete the
@@ -144,7 +145,7 @@ By default:
   every dangerous kind and the own-pane kinds `pane.resize`, `pane.zoom`,
   `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
   `session.kill`, `window.kill`, `session.rename`, `window.rename`,
-  `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
+  `session.option`, `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
   `buffer.read`, or `input = "any"`)
   produces a warning each time the config is loaded, unless `warning = false`.
 
