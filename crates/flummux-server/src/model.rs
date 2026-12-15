@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -641,8 +642,18 @@ pub(crate) enum HostModesSent {
     },
 }
 
-/// How one of a client's frames lays out the window it shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Where a window's entry is drawn on a frame's status bar row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusEntry {
+    /// The columns it takes, never empty.
+    pub(crate) cols: Range<u16>,
+    /// The window it names.
+    pub(crate) window: WindowId,
+}
+
+/// How one of a client's frames lays out the window it shows, and where its
+/// status bar draws each window's entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Placement {
     /// Where the frame starts in the window, column then row.
     pub(crate) offset: (u16, u16),
@@ -652,13 +663,25 @@ pub(crate) struct Placement {
     /// composed; `None` in the placement of no frame, before the client
     /// takes its first.
     pub(crate) window: Option<WindowId>,
+    /// The window-list entries drawn on its status bar row, left to right,
+    /// less any columns a box covers; none when it has no bar or a message
+    /// covers the bar.
+    pub(crate) entries: Vec<StatusEntry>,
 }
 
 impl Placement {
     /// Whether an event placed with this frame can be hit-tested against
     /// `window`: the frame shows it, or the client has taken no frame yet.
-    pub(crate) fn places_on(self, window: WindowId) -> bool {
+    pub(crate) fn places_on(&self, window: WindowId) -> bool {
         self.window.is_none_or(|shown| shown == window)
+    }
+
+    /// The window whose entry the frame's bar draws at `col`, if any.
+    pub(crate) fn window_at(&self, col: u16) -> Option<WindowId> {
+        self.entries
+            .iter()
+            .find(|entry| entry.cols.contains(&col))
+            .map(|entry| entry.window)
     }
 }
 
@@ -667,8 +690,10 @@ impl Placement {
 /// one replaced before that never is, so a mouse event is placed as the
 /// frame taken last lays the window out, and dropped when that frame shows
 /// another window than the one on show, unless it is the release of a held
-/// button, which picks no target by where it lands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// button, which picks no target by where it lands. A placement also keeps
+/// the bar's window entries, so a press on one is resolved against the frame
+/// the client saw.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct FrameOffsets {
     /// The placement of the last frame the client took.
     taken: Placement,
@@ -682,15 +707,15 @@ impl FrameOffsets {
     /// otherwise the frame queued before it was taken.
     pub(crate) fn queue(&mut self, placement: Placement, replaced: bool) {
         if !replaced {
-            self.taken = self.queued;
+            self.taken = std::mem::take(&mut self.queued);
         }
         self.queued = placement;
     }
 
     /// The placement of the frame on the client's screen: the one queued
     /// last unless it is still `waiting` to be taken.
-    pub(crate) fn shown(self, waiting: bool) -> Placement {
-        if waiting { self.taken } else { self.queued }
+    pub(crate) fn shown(&self, waiting: bool) -> &Placement {
+        if waiting { &self.taken } else { &self.queued }
     }
 }
 
@@ -858,5 +883,40 @@ mod tests {
         };
         assert!(shown.places_on(WindowId(1)));
         assert!(!shown.places_on(WindowId(0)));
+    }
+
+    #[test]
+    fn a_placement_finds_the_window_drawn_at_a_column() {
+        assert_eq!(
+            Placement::default().window_at(5),
+            None,
+            "no frame, no entries"
+        );
+        let shown = Placement {
+            entries: vec![
+                StatusEntry {
+                    cols: 4..8,
+                    window: WindowId(0),
+                },
+                StatusEntry {
+                    cols: 9..12,
+                    window: WindowId(1),
+                },
+            ],
+            ..Placement::default()
+        };
+        let at = |col| shown.window_at(col);
+        assert_eq!(
+            [at(3), at(4), at(7), at(8), at(9), at(11), at(12)],
+            [
+                None,
+                Some(WindowId(0)),
+                Some(WindowId(0)),
+                None,
+                Some(WindowId(1)),
+                Some(WindowId(1)),
+                None
+            ]
+        );
     }
 }

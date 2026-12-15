@@ -10,7 +10,7 @@ use crate::format::{
     Budget, Context, Fields, Format, LocalTime, Span, UserOptions, Value, Variable,
 };
 use crate::job::JobStart;
-use crate::model::SessionId;
+use crate::model::{SessionId, WindowId};
 use crate::render::{Bar, BorderStyle, StatusLine};
 use crate::settings::{MAX_STATUS_COMMANDS, StatusOptions};
 
@@ -23,11 +23,20 @@ pub(crate) const STATUS_STEPS: usize = 65_536;
 /// steps.
 pub(crate) const STATUS_BYTES: usize = 262_144;
 
+/// A session's expanded status line and the window each of its entries names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionLine {
+    /// The line.
+    pub(crate) line: StatusLine,
+    /// The window of each of `line.windows`, by index.
+    pub(crate) windows: Vec<WindowId>,
+}
+
 /// What the status bar keeps between renders.
 #[derive(Debug, Default)]
 pub(super) struct StatusState {
     /// The latest line of each session with an attached client.
-    pub(super) lines: HashMap<SessionId, StatusLine>,
+    pub(super) lines: HashMap<SessionId, SessionLine>,
     /// Whether something that any line may show has changed since the
     /// lines were expanded, beyond what marks a session dirty.
     pub(super) stale: bool,
@@ -167,7 +176,7 @@ impl State {
     /// the session is gone. The expansions share [`STATUS_STEPS`] and
     /// [`STATUS_BYTES`], and a part that fails shows the error's text
     /// instead.
-    pub(crate) fn status_line(&self, session: SessionId) -> Option<StatusLine> {
+    pub(crate) fn status_line(&self, session: SessionId) -> Option<SessionLine> {
         let options = &self.config.status;
         options.position?;
         let rows = self.status_rows(session, options.fields);
@@ -200,12 +209,15 @@ impl State {
             .collect();
         let separator = part(&options.separator, &fields[current]);
         let right = part(&options.right, &fields[current]);
-        Some(StatusLine {
-            left,
-            right,
-            windows,
-            current: Some(current),
-            separator,
+        Some(SessionLine {
+            line: StatusLine {
+                left,
+                right,
+                windows,
+                current: Some(current),
+                separator,
+            },
+            windows: rows.iter().map(|row| row.window.id).collect(),
         })
     }
 
@@ -364,28 +376,34 @@ impl State {
 }
 
 /// The line of a session that has none yet.
-static NO_LINE: StatusLine = StatusLine {
-    left: Vec::new(),
-    right: Vec::new(),
+static NO_LINE: SessionLine = SessionLine {
+    line: StatusLine {
+        left: Vec::new(),
+        right: Vec::new(),
+        windows: Vec::new(),
+        current: None,
+        separator: Vec::new(),
+    },
     windows: Vec::new(),
-    current: None,
-    separator: Vec::new(),
 };
 
-/// `session`'s bar, as `options` lay it out: `None` when the bar is off,
-/// and an empty bar when the session has no line.
+/// `session`'s bar, as `options` lay it out, and the window of each of its
+/// entries: `None` when the bar is off, and an empty bar when the session has
+/// no line.
 pub(super) fn bar_of<'a>(
     status: &'a StatusState,
     options: &'a StatusOptions,
     session: SessionId,
-) -> Option<Bar<'a>> {
-    Some(Bar {
-        line: status.lines.get(&session).unwrap_or(&NO_LINE),
+) -> Option<(Bar<'a>, &'a [WindowId])> {
+    let session_line = status.lines.get(&session).unwrap_or(&NO_LINE);
+    let bar = Bar {
+        line: &session_line.line,
         style: options.style,
         left_length: options.left_length,
         right_length: options.right_length,
         position: options.position?,
-    })
+    };
+    Some((bar, &session_line.windows))
 }
 
 /// One part of a status line: `format` expanded for `row` from `style`,

@@ -2,15 +2,17 @@
 //! whose screens changed.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, WindowId,
+    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
+    WindowId,
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
     Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
     frame_with_status, overlay_float, overlay_message, overlay_message_at, overlay_pane_numbers,
-    status_cells, window_area,
+    status_row, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
@@ -234,17 +236,21 @@ fn send_frame(
     tree: Option<&Panel>,
     look: &Look,
     (numbers, picker): (&[Numbered], PickerOptions),
-    bar: Option<Bar<'_>>,
+    bar: Option<(Bar<'_>, &[WindowId])>,
 ) -> FrameDelivery {
-    let position = bar.map(|bar| bar.position);
+    let position = bar.map(|(bar, _)| bar.position);
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, window_area(client.size, position), look);
     let message = client.message.as_ref().map(|message| &message.cells[..]);
     let bar_at = bar_row(client.size, position);
-    if let (Some(bar), Some(row)) = (bar, bar_at) {
-        let cells = status_cells(&bar, client.size.cols);
-        grid = frame_with_status(grid, client.size, row, &cells);
+    let mut entries = Vec::new();
+    if let (Some((bar, windows)), Some(row)) = (bar, bar_at) {
+        let status = status_row(&bar, client.size.cols);
+        grid = frame_with_status(grid, client.size, row, &status.cells);
+        if message.is_none() {
+            entries = bar_entries(status.entries, windows);
+        }
     }
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
@@ -255,6 +261,9 @@ fn send_frame(
         (_, None) => {}
     }
     if let (None, Some(shown)) = (tree, client.floats.shown()) {
+        if let Some(covered) = bar_at.and_then(|row| shown.panel.columns_on(&grid, row)) {
+            entries = uncovered(entries, &covered);
+        }
         overlay_float(&mut grid, &shown.panel, look);
     }
     let waiting = client.tx.frame_waiting();
@@ -276,11 +285,41 @@ fn send_frame(
             offset,
             bar: bar_at,
             window: Some(shown),
+            entries,
         };
         client.offsets.queue(placement, replaced);
         client.needs_full = false;
     }
     delivery
+}
+
+/// The entries the bar shows: `columns` of each of `windows`, by index,
+/// leaving out those not shown.
+fn bar_entries(columns: Vec<Range<u16>>, windows: &[WindowId]) -> Vec<StatusEntry> {
+    columns
+        .into_iter()
+        .zip(windows)
+        .filter(|(cols, _)| !cols.is_empty())
+        .map(|(cols, &window)| StatusEntry { cols, window })
+        .collect()
+}
+
+/// The columns of `entries` left in sight once a box changes the columns
+/// `covered` of the bar: an entry covered in part keeps the columns either
+/// side.
+fn uncovered(entries: Vec<StatusEntry>, covered: &Range<u16>) -> Vec<StatusEntry> {
+    entries
+        .into_iter()
+        .flat_map(|StatusEntry { cols, window }| {
+            [
+                cols.start..cols.end.min(covered.start),
+                cols.start.max(covered.end)..cols.end,
+            ]
+            .into_iter()
+            .filter(|cols| !cols.is_empty())
+            .map(move |cols| StatusEntry { cols, window })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -290,7 +329,9 @@ mod tests {
     use flummux_protocol::Color;
 
     use crate::command::Axis;
-    use crate::model::{ClientId, PaneId, SessionId};
+    use crate::floating::tests::float;
+    use crate::model::{ClientId, PaneId, SessionId, StatusEntry};
+    use crate::outbox::OutboxReceiver;
     use crate::state::harness::{Command, Harness, WindowId, human, panned};
 
     /// Renders what changed and returns how many cells of client 1's last
@@ -380,5 +421,98 @@ mod tests {
         assert_eq!(shown.rect.size(), Size::new(80, 24));
         assert_eq!(shown.snapshot.cells[0].ch, 'z');
         assert_eq!((view.separators.len(), view.active), (0, 0));
+    }
+
+    /// Puts a box over client 1's bar, on its columns 10 to 69, and renders.
+    fn cover_the_bar(h: &mut Harness) {
+        let tall = format!("{}{}", "x".repeat(56), "\nx".repeat(21));
+        h.state.open_float(ClientId(1), float(&tall, &[], None));
+        h.state.render_dirty();
+    }
+
+    /// Client 1 viewing a session of three windows listed on its bar as
+    /// `0:w*`, `1:w` and `2:w`, with the ids of the last two.
+    fn three_listed() -> (Harness, OutboxReceiver, [WindowId; 2]) {
+        let (mut h, rx) = Harness::viewing_options(|o| {
+            o.window_status_format = "#I:w".into();
+            o.window_status_current_format = "#I:w*".into();
+        });
+        let (one, _) = h.new_window(0, false);
+        let (two, _) = h.new_window(0, false);
+        (h, rx, [one, two])
+    }
+
+    /// The window-list entries recorded with client 1's last frame.
+    fn entries(h: &Harness) -> &[StatusEntry] {
+        &h.state.clients[&ClientId(1)].offsets.shown(false).entries
+    }
+
+    #[test]
+    fn a_frame_records_where_each_window_entry_is_drawn_unless_a_message_covers_it() {
+        let (mut h, _rx, [one, two]) = three_listed();
+        h.state.render_dirty();
+        assert_eq!(
+            entries(&h),
+            [
+                StatusEntry {
+                    cols: 4..8,
+                    window: WindowId(0)
+                },
+                StatusEntry {
+                    cols: 9..12,
+                    window: one
+                },
+                StatusEntry {
+                    cols: 13..16,
+                    window: two
+                },
+            ]
+        );
+        h.show_message(1, "hi");
+        h.state.render_dirty();
+        assert_eq!(entries(&h), []);
+    }
+
+    #[test]
+    fn a_frame_records_only_the_entry_columns_a_box_leaves_in_sight() {
+        let (mut h, _rx, [one, _]) = three_listed();
+        cover_the_bar(&mut h);
+        assert_eq!(
+            entries(&h),
+            [
+                StatusEntry {
+                    cols: 4..8,
+                    window: WindowId(0)
+                },
+                StatusEntry {
+                    cols: 9..10,
+                    window: one
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn half_a_wide_character_a_box_edge_cuts_is_no_target() {
+        let (mut h, _rx) = Harness::viewing_options(|o| {
+            o.status_right = String::new();
+            o.window_status_current_format = "#I:w*".into();
+            o.window_status_format = format!("世{}世y", "x".repeat(58));
+        });
+        let (one, _) = h.new_window(0, false);
+        h.state.render_dirty();
+        let listed = entries(&h).last().map(|entry| entry.cols.clone());
+        assert_eq!(listed, Some(9..72), "the edges cut the wide characters");
+        cover_the_bar(&mut h);
+        let y = StatusEntry {
+            cols: 71..72,
+            window: one,
+        };
+        let left = entries(&h).iter().filter(|entry| entry.window == one);
+        assert!(
+            left.eq([&y]),
+            "only the y is still in sight: {:?}",
+            entries(&h)
+        );
     }
 }

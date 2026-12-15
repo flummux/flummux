@@ -20,7 +20,7 @@ fn text(spans: &[Span]) -> String {
 }
 
 fn line_of(h: &Harness) -> StatusLine {
-    h.state.status_line(SessionId(0)).unwrap()
+    h.state.status_line(SessionId(0)).unwrap().line
 }
 
 fn entries(line: &StatusLine) -> Vec<String> {
@@ -32,6 +32,16 @@ fn names(h: &Harness) -> Vec<String> {
     let mut windows: Vec<_> = h.session(0).windows.values().collect();
     windows.sort_by_key(|window| window.index);
     windows.iter().map(|window| window.name.clone()).collect()
+}
+
+#[test]
+fn the_line_names_the_window_of_each_entry() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let (one, _) = h.new_window(0, false);
+    let (two, _) = h.new_window(0, false);
+    let line = h.state.status_line(SessionId(0)).unwrap();
+    assert_eq!(line.windows, [WindowId(0), one, two]);
+    assert_eq!(line.line.windows.len(), 3);
 }
 
 #[test]
@@ -152,7 +162,7 @@ fn a_command_marks_the_bar_stale_and_a_rename_redraws_it() {
     h.state.render_dirty();
     assert!(!h.state.status.stale);
     assert_eq!(
-        entries(&h.state.status.lines[&SessionId(0)]),
+        entries(&h.state.status.lines[&SessionId(0)].line),
         ["0:renamed*"]
     );
     let sent = drain(&mut rx);
@@ -172,7 +182,10 @@ fn an_automatic_rename_on_its_deadline_redraws_the_bar() {
     h.clock.advance(RENAME_DELAY);
     h.state.rename_due();
     h.state.render_dirty();
-    assert_eq!(entries(&h.state.status.lines[&SessionId(0)]), ["0:vim*"]);
+    assert_eq!(
+        entries(&h.state.status.lines[&SessionId(0)].line),
+        ["0:vim*"]
+    );
     let sent = drain(&mut rx);
     assert!(
         sent.iter().any(|m| matches!(m, ServerMessage::Frame(_))),
@@ -192,7 +205,7 @@ fn a_program_naming_a_hidden_window_redraws_the_bar() {
     h.state.render_dirty();
     h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
     h.state.render_dirty();
-    let line = entries(&h.state.status.lines[&SessionId(0)]);
+    let line = entries(&h.state.status.lines[&SessionId(0)].line);
     assert!(line[1].starts_with("1:hidden"), "{line:?}");
     h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
     assert!(!h.state.status.stale, "the same name changes nothing");

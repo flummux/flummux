@@ -1210,6 +1210,13 @@ show asks for it (mode 1003)) and the server acts on it:
 - A left click in a pane makes it the active pane.
 - Pressing the left button on a border and dragging moves the border to follow
   the pointer. Releasing ends the drag.
+- A left click on a window's entry in the status bar's window list makes it
+  the active window. The wheel over an entry goes to the previous window (up)
+  or the next (down), by index, wrapping, as `previous-window` and
+  `next-window` do. A click or the wheel anywhere else on the bar
+  (`status-left`, `status-right`, a separator, the `<` and `>` markers) does
+  nothing and reaches no pane, and so does a click while a message covers the
+  bar.
 - A pane whose program asked for mouse reporting also receives the events
   inside it, with coordinates relative to the pane, in SGR form if the program
   asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
@@ -1500,8 +1507,10 @@ tmux. Floating boxes are centred on the whole terminal, the bar included;
 
 **Mouse.** With [`mouse = true`](#mouse) and the bar at the top, pointer
 positions are moved up a row, so clicks, drags and the wheel hit what is drawn
-under the pointer. A press, a motion or the wheel on the bar's row does
-nothing, and a press there ends any drag. A drag or a release on the bar's row
+under the pointer. A left click on a window's entry selects that window and
+the wheel over one steps to the previous or next window (see [mouse](#mouse));
+any other press, a motion, or the wheel elsewhere on the bar's row does
+nothing. A press there ends any drag. A drag or a release on the bar's row
 is acted on at the nearest window row, so a border drag or a program's grab
 ends normally.
 
@@ -1526,7 +1535,6 @@ options, and an agent's `source-file` always asks a person first (see
 - The default `status-right` shows the pane's title, in quotes, only when the
   pane's program has set one; tmux starts a title as the host name and also
   shows a marker from `window_bigger`, which flummux does not have.
-- Clicking the bar does nothing; tmux selects the window clicked.
 - Window bell and activity flags (`#`, `!`, `~`) are not built.
 
 ## Paste buffers and the clipboard
@@ -1747,7 +1755,7 @@ command line: see
 | `pane.split` | `split-window` (`splitw`), the `split-window` actions | safe: allowed (focusing also needs `pane.focus`; unzooming a pane the agent did not create also needs `pane.zoom`) | safe: allowed (same) |
 | `window.new` | `new-window` (`neww`), the `new-window` action | safe: allowed (focusing also needs `window.focus`) | safe: allowed (same) |
 | `pane.focus` | `select-pane` (`selectp`), `last-pane` (`lastp`), the `select-pane` actions, a click on a pane, a `split-window` that focuses the new pane, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
-| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses | dangerous: denied | dangerous: denied |
+| `window.focus` | `select-window` (`selectw`), `next-window` (`next`), `previous-window` (`prev`), `last-window` (`last`), the `select-window` actions, a `new-window` or `break-pane` that focuses its window, a `join-pane` that focuses, a click or the wheel on a window in the status bar | dangerous: denied | dangerous: denied |
 | `pane.resize` | `resize-pane -U\|-D\|-L\|-R` (`resizep`), the `resize-pane` direction actions, dragging a border | safe: allowed | dangerous: denied |
 | `pane.zoom` | `resize-pane -Z` (`resizep -Z`), the `resize-pane` `zoom` action, the `zoom-pane` agent tool, and a `split-window`, `resize-pane`, `kill-pane`, `break-pane` or `join-pane` that would unzoom (checked on each window it would unzoom) | judged by the panes the zoom hides or reveals, not by the pane it zooms. Zooming in: allowed when the agent created every pane the zoom hides (in a one-pane window, that pane). Zooming out: allowed when it created the zoomed pane | otherwise dangerous: denied |
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |

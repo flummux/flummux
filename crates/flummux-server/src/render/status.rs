@@ -2,6 +2,7 @@
 //! client's width, and the client's frame built around it.
 
 use std::iter::repeat;
+use std::ops::Range;
 
 use flummux_config::StatusPosition;
 use flummux_protocol::{Cell, Size};
@@ -43,12 +44,23 @@ pub(crate) struct Bar<'a> {
     pub(crate) position: StatusPosition,
 }
 
+/// The bar's row laid out at one client's width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StatusRow {
+    /// Exactly the row's width of cells.
+    pub(crate) cells: Vec<Cell>,
+    /// For each of the line's `windows`, by index, the columns of the row
+    /// its entry shows in: empty when it is not shown.
+    pub(crate) entries: Vec<Range<u16>>,
+}
+
 /// The bar's row at `cols` columns, exactly `cols` cells: the left cut to
 /// its length, the window list after it, and the right cut to its length
 /// in the columns the left leaves, ending at the last column. The left
 /// takes its columns first, then the right, and the list what is between.
-/// Every cell they leave is a space in the bar's style.
-pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
+/// Every cell they leave is a space in the bar's style. The row also says
+/// the columns each window's entry shows in.
+pub(crate) fn status_row(bar: &Bar<'_>, cols: u16) -> StatusRow {
     let line = bar.line;
     let mut row = styled_cells(&line.left, bar.left_length.min(cols));
     let rest = cols - width(&row);
@@ -64,7 +76,8 @@ pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
         .collect();
     let before = reachable_cells(&line.separator, reach, true);
     let after = reachable_cells(&line.separator, reach, false);
-    row.extend(list::list_cells(
+    let list_start = width(&row);
+    let list = list::list_cells(
         &entries,
         list::Separators {
             before: &before,
@@ -73,7 +86,13 @@ pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
         line.current,
         list_cols,
         bar.style,
-    ));
+    );
+    row.extend(list.cells);
+    let entries = list
+        .entries
+        .into_iter()
+        .map(|cols| cols.start + list_start..cols.end + list_start)
+        .collect();
     let blank = Cell {
         fg: bar.style.fg,
         bg: bar.style.bg,
@@ -82,7 +101,10 @@ pub(crate) fn status_cells(bar: &Bar<'_>, cols: u16) -> Vec<Cell> {
     };
     row.resize(usize::from(cols) - right.len(), blank);
     row.extend(right);
-    row
+    StatusRow {
+        cells: row,
+        entries,
+    }
 }
 
 /// The cells of a part of the window list that the list, `reach - 2`
@@ -246,7 +268,7 @@ mod tests {
     #[test]
     fn left_and_right_are_cut_to_their_lengths() {
         let line = line("[work] xyz", "12:00");
-        let cells = status_cells(&bar(&line, 4, 3), 20);
+        let cells = status_row(&bar(&line, 4, 3), 20).cells;
         assert_eq!(cells.len(), 20);
         assert_eq!(chars(&cells), "[wor             12:");
     }
@@ -254,7 +276,7 @@ mod tests {
     #[test]
     fn the_right_side_ends_at_the_last_column() {
         let line = line("", "ab");
-        let cells = status_cells(&bar(&line, 10, 40), 12);
+        let cells = status_row(&bar(&line, 10, 40), 12).cells;
         assert_eq!(chars(&cells), "          ab");
     }
 
@@ -264,7 +286,7 @@ mod tests {
             left: vec![span("x", BorderStyle::PLAIN)],
             ..StatusLine::default()
         };
-        let cells = status_cells(&bar(&line, 10, 40), 5);
+        let cells = status_row(&bar(&line, 10, 40), 5).cells;
         assert_eq!(cells[0].bg, Color::Default);
         for cell in &cells[1..] {
             assert_eq!((cell.ch, cell.fg, cell.bg), (' ', STYLE.fg, STYLE.bg));
@@ -280,8 +302,9 @@ mod tests {
             separator: spans(" "),
             ..StatusLine::default()
         };
-        let cells = status_cells(&bar(&line, 10, 40), 20);
-        assert_eq!(chars(&cells), "[a] 0:sh* 1:vi-     ");
+        let row = status_row(&bar(&line, 10, 40), 20);
+        assert_eq!(chars(&row.cells), "[a] 0:sh* 1:vi-     ");
+        assert_eq!(row.entries, [4..9, 10..15]);
     }
 
     #[test]
@@ -293,8 +316,10 @@ mod tests {
             current: Some(9),
             ..StatusLine::default()
         };
-        let cells = status_cells(&bar(&line, 10, 40), 15);
-        assert_eq!(chars(&cells), "[a] < 8:w 9:w R");
+        let row = status_row(&bar(&line, 10, 40), 15);
+        assert_eq!(chars(&row.cells), "[a] < 8:w 9:w R");
+        assert_eq!(row.entries[7..], [5..6, 6..10, 10..14]);
+        assert!(row.entries[..7].iter().all(Range::is_empty));
     }
 
     #[test]
@@ -305,13 +330,13 @@ mod tests {
             current: Some(0),
             ..StatusLine::default()
         };
-        let cells = status_cells(&bar(&first, 0, 0), 10);
+        let cells = status_row(&bar(&first, 0, 0), 10).cells;
         assert_eq!(chars(&cells), "[xxxxxxxx>");
         let last = StatusLine {
             current: Some(1),
             ..first.clone()
         };
-        let cells = status_cells(&bar(&last, 0, 0), 10);
+        let cells = status_row(&bar(&last, 0, 0), 10).cells;
         assert_eq!(chars(&cells), "<xxxxx]1:b");
     }
 
@@ -326,7 +351,7 @@ mod tests {
             separator: spans(&format!("({})", "-".repeat(60_000))),
             ..StatusLine::default()
         };
-        let cells = status_cells(&bar(&line, 0, 0), 10);
+        let cells = status_row(&bar(&line, 0, 0), 10).cells;
         assert_eq!(chars(&cells), "<-----)1:>");
     }
 
@@ -351,7 +376,7 @@ mod tests {
     #[test]
     fn left_has_priority_over_right() {
         let line = line("abcdefghijklmno", "0123456789");
-        let cells = status_cells(&bar(&line, 20, 40), 20);
+        let cells = status_row(&bar(&line, 20, 40), 20).cells;
         assert_eq!(chars(&cells), "abcdefghijklmno01234");
     }
 

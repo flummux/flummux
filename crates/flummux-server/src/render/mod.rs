@@ -27,7 +27,7 @@ pub(crate) use highlight::PulseOptions;
 pub(crate) use highlight::{PULSE_TICKS, Pulse};
 pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at, styled_cells};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
-pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_cells, window_area};
+pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
 pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;

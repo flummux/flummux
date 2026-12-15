@@ -7,6 +7,7 @@
 //! per client, like the key decoder's half-typed key. A gesture belongs to
 //! whoever took its press: the program, or copy mode.
 
+mod bar;
 mod select;
 
 use std::ops::Range;
@@ -93,7 +94,7 @@ fn within(rect: Rect, at: (u16, u16)) -> Option<(u16, u16)> {
 /// shown a frame laid out by `placement`: a row under a status bar at the
 /// top is a row up, the bar's own row is the window row nearest it, and
 /// the frame's offset into the window is added.
-fn on_window(placement: Placement, at: (u16, u16)) -> (u16, u16) {
+fn on_window(placement: &Placement, at: (u16, u16)) -> (u16, u16) {
     let (col, row) = at;
     let row = match placement.bar {
         Some(bar) if row == bar => bar.saturating_sub(u16::from(bar != 0)),
@@ -152,8 +153,9 @@ impl State {
     /// waited) is dropped, ends the client's run of clicks and stops the
     /// edge scroll of its selecting drag, unless it is the release of a
     /// button the client's grab belongs to: that ends the grab as usual, a
-    /// program's release placed inside its pane, as one off the pane is. A
-    /// failure is logged, as a pointer that misses has no one to tell, except a failed
+    /// program's release placed inside its pane, as one off the pane is.
+    /// A press or the wheel on the bar's row acts on the window entries of
+    /// that same frame. A failure is logged, as a pointer that misses has no one to tell, except a failed
     /// copy, which is shown on the client's message row as a failed key's is.
     /// The program that heard a press hears its release, even when its pane
     /// went into copy mode meanwhile, as long as its pane is still on show to
@@ -177,11 +179,11 @@ impl State {
                 return;
             }
         };
-        if self.on_bar(client, event, placement.bar) {
+        if self.on_bar(client, focus, event, &placement) {
             return;
         }
         let pointer = (event.col, event.row);
-        let (col, row) = on_window(placement, pointer);
+        let (col, row) = on_window(&placement, pointer);
         let event = MouseEvent { col, row, ..event };
         match event.kind {
             MouseKind::Press(button) => self.mouse_press(client, focus, event, button),
@@ -200,7 +202,7 @@ impl State {
         let Some(entry) = self.clients.get(&client) else {
             return ClientView::Current(Placement::default(), 0..0);
         };
-        let placement = entry.offsets.shown(entry.tx.frame_waiting());
+        let placement = entry.offsets.shown(entry.tx.frame_waiting()).clone();
         if !placement.places_on(window) {
             return ClientView::Stale(placement);
         }
@@ -208,30 +210,6 @@ impl State {
         let rows = entry.size.rows.saturating_sub(bar);
         let top = placement.offset.1;
         ClientView::Current(placement, top..top.saturating_add(rows))
-    }
-
-    /// Whether `event` is a press, a move or the wheel on the row `bar` of
-    /// `client`'s terminal that its frame's status bar takes, which the
-    /// window does not see (a press there also ends the grab and the run of
-    /// clicks and makes a waiting copy, as a press on nothing does, unless
-    /// the grab ignores it). A drag or a release there goes on to the
-    /// window row nearest it, so it still ends what it is part of: see
-    /// [`on_window`].
-    fn on_bar(&mut self, client: ClientId, event: MouseEvent, bar: Option<u16>) -> bool {
-        if bar != Some(event.row) {
-            return false;
-        }
-        match event.kind {
-            MouseKind::Press(button) => {
-                if !self.ignores_press(client, button) {
-                    self.copy_before_press(client, None);
-                    self.set_grab(client, None);
-                }
-                true
-            }
-            MouseKind::Drag(_) | MouseKind::Release(_) => false,
-            MouseKind::Move | MouseKind::WheelUp | MouseKind::WheelDown => true,
-        }
     }
 
     /// Whether `client`'s terminal should report all pointer motion: the
@@ -584,7 +562,11 @@ impl State {
     fn mouse_command(&mut self, client: ClientId, command: Command) -> bool {
         match self.dispatch(&Actor::Human { client }, command) {
             Ok(_) => true,
-            Err(err @ (CommandError::Denied(_) | CommandError::PaneDead(_))) => {
+            Err(
+                err @ (CommandError::Denied(_)
+                | CommandError::PaneDead(_)
+                | CommandError::WindowNotFound(_)),
+            ) => {
                 tracing::debug!(%client, "mouse action refused: {err}");
                 false
             }
