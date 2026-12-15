@@ -1,0 +1,83 @@
+//! `set-option` from a shell and from a key: whose option it sets, what the
+//! formats read back, and what it refuses.
+
+use super::scripting::{self, configured_state, one_session, printed, run, split};
+use super::wire::Wire;
+use super::*;
+use crate::testing::config_from;
+
+const TAGS: &str = "#{session_name}\t#{@picker-ephemeral}";
+
+/// The issue's use: a picker tags a session and filters on the tag.
+#[test]
+fn a_picker_tags_one_session_and_reads_the_tag_back() {
+    let mut state = one_session(Limits::default(), "a", b"");
+    scripting::new_session(&mut state, "b");
+    let tag = ["set-option", "-t", "$1", "@picker-ephemeral", "1"];
+    assert_eq!(printed(&mut state, &tag, None), "");
+    let tags = ["list-sessions", "-F", TAGS];
+    assert_eq!(printed(&mut state, &tags, None), "a\t\nb\t1\n");
+    for target in ["b", "=b"] {
+        printed(
+            &mut state,
+            &["set", "-t", target, "-u", "@picker-ephemeral"],
+            None,
+        );
+        assert_eq!(printed(&mut state, &tags, None), "a\t\nb\t\n");
+        printed(&mut state, &tag, None);
+    }
+}
+
+#[test]
+fn set_option_without_a_target_is_for_the_current_session() {
+    let mut state = one_session(Limits::default(), "a", b"");
+    scripting::new_session(&mut state, "b");
+    printed(&mut state, &["set", "@x", "1"], Some(0));
+    split(&mut state, 0);
+    let panes = ["list-panes", "-a", "-F", "#{pane_id}#{@x}"];
+    assert_eq!(printed(&mut state, &panes, None), "%01\n%21\n%1\n");
+    let windows = ["list-windows", "-a", "-F", "#{window_id}#{@x}"];
+    assert_eq!(printed(&mut state, &windows, None), "@01\n@1\n");
+    let message = ["display-message", "-p", "#S#{@x}"];
+    assert_eq!(printed(&mut state, &message, Some(0)), "a1\n");
+    assert_eq!(printed(&mut state, &message, Some(1)), "b\n");
+}
+
+#[test]
+fn an_options_value_is_escaped_and_never_expanded() {
+    let mut state = one_session(Limits::default(), "a", b"");
+    printed(&mut state, &["set", "@x", "#{pane_id}\n\x1b[31m"], None);
+    let line = ["list-sessions", "-F", "#{@x}|#{E:@x}"];
+    let text = "#{pane_id}\\012\\033[31m";
+    assert_eq!(printed(&mut state, &line, None), format!("{text}|{text}\n"));
+}
+
+#[test]
+fn set_option_names_a_missing_session() {
+    let mut state = one_session(Limits::default(), "a", b"");
+    let missing = run(&mut state, &["set", "-t", "nope", "@x", "1"], None);
+    assert_eq!(
+        missing,
+        (Some("can't find session: nope".into()), String::new())
+    );
+    let mut empty = configured_state(test_config(), Limits::default(), Foreground::default());
+    let none = run(&mut empty, &["set", "@x", "1"], None);
+    assert_eq!(none, (Some("no sessions".into()), String::new()));
+}
+
+#[test]
+fn a_key_sets_an_option_its_message_shows() {
+    let config = config_from("[bindings]\n\"T\" = \"set-option @x from-a-key\"\n");
+    let mut wire = Wire::connect(config, INPUT_BACKLOG, 2);
+    wire.request(1, new_session(true));
+    wire.state.start_queued_panes();
+    wire.queued(1);
+    wire.request(1, ClientMessage::Input(b"\x02T".to_vec()));
+    wire.queued(1);
+    wire.request(2, command(&["display-message", "[#{@x}]"], None));
+    assert!(
+        wire.shown(1)
+            .0
+            .is_some_and(|row| row.contains("[from-a-key]"))
+    );
+}

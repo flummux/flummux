@@ -16,9 +16,11 @@ use crate::command::{
 use crate::floating::tree::Collapsed;
 use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
+use crate::session_options::OptionError;
 
 mod arrange;
 mod highlight;
+mod option;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
 const DIRECTIONS: [(&str, Direction); 4] = [
@@ -113,6 +115,9 @@ pub(crate) enum CommandLineError {
         flag: &'static str,
     },
 
+    /// An option's name or value is one a session cannot be given.
+    #[error(transparent)]
+    Option(#[from] OptionError),
     /// A `-F` value is not a format the command's rows can answer.
     #[error(transparent)]
     Format(#[from] FormatError),
@@ -824,6 +829,7 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
         .iter()
         .chain(&arrange::SPECS)
         .chain(&highlight::SPECS)
+        .chain(&option::SPECS)
         .find(|spec| spec.name == name || spec.alias == Some(name.as_str()))
         .ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
     let scanned = spec.scan(args)?;
@@ -831,6 +837,13 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
         Build::Infallible(build) => Ok(build(&scanned)),
         Build::Fallible(build) => build(spec, &scanned),
     }
+}
+
+/// The words of a command line given as separate arguments, as `parse_args`
+/// takes them.
+#[cfg(test)]
+pub(super) fn words(line: &[&str]) -> Vec<String> {
+    line.iter().map(|word| (*word).to_owned()).collect()
 }
 
 #[cfg(test)]

@@ -750,6 +750,7 @@ mod kill;
 mod lifecycle;
 mod message;
 mod naming;
+mod options;
 mod paste;
 mod pending;
 mod pulse;

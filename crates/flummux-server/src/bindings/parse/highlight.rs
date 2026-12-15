@@ -33,7 +33,7 @@ fn build_highlight(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLin
 #[cfg(test)]
 mod tests {
     use super::super::super::target::PaneRef;
-    use super::super::{CommandLineError, parse_args, parse_command};
+    use super::super::{CommandLineError, parse_args, parse_command, words};
     use crate::bindings::{Binding, HighlightBinding};
     use crate::model::PaneId;
 
@@ -42,10 +42,6 @@ mod tests {
             target,
             duration_ms,
         })
-    }
-
-    fn words(line: &[&str]) -> Vec<String> {
-        line.iter().map(|word| (*word).to_owned()).collect()
     }
 
     #[test]
