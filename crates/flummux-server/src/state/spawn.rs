@@ -133,6 +133,7 @@ impl State {
             highlight: owner.map(|_| Highlight {
                 started: self.tick,
                 ticks: PULSE_TICKS,
+                expires: None,
             }),
             asked: None,
             sync_since: None,

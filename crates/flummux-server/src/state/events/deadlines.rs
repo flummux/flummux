@@ -8,9 +8,16 @@ use crate::model::{ClientEntry, ClientId, PaneId};
 use crate::state::State;
 
 impl State {
+    /// Acts on the timers the panes hold that are due: held updates and
+    /// requested highlights.
+    pub(crate) fn expire_pane_timers(&mut self) {
+        self.expire_syncs();
+        self.expire_highlights();
+    }
+
     /// Releases every held update that has lasted [`SYNC_TIMEOUT`], so its
     /// pane shows what has arrived, and has the sessions showing them redrawn.
-    pub(crate) fn expire_syncs(&mut self) {
+    fn expire_syncs(&mut self) {
         let now = self.clock.now();
         for session in self.sessions.values_mut() {
             let active = session.active;
@@ -53,17 +60,21 @@ impl State {
             .filter_map(|c| c.message.as_ref()?.expiry);
         let floats = self.clients.values().filter_map(|c| c.floats.due());
         let pickers = self.clients.values().filter_map(|c| c.picker?.until);
-        let syncs = self
+        let panes = self
             .sessions
             .values()
             .flat_map(|session| session.windows.values())
             .flat_map(|window| window.panes.values())
-            .filter_map(|pane| Some(pane.sync_since? + SYNC_TIMEOUT));
+            .flat_map(|pane| {
+                let sync = pane.sync_since.map(|since| since + SYNC_TIMEOUT);
+                let highlight = pane.asked.and_then(|mark| mark.expires);
+                sync.into_iter().chain(highlight)
+            });
         key_timers
             .chain(messages)
             .chain(floats)
             .chain(pickers)
-            .chain(syncs)
+            .chain(panes)
             .chain(self.name_deadline())
             .chain(self.mouse_deadline())
             .chain(self.pending.next_deadline())

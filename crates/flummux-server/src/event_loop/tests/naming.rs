@@ -6,9 +6,7 @@ use super::*;
 
 #[test]
 fn a_window_is_named_when_its_deadline_is_handled_and_no_deadline_is_left() {
-    let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 1);
-    wire.request(1, new_session(true));
-    wire.state.start_queued_panes();
+    let mut wire = Wire::in_session();
     wire.run_in_every_pane("vim");
     wire.state.pane_output(PANE, b"x");
     wire.state.render_dirty();

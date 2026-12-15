@@ -52,6 +52,15 @@ impl Wire {
         wire
     }
 
+    /// Client 1 alone, attached to a new session whose pane has started,
+    /// under the test config.
+    pub(super) fn in_session() -> Wire {
+        let mut wire = Wire::connect(test_config(), INPUT_BACKLOG, 1);
+        wire.request(1, new_session(true));
+        wire.state.start_queued_panes();
+        wire
+    }
+
     /// Like [`Wire::connect`], under the `[agents]` lines `agents` (none for
     /// the defaults), with the status bar off.
     pub(super) fn with_agents(agents: &str, backlog: usize, clients: u64) -> Wire {

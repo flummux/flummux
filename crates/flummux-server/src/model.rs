@@ -367,6 +367,9 @@ pub(crate) struct Highlight {
     pub(crate) started: u64,
     /// How many ticks it pulses.
     pub(crate) ticks: u64,
+    /// When it ends even if fewer ticks have passed, as ticks stop while its
+    /// window is hidden and can be dropped; `None` if only ticks end it.
+    pub(crate) expires: Option<Instant>,
 }
 
 impl Highlight {

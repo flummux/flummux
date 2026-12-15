@@ -12,7 +12,7 @@ use flummux_protocol::{DetachReason, ServerMessage, TermModes};
 use super::State;
 use crate::model::{Cause, ClientId, Focus, Highlight, HostModesSent, PaneId, SessionId, WindowId};
 use crate::outbox::{Delivery, OutboxSender};
-use crate::render::PULSE_TICKS;
+use crate::render::{PULSE_TICKS, TICK_MS};
 use crate::screen::PaneModes;
 
 mod deadlines;
@@ -270,9 +270,14 @@ impl State {
             tracing::debug!(%pane, "pulse for an unknown pane dropped");
             return;
         };
+        let expires = match cause {
+            Cause::Activity => None,
+            Cause::Asked => Some(self.clock.now() + Duration::from_millis(ticks * TICK_MS)),
+        };
         let mark = Highlight {
             started: self.tick,
             ticks,
+            expires,
         };
         if let Some(target) = self.pane_mut(pane) {
             match cause {

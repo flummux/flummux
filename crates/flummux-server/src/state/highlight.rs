@@ -7,7 +7,7 @@ use flummux_protocol::HIGHLIGHT_MS_RANGE;
 
 use super::State;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{AgentId, Cause, PaneId};
+use crate::model::{AgentId, Cause, Highlight, PaneId};
 use crate::policy::HIGHLIGHT_WINDOW;
 use crate::render::ticks_for;
 
@@ -84,6 +84,22 @@ impl State {
         }
         Ok(Outcome::PaneHighlighted)
     }
+
+    /// Ends every requested highlight whose time is up, on show or not, and
+    /// has the sessions still drawing one redrawn.
+    pub(super) fn expire_highlights(&mut self) {
+        let (now, tick) = (self.clock.now(), self.tick);
+        for session in self.sessions.values_mut() {
+            for (&id, window) in &mut session.windows {
+                for pane in window.panes.values_mut() {
+                    let due = |mark: &mut Highlight| mark.expires.is_some_and(|at| at <= now);
+                    if let Some(mark) = pane.asked.take_if(due) {
+                        session.dirty |= id == session.active && mark.running(tick);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -100,7 +116,7 @@ mod tests {
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::{CommandError, CommandKind, Outcome};
+    use crate::command::{CommandError, CommandKind, Outcome, WindowTarget};
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{Cue, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
@@ -280,6 +296,47 @@ mod tests {
         assert_eq!(h.border(P1).map(|pulse| pulse.cue), Some(Cue::Request));
         h.ticks(1);
         assert_eq!(h.border(P1), None);
+    }
+
+    /// Lets `ms` milliseconds pass with no animation tick, then ends
+    /// the highlights whose time is up.
+    fn pass(h: &mut Harness, ms: u64) {
+        h.clock.advance(Duration::from_millis(ms));
+        h.state.expire_highlights();
+    }
+
+    #[test]
+    fn a_request_in_a_hidden_window_ends_on_time() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.new_window(0, true);
+        let due = h.clock.now() + Duration::from_secs(3);
+        h.run(human(1), highlight(P0, None)).unwrap();
+        assert!(!h.state.is_animating());
+        assert_eq!(h.state.next_deadline(), Some(due));
+        h.take_dirty(0);
+        pass(&mut h, 3_000);
+        assert!(!h.take_dirty(0), "ending a hidden highlight draws nothing");
+        assert_eq!(h.state.next_deadline(), None);
+        let back = Command::SelectWindow {
+            session: SessionId(0),
+            target: WindowTarget::Last,
+        };
+        h.run(human(1), back).unwrap();
+        h.assert_unmarked(P0);
+    }
+
+    #[test]
+    fn a_request_on_show_ends_by_its_own_time_without_ticks() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.run(human(1), highlight(P1, Some(500))).unwrap();
+        pass(&mut h, 400);
+        h.run(human(1), highlight(P1, Some(500))).unwrap();
+        pass(&mut h, 499);
+        assert_eq!(h.border(P1).map(|pulse| pulse.cue), Some(Cue::Request));
+        h.take_dirty(0);
+        pass(&mut h, 1);
+        assert!(h.take_dirty(0), "its end is drawn");
+        h.assert_unmarked(P1);
     }
 
     #[test]

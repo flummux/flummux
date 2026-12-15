@@ -1271,8 +1271,11 @@ killing a session.
   targets a client, not a pane, and is not harmless on the agent's own pane.
   The duration is 100 ms to 10 s (long enough to find a pane), and every
   request runs at least two ticks, because a tick already queued when it
-  arrives can use one up before the first frame. With the bound of 5 per 60 s, one agent can
-  never keep a border pulsing, as 5 x 10 s leaves 10 s of every minute quiet.
+  arrives can use one up before the first frame. It also ends by the clock,
+  because ticks stop while its window is hidden and can be dropped: without
+  that it would appear long after its time, when the window is next shown.
+  With the bound of 5 per 60 s, one agent can never keep a border pulsing, as
+  5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
   typing pulse does, because extending would let repeated calls build an
   arbitrarily long highlight. The caller never picks the effects:
