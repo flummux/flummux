@@ -98,6 +98,10 @@ pub(crate) struct CopyOptions {
 pub(crate) struct PaneDefaults {
     /// The program and arguments of a pane that names no command.
     pub(crate) command: Vec<String>,
+    /// The argv[0] of the default command's program: `-` and the shell's
+    /// file name while `default-command` is empty (a login shell, as tmux
+    /// starts it), else `None`.
+    pub(crate) arg0: Option<String>,
     /// The shell that runs a command given as one line (`default-shell`,
     /// else `$SHELL`, else `/bin/sh`).
     pub(crate) shell: String,
@@ -404,6 +408,15 @@ fn copy_options(options: &flummux_config::Options) -> Result<CopyOptions, Settin
     })
 }
 
+/// The argv[0] that makes `shell` a login shell, as tmux and `login(1)` give
+/// it: `-` and the shell's file name, or the whole string when it has none.
+fn login_name(shell: &str) -> String {
+    let name = std::path::Path::new(shell)
+        .file_name()
+        .map_or_else(|| shell.into(), |name| name.to_string_lossy());
+    format!("-{name}")
+}
+
 /// The command and `TERM` new panes get, and whether they stay once their
 /// process exits.
 fn pane_defaults(
@@ -424,17 +437,21 @@ fn pane_defaults(
     .find(|shell| !shell.is_empty())
     .unwrap_or(FALLBACK_SHELL)
     .to_owned();
-    let command = if options.default_command.is_empty() {
-        vec![shell.clone()]
+    let (command, arg0) = if options.default_command.is_empty() {
+        (vec![shell.clone()], Some(login_name(&shell)))
     } else {
-        vec![
-            shell.clone(),
-            "-c".to_owned(),
-            options.default_command.clone(),
-        ]
+        (
+            vec![
+                shell.clone(),
+                "-c".to_owned(),
+                options.default_command.clone(),
+            ],
+            None,
+        )
     };
     Ok(PaneDefaults {
         command,
+        arg0,
         shell,
         term: options.default_terminal.clone(),
         history: usize::try_from(options.history_limit).unwrap_or(usize::MAX),
@@ -478,11 +495,42 @@ mod tests {
         ServerConfig::resolve(&config, Some("/bin/sh"))
     }
 
-    fn command(shell_env: Option<&str>, edit: impl FnOnce(&mut Options)) -> Vec<String> {
+    fn panes(shell_env: Option<&str>, edit: impl FnOnce(&mut Options)) -> PaneDefaults {
         let mut config = Config::default();
         edit(&mut config.options);
-        let resolved = ServerConfig::resolve(&config, shell_env).unwrap();
-        resolved.panes.command
+        ServerConfig::resolve(&config, shell_env).unwrap().panes
+    }
+
+    fn command(shell_env: Option<&str>, edit: impl FnOnce(&mut Options)) -> Vec<String> {
+        panes(shell_env, edit).command
+    }
+
+    #[test]
+    fn the_default_shell_starts_as_a_login_shell() {
+        let arg0 = |env, edit: Edit| panes(env, edit).arg0;
+        assert_eq!(arg0(Some("/bin/zsh"), |_| ()).as_deref(), Some("-zsh"));
+        assert_eq!(arg0(None, |_| ()).as_deref(), Some("-sh"));
+        assert_eq!(
+            arg0(Some("/bin/zsh"), |o| o.default_shell = "fish".into()).as_deref(),
+            Some("-fish")
+        );
+        assert_eq!(
+            arg0(Some("/bin/zsh"), |o| o.default_shell =
+                "/usr/local/bin/bash".into())
+            .as_deref(),
+            Some("-bash")
+        );
+        assert_eq!(
+            arg0(Some("/bin/zsh"), |o| o.default_command = "htop".into()),
+            None
+        );
+    }
+
+    #[test]
+    fn login_name_follows_tmux() {
+        assert_eq!(login_name("/bin/zsh"), "-zsh");
+        assert_eq!(login_name("zsh"), "-zsh");
+        assert_eq!(login_name("/"), "-/");
     }
 
     #[test]

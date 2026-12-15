@@ -19,6 +19,7 @@ const GUARD: Duration = Duration::from_secs(10);
 fn command(argv: &[&str]) -> PtyCommand {
     PtyCommand {
         argv: argv.iter().map(OsString::from).collect(),
+        arg0: None,
         cwd: None,
         env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         clear_env: true,
@@ -68,14 +69,38 @@ async fn wait(child: &mut Child) -> ExitStatus {
 
 /// Runs a command to completion, returning its output once it has exited.
 async fn run(argv: &[&str]) -> String {
-    let (mut reader, _writer, mut child) = start(argv);
+    run_command(&command(argv)).await
+}
+
+/// Runs a built command to completion, returning its output.
+async fn run_command(cmd: &PtyCommand) -> String {
+    let (pty, mut child) = spawn(cmd, SIZE).expect("spawn succeeds");
+    let (mut reader, _writer) = pty.split();
     let out = read_all(&mut reader).await;
+    let argv = &cmd.argv;
     assert!(wait(&mut child).await.success(), "{argv:?} failed: {out}");
     out
 }
 
 async fn run_sh(script: &str) -> String {
     run(&["/bin/sh", "-c", script]).await
+}
+
+/// Prints the shell's `$0`, which `sh -c` takes from argv[0].
+const PRINT_ARGV0: &str = r#"printf '[%s]' "$0""#;
+
+#[tokio::test]
+async fn arg0_is_the_name_the_child_sees() {
+    let mut cmd = command(&["/bin/sh", "-c", PRINT_ARGV0]);
+    cmd.arg0 = Some("fx-arg0".into());
+    let out = run_command(&cmd).await;
+    assert!(out.contains("[fx-arg0]"), "{out}");
+}
+
+#[tokio::test]
+async fn without_arg0_the_child_sees_its_program() {
+    let out = run_sh(PRINT_ARGV0).await;
+    assert!(out.contains("[/bin/sh]"), "{out}");
 }
 
 #[tokio::test]

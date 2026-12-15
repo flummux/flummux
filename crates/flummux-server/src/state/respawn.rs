@@ -15,7 +15,8 @@ use crate::screen::new_screen;
 
 impl State {
     /// Starts a new process in `pane`: `command` in `cwd`, each the pane's
-    /// last when `None`. A pane kept dead gets it at once. A pane whose
+    /// last when `None`; the pane's last command runs with the argv[0] it had, a
+    /// given one with its own. A pane kept dead gets it at once. A pane whose
     /// process runs gets it only with `kill`: its process is then hung up,
     /// as when a pane closes, and the new one starts once it has exited.
     ///
@@ -38,8 +39,13 @@ impl State {
         let found = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
+        let (argv, name) = match command {
+            Some(argv) => (argv, None),
+            None => (found.launch.argv.clone(), found.launch.arg0.clone()),
+        };
         let launch = Launched {
-            argv: command.unwrap_or_else(|| found.launch.argv.clone()),
+            argv,
+            arg0: name,
             cwd: cwd.or_else(|| found.launch.cwd.clone()),
         };
         if launch.argv.is_empty() {
@@ -91,7 +97,7 @@ impl State {
         for client in in_pane {
             self.end_gesture(client);
         }
-        let spec = self.spawn_spec(pane, launch.argv.clone(), launch.cwd.clone());
+        let spec = self.spawn_spec(pane, &launch);
         let (backlog, history) = (self.input_backlog, self.config.panes.history);
         let Ok((session, found)) = self.pane_in_session_mut(pane) else {
             return;
@@ -237,6 +243,47 @@ mod tests {
         assert!(spec.env.contains(&("FLUMMUX_PANE".into(), "%0".into())));
         assert!(blank(&h, 0), "a fresh screen, without the dead line");
         assert_runs(&h, 0);
+    }
+
+    #[test]
+    fn a_login_shell_respawns_as_one() {
+        let (mut h, _rx) = dead_p0();
+        assert!(h.run(human(1), respawn(P0, false)).is_ok());
+        assert_eq!(h.last_spawn().1.arg0.as_deref(), Some("-sh"));
+        assert_eq!(h.pane(0).program, "sh");
+    }
+
+    #[test]
+    fn a_given_command_respawns_without_a_login_name() {
+        let (mut h, _rx) = dead_p0();
+        let given = Command::RespawnPane {
+            pane: P0,
+            kill: false,
+            command: Some(vec!["/bin/sh".to_owned()]),
+            cwd: None,
+        };
+        assert!(h.run(human(1), given).is_ok());
+        assert_eq!(h.last_spawn().1.arg0, None);
+        h.state.process_exited(P0, PaneExit::Status(0));
+        assert!(h.run(human(1), respawn(P0, false)).is_ok());
+        assert_eq!(
+            h.last_spawn().1.arg0,
+            None,
+            "a plain respawn runs it as it ran"
+        );
+    }
+
+    #[test]
+    fn a_respawn_keeps_its_own_login_name_across_a_reload() {
+        let (mut h, _rx) = dead_p0();
+        h.state.config.panes.command = vec!["/bin/zsh".to_owned()];
+        h.state.config.panes.arg0 = Some("-zsh".to_owned());
+        assert!(h.run(human(1), respawn(P0, false)).is_ok());
+        let (_, spec, _) = h.last_spawn();
+        assert_eq!(
+            (spec.argv, spec.arg0),
+            (vec!["/bin/sh".to_owned()], Some("-sh".to_owned()))
+        );
     }
 
     #[test]

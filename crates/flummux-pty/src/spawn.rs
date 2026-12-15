@@ -60,6 +60,9 @@ pub(crate) fn spawn_on(
     if cmd.clear_env {
         command.env_clear();
     }
+    if let Some(arg0) = &cmd.arg0 {
+        command.arg0(arg0);
+    }
     command.envs(cmd.env.iter().map(|(key, value)| (key, value)));
     if let Some(cwd) = &cmd.cwd {
         command.current_dir(cwd);

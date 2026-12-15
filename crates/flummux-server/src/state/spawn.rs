@@ -100,14 +100,21 @@ impl State {
         size: Size,
     ) -> Result<Pane, CommandError> {
         let id = self.next_pane_id();
-        let argv = command.unwrap_or_else(|| self.config.panes.command.clone());
-        let spec = self.spawn_spec(id, argv, cwd);
-        spec.check()?;
-        let program = program_name(&spec.argv[0]);
-        let launch = Launched {
-            argv: spec.argv.clone(),
-            cwd: spec.cwd.clone(),
+        let (argv, name) = match command {
+            Some(argv) => (argv, None),
+            None => (
+                self.config.panes.command.clone(),
+                self.config.panes.arg0.clone(),
+            ),
         };
+        let launch = Launched {
+            argv,
+            arg0: name,
+            cwd,
+        };
+        let spec = self.spawn_spec(id, &launch);
+        spec.check()?;
+        let program = program_name(&launch.argv[0]);
         self.next_pane += 1;
         let (handle, io) = PaneHandle::starting(size, self.input_backlog);
         let start = PaneStart { pane: id, spec, io };
@@ -136,18 +143,18 @@ impl State {
         })
     }
 
-    /// What starts `argv` in `cwd` for pane `id`: with the environment every
-    /// pane gets, its `TERM` and its `FLUMMUX_PANE`.
-    pub(super) fn spawn_spec(
-        &self,
-        id: PaneId,
-        argv: Vec<String>,
-        cwd: Option<PathBuf>,
-    ) -> SpawnSpec {
+    /// What starts `launch` for pane `id`: with the environment every pane
+    /// gets, its `TERM` and its `FLUMMUX_PANE`.
+    pub(super) fn spawn_spec(&self, id: PaneId, launch: &Launched) -> SpawnSpec {
         let mut env = self.pane_env.clone();
         env.push(("TERM".to_owned(), self.config.panes.term.clone()));
         env.push(("FLUMMUX_PANE".to_owned(), id.to_string()));
-        SpawnSpec { argv, cwd, env }
+        SpawnSpec {
+            argv: launch.argv.clone(),
+            arg0: launch.arg0.clone(),
+            cwd: launch.cwd.clone(),
+            env,
+        }
     }
 
     /// Handles how `pane`'s start went. A started process gets its probe
@@ -308,6 +315,40 @@ mod tests {
     };
     use super::*;
     use crate::command::{Axis, CommandKind, Direction, Outcome};
+
+    #[test]
+    fn a_pane_of_the_default_command_starts_a_login_shell() {
+        let mut h = Harness::with_session();
+        let (_, spec, _) = h.last_spawn();
+        assert_eq!(spec.argv, ["/bin/sh"]);
+        assert_eq!(spec.arg0.as_deref(), Some("-sh"));
+        assert_eq!(h.pane(0).program, "sh", "the name keeps no dash");
+        h.split(0, Axis::LeftRight, false);
+        assert_eq!(h.last_spawn().1.arg0.as_deref(), Some("-sh"), "a split too");
+    }
+
+    #[test]
+    fn a_named_command_keeps_its_own_argv0() {
+        let mut h = Harness::with_session();
+        let named = Command::SplitPane {
+            pane: P0,
+            axis: Axis::LeftRight,
+            command: Some(vec!["/bin/sh".to_owned()]),
+            cwd: None,
+            focus: false,
+        };
+        assert!(h.run(human(0), named).is_ok());
+        assert_eq!(h.last_spawn().1.arg0, None);
+    }
+
+    #[test]
+    fn a_default_command_line_is_not_a_login_shell() {
+        let mut h = Harness::with_options(|o| o.default_command = "htop".into());
+        h.create(None);
+        let (_, spec, _) = h.last_spawn();
+        assert_eq!(spec.argv, ["/bin/sh", "-c", "htop"]);
+        assert_eq!(spec.arg0, None);
+    }
 
     #[test]
     fn new_session_spawns_default_command_with_pane_env() {
