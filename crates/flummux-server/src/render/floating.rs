@@ -1,6 +1,8 @@
 //! Floating boxes: text laid out for a client's size and drawn over its
 //! composed grid.
 
+use std::ops::Range;
+
 use flummux_protocol::{Attrs, Cell, CellWidth, Size};
 
 use super::Grid;
@@ -136,10 +138,17 @@ impl Panel {
 
     /// Whether the panel fits a grid of `size`, so that
     /// [`overlay_float`] draws it.
-    pub(crate) fn fits(&self, size: Size) -> bool {
+    fn fits(&self, size: Size) -> bool {
         let rect = self.rect;
         usize::from(rect.col) + usize::from(rect.cols) <= usize::from(size.cols)
             && usize::from(rect.row) + usize::from(rect.rows) <= usize::from(size.rows)
+    }
+
+    /// The columns of `row` that [`overlay_float`] changes when it draws the
+    /// panel over `grid`; `None` if it leaves the row alone.
+    pub(crate) fn columns_on(&self, grid: &Grid, row: u16) -> Option<Range<u16>> {
+        let rows = self.rect.row..self.rect.row.saturating_add(self.rect.rows);
+        (self.fits(grid.size) && rows.contains(&row)).then(|| changed_columns(grid, self.rect, row))
     }
 
     /// The columns and rows inside the frame and its blanks that the body
@@ -185,7 +194,7 @@ pub(crate) fn overlay_float(grid: &mut Grid, panel: &Panel, look: &Look) {
     let rect = panel.rect;
     let fits = panel.fits(grid.size);
     if fits {
-        clear_edges(grid, rect);
+        clear_beneath(grid, rect);
         draw_frame(grid, rect, look);
         draw_label(grid, rect, 0, &panel.title, look.active_border, Attrs::BOLD);
         let bottom = usize::from(rect.rows) - 1;
@@ -213,23 +222,26 @@ fn index(grid: &Grid, row: usize, col: usize) -> usize {
     row * usize::from(grid.size.cols) + col
 }
 
-/// Blanks the half of a wide character that the box's edges would leave
-/// alone: a `Wide` cell just left of the box, a `WideSpacer` just right.
-fn clear_edges(grid: &mut Grid, rect: Rect) {
-    let left = usize::from(rect.col);
-    let right = left + usize::from(rect.cols);
-    for row in usize::from(rect.row)..usize::from(rect.row) + usize::from(rect.rows) {
-        if let Some(col) = left.checked_sub(1) {
-            let i = index(grid, row, col);
-            if grid.cells[i].width == CellWidth::Wide {
-                grid.cells[i] = Cell::blank();
-            }
-        }
-        if right < usize::from(grid.size.cols) {
-            let i = index(grid, row, right);
-            if grid.cells[i].width == CellWidth::WideSpacer {
-                grid.cells[i] = Cell::blank();
-            }
+/// The columns of `row` that drawing a box at `rect` changes: its own, and
+/// the half of a wide character its edge would leave alone, a `Wide` cell
+/// just left of the box or a `WideSpacer` just right.
+fn changed_columns(grid: &Grid, rect: Rect, row: u16) -> Range<u16> {
+    let (left, right) = (rect.col, rect.col.saturating_add(rect.cols));
+    let holds = |col: u16, width: CellWidth| {
+        grid.cells[index(grid, usize::from(row), usize::from(col))].width == width
+    };
+    let cut_left = left > 0 && holds(left - 1, CellWidth::Wide);
+    let cut_right = right < grid.size.cols && holds(right, CellWidth::WideSpacer);
+    left - u16::from(cut_left)..right + u16::from(cut_right)
+}
+
+/// Blanks what is beneath the box, with the halves of wide characters its
+/// edges cut.
+fn clear_beneath(grid: &mut Grid, rect: Rect) {
+    for row in rect.row..rect.row.saturating_add(rect.rows) {
+        for col in changed_columns(grid, rect, row) {
+            let i = index(grid, usize::from(row), usize::from(col));
+            grid.cells[i] = Cell::blank();
         }
     }
 }

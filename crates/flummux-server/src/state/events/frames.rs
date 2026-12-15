@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::layout::Rect;
 use crate::model::{
     ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
     WindowId,
@@ -262,10 +261,10 @@ fn send_frame(
         (_, None) => {}
     }
     if let (None, Some(shown)) = (tree, client.floats.shown()) {
-        overlay_float(&mut grid, &shown.panel, look);
-        if let Some(row) = bar_at.filter(|_| shown.panel.fits(grid.size)) {
-            entries = uncovered(entries, shown.panel.rect, row);
+        if let Some(covered) = bar_at.and_then(|row| shown.panel.columns_on(&grid, row)) {
+            entries = uncovered(entries, &covered);
         }
+        overlay_float(&mut grid, &shown.panel, look);
     }
     let waiting = client.tx.frame_waiting();
     if waiting {
@@ -305,20 +304,16 @@ fn bar_entries(columns: Vec<Range<u16>>, windows: &[WindowId]) -> Vec<StatusEntr
         .collect()
 }
 
-/// The columns of `entries`, on the bar at `row`, that a box drawn at
-/// `rect` leaves in sight: an entry the box covers in part keeps the columns
-/// either side of it.
-fn uncovered(entries: Vec<StatusEntry>, rect: Rect, row: u16) -> Vec<StatusEntry> {
-    if !(rect.row..rect.row.saturating_add(rect.rows)).contains(&row) {
-        return entries;
-    }
-    let (left, right) = (rect.col, rect.col.saturating_add(rect.cols));
+/// The columns of `entries` left in sight once a box changes the columns
+/// `covered` of the bar: an entry covered in part keeps the columns either
+/// side.
+fn uncovered(entries: Vec<StatusEntry>, covered: &Range<u16>) -> Vec<StatusEntry> {
     entries
         .into_iter()
         .flat_map(|StatusEntry { cols, window }| {
             [
-                cols.start..cols.end.min(left),
-                cols.start.max(right)..cols.end,
+                cols.start..cols.end.min(covered.start),
+                cols.start.max(covered.end)..cols.end,
             ]
             .into_iter()
             .filter(|cols| !cols.is_empty())
@@ -428,6 +423,13 @@ mod tests {
         assert_eq!((view.separators.len(), view.active), (0, 0));
     }
 
+    /// Puts a box over client 1's bar, on its columns 10 to 69, and renders.
+    fn cover_the_bar(h: &mut Harness) {
+        let tall = format!("{}{}", "x".repeat(56), "\nx".repeat(21));
+        h.state.open_float(ClientId(1), float(&tall, &[], None));
+        h.state.render_dirty();
+    }
+
     /// Client 1 viewing a session of three windows listed on its bar as
     /// `0:w*`, `1:w` and `2:w`, with the ids of the last two.
     fn three_listed() -> (Harness, OutboxReceiver, [WindowId; 2]) {
@@ -474,9 +476,7 @@ mod tests {
     #[test]
     fn a_frame_records_only_the_entry_columns_a_box_leaves_in_sight() {
         let (mut h, _rx, [one, _]) = three_listed();
-        let tall = format!("{}{}", "x".repeat(56), "\nx".repeat(21));
-        h.state.open_float(ClientId(1), float(&tall, &[], None));
-        h.state.render_dirty();
+        cover_the_bar(&mut h);
         assert_eq!(
             entries(&h),
             [
@@ -489,6 +489,30 @@ mod tests {
                     window: one
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn half_a_wide_character_a_box_edge_cuts_is_no_target() {
+        let (mut h, _rx) = Harness::viewing_options(|o| {
+            o.status_right = String::new();
+            o.window_status_current_format = "#I:w*".into();
+            o.window_status_format = format!("世{}世y", "x".repeat(58));
+        });
+        let (one, _) = h.new_window(0, false);
+        h.state.render_dirty();
+        let listed = entries(&h).last().map(|entry| entry.cols.clone());
+        assert_eq!(listed, Some(9..72), "the edges cut the wide characters");
+        cover_the_bar(&mut h);
+        let y = StatusEntry {
+            cols: 71..72,
+            window: one,
+        };
+        let left = entries(&h).iter().filter(|entry| entry.window == one);
+        assert!(
+            left.eq([&y]),
+            "only the y is still in sight: {:?}",
+            entries(&h)
         );
     }
 }
