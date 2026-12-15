@@ -155,3 +155,28 @@ async fn a_status_command_runs_off_the_server() {
 async fn the_bar_shows_the_local_time_it_reads() {
     bar_shows("sc", "[%Z%z]", &[("TZ", "FLX-3")], "FLX+0300").await;
 }
+
+#[tokio::test]
+async fn switch_client_in_a_pane_moves_the_client_watching_it() {
+    let h = Harness::new("sw");
+    h.new_detached_session("here", READY_THEN_CAT).await;
+    h.new_detached_session("there", "printf ARRIVED; exec cat")
+        .await;
+    let mut term = h.run_held(&["attach-session", "-t", "here"]);
+    term.read_until("READY").await;
+
+    let (status, stderr) = h
+        .run_in_pane_env(&["switch-client", "-t", "there"], Some("%0"))
+        .await;
+    assert!(status.success() && stderr.is_empty(), "{status}: {stderr}");
+    term.read_until("ARRIVED").await;
+    let attached = h
+        .script_ok(&["list-sessions", "-F", "#{session_name} #{session_attached}"])
+        .await;
+    assert_eq!(attached, "here 0\nthere 1\n");
+
+    term.write(DETACH).await;
+    term.release_after("[detached (from session ").await;
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}

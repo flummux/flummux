@@ -473,7 +473,7 @@ a command line:
 | `list-panes [-a] [-s] [-F FORMAT] [-t WINDOW]` (`lsp`) | Print a line for each pane of `WINDOW`, or of the current window, in layout order. `-s` lists every pane of the window's session, `-a` every pane. `-a` cannot be combined with `-s` or `-t` |
 | `has-session [-t SESSION]` (`has`) | Succeed if `SESSION`, or the current session, exists; else fail with `can't find session: SESSION`. Prints nothing |
 | `capture-pane -p [-e] [-S START] [-E END] [-t PANE]` (`capturep`) | Print the text of lines of `PANE`, or of the active pane: see [Capturing a pane](#capturing-a-pane). `-p` is required: flummux cannot capture into a paste buffer yet |
-| `switch-client -T TABLE` (`switchc`) | Look up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). `-T` is required. Only for keys: it is refused from the command line. Unbound by default |
+| `switch-client -t SESSION \| -T TABLE` (`switchc`) | `-t` shows `SESSION` (see [Targets](#targets)) on the client instead of the session it shows, as choosing it in `choose-tree` does; from the command line it moves the client "The command line" describes. `-T` looks up the client's next key in `TABLE`: `prefix`, `root` or a `[key-tables]` table, as described in [Key tables](#key-tables). One of the two is required, and they cannot be combined. Only `-T` is for keys only: it is refused from the command line. Unbound by default |
 | `set-buffer [-aw] [-b NAME] DATA` (`setb`) | Write `DATA` to the paste buffer `NAME`, or to a new automatic buffer: see [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard). `-a` appends instead, without `-b` to the newest automatic buffer. `-w` also sends the buffer's text to the host terminal's clipboard. Empty `DATA` changes nothing. `set-buffer -n NEW [-b NAME]` renames `NAME`, or the newest automatic buffer, to `NEW`, replacing any buffer already called `NEW`; `-n` cannot be combined with `DATA`, `-a` or `-w` |
 | `delete-buffer [-b NAME]` (`deleteb`) | Delete the paste buffer `NAME`, or the newest automatic buffer |
 | `list-buffers` (`lsb`) | Print a line for each paste buffer, newest first: `NAME: SIZE bytes: "SAMPLE"`, where `SAMPLE` is its first 50 characters, escaped as a listing's values are (see [Formats](#formats)). `-F` is not supported yet |
@@ -1846,7 +1846,7 @@ command line: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command, `switch-client -t` (`switchc`), choosing a session in `choose-tree` | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
@@ -2018,10 +2018,16 @@ any, to stdout, then exits 0 or 1 with any error on stderr. A warning, such as o
 change the exit status. A reader that stops
 early (`| head`) is not an error. Inside a pane it finds the server through
 `$FLUMMUX` and the pane through `$FLUMMUX_PANE`; there is no auto-start.
-`detach-client`, `send-prefix` and `switch-client` are refused. `display-message` and `choose-tree` show on the
+`detach-client`, `send-prefix` and `switch-client -T` are refused. `display-message` and `choose-tree` show on the
 attached client of the target session with the highest id (the session of
 `display-message`'s `-t` pane, if it has one), and are an error, `no client
-attached`, if none is attached. `flummux kill-server` stops the server even when it has no
+attached`, if none is attached. `switch-client -t` moves the attached client
+with the highest id of the session the command runs in (the session of
+`$FLUMMUX_PANE`, else the most recently used one), whichever session `-t`
+names, and fails with `no client attached` if that session has none. The
+highest id is the client that connected last, so with several clients on one
+session it may not be the terminal the command was typed in; a key bound to
+`switch-client -t` always moves the client that pressed it. `flummux kill-server` stops the server even when it has no
 session, and exits 0 once the server has answered.
 
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
