@@ -151,6 +151,12 @@ mod tests {
             assert_eq!(self.typed(to), [IN.to_vec()]);
         }
 
+        /// Client 1's terminal loses focus, and `%0` is told.
+        fn lose_host_focus(&mut self) {
+            self.state.host_focus(CLIENT, false);
+            assert_eq!(self.typed(0), [OUT.to_vec()]);
+        }
+
         fn select(&mut self, pane: crate::model::PaneId) {
             let select = Command::SelectPane {
                 window: WindowId(0),
@@ -165,8 +171,7 @@ mod tests {
     fn host_focus_in_reaches_active_pane_that_asked() {
         let (mut h, _rx) = viewing(true);
         h.state.pane_output(P0, WANTS_FOCUS);
-        h.state.host_focus(CLIENT, false);
-        assert_eq!(h.typed(0), [OUT.to_vec()]);
+        h.lose_host_focus();
         h.state.host_focus(CLIENT, true);
         assert_eq!(h.typed(0), [IN.to_vec()]);
         assert_eq!(h.typed(1), nothing());
@@ -238,11 +243,22 @@ mod tests {
         (h, rx)
     }
 
+    /// `detached()` with client 1 attached to `a`, and a session `b` whose `%1`
+    /// asked for focus reports too.
+    fn attached_to_a_beside_b() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = detached();
+        h.create(Some("b"));
+        h.state.pane_output(P1, WANTS_FOCUS);
+        h.attach(1, Some("a")).unwrap();
+        h.requests(0);
+        h.requests(1);
+        (h, rx)
+    }
+
     #[test]
     fn host_focus_out_silences_pane_switches_until_focus_returns() {
         let (mut h, _rx) = viewing_with_both_wanting_focus();
-        h.state.host_focus(CLIENT, false);
-        assert_eq!(h.typed(0), [OUT.to_vec()]);
+        h.lose_host_focus();
         h.select(P1);
         assert_eq!((h.typed(0), h.typed(1)), (nothing(), nothing()));
         h.state.host_focus(CLIENT, true);
@@ -260,25 +276,15 @@ mod tests {
 
     #[test]
     fn moving_between_sessions_tells_both_panes() {
-        let (mut h, _rx) = detached();
-        h.create(Some("b"));
-        h.state.pane_output(P1, WANTS_FOCUS);
-        h.attach(1, Some("a")).unwrap();
-        h.requests(0);
-        h.requests(1);
+        let (mut h, _rx) = attached_to_a_beside_b();
         h.attach(1, Some("b")).unwrap();
         h.assert_moved(0, 1);
     }
 
     #[test]
     fn moving_a_terminal_without_focus_tells_neither_pane() {
-        let (mut h, _rx) = detached();
-        h.create(Some("b"));
-        h.state.pane_output(P1, WANTS_FOCUS);
-        h.attach(1, Some("a")).unwrap();
-        h.state.host_focus(CLIENT, false);
-        h.requests(0);
-        h.requests(1);
+        let (mut h, _rx) = attached_to_a_beside_b();
+        h.lose_host_focus();
         h.attach(1, Some("b")).unwrap();
         assert_eq!(h.typed(0), nothing());
         assert_eq!(h.typed(1), nothing());
@@ -309,8 +315,7 @@ mod tests {
         h.print_lines(0, 60);
         h.run(human(1), Command::ScrollPane { pane: P0, lines: 5 })
             .unwrap();
-        h.state.host_focus(CLIENT, false);
-        assert_eq!(h.typed(0), [OUT.to_vec()]);
+        h.lose_host_focus();
         assert_eq!(h.pane(0).screen.scroll_position().0, 5);
     }
 
