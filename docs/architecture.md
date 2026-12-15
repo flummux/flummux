@@ -1269,8 +1269,9 @@ killing a session.
   screen, which is theirs to grant, while on the agent's own pane it can
   already pulse the border by typing. It is not `client.message`, which
   targets a client, not a pane, and is not harmless on the agent's own pane.
-  The duration is 100 ms (one tick, anything shorter draws nothing) to 10 s
-  (long enough to find a pane): with the bound of 5 per 60 s, one agent can
+  The duration is 100 ms to 10 s (long enough to find a pane), and every
+  request runs at least two ticks, because a tick already queued when it
+  arrives can use one up before the first frame. With the bound of 5 per 60 s, one agent can
   never keep a border pulsing, as 5 x 10 s leaves 10 s of every minute quiet.
   A second highlight restarts the pulse with its own duration, as a second
   typing pulse does, because extending would let repeated calls build an

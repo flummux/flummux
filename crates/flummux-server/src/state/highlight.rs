@@ -14,6 +14,11 @@ use crate::render::ticks_for;
 /// How long a highlight pulses when it names no time, in milliseconds.
 pub(crate) const DEFAULT_HIGHLIGHT_MS: u32 = 3_000;
 
+/// The fewest ticks a requested highlight runs. A tick already queued when
+/// the request arrives can pass before the first frame, so one tick alone
+/// might never be drawn.
+const MIN_HIGHLIGHT_TICKS: u64 = 2;
+
 /// When each agent started the highlights that still count against its
 /// limit; at most [`HIGHLIGHT_LIMIT`](crate::policy::HIGHLIGHT_LIMIT) each.
 #[derive(Debug, Default)]
@@ -72,7 +77,8 @@ impl State {
         if self.pane(pane).is_none() {
             return Err(CommandError::PaneNotFound(pane));
         }
-        self.start_mark(pane, Cause::Asked, ticks_for(ms));
+        let ticks = ticks_for(ms).max(MIN_HIGHLIGHT_TICKS);
+        self.start_mark(pane, Cause::Asked, ticks);
         if let Some(agent) = actor.agent() {
             self.highlights.record(agent, self.clock.now());
         }
@@ -260,9 +266,20 @@ mod tests {
             assert_eq!(h.pane(0).asked, None);
         }
         h.run(human(1), highlight(P0, Some(100))).unwrap();
-        assert_eq!(h.pane(0).asked.unwrap().ticks, 1);
+        assert_eq!(h.pane(0).asked.unwrap().ticks, MIN_HIGHLIGHT_TICKS);
         h.run(human(1), highlight(P0, Some(10_000))).unwrap();
         assert_eq!(h.pane(0).asked.unwrap().ticks, 100);
+    }
+
+    #[test]
+    fn the_shortest_highlight_outlasts_a_tick_queued_before_its_first_frame() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.state.restart_pulse(P0);
+        h.run(human(1), highlight(P1, Some(100))).unwrap();
+        h.ticks(1);
+        assert_eq!(h.border(P1).map(|pulse| pulse.cue), Some(Cue::Request));
+        h.ticks(1);
+        assert_eq!(h.border(P1), None);
     }
 
     #[test]
