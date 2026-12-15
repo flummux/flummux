@@ -1480,11 +1480,13 @@ others.
   another session with `join-pane` shows that session's. Nothing is written to
   disk.
 - **In a style.** A value used in a `#[…]`, as in `#[fg=#{@accent}]`, must make
-  a valid style there. One that does not (here, any value that is not a colour,
-  the empty one included) is an error when the format is expanded: `invalid
-  style #[fg=nope]: unknown colour "nope"`. A listing then fails whole and prints nothing, for the other
-  sessions too. `flummux list-sessions -F '#{session_name} #{@accent}'` shows
-  which session holds the value.
+  a valid style there. It may hold more style words: `red,bold,bg=blue` also
+  sets the attribute and the background. A value that makes no valid style (here
+  `nope`, or the empty value) is an error when the format is expanded: `invalid
+  style #[fg=nope]: unknown colour "nope"`. A listing then fails whole and
+  prints nothing, for the other sessions too.
+  `flummux list-sessions -F '#{session_name} #{@accent}'` shows which session
+  holds the value.
 
 In a binding the name and the value's length are checked when the config loads,
 so this is refused:

@@ -636,6 +636,7 @@ fn a_sessions_own_options_come_before_the_configs() {
     let config = options();
     let own: BTreeMap<String, String> = [
         ("accent", "red"),
+        ("words", "red,bold,bg=blue"),
         ("flag", "1"),
         ("loop", ""),
         ("fmt", "#{pane_id}#(id)\x1b"),
@@ -645,6 +646,7 @@ fn a_sessions_own_options_come_before_the_configs() {
     let cases = [
         ("#{@accent}", "red"),
         ("#[fg=#{@accent}]x", "#[fg=red]x"),
+        ("#[fg=#{@words}]x", "#[fg=red,bold,bg=blue]x"),
         ("#{?@flag,y,n}", "y"),
         ("#{==:#{@accent},red}", "1"),
         ("#{=2:@accent}", "re"),
