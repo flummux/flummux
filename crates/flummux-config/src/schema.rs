@@ -77,6 +77,9 @@ pub struct Options {
     /// Effects of the pulse that marks a pane an agent created or is typing
     /// into; an empty list keeps the border steady instead.
     pub pane_highlight_pulse: Vec<PulseEffect>,
+    /// Border colour of a pane `highlight-pane` pulses; it uses the effects
+    /// of `pane-highlight-pulse`.
+    pub highlight_pane_colour: String,
     /// Who may set the host terminal's clipboard.
     pub set_clipboard: SetClipboard,
     /// Automatic paste buffers kept; from 1 to 1000.
@@ -180,6 +183,7 @@ impl Default for Options {
             pane_border_lines: BorderLines::Single,
             pane_highlight_colour: "yellow".into(),
             pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
+            highlight_pane_colour: "magenta".into(),
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
             automatic_rename: true,

@@ -1,4 +1,5 @@
 use super::agent::{agent, split};
+use super::wire::Wire;
 use super::*;
 
 /// Asserts nothing reaches a client for a long stretch of virtual time.
@@ -42,4 +43,20 @@ async fn ticker_runs_only_while_animating() {
         "no ticks after the pulse"
     );
     assert!(!*rig.animating.borrow_and_update());
+}
+
+#[test]
+fn a_requested_highlight_ends_at_its_deadline_without_a_tick() {
+    let mut wire = Wire::in_session();
+    wire.queued(1);
+    wire.command_line(1, &["highlight-pane", "-t", "%0", "-d", "500"]);
+    assert!(wire.state.is_animating());
+    let due = wire
+        .state
+        .next_deadline()
+        .expect("the highlight's end is due");
+    wire.clock.advance(due - wire.clock.now());
+    wire.state.handle(StateMsg::Deadline);
+    assert!(!wire.state.is_animating());
+    assert_eq!(wire.state.next_deadline(), None);
 }

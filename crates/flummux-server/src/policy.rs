@@ -345,6 +345,37 @@ pub(crate) fn check_pane_limit(
     Ok(())
 }
 
+/// The most highlights one agent may start in any [`HIGHLIGHT_WINDOW`].
+pub(crate) const HIGHLIGHT_LIMIT: usize = 5;
+
+/// The span in which an agent may start at most [`HIGHLIGHT_LIMIT`]
+/// highlights.
+pub(crate) const HIGHLIGHT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Why an agent may not start another highlight.
+const HIGHLIGHT_RATE: &str = "agents may highlight at most 5 panes a minute";
+
+/// Decides whether `actor` may start another highlight when it started
+/// `recent` in the last [`HIGHLIGHT_WINDOW`]. Humans and kinds other than
+/// `pane.highlight` are never limited, no list lifts the limit, and it never
+/// asks the user.
+pub(crate) fn check_highlight_rate(
+    actor: &Actor,
+    kind: CommandKind,
+    recent: usize,
+) -> Result<(), Denied> {
+    if matches!(actor, Actor::Agent { .. })
+        && kind == CommandKind::HighlightPane
+        && recent >= HIGHLIGHT_LIMIT
+    {
+        return Err(Denied {
+            kind,
+            reason: HIGHLIGHT_RATE,
+        });
+    }
+    Ok(())
+}
+
 /// Why a dangerous kind, or an own-pane kind on a pane or buffer the agent
 /// did not make, is refused when the config did not allow it.
 fn dangerous_reason(kind: CommandKind) -> &'static str {
@@ -373,6 +404,9 @@ fn dangerous_reason(kind: CommandKind) -> &'static str {
         }
         CommandKind::RespawnPane => {
             "agents may not start a program in a pane they did not create unless allowed in [agents] allow"
+        }
+        CommandKind::HighlightPane => {
+            "agents may not highlight a pane they did not create unless allowed in [agents] allow"
         }
         CommandKind::DisplayMessage => {
             "agents may not put text on a human's screen unless allowed in [agents] allow"
@@ -425,7 +459,7 @@ mod tests {
         CommandKind::ServerList,
     ];
 
-    const OWN_PANES: [CommandKind; 14] = [
+    const OWN_PANES: [CommandKind; 15] = [
         CommandKind::ResizePane,
         CommandKind::ZoomPane,
         CommandKind::ScrollPane,
@@ -440,6 +474,7 @@ mod tests {
         CommandKind::WindowLayout,
         CommandKind::SwapPane,
         CommandKind::RespawnPane,
+        CommandKind::HighlightPane,
     ];
 
     /// The own-object kinds whose objects are paste buffers: allowed on the
@@ -616,6 +651,8 @@ mod tests {
         agent_buffer_read_allowed_on_own_buffers_denied_on_others_allowed_when_listed: BufferRead,
         agent_window_layout_allowed_on_own_panes_denied_on_others_allowed_when_listed: WindowLayout,
         agent_swap_pane_allowed_on_own_panes_denied_on_others_allowed_when_listed: SwapPane,
+        agent_highlight_pane_allowed_on_own_pane_denied_on_others_allowed_when_listed:
+            HighlightPane,
     });
 
     #[test]
@@ -771,6 +808,27 @@ mod tests {
     }
 
     #[test]
+    fn a_highlight_of_a_persons_pane_is_denied_with_its_own_reason() {
+        assert_denied_on_a_persons(
+            &[CommandKind::HighlightPane],
+            "agents may not highlight a pane they did not create unless allowed in [agents] allow",
+        );
+    }
+
+    #[test]
+    fn the_highlight_rate_bounds_agents_only() {
+        let kind = CommandKind::HighlightPane;
+        assert!(check_highlight_rate(&agent(1), kind, HIGHLIGHT_LIMIT - 1).is_ok());
+        let over = check_highlight_rate(&agent(1), kind, HIGHLIGHT_LIMIT).unwrap_err();
+        assert_eq!(
+            (over.kind, over.reason),
+            (kind, "agents may highlight at most 5 panes a minute")
+        );
+        assert!(check_highlight_rate(&human(), kind, 100).is_ok());
+        assert!(check_highlight_rate(&agent(1), CommandKind::SplitPane, 100).is_ok());
+    }
+
+    #[test]
     fn deny_and_request_apply_to_own_panes_too() {
         let denied = from_lists(&[], &[], &["pane.kill"]).unwrap();
         let result = check(&denied, &agent(1), CommandKind::KillPane, OWN);
@@ -865,6 +923,7 @@ mod tests {
                 "window.layout",
                 "pane.swap",
                 "pane.respawn",
+                "pane.highlight",
                 "client.clipboard",
             ]
         );
@@ -872,7 +931,7 @@ mod tests {
 
     fn unknown_kind_message(name: &str) -> String {
         format!(
-            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
+            "unknown kind \"{name}\"; valid kinds: buffer.read, buffer.write, client.attach, client.clipboard, client.detach, client.message, client.resize, client.switch, config.reload, pane.break, pane.focus, pane.highlight, pane.join, pane.kill, pane.read, pane.resize, pane.respawn, pane.scroll, pane.split, pane.swap, pane.zoom, server.kill, server.list, session.kill, session.new, session.rename, window.focus, window.kill, window.layout, window.new, window.rename"
         )
     }
 

@@ -155,6 +155,15 @@ fn respawn_of(pane: u32, cwd: Option<PathBuf>) -> AgentRequest {
     }
 }
 
+/// Why an agent may not highlight another's pane.
+const HIGHLIGHT: &str =
+    "agents may not highlight a pane they did not create unless allowed in [agents] allow";
+
+/// A `HighlightPane` request of `pane` for `duration_ms`.
+fn highlight(pane: Option<u32>, duration_ms: Option<u32>) -> AgentRequest {
+    AgentRequest::HighlightPane { pane, duration_ms }
+}
+
 /// The reply to request `id`.
 fn answered(id: u64, result: Result<AgentReply, String>) -> ServerMessage {
     ServerMessage::AgentReply { id, result }
@@ -526,7 +535,7 @@ fn an_agents_swap_without_a_target_names_its_origin_pane() {
 
 /// Every targeted action request with a `None` target: those that aim at a
 /// pane, then those that aim at a window or a session.
-fn untargeted() -> ([AgentRequest; 7], [AgentRequest; 11]) {
+fn untargeted() -> ([AgentRequest; 8], [AgentRequest; 11]) {
     let panes = [
         AgentRequest::SelectPane {
             pane: None,
@@ -557,6 +566,7 @@ fn untargeted() -> ([AgentRequest; 7], [AgentRequest; 11]) {
             with: SwapWith::Next,
             focus: false,
         },
+        highlight(None, None),
     ];
     let windows_and_sessions = [
         new_window_of(None, None),
@@ -914,4 +924,55 @@ fn message_text_is_bounded() {
     let error = Err("message is too long: 1025 bytes, at most 1024".to_owned());
     assert_eq!(w.ask(message_to(Some(0), &long)), error);
     assert_eq!(w.wire.shown(PERSON), (None, None), "nothing was shown");
+}
+
+#[test]
+fn an_agent_highlights_its_own_pane() {
+    let mut w = Stage::new("");
+    assert_eq!(w.ask(highlight(Some(2), None)), Ok(AgentReply::Done));
+    w.assert_person_untouched();
+}
+
+#[test]
+fn an_agents_highlight_of_a_persons_pane_is_denied_until_listed() {
+    let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
+    let mut w = Stage::new("");
+    assert_eq!(w.ask(highlight(Some(0), None)), denied);
+    let mut allowed = Stage::new("allow = [\"pane.highlight\"]");
+    assert_eq!(allowed.ask(highlight(Some(0), None)), Ok(AgentReply::Done));
+}
+
+#[test]
+fn an_agents_highlight_without_a_target_is_its_origin_pane() {
+    let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
+    let mut w = Stage::new("");
+    assert_eq!(w.ask(highlight(None, None)), denied);
+}
+
+#[test]
+fn an_agents_highlight_of_a_missing_pane_is_denied_or_not_found() {
+    let denied = Err(format!("pane.highlight denied: {HIGHLIGHT}"));
+    let mut w = Stage::new("");
+    assert_eq!(w.ask(highlight(Some(9), None)), denied);
+    let mut allowed = Stage::new("allow = [\"pane.highlight\"]");
+    let missing = Err("can't find pane: %9".to_string());
+    assert_eq!(allowed.ask(highlight(Some(9), None)), missing);
+}
+
+#[test]
+fn an_agents_highlight_time_is_bounded_on_the_wire() {
+    let mut w = Stage::new("");
+    let refused = Err("highlight time must be 100 to 10000 ms, not 50".to_string());
+    assert_eq!(w.ask(highlight(Some(2), Some(50))), refused);
+}
+
+#[test]
+fn an_agents_sixth_highlight_in_a_minute_is_refused_on_the_wire() {
+    let mut w = Stage::new("");
+    for _ in 0..5 {
+        assert_eq!(w.ask(highlight(Some(2), None)), Ok(AgentReply::Done));
+    }
+    let refused =
+        Err("pane.highlight denied: agents may highlight at most 5 panes a minute".to_string());
+    assert_eq!(w.ask(highlight(Some(2), None)), refused);
 }

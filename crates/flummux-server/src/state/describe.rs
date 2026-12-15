@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::State;
+use super::highlight::DEFAULT_HIGHLIGHT_MS;
 use crate::command::{
     Axis, BufferPin, CaptureRange, Command, CommandKind, CommandTarget, Direction, LayoutChoice,
     LineBound, PaneScope, PaneTarget, WaitFor, WindowScope, WindowTarget,
@@ -306,6 +307,7 @@ fn arguments(cmd: &Command) -> Option<String> {
         }
         Command::CapturePane { range, escapes, .. } => captured(*range, *escapes),
         Command::WaitPane { until, .. } => waiting(until),
+        Command::HighlightPane { duration_ms, .. } => highlighted(*duration_ms),
         Command::EnterCopyMode {
             page_up,
             exit_at_bottom,
@@ -506,6 +508,12 @@ fn waiting(until: &WaitFor) -> String {
     format!(": {}", ends.join(", "))
 }
 
+/// `: for {n} s` for a highlight of `duration_ms`, or of the default time.
+fn highlighted(duration_ms: Option<u32>) -> String {
+    let ms = duration_ms.unwrap_or(DEFAULT_HIGHLIGHT_MS);
+    format!(": for {} s", seconds(Duration::from_millis(u64::from(ms))))
+}
+
 /// `time` in seconds, as a decimal with no trailing zeros.
 fn seconds(time: Duration) -> String {
     time.as_secs_f64().to_string()
@@ -552,6 +560,7 @@ fn tool(cmd: &Command) -> String {
         },
         CommandKind::SwapPane => "swap-pane",
         CommandKind::RespawnPane => "respawn-pane",
+        CommandKind::HighlightPane => "highlight-pane",
         CommandKind::ServerList => match cmd {
             Command::ListSessions => "list-sessions",
             Command::ListWindows { .. } => "list-windows",

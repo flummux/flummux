@@ -270,6 +270,7 @@ pane-highlight-pulse = []
 `pane-highlight-pulse` lists the effects of the pulse that marks a pane an
 agent created or is typing into. An empty list keeps the border steady instead
 of pulsing. The other values are `"colour"` and `"brightness"`.
+`pane-highlight-pulse = []` also keeps `highlight-pane` steady.
 `pane-border-lines` can also be `single`, `heavy` or `simple` (plain ASCII, for
 terminals without line-drawing characters).
 
@@ -603,7 +604,7 @@ keeps the default for the rest:
 ```toml
 [agents]
 allow = ["pane.focus"]
-deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn"]
+deny = ["session.new", "window.new", "server.list", "pane.resize", "pane.zoom", "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read", "session.kill", "window.kill", "session.rename", "window.rename", "window.layout", "pane.swap", "buffer.write", "buffer.read", "pane.respawn", "pane.highlight"]
 ```
 
 `split-window` moves focus to the new pane, so a split needs `pane.focus` as

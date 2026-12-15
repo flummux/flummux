@@ -16,6 +16,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::model::{ClientId, PaneId};
 use crate::outbox::OutboxSender;
 use crate::pty::{PaneEvent, ProcessProbe, SpawnError};
+use crate::render::TICK_MS;
 use crate::settings::{LoadError, ServerConfig};
 use crate::state::{State, StatusReport, WaitReport};
 
@@ -37,7 +38,7 @@ const PANE_EVENTS: usize = 64;
 /// The size a client is registered with until it attaches with its real one.
 const UNATTACHED_SIZE: Size = Size { cols: 80, rows: 24 };
 /// How often the state is sent a [`StateMsg::Tick`] while something pulses.
-const TICK: Duration = Duration::from_millis(100);
+const TICK: Duration = Duration::from_millis(TICK_MS);
 
 /// Something for the state task to handle.
 #[derive(Debug)]

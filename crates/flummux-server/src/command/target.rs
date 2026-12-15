@@ -52,6 +52,7 @@ impl Command {
             | Self::JoinPane { pane, .. }
             | Self::SwapPane { pane, .. }
             | Self::RespawnPane { pane, .. }
+            | Self::HighlightPane { pane, .. }
             | Self::ScrollPane { pane, .. }
             | Self::EnterCopyMode { pane, .. }
             | Self::CopyModeAction { pane, .. }
@@ -295,16 +296,25 @@ mod tests {
         ]
     }
 
-    fn respawn_cases() -> Cases {
-        vec![(
-            Command::RespawnPane {
-                pane: PaneId(2),
-                kill: false,
-                command: None,
-                cwd: None,
-            },
-            Some("%2"),
-        )]
+    fn pane_action_cases() -> Cases {
+        vec![
+            (
+                Command::RespawnPane {
+                    pane: PaneId(2),
+                    kill: false,
+                    command: None,
+                    cwd: None,
+                },
+                Some("%2"),
+            ),
+            (
+                Command::HighlightPane {
+                    pane: PaneId(2),
+                    duration_ms: None,
+                },
+                Some("%2"),
+            ),
+        ]
     }
 
     fn kill_and_rename_cases() -> Cases {
@@ -434,7 +444,7 @@ mod tests {
         let cases = [
             client_and_session_cases(),
             pane_and_window_cases(),
-            respawn_cases(),
+            pane_action_cases(),
             copy_mode_cases(),
             kill_and_rename_cases(),
             arrange_cases(),
@@ -442,7 +452,7 @@ mod tests {
             buffer_cases(),
         ]
         .concat();
-        assert_eq!(cases.len(), 47, "one case per command and scope");
+        assert_eq!(cases.len(), 48, "one case per command and scope");
 
         for (cmd, expected) in cases {
             let shown = cmd.target().map(|target| target.to_string());

@@ -18,6 +18,7 @@ use crate::format::{Format, FormatError, Scope};
 use crate::keys::Key;
 
 mod arrange;
+mod highlight;
 
 /// The four direction flags, shared by `select-pane` and `resize-pane`.
 const DIRECTIONS: [(&str, Direction); 4] = [
@@ -822,6 +823,7 @@ fn parse_args_unchecked(tokens: &[String]) -> Result<Binding, CommandLineError> 
     let spec = SPECS
         .iter()
         .chain(&arrange::SPECS)
+        .chain(&highlight::SPECS)
         .find(|spec| spec.name == name || spec.alias == Some(name.as_str()))
         .ok_or_else(|| CommandLineError::UnknownCommand(name.clone()))?;
     let scanned = spec.scan(args)?;

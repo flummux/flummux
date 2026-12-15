@@ -43,6 +43,7 @@ pub(super) fn output(
         | Outcome::PaneBroken { .. }
         | Outcome::PaneJoined
         | Outcome::PaneRespawned { .. }
+        | Outcome::PaneHighlighted
         | Outcome::PaneScrolled
         | Outcome::MessageShown
         | Outcome::TreeShown

@@ -317,14 +317,22 @@ fn two_pane_owner(view: &View, axis: Axis, col: u16, row: u16) -> Option<usize> 
     Some(usize::from(a_first != first_half))
 }
 
-/// The style of the last highlighted pane whose grown rectangle covers the
-/// cell at `col`, `row`.
+/// The highlight drawn on the cell at `col`, `row`, of the panes whose grown
+/// rectangles cover it: the last one's whose pane has a mark of its own (see
+/// [`Pulse::marks_pane`]), else the last one's. So a request shows only where
+/// no other pane's mark would be drawn, and marks meet as they would without
+/// any request.
 fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<Pulse> {
-    panes
-        .iter()
-        .rev()
-        .find(|pane| pane.border.is_some() && grown(pane.rect).contains(col, row))
-        .and_then(|pane| pane.border)
+    let covering = || {
+        panes
+            .iter()
+            .rev()
+            .filter(|pane| grown(pane.rect).contains(col, row))
+            .filter_map(|pane| pane.border)
+    };
+    covering()
+        .find(|pulse| pulse.marks_pane())
+        .or_else(|| covering().next())
 }
 
 /// `rect` extended by one cell on every side.
@@ -606,6 +614,8 @@ mod tests {
                 highlight: colour,
             },
             age,
+            length: PULSE_TICKS,
+            cue: Cue::Mark,
         }
     }
 
@@ -673,6 +683,80 @@ mod tests {
         assert!((0..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
         let g = draw(Size::new(7, 5), &side_by_side(Some(OTHER), Some(HIGHLIGHT)));
         assert!((0..5).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
+    }
+
+    /// A requested highlight in `OTHER_FG`, on a pane with no mark.
+    const ASKED: Pulse = Pulse {
+        cue: Cue::Request,
+        ..OTHER
+    };
+
+    /// An agent's steady mark in `HIGHLIGHT_FG`.
+    const STEADY: Pulse = pulse(HIGHLIGHT_FG, PULSE_TICKS);
+
+    /// The colours of the shared border's cells in `side_by_side`, top down.
+    fn shared_column(left: Pulse, right: Pulse) -> Vec<Color> {
+        let g = draw(Size::new(7, 5), &side_by_side(Some(left), Some(right)));
+        (0..5).map(|row| at(&g, row, 3).fg).collect()
+    }
+
+    /// Asserts that every cell of the shared border shows `first` when
+    /// `first` is drawn on either side and `second` on the other.
+    fn assert_wins_either_side(first: Pulse, second: Pulse) {
+        let fg = [first.options.highlight; 5];
+        assert_eq!(shared_column(first, second), fg, "{first:?} {second:?}");
+        assert_eq!(shared_column(second, first), fg, "{second:?} {first:?}");
+    }
+
+    #[test]
+    fn a_request_gives_way_to_a_neighbours_mark_on_every_shared_cell() {
+        assert_wins_either_side(HIGHLIGHT, ASKED);
+        assert_wins_either_side(STEADY, ASKED);
+    }
+
+    #[test]
+    fn marks_go_to_the_later_pane_as_without_requests() {
+        let other_steady = pulse(OTHER_FG, PULSE_TICKS);
+        for (first, second) in [
+            (HIGHLIGHT, other_steady),
+            (STEADY, OTHER),
+            (STEADY, other_steady),
+        ] {
+            assert_eq!(shared_column(first, second), [OTHER_FG; 5], "{first:?}");
+            assert_eq!(shared_column(second, first), [HIGHLIGHT_FG; 5], "{first:?}");
+        }
+    }
+
+    #[test]
+    fn the_later_of_two_requests_wins_a_shared_cell() {
+        let asked_first = Pulse {
+            cue: Cue::Request,
+            ..HIGHLIGHT
+        };
+        assert_eq!(shared_column(asked_first, ASKED), [OTHER_FG; 5]);
+        assert_eq!(shared_column(ASKED, asked_first), [HIGHLIGHT_FG; 5]);
+    }
+
+    #[test]
+    fn a_request_over_its_panes_mark_shows_only_where_that_mark_would() {
+        let over_mark = Pulse {
+            cue: Cue::RequestOverMark,
+            ..ASKED
+        };
+        assert_eq!(shared_column(STEADY, over_mark), [OTHER_FG; 5]);
+        assert_eq!(shared_column(over_mark, STEADY), [HIGHLIGHT_FG; 5]);
+        assert_eq!(shared_column(over_mark, HIGHLIGHT), [HIGHLIGHT_FG; 5]);
+    }
+
+    #[test]
+    fn a_request_shows_where_no_neighbour_has_a_mark() {
+        let mut view = three(0);
+        view.panes[0].border = Some(ASKED);
+        view.panes[1].border = Some(STEADY);
+        let g = draw(Size::new(7, 5), &view);
+        assert!((0..3).all(|row| at(&g, row, 3).fg == HIGHLIGHT_FG));
+        assert!((3..5).all(|row| at(&g, row, 3).fg == OTHER_FG));
+        assert!((4..7).all(|col| at(&g, 2, col).fg == HIGHLIGHT_FG));
     }
 
     #[test]

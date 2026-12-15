@@ -15,6 +15,7 @@ use crate::model::{
     SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
+use crate::render::PULSE_TICKS;
 use crate::screen::new_screen;
 
 /// What a pane added to an existing session runs, and where.
@@ -129,7 +130,12 @@ impl State {
             handle,
             screen: new_screen(size, self.config.panes.history),
             size,
-            highlight: owner.map(|_| Highlight { started: self.tick }),
+            highlight: owner.map(|_| Highlight {
+                started: self.tick,
+                ticks: PULSE_TICKS,
+                expires: None,
+            }),
+            asked: None,
             sync_since: None,
             dropped_replies: DroppedReplies::new(id),
             program,

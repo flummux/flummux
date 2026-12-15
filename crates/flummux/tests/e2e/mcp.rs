@@ -5,7 +5,7 @@
 use rustix::process::{Signal, kill_process};
 use tokio::time::timeout;
 
-use crate::harness::{GUARD, Harness, NEW_DETACHED, Terminal};
+use crate::harness::{Bridge, GUARD, Harness, NEW_DETACHED, Terminal};
 
 mod boxes;
 mod tools;
@@ -41,6 +41,17 @@ async fn attached_session(h: &Harness) -> Terminal {
     let mut term = h.run(&["attach"], &[]);
     term.read_until("READY").await;
     term
+}
+
+/// Starts a bridge that splits `%0` into a pane running [`MARKING`], which
+/// has the id `made`, and waits until `term` shows the pane's output.
+async fn marked_split(h: &Harness, term: &mut Terminal, made: &str) -> Bridge {
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    let arguments = format!(r#"{{"target":"%0","command":{MARKING}}}"#);
+    assert_made(&bridge.split(&arguments).await, made);
+    term.read_until(MARK).await;
+    bridge
 }
 
 /// Captures `%0`, as a person would, until it shows `shown`, and returns
@@ -184,12 +195,29 @@ async fn an_agents_pane_has_its_border_in_the_highlight_colour() {
     term.read_until("human-made").await;
     assert!(!term.output().contains(HIGHLIGHT), "{:?}", term.output());
 
-    let mut bridge = h.bridge();
-    bridge.initialize().await;
-    let arguments = format!(r#"{{"target":"%0","command":{MARKING}}}"#);
-    assert_made(&bridge.split(&arguments).await, "%2");
-    term.read_until(MARK).await;
+    let _bridge = marked_split(&h, &mut term, "%2").await;
     term.read_until(HIGHLIGHT).await;
+}
+
+#[tokio::test]
+async fn an_agent_highlights_its_own_pane_in_the_highlight_pane_colour_but_not_a_persons() {
+    const ASKED: &str = "\x1b[38;2;14;15;16m";
+    const DENIED: &str = "pane.highlight denied: agents may not highlight a pane they did not create unless allowed in [agents] allow";
+    let h = Harness::new("mcp-asked");
+    h.write_default_config(
+        "[options]\nhighlight-pane-colour = \"#0e0f10\"\npane-highlight-pulse = []\n",
+    );
+    let mut term = attached_session(&h).await;
+    let mut bridge = marked_split(&h, &mut term, "%1").await;
+    assert!(!term.output().contains(ASKED), "{:?}", term.output());
+
+    let own = bridge
+        .call("highlight-pane", r#"{"target":"%1","duration":10}"#)
+        .await;
+    assert_ok(&own);
+    term.read_until(ASKED).await;
+    let theirs = bridge.call("highlight-pane", r#"{"target":"%0"}"#).await;
+    assert_tool_error(&theirs, DENIED);
 }
 
 #[tokio::test]

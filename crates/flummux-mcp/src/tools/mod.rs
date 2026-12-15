@@ -14,6 +14,7 @@ mod buffers;
 mod input;
 mod read;
 mod reply;
+mod seconds;
 
 use flummux_protocol::{AgentReply, AgentRequest};
 use reply::ReplyKind;
@@ -449,6 +450,7 @@ mod tests {
             ("select-layout", Hints::CHANGES),
             ("swap-pane", Hints::CHANGES),
             ("rotate-window", Hints::CHANGES),
+            ("highlight-pane", Hints::CHANGES),
             ("select-window", Hints::SETS),
             ("rename-session", Hints::SETS),
             ("rename-window", Hints::SETS),
@@ -515,6 +517,7 @@ mod tests {
             ("paste-buffer", "pane"),
             ("kill-pane", "pane"),
             ("respawn-pane", "pane"),
+            ("highlight-pane", "pane"),
             ("resize-pane", "pane"),
             ("scroll-pane", "pane"),
             ("break-pane", "pane"),

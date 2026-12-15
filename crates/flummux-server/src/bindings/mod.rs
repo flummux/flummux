@@ -8,6 +8,7 @@ mod buffers;
 #[cfg(test)]
 mod compat_tests;
 mod copy;
+mod highlight;
 mod lex;
 mod parse;
 mod pattern;
@@ -35,6 +36,7 @@ use crate::settings::SettingsError;
 pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
 pub(crate) use copy::{CopyBinding, SearchBinding};
+pub(crate) use highlight::HighlightBinding;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -65,6 +67,9 @@ pub(crate) enum Binding {
     Arrange(Arrange),
     /// Close the pane a `-t` target names, or the active pane.
     KillPane(Option<PaneRef>),
+    /// Pulse the border of the pane a `-t` target names, or of the active
+    /// pane.
+    HighlightPane(HighlightBinding),
     /// Start a new process in the pane a `-t` target names, or the active
     /// pane.
     RespawnPane {
@@ -226,6 +231,7 @@ impl Binding {
             Binding::CapturePane { target, .. }
             | Binding::JoinPane { target, .. }
             | Binding::RespawnPane { target, .. }
+            | Binding::HighlightPane(HighlightBinding { target, .. })
             | Binding::DisplayMessage { target, .. }
             | Binding::Buffer(BufferBinding::Paste { target, .. })
             | Binding::Copy(CopyBinding::Enter { target, .. }) => {
@@ -674,6 +680,7 @@ pub(crate) fn command_for(
         | Binding::KillWindow(_)
         | Binding::RenameSession { .. }
         | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
+        Binding::HighlightPane(ref highlight) => return Some(highlight.command(focus.pane)),
         Binding::KillServer => Command::KillServer,
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,

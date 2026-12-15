@@ -1,0 +1,95 @@
+//! The command line that highlights a pane: `highlight-pane`.
+
+use flummux_protocol::HIGHLIGHT_MS_RANGE;
+
+use super::{Build, CommandLineError, Spec, optional_target, plain};
+use crate::bindings::scan::Scanned;
+use crate::bindings::{Binding, HighlightBinding};
+
+/// The commands that highlight panes.
+pub(super) const SPECS: [Spec; 1] = [Spec {
+    valued: &["-d", "-t"],
+    ..plain("highlight-pane", Build::Fallible(build_highlight))
+}];
+
+/// `highlight-pane [-d DURATION] [-t PANE]`, `DURATION` in whole
+/// milliseconds within [`HIGHLIGHT_MS_RANGE`].
+fn build_highlight(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
+    let duration_ms = scanned
+        .value("-d")
+        .map(|text| {
+            text.parse::<u32>()
+                .ok()
+                .filter(|ms| HIGHLIGHT_MS_RANGE.contains(ms))
+                .ok_or_else(|| spec.bad(text))
+        })
+        .transpose()?;
+    Ok(Binding::HighlightPane(HighlightBinding {
+        target: optional_target(scanned)?,
+        duration_ms,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::target::PaneRef;
+    use super::super::{CommandLineError, parse_args, parse_command};
+    use crate::bindings::{Binding, HighlightBinding};
+    use crate::model::PaneId;
+
+    fn highlight(target: Option<PaneRef>, duration_ms: Option<u32>) -> Binding {
+        Binding::HighlightPane(HighlightBinding {
+            target,
+            duration_ms,
+        })
+    }
+
+    fn words(line: &[&str]) -> Vec<String> {
+        line.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn highlight_pane_parses_its_target_and_duration() {
+        let pane = Some(PaneRef::Id(PaneId(3)));
+        let table = [
+            ("highlight-pane", highlight(None, None)),
+            ("highlight-pane -t %3 -d 500", highlight(pane, Some(500))),
+            ("highlight-pane -d 100", highlight(None, Some(100))),
+            ("highlight-pane -d 10000", highlight(None, Some(10_000))),
+        ];
+        for (line, expected) in table {
+            assert_eq!(parse_command(line), Ok(expected), "{line}");
+        }
+    }
+
+    #[test]
+    fn highlight_pane_refuses_bad_durations() {
+        for bad in ["99", "10001", "3s", "-1", ""] {
+            let error = parse_args(&words(&["highlight-pane", "-d", bad])).expect_err(bad);
+            assert_eq!(
+                error.to_string(),
+                format!("invalid argument {bad:?} for highlight-pane")
+            );
+        }
+        assert!(matches!(
+            parse_command("highlight-pane -d 5 -d 6"),
+            Err(CommandLineError::RepeatedFlag { .. })
+        ));
+        assert!(matches!(
+            parse_command("highlight-pane -x"),
+            Err(CommandLineError::UnknownFlag { .. })
+        ));
+        assert!(matches!(
+            parse_command("highlight-pane x"),
+            Err(CommandLineError::BadArgument { .. })
+        ));
+    }
+
+    #[test]
+    fn highlight_pane_has_no_alias() {
+        assert!(matches!(
+            parse_command("highlightp"),
+            Err(CommandLineError::UnknownCommand(_))
+        ));
+    }
+}

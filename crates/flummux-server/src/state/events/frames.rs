@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::model::{
-    ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
+    Cause, ClientEntry, ClientId, HostModesSent, Pane, Placement, Session, SessionId, StatusEntry,
     WindowId,
 };
 use crate::outbox::FrameDelivery;
 use crate::render::{
-    Bar, Look, Numbered, PaneView, Panel, Pulse, View, bar_row, compose_window, diff, fit_window,
-    frame_with_status, overlay_float, overlay_message, overlay_message_at, overlay_pane_numbers,
-    status_row, window_area,
+    Bar, Cue, Look, Numbered, PaneView, Panel, Pulse, PulseOptions, View, bar_row, compose_window,
+    diff, fit_window, frame_with_status, overlay_float, overlay_message, overlay_message_at,
+    overlay_pane_numbers, status_row, window_area,
 };
 use crate::screen::Snapshot;
 use crate::settings::PickerOptions;
@@ -75,9 +75,11 @@ impl State {
                 rect,
                 snapshot,
                 scroll,
-                border: pane.highlight_age(self.tick).map(|age| Pulse {
-                    options: self.config.look.pulse,
-                    age,
+                border: pane.border_mark(self.tick).map(|(cause, mark)| Pulse {
+                    options: pulse_options(&self.config.look, cause),
+                    age: mark.age(self.tick),
+                    length: mark.ticks,
+                    cue: cue(cause, pane.owner.is_some()),
                 }),
             });
         }
@@ -211,6 +213,27 @@ impl State {
         }
         self.trees_stale = false;
         self.trees_drawn_from = listing.unwrap_or_default();
+    }
+}
+
+/// The pulse effects and colour for a highlight that marks `cause`.
+fn pulse_options(look: &Look, cause: Cause) -> PulseOptions {
+    match cause {
+        Cause::Activity => look.pulse,
+        Cause::Asked => PulseOptions {
+            highlight: look.highlight_pane,
+            ..look.pulse
+        },
+    }
+}
+
+/// What a highlight that marks `cause` shows, on a pane an agent created
+/// when `owned`.
+fn cue(cause: Cause, owned: bool) -> Cue {
+    match (cause, owned) {
+        (Cause::Activity, _) => Cue::Mark,
+        (Cause::Asked, false) => Cue::Request,
+        (Cause::Asked, true) => Cue::RequestOverMark,
     }
 }
 

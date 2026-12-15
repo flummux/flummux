@@ -46,7 +46,9 @@ otherwise. Standard output carries only MCP.
 
 To see what the agent does, attach to the same server: `flummux attach`, with
 the same `-L` name if you gave one. A pane an agent created has a highlight
-border, and a pane an agent types into pulses for 3 seconds. The server logs
+border, and a pane an agent types into pulses for 3 seconds. An agent's `highlight-pane` pulses a pane in
+`highlight-pane-colour`, which typing never uses, so you can tell a request to
+look from an agent typing. The server logs
 at least one line in its log file for every command an agent runs, with the
 agent, its label, the kind, the target and whether it was allowed, denied or
 failed. A command that needs your confirmation logs "needs confirmation" when
@@ -172,6 +174,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 |---|---|---|---|
 | `kill-pane` | `pane.kill` | `target` | Allowed on panes the agent created |
 | `respawn-pane` | `pane.respawn` | `target`, `kill`, `command`, `cwd` | Allowed on panes the agent created; `kill` on a pane whose program runs also needs `pane.kill` |
+| `highlight-pane` | `pane.highlight` | `target`, `duration` | Allowed on panes the agent created; at most 5 a minute |
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |

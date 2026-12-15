@@ -15,9 +15,9 @@ mod message;
 mod socket;
 
 pub use agent::{
-    AgentReply, AgentRequest, BufferInfo, KeyInput, LayoutStep, MAX_WAIT_PATTERN, MAX_WAIT_TEXT,
-    PaneDirection, PaneInfo, PaneStep, PanesOf, PresetLayout, SessionInfo, SplitAxis, SwapWith,
-    WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
+    AgentReply, AgentRequest, BufferInfo, HIGHLIGHT_MS_RANGE, KeyInput, LayoutStep,
+    MAX_WAIT_PATTERN, MAX_WAIT_TEXT, PaneDirection, PaneInfo, PaneStep, PanesOf, PresetLayout,
+    SessionInfo, SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, read_message, write_message};
 pub use excerpt::excerpt;
@@ -32,7 +32,7 @@ pub use socket::{
 };
 
 /// Version of the wire protocol. Bump on any incompatible change.
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 
 /// Largest accepted message body in bytes; guards against hostile lengths.
 pub const MAX_MESSAGE_LEN: u32 = 16 * 1024 * 1024;

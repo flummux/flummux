@@ -62,6 +62,7 @@ pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
 pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
 pane-highlight-pulse = ["colour", "brightness"]
+highlight-pane-colour = "magenta"    # highlight-pane's pulse
 set-clipboard = "external"           # on | external | off: who sets the host clipboard
 buffer-limit = 50                    # automatic paste buffers kept
 main-pane-width = 80                 # columns of the main pane in main-vertical layouts
@@ -466,6 +467,7 @@ a command line:
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the directory it started in; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
+| `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`. A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or content, and prints nothing from the command line. Unbound by default |
 | `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. From the command line it shows on the latest client of the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
@@ -1306,6 +1308,7 @@ for at least 1 ms, as with `mouse`.
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |
 | `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
+| `highlight-pane-colour` | The border colour of a pane `highlight-pane` pulses (default `magenta`), a colour as in Styles. The pulse uses the `pane-highlight-pulse` effects. An agent's typing pulse is drawn over it in `pane-highlight-colour` while it runs |
 | `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
 | `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
 | `main-pane-width`, `main-pane-height` | Columns of the main pane of the `main-vertical` layouts (default 80) and rows of the main pane of the `main-horizontal` layouts (default 24): integers from 1 to 65535, read each time a layout is applied. A string such as tmux's `"60%"` is an error |
@@ -1726,6 +1729,11 @@ command line: see
   agent, not against a host that reconnects or runs several bridges. `0` lets
   agents create none. The lists do not lift it, and no value means unlimited:
   to lift it in practice, set a large number such as `pane-limit = 1000`.
+- An agent may start at most 5 highlights (`highlight-pane`, kind
+  `pane.highlight`) in any 60 seconds, counted per agent, and so per bridge
+  connection. A sixth is refused before any prompt
+  with `agents may highlight at most 5 panes a minute`; the lists do not lift
+  it, and refused or failed calls do not count.
 - `confirm-timeout` (default 30000) is how many milliseconds you have to answer
   a confirmation prompt. The time starts when the prompt shows on your client,
   not when the agent asks, so a prompt waiting its turn behind another prompt
@@ -1734,7 +1742,7 @@ command line: see
 - A kind in `allow` that is dangerous on any pane, or `input = "any"`, produces
   a warning each time the config is loaded. Those kinds are every dangerous
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
-  `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `session.kill`,
+  `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.highlight`, `session.kill`,
   `window.kill`, `session.rename`, `window.rename`, `window.layout`,
   `pane.swap`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
   example `agents may run dangerous
@@ -1781,6 +1789,7 @@ command line: see
 | `window.layout` | `select-layout` (`selectl`), `next-layout` (`nextl`), `previous-layout` (`prevl`), `rotate-window` (`rotatew`), the `select-layout` and `rotate-window` actions, the `select-layout` and `rotate-window` agent tools | safe: allowed when the agent created every pane in the window (`rotate-window` also needs `pane.focus`, and unzooming a pane the agent did not create also needs `pane.zoom`) | dangerous: denied |
 | `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
+| `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the

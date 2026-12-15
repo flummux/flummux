@@ -314,8 +314,8 @@ impl State {
         Ok(reply(outcome))
     }
 
-    /// Takes down the messages, floating boxes and pane numbers whose time
-    /// is up, acts on every Escape the clients held that is now due, as if it
+    /// Takes down the messages, floating boxes, pane numbers and requested
+    /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
     /// had just been typed, and ends every pending reply that is due.
     fn on_deadline(&mut self) {
         self.expire_messages();
@@ -323,7 +323,7 @@ impl State {
         self.rename_due();
         self.expire_pickers();
         self.mouse_due();
-        self.expire_syncs();
+        self.expire_pane_timers();
         self.status_tick();
         self.act_on_due_keys();
         self.settle_due();

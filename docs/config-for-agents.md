@@ -92,6 +92,7 @@ TOML. Names are exact.
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
 | `pane-highlight-colour` | string | `"yellow"` | a colour; the border of a pane an agent created (steady) or is typing into (3 s) |
 | `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` keeps the border steady instead of pulsing |
+| `highlight-pane-colour` | string | `"magenta"` | the border colour of a pane `highlight-pane` pulses, a colour as in Styles; typing pulses are drawn over it in `pane-highlight-colour` |
 | `set-clipboard` | string | `"external"` | `"on"`, `"external"`, `"off"`: who may set the host terminal's clipboard with OSC 52. `"external"`: the user's `set-buffer -w`; `"on"`: also any program in a pane, whose OSC 52 becomes a paste buffer; `"off"`: nothing |
 | `buffer-limit` | integer | `50` | automatic paste buffers kept, from 1 to 1000; adding one past it deletes the oldest |
 | `main-pane-width` | integer | `80` | an integer from 1 to 65535: the columns of the main pane of the `main-vertical` layouts, read each time one is applied; a string such as `"60%"` is an error |
@@ -326,6 +327,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Moves `-s` (default the active pane) beside `-t` (default the active pane); `-d` keeps the selection; unbound by default. Kind `pane.join` |
 | `display-message [-p] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-p` prints it to the command line; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is absolute; a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
+| `highlight-pane [-d DURATION] [-t PANE]` | Pulses the border of a pane for `DURATION` milliseconds (100 to 10000, default 3000) to draw the person's eye to it, in `highlight-pane-colour`. Kind `pane.highlight` |
 | `display-panes` (`displayp`) | Shows each pane's number until a key; a digit typed then selects that pane. Kind `client.message` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |
@@ -389,7 +391,7 @@ else its default.
 | Kind | Default for agents |
 |---|---|
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
-| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn` | allowed on panes you created, denied on others (`pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
+| `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn`, `pane.highlight` | allowed on panes you created, denied on others (`pane.highlight` is also limited to at most 5 highlights a minute; `pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
 | `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
 | `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |

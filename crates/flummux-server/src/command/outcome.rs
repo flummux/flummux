@@ -13,7 +13,7 @@ use crate::format::ExpandError;
 use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
-use flummux_protocol::{MAX_WAIT_PATTERN, WAIT_MS_RANGE, excerpt};
+use flummux_protocol::{HIGHLIGHT_MS_RANGE, MAX_WAIT_PATTERN, WAIT_MS_RANGE, excerpt};
 
 /// The most bytes of text one read may print: a quarter of
 /// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
@@ -91,6 +91,8 @@ pub enum Outcome {
         /// The pane.
         pane: PaneId,
     },
+    /// A pane's border was set to pulse.
+    PaneHighlighted,
     /// A pane's view was moved.
     PaneScrolled,
     /// A message, or the pane numbers, was put on a client's screen.
@@ -367,6 +369,14 @@ pub enum CommandError {
         limit: usize,
         /// How to choose fewer lines.
         narrow: &'static str,
+    },
+
+    /// A highlight's duration is outside
+    /// [`HIGHLIGHT_MS_RANGE`](flummux_protocol::HIGHLIGHT_MS_RANGE).
+    #[error("highlight time must be {} to {} ms, not {ms}", HIGHLIGHT_MS_RANGE.start(), HIGHLIGHT_MS_RANGE.end())]
+    HighlightTimeOutOfRange {
+        /// The milliseconds asked for.
+        ms: u32,
     },
 
     /// A wait's timeout or quiet time is outside

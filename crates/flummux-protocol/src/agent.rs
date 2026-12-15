@@ -343,6 +343,16 @@ pub enum AgentRequest {
         /// `None`.
         cwd: Option<PathBuf>,
     },
+    /// Pulses a pane's border to draw the person's eye to it. Answered `Done`
+    /// once the pulse has started.
+    HighlightPane {
+        /// The pane; `None` means the agent's origin pane.
+        pane: Option<u32>,
+        /// How long the pulse runs in milliseconds, within
+        /// [`HIGHLIGHT_MS_RANGE`] (100 to 10,000); `None` means 3000. The
+        /// server refuses any other value.
+        duration_ms: Option<u32>,
+    },
 }
 
 /// One of tmux's preset layouts, in the order `next-layout` visits them.
@@ -391,6 +401,9 @@ pub enum SwapWith {
 /// The milliseconds a wait's `timeout_ms` and `quiet_ms` may each be. The
 /// server refuses a value outside this range; it never clamps one.
 pub const WAIT_MS_RANGE: RangeInclusive<u32> = 1..=600_000;
+/// The milliseconds a highlight's `duration_ms` may be. The server refuses a
+/// value outside this range; it never clamps one.
+pub const HIGHLIGHT_MS_RANGE: RangeInclusive<u32> = 100..=10_000;
 /// The most bytes of [`AgentReply::Waited`]'s text: the latest are kept.
 pub const MAX_WAIT_TEXT: usize = 65_536;
 /// The longest pattern, in bytes, an [`AgentRequest::WaitPane`] may carry.
@@ -1030,6 +1043,37 @@ mod tests {
                 b"\x22\x00\x00\x00\x00",
             ),
         ]
+    }
+
+    fn highlight_requests() -> Table<AgentRequest> {
+        vec![
+            (
+                AgentRequest::HighlightPane {
+                    pane: Some(2),
+                    duration_ms: Some(1000),
+                },
+                b"\x23\x01\x02\x01\xe8\x07",
+            ),
+            (
+                AgentRequest::HighlightPane {
+                    pane: None,
+                    duration_ms: None,
+                },
+                b"\x23\x00\x00",
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_highlight_request_encoding_is_frozen() {
+        for (request, expected) in highlight_requests() {
+            assert_eq!(bytes(&request), expected, "{request:?}");
+        }
+    }
+
+    #[test]
+    fn highlight_bounds_are_pinned() {
+        assert_eq!(HIGHLIGHT_MS_RANGE, 100..=10_000);
     }
 
     #[test]

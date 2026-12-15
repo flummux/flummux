@@ -3,7 +3,9 @@
 use crate::outbox::{self, OutboxReceiver};
 use std::time::Duration;
 
-use flummux_protocol::{AgentReply, Cell, DetachReason, ServerMessage, Size, WaitEnd};
+use flummux_protocol::{
+    AgentReply, Attrs, Cell, Color, DetachReason, ServerMessage, Size, WaitEnd,
+};
 
 use super::{Limits, StartReply, State, Ticket};
 pub(super) use crate::command::Command;
@@ -16,6 +18,7 @@ use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
 use crate::pty::{PaneStart, SpawnSpec};
+use crate::render::{BorderStyle, Pulse};
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
 use crate::testing::{
@@ -49,6 +52,50 @@ pub(super) struct Harness {
 }
 
 impl Harness {
+    /// The pulse `pane`'s border is drawn with in session `$0`'s view.
+    pub(super) fn border(&self, pane: PaneId) -> Option<Pulse> {
+        let view = self.state.view(SessionId(0)).unwrap();
+        let rects = self.window_of(0).visible_rects();
+        let index = rects.iter().position(|(id, _)| *id == pane).unwrap();
+        view.panes[index].border
+    }
+
+    /// Asserts that `pane`'s border is not marked and nothing animates.
+    pub(super) fn assert_unmarked(&self, pane: PaneId) {
+        assert_eq!(self.border(pane), None);
+        assert!(!self.state.is_animating());
+    }
+
+    /// Asserts that `actor` running `command` is told `missing` is not a pane.
+    pub(super) fn assert_pane_not_found(
+        &mut self,
+        actor: Actor,
+        command: Command,
+        missing: PaneId,
+    ) {
+        let result = self.run(actor, command);
+        assert!(matches!(result, Err(CommandError::PaneNotFound(id)) if id == missing));
+    }
+
+    /// Runs `count` ticks of the animation clock.
+    pub(super) fn ticks(&mut self, count: u64) {
+        for _ in 0..count {
+            self.state.tick();
+        }
+    }
+
+    /// The colour and attributes `pane`'s border has in session `$0`'s view
+    /// once any pulse is over.
+    pub(super) fn steady_mark(&self, pane: PaneId) -> (Color, Attrs) {
+        let drawn = self.border(pane).unwrap().style(BorderStyle::PLAIN);
+        (drawn.fg, drawn.attrs)
+    }
+
+    /// Asserts that `pane`'s border is the steady mark of an agent's pane.
+    pub(super) fn assert_agent_mark_steady(&self, pane: PaneId) {
+        assert_eq!(self.steady_mark(pane), (Color::Indexed(3), Attrs::EMPTY));
+    }
+
     pub(super) fn new(policy: Policy, backlog_bytes: usize) -> Harness {
         let config = ServerConfig {
             policy,
@@ -195,6 +242,14 @@ impl Harness {
         let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
         h.splits(splits);
         h.settle();
+        (h, rx)
+    }
+
+    /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0` active
+    /// and nothing waiting to be drawn.
+    pub(super) fn viewing_pair() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_split(&[(0, Axis::LeftRight, false)]);
+        h.take_dirty(0);
         (h, rx)
     }
 

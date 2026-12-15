@@ -1,5 +1,6 @@
 //! `wait-for-output`: waits for what a pane prints.
 
+use crate::tools::seconds::millis;
 use crate::tools::{Hints, InvalidParams, ReplyKind};
 use flummux_protocol::{AgentRequest, WAIT_MS_RANGE};
 use rmcp::schemars::JsonSchema;
@@ -36,27 +37,6 @@ pub(crate) struct Params {
 /// The timeout of a call that gives none, in seconds.
 const DEFAULT_TIMEOUT_SECONDS: f64 = 30.0;
 
-/// Seconds as whole milliseconds, rounded to the nearest, within
-/// [`WAIT_MS_RANGE`]. `what` names the argument in the refusal.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is checked to be finite and within WAIT_MS_RANGE first"
-)]
-fn millis(what: &str, seconds: f64) -> Result<u32, InvalidParams> {
-    let millis = (seconds * 1000.0).round();
-    let (low, high) = (
-        f64::from(*WAIT_MS_RANGE.start()),
-        f64::from(*WAIT_MS_RANGE.end()),
-    );
-    if !millis.is_finite() || millis < low || millis > high {
-        return Err(InvalidParams(format!(
-            "{what} must be between 0.001 and 600 seconds"
-        )));
-    }
-    Ok(millis as u32)
-}
-
 target_params!(Params => Pane);
 
 target_tool!(
@@ -92,8 +72,15 @@ target_tool!(
     reply: ReplyKind::Waited,
     hints: Hints::READS,
     |target, params| {
-        let quiet_ms = params.quiet.map(|seconds| millis("quiet", seconds)).transpose()?;
-        let timeout_ms = millis("timeout", params.timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS))?;
+        let quiet_ms = params
+            .quiet
+            .map(|seconds| millis("quiet", seconds, &WAIT_MS_RANGE))
+            .transpose()?;
+        let timeout_ms = millis(
+            "timeout",
+            params.timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+            &WAIT_MS_RANGE,
+        )?;
         if params.pattern.is_none() && quiet_ms.is_none() && !params.until_exit {
             return Err(InvalidParams(
                 "give pattern, quiet or until_exit: a wait with only a timeout is a sleep"
