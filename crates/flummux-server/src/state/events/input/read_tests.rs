@@ -7,8 +7,9 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::Axis;
-use crate::model::{ClientId, PaneId};
-use crate::state::harness::{Harness, INPUT_BACKLOG};
+use crate::floating::tests::float;
+use crate::model::{ClientId, PaneExit, PaneId};
+use crate::state::harness::{Harness, INPUT_BACKLOG, P0, P1};
 use crate::testing::config_from;
 
 /// Something that happens to client 1.
@@ -27,6 +28,9 @@ const ESCAPE: Duration = Duration::from_millis(10);
 const BRACKET: &str =
     "[root-bindings]\n\"[\" = \"switch-client -T t\"\n[key-tables.t]\n2 = \"new-window\"\n";
 
+/// `remain-on-exit` under which typing into a dead pane closes it.
+const KEY_CLOSES: &str = "[options]\nremain-on-exit = \"key\"\n";
+
 /// What came of a case, apart from how many writes it took and the message
 /// row, which any key of a later read clears.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,8 @@ struct Seen {
     typed: Vec<(u32, Vec<u8>)>,
     windows: usize,
     active: u32,
+    /// How many columns `%0` has.
+    width: Option<u16>,
     /// The name of the window on show.
     name: String,
     /// The titles of its boxes, the one on screen first.
@@ -54,6 +60,7 @@ impl Seen {
             typed: typed_since_last_look(h),
             windows: h.session(0).windows.len(),
             active,
+            width: h.window_of(0).layout.rect_of(P0).map(|rect| rect.cols),
             name: h.window_of(active).name.clone(),
             boxes: floats.iter().map(|f| f.content.title.clone()).collect(),
             numbers: h.state.clients[&ClientId(1)].picker.is_some(),
@@ -113,23 +120,46 @@ fn happen(h: &mut Harness, event: Event) {
     }
 }
 
+/// `config`, under which keys may be forwarded as they are typed, and the
+/// same with `M-h` bound at the root, under which every key is decoded.
+fn decoding_modes(config: &str) -> [String; 2] {
+    let header = "[root-bindings]\n";
+    let bound = format!("{header}\"M-h\" = \"select-pane -L\"\n");
+    let decoded = if config.contains(header) {
+        config.replace(header, &bound)
+    } else {
+        format!("{config}{bound}")
+    };
+    [config.to_owned(), decoded]
+}
+
 /// Asserts that each of `cases` comes to what it expects in each of its
-/// [`ways`].
+/// [`ways`], under each of its [`decoding_modes`].
 fn check(cases: &[Case]) {
     for case in cases {
-        for events in ways(case.events) {
-            let config = config_from(case.config);
-            let (mut h, _rx) =
-                Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-            (case.before)(&mut h);
-            typed_since_last_look(&h);
-            let mut expected = Seen::of(&h);
-            (case.expect)(&mut expected);
-            for &event in &events {
-                happen(&mut h, event);
-            }
-            assert_eq!(Seen::of(&h), expected, "{}: {events:?}", case.name);
+        for config in decoding_modes(case.config) {
+            check_under(&config, case);
         }
+    }
+}
+
+fn check_under(text: &str, case: &Case) {
+    for events in ways(case.events) {
+        let config = config_from(text);
+        let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
+        (case.before)(&mut h);
+        typed_since_last_look(&h);
+        let mut expected = Seen::of(&h);
+        (case.expect)(&mut expected);
+        for &event in &events {
+            happen(&mut h, event);
+        }
+        assert_eq!(
+            Seen::of(&h),
+            expected,
+            "{}: {events:?} under {text:?}",
+            case.name
+        );
     }
 }
 
@@ -137,6 +167,30 @@ fn check(cases: &[Case]) {
 fn split(h: &mut Harness) {
     h.split(0, Axis::LeftRight, false);
     h.settle();
+}
+
+/// Splits as [`split`] does, and puts the pane numbers up.
+fn numbered(h: &mut Harness) {
+    split(h);
+    h.input(1, b"\x02q");
+}
+
+/// Splits as [`split`] does, and shows a box that any key closes.
+fn boxed(h: &mut Harness) {
+    split(h);
+    h.state.open_float(ClientId(1), float("q", &[], None));
+}
+
+/// Opens the prompt for a new name of client 1's window.
+fn renaming(h: &mut Harness) {
+    h.input(1, b"\x02,");
+}
+
+/// Splits `%0`, leaving `%1` active and its process exited.
+fn dead(h: &mut Harness) {
+    split(h);
+    h.human_selects(1);
+    h.state.process_exited(P1, PaneExit::Status(0));
 }
 
 #[test]
@@ -198,6 +252,144 @@ fn a_read_acts_the_same_however_it_is_split() {
             expect: |seen| {
                 seen.windows = 2;
                 seen.active = 1;
+            },
+        },
+    ]);
+}
+
+#[test]
+fn the_pane_numbers_take_one_key_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "a prefix that closes the numbers is spent",
+            config: "",
+            before: split,
+            events: &[Event::Keys(b"\x02q\x02\x1b[1;5C\x1b[1;5C")],
+            expect: |seen| {
+                seen.typed = vec![(0, b"\x1b[1;5C\x1b[1;5C".to_vec())];
+            },
+        },
+        Case {
+            name: "a chord typed at the numbers",
+            config: "",
+            before: numbered,
+            events: &[Event::Keys(b"\x02c")],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.typed = vec![(0, b"c".to_vec())];
+            },
+        },
+        Case {
+            name: "the numbers take one digit",
+            config: "",
+            before: numbered,
+            events: &[Event::Keys(b"12")],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.active = 1;
+                seen.typed = vec![(1, b"2".to_vec())];
+            },
+        },
+        Case {
+            name: "the numbers take an arrow whole",
+            config: "",
+            before: numbered,
+            events: &[Event::Keys(b"\x1b[Ax")],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.typed = vec![(0, b"x".to_vec())];
+            },
+        },
+        Case {
+            name: "a lone Escape closes the numbers",
+            config: "",
+            before: numbered,
+            events: &[Event::Keys(b"\x1b"), Event::Wait(ESCAPE), Event::Keys(b"x")],
+            expect: |seen| {
+                seen.numbers = false;
+                seen.typed = vec![(0, b"x".to_vec())];
+            },
+        },
+    ]);
+}
+
+#[test]
+fn a_box_takes_one_key_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "a box that shows takes one key",
+            config: "",
+            before: boxed,
+            events: &[Event::Keys(b"xy")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"y".to_vec())];
+            },
+        },
+        Case {
+            name: "a repeatable key a box took opens no window",
+            config: "",
+            before: boxed,
+            events: &[Event::Keys(b"\x02\x1b[1;5C\x1b[1;5C")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"\x1b[1;5C".to_vec())];
+            },
+        },
+        Case {
+            name: "a paste begun by the Escape that cancelled a prompt",
+            config: "",
+            before: renaming,
+            events: &[
+                Event::Keys(b"\x1b"),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"[200~hello\x1b[201~"),
+            ],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"\x1b[200~hello\x1b[201~".to_vec())];
+            },
+        },
+        Case {
+            name: "an arrow begun by the Escape that cancelled a prompt",
+            config: "",
+            before: renaming,
+            events: &[
+                Event::Keys(b"\x1b"),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"[A"),
+            ],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"[A".to_vec())];
+            },
+        },
+    ]);
+}
+
+#[test]
+fn a_key_closes_a_dead_pane_and_the_rest_goes_on_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "typing closes a dead pane, then goes on",
+            config: KEY_CLOSES,
+            before: dead,
+            events: &[Event::Keys(b"xyz")],
+            expect: |seen| {
+                seen.active = 0;
+                seen.width = Some(80);
+                seen.typed = vec![(0, b"yz".to_vec())];
+            },
+        },
+        Case {
+            name: "an arrow closes a dead pane whole",
+            config: KEY_CLOSES,
+            before: dead,
+            events: &[Event::Keys(b"\x1b[Ax")],
+            expect: |seen| {
+                seen.active = 0;
+                seen.width = Some(80);
+                seen.typed = vec![(0, b"x".to_vec())];
             },
         },
     ]);

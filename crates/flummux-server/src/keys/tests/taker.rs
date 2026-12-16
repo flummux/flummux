@@ -1,0 +1,146 @@
+//! What takes the keys: a tree, which is given every key typed without the
+//! prefix as a key, the pane numbers, a box that asks and a dead pane that a
+//! key closes.
+
+use super::*;
+
+/// A decoder whose keys `taker` takes.
+fn under(taker: Taker) -> PrefixDecoder {
+    let mut d = PrefixDecoder::default();
+    d.set_taker(taker);
+    d
+}
+
+/// A decoder whose keys a tree takes.
+fn under_a_tree() -> PrefixDecoder {
+    under(Taker::Box {
+        nth: 1,
+        kind: BoxKind::Tree,
+    })
+}
+
+#[test]
+fn a_tree_is_given_unbound_root_keys_as_keys() {
+    let actions = under_a_tree().feed(b"j\x1b[B", t0(), &table());
+    assert_eq!(actions, [root_key("j"), root_key("Down")]);
+}
+
+#[test]
+fn the_prefix_is_still_honoured_under_a_tree() {
+    assert_eq!(under_a_tree().feed(b"\x02d", t0(), &table()), [key("d")]);
+}
+
+#[test]
+fn typing_is_forwarded_again_once_a_tree_is_gone() {
+    let mut d = under_a_tree();
+    d.set_taker(Taker::Pane);
+    assert_eq!(d.feed(b"j", t0(), &table()), [forward(b"j")]);
+}
+
+#[test]
+fn a_lone_escape_under_a_tree_is_held_then_given_as_a_key() {
+    let mut d = under_a_tree();
+    assert_eq!(d.feed(b"\x1b", t0(), &table()), []);
+    assert_eq!(d.expire(ms(10_000), &table()), [root_key("Escape")]);
+}
+
+#[test]
+fn a_paste_under_a_tree_is_kept_whole() {
+    let bytes = b"\x1b[200~jj\x1b[201~";
+    let actions = under_a_tree().feed(bytes, t0(), &table());
+    assert_eq!(
+        actions,
+        [InputAction::Paste {
+            bytes: bytes.to_vec(),
+            starts: true,
+        }]
+    );
+}
+
+#[test]
+fn a_held_arrow_in_one_read_is_two_keys() {
+    let actions = under_a_tree().feed(b"\x1b[B\x1b[B", t0(), &table());
+    assert_eq!(actions, [root_key("Down"), root_key("Down")]);
+}
+
+#[test]
+fn a_key_after_a_repeat_under_a_tree_is_a_key() {
+    let mut d = under_a_tree();
+    let after_repeat = d.feed(b"\x02\x1b[1;5Aj", t0(), &table());
+    assert_eq!(after_repeat, [key("C-Up"), root_key("j")]);
+}
+
+#[test]
+fn the_numbers_are_given_the_prefix_as_a_key() {
+    let mut d = under(Taker::Numbers);
+    assert_eq!(d.feed(b"\x02", t0(), &table()), [root_key("C-b")]);
+    assert!(!d.take_prefix_press());
+}
+
+#[test]
+fn a_box_that_asks_is_given_a_run_of_typing_whole() {
+    let mut d = under(Taker::Box {
+        nth: 1,
+        kind: BoxKind::Asks,
+    });
+    assert_eq!(d.feed(b"yes", t0(), &table()), [forward(b"yes")]);
+}
+
+#[test]
+fn a_dead_pane_that_a_key_closes_is_given_one_key_a_step() {
+    let mut d = under(Taker::ClosingPane);
+    let one = step(&mut d, b"xy", t0(), &table());
+    assert_eq!(one, (vec![forward(b"x")], 1, false));
+}
+
+/// A box was given the start of a bracket as keys or bytes, so if it
+/// completes the paste is whole, and if not the box is given only the rest.
+#[test]
+fn a_bracket_begun_by_bytes_a_taker_was_given_is_held_from_there() {
+    let end = b"0~hi\x1b[201~";
+    let whole = InputAction::Paste {
+        bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
+        starts: true,
+    };
+    for (rest, expected) in [
+        (&end[..], vec![whole]),
+        (b"0x", vec![root_key("0"), root_key("x")]),
+    ] {
+        let mut d = under_a_tree();
+        assert_eq!(d.feed(b"\x1b[20", t0(), &table()), []);
+        assert_eq!(d.expire(ms(10), &table()), [forward(b"\x1b[20")]);
+        assert_eq!(d.feed(rest, ms(11), &table()), expected);
+    }
+}
+
+#[test]
+fn a_bracket_begun_by_bytes_the_pane_was_given_is_held_once_something_covers_it() {
+    for (rest, expected) in [
+        (
+            &b"[200~hi\x1b[201~"[..],
+            InputAction::Paste {
+                bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
+                starts: true,
+            },
+        ),
+        (b"[", root_key("[")),
+    ] {
+        let mut d = PrefixDecoder::default();
+        assert_eq!(d.feed(b"\x1b", t0(), &table()), [forward(b"\x1b")]);
+        d.set_taker(Taker::Numbers);
+        let mut given = d.feed(rest, t0(), &table());
+        given.extend(d.expire(ms(10), &table()));
+        assert_eq!(given, [expected]);
+    }
+}
+
+#[test]
+fn a_repeatable_key_that_never_ran_opens_no_window() {
+    let mut d = PrefixDecoder::default();
+    let (taken, ..) = step(&mut d, b"\x02\x1b[1;5A", t0(), &table());
+    assert_eq!(taken, [key("C-Up")]);
+    assert_eq!(
+        d.feed(b"\x1b[1;5A", t0(), &table()),
+        [forward(b"\x1b[1;5A")]
+    );
+}

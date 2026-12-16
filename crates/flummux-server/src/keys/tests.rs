@@ -9,11 +9,11 @@ use crate::keys::encode::encode_key;
 
 mod base;
 mod focus;
-mod keys_only;
 mod mouse;
 mod paste;
 mod root;
 mod tables;
+mod taker;
 
 fn table() -> KeyTable {
     KeyTable::defaults()
@@ -45,7 +45,7 @@ fn step(
     now: Instant,
     keys: &KeyTable,
 ) -> (Vec<InputAction>, usize, bool) {
-    let decoded = d.decode_next(bytes, now, keys, false);
+    let decoded = d.decode_next(bytes, now, keys);
     (decoded.actions, decoded.used, decoded.done)
 }
 

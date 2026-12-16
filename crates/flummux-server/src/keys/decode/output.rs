@@ -11,8 +11,6 @@ use crate::keys::{InputAction, Key, MouseEvent};
 pub(super) struct Output<'a> {
     /// The key table the keys are judged by.
     pub(super) keys: &'a KeyTable,
-    /// Whether every key typed without the prefix is given as a key.
-    pub(super) keys_only: bool,
     /// When the input arrived.
     pub(super) now: Instant,
     /// Whether every byte is decoded into keys, rather than only the prefix
@@ -26,30 +24,18 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
-    /// What `actions` holds.
-    held: Held,
-}
-
-/// What the actions of an [`Output`] hold, recorded as each is added so that
-/// asking costs nothing however many came before.
-#[derive(Debug, Default)]
-struct Held {
-    /// Whether anything typed: anything but a mouse or focus report.
-    typed: bool,
 }
 
 impl<'a> Output<'a> {
-    pub(super) fn new(keys: &'a KeyTable, now: Instant, keys_only: bool) -> Self {
+    pub(super) fn new(keys: &'a KeyTable, now: Instant, decodes_all: bool) -> Self {
         Output {
             keys,
-            keys_only,
             now,
-            decodes_all: keys.decodes_all() || keys_only,
+            decodes_all,
             actions: Vec::new(),
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
-            held: Held::default(),
         }
     }
 
@@ -63,7 +49,6 @@ impl<'a> Output<'a> {
 
     pub(super) fn key(&mut self, key: Key, table: TableId) {
         self.flush();
-        self.held.typed = true;
         self.actions.push(InputAction::Key { key, table });
     }
 
@@ -83,16 +68,7 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Focus(gained));
     }
 
-    /// Whether anything typed was decoded so far: anything but a mouse or
-    /// focus report.
-    pub(super) fn typed(&self) -> bool {
-        !self.forward.is_empty() || !self.paste.is_empty() || self.held.typed
-    }
-
     pub(super) fn flush(&mut self) {
-        if !self.forward.is_empty() || !self.paste.is_empty() {
-            self.held.typed = true;
-        }
         if !self.forward.is_empty() {
             self.actions
                 .push(InputAction::Forward(std::mem::take(&mut self.forward)));
@@ -110,6 +86,3 @@ impl<'a> Output<'a> {
         self.actions
     }
 }
-
-#[cfg(test)]
-mod tests;

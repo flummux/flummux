@@ -463,7 +463,8 @@ impl State {
 
     /// Runs `action` of `client`, who is looking at `focus`: the pane
     /// numbers on its screen take it first, then a mouse or focus report is
-    /// handled, and anything else does what it stands for. Returns whether
+    /// handled, and anything else does what it stands for, a key that repeats
+    /// opening its repeat window as it runs. Returns whether
     /// it counts as a key, with the result of what it did; `None` when it
     /// did nothing. A digit that picked a pane counts as a key.
     fn run_action(
@@ -477,6 +478,9 @@ impl State {
                 return None;
             };
             return Some((true, self.dispatch(&human(client), cmd).map(|_| ())));
+        }
+        if let InputAction::Key { key, table } = &action {
+            self.key_ran(client, key, *table);
         }
         match action {
             InputAction::Mouse(event) => {

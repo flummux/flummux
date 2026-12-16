@@ -12,8 +12,8 @@ use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
-use crate::keys::{Decoded, InputAction, Key};
-use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
+use crate::keys::{Decoded, InputAction, Key, Taker};
+use crate::model::{ClientEntry, ClientId, Focus, Life, Message, PaneId};
 use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
 use crate::state::State;
@@ -22,11 +22,14 @@ use crate::state::State;
 const MESSAGE_TITLE: &str = "Message";
 /// The footer of a box holding a message too wide for the message row.
 const MESSAGE_FOOTER: &str = "any key closes";
+/// What takes the rest of a read whose keys are swallowed: every byte of it
+/// is decoded, so that a key or a paste it leaves part way is known for one.
+const SWALLOWS_REST: Taker = Taker::ClosingPane;
 
 impl State {
     /// Decodes all of `bytes` as `client`'s input, one
-    /// [`State::decode_step`] after another, with no action acted on in
-    /// between.
+    /// [`State::decode_step`] after another, as if each key ran and changed
+    /// nothing but the repeat window it opens.
     #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         let now = self.now();
@@ -35,6 +38,9 @@ impl State {
         let mut used = 0;
         loop {
             let step = self.decode_step(client, &bytes[used..], now, &mut read);
+            if let Some(entry) = self.clients.get_mut(&client) {
+                entry.keys.keys_ran(&step.actions, now, &self.config.keys);
+            }
             actions.extend(step.actions);
             used += step.used;
             if step.done {
@@ -56,11 +62,7 @@ impl State {
     /// [`PrefixDecoder::decode_next`](crate::keys::PrefixDecoder::decode_next)
     /// does; the caller acts on it, then decodes the next. The base table
     /// and what is on the client's screen are those of this moment, so each
-    /// action is decoded under what the one before it left. While a box that
-    /// takes a line of text is on the screen every byte is decoded, so the
-    /// box is given whole keys and characters however the input is split
-    /// across reads, and so is the rest of a read once a key has ended such
-    /// a box.
+    /// action is decoded under what the one before it left.
     ///
     /// The client is marked the one used most recently if its decoder says
     /// it was used, as
@@ -77,8 +79,12 @@ impl State {
         now: Instant,
         read: &mut ReadSoFar,
     ) -> Decoded {
-        self.picker_takes_next_key(client);
         let base = self.base_table(client);
+        let taker = if read.typed_out {
+            SWALLOWS_REST
+        } else {
+            self.taker(client)
+        };
         let Some(entry) = self.clients.get_mut(&client) else {
             return Decoded {
                 actions: Vec::new(),
@@ -87,11 +93,8 @@ impl State {
             };
         };
         entry.keys.set_base(base);
-        entry.keys.set_keys_only(entry.floats.shows_tree());
-        let every_byte = entry.floats.takes_text() || read.typed_out;
-        let mut step = entry
-            .keys
-            .decode_next(bytes, now, &self.config.keys, every_byte);
+        entry.keys.set_taker(taker);
+        let step = entry.keys.decode_next(bytes, now, &self.config.keys);
         if entry.keys.take_use() {
             self.mark_used(client);
         }
@@ -100,9 +103,41 @@ impl State {
             read.message_cleared = true;
             self.clear_message(client);
         }
-        let forgotten = self.picker_takes_prefix(client, &step.actions);
-        step.actions.extend(forgotten);
         step
+    }
+
+    /// What takes the next key `client` types: the box on its screen, else
+    /// the pane numbers, else its focused pane, which that key closes if the
+    /// pane is dead and was kept until one is typed.
+    fn taker(&mut self, client: ClientId) -> Taker {
+        let boxed = self
+            .clients
+            .get(&client)
+            .and_then(|entry| entry.floats.taker());
+        if let Some(taker) = boxed {
+            return taker;
+        }
+        if self.picker_on_show(client).is_some() {
+            return Taker::Numbers;
+        }
+        let closes = self
+            .focus(client)
+            .and_then(|focus| self.pane(focus.pane))
+            .is_some_and(|pane| matches!(&pane.life, Life::Dead(dead) if dead.closes_on_key));
+        if closes {
+            Taker::ClosingPane
+        } else {
+            Taker::Pane
+        }
+    }
+
+    /// Notes that `client` has `key`, decoded for `table`, run now, as
+    /// [`PrefixDecoder::key_ran`](crate::keys::PrefixDecoder::key_ran) does.
+    pub(crate) fn key_ran(&mut self, client: ClientId, key: &Key, table: TableId) {
+        let now = self.now();
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.key_ran(key, table, now, &self.config.keys);
+        }
     }
 
     /// Takes `client`'s message down if the decoder just reported a key typed:
@@ -970,6 +1005,22 @@ mod tests {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
         assert_swallowed(&mut h, &[b"\x1b[200~y\x1b[201~", b"yy"]);
+    }
+
+    #[test]
+    fn typed_text_never_answers_a_box_that_asks_however_it_starts() {
+        for read in [&b"yes\r"[..], b"yy", b"\x1by"] {
+            let (mut h, _rx) = boxed(&[Y]);
+            h.clock.advance(ANSWER_GUARD);
+            assert_swallowed(&mut h, &[read]);
+        }
+    }
+
+    #[test]
+    fn a_meta_key_split_after_its_escape_does_not_answer_a_box() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"\x1b", b"y"]);
     }
 
     #[test]

@@ -1,0 +1,69 @@
+//! What takes the keys a client types, and what that means for decoding
+//! them.
+
+/// What takes the keys a client types, as things stand before one of them
+/// is decoded.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Taker {
+    /// The bindings, then the pane.
+    #[default]
+    Pane,
+    /// The bindings, then a dead pane that any key typed into it closes.
+    ClosingPane,
+    /// The pane numbers, which take one key of any kind.
+    Numbers,
+    /// A floating box.
+    Box {
+        /// Which box: the `nth` shown to the client.
+        nth: u64,
+        /// How it takes keys.
+        kind: BoxKind,
+    },
+}
+
+/// How a floating box takes keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BoxKind {
+    /// Every key: it shows, and any key closes it, or takes a line of text.
+    Every,
+    /// Only its own keys, and only typed alone: it asks.
+    Asks,
+    /// Every key typed without the prefix: a tree.
+    Tree,
+}
+
+impl Taker {
+    /// Whether a key typed without the prefix is given as a key, bound or
+    /// not, rather than as the bytes typed when it is not bound.
+    pub(super) fn gives_keys(self) -> bool {
+        match self {
+            Self::Pane | Self::ClosingPane => false,
+            Self::Numbers => true,
+            Self::Box { kind, .. } => kind != BoxKind::Asks,
+        }
+    }
+
+    /// Whether every byte is decoded into keys, whatever is bound: a key
+    /// split across reads is then given whole.
+    pub(super) fn decodes_all(self) -> bool {
+        self != Self::Pane
+    }
+
+    /// Whether it can be gone after one key, so that it is never given a run
+    /// of typed bytes. A box that asks is given the run whole: judged byte
+    /// by byte, the first of a burst could answer it.
+    pub(super) fn one_at_a_time(self) -> bool {
+        self.gives_keys() || self == Self::ClosingPane
+    }
+
+    /// Whether the prefix is a key like any other.
+    pub(super) fn takes_prefix(self) -> bool {
+        self == Self::Numbers
+    }
+
+    /// Whether it is on the client's screen over the pane, so that what it
+    /// is given never reaches the pane.
+    pub(crate) fn covers_pane(self) -> bool {
+        matches!(self, Self::Numbers | Self::Box { .. })
+    }
+}

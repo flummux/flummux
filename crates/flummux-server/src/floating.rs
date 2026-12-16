@@ -9,7 +9,7 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::copy::SearchDirection;
-use crate::keys::{InputAction, Key, encode_key};
+use crate::keys::{BoxKind, InputAction, Key, Taker, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, full_panel, lay_out};
@@ -293,6 +293,8 @@ pub(crate) struct Shown {
     pub(crate) since: Instant,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
+    /// Which of the boxes shown to its client it is, counting from 1.
+    nth: u64,
 }
 
 /// What a client's input action does to the box on its screen.
@@ -393,6 +395,9 @@ pub(crate) struct Floats {
     shown: Option<Shown>,
     /// The boxes behind it, oldest first.
     waiting: VecDeque<Float>,
+    /// How many boxes have been on screen, so that each has a number of its
+    /// own.
+    brought: u64,
 }
 
 impl Floats {
@@ -414,11 +419,20 @@ impl Floats {
         ended
     }
 
-    /// Whether the box on screen takes a line of text.
-    pub(crate) fn takes_text(&self) -> bool {
-        self.shown
-            .as_ref()
-            .is_some_and(|shown| shown.float.entry.is_some())
+    /// How the box on screen takes the client's keys, if there is one.
+    pub(crate) fn taker(&self) -> Option<Taker> {
+        let shown = self.shown.as_ref()?;
+        let kind = if shown.float.tree.is_some() {
+            BoxKind::Tree
+        } else if shown.float.keys.is_empty() {
+            BoxKind::Every
+        } else {
+            BoxKind::Asks
+        };
+        Some(Taker::Box {
+            nth: shown.nth,
+            kind,
+        })
     }
 
     /// What typing `action` does to the box on screen when it takes a line
@@ -593,7 +607,9 @@ impl Floats {
             };
             match panel_for(&float, screen) {
                 Some(panel) => {
+                    self.brought += 1;
                     self.shown = Some(Shown {
+                        nth: self.brought,
                         due: float.lasts.map(|lasts| now + lasts),
                         float,
                         panel,
@@ -905,6 +921,7 @@ pub(crate) mod tests {
             panel,
             since,
             due: None,
+            nth: 1,
         }
     }
 
