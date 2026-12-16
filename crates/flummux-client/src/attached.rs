@@ -27,6 +27,12 @@ pub enum AttachTarget {
         command: Option<Vec<String>>,
         /// Working directory for the command.
         cwd: Option<PathBuf>,
+        /// Whether a session that is already there is attached to instead
+        /// of creating one (`new -A`).
+        reuse: bool,
+        /// The format of the line to show on the bottom row once attached
+        /// (`new -P`), if one is wanted.
+        print: Option<String>,
     },
     /// Attach to an existing session.
     Existing {
@@ -97,11 +103,19 @@ const STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn request(target: AttachTarget, size: Size) -> ClientMessage {
     match target {
-        AttachTarget::New { name, command, cwd } => ClientMessage::NewSession(NewSession {
+        AttachTarget::New {
+            name,
+            command,
+            cwd,
+            reuse,
+            print,
+        } => ClientMessage::NewSession(NewSession {
             name,
             command,
             cwd,
             attach: true,
+            reuse,
+            print,
             ..NewSession::new(size)
         }),
         AttachTarget::Existing { target } => ClientMessage::AttachSession { target, size },

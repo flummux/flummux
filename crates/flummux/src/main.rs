@@ -34,6 +34,8 @@ const NO_MCP: &str = "this build has no MCP support; rebuild flummux with its de
 /// The size `new -d` sends, which the server ignores for a session it does
 /// not attach: that starts at `default-size`.
 const DETACHED_SIZE: Size = Size { cols: 80, rows: 24 };
+/// What `new -P` prints without `-F`.
+const DEFAULT_PRINT_FORMAT: &str = "#{session_name}:";
 
 /// A terminal multiplexer.
 #[derive(Debug, Parser)]
@@ -55,7 +57,8 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Create a session and attach to it (the default).
+    /// Create a session and attach to it (the default), or with `-A`, attach
+    /// to the one that is already there.
     #[command(alias = "new")]
     NewSession(NewSession),
     /// Attach to an existing session.
@@ -92,9 +95,32 @@ struct NewSession {
     /// Create the session without attaching to it.
     #[arg(short = 'd')]
     detached: bool,
+    /// Use the session `-s` names if it exists, else create it. Without `-s`,
+    /// the one you created or attached to last. With `-d`, an existing session
+    /// is left as it is.
+    #[arg(short = 'A')]
+    reuse: bool,
+    /// Print the session: to stdout with `-d`, else on the bottom row of the
+    /// new session.
+    #[arg(short = 'P')]
+    print: bool,
+    /// What `-P` prints, as a format (default `#{session_name}:`).
+    #[arg(short = 'F', value_name = "FORMAT", requires = "print")]
+    format: Option<String>,
     /// Command to run instead of the default shell.
     #[arg(last = true)]
     command: Vec<String>,
+}
+
+impl NewSession {
+    /// The format `-P` prints with, or `None` without `-P`.
+    fn print_format(&self) -> Option<String> {
+        self.print.then(|| {
+            self.format
+                .clone()
+                .unwrap_or_else(|| DEFAULT_PRINT_FORMAT.to_owned())
+        })
+    }
 }
 
 fn main() -> ExitCode {
@@ -155,7 +181,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::NewSession(new) => {
             refuse_nesting()?;
             let target = AttachTarget::New {
+                print: new.print_format(),
                 name: new.name,
+                reuse: new.reuse,
                 command: non_empty(new.command),
                 cwd: std::env::current_dir().ok(),
             };
@@ -298,14 +326,16 @@ async fn create_detached(
     new: NewSession,
 ) -> anyhow::Result<()> {
     let request = ClientMessage::NewSession(flummux_protocol::NewSession {
+        print: new.print_format(),
         name: new.name,
+        reuse: new.reuse,
         command: non_empty(new.command),
         cwd: std::env::current_dir().ok(),
         ..flummux_protocol::NewSession::new(DETACHED_SIZE)
     });
     write_message(&mut stream, &request).await?;
     match read_message::<_, ServerMessage>(&mut stream).await? {
-        Some(ServerMessage::SessionCreated { .. }) => Ok(()),
+        Some(ServerMessage::SessionCreated { output, .. }) => command::write_output(&output),
         Some(ServerMessage::Error { message }) => bail!(message),
         Some(other) => bail!("unexpected reply to the request: {other:?}"),
         None => bail!("the server closed the connection"),
@@ -341,6 +371,36 @@ mod tests {
         let finished = done.recv_timeout(GUARD);
         drop(release);
         assert!(finished.is_ok(), "the exit waited for stuck blocking work");
+    }
+
+    fn parse_new(args: &[&str]) -> NewSession {
+        match parse(args).command {
+            Some(Command::NewSession(new)) => new,
+            other => panic!("{args:?}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn new_takes_attach_or_create_and_print() {
+        let new = parse_new(&["new", "-A", "-s", "work"]);
+        assert!(new.reuse && !new.detached);
+        assert_eq!(new.print_format(), None);
+        let new = parse_new(&["new", "-AdP"]);
+        assert!(new.reuse && new.detached);
+        assert_eq!(new.print_format().as_deref(), Some("#{session_name}:"));
+        let new = parse_new(&["new", "-dPF", "#{session_id}", "--", "cat", "-A"]);
+        assert_eq!(new.print_format().as_deref(), Some("#{session_id}"));
+        assert_eq!(new.command, ["cat", "-A"]);
+        assert!(!new.reuse);
+    }
+
+    #[test]
+    fn a_format_without_print_is_refused() {
+        let refused = Cli::try_parse_from(["flummux", "new", "-d", "-F", "#S"]);
+        assert_eq!(
+            refused.expect_err("-F needs -P").kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
     }
 
     #[test]
