@@ -1532,11 +1532,12 @@ pane, and the separator against the session's active pane, so every
 same bar, each laid out at its own width. The five format options are
 [status formats](#status-formats).
 
-A part whose expansion fails (past a bound, or an `E:` of a user option that is
-not a format) shows the error's text instead, in `status-style`. The parts of
-one bar share 65,536 steps; past them, the parts left show `format expansions
-take more steps together than their budget`. They also share 262,144 bytes;
-past them, `format expansions write more bytes together than their budget`.
+A part whose expansion fails (past a bound, an `E:` of a user option that is not
+a format, or a user option that makes no valid style) shows the error's text
+instead, in `status-style`. The parts of one bar share 65,536 steps; past them,
+the parts left show `format expansions take more steps together than their
+budget`. They also share 262,144 bytes; past them, `format expansions write more
+bytes together than their budget`.
 
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
 whenever a command has run, a `#()` command has finished, the local time has
@@ -1568,10 +1569,12 @@ on or off, or moving it, refits every session with an attached client (its
 panes are told their new size) and redraws every client in full. It restarts
 the ticks and forgets the output of `#()` commands no format names any more.
 
-**Agents** see nothing of the bar: it is drawn in clients' frames only, and
-no command or tool reads or changes it. Only the config file sets the status
-options, and an agent's `source-file` always asks a person first (see
-[Agent policy](#agent-policy)), so no agent can put a `#()` in the bar.
+**Agents** see nothing of the bar: it is drawn in clients' frames only, and no
+tool reads it. A tool can change what its formats show, such as a window's name
+or an option of the session (`set-option`), but not the formats: only the config
+file sets the status options, and an agent's `source-file` always asks a person
+first (see [Agent policy](#agent-policy)), so no agent can put a `#()` in the
+bar.
 
 **Differences from tmux.**
 
