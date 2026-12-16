@@ -36,10 +36,10 @@ mod tests {
     use super::super::harness::{
         Command, Harness, Policy, agent, asked, denied_kind, human, set_option,
     };
-    use crate::state::authorize::Confirmed;
-    use crate::testing::config_from;
     use crate::command::{Actor, CommandKind};
     use crate::model::{ClientId, SessionId};
+    use crate::state::authorize::Confirmed;
+    use crate::testing::config_from;
 
     /// Sets `destroy-unattached` of session `$session` to `value`, or unsets
     /// it.
@@ -155,7 +155,10 @@ mod tests {
         h.state.config.policy =
             config_from("[agents]\nrequest = [\"session.option\", \"session.kill\"]").policy;
         let ask = asked(h.run(agent(7), destroy_unattached(0, Some("on"))));
-        assert_eq!(ask.kinds, [CommandKind::SetOption, CommandKind::KillSession]);
+        assert_eq!(
+            ask.kinds,
+            [CommandKind::SetOption, CommandKind::KillSession]
+        );
         let confirmed = Confirmed::new(agent(7), vec![ask.command], ask.kinds, ClientId(1));
         h.state.dispatch_confirmed(confirmed).unwrap();
         assert_eq!(set_by(&h, 0), Some(human(1)));
