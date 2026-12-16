@@ -725,9 +725,19 @@ row=$(flummux list-sessions -F '#{session_id} #{session_name}' |
 flummux switch-client -t "${row%% *}"
 ```
 
-With `flummux new -A -d -s "$name" &&` before `switch-client`, the picker also
-takes a new name. `new` uses the default server, so on a `-L` server it needs
-`-L` too.
+To let the picker take a new name too, have `fzf` print what you typed, which
+is the last line when nothing matches, and create the session if it is
+missing. The name is empty when you leave `fzf` with Escape:
+
+```sh
+#!/bin/sh
+name=$(flummux list-sessions -F '#{session_name}' | fzf --print-query | tail -n 1) &&
+[ -n "$name" ] &&
+flummux new -A -d -s "$name" &&
+flummux switch-client -t "=$name"
+```
+
+`new` uses the default server, so on a `-L` server it needs `-L` too.
 
 ### An ephemeral session
 
