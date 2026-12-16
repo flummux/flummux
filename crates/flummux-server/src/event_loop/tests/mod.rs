@@ -215,8 +215,7 @@ impl Rig {
     async fn create_detached(&self, n: u64) -> OutboxReceiver {
         let mut rx = self.connect(n, OUTBOX).await;
         self.request(n, new_session(false)).await;
-        let name = "w".to_owned();
-        assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+        assert_eq!(recv(&mut rx).await, created("w"));
         rx
     }
 
@@ -407,6 +406,14 @@ fn new_detached(name: &str) -> ClientMessage {
         name: Some(name.into()),
         ..NewSession::new(SIZE)
     })
+}
+
+/// The answer to `new -d` for session `name`, with nothing to print.
+fn created(name: &str) -> ServerMessage {
+    ServerMessage::SessionCreated {
+        name: name.into(),
+        output: String::new(),
+    }
 }
 
 /// The words of a command line.

@@ -6,6 +6,7 @@ use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::{Awaiting, End, Ticket};
 use crate::command::Requester;
+use crate::format::Format;
 use crate::model::{ClientId, PaneId};
 use crate::state::State;
 
@@ -19,6 +20,9 @@ pub(crate) enum StartReply {
     SessionCreated {
         /// The session's name.
         name: String,
+        /// The format of the line to print, expanded for the pane once its
+        /// process has started, if one was asked for.
+        print: Option<Format>,
     },
     /// `AgentReply` to the agent's request: `reply` once the pane has
     /// started, or the error.
@@ -54,9 +58,9 @@ impl Start {
                 let result = result.map(|()| String::new());
                 state.report(Some(Requester::Cli(ticket.client)), result);
             }
-            StartReply::SessionCreated { name } => {
+            StartReply::SessionCreated { name, print } => {
                 let msg = match result {
-                    Ok(()) => ServerMessage::SessionCreated { name },
+                    Ok(()) => state.describe_created(self.pane, name, print.as_ref()),
                     Err(message) => ServerMessage::Error { message },
                 };
                 state.send_to(ticket.client, msg);
@@ -84,6 +88,26 @@ impl Awaiting for Start {
 }
 
 impl State {
+    /// What `new -d` is told of the session `name`, whose first pane, `pane`,
+    /// has started: `SessionCreated` with the line `print` makes of the pane,
+    /// or an `Error` that says the session is there when no line can be made.
+    fn describe_created(
+        &self,
+        pane: PaneId,
+        name: String,
+        print: Option<&Format>,
+    ) -> ServerMessage {
+        match print.map(|format| self.pane_line(pane, format)).transpose() {
+            Ok(line) => ServerMessage::SessionCreated {
+                name,
+                output: line.unwrap_or_default(),
+            },
+            Err(err) => ServerMessage::Error {
+                message: format!("session {name} was created, but not printed: {err}"),
+            },
+        }
+    }
+
     /// Records that `client`, a command line or `new -d`, is owed `reply`
     /// once `pane`'s start settles.
     pub(crate) fn owe_start_reply(&mut self, pane: PaneId, client: ClientId, reply: StartReply) {

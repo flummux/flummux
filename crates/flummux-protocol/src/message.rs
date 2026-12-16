@@ -26,6 +26,8 @@ pub struct NewSession {
     /// one: the one called `name`, compared whole, or the one used last if
     /// `name` is absent. `command` and `cwd` are then ignored.
     pub reuse: bool,
+    /// The format of a line that describes the session, if one is wanted.
+    pub print: Option<String>,
 }
 
 impl NewSession {
@@ -39,6 +41,7 @@ impl NewSession {
             size,
             attach: false,
             reuse: false,
+            print: None,
         }
     }
 }
@@ -106,11 +109,14 @@ pub enum ServerMessage {
         /// The server's protocol version.
         server_version: u32,
     },
-    /// A session was created, or with [`NewSession::reuse`] found, and the
-    /// client was not attached to it.
+    /// The session asked for exists: it was created or, with
+    /// [`NewSession::reuse`], found. The client was not attached to it.
     SessionCreated {
         /// The session's name.
         name: String,
+        /// What to print: the line [`NewSession::print`] asked for, with its
+        /// newline, or nothing.
+        output: String,
     },
     /// The client is now attached.
     Attached {
@@ -234,16 +240,40 @@ mod tests {
             ..NewSession::new(Size::new(80, 24))
         };
         let encoded = |asked| postcard::to_stdvec(&ClientMessage::NewSession(asked)).unwrap();
-        let plain = [0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00];
+        let plain = [
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00, 0x00,
+        ];
         assert_eq!(encoded(asked.clone()), plain);
-        let reused = [0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x01];
+        let reused = [
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x01, 0x00,
+        ];
         assert_eq!(
             encoded(NewSession {
                 reuse: true,
-                ..asked
+                ..asked.clone()
             }),
             reused
         );
+        let printed = [
+            0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00, 0x01, 0x01, b'a',
+        ];
+        assert_eq!(
+            encoded(NewSession {
+                print: Some("a".into()),
+                ..asked
+            }),
+            printed
+        );
+    }
+
+    #[test]
+    fn session_created_encoding_is_frozen() {
+        let created = ServerMessage::SessionCreated {
+            name: "w".into(),
+            output: "a\n".into(),
+        };
+        let expected = [0x02, 0x01, b'w', 0x02, b'a', b'\n'];
+        assert_eq!(postcard::to_stdvec(&created).unwrap(), expected);
     }
 
     #[test]

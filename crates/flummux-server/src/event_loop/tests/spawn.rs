@@ -26,13 +26,10 @@ async fn a_slow_pane_start_holds_up_nothing_else() {
     assert_eq!(answered.expect("another command answered while held"), None);
     assert!(creator.try_recv().is_err(), "new -d waits for its pane");
     release.send(()).expect("the start is waiting");
-    let created = timeout(GUARD, creator.recv())
+    let answer = timeout(GUARD, creator.recv())
         .await
         .expect("answered once started");
-    assert_eq!(
-        created,
-        Some(ServerMessage::SessionCreated { name: "bg".into() })
-    );
+    assert_eq!(answer, Some(created("bg")));
 }
 
 /// Client 1 viewing pane 0, and a command-line client 2 whose

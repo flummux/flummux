@@ -47,10 +47,7 @@ impl Fixture {
             ..NewSession::new(SIZE)
         });
         rig.request(2, create).await;
-        assert_eq!(
-            recv(&mut cli).await,
-            ServerMessage::SessionCreated { name: "b".into() }
-        );
+        assert_eq!(recv(&mut cli).await, created("b"));
         let split = run(&rig, 2, &mut cli, &["split-window", "-h"], Some(1)).await;
         assert_eq!(split, None);
         let (second, third) = (rig.pane(PaneId(1)).await, rig.pane(PaneId(2)).await);
@@ -270,8 +267,7 @@ async fn cli_display_message_shows_on_a_client_of_the_session() {
 async fn display_message_t_shows_on_the_targets_session() {
     let (rig, mut viewer, _pane, mut cli) = solo().await;
     rig.request(2, new_detached("b")).await;
-    let created = ServerMessage::SessionCreated { name: "b".into() };
-    assert_eq!(recv(&mut cli).await, created);
+    assert_eq!(recv(&mut cli).await, created("b"));
     let mut watcher = rig.connect_with(3, attach_session("b", SIZE)).await;
     rig.settle().await;
     frames(&mut viewer);

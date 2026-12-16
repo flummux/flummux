@@ -98,8 +98,7 @@ async fn command_errors_are_reported_not_fatal() {
     // A request from a client that is not registered does nothing.
     rig.request(9, new_session(false)).await;
     rig.request(1, new_session(false)).await;
-    let name = "w".to_owned();
-    assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+    assert_eq!(recv(&mut rx).await, created("w"));
     rig.request(1, attach_session("nope", SIZE)).await;
     let message = "can't find session: nope".to_owned();
     assert_eq!(recv(&mut rx).await, ServerMessage::Error { message });

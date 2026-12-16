@@ -1,7 +1,9 @@
-//! `new -A`: attaching to a session or creating it, in one request.
+//! `new -A` and `new -P`: one request that finds a session or creates it, and
+//! prints it.
 
 use super::wire::Wire;
 use super::*;
+use crate::testing::config_from;
 
 /// Runs the command lines; the other clients are 1 to 3.
 const CLI: u64 = 4;
@@ -33,6 +35,28 @@ fn ask(wire: &mut Wire, n: u64, asked: NewSession) {
 fn sessions(wire: &mut Wire) -> String {
     let format = "#{session_id}=#{session_name} (#{session_attached})";
     wire.command_line(CLI, &["list-sessions", "-F", format])
+}
+
+/// `new -d -s NAME -P -F FORMAT`.
+fn printing(name: &str, format: &str) -> NewSession {
+    NewSession {
+        name: Some(name.into()),
+        print: Some(format.into()),
+        ..NewSession::new(SIZE)
+    }
+}
+
+fn printed(name: &str, output: &str) -> ServerMessage {
+    ServerMessage::SessionCreated {
+        name: name.into(),
+        output: output.into(),
+    }
+}
+
+fn error(message: &str) -> ServerMessage {
+    ServerMessage::Error {
+        message: message.into(),
+    }
 }
 
 fn attached(name: &str) -> ServerMessage {
@@ -133,4 +157,79 @@ fn without_reuse_an_existing_name_is_a_duplicate() {
     wire.request(2, new_detached("work"));
     let message = "duplicate session: work".to_owned();
     assert_eq!(wire.queued(2), [ServerMessage::Error { message }]);
+}
+
+#[test]
+fn a_created_session_is_printed_once_its_process_has_started() {
+    let mut wire = beside("work");
+    ask(
+        &mut wire,
+        2,
+        printing("x", "#{session_id} #{pane_id} #{pane_pid}"),
+    );
+    assert!(wire.queued(2).is_empty(), "not before the start");
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(2), [printed("x", "$1 %1 4242\n")]);
+}
+
+#[test]
+fn a_process_that_exits_before_its_start_is_reported_is_printed() {
+    let mut wire = beside("work");
+    ask(&mut wire, 2, printing("x", "#{session_name}:"));
+    wire.state.handle(process_exit(PaneId(1)));
+    assert_eq!(wire.queued(2), [printed("x", "x:\n")]);
+    assert_eq!(sessions(&mut wire), "$0=work (0)\n");
+}
+
+#[test]
+fn a_session_that_is_found_is_printed_at_once() {
+    let mut wire = beside("work");
+    let asked = NewSession {
+        reuse: true,
+        ..printing("work", "#{session_id} #{pane_id}")
+    };
+    ask(&mut wire, 2, asked);
+    assert_eq!(wire.queued(2), [printed("work", "$0 %0\n")]);
+}
+
+#[test]
+fn a_format_that_does_not_parse_creates_and_attaches_nothing() {
+    let mut wire = beside("work");
+    for (name, attach) in [("x", false), ("x", true), ("work", true)] {
+        let asked = NewSession {
+            attach,
+            reuse: true,
+            ..printing(name, "#{nope}")
+        };
+        ask(&mut wire, 2, asked);
+        assert_eq!(wire.queued(2), [error("unknown format variable: nope")]);
+    }
+    assert_eq!(sessions(&mut wire), "$0=work (0)\n");
+}
+
+/// A format that expands to more than 65,536 bytes for a session with a
+/// 64-byte name, under [`long_config`].
+const TOO_LONG: &str = "#{E:@long}#{E:@long}#{E:@long}";
+
+fn long_config() -> ServerConfig {
+    let long = "#S".repeat(512);
+    config_from(&format!("[user-options]\nlong = \"{long}\"\n"))
+}
+
+#[test]
+fn a_line_that_passes_a_bound_is_an_error_and_the_session_stays() {
+    let name = "n".repeat(64);
+    let mut wire = Wire::connect(long_config(), INPUT_BACKLOG, CLI);
+    ask(&mut wire, 1, printing(&name, TOO_LONG));
+    wire.state.start_queued_panes();
+    let why = "format expands to more than 65536 bytes";
+    let created = format!("session {name} was created, but not printed: {why}");
+    assert_eq!(wire.queued(1), [error(&created)]);
+    let again = NewSession {
+        reuse: true,
+        ..printing(&name, TOO_LONG)
+    };
+    ask(&mut wire, 1, again);
+    assert_eq!(wire.queued(1), [error(why)]);
+    assert_eq!(sessions(&mut wire), format!("$0={name} (0)\n"));
 }

@@ -5,7 +5,8 @@ use flummux_protocol::{NewSession, ServerMessage, Size};
 
 use super::request::{human, reply};
 use crate::command::{Command, CommandError, Outcome};
-use crate::model::ClientId;
+use crate::format::{Format, Scope};
+use crate::model::{ClientId, Session};
 use crate::state::{StartReply, State};
 
 impl State {
@@ -24,6 +25,11 @@ impl State {
     ///   client is owed `SessionCreated`, or the error, once the session's
     ///   first pane has started or failed to.
     ///
+    /// The format of `asked.print` is parsed before anything else: one that
+    /// does not parse is answered with an `Error`, and nothing is created or
+    /// attached to. Without attaching, its line goes out in
+    /// `SessionCreated`; when attaching, the format is only checked.
+    ///
     /// # Errors
     ///
     /// The [`CommandError`] of creating the session or of attaching to it.
@@ -32,15 +38,24 @@ impl State {
         client: ClientId,
         asked: NewSession,
     ) -> Result<Option<ServerMessage>, CommandError> {
+        let parse = |text: &String| Format::parse(text, Scope::Pane, "new-session");
+        let print = match asked.print.as_ref().map(parse).transpose() {
+            Ok(print) => print,
+            Err(err) => {
+                return Ok(Some(ServerMessage::Error {
+                    message: err.to_string(),
+                }));
+            }
+        };
         let size = Size::new(asked.size.cols, asked.size.rows);
         if asked.reuse
             && let Some(found) = self.session_to_reuse(asked.name.as_deref())
         {
-            let (id, name) = (found.id, found.name.clone());
+            let id = found.id;
             if asked.attach {
                 return self.attach_request(client, Some(id.to_string()), size);
             }
-            return Ok(Some(ServerMessage::SessionCreated { name }));
+            return self.describe_found(found, print.as_ref()).map(Some);
         }
         let cmd = Command::NewSession {
             name: asked.name,
@@ -62,9 +77,36 @@ impl State {
             return Ok(reply(outcome));
         };
         if !asked.attach {
-            self.owe_start_reply(pane, client, StartReply::SessionCreated { name });
+            self.owe_start_reply(pane, client, StartReply::SessionCreated { name, print });
             return Ok(None);
         }
         self.attach_request(client, Some(session.to_string()), size)
+    }
+
+    /// The `SessionCreated` for `session`, which was already there, with the
+    /// line `print` makes of its active window's active pane.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::WindowNotFound`] if the session has no active window,
+    /// and the errors of [`State::pane_line`].
+    fn describe_found(
+        &self,
+        session: &Session,
+        print: Option<&Format>,
+    ) -> Result<ServerMessage, CommandError> {
+        let output = match print {
+            Some(format) => {
+                let window = session
+                    .active_window()
+                    .ok_or(CommandError::WindowNotFound(session.active))?;
+                self.pane_line(window.active, format)?
+            }
+            None => String::new(),
+        };
+        Ok(ServerMessage::SessionCreated {
+            name: session.name.clone(),
+            output,
+        })
     }
 }

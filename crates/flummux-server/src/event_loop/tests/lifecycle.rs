@@ -95,9 +95,7 @@ async fn unknown_client_gone_does_not_end_an_empty_server() {
         client: ClientId(7),
     })
     .await;
-    let name = "w".to_owned();
-    let created = ServerMessage::SessionCreated { name };
-    assert_new_client_reply(&rig, 1, new_session(false), created).await;
+    assert_new_client_reply(&rig, 1, new_session(false), created("w")).await;
 }
 
 #[tokio::test]
@@ -165,6 +163,5 @@ async fn registration_queued_behind_the_last_removal_keeps_the_server_alive() {
     ]);
     let mut rx = rx;
     rig.request(2, new_session(false)).await;
-    let name = "w".to_owned();
-    assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+    assert_eq!(recv(&mut rx).await, created("w"));
 }

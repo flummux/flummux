@@ -100,7 +100,10 @@ enum KeyAction {
 /// a session and attaching to one are answered.
 pub(super) fn reply(outcome: Outcome) -> Option<ServerMessage> {
     match outcome {
-        Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated { name }),
+        Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated {
+            name,
+            output: String::new(),
+        }),
         Outcome::Attached { name, .. } => Some(ServerMessage::Attached { name }),
         _ => None,
     }
