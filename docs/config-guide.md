@@ -680,12 +680,13 @@ run `flummux source-file`.
 can drive it. The reads, `list-sessions`, `list-windows`, `list-panes`,
 `has-session`, `capture-pane` and `display-message -p`, print to stdout, and
 each command exits 1 with its error on stderr when it fails. This script starts a detached session
-`build` unless there is one, shows its panes and saves what its active pane
+`build` unless there is one (two scripts running it at once get one session),
+shows its panes and saves what its active pane
 shows:
 
 ```sh
 #!/bin/sh
-flummux has-session -t build 2>/dev/null || flummux new-session -d -s build
+flummux new-session -A -d -s build
 flummux list-panes -t build -F '#{pane_id} #{pane_width}x#{pane_height} #{pane_current_command}'
 flummux capture-pane -p -S -100 -t build > build.log
 ```
@@ -703,6 +704,14 @@ The reads are for scripts only: binding one to a key is a config error. The
 variables, the default lines and the bounds on what a read prints are in the
 reference under "Formats" and "Capturing a pane".
 
+`new -d -P` prints the session it made, so a script can create an unnamed
+session and use its id:
+
+```sh
+id=$(flummux new -d -P -F '#{session_id}')
+flummux rename-session -t "$id" scratch
+```
+
 In a pane, `flummux switch-client -t SESSION` moves the client attached to
 the pane's session to another session, so a script can be your session picker.
 With several clients on that session, the one you used most recently moves.
@@ -715,6 +724,10 @@ row=$(flummux list-sessions -F '#{session_id} #{session_name}' |
   fzf --with-nth 2..) &&
 flummux switch-client -t "${row%% *}"
 ```
+
+With `flummux new -A -d -s "$name" &&` before `switch-client`, the picker also
+takes a new name. `new` uses the default server, so on a `-L` server it needs
+`-L` too.
 
 ### An ephemeral session
 
@@ -820,4 +833,6 @@ These are deliberately not built yet.
   session has no client, where tmux takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
+- `new-session` has only `-A`, `-d`, `-F`, `-P` and `-s` (no `-c`, `-D`, `-E`,
+  `-e`, `-f`, `-n`, `-t`, `-X`, `-x`, `-y`), and cannot be bound to a key.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

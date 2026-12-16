@@ -72,6 +72,7 @@ Close a pane by exiting its shell. `kill-pane` exists but is unbound.
 ```sh
 flummux attach               # reattach to the session you created or attached to last
 flummux new -s work          # a named session
+flummux new -A -s work       # attach to it, or create it
 flummux attach -t work
 flummux new -d               # start a session without attaching
 flummux -L other new         # a separate server, with its own socket

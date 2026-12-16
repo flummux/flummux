@@ -1002,7 +1002,9 @@ an agent gets holds search text it did not supply.
   split-window`, `new-window`, `new -d`), like an agent's request that
   creates one, is answered once the pane's process has started or failed to,
   as `source-file` is answered once its file is read. If the pane is closed
-  first, the answer is an error saying so.
+  first, the answer is an error saying so. `new -A` is one request: the state
+  task finds the session or creates it while handling it, so no client has to
+  ask first, and a session it finds is answered at once.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for each agent, by `pane-limit`. A start
@@ -1155,7 +1157,7 @@ stderr or a file. This is enforced by lint (see `AGENTS.md`).
 The server has one engine for tmux's `#{…}` format language, in
 `crates/flummux-server/src/format.rs`. Every place that takes a format uses
 it: the `-F` of the listings, `display-message` and `display-message -p`,
-`choose-tree`'s line format, and the status bar. `choose-tree` expands
+`new-session -P`, `choose-tree`'s line format, and the status bar. `choose-tree` expands
 each line against the listings' own rows (`SessionRow`, `WindowRow`,
 `PaneRow`), and every row answers `session_format`, `window_format` and
 `pane_format`, which say which kind of row it is.

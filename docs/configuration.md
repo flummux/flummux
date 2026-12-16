@@ -721,6 +721,8 @@ is used in these places:
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
   tree, expanded against that line's session, window or pane.
+- `flummux new -P -F FORMAT` prints the session, as a format of its pane: the
+  first one of a new session, the active one of a session `-A` found.
 - The five format options of the [status bar](#status-bar) are [status
   formats](#status-formats), which add time conversions and commands.
 
@@ -1847,7 +1849,7 @@ command line: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
@@ -2045,6 +2047,18 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 `list-windows -a` and `list-panes -a`, which exit 0. The other reads there,
 `list-windows` and `list-panes` without `-a`, `has-session`, `capture-pane` and
 `display-message -p`, fail with `no sessions`.
+
+`flummux new [-AdP] [-F FORMAT] [-s NAME] [-- COMMAND...]` creates a session.
+`-A` uses the session named `NAME` if there is one, compared whole and not as
+a target, else creates it. The server decides in one step, so launchers that
+race get one session. Without `-s` it is the most recently used session.
+`COMMAND` is ignored for an existing session. With `-d` an existing session is
+left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
+stdout with `-d`, for a session found by `-A` too; without `-d` on the bottom
+row of the client, for a created session only, unless a warning is there. `-F`
+needs `-P`. A bad format creates nothing. `new` without `-d` and `attach` are
+refused inside a pane, and `new -d` there uses the default server unless `-L`
+names another.
 
 Paste buffers are the server's, so `set-buffer`, `delete-buffer` and
 `list-buffers` work with no session, except `set-buffer -w`, which needs a
