@@ -32,7 +32,8 @@ impl State {
     ///
     /// # Errors
     ///
-    /// The [`CommandError`] of creating the session or of attaching to it.
+    /// The [`CommandError`] of creating the session, of attaching to it, or
+    /// of making the line of one that was found.
     pub(super) fn new_session_request(
         &mut self,
         client: ClientId,
