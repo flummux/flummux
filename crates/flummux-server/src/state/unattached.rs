@@ -33,7 +33,11 @@ impl State {
 mod tests {
     use flummux_config::InputMode;
 
-    use super::super::harness::{Command, Harness, Policy, agent, denied_kind, human, set_option};
+    use super::super::harness::{
+        Command, Harness, Policy, agent, asked, denied_kind, human, set_option,
+    };
+    use crate::state::authorize::Confirmed;
+    use crate::testing::config_from;
     use crate::command::{Actor, CommandKind};
     use crate::model::{ClientId, SessionId};
 
@@ -143,5 +147,17 @@ mod tests {
                 assert_eq!(set_by(&h, 0), by);
             }
         }
+    }
+
+    #[test]
+    fn a_confirmed_setting_is_the_persons() {
+        let mut h = Harness::an_agents_session_beside_a_persons();
+        h.state.config.policy =
+            config_from("[agents]\nrequest = [\"session.option\", \"session.kill\"]").policy;
+        let ask = asked(h.run(agent(7), destroy_unattached(0, Some("on"))));
+        assert_eq!(ask.kinds, [CommandKind::SetOption, CommandKind::KillSession]);
+        let confirmed = Confirmed::new(agent(7), vec![ask.command], ask.kinds, ClientId(1));
+        h.state.dispatch_confirmed(confirmed).unwrap();
+        assert_eq!(set_by(&h, 0), Some(human(1)));
     }
 }

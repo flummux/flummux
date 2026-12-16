@@ -535,6 +535,35 @@ fn a_confirmed_split_answers_once_when_its_pane_starts() {
     s.assert_no_prompt();
 }
 
+/// The scene in which agent 0's request 1 turns `destroy-unattached` on for
+/// `$0`, and the one prompt on the person's client says it ends the session.
+fn asking_to_end_the_session_later() -> Scene {
+    let mut s = Scene::new("allow = [\"session.option\"]\nrequest = [\"session.kill\"]");
+    let on = AgentRequest::SetOption {
+        session: Some(0),
+        name: "destroy-unattached".into(),
+        value: Some("on".into()),
+    };
+    s.send(AGENT, 1, on);
+    let sets = "set-option $0 \"w\": sets \"destroy-unattached\" to \"on\", \
+                and ends the session once no client shows it";
+    assert_eq!(s.prompts(PERSON), [body(sets, 0)]);
+    s
+}
+
+#[test]
+fn an_option_that_ends_the_session_later_asks_and_says_so() {
+    let mut yes = asking_to_end_the_session_later();
+    yes.answer(PERSON, b"y");
+    assert_eq!(yes.replies(AGENT), [done(1)]);
+    let mut no = asking_to_end_the_session_later();
+    no.answer(PERSON, b"n");
+    assert_eq!(
+        no.replies(AGENT),
+        [denied(1, "session.kill denied: the user refused it")]
+    );
+}
+
 #[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();

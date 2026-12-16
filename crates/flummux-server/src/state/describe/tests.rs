@@ -699,6 +699,44 @@ fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
     );
 }
 
+fn rows_ending_a_session_later() -> Vec<Row> {
+    let (client, session) = (ClientId(3), SessionId(0));
+    let set = |value: &str| Command::SetOption {
+        session,
+        name: "destroy-unattached".into(),
+        value: Some(value.into()),
+    };
+    let on = "set-option $0 \"a\": sets \"destroy-unattached\" to \"on\", \
+              and ends the session once no client shows it";
+    vec![
+        (set("on"), vec![], on),
+        (
+            set("on"),
+            vec![CommandKind::SetOption, CommandKind::KillSession],
+            on,
+        ),
+        (
+            set("off"),
+            vec![CommandKind::SetOption],
+            "set-option $0 \"a\": sets \"destroy-unattached\" to \"off\"",
+        ),
+        (
+            Command::DetachClient { client },
+            vec![CommandKind::DetachClient, CommandKind::KillSession],
+            "detach-client client 3, and ends its session if no other client shows it",
+        ),
+        (
+            Command::AttachClient {
+                client,
+                target: Some("$1".into()),
+            },
+            vec![CommandKind::KillSession],
+            "attach-client client 3 to \"$1\", and ends the session it leaves if no other \
+             client shows it",
+        ),
+    ]
+}
+
 fn rows_arranging() -> Vec<Row> {
     let window = WindowId(0);
     vec![
@@ -794,6 +832,7 @@ fn each_kind_is_described_in_one_shape() {
         rows_setting_buffers(),
         rows_using_buffers(),
         rows_arranging(),
+        rows_ending_a_session_later(),
     ]
     .concat();
     for (cmd, asks, line) in all {

@@ -1,22 +1,26 @@
 //! Setting the options a session holds of its own.
 
-use super::State;
+use super::{Grant, State};
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::SessionId;
 
 impl State {
-    /// Sets the option `name` of `session` to `value` for `actor`, or unsets
-    /// it when `value` is `None`.
+    /// Sets the option `name` of `session` to `value`, or unsets it when
+    /// `value` is `None`. A setting a person confirmed (`grant`) is theirs,
+    /// the confirming client's: when it takes effect nobody can be asked
+    /// again, so it must not stay the agent's. Otherwise it is `actor`'s.
     pub(super) fn set_option(
         &mut self,
         actor: &Actor,
+        grant: Option<Grant<'_>>,
         session: SessionId,
         name: &str,
         value: Option<String>,
     ) -> Result<Outcome, CommandError> {
+        let setter = grant.map_or(*actor, |grant| Actor::Human { client: grant.by });
         let options = &mut self.session_mut(session)?.options;
         match value {
-            Some(value) => options.set(name, value, *actor)?,
+            Some(value) => options.set(name, value, setter)?,
             None => options.unset(name)?,
         }
         Ok(Outcome::OptionSet)

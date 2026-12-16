@@ -11,6 +11,7 @@ use crate::command::{
 use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
 use crate::pty::ProcessProbe;
+use crate::session_options::turns_on_destroy_unattached;
 use flummux_protocol::Size;
 
 /// The buffer a paste buffer command that names none uses.
@@ -415,7 +416,8 @@ fn which_buffer(name: Option<&str>) -> String {
 }
 
 /// What `cmd` does beyond its own kind that its line names whether or not
-/// the policy asked about it: moving focus, and a join's unzooming.
+/// the policy asked about it: moving focus, a join's unzooming, and a
+/// session that ends once nothing shows it.
 fn effects(cmd: &Command) -> Vec<String> {
     let mut kinds = Vec::new();
     if !cmd.focus_kinds().is_empty() {
@@ -423,6 +425,11 @@ fn effects(cmd: &Command) -> Vec<String> {
     }
     if matches!(cmd, Command::JoinPane { .. }) {
         kinds.push(CommandKind::ZoomPane);
+    }
+    if let Command::SetOption { name, value, .. } = cmd
+        && turns_on_destroy_unattached(name, value.as_deref())
+    {
+        kinds.push(CommandKind::KillSession);
     }
     kinds.into_iter().map(|kind| also(cmd, kind)).collect()
 }
@@ -641,6 +648,15 @@ fn also(cmd: &Command, ask: CommandKind) -> String {
             ", and unzooms the window of each pane if it is zoomed".to_owned()
         }
         (CommandKind::ZoomPane, _) => ", and unzooms its window".to_owned(),
+        (CommandKind::KillSession, Command::SetOption { .. }) => {
+            ", and ends the session once no client shows it".to_owned()
+        }
+        (CommandKind::KillSession, Command::DetachClient { .. }) => {
+            ", and ends its session if no other client shows it".to_owned()
+        }
+        (CommandKind::KillSession, Command::AttachClient { .. }) => {
+            ", and ends the session it leaves if no other client shows it".to_owned()
+        }
         (other, _) => format!(", and needs {other}"),
     }
 }

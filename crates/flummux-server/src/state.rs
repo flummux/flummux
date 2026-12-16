@@ -337,7 +337,7 @@ impl State {
         self.trees_stale = true;
         let result = self.tracking_focus(|state| {
             state.permit(actor, &cmd, grant)?;
-            state.execute(actor, cmd)
+            state.execute(actor, grant, cmd)
         });
         if let Some(audit) = audit {
             audit.log(&result);
@@ -349,7 +349,12 @@ impl State {
     }
 
     /// Carries out `cmd` for `actor`, whom the policy has let run it.
-    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
+    fn execute(
+        &mut self,
+        actor: &Actor,
+        grant: Option<Grant<'_>>,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
         match cmd {
             Command::NewSession {
                 name,
@@ -409,7 +414,7 @@ impl State {
                 session,
                 name,
                 value,
-            } => self.set_option(actor, session, &name, value),
+            } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
 
