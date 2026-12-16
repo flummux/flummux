@@ -87,6 +87,7 @@ mod sizing;
 mod spawn;
 mod status;
 mod tree;
+mod unattached;
 mod warnings;
 mod windows;
 
@@ -408,7 +409,7 @@ impl State {
                 session,
                 name,
                 value,
-            } => self.set_option(session, &name, value),
+            } => self.set_option(actor, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
 

@@ -59,7 +59,7 @@ mod tests {
     #[test]
     fn set_option_parses_its_target_name_and_value() {
         let third = Some(SessionRef::Id(SessionId(3)));
-        let cases: [(&[&str], Binding); 8] = [
+        let cases: [(&[&str], Binding); 10] = [
             (
                 &["set-option", "-t", "$3", "@x", "1"],
                 option(third.clone(), "@x", Some("1")),
@@ -71,6 +71,14 @@ mod tests {
             (&["set", "--", "@x", "1"], option(None, "@x", Some("1"))),
             (&["set", "-u", "@x"], option(None, "@x", None)),
             (&["set", "-ut", "$3", "@x"], option(third, "@x", None)),
+            (
+                &["set", "destroy-unattached", "on"],
+                option(None, "destroy-unattached", Some("on")),
+            ),
+            (
+                &["set", "-u", "destroy-unattached"],
+                option(None, "destroy-unattached", None),
+            ),
         ];
         for (line, binding) in cases {
             assert_eq!(parse_args(&words(line)), Ok(binding), "{line:?}");
@@ -81,7 +89,7 @@ mod tests {
     fn set_option_refuses_what_it_cannot_set() {
         let long = "v".repeat(1025);
         let hint = "(a user option is written @name)";
-        let cases: [(&[&str], String); 9] = [
+        let cases: [(&[&str], String); 11] = [
             (&["set-option"], "set-option needs NAME".into()),
             (&["set-option", "@x"], "set-option needs VALUE".into()),
             (
@@ -111,6 +119,14 @@ mod tests {
             (
                 &["set", "@x", long.as_str()],
                 "the value of @x is longer than 1024 bytes".into(),
+            ),
+            (
+                &["set", "destroy-unattached"],
+                "set-option needs VALUE".into(),
+            ),
+            (
+                &["set", "destroy-unattached", "yes"],
+                "destroy-unattached must be on or off, not \"yes\"".into(),
             ),
         ];
         for (line, message) in cases {

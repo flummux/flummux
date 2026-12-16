@@ -223,6 +223,23 @@ impl Harness {
         (h, rx)
     }
 
+    /// Client 1 viewing the person's `$0`, whose `@0` holds the person's `%0`
+    /// and agent 7's `%1`, and agent 7's own session `$1`, whose `@1` holds
+    /// its `%2`.
+    pub(super) fn an_agents_session_beside_a_persons() -> Harness {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let created = h.run(agent(7), new_session(Some("b")));
+        assert!(matches!(
+            created,
+            Ok(Outcome::SessionCreated {
+                session: SessionId(1),
+                ..
+            })
+        ));
+        assert_eq!(h.session(1).active, WindowId(1));
+        h
+    }
+
     /// Like [`Harness::viewing`], with `%1` split off `%0` and its start
     /// held, and client 2 (80x24), a command line, owed the split's reply.
     /// The receivers are client 1's and client 2's outboxes.
@@ -887,6 +904,15 @@ pub(super) fn new_session(name: Option<&str>) -> Command {
         command: None,
         cwd: Some(CWD.into()),
         size: Size::new(80, 24),
+    }
+}
+
+/// Sets the option `name` of session `$session` to `value`, or unsets it.
+pub(super) fn set_option(session: u32, name: &str, value: Option<&str>) -> Command {
+    Command::SetOption {
+        session: SessionId(session),
+        name: name.into(),
+        value: value.map(str::to_owned),
     }
 }
 

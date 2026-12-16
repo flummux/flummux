@@ -448,7 +448,8 @@ pub enum Command {
     SetOption {
         /// The session whose option it is.
         session: SessionId,
-        /// The option's name; a user option's is written with its `@`.
+        /// The option's name: a user option's with its `@`, or
+        /// `destroy-unattached`.
         name: String,
         /// Its new value, kept as given; `None` unsets it.
         value: Option<String>,

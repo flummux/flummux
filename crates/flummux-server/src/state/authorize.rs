@@ -242,7 +242,8 @@ impl State {
     /// moves it makes, then the unzoom that splitting, resizing, killing,
     /// breaking out or joining a pane, or rearranging panes, causes in each
     /// window it unzooms, then `pane.kill` on a pane whose running program a
-    /// respawn stops, then what it does with paste buffers and the clipboard
+    /// respawn stops, then `session.kill` on a session it may end by leaving
+    /// it unattached, then what it does with paste buffers and the clipboard
     /// besides, then the panes it adds, then the highlights it starts.
     /// Returns the kinds whose check asks the user, in that order and
     /// without repeats; empty when every check allows. The only place the
@@ -270,22 +271,21 @@ impl State {
             let verdict = policy::check_unzoom(policy, actor, zoomed);
             (CommandKind::ZoomPane, verdict)
         });
-        let side = self
-            .buffer_side_checks(cmd)
-            .into_iter()
-            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
-        let read = self
-            .read_side_check(cmd)
-            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
-        let stopped = self.stopped_owner(cmd).map(|stopped| {
-            let kind = CommandKind::KillPane;
-            (kind, policy::check(policy, actor, kind, Some(stopped)))
-        });
+        let judge = |(kind, owner)| (kind, policy::check(policy, actor, kind, owner));
+        let side = self.buffer_side_checks(cmd).into_iter().map(judge);
+        let read = self.read_side_check(cmd).map(judge);
+        let stopped = self
+            .stopped_owner(cmd)
+            .map(|owner| judge((CommandKind::KillPane, Some(owner))));
+        let ended = self
+            .ended_owner(cmd)
+            .map(|owner| judge((CommandKind::KillSession, Some(owner))));
         let mut asked = Vec::new();
         let all = std::iter::once(own)
             .chain(focus)
             .chain(unzoom)
             .chain(stopped)
+            .chain(ended)
             .chain(side)
             .chain(read);
         for (kind, verdict) in all {
@@ -540,7 +540,7 @@ impl State {
 
     /// Who created every pane of every window of `session`; unowned when it
     /// does not exist.
-    fn session_owner(&self, session: SessionId) -> PaneOwner {
+    pub(super) fn session_owner(&self, session: SessionId) -> PaneOwner {
         self.sessions
             .get(&session)
             .map_or(PaneOwner(None), |found| {
