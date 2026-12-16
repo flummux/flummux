@@ -122,8 +122,9 @@ impl NewSession {
         })
     }
 
-    /// The request that creates this session, from the working directory the
-    /// client runs in; the caller sets what depends on attaching.
+    /// The request for this session, from the working directory the client
+    /// runs in, as `new -d` sends it: it does not attach. To attach, it goes
+    /// in an [`AttachTarget::New`].
     fn into_request(self) -> flummux_protocol::NewSession {
         flummux_protocol::NewSession {
             print: self.print_format(),
@@ -193,14 +194,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::NewSession(new) => {
             refuse_nesting()?;
-            let request = new.into_request();
-            let target = AttachTarget::New {
-                print: request.print,
-                name: request.name,
-                reuse: request.reuse,
-                command: request.command,
-                cwd: request.cwd,
-            };
+            let target = AttachTarget::New(new.into_request());
             run_client(&setup()?, Action::Attach(target))
         }
     }
@@ -333,8 +327,9 @@ fn exit_code(outcome: &AttachOutcome) -> ExitCode {
     }
 }
 
-/// Creates a session without attaching and waits for the server's word that
-/// it exists.
+/// Creates a session, or with `-A` finds one, without attaching, and waits
+/// for the server's word that it exists. Writes the line of `-P`, if asked
+/// for, to stdout.
 async fn create_detached(
     mut stream: tokio::net::UnixStream,
     new: NewSession,

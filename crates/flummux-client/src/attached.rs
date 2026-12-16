@@ -9,7 +9,6 @@ use flummux_protocol::{
 };
 use std::fmt;
 use std::io::{self, Write};
-use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::UnixStream;
@@ -19,21 +18,10 @@ use tokio::task::JoinHandle;
 /// What to attach to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AttachTarget {
-    /// Create a session and attach to it.
-    New {
-        /// Session name; the server picks one if absent.
-        name: Option<String>,
-        /// Command to run instead of the default shell.
-        command: Option<Vec<String>>,
-        /// Working directory for the command.
-        cwd: Option<PathBuf>,
-        /// Whether a session that is already there is attached to instead
-        /// of creating one (`new -A`).
-        reuse: bool,
-        /// The format of the line to show on the bottom row once attached
-        /// (`new -P`), if one is wanted.
-        print: Option<String>,
-    },
+    /// Attach to the session this request creates, or with its `reuse`, to
+    /// the one that is already there. [`attach`] sets the request's `size`
+    /// and `attach`, whatever they are here.
+    New(NewSession),
     /// Attach to an existing session.
     Existing {
         /// Session name; the most recent session if absent.
@@ -103,20 +91,10 @@ const STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn request(target: AttachTarget, size: Size) -> ClientMessage {
     match target {
-        AttachTarget::New {
-            name,
-            command,
-            cwd,
-            reuse,
-            print,
-        } => ClientMessage::NewSession(NewSession {
-            name,
-            command,
-            cwd,
+        AttachTarget::New(new) => ClientMessage::NewSession(NewSession {
+            size,
             attach: true,
-            reuse,
-            print,
-            ..NewSession::new(size)
+            ..new
         }),
         AttachTarget::Existing { target } => ClientMessage::AttachSession { target, size },
     }
@@ -521,6 +499,24 @@ mod tests {
     /// The request every test client sends.
     fn attach_request() -> ClientMessage {
         request(AttachTarget::Existing { target: None }, Size::new(80, 24))
+    }
+
+    #[test]
+    fn a_new_session_is_asked_for_at_the_terminals_size_and_attached() {
+        let asked = NewSession {
+            name: Some("work".to_owned()),
+            reuse: true,
+            print: Some("#S".to_owned()),
+            ..NewSession::new(Size::new(80, 24))
+        };
+        let size = Size::new(132, 50);
+        let sent = request(AttachTarget::New(asked.clone()), size);
+        let expected = NewSession {
+            size,
+            attach: true,
+            ..asked
+        };
+        assert_eq!(sent, ClientMessage::NewSession(expected));
     }
 
     /// When a scripted server starts.
