@@ -49,15 +49,16 @@ impl State {
         self.input_backlog
     }
 
-    /// Shows `err`, which a key press of `client`'s ran into (a bound
-    /// command that failed, or typing a busy pane refused), as a message if
-    /// it is still attached, as [`State::display_message`] shows one.
+    /// Shows `err`, which something done for the person at `client` ran into
+    /// (a bound command that failed, typing a busy pane refused, a mouse
+    /// copy, the line of `new -P`), as a message if the client is still
+    /// attached, as [`State::display_message`] shows one.
     pub(crate) fn show_failed_key(&mut self, client: ClientId, err: &CommandError) {
         if self.focus(client).is_none() {
             return;
         }
         if let Err(shown) = self.display_message(client, err.to_string()) {
-            tracing::debug!(%shown, "failed key not shown");
+            tracing::debug!(%shown, "error not shown to the client");
         }
     }
 
