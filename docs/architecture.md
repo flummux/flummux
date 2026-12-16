@@ -666,7 +666,8 @@ expansions share a budget of 65,536 steps (16 times less than a listing's) and
 a session with thousands of windows or a costly format cannot hold the state
 task for long. With the defaults and 10 windows one expansion takes about
 4 µs and laying the line out at 80 columns about 6 µs; a bar that spends the
-whole budget, about 0.9 ms (Apple M2, release build, best of ten). A tick
+whole budget, about 0.9 ms (Apple M2, release build, best of ten, without
+session options). A tick
 every `status-interval` seconds, while the bar is on and a client is attached,
 starts the `#()` commands; it is a deadline of the state task, like a
 message's timer, and neither it nor what it reports is a `Command`, since they

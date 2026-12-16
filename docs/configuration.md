@@ -902,7 +902,9 @@ only when the format may show `pane_current_command` (a format with an `E:`
 may). The longest listing the bounds allow holds the server for about 35 ms:
 about 16 ms to look up the foreground processes of 4096 panes, up to about
 17 ms to expand its rows, and the rest to build them. The longest expansion
-takes about 0.4 ms (Apple M2, release build).
+takes about 0.4 ms (Apple M2, release build). These times were measured
+without session options, which add a lookup to each step that reads a user
+option.
 
 **Differences from tmux.**
 

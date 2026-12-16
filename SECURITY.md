@@ -241,7 +241,8 @@ windows asks no pane. Past a bound the command fails with an error that names th
 where there is one, how to narrow the read, and prints nothing. The longest
 capture the bounds allow holds the server for about 20 ms, and the longest
 listing about 35 ms, up to about 17 ms of it to expand a costly `-F` format
-(Apple M2, release build). A connection's next command, or an
+(Apple M2, release build, measured without session options, which add a lookup
+to each step that reads a user option). A connection's next command, or an
 agent's next request after a capture or a listing, is read only once the reply
 to the one before has been written to it. So a connection that sends them
 without reading the replies holds at most one reply, at most 4 MiB of capture
