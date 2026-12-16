@@ -45,6 +45,11 @@ impl State {
         self.start_warnings = warnings;
     }
 
+    /// Whether warnings wait for the first client that attaches.
+    pub(crate) fn holds_start_warnings(&self) -> bool {
+        !self.start_warnings.is_empty()
+    }
+
     /// Shows `client` the held start warnings, if any, until it types a
     /// key, and holds none from then on.
     pub(super) fn show_start_warnings(&mut self, client: ClientId) {

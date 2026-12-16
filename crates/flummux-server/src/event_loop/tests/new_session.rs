@@ -233,3 +233,60 @@ fn a_line_that_passes_a_bound_is_an_error_and_the_session_stays() {
     assert_eq!(wire.queued(1), [error(why)]);
     assert_eq!(sessions(&mut wire), format!("$0={name} (0)\n"));
 }
+
+/// What the bottom row of client 1 says once `asked`, attaching, is answered.
+fn bottom_row_after(wire: &mut Wire, asked: NewSession) -> Option<String> {
+    let attach = NewSession {
+        attach: true,
+        ..asked
+    };
+    ask(wire, 1, attach);
+    wire.shown(1).0.map(|row| row.trim_end().to_owned())
+}
+
+#[test]
+fn a_created_session_is_shown_on_the_client_that_attaches() {
+    let mut wire = beside("work");
+    let shown = bottom_row_after(&mut wire, printing("x", "made #S #D"));
+    assert_eq!(shown.as_deref(), Some("made x %1"));
+}
+
+#[test]
+fn attaching_to_a_session_that_was_there_shows_no_line() {
+    let mut wire = beside("work");
+    let asked = NewSession {
+        reuse: true,
+        ..printing("work", "made #S")
+    };
+    assert_eq!(bottom_row_after(&mut wire, asked), None);
+}
+
+#[test]
+fn a_start_warning_is_not_replaced_by_the_line() {
+    let mut wire = beside("work");
+    wire.state.hold_start_warnings(vec!["careful".into()]);
+    let shown = bottom_row_after(&mut wire, printing("x", "made #S"));
+    assert_eq!(shown.as_deref(), Some("warning: careful"));
+    let next = bottom_row_after(&mut wire, printing("y", "made #S"));
+    assert_eq!(next.as_deref(), Some("made y"), "the warning is shown once");
+}
+
+#[test]
+fn a_line_that_passes_a_bound_still_attaches() {
+    let name = "n".repeat(64);
+    let mut wire = Wire::connect(long_config(), INPUT_BACKLOG, CLI);
+    let asked = NewSession {
+        attach: true,
+        size: Size::new(80, 24),
+        ..printing(&name, TOO_LONG)
+    };
+    ask(&mut wire, 1, asked);
+    wire.state.render_dirty();
+    let told = wire.queued(1);
+    assert_eq!(told[0], attached(&name));
+    let says = |run: &CellRun| text(run).starts_with("format expands to more than 65536 bytes");
+    let shown = told
+        .iter()
+        .any(|msg| matches!(msg, ServerMessage::Frame(update) if update.runs.iter().any(says)));
+    assert!(shown, "{told:?}");
+}

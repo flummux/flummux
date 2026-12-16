@@ -4,9 +4,9 @@
 use flummux_protocol::{NewSession, ServerMessage, Size};
 
 use super::request::{human, reply};
-use crate::command::{Command, CommandError, Outcome};
+use crate::command::{Command, CommandError, DisplayText, Outcome};
 use crate::format::{Format, Scope};
-use crate::model::{ClientId, Session};
+use crate::model::{ClientId, PaneId, Session};
 use crate::state::{StartReply, State};
 
 impl State {
@@ -28,7 +28,12 @@ impl State {
     /// The format of `asked.print` is parsed before anything else: one that
     /// does not parse is answered with an `Error`, and nothing is created or
     /// attached to. Without attaching, its line goes out in
-    /// `SessionCreated`; when attaching, the format is only checked.
+    /// `SessionCreated`. When attaching to a session just created, the line
+    /// is shown on the client's bottom row, as `display-message` would show
+    /// it, unless the configuration's start warnings were waiting for this
+    /// client: they are shown instead. A line that cannot be made is shown
+    /// as the error, and the client is attached all the same. A session that
+    /// was found shows no line.
     ///
     /// # Errors
     ///
@@ -81,7 +86,35 @@ impl State {
             self.owe_start_reply(pane, client, StartReply::SessionCreated { name, print });
             return Ok(None);
         }
-        self.attach_request(client, Some(session.to_string()), size)
+        self.attach_and_show(client, session.to_string(), size, pane, print)
+    }
+
+    /// Attaches `client` to the session just created, `session`, and shows
+    /// it the line `print` makes of `pane`, unless start warnings were held
+    /// for it: attaching shows those, and the line would replace them.
+    fn attach_and_show(
+        &mut self,
+        client: ClientId,
+        session: String,
+        size: Size,
+        pane: PaneId,
+        print: Option<Format>,
+    ) -> Result<Option<ServerMessage>, CommandError> {
+        let warned = self.holds_start_warnings();
+        let attached = self.attach_request(client, Some(session), size)?;
+        let Some(format) = print else {
+            return Ok(attached);
+        };
+        if warned {
+            tracing::debug!(%client, "line of new -P not shown: start warnings are");
+            return Ok(attached);
+        }
+        let text = DisplayText::format(format, pane);
+        let shown = self.dispatch(&human(client), Command::DisplayMessage { client, text });
+        if let Err(err) = shown {
+            self.show_failed_key(client, &err);
+        }
+        Ok(attached)
     }
 
     /// The `SessionCreated` for `session`, which was already there, with the
