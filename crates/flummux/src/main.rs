@@ -121,6 +121,19 @@ impl NewSession {
                 .unwrap_or_else(|| DEFAULT_PRINT_FORMAT.to_owned())
         })
     }
+
+    /// The request that creates this session, from the working directory the
+    /// client runs in; the caller sets what depends on attaching.
+    fn into_request(self) -> flummux_protocol::NewSession {
+        flummux_protocol::NewSession {
+            print: self.print_format(),
+            name: self.name,
+            reuse: self.reuse,
+            command: non_empty(self.command),
+            cwd: std::env::current_dir().ok(),
+            ..flummux_protocol::NewSession::new(DETACHED_SIZE)
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -180,12 +193,13 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::NewSession(new) => {
             refuse_nesting()?;
+            let request = new.into_request();
             let target = AttachTarget::New {
-                print: new.print_format(),
-                name: new.name,
-                reuse: new.reuse,
-                command: non_empty(new.command),
-                cwd: std::env::current_dir().ok(),
+                print: request.print,
+                name: request.name,
+                reuse: request.reuse,
+                command: request.command,
+                cwd: request.cwd,
             };
             run_client(&setup()?, Action::Attach(target))
         }
@@ -325,14 +339,7 @@ async fn create_detached(
     mut stream: tokio::net::UnixStream,
     new: NewSession,
 ) -> anyhow::Result<()> {
-    let request = ClientMessage::NewSession(flummux_protocol::NewSession {
-        print: new.print_format(),
-        name: new.name,
-        reuse: new.reuse,
-        command: non_empty(new.command),
-        cwd: std::env::current_dir().ok(),
-        ..flummux_protocol::NewSession::new(DETACHED_SIZE)
-    });
+    let request = ClientMessage::NewSession(new.into_request());
     write_message(&mut stream, &request).await?;
     match read_message::<_, ServerMessage>(&mut stream).await? {
         Some(ServerMessage::SessionCreated { output, .. }) => command::write_output(&output),
