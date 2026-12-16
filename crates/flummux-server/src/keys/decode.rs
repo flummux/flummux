@@ -417,6 +417,20 @@ impl PrefixDecoder {
         std::mem::take(&mut self.activity.used)
     }
 
+    /// Whether the input decoded so far ends inside a key, one typed after
+    /// the prefix included: the rest of it, or its deadline, is still to
+    /// come. A prefix or a repeat window waiting for its next key is none.
+    pub(crate) fn is_inside_key(&self) -> bool {
+        match self.state {
+            State::Esc { .. }
+            | State::Csi { .. }
+            | State::Ss3 { .. }
+            | State::Utf8 { .. }
+            | State::Skip { .. } => true,
+            State::Normal | State::AwaitKey | State::Repeat { .. } | State::Paste { .. } => false,
+        }
+    }
+
     /// How many input bytes the decoder holds: those typed of a key in
     /// progress, a control sequence's parameters, a character's bytes so far
     /// and those to replay. The `keys` fuzz target checks it stays within [`MAX_PENDING`].

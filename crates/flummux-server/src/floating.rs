@@ -348,7 +348,8 @@ impl Shown {
     /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
     /// shown; it swallows every other key, the key after the prefix
     /// included, so a burst of typing that arrives in one read cannot answer
-    /// it.
+    /// it. Whether part of another key came after `action` in its read is
+    /// for the caller to judge.
     pub(crate) fn takes(&self, action: &InputAction, modes: TermModes, now: Instant) -> Take {
         if matches!(
             action,

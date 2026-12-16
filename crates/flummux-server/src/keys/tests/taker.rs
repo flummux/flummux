@@ -77,13 +77,36 @@ fn the_numbers_are_given_the_prefix_as_a_key() {
     assert!(!d.take_prefix_press());
 }
 
-#[test]
-fn a_box_that_asks_is_given_a_run_of_typing_whole() {
-    let mut d = under(Taker::Box {
+/// A decoder whose keys a box that asks takes.
+fn under_a_question() -> PrefixDecoder {
+    under(Taker::Box {
         nth: 1,
         kind: BoxKind::Asks,
-    });
-    assert_eq!(d.feed(b"yes", t0(), &table()), [forward(b"yes")]);
+    })
+}
+
+#[test]
+fn a_box_that_asks_is_given_a_run_of_typing_whole() {
+    let actions = under_a_question().feed(b"yes", t0(), &table());
+    assert_eq!(actions, [forward(b"yes")]);
+}
+
+#[test]
+fn typing_that_runs_into_part_of_a_key_is_told_from_typing_alone() {
+    for (read, inside) in [
+        (&b"y"[..], false),
+        (b"y\x02", false),
+        (b"y\x1b", true),
+        (b"y\x1b[20", true),
+        (b"y\x1bO", true),
+        (b"y\xc3", true),
+        (b"y\x1b\x1b\xc3", true),
+        (b"y\x02\x1b", true),
+    ] {
+        let mut d = under_a_question();
+        assert_eq!(d.feed(read, t0(), &table()), [forward(b"y")], "{read:?}");
+        assert_eq!(d.is_inside_key(), inside, "{read:?}");
+    }
 }
 
 #[test]

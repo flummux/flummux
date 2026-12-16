@@ -172,6 +172,8 @@ impl State {
     /// began instead, as [`State::paste_swallowed`] does. A key in a read
     /// that held a paste never answers or closes a box, which swallows it:
     /// pasted text can hold its own end and start brackets around a `y`.
+    /// Typed bytes that the read follows with part of a key do not answer
+    /// one either: they were not typed alone.
     /// Once a key has ended a box that takes a line of text or a tree, or
     /// ended any box that takes keys and uncovered another, every key after it in the
     /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
@@ -251,7 +253,9 @@ impl State {
 
     /// What the box on `client`'s screen does with `action` by its keys, for
     /// a box that is not typed into. `None` when no box is up. A key in a
-    /// read that held a paste (`pasted`) is swallowed.
+    /// read that held a paste (`pasted`) is swallowed, and so are typed
+    /// bytes that would answer if the decoder, which has just decoded them,
+    /// holds part of another key that came after them.
     fn judge_float(
         &self,
         client: ClientId,
@@ -259,10 +263,13 @@ impl State {
         modes: TermModes,
         pasted: bool,
     ) -> Option<Take> {
-        let shown = self.clients.get(&client)?.floats.shown()?;
+        let entry = self.clients.get(&client)?;
+        let shown = entry.floats.shown()?;
+        let runs_on = matches!(action, InputAction::Forward(_)) && entry.keys.is_inside_key();
         Some(match shown.takes(action, modes, self.clock.now()) {
             Take::Pass => Take::Pass,
             _ if pasted => Take::Swallow,
+            Take::End(Ending::Answered(_)) if runs_on => Take::Swallow,
             take => take,
         })
     }
@@ -611,11 +618,16 @@ mod tests {
     /// every key is decoded, with `M-h` bound at the root.
     const DECODING_MODES: [&str; 2] = ["", ROOT_BOUND];
 
-    /// Client 1 viewing a session under `config_text`, with a line box up.
-    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+    /// Client 1 viewing a session under `config_text`, showing a message.
+    fn viewing_under(config_text: &str) -> (Harness, OutboxReceiver) {
         let config = flummux_config::parse(config_text).unwrap();
         let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        let (mut h, rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        showing_message(Harness::configured(resolved, INPUT_BACKLOG))
+    }
+
+    /// Client 1 viewing a session under `config_text`, with a line box up.
+    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_under(config_text);
         open_line_box(&mut h, "sh");
         (h, rx)
     }
@@ -1009,10 +1021,24 @@ mod tests {
 
     #[test]
     fn typed_text_never_answers_a_box_that_asks_however_it_starts() {
-        for read in [&b"yes\r"[..], b"yy", b"\x1by"] {
-            let (mut h, _rx) = boxed(&[Y]);
-            h.clock.advance(ANSWER_GUARD);
-            assert_swallowed(&mut h, &[read]);
+        for mode in DECODING_MODES {
+            for read in [
+                &b"yes\r"[..],
+                b"yy",
+                b"\x1by",
+                b"y\x1b",
+                b"y\x1b[20",
+                b"y\x1bO",
+                b"y\xc3",
+            ] {
+                let (mut h, _rx) = viewing_under(mode);
+                h.state.open_float(ClientId(1), float("q", &[Y], None));
+                h.clock.advance(ANSWER_GUARD);
+                assert_swallowed(&mut h, &[read]);
+                pass_escape_time(&mut h);
+                assert!(shown(&h).is_some(), "{mode:?}: {read:?}");
+                assert_closes(&mut h, b"y");
+            }
         }
     }
 
