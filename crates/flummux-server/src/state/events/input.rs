@@ -167,7 +167,8 @@ impl State {
     /// text can hold its own end and start brackets around a `y`. Typed
     /// bytes that the read follows with part of a key do not answer one
     /// either: they were not typed alone. A key that ends a box does nothing
-    /// else; the keys after it act on what is there then.
+    /// else; the keys after it act on what is there then, a prefix the
+    /// decoder holds after it among them.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
@@ -194,6 +195,10 @@ impl State {
             Take::Swallow => true,
             Take::End(ending) => {
                 self.end_shown_float(client, ending);
+                let taker = self.taker(client);
+                if let Some(entry) = self.clients.get_mut(&client) {
+                    entry.keys.hand_on(taker);
+                }
                 true
             }
         }
@@ -616,6 +621,8 @@ mod tests {
             (b"\xc3", b"\xa9x"),
             (b"\xf0\x9f", b"\x99\x82x"),
             (b"\x1b[20", b"5~x"),
+            (b"\x1b\xc3", b"\xa9x"),
+            (b"\x02\x1b", b"[Ax"),
         ] {
             assert_half_key_cut_off(half, |h| type_keys(h, rest), b"x");
             let given_up = |h: &mut Harness| {
@@ -981,14 +988,30 @@ mod tests {
     }
 
     #[test]
-    fn a_prefix_after_the_answer_goes_with_the_box_when_its_key_comes_later() {
+    fn a_prefix_after_the_answer_outlives_the_box_when_its_key_comes_later() {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
         h.input(1, b"y\x02");
         assert!(shown(&h).is_none(), "y answered");
         h.input(1, b"c");
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_eq!(windows(&h), 2, "the prefix came after the answer");
+    }
+
+    #[test]
+    fn a_prefix_typed_into_an_asking_box_goes_with_it_when_it_times_out() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let lasts = Duration::from_secs(1);
+        h.state
+            .open_float(ClientId(1), float("q", &[Y], Some(lasts)));
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"a\x02"]);
+        h.clock.advance(lasts);
+        h.state.on_deadline();
+        assert!(shown(&h).is_none(), "the box timed out");
+        h.input(1, b"c");
         assert_eq!(h.typed(0), [b"c".to_vec()]);
-        assert_eq!(windows(&h), 1, "the prefix was typed into the box");
+        assert_eq!(windows(&h), 1, "the prefix went with the box");
     }
 
     #[test]

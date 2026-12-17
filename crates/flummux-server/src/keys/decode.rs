@@ -139,7 +139,8 @@ pub(crate) struct PrefixDecoder {
     /// What takes the keys.
     taker: Taker,
     /// What took the keys when the key being decoded began, or the prefix
-    /// before it was pressed. The key is its own: if it goes before the key
+    /// before it was pressed, unless [`PrefixDecoder::hand_on`] gave the key
+    /// to what took them next. The key is its own: if it goes before the key
     /// ends, the rest of the key is swallowed.
     begun: Taker,
 }
@@ -306,10 +307,11 @@ impl PrefixDecoder {
     /// if that has gone (a resize or a timeout closed it, or another box
     /// took its place) while the key is part way, the rest of the key is
     /// swallowed, and given up on `escape-time` after its last byte. A
-    /// prefix typed into the numbers or a box is forgotten with them, and
+    /// prefix typed into a box that is not a tree is forgotten with it, and
     /// so is the rest of a chord typed there. A chord typed under a tree,
-    /// which lets chords pass, goes on. A repeat window and a paste are left
-    /// alone.
+    /// which lets chords pass, goes on, and so does one pressed after the
+    /// action that ended a box, which [`PrefixDecoder::hand_on`] gave to
+    /// what came after. A repeat window and a paste are left alone.
     pub(crate) fn set_taker(&mut self, taker: Taker) {
         self.taker = taker;
         let begun = std::mem::take(&mut self.begun);
@@ -337,6 +339,14 @@ impl PrefixDecoder {
             }
             _ => {}
         }
+    }
+
+    /// Hands what the decoder holds part way to `taker`, which takes the
+    /// keys now that an action of the step just decoded ended what took
+    /// them before: those bytes came after that action, so a prefix pressed
+    /// among them belongs to what came after it.
+    pub(crate) fn hand_on(&mut self, taker: Taker) {
+        self.begun = taker;
     }
 
     /// Notes that `key`, just decoded for `table`, is run at `now`: a key

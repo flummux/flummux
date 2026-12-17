@@ -7,8 +7,9 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::Axis;
+use crate::floating::ANSWER_GUARD;
 use crate::floating::Renaming;
-use crate::floating::tests::float;
+use crate::floating::tests::{Y, float};
 use crate::model::{ClientId, PaneExit, PaneId, WindowId};
 use crate::state::harness::{Harness, INPUT_BACKLOG, P0, P1};
 use crate::testing::config_from;
@@ -225,6 +226,12 @@ fn prompt_behind_a_box(h: &mut Harness) {
     h.state
         .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
         .expect("@0 exists");
+}
+
+/// Shows a box that `y` answers, past its answer guard.
+fn asking(h: &mut Harness) {
+    h.state.open_float(ClientId(1), float("q", &[Y], None));
+    h.clock.advance(ANSWER_GUARD);
 }
 
 /// What a case comes to when what took the keys went away, nothing reached
@@ -646,6 +653,13 @@ fn keys_after_a_box_closes_act_however_a_read_is_split() {
                 seen.boxes.clear();
                 seen.active = 1;
             },
+        },
+        Case {
+            name: "a chord after the answer to a box that asks",
+            config: "",
+            before: asking,
+            events: &[Event::Keys(b"y\x02cx")],
+            expect: gone_then_a_window,
         },
         Case {
             name: "keys after a key that uncovers a prompt",

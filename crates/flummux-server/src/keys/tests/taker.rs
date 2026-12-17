@@ -227,3 +227,19 @@ fn a_prefix_or_a_chord_is_forgotten_with_the_box_it_was_typed_into_but_outlives_
     assert_eq!(chord, [key("C-Up"), forward(b"x")]);
     assert_eq!(across(Taker::Pane, b"\x02", PROMPT, b"d"), [key("d")]);
 }
+
+#[test]
+fn a_prefix_handed_on_belongs_to_what_takes_the_keys_next() {
+    let mut d = under_a_question();
+    assert_eq!(d.feed(b"y\x02", t0(), &table()), [forward(b"y")]);
+    d.hand_on(Taker::Pane);
+    d.set_taker(Taker::Pane);
+    assert_eq!(d.feed(b"c", t0(), &table()), [key("c")]);
+
+    let mut d = under_a_question();
+    assert_eq!(d.feed(b"y\x02", t0(), &table()), [forward(b"y")]);
+    d.hand_on(NEXT);
+    d.set_taker(NEXT);
+    d.set_taker(Taker::Pane);
+    assert_eq!(d.feed(b"c", t0(), &table()), [forward(b"c")]);
+}
