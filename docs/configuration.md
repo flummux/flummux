@@ -1452,9 +1452,8 @@ where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 #### A session's own options
 
 `set-option` gives one session a user option of its own, or turns its
-`destroy-unattached` on, while the server runs, from a shell, a key or an
-agent. A script can tag the sessions it creates and
-find them again in a listing:
+`destroy-unattached` on, while the server runs, from a shell, a key or an agent.
+A script can tag the sessions it creates and find them again in a listing:
 
 ```sh
 flummux set-option -t '$3' @picker-ephemeral 1
@@ -1491,6 +1490,14 @@ others.
   `flummux list-sessions -F '#{session_name} #{@accent}'` shows which session
   holds the value.
 
+In a binding the name and the value's length, and that `destroy-unattached` is
+`on` or `off`, are checked when the config loads, so this is refused:
+
+```toml-invalid
+[bindings]
+"T" = "set-option status off"
+```
+
 ##### destroy-unattached
 
 `set-option [-u] [-t SESSION] destroy-unattached on|off` makes `SESSION`, or
@@ -1520,14 +1527,6 @@ detached when they start, so they would all end at once.
 
 For a picker that runs as the terminal's command, see the recipe in the
 [config guide](config-guide.md#an-ephemeral-session).
-
-In a binding the name and the value's length are checked when the config loads,
-so this is refused:
-
-```toml-invalid
-[bindings]
-"T" = "set-option status off"
-```
 
 ### Status bar
 
@@ -2075,9 +2074,9 @@ sends nothing.
   title, which only listings and `set-titles-string` show
 - A general `command-prompt`: the rename and search prompts are the only
   prompts, and take a single line with no cursor movement, history or completion
-- `set-option` sets the user options and `destroy-unattached` of one session
-  only: no `-g` (use
+- `set-option` sets the user options of one session only: no `-g` (use
   `[user-options]`), `-a`, `-F`, `-o`, `-q`, `-s`, `-w` or `-p`, and no option of
-  `[options]`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
-  There is no `show-options` or `set-window-option`, and `E:` does
+  `[options]`. It also sets `destroy-unattached`, again of one session only.
+  `keep-last`, `keep-group` and `detach-on-destroy` are missing. There is no
+  `show-options` or `set-window-option`, and `E:` does
   not expand a session's own value

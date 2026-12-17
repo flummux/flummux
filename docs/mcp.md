@@ -111,13 +111,15 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
 | `set-option` | `session.option` | `target` (a session), `name` (with its `@`, or `destroy-unattached`), `value` or `unset` | Allowed when the agent created every pane in the session. Turning `destroy-unattached` on also needs `session.kill` |
 
-`set-option` gives the session a user option of its own, or turns its
-`destroy-unattached` on, which ends the session once no client shows it (at once
-when none does, as in a session the agent has just created). A user option is what your formats
+`set-option` gives the session a user option of its own, which your formats
 read as `#{@name}`: in your status bar, in `flummux list-sessions -F` and
 wherever else [a session's own options](configuration.md#a-sessions-own-options)
 show. It takes exactly one of `value`, kept as given, and `unset: true`, which
 removes the option. The `list-sessions` tool does not show options.
+
+`set-option` also turns the session's `destroy-unattached` on or off. When it is
+on, the session ends once no client shows it, and at once when none does, as in
+a session the agent has just created.
 
 ### Type
 

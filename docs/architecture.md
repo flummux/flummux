@@ -1301,16 +1301,16 @@ killing a session.
   denies `pane.kill` has said an agent may not. `pane.respawn` alone only
   starts a program in a dead pane. A respawn whose program cannot start never
   removes the pane: it stays dead, with the start error on it.
-- `destroy-unattached` ends a session as `kill-session` does, so an agent
-  must pass `session.kill` three times, each for a reason. Turning it on is
-  checked because the end comes later, when no one is watching. Taking a
-  client off such a session, whichever client it is, is checked because it
-  can be the last one. And the actor who turned it on is judged again when it
-  fires: otherwise an agent could turn it on in its own session, wait for a
-  person to open a pane there, and end that pane when they detach, and a
-  stricter policy after a reload counts too. `State::authorize`
-  is still the only place that asks the policy. A confirmed setting is the
-  person's, since nobody can be asked once the last client has left.
+- `destroy-unattached` ends a session as `kill-session` does, so an agent must
+  pass `session.kill` three times, each for a reason. Turning it on is checked
+  because the end comes later, when no one is watching. Taking a client off such
+  a session, whichever client it is, is checked because it can be the last one.
+  And the actor who turned it on is judged again when it fires: otherwise an
+  agent could turn it on in its own session, wait for a person to open a pane
+  there, and end that pane when they detach, and a stricter policy after a
+  reload counts too. `State::authorize` is still the only place that asks the
+  policy. A confirmed setting is the person's, since nobody can be asked once
+  the last client has left.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** It is an own-panes kind
