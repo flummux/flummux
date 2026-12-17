@@ -143,6 +143,10 @@ pub(crate) struct PrefixDecoder {
     /// to what took them next. The key is its own: if it goes before the key
     /// ends, the rest of the key is swallowed.
     begun: Taker,
+    /// How many times a byte was looked at: once for each byte decoded and
+    /// once for each byte of a read searched for a paste.
+    #[cfg(test)]
+    examined: std::cell::Cell<usize>,
 }
 
 /// What a client did since its decoder's callers last asked, which they
@@ -191,6 +195,8 @@ impl Default for PrefixDecoder {
             activity: Activity::default(),
             taker: Taker::default(),
             begun: Taker::default(),
+            #[cfg(test)]
+            examined: std::cell::Cell::new(0),
         }
     }
 }
@@ -363,9 +369,18 @@ impl PrefixDecoder {
         }
     }
 
+    /// How many times the decoder looked at a byte: once for each byte it
+    /// decoded and once for each byte of a read searched for a paste.
+    #[cfg(test)]
+    pub(crate) fn examined(&self) -> usize {
+        self.examined.get()
+    }
+
     /// Whether `bytes`, about to be decoded, hold or continue a bracketed
     /// paste: the decoder is inside one, or `bytes` hold a start bracket.
     pub(crate) fn holds_paste(&self, bytes: &[u8]) -> bool {
+        #[cfg(test)]
+        self.examined.set(self.examined.get() + bytes.len());
         matches!(self.state, State::Paste { .. })
             || bytes
                 .windows(PASTE_START.len())
@@ -611,6 +626,8 @@ impl PrefixDecoder {
             paste_start: self.paste_start,
             start_held,
             owed_from: self.owed_from.filter(|_| start_held),
+            #[cfg(test)]
+            examined: std::mem::take(&mut self.examined),
             ..kept
         };
         let mut bytes = Vec::new();
@@ -646,6 +663,8 @@ impl PrefixDecoder {
     /// Decodes `byte`, the next byte of the client's input, then takes a
     /// base table put off until the decoder is between sequences.
     fn decode_byte(&mut self, byte: u8, out: &mut Output<'_>) {
+        #[cfg(test)]
+        self.examined.set(self.examined.get() + 1);
         self.step(byte, out);
         self.take_next_base();
     }

@@ -673,3 +673,37 @@ fn keys_after_a_box_closes_act_however_a_read_is_split() {
         },
     ]);
 }
+
+/// How many bytes client 1's decoder looked at to act on `read`.
+fn examined(config: &str, read: &[u8]) -> usize {
+    let (mut h, _rx) =
+        Harness::viewing_configured(config_from(config), INPUT_BACKLOG, Size::new(80, 24));
+    h.input(1, read);
+    h.state.clients[&ClientId(1)].keys.examined()
+}
+
+/// A read is searched once for a paste, and each of its bytes is decoded
+/// once, or twice when it cut another key short.
+#[test]
+fn the_bytes_looked_at_grow_with_the_read_and_not_faster() {
+    let root = "[root-bindings]\nF6 = \"select-pane -L\"\n";
+    for (config, unit) in [
+        ("", &b"a"[..]),
+        (root, b"\x1b[17~"),
+        (root, b"\x1b[1\x03"),
+        ("", b"\x02;"),
+    ] {
+        let (once, twice) = (unit.repeat(1000), unit.repeat(2000));
+        let (few, many) = (examined(config, &once), examined(config, &twice));
+        assert_eq!(many, 2 * few, "{unit:?}");
+        assert!(few <= 3 * once.len(), "{unit:?}: {few}");
+    }
+}
+
+#[test]
+fn a_large_read_of_text_is_one_write() {
+    let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+    let text = vec![b'a'; 64 * 1024];
+    h.input(1, &text);
+    assert_eq!(h.typed(0), [text]);
+}
