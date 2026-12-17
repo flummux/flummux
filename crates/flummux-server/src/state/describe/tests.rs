@@ -818,25 +818,33 @@ fn rows_arranging() -> Vec<Row> {
 #[test]
 fn each_kind_is_described_in_one_shape() {
     let h = setup();
-    let groups: [fn() -> Vec<Row>; 14] = [
-        rows_creating,
-        rows_typing_and_splitting,
-        rows_selecting_windows,
-        rows_selecting_panes,
-        rows_moving,
-        rows_joining,
-        rows_copy_mode,
-        rows_acting,
-        rows_reading,
-        rows_waiting,
-        rows_setting_buffers,
-        rows_using_buffers,
-        rows_arranging,
-        rows_ending_a_session_later,
-    ];
-    let all = groups.into_iter().flat_map(|rows| rows());
-    for (cmd, asks, line) in all {
-        assert_eq!(described(&h, &cmd, &asks), line, "{cmd:?}");
+    let all = [
+        rows_creating(),
+        rows_typing_and_splitting(),
+        rows_selecting_windows(),
+        rows_selecting_panes(),
+        rows_moving(),
+        rows_joining(),
+        rows_copy_mode(),
+        rows_acting(),
+        rows_reading(),
+        rows_waiting(),
+        rows_setting_buffers(),
+        rows_using_buffers(),
+        rows_arranging(),
+    ]
+    .concat();
+    assert_rows_described(&h, all);
+}
+
+#[test]
+fn a_session_that_may_end_later_is_named_in_the_prompt() {
+    assert_rows_described(&setup(), rows_ending_a_session_later());
+}
+
+fn assert_rows_described(h: &Harness, rows: Vec<Row>) {
+    for (cmd, asks, line) in rows {
+        assert_eq!(described(h, &cmd, &asks), line, "{cmd:?}");
     }
 }
 
