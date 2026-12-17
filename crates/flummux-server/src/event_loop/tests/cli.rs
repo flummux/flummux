@@ -42,13 +42,10 @@ impl Fixture {
         let rig = Rig::start();
         let (viewer, first) = rig.create_with_pane().await;
         let mut cli = rig.connect(2, OUTBOX).await;
-        let create = ClientMessage::NewSession {
+        let create = ClientMessage::NewSession(NewSession {
             name: Some("b".into()),
-            command: None,
-            cwd: None,
-            size: SIZE,
-            attach: false,
-        };
+            ..NewSession::new(SIZE)
+        });
         rig.request(2, create).await;
         assert_eq!(
             recv(&mut cli).await,

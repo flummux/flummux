@@ -215,13 +215,11 @@ impl Scene {
 
 /// A person's new session named `name` at [`BIG`].
 fn session(name: &str, attach: bool) -> ClientMessage {
-    ClientMessage::NewSession {
+    ClientMessage::NewSession(NewSession {
         name: Some(name.into()),
-        command: None,
-        cwd: None,
-        size: BIG,
         attach,
-    }
+        ..NewSession::new(BIG)
+    })
 }
 
 /// Kill pane `%id`.

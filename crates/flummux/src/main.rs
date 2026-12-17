@@ -297,13 +297,12 @@ async fn create_detached(
     mut stream: tokio::net::UnixStream,
     new: NewSession,
 ) -> anyhow::Result<()> {
-    let request = ClientMessage::NewSession {
+    let request = ClientMessage::NewSession(flummux_protocol::NewSession {
         name: new.name,
         command: non_empty(new.command),
         cwd: std::env::current_dir().ok(),
-        size: DETACHED_SIZE,
-        attach: false,
-    };
+        ..flummux_protocol::NewSession::new(DETACHED_SIZE)
+    });
     write_message(&mut stream, &request).await?;
     match read_message::<_, ServerMessage>(&mut stream).await? {
         Some(ServerMessage::SessionCreated { .. }) => Ok(()),

@@ -4,7 +4,8 @@ use crate::renderer::{CloseWait, Renderer};
 use crate::signals::{HostEvents, HostSignals, host_size, stopped};
 use crate::terminal::TerminalGuard;
 use flummux_protocol::{
-    ClientMessage, CodecError, DetachReason, ServerMessage, Size, read_message, write_message,
+    ClientMessage, CodecError, DetachReason, NewSession, ServerMessage, Size, read_message,
+    write_message,
 };
 use std::fmt;
 use std::io::{self, Write};
@@ -96,13 +97,13 @@ const STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn request(target: AttachTarget, size: Size) -> ClientMessage {
     match target {
-        AttachTarget::New { name, command, cwd } => ClientMessage::NewSession {
+        AttachTarget::New { name, command, cwd } => ClientMessage::NewSession(NewSession {
             name,
             command,
             cwd,
-            size,
             attach: true,
-        },
+            ..NewSession::new(size)
+        }),
         AttachTarget::Existing { target } => ClientMessage::AttachSession { target, size },
     }
 }

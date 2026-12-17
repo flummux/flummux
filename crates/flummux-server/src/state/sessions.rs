@@ -84,10 +84,27 @@ impl State {
         if !is_safe_name(&name) || name.contains(':') || name.contains('.') {
             return Err(CommandError::InvalidSessionName(name));
         }
-        if self.sessions.values().any(|s| s.name == name) {
+        if self.session_named(&name).is_some() {
             return Err(CommandError::DuplicateSession(name));
         }
         Ok(name)
+    }
+
+    /// The session whose whole name is `name`.
+    fn session_named(&self, name: &str) -> Option<&Session> {
+        self.sessions.values().find(|s| s.name == name)
+    }
+
+    /// The session `new -A` uses instead of creating one, if there is one:
+    /// the one called `name`, or the one used last without a name. `name` is
+    /// not a target: it is compared whole, as creating a session compares it
+    /// to refuse a duplicate, so `$0` is no id and `wor` does not find
+    /// `work`.
+    pub(crate) fn session_to_reuse(&self, name: Option<&str>) -> Option<&Session> {
+        match name {
+            Some(name) => self.session_named(name),
+            None => self.sessions.get(self.usage.last()?),
+        }
     }
 
     /// The smallest non-negative integer no session is named after (one of

@@ -8,6 +8,41 @@ use crate::frame::{FrameUpdate, Size};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// What a [`ClientMessage::NewSession`] asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewSession {
+    /// Session name; the server picks one if absent.
+    pub name: Option<String>,
+    /// Command to run instead of the default shell.
+    pub command: Option<Vec<String>>,
+    /// Working directory for the command.
+    pub cwd: Option<PathBuf>,
+    /// The client's terminal size. Ignored when `attach` is false: the
+    /// session then starts at the server's `default-size`.
+    pub size: Size,
+    /// Whether to attach the sending client.
+    pub attach: bool,
+    /// Whether a session that is already there is used instead of creating
+    /// one: the one called `name`, compared whole, or the one used last if
+    /// `name` is absent. `command` and `cwd` are then ignored.
+    pub reuse: bool,
+}
+
+impl NewSession {
+    /// Asks for a new session that runs the default shell under a name the
+    /// server picks, without attaching to it, from a terminal of `size`.
+    pub const fn new(size: Size) -> NewSession {
+        NewSession {
+            name: None,
+            command: None,
+            cwd: None,
+            size,
+            attach: false,
+            reuse: false,
+        }
+    }
+}
+
 /// Messages sent by a client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMessage {
@@ -16,20 +51,8 @@ pub enum ClientMessage {
         /// The client's protocol version.
         version: u32,
     },
-    /// Creates a session, optionally attaching to it.
-    NewSession {
-        /// Session name; the server picks one if absent.
-        name: Option<String>,
-        /// Command to run instead of the default shell.
-        command: Option<Vec<String>>,
-        /// Working directory for the command.
-        cwd: Option<PathBuf>,
-        /// The client's terminal size. Ignored when `attach` is false: the
-        /// session then starts at the server's `default-size`.
-        size: Size,
-        /// Whether to attach the sending client.
-        attach: bool,
-    },
+    /// Creates a session, or finds one, and optionally attaches to it.
+    NewSession(NewSession),
     /// Attaches to an existing session.
     AttachSession {
         /// Session target (`$N`, `NAME` or `=NAME`); the most recent session
@@ -83,7 +106,8 @@ pub enum ServerMessage {
         /// The server's protocol version.
         server_version: u32,
     },
-    /// A session was created.
+    /// A session was created, or with [`NewSession::reuse`] found, and the
+    /// client was not attached to it.
     SessionCreated {
         /// The session's name.
         name: String,
@@ -200,6 +224,26 @@ mod tests {
     fn hello_encoding_is_frozen() {
         let bytes = postcard::to_stdvec(&ClientMessage::Hello { version: 1 }).unwrap();
         assert_eq!(bytes, [0x00, 0x01]);
+    }
+
+    #[test]
+    fn new_session_encoding_is_frozen() {
+        let asked = NewSession {
+            name: Some("w".into()),
+            attach: true,
+            ..NewSession::new(Size::new(80, 24))
+        };
+        let encoded = |asked| postcard::to_stdvec(&ClientMessage::NewSession(asked)).unwrap();
+        let plain = [0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x00];
+        assert_eq!(encoded(asked.clone()), plain);
+        let reused = [0x01, 0x01, 0x01, b'w', 0x00, 0x00, 0x50, 0x18, 0x01, 0x01];
+        assert_eq!(
+            encoded(NewSession {
+                reuse: true,
+                ..asked
+            }),
+            reused
+        );
     }
 
     #[test]
