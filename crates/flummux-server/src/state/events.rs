@@ -192,9 +192,9 @@ impl State {
         })
     }
 
-    /// Ends `session` because nothing in it is left running or it was
-    /// killed, telling its clients why first. Dropping its panes hangs up
-    /// their processes.
+    /// Ends `session` because nothing in it is left running, it was killed
+    /// or no client shows it under `destroy-unattached`, telling its clients
+    /// why first. Dropping its panes hangs up their processes.
     pub(super) fn end_session(&mut self, session: SessionId) {
         // `remove_session` forgets the attachments, so notify before it.
         self.notify_detached(Some(session), DetachReason::SessionExited);

@@ -2,10 +2,48 @@
 
 use super::State;
 use crate::command::Command;
+use crate::model::SessionId;
 use crate::policy::PaneOwner;
 use crate::session_options::turns_on_destroy_unattached;
 
 impl State {
+    /// A client that showed `session` no longer does: the session is fitted
+    /// to the clients it has left, then ends if `destroy-unattached` says so
+    /// ([`State::end_if_unattached`]). The one place that learns a client
+    /// left a live session: anything that moves or detaches clients must go
+    /// through it.
+    pub(super) fn client_left(&mut self, session: SessionId) {
+        self.recompute_size(session);
+        self.end_if_unattached(session);
+    }
+
+    /// Ends `session` as `kill-session` does if `destroy-unattached` is on
+    /// for it and no client shows it, and the actor who turned it on may
+    /// still kill it without asking. Otherwise the session stays, with the
+    /// option on: a confirmation cannot be asked for, as nobody is left to
+    /// see it.
+    pub(super) fn end_if_unattached(&mut self, session: SessionId) {
+        let Some(by) = self
+            .sessions
+            .get(&session)
+            .and_then(|s| s.options.destroy_unattached())
+        else {
+            return;
+        };
+        if !self.clients_attached_to(session).is_empty() {
+            return;
+        }
+        match self.permit(&by, &Command::KillSession { session }, None) {
+            Ok(()) => {
+                tracing::info!(%session, ?by, "destroy-unattached: ending the session");
+                self.end_session(session);
+            }
+            Err(err) => {
+                tracing::info!(%session, ?by, %err, "destroy-unattached: keeping the session");
+            }
+        }
+    }
+
     /// Who created every pane of the session `cmd` may end by leaving it
     /// unattached: one it turns `destroy-unattached` on for, or one with the
     /// option on that it takes a client off. Ending it is what `kill-session`
@@ -32,14 +70,17 @@ impl State {
 #[cfg(test)]
 mod tests {
     use flummux_config::InputMode;
+    use flummux_protocol::{AgentReply, DetachReason, ServerMessage, WaitEnd};
 
     use super::super::harness::{
-        Command, Harness, Policy, agent, asked, denied_kind, human, set_option,
+        Command, Harness, P0, Policy, agent, asked, assert_start_answered, denied_kind, drain,
+        human, set_option,
     };
-    use crate::command::{Actor, CommandKind};
-    use crate::model::{ClientId, SessionId};
+    use crate::command::{Actor, Axis, CommandKind, Outcome};
+    use crate::model::{ClientId, PaneId, SessionId};
+    use crate::outbox::OutboxReceiver;
     use crate::state::authorize::Confirmed;
-    use crate::testing::config_from;
+    use crate::testing::{config_from, test_config};
 
     /// Sets `destroy-unattached` of session `$session` to `value`, or unsets
     /// it.
@@ -77,6 +118,8 @@ mod tests {
         ];
         for (allowed, (session, value), denied, by) in rows {
             let mut h = Harness::an_agents_session_beside_a_persons();
+            let _shows_1 = h.client(2, 80, 24);
+            h.attach(2, Some("$1")).unwrap();
             h.run(human(1), destroy_unattached(0, on)).unwrap();
             allow(&mut h, allowed);
             let result = h.run(agent(7), destroy_unattached(session, value));
@@ -162,5 +205,240 @@ mod tests {
         let confirmed = Confirmed::new(agent(7), vec![ask.command], ask.kinds, ClientId(1));
         h.state.dispatch_confirmed(confirmed).unwrap();
         assert_eq!(set_by(&h, 0), Some(human(1)));
+    }
+
+    /// A way client 1, whose outbox is given, leaves session `$0` for good.
+    type Leave = fn(&mut Harness, OutboxReceiver);
+
+    /// Every [`Leave`], by name.
+    const WAYS: [(&str, Leave); 5] = [
+        ("detached", |h, _rx| h.detach(1)),
+        ("hung up", |h, _rx| h.state.remove_client(ClientId(1))),
+        ("dropped", |h, rx| {
+            drop(rx);
+            h.state.render_dirty();
+        }),
+        ("moved", |h, _rx| drop(h.attach(1, Some("b")).unwrap())),
+        ("moved by choose-tree", |h, _rx| h.input(1, b"\x02sj\r")),
+    ];
+
+    /// Client 1 on the person's `a` (`$0`), whose `destroy-unattached` the
+    /// person set to each of `values` in turn, beside `b` (`$1`). The
+    /// receiver is client 1's outbox.
+    fn on_a(values: &[Option<&str>]) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::client_and_a_and_b();
+        h.attach(1, Some("a")).unwrap();
+        for value in values {
+            h.run(human(1), destroy_unattached(0, *value)).unwrap();
+        }
+        (h, rx)
+    }
+
+    /// Whether session `$n` exists.
+    fn alive(h: &Harness, n: u32) -> bool {
+        h.state.sessions.contains_key(&SessionId(n))
+    }
+
+    /// The session client `n` shows, if it is still connected and attached.
+    fn attached(h: &Harness, n: u64) -> Option<SessionId> {
+        h.state.clients.get(&ClientId(n)).and_then(|c| c.attached)
+    }
+
+    #[test]
+    fn a_session_ends_with_its_last_client_however_it_leaves() {
+        for (way, leave) in WAYS {
+            let (mut h, rx) = on_a(&[Some("on")]);
+            leave(&mut h, rx);
+            assert_eq!((alive(&h, 0), alive(&h, 1)), (false, true), "{way}");
+            let moved = way.starts_with("moved").then_some(SessionId(1));
+            assert_eq!(attached(&h, 1), moved, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_session_stays_while_another_client_shows_it() {
+        for (way, leave) in WAYS {
+            let (mut h, rx) = on_a(&[Some("on")]);
+            let _two = h.client(2, 80, 24);
+            h.attach(2, Some("a")).unwrap();
+            leave(&mut h, rx);
+            assert!(alive(&h, 0), "{way}");
+            h.detach(2);
+            assert!(!alive(&h, 0), "{way}");
+        }
+    }
+
+    #[test]
+    fn without_the_option_a_session_outlives_its_clients() {
+        let never: &[Option<&str>] = &[];
+        for values in [never, &[Some("on"), Some("off")], &[Some("on"), None]] {
+            for (way, leave) in WAYS {
+                let (mut h, rx) = on_a(values);
+                leave(&mut h, rx);
+                assert!(alive(&h, 0) && alive(&h, 1), "{values:?} {way}");
+            }
+        }
+    }
+
+    #[test]
+    fn turning_it_on_for_a_session_nobody_shows_ends_it_at_once() {
+        let (mut h, _rx) = Harness::client_and_a_and_b();
+        for value in [Some("off"), None] {
+            h.run(human(1), destroy_unattached(1, value)).unwrap();
+            assert!(alive(&h, 1), "{value:?}");
+        }
+        let on = h.run(human(1), destroy_unattached(0, Some("on")));
+        assert_eq!(on.ok(), Some(Outcome::OptionSet));
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (false, true));
+    }
+
+    #[test]
+    fn the_option_follows_a_rename_and_a_reload() {
+        let (mut h, _rx) = on_a(&[Some("on")]);
+        let rename = Command::RenameSession {
+            session: SessionId(0),
+            name: "c".into(),
+        };
+        h.run(human(1), rename).unwrap();
+        h.state.apply_config(test_config());
+        h.detach(1);
+        assert!(!alive(&h, 0));
+        h.create(Some("a"));
+        h.create(Some("c"));
+        assert_eq!((set_by(&h, 2), set_by(&h, 3)), (None, None));
+    }
+
+    #[test]
+    fn the_last_client_is_told_it_detached() {
+        let detached = |reason| ServerMessage::Detached { reason };
+        let (mut h, mut rx) = on_a(&[Some("on")]);
+        h.detach(1);
+        let told = drain(&mut rx);
+        let requested = detached(DetachReason::Requested);
+        assert_eq!(told.iter().filter(|msg| **msg == requested).count(), 1);
+        assert!(!told.contains(&detached(DetachReason::SessionExited)));
+
+        let (mut h, mut rx) = on_a(&[Some("on")]);
+        h.attach(1, Some("b")).unwrap();
+        let told = drain(&mut rx);
+        assert!(
+            !told
+                .iter()
+                .any(|msg| matches!(msg, ServerMessage::Detached { .. }))
+        );
+    }
+
+    #[test]
+    fn a_wait_in_the_session_ends_as_when_its_pane_closes() {
+        let (mut h, _rx) = on_a(&[Some("on")]);
+        let mut waiting = h.agent_waiting_on(P0, 9);
+        h.detach(1);
+        let closed = AgentReply::Waited {
+            ended: WaitEnd::PaneClosed,
+            text: String::new(),
+            cut: false,
+        };
+        let reply = ServerMessage::AgentReply {
+            id: 9,
+            result: Ok(closed),
+        };
+        assert_eq!(drain(&mut waiting), [reply]);
+    }
+
+    #[test]
+    fn a_start_still_owed_is_answered() {
+        let (mut h, _viewer, mut cli) = Harness::owing_a_start();
+        h.run(human(1), destroy_unattached(0, Some("on"))).unwrap();
+        h.detach(1);
+        assert_start_answered(&mut h, &mut cli);
+    }
+
+    #[test]
+    fn what_is_typed_after_the_detach_goes_nowhere() {
+        let (mut h, _rx) = on_a(&[Some("on")]);
+        h.input(1, b"\x02dx");
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (false, true));
+        assert_eq!(attached(&h, 1), None);
+        assert_eq!(h.typed(1), [] as [Vec<u8>; 0]);
+    }
+
+    /// Agent 7's own `$1`, shown by client 2 (80x24), with
+    /// `destroy-unattached` turned on there by agent 7, beside the person's
+    /// `$0` ([`Harness::an_agents_session_beside_a_persons`]). The receiver
+    /// is client 2's outbox.
+    fn an_agents_ephemeral() -> (Harness, OutboxReceiver) {
+        let mut h = Harness::an_agents_session_beside_a_persons();
+        let rx = h.client(2, 80, 24);
+        h.attach(2, Some("$1")).unwrap();
+        h.run(agent(7), destroy_unattached(1, Some("on"))).unwrap();
+        assert_eq!(set_by(&h, 1), Some(agent(7)));
+        (h, rx)
+    }
+
+    /// The person splits agent 7's `%2`, making a pane of their own in `$1`.
+    fn person_splits_the_agents(h: &mut Harness) -> PaneId {
+        h.split(2, Axis::LeftRight, false)
+    }
+
+    #[test]
+    fn an_agents_setting_ends_its_own_session() {
+        let (mut h, _rx) = an_agents_ephemeral();
+        h.detach(2);
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (true, false));
+    }
+
+    #[test]
+    fn a_persons_pane_keeps_an_agents_session() {
+        let (mut h, _rx) = an_agents_ephemeral();
+        let persons = person_splits_the_agents(&mut h);
+        h.detach(2);
+        assert!(alive(&h, 1));
+        assert!(h.state.locate(persons).is_some() && h.state.locate(PaneId(2)).is_some());
+        assert_eq!(set_by(&h, 1), Some(agent(7)));
+        h.attach(2, Some("$1")).unwrap();
+        h.run(human(2), Command::KillPane { pane: persons })
+            .unwrap();
+        h.detach(2);
+        assert!(!alive(&h, 1));
+
+        let (mut h, _rx) = an_agents_ephemeral();
+        person_splits_the_agents(&mut h);
+        h.detach(2);
+        h.run(human(1), destroy_unattached(1, Some("on"))).unwrap();
+        assert!(!alive(&h, 1));
+    }
+
+    #[test]
+    fn a_stricter_policy_keeps_an_agents_session() {
+        for agents in ["deny", "request"] {
+            let (mut h, _rx) = an_agents_ephemeral();
+            let stricter = format!("[agents]\n{agents} = [\"session.kill\"]\n");
+            h.state.apply_config(config_from(&stricter));
+            h.detach(2);
+            assert!(alive(&h, 1), "{agents}");
+            h.state.apply_config(test_config());
+            assert!(alive(&h, 1), "{agents}: a reload ends nothing");
+            h.attach(2, Some("$1")).unwrap();
+            h.detach(2);
+            assert!(!alive(&h, 1), "{agents}: the next to leave ends it");
+        }
+    }
+
+    #[test]
+    fn a_persons_setting_is_never_judged() {
+        let (mut h, _rx) = an_agents_ephemeral();
+        person_splits_the_agents(&mut h);
+        h.run(human(1), destroy_unattached(1, Some("on"))).unwrap();
+        assert_eq!(set_by(&h, 1), Some(human(1)));
+        h.detach(2);
+        assert!(!alive(&h, 1));
+
+        let (mut h, _rx) = an_agents_ephemeral();
+        h.run(human(1), destroy_unattached(1, Some("on"))).unwrap();
+        h.run(agent(7), destroy_unattached(1, Some("on"))).unwrap();
+        assert_eq!(set_by(&h, 1), Some(agent(7)));
+        person_splits_the_agents(&mut h);
+        h.detach(2);
+        assert!(alive(&h, 1));
     }
 }

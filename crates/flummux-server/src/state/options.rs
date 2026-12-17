@@ -3,12 +3,15 @@
 use super::{Grant, State};
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::SessionId;
+use crate::session_options::turns_on_destroy_unattached;
 
 impl State {
     /// Sets the option `name` of `session` to `value`, or unsets it when
     /// `value` is `None`. A setting a person confirmed (`grant`) is theirs,
     /// the confirming client's: when it takes effect nobody can be asked
     /// again, so it must not stay the agent's. Otherwise it is `actor`'s.
+    /// Turning `destroy-unattached` on for a session no client shows ends
+    /// it at once ([`State::end_if_unattached`]).
     pub(super) fn set_option(
         &mut self,
         actor: &Actor,
@@ -18,10 +21,14 @@ impl State {
         value: Option<String>,
     ) -> Result<Outcome, CommandError> {
         let setter = grant.map_or(*actor, |grant| Actor::Human { client: grant.by });
+        let turns_on = turns_on_destroy_unattached(name, value.as_deref());
         let options = &mut self.session_mut(session)?.options;
         match value {
             Some(value) => options.set(name, value, setter)?,
             None => options.unset(name)?,
+        }
+        if turns_on {
+            self.end_if_unattached(session);
         }
         Ok(Outcome::OptionSet)
     }

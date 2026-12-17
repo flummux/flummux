@@ -564,6 +564,39 @@ fn an_option_that_ends_the_session_later_asks_and_says_so() {
     );
 }
 
+/// Has client [`SECOND_AGENT`], a person's command line here, turn
+/// `destroy-unattached` on for session `$session`.
+fn ephemeral(s: &mut Scene, session: u32) {
+    let target = format!("${session}");
+    let line = ["set-option", "-t", &target, "destroy-unattached", "on"];
+    s.wire.command_line(SECOND_AGENT, &line);
+}
+
+#[test]
+fn a_prompt_about_a_session_that_ended_meanwhile_fails_when_answered() {
+    let mut s = Scene::new("request = [\"session.kill\"]");
+    s.other_in_its_own_session();
+    ephemeral(&mut s, 1);
+    s.input(PERSON, b"x");
+    s.send(AGENT, 1, AgentRequest::KillSession { session: Some(1) });
+    assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+    let client = ClientId(OTHER);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    assert!(!s.alive(1), "$1 ended");
+    assert_eq!(s.prompts(PERSON).len(), 1, "still asked");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [denied(1, "can't find session: $1")]);
+}
+
+#[test]
+fn an_agents_detach_ends_the_session_with_its_last_client() {
+    let mut s = with_two_clients("allow = [\"client.detach\", \"session.kill\"]");
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    assert_detached_both(&mut s);
+    assert!(!s.alive(0));
+}
+
 #[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();
@@ -838,6 +871,15 @@ fn display_message_under_request_asks_once_for_every_client() {
     }
 }
 
+/// Asserts that agent 0's request 1 was answered `Done` and that both
+/// clients of [`with_two_clients`] were told they detached on request.
+fn assert_detached_both(s: &mut Scene) {
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    let requested = Some(DetachReason::Requested);
+    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
+    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+}
+
 #[test]
 fn detach_client_under_request_lists_every_client_and_detaches_them_after_y() {
     let mut s = with_two_clients("request = [\"client.detach\"]");
@@ -845,8 +887,5 @@ fn detach_client_under_request_lists_every_client_and_detaches_them_after_y() {
     let action = "detach-client client 1\ndetach-client client 3";
     assert_eq!(s.prompts(PERSON), [body(action, 0)]);
     s.answer(PERSON, b"y");
-    assert_eq!(s.replies(AGENT), [done(1)]);
-    let requested = Some(DetachReason::Requested);
-    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
-    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+    assert_detached_both(&mut s);
 }

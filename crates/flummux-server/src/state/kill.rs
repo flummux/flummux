@@ -68,7 +68,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, assert_session_ended,
-        denied_kind, drain, human,
+        assert_start_answered, denied_kind, drain, human,
     };
     use crate::command::{CommandKind, Outcome, Requester};
     use crate::model::{ClientId, SessionId};
@@ -126,17 +126,7 @@ mod tests {
     fn killing_a_session_answers_a_start_still_owed_inside_it() {
         let (mut h, _rx, mut cli) = Harness::owing_a_start();
         h.run(human(1), kill_session(SessionId(0))).unwrap();
-        assert_eq!(
-            drain(&mut cli),
-            [ServerMessage::CommandResult {
-                error: Some("%1 was closed before its process started".into()),
-                output: String::new(),
-            }]
-        );
-        assert!(h.state.pending.is_empty());
-        assert!(!h.start(P1));
-        assert_eq!(drain(&mut cli), []);
-        assert!(h.state.locate(P1).is_none());
+        assert_start_answered(&mut h, &mut cli);
     }
 
     /// A command aimed at a session and a window, and what it has done to

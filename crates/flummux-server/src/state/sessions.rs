@@ -116,7 +116,7 @@ impl State {
             c.attached.replace(session)
         });
         if let Some(old) = old.filter(|old| *old != session) {
-            self.recompute_size(old);
+            self.client_left(old);
         }
         self.recompute_size(session);
         self.touch(session);
@@ -152,7 +152,7 @@ impl State {
         entry.picker = None;
         if let Some(old) = entry.attached.take() {
             self.send_detached(client, DetachReason::Requested);
-            self.recompute_size(old);
+            self.client_left(old);
         }
         Ok(Outcome::Detached)
     }

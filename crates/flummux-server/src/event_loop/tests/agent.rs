@@ -243,13 +243,7 @@ async fn hello_from_an_attached_client_is_refused() {
 #[tokio::test]
 async fn human_requests_from_an_agent_are_refused() {
     let rig = Rig::start();
-    let mut person = rig.connect(1, OUTBOX).await;
-    rig.request(1, new_session(false)).await;
-    let name = "w".to_owned();
-    assert_eq!(
-        recv(&mut person).await,
-        ServerMessage::SessionCreated { name }
-    );
+    let mut person = rig.create_detached(1).await;
     let mut agent_rx = agent(&rig, 2, Some(0), 0).await;
     let human_requests = [
         new_session(true),

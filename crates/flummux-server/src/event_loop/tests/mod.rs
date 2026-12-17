@@ -210,6 +210,16 @@ impl Rig {
         self.join(n, new_session(true)).await.0
     }
 
+    /// Connects client `n` and has it make session `w` without attaching to
+    /// it, checking it is told the session was created.
+    async fn create_detached(&self, n: u64) -> OutboxReceiver {
+        let mut rx = self.connect(n, OUTBOX).await;
+        self.request(n, new_session(false)).await;
+        let name = "w".to_owned();
+        assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+        rx
+    }
+
     /// A running state with client 1 attached to a new session `w`, and
     /// client 1's outbox.
     async fn with_viewer() -> (Rig, OutboxReceiver) {
