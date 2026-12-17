@@ -204,12 +204,26 @@ fn a_key_whose_taker_is_gone_is_swallowed_to_its_end() {
 }
 
 #[test]
-fn a_prefix_is_forgotten_with_the_box_it_was_typed_into_but_outlives_a_tree() {
+fn a_prefix_or_a_chord_is_forgotten_with_the_box_it_was_typed_into_but_outlives_a_tree() {
+    let every = Taker::Box {
+        nth: 1,
+        kind: BoxKind::Every,
+    };
+    let asks = Taker::Box {
+        nth: 1,
+        kind: BoxKind::Asks,
+    };
     let tree = Taker::Box {
         nth: 1,
         kind: BoxKind::Tree,
     };
-    assert_eq!(across(PROMPT, b"\x02", Taker::Pane, b"d"), [forward(b"d")]);
+    for taker in [every, asks] {
+        assert_eq!(across(taker, b"\x02", Taker::Pane, b"d"), [forward(b"d")]);
+        let rest = across(taker, b"\x02\x1b[1", Taker::Pane, b";5Ax");
+        assert_eq!(rest, [forward(b"x")], "{taker:?}");
+    }
     assert_eq!(across(tree, b"\x02", Taker::Pane, b"d"), [key("d")]);
+    let chord = across(tree, b"\x02\x1b[1", Taker::Pane, b";5Ax");
+    assert_eq!(chord, [key("C-Up"), forward(b"x")]);
     assert_eq!(across(Taker::Pane, b"\x02", PROMPT, b"d"), [key("d")]);
 }

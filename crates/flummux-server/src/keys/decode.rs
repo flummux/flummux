@@ -306,10 +306,10 @@ impl PrefixDecoder {
     /// if that has gone (a resize or a timeout closed it, or another box
     /// took its place) while the key is part way, the rest of the key is
     /// swallowed, and given up on `escape-time` after its last byte. A
-    /// prefix typed into the numbers or a box that takes every key is
-    /// forgotten with them. A chord typed under a tree, which lets chords
-    /// pass, or a box that asks, goes on. A repeat window and a paste are
-    /// left alone.
+    /// prefix typed into the numbers or a box is forgotten with them, and
+    /// so is the rest of a chord typed there. A chord typed under a tree,
+    /// which lets chords pass, goes on. A repeat window and a paste are left
+    /// alone.
     pub(crate) fn set_taker(&mut self, taker: Taker) {
         self.taker = taker;
         let begun = std::mem::take(&mut self.begun);

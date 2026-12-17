@@ -615,6 +615,7 @@ mod tests {
             (b"\x1bO", b"Px"),
             (b"\xc3", b"\xa9x"),
             (b"\xf0\x9f", b"\x99\x82x"),
+            (b"\x1b[20", b"5~x"),
         ] {
             assert_half_key_cut_off(half, |h| type_keys(h, rest), b"x");
             let given_up = |h: &mut Harness| {
@@ -977,6 +978,17 @@ mod tests {
         assert!(shown(&h).is_none());
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
         assert_eq!(windows(&h), 2, "the chord after the answer ran");
+    }
+
+    #[test]
+    fn a_prefix_after_the_answer_goes_with_the_box_when_its_key_comes_later() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        h.input(1, b"y\x02");
+        assert!(shown(&h).is_none(), "y answered");
+        h.input(1, b"c");
+        assert_eq!(h.typed(0), [b"c".to_vec()]);
+        assert_eq!(windows(&h), 1, "the prefix was typed into the box");
     }
 
     #[test]

@@ -71,15 +71,13 @@ impl Taker {
 
     /// Whether it takes a chord typed after the prefix, so that a prefix
     /// typed while it took the keys is forgotten with it. A tree lets
-    /// chords pass. A box that asks is given a run of typing whole, so the
-    /// prefix after the run that answers it is decoded before the box goes:
-    /// that prefix outlives it, as it would in a read of its own.
+    /// chords pass.
     pub(super) fn takes_chords(self) -> bool {
         matches!(
             self,
             Self::Numbers
                 | Self::Box {
-                    kind: BoxKind::Every,
+                    kind: BoxKind::Every | BoxKind::Asks,
                     ..
                 }
         )
