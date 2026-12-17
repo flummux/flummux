@@ -116,7 +116,7 @@ impl State {
         let row = self.pane_row(pane, PaneFields::written_by(Some(format)))?;
         let ctx = Context {
             row: &row,
-            user: self.user_options(),
+            user: self.user_values(row.window.session.id),
         };
         let mut line = String::new();
         format.expand_text(&ctx, &mut line, &mut Budget::new(MAX_STEPS))?;

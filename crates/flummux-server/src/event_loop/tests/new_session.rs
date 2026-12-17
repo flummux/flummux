@@ -193,6 +193,18 @@ fn a_session_that_is_found_is_printed_at_once() {
 }
 
 #[test]
+fn a_session_that_is_found_is_printed_with_its_own_user_options() {
+    let mut wire = beside("work");
+    wire.command_line(CLI, &["set-option", "-t", "work", "@x", "own"]);
+    let asked = NewSession {
+        reuse: true,
+        ..printing("work", "#{@x}")
+    };
+    ask(&mut wire, 2, asked);
+    assert_eq!(wire.queued(2), [printed("work", "own\n")]);
+}
+
+#[test]
 fn a_format_that_does_not_parse_creates_and_attaches_nothing() {
     let mut wire = beside("work");
     for (name, attach) in [("x", false), ("x", true), ("work", true)] {
