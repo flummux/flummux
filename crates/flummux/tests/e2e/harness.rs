@@ -424,6 +424,20 @@ impl Terminal {
         pid.unwrap_or_else(|| panic!("no process id before {BESIDE:?}: {out:?}"))
     }
 
+    /// Closes the terminal, which is a real hang-up: the kernel sends the
+    /// client SIGHUP. Reports how the client exited.
+    pub(crate) async fn hang_up(self) -> ExitStatus {
+        let Terminal {
+            reader,
+            writer,
+            mut child,
+            ..
+        } = self;
+        drop((reader, writer));
+        let status = timeout(GUARD, child.wait()).await;
+        status.expect("exits in time").expect("wait succeeds")
+    }
+
     /// Reads to the end of the output, then reports how the process exited.
     pub(crate) async fn finish(&mut self) -> ExitStatus {
         let rest = async {

@@ -361,7 +361,8 @@ pub enum AgentRequest {
         /// The session; `None` means the session that holds the agent's
         /// origin pane.
         session: Option<u32>,
-        /// The option as `set-option` spells it: a user option with its `@`.
+        /// The option as `set-option` spells it: a user option with its `@`, or
+        /// `destroy-unattached`.
         name: String,
         /// The new value; `None` unsets the option.
         value: Option<String>,
