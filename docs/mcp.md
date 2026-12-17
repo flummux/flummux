@@ -109,9 +109,11 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rotate-window` | `window.layout` | `target` (a window), `direction` (`up` or `down`) | Denied until `pane.focus` is allowed, since it changes the active pane; then allowed when the agent created every pane in the window |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
-| `set-option` | `session.option` | `target` (a session), `name` (with its `@`), `value` or `unset` | Allowed when the agent created every pane in the session |
+| `set-option` | `session.option` | `target` (a session), `name` (with its `@`, or `destroy-unattached`), `value` or `unset` | Allowed when the agent created every pane in the session. Turning `destroy-unattached` on also needs `session.kill` |
 
-`set-option` gives the session a user option of its own, which your formats
+`set-option` gives the session a user option of its own, or turns its
+`destroy-unattached` on, which ends the session once no client shows it (at once
+when none does, as in a session the agent has just created). A user option is what your formats
 read as `#{@name}`: in your status bar, in `flummux list-sessions -F` and
 wherever else [a session's own options](configuration.md#a-sessions-own-options)
 show. It takes exactly one of `value`, kept as given, and `unset: true`, which
@@ -185,7 +187,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |
-| `detach-client` | `client.detach` | `target` (a session) | Denied |
+| `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
 

@@ -43,7 +43,9 @@ By default:
   pane. They may kill or rename a session or window (`session.kill`,
   `window.kill`, `session.rename`, `window.rename`) when they created every
   pane in it, and rearrange a window (`window.layout`) or set a session's own
-  options (`session.option`) likewise. They may swap
+  options (`session.option`) likewise. Turning on `destroy-unattached`, which
+  ends the session later, also needs `session.kill`, and is checked again when
+  it would end the session. They may swap
   two panes (`pane.swap`) they both created. Making a swapped pane active, and
   rotating a window, also need `pane.focus`, which is denied.
 - An option an agent sets on its own session can fail a listing of yours: a
