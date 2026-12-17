@@ -142,7 +142,9 @@ the bytes that carry that bracket on to the program.
 key table: it dispatches the `AttachClient` that choosing a session in
 `choose-tree` does, of kind `client.attach`, both built by
 `State::move_to_session`. A read stops after it too, since the new session's
-pane may be in copy mode.
+pane may be in copy mode. Through `State::attach_client` it leaves the old
+session by `State::client_left`, so it ends a `destroy-unattached` session it
+was the last client of.
 
 ## Workspace layout
 

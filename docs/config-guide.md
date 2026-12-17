@@ -728,7 +728,8 @@ The option is set from inside because a client must have attached first:
 `new -d` followed by `set-option … destroy-unattached on` ends the session
 before anyone can attach. If the terminal has already gone when the inner shell
 sets it, the session ends at once, so nothing leaks. From then on it ends when
-its last client detaches, hangs up or moves to another session. See
+its last client detaches, hangs up or moves to another session, as
+`switch-client -t` does. See
 [`destroy-unattached`](configuration.md#destroy-unattached).
 
 ## Reading a config error

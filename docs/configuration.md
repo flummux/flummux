@@ -1509,9 +1509,10 @@ every session and no `[options]` entry: `new -d` and every agent's session are
 detached when they start, so they would all end at once.
 
 - **When it ends the session.** When its last client detaches, hangs up, is
-  dropped for not reading, or moves to another session, and at once when
-  `on` is set for a session nobody shows. The last client prints `[detached
-  (from session NAME)]`. A client that leaves while another still shows the
+  dropped for not reading, or moves to another session (`switch-client -t`
+  or a choice in `choose-tree`), and at once when
+  `on` is set for a session nobody shows. A last client that detaches prints
+  `[detached (from session NAME)]`; one that moves is told nothing. A client that leaves while another still shows the
   session leaves it as it is.
 - **Not counted.** The option does not count towards the 256 of a session's
   user options.
