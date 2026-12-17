@@ -388,6 +388,14 @@ mod tests {
     }
 
     #[test]
+    fn an_agents_setting_ends_its_own_unshown_session_at_once() {
+        let mut h = Harness::an_agents_session_beside_a_persons();
+        let on = h.run(agent(7), destroy_unattached(1, Some("on")));
+        assert_eq!(on.ok(), Some(Outcome::OptionSet));
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (true, false));
+    }
+
+    #[test]
     fn a_persons_pane_keeps_an_agents_session() {
         let (mut h, _rx) = an_agents_ephemeral();
         let persons = person_splits_the_agents(&mut h);
