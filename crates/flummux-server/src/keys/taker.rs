@@ -62,8 +62,26 @@ impl Taker {
     }
 
     /// Whether it is on the client's screen over the pane, so that what it
-    /// is given never reaches the pane.
+    /// is given never reaches the pane. A key begun while it took the keys
+    /// is its own: if it goes before the key ends, the rest of the key is
+    /// swallowed.
     pub(crate) fn covers_pane(self) -> bool {
         matches!(self, Self::Numbers | Self::Box { .. })
+    }
+
+    /// Whether it takes a chord typed after the prefix, so that a prefix
+    /// typed while it took the keys is forgotten with it. A tree lets
+    /// chords pass. A box that asks is given a run of typing whole, so the
+    /// prefix after the run that answers it is decoded before the box goes:
+    /// that prefix outlives it, as it would in a read of its own.
+    pub(super) fn takes_chords(self) -> bool {
+        matches!(
+            self,
+            Self::Numbers
+                | Self::Box {
+                    kind: BoxKind::Every,
+                    ..
+                }
+        )
     }
 }

@@ -1,8 +1,8 @@
-//! A client's input: decoding its keys, what they are bound to, the
-//! bottom-row message a key takes down, and the keys a floating box takes
-//! before anything else sees them: any key, or the key after the prefix,
-//! closes a box that only shows, and a box that asks swallows every key but
-//! its answer.
+//! A client's input: decoding its keys one action at a time under what takes
+//! them, what they are bound to, the bottom-row message a key takes down,
+//! and the keys a floating box takes before anything else sees them: any
+//! key, or the key after the prefix, closes a box that only shows, and a box
+//! that asks swallows every key but its answer.
 
 use std::time::{Duration, Instant};
 
@@ -22,9 +22,6 @@ use crate::state::State;
 const MESSAGE_TITLE: &str = "Message";
 /// The footer of a box holding a message too wide for the message row.
 const MESSAGE_FOOTER: &str = "any key closes";
-/// What takes the rest of a read whose keys are swallowed: every byte of it
-/// is decoded, so that a key or a paste it leaves part way is known for one.
-const SWALLOWS_REST: Taker = Taker::ClosingPane;
 
 impl State {
     /// Decodes all of `bytes` as `client`'s input, one
@@ -80,11 +77,7 @@ impl State {
         read: &mut ReadSoFar,
     ) -> Decoded {
         let base = self.base_table(client);
-        let taker = if read.typed_out {
-            SWALLOWS_REST
-        } else {
-            self.taker(client)
-        };
+        let taker = self.taker(client);
         let Some(entry) = self.clients.get_mut(&client) else {
             return Decoded {
                 actions: Vec::new(),
@@ -167,26 +160,20 @@ impl State {
         prefix_pressed || typed
     }
 
-    /// Whether a box on `client`'s screen took `action`, the next action of
-    /// `read`, ending the box if it should. A paste is judged by where it
-    /// began instead, as [`State::paste_swallowed`] does. A key in a read
-    /// that held a paste never answers or closes a box, which swallows it:
-    /// pasted text can hold its own end and start brackets around a `y`.
-    /// Typed bytes that the read follows with part of a key do not answer
-    /// one either: they were not typed alone.
-    /// Once a key has ended a box that takes a line of text or a tree, or
-    /// ended any box that takes keys and uncovered another, every key after it in the
-    /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
-    /// host focus reports still pass.
+    /// Whether a box on `client`'s screen took `action`, ending the box if it
+    /// should. A paste is judged by where it began instead, as
+    /// [`State::paste_swallowed`] does. A key in a read that held a paste
+    /// (`pasted`) never answers or closes a box, which swallows it: pasted
+    /// text can hold its own end and start brackets around a `y`. Typed
+    /// bytes that the read follows with part of a key do not answer one
+    /// either: they were not typed alone. A key that ends a box does nothing
+    /// else; the keys after it act on what is there then.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        read: &mut ReadSoFar,
+        pasted: bool,
     ) -> bool {
-        if read.typed_out {
-            return !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_));
-        }
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
@@ -194,60 +181,21 @@ impl State {
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let typed = if read.pasted {
+        let typed = if pasted {
             None
         } else {
             self.type_into_float(client, action, modes)
         };
-        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read.pasted))
-        else {
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, pasted)) else {
             return false;
         };
         match take {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
-                self.end_float_by_key(client, ending, read, typed.is_some());
+                self.end_shown_float(client, ending);
                 true
             }
-        }
-    }
-
-    /// Ends the box on `client`'s screen as `ending`, which a key of `read`
-    /// ended. When the ended box took every key typed (`takes_typing`: a
-    /// line of text or a tree), or another box comes forward in its place,
-    /// the rest of the read was typed for the box that ended, so every key
-    /// after it in the read is swallowed: none reaches a box that comes
-    /// forward, anything the ending key's choice opens, a binding or the
-    /// pane.
-    pub(in crate::state) fn end_float_by_key(
-        &mut self,
-        client: ClientId,
-        ending: Ending,
-        read: &mut ReadSoFar,
-        takes_typing: bool,
-    ) {
-        self.end_shown_float(client, ending);
-        let uncovered = self
-            .clients
-            .get(&client)
-            .is_some_and(|entry| entry.floats.shown().is_some());
-        if takes_typing || uncovered {
-            read.typed_out = true;
-            self.forget_typed_rest(client);
-        }
-    }
-
-    /// Swallows, in `client`'s decoder, the rest of the read whose key
-    /// ended a box, decoded so far: a prefix or repeat mode in it is
-    /// forgotten, and a key it left part way has its rest, in later reads,
-    /// swallowed too, as
-    /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
-    /// A paste in progress is kept.
-    pub(crate) fn forget_typed_rest(&mut self, client: ClientId) {
-        let now = self.clock.now();
-        if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.discard(now, &self.config.keys);
         }
     }
 
@@ -643,54 +591,38 @@ mod tests {
         (h, rx)
     }
 
-    /// Under each of [`DECODING_MODES`], Enter ends a line box in a read
-    /// that goes on with `rest`, and `next` follows in a read of its own:
-    /// the pane gets `pane`, and no binding runs.
-    fn assert_rest_after_enter(rest: &[u8], next: &[u8], pane: &[u8]) {
+    /// Under each of [`DECODING_MODES`], client 1 types `half` of a key
+    /// into the rename prompt, a resize closes the prompt, and `then`
+    /// happens: the pane gets `pane`, and no binding runs.
+    fn assert_half_key_cut_off(half: &[u8], then: impl Fn(&mut Harness), pane: &[u8]) {
         for mode in DECODING_MODES {
-            let (mut h, _rx) = end_line_box_with(mode, rest);
-            type_keys(&mut h, next);
-            assert_eq!(
-                h.typed(0).concat(),
-                pane,
-                "{mode:?}: {rest:?} then {next:?}"
-            );
-            assert_eq!(windows(&h), 1, "{mode:?}: {rest:?} then {next:?}");
+            let (mut h, _rx) = viewing_under(mode);
+            h.input(1, b"\x02,");
+            h.input(1, half);
+            h.resize(1, Size::new(80, 2)).unwrap();
+            assert_eq!(line_box_body(&h), None, "{mode:?}: the resize closed it");
+            then(&mut h);
+            assert_eq!(h.typed(0).concat(), pane, "{mode:?}: {half:?}");
+            assert_eq!(windows(&h), 1, "{mode:?}: {half:?}");
         }
     }
 
     #[test]
-    fn a_key_finished_after_enter_reaches_nothing_and_the_next_one_reaches_the_pane() {
-        assert_rest_after_enter(b"", b"x", b"x");
-        assert_rest_after_enter(b"ab", b"x", b"x");
-        assert_rest_after_enter(b"\x02", b"\x1b[A", b"\x1b[A");
-    }
-
-    #[test]
-    fn the_rest_of_an_escape_sequence_begun_after_enter_is_swallowed() {
-        for (rest, next) in [
+    fn the_rest_of_a_key_a_resize_cut_off_is_swallowed_and_the_next_key_typed() {
+        for (half, rest) in [
             (&b"\x1b"[..], &b"[Ax"[..]),
-            (b"\x1b", b"hx"),
             (b"\x1b[1", b";5Ax"),
-            (b"\x1b[1;", b"5~x"),
             (b"\x1bO", b"Px"),
-            (b"\x02\x1b[1", b";5Ax"),
+            (b"\xc3", b"\xa9x"),
+            (b"\xf0\x9f", b"\x99\x82x"),
         ] {
-            assert_rest_after_enter(rest, next, b"x");
+            assert_half_key_cut_off(half, |h| type_keys(h, rest), b"x");
+            let given_up = |h: &mut Harness| {
+                pass_escape_time(h);
+                type_keys(h, b"[A");
+            };
+            assert_half_key_cut_off(half, given_up, b"[A");
         }
-    }
-
-    #[test]
-    fn the_rest_of_a_character_begun_after_enter_is_swallowed() {
-        assert_rest_after_enter(b"\xc3", b"\xa9x", b"x");
-        assert_rest_after_enter(b"\xf0\x9f", b"\x99\x82x", b"x");
-        assert_rest_after_enter(b"\x1b\xc3", b"\xa9x", b"x");
-    }
-
-    #[test]
-    fn a_start_bracket_that_breaks_off_after_a_line_box_ended_stays_swallowed() {
-        assert_rest_after_enter(b"\x1b[20", b"5~x", b"x");
-        assert_rest_after_enter(b"\x1b[20", b"5x", b"");
     }
 
     #[test]
@@ -706,26 +638,6 @@ mod tests {
     fn pass_escape_time(h: &mut Harness) {
         h.clock.advance(Duration::from_millis(10));
         h.state.act_on_due_keys();
-    }
-
-    #[test]
-    fn a_key_begun_after_enter_that_never_finishes_is_given_up_after_escape_time() {
-        for mode in DECODING_MODES {
-            for rest in [
-                &b"\x1b"[..],
-                b"\x1b[1",
-                b"\xc3",
-                b"\x02\x1b",
-                b"\x02\x1b[1",
-                b"\x02\x1bO",
-                b"\x02\xc3",
-            ] {
-                let (mut h, _rx) = end_line_box_with(mode, rest);
-                pass_escape_time(&mut h);
-                type_keys(&mut h, b"[A");
-                assert_eq!(h.typed(0).concat(), b"[A", "{mode:?}: {rest:?}");
-            }
-        }
     }
 
     #[test]

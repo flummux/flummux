@@ -7,8 +7,10 @@ use std::time::Duration;
 use flummux_protocol::Size;
 
 use crate::command::Axis;
-use crate::floating::tests::float;
-use crate::model::{ClientId, PaneExit, PaneId};
+use crate::floating::ANSWER_GUARD;
+use crate::floating::Renaming;
+use crate::floating::tests::{Y, float};
+use crate::model::{ClientId, PaneExit, PaneId, WindowId};
 use crate::state::harness::{Harness, INPUT_BACKLOG, P0, P1};
 use crate::testing::config_from;
 
@@ -17,6 +19,8 @@ use crate::testing::config_from;
 enum Event {
     /// These bytes arrive, in one read or split.
     Keys(&'static [u8]),
+    /// The client's screen becomes this size.
+    Resize(Size),
     /// This much time passes, and what is due by then is done.
     Wait(Duration),
 }
@@ -27,6 +31,19 @@ const ESCAPE: Duration = Duration::from_millis(10);
 /// `[` at the root enters `t`, where `2` opens a window.
 const BRACKET: &str =
     "[root-bindings]\n\"[\" = \"switch-client -T t\"\n[key-tables.t]\n2 = \"new-window\"\n";
+
+/// A screen too small for the rename prompt.
+const SMALL: Size = Size { cols: 80, rows: 2 };
+
+/// How long a box, or the pane numbers by default, stay up.
+const SECOND: Duration = Duration::from_secs(1);
+
+/// An `escape-time` under which a key is still held when the 1 s of a box,
+/// or of the default `display-panes-time`, is up.
+const LONG_ESCAPE: &str = "[options]\nescape-time = 2000\n";
+
+/// `t` opens a tree whose choice puts the pane numbers up.
+const TREE_OF_NUMBERS: &str = "[bindings]\nt = \"choose-tree display-panes\"\n";
 
 /// `remain-on-exit` under which typing into a dead pane closes it.
 const KEY_CLOSES: &str = "[options]\nremain-on-exit = \"key\"\n";
@@ -78,12 +95,12 @@ fn typed_since_last_look(h: &Harness) -> Vec<(u32, Vec<u8>)> {
         .collect()
 }
 
-struct Case {
-    name: &'static str,
-    config: &'static str,
+struct Case<'a> {
+    name: &'a str,
+    config: &'a str,
     /// Puts the state where the case starts.
     before: fn(&mut Harness),
-    events: &'static [Event],
+    events: &'a [Event],
     /// What `events` come to, given what `before` left.
     expect: fn(&mut Seen),
 }
@@ -103,7 +120,7 @@ fn ways(events: &[Event]) -> Vec<Vec<Event>> {
     }
     let singly = events.iter().flat_map(|event| match event {
         Event::Keys(bytes) => bytes.chunks(1).map(Event::Keys).collect(),
-        Event::Wait(by) => vec![Event::Wait(*by)],
+        other => vec![*other],
     });
     ways.push(singly.collect());
     ways
@@ -112,6 +129,9 @@ fn ways(events: &[Event]) -> Vec<Vec<Event>> {
 fn happen(h: &mut Harness, event: Event) {
     match event {
         Event::Keys(bytes) => h.input(1, bytes),
+        Event::Resize(size) => {
+            h.resize(1, size).expect("client 1 is connected");
+        }
         Event::Wait(by) => {
             h.clock.advance(by);
             h.state.on_deadline();
@@ -135,7 +155,7 @@ fn decoding_modes(config: &str) -> [String; 2] {
 
 /// Asserts that each of `cases` comes to what it expects in each of its
 /// [`ways`], under each of its [`decoding_modes`].
-fn check(cases: &[Case]) {
+fn check(cases: &[Case<'_>]) {
     for case in cases {
         for config in decoding_modes(case.config) {
             check_under(&config, case);
@@ -143,7 +163,7 @@ fn check(cases: &[Case]) {
     }
 }
 
-fn check_under(text: &str, case: &Case) {
+fn check_under(text: &str, case: &Case<'_>) {
     for events in ways(case.events) {
         let config = config_from(text);
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
@@ -184,6 +204,51 @@ fn boxed(h: &mut Harness) {
 /// Opens the prompt for a new name of client 1's window.
 fn renaming(h: &mut Harness) {
     h.input(1, b"\x02,");
+}
+
+/// Shows a box that any key closes for 1 s.
+fn boxed_for_a_second(h: &mut Harness) {
+    h.state
+        .open_float(ClientId(1), float("q", &[], Some(SECOND)));
+}
+
+/// Splits as [`split`] does, and opens a tree whose choice puts the pane
+/// numbers up.
+fn numbers_tree(h: &mut Harness) {
+    split(h);
+    h.input(1, b"\x02t");
+}
+
+/// Shows a box that any key closes, with the prompt for a new name of `@0`
+/// waiting behind it.
+fn prompt_behind_a_box(h: &mut Harness) {
+    h.state.open_float(ClientId(1), float("q", &[], None));
+    h.state
+        .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
+        .expect("@0 exists");
+}
+
+/// Shows a box that `y` answers, past its answer guard.
+fn asking(h: &mut Harness) {
+    h.state.open_float(ClientId(1), float("q", &[Y], None));
+    h.clock.advance(ANSWER_GUARD);
+}
+
+/// What a case comes to when what took the keys went away, nothing reached
+/// a binding or the pane, and only `x` was typed into `%0` after it.
+fn gone_then_x(seen: &mut Seen) {
+    seen.boxes.clear();
+    seen.numbers = false;
+    seen.typed = vec![(0, b"x".to_vec())];
+}
+
+/// What a case comes to when the box went, a chord opened a window and `x`
+/// was typed into its pane.
+fn gone_then_a_window(seen: &mut Seen) {
+    seen.boxes.clear();
+    seen.windows = 2;
+    seen.active = 1;
+    seen.typed = vec![(1, b"x".to_vec())];
 }
 
 /// Splits `%0`, leaving `%1` active and its process exited.
@@ -390,6 +455,220 @@ fn a_key_closes_a_dead_pane_and_the_rest_goes_on_however_a_read_is_split() {
                 seen.active = 0;
                 seen.width = Some(80);
                 seen.typed = vec![(0, b"x".to_vec())];
+            },
+        },
+    ]);
+}
+
+#[test]
+fn a_key_a_resize_cut_off_is_swallowed_however_a_read_is_split() {
+    for (name, config, half, given_up, rest) in [
+        (
+            "a key cut off by a resize that closed the prompt",
+            "[root-bindings]\n\"C-Up\" = \"new-window\"\n",
+            &b"\x1b[1"[..],
+            false,
+            &b";5Ax"[..],
+        ),
+        (
+            "a character cut off by a resize",
+            "",
+            b"\xc3",
+            false,
+            b"\xa9x",
+        ),
+        (
+            "a half key a resize cut off, given up on",
+            "",
+            b"\x1b[1",
+            true,
+            b"x",
+        ),
+        (
+            "a chord a resize cut off",
+            "",
+            b"\x02\x1b[1",
+            false,
+            b";5Ax",
+        ),
+        (
+            "a chord a resize cut off, given up on",
+            "",
+            b"\x02\x1b[1",
+            true,
+            b"x",
+        ),
+    ] {
+        let mut events = vec![Event::Keys(half), Event::Resize(SMALL)];
+        if given_up {
+            events.push(Event::Wait(ESCAPE));
+        }
+        events.push(Event::Keys(rest));
+        check(&[Case {
+            name,
+            config,
+            before: renaming,
+            events: &events,
+            expect: gone_then_x,
+        }]);
+    }
+}
+
+#[test]
+fn a_prefix_typed_into_a_prompt_a_resize_closed_is_forgotten_however_a_read_is_split() {
+    check(&[Case {
+        name: "a prefix typed into a prompt a resize closed",
+        config: "",
+        before: renaming,
+        events: &[
+            Event::Keys(b"\x02"),
+            Event::Resize(SMALL),
+            Event::Keys(b"d"),
+        ],
+        expect: |seen| {
+            seen.boxes.clear();
+            seen.typed = vec![(0, b"d".to_vec())];
+        },
+    }]);
+}
+
+#[test]
+fn a_key_cut_off_by_a_timeout_is_swallowed_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "a key cut off by a box timing out",
+            config: LONG_ESCAPE,
+            before: boxed_for_a_second,
+            events: &[
+                Event::Keys(b"\x1b[1"),
+                Event::Wait(SECOND),
+                Event::Keys(b";5Ax"),
+            ],
+            expect: gone_then_x,
+        },
+        Case {
+            name: "a key cut off by the numbers timing out",
+            config: LONG_ESCAPE,
+            before: numbered,
+            events: &[
+                Event::Keys(b"\x1b[1"),
+                Event::Wait(SECOND),
+                Event::Keys(b";5Ax"),
+            ],
+            expect: gone_then_x,
+        },
+    ]);
+}
+
+/// The pane is given a paste whole, its start bracket included.
+fn a_whole_paste(seen: &mut Seen) {
+    seen.boxes.clear();
+    seen.typed = vec![(0, b"\x1b[200~hi\x1b[201~".to_vec())];
+}
+
+#[test]
+fn a_paste_begun_before_a_resize_closed_the_prompt_is_whole_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "a paste begun before a resize closed the prompt",
+            config: "",
+            before: renaming,
+            events: &[
+                Event::Keys(b"\x1b[20"),
+                Event::Resize(SMALL),
+                Event::Keys(b"0~hi\x1b[201~"),
+            ],
+            expect: a_whole_paste,
+        },
+        Case {
+            name: "a paste begun before a resize closed the prompt, then escape-time",
+            config: "",
+            before: renaming,
+            events: &[
+                Event::Keys(b"\x1b[20"),
+                Event::Resize(SMALL),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"0~hi\x1b[201~"),
+            ],
+            expect: a_whole_paste,
+        },
+    ]);
+}
+
+#[test]
+fn keys_after_a_prompt_closes_act_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "typing after a prompt's Enter",
+            config: "",
+            before: renaming,
+            events: &[Event::Keys(b"\x15logs\rls\r")],
+            expect: |seen| {
+                seen.name = "logs".into();
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"ls\r".to_vec())];
+            },
+        },
+        Case {
+            name: "a chord after a prompt's cancel",
+            config: "",
+            before: renaming,
+            events: &[Event::Keys(b"\x03\x02cx")],
+            expect: gone_then_a_window,
+        },
+        Case {
+            name: "an arrow after a prompt's Enter",
+            config: "",
+            before: renaming,
+            events: &[Event::Keys(b"\r\x1b[A")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"\x1b[A".to_vec())];
+            },
+        },
+    ]);
+}
+
+#[test]
+fn keys_after_a_box_closes_act_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "keys after q in a tree",
+            config: "",
+            before: |h| {
+                h.input(1, b"\x02s");
+            },
+            events: &[Event::Keys(b"qls")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.typed = vec![(0, b"ls".to_vec())];
+            },
+        },
+        Case {
+            name: "a digit after a choice that opens the numbers",
+            config: TREE_OF_NUMBERS,
+            before: numbers_tree,
+            events: &[Event::Keys(b"\r1")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.active = 1;
+            },
+        },
+        Case {
+            name: "a chord after the answer to a box that asks",
+            config: "",
+            before: asking,
+            events: &[Event::Keys(b"y\x02cx")],
+            expect: gone_then_a_window,
+        },
+        Case {
+            name: "keys after a key that uncovers a prompt",
+            config: "",
+            before: prompt_behind_a_box,
+            events: &[Event::Keys(b"z\x15logs\r")],
+            expect: |seen| {
+                seen.boxes.clear();
+                seen.name = "logs".into();
             },
         },
     ]);

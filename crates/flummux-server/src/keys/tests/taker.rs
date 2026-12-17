@@ -167,3 +167,49 @@ fn a_repeatable_key_that_never_ran_opens_no_window() {
         [forward(b"\x1b[1;5A")]
     );
 }
+
+const PROMPT: Taker = Taker::Box {
+    nth: 1,
+    kind: BoxKind::Every,
+};
+const NEXT: Taker = Taker::Box {
+    nth: 2,
+    kind: BoxKind::Every,
+};
+
+/// What a decoder makes of `then` under `after`, having read `first` while
+/// `before` took the keys.
+fn across(before: Taker, first: &[u8], after: Taker, then: &[u8]) -> Vec<InputAction> {
+    let mut d = under(before);
+    assert_eq!(d.feed(first, t0(), &table()), []);
+    d.set_taker(after);
+    d.feed(then, t0(), &table())
+}
+
+#[test]
+fn a_key_whose_taker_is_gone_is_swallowed_to_its_end() {
+    assert_eq!(
+        across(PROMPT, b"\x1b[1", Taker::Pane, b";5Ax"),
+        [forward(b"x")]
+    );
+    assert_eq!(across(PROMPT, b"\x1b[1", NEXT, b";5Ax"), [root_key("x")]);
+    assert_eq!(
+        across(Taker::Numbers, b"\x1b", Taker::Pane, b"[Ax"),
+        [forward(b"x")]
+    );
+    assert_eq!(
+        across(PROMPT, b"\x1b[1", PROMPT, b";5A"),
+        [root_key("C-Up")]
+    );
+}
+
+#[test]
+fn a_prefix_is_forgotten_with_the_box_it_was_typed_into_but_outlives_a_tree() {
+    let tree = Taker::Box {
+        nth: 1,
+        kind: BoxKind::Tree,
+    };
+    assert_eq!(across(PROMPT, b"\x02", Taker::Pane, b"d"), [forward(b"d")]);
+    assert_eq!(across(tree, b"\x02", Taker::Pane, b"d"), [key("d")]);
+    assert_eq!(across(Taker::Pane, b"\x02", PROMPT, b"d"), [key("d")]);
+}

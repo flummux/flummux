@@ -350,35 +350,29 @@ fn focus_reports_pass_through_the_tree() {
 }
 
 #[test]
-fn keys_after_enter_in_one_read_are_dropped() {
+fn keys_after_enter_in_one_read_reach_the_pane_chosen() {
     let (mut h, _rx) = under_a_tree(test_config());
     h.typed(0);
     h.input(1, b"\rjj");
     assert_eq!(trees(&h), 0);
-    assert!(h.typed(0).is_empty(), "{:?}", h.typed(0));
+    assert_eq!(h.typed(0).concat(), b"jj");
 }
 
 #[test]
-fn keys_after_q_in_one_read_run_no_binding() {
-    for read in [&b"q\x1bx"[..], b"q\x02c"] {
+fn keys_after_q_in_one_read_run_their_bindings() {
+    for (read, active) in [(&b"q\x1bx"[..], WindowId(1)), (b"q\x02c", WindowId(2))] {
         let config = config_from("[root-bindings]\n\"M-x\" = \"next-window\"\n");
         let (mut h, _rx) = under_a_tree(config);
         h.typed(0);
         h.input(1, read);
         assert_eq!(trees(&h), 0, "{read:?}");
-        assert_eq!(active_window(&h), WindowId(0), "{read:?}");
+        assert_eq!(active_window(&h), active, "{read:?}");
         assert!(h.typed(0).is_empty(), "{read:?}: {:?}", h.typed(0));
-        h.input(1, b"\x02c");
-        assert_eq!(
-            active_window(&h),
-            WindowId(2),
-            "{read:?}: the next read runs"
-        );
     }
 }
 
 #[test]
-fn keys_after_the_enter_that_ends_a_prompt_are_dropped_under_the_tree_it_uncovers() {
+fn a_chord_after_the_enter_that_ends_a_prompt_passes_the_tree_it_uncovers() {
     let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
     h.state
         .open_rename_prompt(ClientId(1), Renaming::Window(WindowId(0)))
@@ -386,7 +380,7 @@ fn keys_after_the_enter_that_ends_a_prompt_are_dropped_under_the_tree_it_uncover
     choose(&mut h, human(1)).unwrap();
     h.input(1, b"\r\x02c");
     assert_eq!(trees(&h), 1, "the tree shows once the prompt ends");
-    assert_eq!(active_window(&h), WindowId(0), "C-b c did not run");
+    assert_eq!(active_window(&h), WindowId(1), "C-b c ran");
 }
 
 /// The text of the prompt on client 1's screen, if the box it shows is one.
@@ -419,28 +413,20 @@ fn assert_prompt_untouched(h: &Harness, read: &[u8]) {
 }
 
 #[test]
-fn keys_after_the_key_that_closes_a_tree_never_reach_the_prompt_it_uncovers() {
+fn keys_after_the_key_that_closes_a_tree_reach_the_prompt_it_uncovers() {
     for read in [&b"qzz\r"[..], b"\rzz\r"] {
         let (mut h, _rx) = prompt_behind(|h| {
             choose(h, human(1)).unwrap();
         });
         h.input(1, read);
         assert_eq!(trees(&h), 0, "{read:?}");
-        assert_prompt_untouched(&h, read);
+        assert_eq!(prompt_text(&h), None, "{read:?}");
+        assert_eq!(h.window_of(0).name, "shzz", "{read:?}");
     }
 }
 
 #[test]
-fn keys_after_the_key_that_ends_a_box_never_reach_the_prompt_it_uncovers() {
-    let (mut h, _rx) = prompt_behind(|h| {
-        h.state.open_float(ClientId(1), float("note", &[], None));
-    });
-    h.input(1, b"\x02czz\r");
-    assert_prompt_untouched(&h, b"\x02czz\r");
-}
-
-#[test]
-fn a_prefix_in_a_later_part_of_the_read_that_closed_a_tree_is_forgotten() {
+fn a_prefix_typed_into_the_prompt_a_tree_uncovers_waits_for_its_key() {
     let (mut h, _rx) = prompt_behind(|h| {
         choose(h, human(1)).unwrap();
     });
@@ -448,9 +434,7 @@ fn a_prefix_in_a_later_part_of_the_read_that_closed_a_tree_is_forgotten() {
     assert_eq!(trees(&h), 0, "C-b w opened no tree");
     assert_prompt_untouched(&h, b"q\x02w\x02");
     h.input(1, b"\r");
-    assert_eq!(
-        prompt_text(&h),
-        None,
-        "Enter in the next read ended the prompt"
-    );
+    assert_prompt_untouched(&h, b"\r");
+    h.input(1, b"\r");
+    assert_eq!(prompt_text(&h), None, "Enter alone ended the prompt");
 }

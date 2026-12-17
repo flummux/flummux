@@ -356,10 +356,9 @@ impl State {
     /// The whole read arrived at one moment, however long its commands take.
     ///
     /// A read that held a paste, or began inside one, never lets a key in it
-    /// answer or close a box, and once a key ends a box that takes a line of
-    /// text or a tree, or ends a box and uncovers another, the keys after it
-    /// in the read are swallowed, and what they leave in the decoder is
-    /// forgotten with them, as [`State::forget_typed_rest`] forgets it.
+    /// answer or close a box. The keys after one that ends a box act on
+    /// whatever is there then: the pane, a chord, or the box or the pane
+    /// numbers that came up.
     ///
     /// # Errors
     ///
@@ -373,11 +372,7 @@ impl State {
         loop {
             let step = self.decode_step(client, rest, now, &mut read);
             read.pasted |= holds_paste_action(&step.actions);
-            let swallowed = read.typed_out;
-            self.act_on_read(client, step.actions, &mut read, &mut failures);
-            if swallowed {
-                self.forget_typed_rest(client);
-            }
+            self.act_on_read(client, step.actions, read.pasted, &mut failures);
             if step.done {
                 break;
             }
@@ -393,31 +388,30 @@ impl State {
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let mut read = ReadSoFar::new(holds_paste_action(&actions));
+        let pasted = holds_paste_action(&actions);
         let mut failures = Failures::default();
-        self.act_on_read(client, actions, &mut read, &mut failures);
+        self.act_on_read(client, actions, pasted, &mut failures);
         self.show_failures(client, failures)
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
-    /// after a detach go nowhere. `read` says what the boxes made of the read
-    /// they came from so far, whatever part of it `actions` are: whether it
-    /// held a paste, and whether a key ended a box so that the rest of the
-    /// read is swallowed. The failures of the actions are added to
+    /// after a detach go nowhere. `pasted` says whether the read they came
+    /// from held a paste, whatever part of it `actions` are. The failures of
+    /// the actions are added to
     /// `failures`, which the caller shows with [`State::show_failures`] once
     /// the whole read has been acted on.
     pub(crate) fn act_on_read(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
-        read: &mut ReadSoFar,
+        pasted: bool,
         failures: &mut Failures,
     ) {
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
             };
-            let result = match self.box_takes(client, &action, read) {
+            let result = match self.box_takes(client, &action, pasted) {
                 Boxed::Taken => continue,
                 Boxed::Chose(choice) => Some((true, self.run_choice(client, &choice))),
                 Boxed::Pass => self.run_action(client, focus, action),
@@ -444,17 +438,12 @@ impl State {
     }
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
-    /// the actions of `read`: a tree takes it as [`State::tree_takes`] says,
-    /// any other box as [`State::float_takes`] says. Once a key has ended a
-    /// box so that the rest of the read is swallowed
-    /// ([`State::end_float_by_key`]), it is swallowed as `float_takes`
-    /// swallows it, whichever box came forward.
-    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: &mut ReadSoFar) -> Boxed {
-        if read.typed_out && self.float_takes(client, action, read) {
-            return Boxed::Taken;
-        }
-        match self.tree_takes(client, action, read) {
-            TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
+    /// the actions of a read that held a paste when `pasted`: a tree takes
+    /// it as [`State::tree_takes`] says, any other box as
+    /// [`State::float_takes`] says.
+    fn box_takes(&mut self, client: ClientId, action: &InputAction, pasted: bool) -> Boxed {
+        match self.tree_takes(client, action, pasted) {
+            TreeTake::NotTree if self.float_takes(client, action, pasted) => Boxed::Taken,
             TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
             TreeTake::Taken => Boxed::Taken,
             TreeTake::Chose(choice) => Boxed::Chose(choice),

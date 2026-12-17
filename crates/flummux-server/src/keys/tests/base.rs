@@ -549,7 +549,6 @@ fn a_key_swallowed_as_a_box_ends_is_given_up_on_under_a_copy_base() {
     let read = d.decode_next(b"\x1b[1", t0(), &keys);
     assert_eq!(read.actions, [], "a key begun while a line box is up");
     assert!(read.done);
-    d.discard(t0(), &keys);
     d.set_taker(Taker::Pane);
     d.set_base(VI);
     assert_eq!(d.feed(b";", ms(1), &keys), []);

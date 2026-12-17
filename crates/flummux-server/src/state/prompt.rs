@@ -196,59 +196,33 @@ pub(in crate::state) mod tests {
         h.session(0).windows.len()
     }
 
-    /// Opens the window's rename prompt on client 1 and presses `read` as one
-    /// read. Asserts that the read closed the prompt, and that the keys after
-    /// the one that closed it opened no window and typed nothing into `%0`.
-    fn assert_closed_by_a_read_whose_rest_is_swallowed(h: &mut Harness, read: &[u8]) {
-        h.input(1, b"\x02,");
-        h.input(1, read);
-        assert_eq!(titles(h), NO_TITLES, "{read:?} closed the prompt");
-        assert_eq!(windows(h), 1, "{read:?} ran no binding");
-        assert!(
-            h.typed(0).is_empty(),
-            "{read:?} typed nothing into the pane"
-        );
-    }
-
     #[test]
-    fn keys_after_enter_in_the_same_read_are_swallowed_but_reports_pass() {
+    fn a_report_after_enter_in_the_same_read_passes() {
         let config = config_from("[options]\nfocus-events = true");
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
-        assert_closed_by_a_read_whose_rest_is_swallowed(&mut h, b"\x15x\r\x02cls\r\x1b[O");
+        h.input(1, b"\x02,");
+        h.input(1, b"\x15x\r\x1b[O");
+        assert_eq!(titles(&h), NO_TITLES);
         assert_eq!(h.window_of(0).name, "x");
-        assert!(
-            !h.state.clients[&ClientId(1)].host_focused,
-            "a focus report still passes"
-        );
-        h.input(1, b"\x02c");
-        assert_eq!(windows(&h), 2, "a chord in the next read runs");
+        assert!(!h.state.clients[&ClientId(1)].host_focused);
     }
 
     #[test]
-    fn keys_after_enter_stay_swallowed_past_a_key_that_switches_the_table() {
+    fn a_table_switch_after_enter_in_the_same_read_applies() {
         let config = config_from(
             "[bindings]\nr = \"switch-client -T t\"\n[key-tables.t]\nc = \"new-window\"",
         );
         let (mut h, _rx) = Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24));
         h.input(1, b"\x02,");
-        h.state.client_input(ClientId(1), b"\x15x\r\x02rcls\r");
-        h.state.start_queued_panes();
+        h.input(1, b"\x15x\r\x02rcls\r");
         assert_eq!(h.window_of(0).name, "x");
-        assert_eq!(windows(&h), 1, "no binding ran");
-        assert!(h.typed(0).is_empty(), "nothing reached the pane");
+        assert_eq!(windows(&h), 2, "t's c opened a window");
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_eq!(h.typed(1).concat(), b"ls\r");
     }
 
     #[test]
-    fn keys_after_a_cancel_in_the_same_read_are_swallowed() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        for read in [&b"\x03\x02c"[..], b"\x07\x02cls\r"] {
-            assert_closed_by_a_read_whose_rest_is_swallowed(&mut h, read);
-        }
-        assert_eq!(h.window_of(0).name, "sh", "a cancel renames nothing");
-    }
-
-    #[test]
-    fn a_prefix_after_enter_in_the_same_read_is_forgotten() {
+    fn a_prefix_after_enter_in_the_same_read_waits_for_its_key() {
         for read in [&b"x\r\x02"[..], b"\x03\x02"] {
             let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
             h.input(1, b"\x02,\x15");
@@ -256,8 +230,8 @@ pub(in crate::state) mod tests {
             assert_eq!(titles(&h), NO_TITLES, "{read:?} closed the prompt");
             h.input(1, b"d");
             assert!(
-                h.state.clients[&ClientId(1)].attached.is_some(),
-                "{read:?}: the next read's d is not a detach"
+                h.state.clients[&ClientId(1)].attached.is_none(),
+                "{read:?}: the next read's d is a detach"
             );
         }
     }
