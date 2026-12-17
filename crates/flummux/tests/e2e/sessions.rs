@@ -112,12 +112,7 @@ async fn an_ephemeral_session_ends_beside_one_that_stays() {
     term.write(DETACH).await;
     term.release_after("[detached (from session scratch)]")
         .await;
-    let sessions = h
-        .script_ok(&["list-sessions", "-F", "#{session_name}"])
-        .await;
-    assert_eq!(sessions, "kept\n");
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.end_with_only_session("kept").await;
 }
 
 #[tokio::test]
@@ -129,12 +124,7 @@ async fn turning_it_on_for_a_detached_session_ends_it_at_once() {
         .script_ok(&["set-option", "-t", "gone", "destroy-unattached", "on"])
         .await;
     assert_eq!(set, "");
-    let sessions = h
-        .script_ok(&["list-sessions", "-F", "#{session_name}"])
-        .await;
-    assert_eq!(sessions, "kept\n");
-    h.script_ok(&["kill-server"]).await;
-    h.server_exits().await;
+    h.end_with_only_session("kept").await;
 }
 
 #[tokio::test]

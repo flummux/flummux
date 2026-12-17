@@ -271,6 +271,17 @@ impl Harness {
         assert_eq!(out, "", "a detached create prints nothing");
     }
 
+    /// Checks that `name` is the one session left, then stops the server
+    /// and waits for it to exit.
+    pub(crate) async fn end_with_only_session(&self, name: &str) {
+        let sessions = self
+            .script_ok(&["list-sessions", "-F", "#{session_name}"])
+            .await;
+        assert_eq!(sessions, format!("{name}\n"));
+        self.script_ok(&["kill-server"]).await;
+        self.server_exits().await;
+    }
+
     /// Runs `invocation` to completion with no input and both output
     /// streams piped.
     async fn piped(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> Output {
