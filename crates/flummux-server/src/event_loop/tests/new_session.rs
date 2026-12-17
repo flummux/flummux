@@ -86,6 +86,21 @@ fn a_missing_session_is_created() {
 }
 
 #[test]
+fn a_destroy_unattached_session_found_ends_when_its_client_leaves() {
+    let mut wire = beside("work");
+    wire.request(1, new_detached("other"));
+    wire.state.start_queued_panes();
+    ask(&mut wire, 2, reusing(Some("work"), true));
+    assert_eq!(wire.queued(2)[0], attached("work"));
+    let on = ["set-option", "-t", "work", "destroy-unattached", "on"];
+    wire.command_line(CLI, &on);
+    assert_eq!(sessions(&mut wire), "$1=other (0)\n$0=work (1)\n");
+    let client = ClientId(2);
+    wire.state.handle(StateMsg::ClientGone { client });
+    assert_eq!(sessions(&mut wire), "$1=other (0)\n");
+}
+
+#[test]
 fn two_requests_for_one_new_name_make_one_session() {
     let mut wire = beside("work");
     ask(&mut wire, 2, reusing(Some("x"), false));
