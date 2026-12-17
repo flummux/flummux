@@ -134,7 +134,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, P0, Policy, agent, asked, assert_start_answered, denied_kind, drain,
-        human, set_option,
+        human, row_message, set_option,
     };
     use crate::command::{Actor, Ask, Axis, CommandKind, Outcome};
     use crate::model::{ClientId, PaneId, SessionId};
@@ -275,7 +275,7 @@ mod tests {
     type Leave = fn(&mut Harness, OutboxReceiver);
 
     /// Every [`Leave`], by name.
-    const WAYS: [(&str, Leave); 5] = [
+    const WAYS: [(&str, Leave); 6] = [
         ("detached", |h, _rx| h.detach(1)),
         ("hung up", |h, _rx| h.state.remove_client(ClientId(1))),
         ("dropped", |h, rx| {
@@ -284,7 +284,17 @@ mod tests {
         }),
         ("moved", |h, _rx| drop(h.attach(1, Some("b")).unwrap())),
         ("moved by choose-tree", |h, _rx| h.input(1, b"\x02sj\r")),
+        ("moved by switch-client", |h, _rx| {
+            bind_switch_client(h);
+            h.input(1, b"\x02g");
+        }),
     ];
+
+    /// Binds `g` to `switch-client -t b` and `a` to `switch-client -t a`.
+    fn bind_switch_client(h: &mut Harness) {
+        let keys = "[bindings]\ng = \"switch-client -t b\"\na = \"switch-client -t a\"\n";
+        h.state.apply_config(config_from(keys));
+    }
 
     /// Client 1 on the person's `a` (`$0`), whose `destroy-unattached` the
     /// person set to each of `values` in turn, beside `b` (`$1`). The
@@ -390,6 +400,21 @@ mod tests {
                 .iter()
                 .any(|msg| matches!(msg, ServerMessage::Detached { .. }))
         );
+    }
+
+    #[test]
+    fn switch_client_ends_nothing_where_it_stays_and_tells_nothing_where_it_ends() {
+        let (mut h, mut rx) = on_a(&[Some("on")]);
+        bind_switch_client(&mut h);
+        h.input(1, b"\x02a");
+        assert_eq!((alive(&h, 0), attached(&h, 1)), (true, Some(SessionId(0))));
+        drain(&mut rx);
+        h.input(1, b"\x02g");
+        assert_eq!((alive(&h, 0), attached(&h, 1)), (false, Some(SessionId(1))));
+        assert_eq!(row_message(&h), None);
+        let told = drain(&mut rx);
+        let detached = |msg: &ServerMessage| matches!(msg, ServerMessage::Detached { .. });
+        assert!(!told.iter().any(detached), "{told:?}");
     }
 
     #[test]

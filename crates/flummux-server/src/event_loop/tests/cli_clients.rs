@@ -89,3 +89,28 @@ fn switch_client_names_a_missing_session_before_a_missing_client() {
     assert_eq!(missing.as_deref(), Some("can't find session: zz"));
     assert_eq!(shown_sessions(&wire), [Some(0), Some(0), None]);
 }
+
+#[test]
+fn switch_client_ends_a_destroy_unattached_session_when_its_last_client_leaves() {
+    let mut wire = viewers();
+    let on = ["set-option", "destroy-unattached", "on"];
+    assert_eq!(run(&mut wire, &on, Some(0)), None);
+    let w_alive = |wire: &Wire| wire.state.focus_of_pane(PaneId(0)).is_some();
+    let to_b = ["switch-client", "-t", "b"];
+    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert!(w_alive(&wire), "client 1 still shows w");
+    assert_eq!(run(&mut wire, &["switch-client", "-t", "w"], Some(0)), None);
+    assert!(
+        w_alive(&wire),
+        "switching to the session shown ends nothing"
+    );
+    assert_eq!(run(&mut wire, &to_b, Some(0)), None);
+    assert!(!w_alive(&wire));
+    assert_eq!(shown_sessions(&wire), [Some(1); 3]);
+    wire.state.render_dirty();
+    for n in [1, 2] {
+        let told = wire.queued(n);
+        let detached = |msg: &ServerMessage| matches!(msg, ServerMessage::Detached { .. });
+        assert!(!told.iter().any(detached), "client {n}: {told:?}");
+    }
+}
