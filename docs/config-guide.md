@@ -705,12 +705,14 @@ reference under "Formats" and "Capturing a pane".
 
 In a pane, `flummux switch-client -t SESSION` moves the client attached to
 the pane's session to another session, so a script can be your session picker.
-This one needs `fzf`:
+This one needs `fzf`. It shows the names but passes on the session's id, which
+a listing prints as it is, while it escapes a backslash in a name:
 
 ```sh
 #!/bin/sh
-name=$(flummux list-sessions -F '#{session_name}' | fzf) &&
-flummux switch-client -t "=$name"
+id=$(flummux list-sessions -F '#{session_id} #{session_name}' |
+  fzf --with-nth 2.. | cut -d ' ' -f 1) &&
+flummux switch-client -t "$id"
 ```
 
 ### An ephemeral session
