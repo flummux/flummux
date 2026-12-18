@@ -4,32 +4,41 @@
 //! The target decodes a client's input, which is untrusted, through the
 //! prefix decoder under a key table the input picks: mouse decoding,
 //! focus events, root bindings, a second prefix and a named key table the
-//! input can enter and leave, each on or off; and with the decoder's
-//! keys-only mode, which a `choose-tree` tree turns on, on or off. It feeds
-//! the input in chunks, moves the clock, lets deadlines pass and resets the
+//! input can enter and leave, each on or off; and with the keys taken by
+//! a pane, a dead pane that a key closes, the pane numbers or one of the
+//! kinds of floating box, some of which go after one key. It feeds the
+//! input in chunks, moves the clock, lets deadlines pass and resets the
 //! decoder, as the input says, and checks that:
 //!
 //! - the bytes the decoder holds stay within a fixed bound after every step,
 //!   however long the input;
 //! - the bytes it gives the pane, in order across every feed, expiry and
-//!   reset, are a subsequence of the input: none is invented or doubled;
+//!   reset, are a subsequence of the input, and so are the bytes typed that
+//!   it gives what covers the pane: none is invented or doubled. The two are
+//!   apart because a paste whose first bytes went to a box as a key given up
+//!   on still reaches the pane whole;
 //! - once a final expiry an hour after the last step has run, the pane has
 //!   been given exactly the input when no input byte is a prefix byte, and
-//!   either the table decodes nothing and keys-only is off, or the mouse is
-//!   off and no key, mouse event or focus report was decoded.
+//!   either the table decodes nothing and a live pane takes the keys, or the
+//!   mouse is off, no key, mouse event or focus report was decoded and
+//!   nothing covering the pane was given bytes;
+//! - the input fed in its chunks and fed one byte at a time, at the same
+//!   instants, decodes to the same keys, mouse events, focus reports and
+//!   bytes typed, in the same order: how a client's reads split never
+//!   changes what its keys do.
 //!
-//! Outside those conditions the decoder consumes bytes on purpose, so the
-//! last check does not apply: anything after the prefix, bound or not (as in
-//! tmux), a bound root key, any key typed while keys-only is on, a key in a
-//! named table, a focus report, and an SGR mouse report while the mouse is
-//! on, malformed ones included.
+//! Outside the conditions of the third check the decoder consumes bytes on
+//! purpose, so that check does not apply: anything after the prefix, bound
+//! or not (as in tmux), a bound root key, any key typed while something that
+//! covers the pane takes it, a key in a named table, a focus report, and an
+//! SGR mouse report while the mouse is on, malformed ones included.
 
 use std::time::{Duration, Instant};
 
 use flummux_protocol::fuzz::FuzzInput;
 
 use crate::bindings::{Binding, KeyTable};
-use crate::keys::{InputAction, MAX_PENDING, PrefixDecoder};
+use crate::keys::{BoxKind, InputAction, MAX_PENDING, PrefixDecoder, Taker};
 
 /// The op that resets the decoder.
 const RESET: u8 = 0xFF;
@@ -50,30 +59,38 @@ const ROOT: u8 = 4;
 const PREFIX2: u8 = 8;
 /// The flag that adds [`TABLES_ROOT_KEY`] and [`TABLES_BINDINGS`].
 const TABLES: u8 = 16;
-/// The flag that turns the decoder's keys-only mode on.
-const KEYS_ONLY: u8 = 32;
+/// How far right the bits of the flags that choose the [`Taker`] are shifted
+/// to be read as a number.
+const TAKER_SHIFT: u32 = 5;
 
 /// The `[root-bindings]` entries the [`ROOT`] flag adds.
 const ROOT_KEYS: &str = "\"M-x\" = \"next-window\"\nF5 = \"last-window\"\n";
-/// The `[root-bindings]` entry the [`TABLES`] flag adds: a way into the key
-/// table `t` without the prefix.
-const TABLES_ROOT_KEY: &str = "F6 = \"switch-client -T t\"\n";
+/// The `[root-bindings]` entries the [`TABLES`] flag adds: two ways into
+/// the key table `t` without the prefix, `F6` and `[`, the byte after
+/// `Escape` in a start bracket.
+const TABLES_ROOT_KEY: &str = "F6 = \"switch-client -T t\"\n\"[\" = \"switch-client -T t\"\n";
 /// What the [`TABLES`] flag adds besides [`TABLES_ROOT_KEY`]: `T` after the
 /// prefix enters the key table `t`, which repeats `h`, binds `Escape` and
-/// `M-x` (which stays in `t`) and leaves for the root table with `x`.
-const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tables.t]\nh = { command = \"next-window\", repeat = true }\nEscape = \"last-window\"\n\"M-x\" = \"switch-client -T t\"\nx = \"switch-client -T root\"\n";
+/// `M-x` (which stays in `t`) and leaves for the root table with `x` or
+/// with `2`, the byte after `[` in a start bracket.
+const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tables.t]\nh = { command = \"next-window\", repeat = true }\nEscape = \"last-window\"\n\"M-x\" = \"switch-client -T t\"\nx = \"switch-client -T root\"\n2 = \"switch-client -T root\"\n";
 
 /// Test support: the body of the `keys` fuzz target, also run over the seed
 /// corpus by this module's seed test; the crate itself does not call it.
 ///
 /// Reads `data` as `flags op*`. The bits of `flags` turn on mouse decoding
 /// (1), focus events (2), `[root-bindings]` for `M-x` and `F5` (4),
-/// `prefix2 = "C-a"` (8) and a key table `t` entered with the prefix and `T`
-/// or with `F6`, in which keys repeat, switch to `t` again or switch to the
-/// root table (16); and the flag 32 turns the decoder's keys-only mode on.
-/// Every other option is the default (prefix `C-b`). A key
+/// `prefix2 = "C-a"` (8) and a key table `t` entered with the prefix and `T`,
+/// or with `F6` or `[`, in which keys repeat, switch to `t` again or switch
+/// to the root table (16), so that `[` and `2` of a start bracket given back
+/// switch twice. The top three bits, read as a number, choose what takes
+/// the keys: the pane (0), a tree (1), a dead pane that a key closes (2), the
+/// pane numbers (3), a box that any key closes (4), a box that asks (5), or a
+/// box that any key closes (6) or the pane numbers (7) until the first thing
+/// typed, then the pane. Every other option is the default (prefix `C-b`). A key
 /// bound to `switch-client` switches the decoder's table as the server does,
-/// and the rest of its read is decoded after that.
+/// and the rest of its read is decoded after that. Every op is run twice,
+/// once as it is and once with its bytes fed one at a time.
 /// The ops are:
 ///
 /// - `0xFF` resets the decoder;
@@ -93,98 +110,203 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 ///
 /// - K1, bounded: after an op, the decoder holds more than 72 bytes, a
 ///   bound that does not grow with the input;
-/// - K2, nothing invented or doubled: the bytes given to the pane are not a
-///   subsequence of the input;
+/// - K2, nothing invented or doubled: the bytes given to the pane, or those
+///   given to what covers it, are not a subsequence of the input;
 /// - K3, nothing lost: the bytes given to the pane differ from the input
 ///   although no input byte is a prefix byte, and either the table decodes
-///   nothing and keys-only is off, or the mouse is off and no key, mouse
-///   event or focus report was decoded.
+///   nothing and a live pane takes the keys, or the mouse is off, no key,
+///   mouse event or focus report was decoded and nothing covering the pane
+///   was given bytes;
+/// - K4, split alike: after an op, what the input decoded to differs
+///   between the run fed whole chunks and the run fed one byte at a time.
+///   The bytes forwarded, pasted or given to what covers the pane count as
+///   one run of typed bytes, since where a bracket splits decides which of
+///   them count as pasted.
 pub fn decode_keys(data: &[u8]) {
     let mut input = FuzzInput::new(data);
     let flags = input.byte();
     let Some(keys) = table(flags) else {
         return;
     };
-    let mut run = Run::new(&keys, flags & KEYS_ONLY != 0);
+    let mut whole = Run::new(&keys, flags);
+    let mut split = Run::new(&keys, flags).byte_by_byte();
     while !input.is_empty() {
+        let op = Op::read(&mut input);
+        whole.apply(op);
+        split.apply(op);
+        check_split(&mut whole, &mut split);
+    }
+    whole.finish();
+    split.finish();
+    check_split(&mut whole, &mut split);
+}
+
+/// K4, then forgets what both runs decoded so far: equal logs stay equal
+/// whatever comes after them, so the check costs no more than the input.
+fn check_split(whole: &mut Run<'_>, split: &mut Run<'_>) {
+    assert_eq!(
+        whole.log, split.log,
+        "K4: the same bytes decoded differently when split"
+    );
+    whole.log.clear();
+    split.log.clear();
+}
+
+/// One op of a fuzz input (see [`decode_keys`]).
+#[derive(Debug, Clone, Copy)]
+enum Op<'a> {
+    /// Reset the decoder.
+    Reset,
+    /// Move the clock [`JUMP_BY`] on and let every deadline due pass.
+    Jump,
+    /// Move the clock `ms` milliseconds on, let a deadline due pass, then
+    /// feed `bytes`.
+    Feed { ms: u8, bytes: &'a [u8] },
+}
+
+impl<'a> Op<'a> {
+    /// Reads the next op of `input`, which is not empty.
+    fn read(input: &mut FuzzInput<'a>) -> Op<'a> {
         match input.byte() {
-            RESET => {
-                let actions = run.decoder.reset();
-                run.record(actions);
-            }
-            JUMP => {
-                run.now += JUMP_BY;
-                run.expire();
-            }
+            RESET => Op::Reset,
+            JUMP => Op::Jump,
             ms => {
-                run.now += Duration::from_millis(u64::from(ms));
-                if run.decoder.deadline().is_some_and(|due| due <= run.now) {
-                    run.expire();
-                }
                 let len = usize::from(input.byte());
-                run.feed(input.take(len));
+                Op::Feed {
+                    ms,
+                    bytes: input.take(len),
+                }
             }
         }
-        run.check_pending();
     }
-    run.now += FINAL_EXPIRY;
-    run.expire();
-    run.check_pending();
-    run.check_output();
 }
 
 /// One run of the decoder over a fuzz input, and what it has done so far.
 struct Run<'a> {
     keys: &'a KeyTable,
-    /// Whether the decoder's keys-only mode is on.
-    keys_only: bool,
+    /// What takes the keys.
+    taker: Taker,
+    /// Whether the first thing typed takes it away, leaving the pane.
+    taker_goes: bool,
+    /// Whether what takes the keys has every byte decoded from the start.
+    taker_decodes: bool,
     decoder: PrefixDecoder,
     now: Instant,
     /// Every byte fed, in order.
     fed: Vec<u8>,
     /// Every byte forwarded to the pane, in order.
     forwarded: Vec<u8>,
+    /// Every byte typed that went to what covers the pane, in order.
+    covered: Vec<u8>,
     /// Whether a key, mouse event or focus report was decoded.
     decoded: bool,
+    /// How many bytes of a fed chunk are decoded as one read: all of them,
+    /// or one at a time.
+    read_len: usize,
+    /// What was decoded since K4 last checked it, with the bytes forwarded,
+    /// pasted or given to what covers the pane joined into one `Forward`
+    /// for each run of them.
+    log: Vec<InputAction>,
 }
 
 impl<'a> Run<'a> {
-    fn new(keys: &'a KeyTable, keys_only: bool) -> Self {
-        let mut decoder = PrefixDecoder::default();
-        decoder.set_keys_only(keys_only);
+    fn new(keys: &'a KeyTable, flags: u8) -> Self {
+        let (taker, taker_goes) = taker(flags);
         Run {
             keys,
-            keys_only,
-            decoder,
+            taker,
+            taker_goes,
+            taker_decodes: taker != Taker::Pane,
+            decoder: PrefixDecoder::default(),
             now: Instant::now(),
             fed: Vec::new(),
             forwarded: Vec::new(),
+            covered: Vec::new(),
             decoded: false,
+            read_len: usize::MAX,
+            log: Vec::new(),
         }
+    }
+
+    /// This run, feeding each chunk one byte at a time.
+    fn byte_by_byte(self) -> Self {
+        Run {
+            read_len: 1,
+            ..self
+        }
+    }
+
+    /// Runs `op`, then checks K1.
+    fn apply(&mut self, op: Op<'_>) {
+        match op {
+            Op::Reset => {
+                let actions = self.decoder.reset();
+                self.record(actions);
+            }
+            Op::Jump => {
+                self.now += JUMP_BY;
+                self.expire();
+            }
+            Op::Feed { ms, bytes } => {
+                self.now += Duration::from_millis(u64::from(ms));
+                if self.decoder.deadline().is_some_and(|due| due <= self.now) {
+                    self.expire();
+                }
+                self.feed(bytes);
+            }
+        }
+        self.check_pending();
+    }
+
+    /// Runs the final expiry, then checks K1, K2 and K3.
+    fn finish(&mut self) {
+        self.now += FINAL_EXPIRY;
+        self.expire();
+        self.check_pending();
+        self.check_output();
     }
 
     fn feed(&mut self, bytes: &[u8]) {
         self.fed.extend_from_slice(bytes);
-        let mut rest = bytes;
-        loop {
-            let (actions, used) = self.decoder.feed_until_switch(rest, self.now, self.keys);
-            self.decoder.take_prefix_press();
-            self.act(actions);
-            rest = rest.get(used..).unwrap_or_default();
-            if rest.is_empty() {
-                break;
-            }
+        if bytes.is_empty() {
+            self.run_read(bytes);
+        }
+        for read in bytes.chunks(self.read_len) {
+            self.run_read(read);
         }
     }
 
     fn expire(&mut self) {
-        let actions = self.decoder.expire(self.now, self.keys);
-        self.act(actions);
+        self.run_read(&[]);
     }
 
-    /// Records `actions`, then switches the decoder's table if one of them
-    /// is a key bound to `switch-client`, as running it does.
+    /// Decodes `bytes` a step at a time, acting on each step before the next,
+    /// as the server does.
+    fn run_read(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        loop {
+            self.decoder.set_taker(self.taker);
+            let step = self.decoder.decode_next(rest, self.now, self.keys);
+            self.decoder.take_prefix_press();
+            self.act(step.actions);
+            if step.done {
+                break;
+            }
+            rest = rest.get(step.used..).unwrap_or_default();
+        }
+    }
+
+    /// Records `actions` and has their keys run, then switches the decoder's
+    /// table if one of them is a key bound to `switch-client`, as running it
+    /// does. Something typed takes away a taker that goes; a box that goes
+    /// hands what the decoder holds on to the pane, as the server's does.
     fn act(&mut self, actions: Vec<InputAction>) {
+        for action in &actions {
+            if let InputAction::Key { key, table } = action {
+                self.decoder.key_ran(key, *table, self.now, self.keys);
+            }
+        }
+        let typed = actions.iter().any(InputAction::is_typed);
         let switch = actions.iter().find_map(|action| match action {
             InputAction::Key { key, table } => match &self.keys.get(*table, key)?.binding {
                 Binding::SwitchClient(name) => self.keys.table_named(name),
@@ -193,6 +315,12 @@ impl<'a> Run<'a> {
             _ => None,
         });
         self.record(actions);
+        if typed && self.taker_goes {
+            if matches!(self.taker, Taker::Box { .. }) {
+                self.decoder.hand_on(Taker::Pane);
+            }
+            self.taker = Taker::Pane;
+        }
         if let Some(table) = switch {
             self.decoder.switch_table(table);
         }
@@ -200,13 +328,33 @@ impl<'a> Run<'a> {
 
     fn record(&mut self, actions: Vec<InputAction>) {
         for action in actions {
+            self.log(&action);
             match action {
+                InputAction::Forward(bytes) if self.taker.covers_pane() => {
+                    self.covered.extend(bytes);
+                }
                 InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
                     self.forwarded.extend(bytes);
                 }
                 InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Focus(_) => {
                     self.decoded = true;
                 }
+            }
+        }
+    }
+
+    /// Adds `action` to [`Run::log`].
+    fn log(&mut self, action: &InputAction) {
+        match action {
+            InputAction::Forward(bytes) | InputAction::Paste { bytes, .. } => {
+                if let Some(InputAction::Forward(run)) = self.log.last_mut() {
+                    run.extend_from_slice(bytes);
+                } else {
+                    self.log.push(InputAction::Forward(bytes.clone()));
+                }
+            }
+            InputAction::Key { .. } | InputAction::Mouse(_) | InputAction::Focus(_) => {
+                self.log.push(action.clone());
             }
         }
     }
@@ -228,15 +376,38 @@ impl<'a> Run<'a> {
             self.forwarded,
             self.fed
         );
+        assert!(
+            is_subsequence(&self.covered, &self.fed),
+            "K2: {:02x?}, given to what covers the pane, is not a subsequence of the input {:02x?}",
+            self.covered,
+            self.fed
+        );
         let no_prefix = !self.fed.iter().any(|&byte| self.keys.is_prefix(byte));
-        let decodes_all = self.keys.decodes_all() || self.keys_only;
-        let nothing_consumed = !decodes_all || (!self.keys.mouse() && !self.decoded);
+        let decodes_all = self.keys.decodes_all() || self.taker_decodes;
+        let nothing_consumed =
+            !decodes_all || (!self.keys.mouse() && !self.decoded && self.covered.is_empty());
         if no_prefix && nothing_consumed {
             assert_eq!(
                 self.forwarded, self.fed,
                 "K3: the pane was not given the input as typed"
             );
         }
+    }
+}
+
+/// What takes the keys for `flags` (see [`decode_keys`]), and whether the
+/// first thing typed takes it away.
+fn taker(flags: u8) -> (Taker, bool) {
+    let shown = |kind| Taker::Box { nth: 1, kind };
+    match flags >> TAKER_SHIFT {
+        0 => (Taker::Pane, false),
+        1 => (shown(BoxKind::Tree), false),
+        2 => (Taker::ClosingPane, false),
+        3 => (Taker::Numbers { nth: 1 }, false),
+        4 => (shown(BoxKind::Every), false),
+        5 => (shown(BoxKind::Asks), false),
+        6 => (shown(BoxKind::Every), true),
+        _ => (Taker::Numbers { nth: 1 }, true),
     }
 }
 
@@ -299,7 +470,7 @@ mod tests {
 
     use flummux_protocol::fuzz::check_seeds;
 
-    use super::{Run, TABLES, decode_keys, is_subsequence, table};
+    use super::{JUMP, JUMP_BY, Run, TABLES, TAKER_SHIFT, decode_keys, is_subsequence, table};
     use crate::keys::{MAX_PENDING, PrefixDecoder};
 
     #[test]
@@ -317,7 +488,7 @@ mod tests {
 
     #[test]
     fn every_flag_combination_builds_its_table() {
-        for flags in 0..64 {
+        for flags in 0..=255 {
             let keys = table(flags).unwrap_or_else(|| panic!("flags {flags}: no key table"));
             assert_eq!(keys.decodes_all(), flags & 0b10111 != 0, "flags {flags}");
             assert_eq!(keys.is_prefix(0x01), flags & 8 != 0, "flags {flags}");
@@ -328,7 +499,7 @@ mod tests {
     fn a_switch_client_binding_enters_the_named_table() {
         for entry in [&b"\x02T"[..], b"\x1b[17~"] {
             let keys = table(TABLES).expect("the tables flag builds a table");
-            let mut run = Run::new(&keys, false);
+            let mut run = Run::new(&keys, TABLES);
             run.feed(entry);
             run.feed(b"h");
             assert!(run.forwarded.is_empty(), "{entry:02x?}: h was typed text");
@@ -338,7 +509,7 @@ mod tests {
     #[test]
     fn a_switch_client_binding_leaves_the_named_table() {
         let keys = table(TABLES).expect("the tables flag builds a table");
-        let mut run = Run::new(&keys, false);
+        let mut run = Run::new(&keys, TABLES);
         run.feed(b"\x02Txh");
         assert_eq!(run.forwarded, b"h");
     }
@@ -346,9 +517,56 @@ mod tests {
     #[test]
     fn a_read_is_fed_on_under_the_table_a_key_in_it_switched_to() {
         let keys = table(TABLES).expect("the tables flag builds a table");
-        let mut run = Run::new(&keys, false);
+        let mut run = Run::new(&keys, TABLES);
         run.feed(b"\x02Th");
         assert_eq!(run.forwarded, b"");
+    }
+
+    #[test]
+    fn a_bracket_given_back_is_acted_on_key_by_key() {
+        let keys = table(TABLES).expect("the tables flag builds a table");
+        let mut run = Run::new(&keys, TABLES);
+        run.feed(b"\x02\x1b");
+        run.now += JUMP_BY;
+        run.expire();
+        run.feed(b"[2x");
+        assert_eq!(run.forwarded, b"x", "`[` and `2` each switched the table");
+    }
+
+    /// The fuzz input that feeds each of `reads` under `flags`, with the clock
+    /// moved past every deadline after it.
+    fn jumping_between(flags: u8, reads: &[&[u8]]) -> Vec<u8> {
+        let mut data = vec![flags];
+        for read in reads {
+            let len = u8::try_from(read.len()).expect("a short read");
+            data.extend([0, len]);
+            data.extend_from_slice(read);
+            data.push(JUMP);
+        }
+        data
+    }
+
+    #[test]
+    fn a_paste_begun_by_bytes_a_box_was_given_holds_the_properties() {
+        for taker in 0..8 {
+            let reads = [&b"\x1b[2"[..], b"00~hi\x1b[201~", b"x"];
+            decode_keys(&jumping_between(taker << TAKER_SHIFT, &reads));
+        }
+    }
+
+    #[test]
+    fn a_chunk_fed_byte_by_byte_decodes_the_same() {
+        let reads = [
+            &b"\x02Th"[..],
+            b"\x1b[200~x\x1b[201~",
+            b"\x1b[1;5A\x1b",
+            b"\xc3x",
+            b"[2x",
+            b"[2x",
+        ];
+        for flags in 0..=255 {
+            decode_keys(&jumping_between(flags, &reads));
+        }
     }
 
     #[test]

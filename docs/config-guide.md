@@ -740,11 +740,6 @@ ignored.
 
 These are deliberately not built yet.
 
-- Keys typed in the same read as the key that closes `choose-tree`'s tree
-  (Enter, a shortcut, `q`), after it, are swallowed: they run no binding,
-  reach no box or pane numbers that come up and are not given to the pane.
-  A read is decoded whole before its keys act (issue #178). Keys after
-  `C-b s` in one read do reach the new tree.
 - Copy mode has no jumps (`f`, `t`, …), no marks,
   brackets, paragraphs, `goto-line` or `scroll-middle`,
   no digit counts (`5j`: use `send-keys -X -N 5 cursor-down`), no
@@ -756,12 +751,6 @@ These are deliberately not built yet.
   search is plain text: no regular expressions, no incremental search (`C-s`
   and `C-r` ask for the whole text first), no search for the word under the
   cursor (`*`, `#`) and no count of matches.
-- Only a key whose binding can switch the key table (a key that enters or
-  leaves copy mode, or a `switch-client`) is seen by the keys after it in the
-  same read. Any other change in the middle of a read is not, including a
-  focus change by the client's own key: in `C-b o x` arriving whole, `x` is
-  read under the table of the pane that had focus before `o`. Issue #178
-  tracks reading one key at a time.
 - The status bar has one row; `status-justify`, the `*-style` options but
   `status-style`, and the bell and activity flags
   are not built.

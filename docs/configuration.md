@@ -202,8 +202,9 @@ may be in both tables. A key table of your own is a third place keys live: see
 [Key tables](#key-tables).
 
 Input is decoded into keys only while `[root-bindings]` has an entry, or
-`mouse` or `focus-events` is on, or a rename prompt or a `choose-tree` tree
-is up. With none of these, every byte goes to the pane except the prefix, and
+`mouse` or `focus-events` is on, or a box (a rename prompt or a `choose-tree`
+tree, say), the pane numbers or a dead pane that a key closes is up. With none
+of these, every byte goes to the pane except the prefix, and
 outside a paste. With one of the first three, a key that is not bound still
 reaches the pane byte for byte, as typed; under a tree, none does. An Escape is held for
 `escape-time` (at least 1 ms), as in tmux, so that an arrow key split across two
@@ -317,9 +318,8 @@ back to the root table:
 For a box over the panes, a key typed in a table is like one typed after the
 prefix: it closes a box that only shows, without running its binding, and
 never answers a box that asks. Such a box swallows it, and the client returns
-to the root table, except after a repeatable key: as after the prefix, that
-key still opens the repeat window, so a repeatable key of the table typed
-within `repeat-time` runs its binding.
+to the root table. A repeatable key that a box takes opens no repeat window,
+so the next key is not run as a repeat.
 
 While the client's active pane is in copy mode, its **base table**, the one
 keys typed without the prefix are looked up in, is `copy-mode`, or
@@ -336,27 +336,17 @@ byte that cannot. While a box, a `choose-tree` tree included, or the pane number
 `display-panes` are on the client's screen the base table is the root table:
 they take the keys typed without the prefix, and copy mode reads them again once they close.
 Which base table applies is worked out from the
-client's active pane at the start of each read, so a reload that changes
+client's active pane before each key, so a reload that changes
 `mode-keys` takes effect at the next key, and keys follow focus out of a pane
 in copy mode.
 
-Keys that arrive in one read are read in order. A chord such as `C-b r h`
-that arrives whole (over SSH, or from a fast typist) reads `h` in the table
-`r` entered, as tmux does. So the server decodes a read only up to a key whose
-binding can change what takes the keys after it, a `switch-client`, a
-`choose-tree`, a copy-mode command (`copy-mode`, `send-keys -X`) or an
-`if-pane-command` with one in a branch, acts on it, then decodes the rest
-under the table the client is then in, or by the tree it opened: in
+Keys that arrive in one read are read in order, and each is acted on before
+the next is read. A chord such as `C-b r h` that arrives whole (over SSH, or
+from a fast typist) reads `h` in the table `r` entered, as tmux does. In
 `C-b [ k k` both `k` are copy mode's, and in `C-b [ q x` the `x` reaches the
-pane. Only a key whose binding can switch the key table is seen by the keys
-after it. Any other change in the middle of a read is not seen by the keys
-that follow it in the same read, including a focus change made by the
-client's own key, as well as one by another client or an agent, or by its
-mouse (a drag that enters copy mode, a release that leaves it), or a pane
-closing: they are read under the table the client was in. So in `C-b o x`,
-`x` is read under the table of the pane that had focus before `o`, and is
-dropped if that pane is in copy mode. Issue #178 tracks reading one key at a
-time. Splitting a read this way does not change what a paste does:
+pane. Whatever a key changes, including a focus change, holds for the next key:
+`C-b o x` types `x` into the other pane, or drops it if that pane is in copy
+mode. Splitting a read this way does not change what a paste does:
 in a read that holds a paste, or that begins inside one, no key answers or
 closes a box, however the read is split.
 
@@ -1199,8 +1189,9 @@ the pane. Bytes that arrive in the same read are always one sequence.
 
 A key sequence that stopped part way (the start of a mouse report, say) is
 always held for at least 1 ms, even when `escape-time` is 0. While input is
-decoded (a `[root-bindings]` entry, `mouse` or `focus-events`), a held lone
-Escape is too. This is so that a key or report split across two reads, as
+decoded (a `[root-bindings]` entry, `mouse` or `focus-events`, or any box,
+the pane numbers or a dead pane that a key closes), a held lone Escape is too.
+This is so that a key or report split across two reads, as
 happens over SSH, is still one.
 
 ### mouse
@@ -1374,10 +1365,9 @@ the current name, with the cursor after it. Type to add characters (at most
 inserted), Backspace removes the last, `C-u` clears the line, Enter renames and
 Escape, `C-c` or `C-g` cancel. While the prompt is up every key is decoded, so
 a key or character split across two reads still reaches it whole, and a lone
-Escape cancels once `escape-time` has passed. Keys that arrive in the same burst after the
-Enter or the cancel are dropped too, the rest of a key cut off at the end of
-that burst included. Arrow keys and other escape sequences are
-ignored. Nothing typed reaches a pane and no binding runs while the prompt is
+Escape cancels once `escape-time` has passed. Keys that arrive in the same read
+after the Enter or the cancel act as if typed on their own. Arrow keys and other
+escape sequences are ignored. Nothing typed reaches a pane and no binding runs while the prompt is
 up, a paste is swallowed whole, and the mouse and focus reports pass as for
 every box. The prompt has no time limit and ends, renaming nothing, when its
 client detaches or the screen has no room for it. When there is no room, the

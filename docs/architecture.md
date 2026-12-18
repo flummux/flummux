@@ -104,12 +104,15 @@ A client's key table is state too. Which table its next key is looked up in
 (the prefix table after the prefix, a table declared under `[key-tables]`, or
 the root table between keys) is switched by `switch-client -T`, a `Command` of
 kind `client.switch`, so a binding in a branch of an `if-pane-command` can
-switch it as a key can. A client's read is therefore decoded only up to a key
-whose binding can change what takes the keys after it
-(`Binding::changes_key_table`: `switch-client` and `choose-tree`): the server
-acts on the keys so far, then decodes the rest under the table the client is
-then in, so the key after `C-b r` in one read is read in the table `r` entered,
-and the keys after `C-b s` reach the tree it opened.
+switch it as a key can. A client's read is therefore decoded one action at a
+time. The server says what takes the client's keys now (`Taker`: the pane, a dead pane a key closes, the pane
+numbers or a box), decodes one action, acts on it, then decodes the
+next. So whatever a key changes (a table, a box or the numbers, copy mode, the
+focus) holds for the next key, however the client's input is split into reads:
+the key after `C-b r` in one read is read in the table `r` entered, and the
+keys after `C-b s` reach the tree it opened. A run of typing for a live pane is
+one action however long, as nothing it does changes what takes the next key, so
+a read costs time in proportion to its size. The decoder dispatches nothing.
 Copy mode's tables, `copy-mode` and `copy-mode-vi`, are built in. While a
 client's active pane is in copy mode, `State::base_table` makes the one
 `mode-keys` picks the decoder's **base table** (the root table while a box or the pane numbers are
@@ -119,10 +122,8 @@ root key for it, so it comes before the copy table of the pane under it),
 which takes the place of
 the root table: every byte is decoded, a key it does not bind is dropped rather
 than typed, the prefix still wins, and a repeat window
-falls back to it (a one-shot table does not: its unbound key does nothing). The base is set at the start of each decode, and every
-copy-mode command counts for `changes_key_table`, so a read stops after a key
-that enters or leaves copy mode. A change made by anything else in the middle
-of a read is not seen by the rest of it (issue #178).
+falls back to it (a one-shot table does not: its unbound key does nothing). The base is set before each action is
+decoded.
 A new base takes effect only between sequences, so every byte is read in the
 table its sequence began in. A key begun in the old base ends there. A start
 bracket begun under the root table, whose bytes were forwarded as they came,
@@ -546,7 +547,10 @@ exactly that key, or a bound root key that is one. In a read without a paste it
 is judged key by key, not read by read, so in one read of `y` followed by a
 prefix chord the `y` answers the box and the chord then runs. The answer must
 come at least 0.5 s after the box appears. A key inside that half second is
-swallowed and forgotten. Every other key is swallowed too, the prefix and the
+swallowed and forgotten. A key counts as typed when its read arrived, so one
+that arrived before the box appeared, in the read whose earlier key uncovered
+it, never answers it, however long acting on that read takes, nor once
+held, as a lone Escape is, until its deadline. Every other key is swallowed too, the prefix and the
 key after it included, so nothing reaches the pane beneath. While a box is up
 the host is asked to bracket pastes, and the decoder marks every byte of a
 bracketed paste as pasted, however many reads it comes in. Pasted bytes never
@@ -561,13 +565,15 @@ if it asks. Its text has control, bidi and zero-width characters replaced, and
 its length is bounded. Opening a box is not a `Command`: it is how a command's
 effect, or a question from the policy, reaches a person. Closing one is a
 client's key, decided where its input is acted on. Keys that come in the same
-read after a key that closes a box that takes every key typed (a rename prompt
-or a `choose-tree` tree), or that closes any box and uncovers another, are
-swallowed, in every part of the read, and what a part leaves half decoded (a
-prefix, a repeat window, part of a key) is forgotten with it; a paste in
-progress is kept. They were typed for the box that closed, so they never
-edit, answer or submit a box that comes forward, never reach anything the
-closing key's choice opens (such as the pane numbers), and run no binding.
+read after the key that closes a box act on what is there then, as if typed on
+their own. A key belongs to what was taking keys when it began: if that box is
+gone before the key ends (a resize, its time running out), the rest of the key
+is swallowed, and so is a prefix typed into it, except under a tree, which lets
+chords pass. A prefix the decoder holds after the action that ends a box passes
+to what takes the keys next (`PrefixDecoder::hand_on`). The paste rule and the
+rule on a run of typed bytes are about a whole read on purpose, since they only
+ever refuse: a run answers a box that asks only with no part of another key
+after it in the read.
 
 The third kind of box takes a line of text: the rename prompt, opened by
 `prefix ,` and `prefix $` (a `rename-window` or `rename-session` with no name,
@@ -582,22 +588,13 @@ answer guard, since it takes no key a person was already typing, and what
 reaches it goes through a
 byte parser (`LineEntry`) that edits one line and ignores escape sequences and
 invalid UTF-8. Enter answers it and Escape cancels it. Keys that come in the
-same read after the Enter or the cancel are swallowed too, in every part of a
-read split at a key that switches the key table, so a burst of typing
-cannot run a binding or reach the pane once the prompt has gone. While the
-prompt is up the decoder decodes every byte, whatever the bindings, mouse and
-focus settings (`PrefixDecoder::feed_until_switch_decoding`), so the prompt is given only
-whole keys, whole characters and whole pastes however the input is split
-across reads, and a lone Escape cancels it once `escape-time` has passed, as
-in tmux. A key the read
-leaves half typed is swallowed to its end: the
-decoder (`PrefixDecoder::discard`) keeps where it is within the key,
-and its rest, in a later read, ends it
-without an action, as giving up on it after `escape-time` does, even for a key
-typed after the prefix; a mouse or
-focus report cut off there still passes. A key table or
-repeat mode in the read is forgotten, and a paste that the key's rest turns out
-to begin reaches the pane whole, even when it completes after `escape-time`. The prefix and the
+same read after the Enter or the cancel act as the rule above says. While the
+prompt is up every byte is decoded, whatever the bindings, mouse and focus
+settings, so the prompt is given only whole keys, whole characters and whole
+pastes however the input is split across reads, and a lone Escape cancels it
+once `escape-time` has passed, as in tmux. An Escape that cancels the prompt
+may still begin a paste, which then reaches the pane whole, even when it
+completes after `escape-time`. The prefix and the
 key after it, or a key of any table a `switch-client -T` entered, are swallowed, a paste is swallowed whole and the mouse passes, as
 for every box. The prompt remembers the id of the window or session it was
 opened for. Its answer is dispatched as `Command::RenameWindow` or
@@ -612,12 +609,10 @@ client, so they sit over the panes they name. The client's next key goes to
 them in the root table, before copy mode's table (a box on show takes keys
 first): a lone digit selects that pane through
 the dispatch, and any key takes them down and does nothing else.
-Known limitation: a read is decoded whole before its keys are acted on, so
-the decoder learns whether the numbers are up only between reads. When the key
-that opens the numbers shares a read with the keys after it, a repeatable key
-typed after the prefix in that read still opens its repeat window, so
-`C-b q C-b C-Right C-Right` in one read resizes twice. Closing it means acting on
-each key before the next is decoded.
+They take one key, whole, the prefix included, so a chord typed at them closes
+them with its prefix and its second key is typed.
+Numbers put up again count as new ones: the rest of a key begun at the old
+numbers is swallowed, as it is when a box takes another's place.
 
 `choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
 a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the
@@ -631,7 +626,7 @@ the one it has. It keeps the queue, the paste rule, the forced
 bracketed paste, the close on detach or session loss and the resize handling
 of every box, and closes with a message when the screen is too small for it.
 While it is the box on screen, the client's decoder runs in keys-only mode
-(`PrefixDecoder::set_keys_only`): every byte is decoded, and every key typed
+(what the decoder does for a tree): every byte is decoded, and every key typed
 without the prefix, a bound root key or one that would be forwarded included,
 is given to the tree as a key. Keys after the prefix and in key tables run
 their bindings as anywhere. While a client shows a tree, every render pass
@@ -646,10 +641,8 @@ does not show it. `pane_current_command` is probed, not pushed, so it is read
 afresh only when the tree is drawn again for another reason. A tree expands
 its line format only for the lines on screen. A choice runs as whoever opened the tree: the person
 on that client, or the agent, through the policy, so a tree never lends an
-agent a person's authority. Keys decoded in the same read after the key that
-closes the tree are swallowed, as for a rename prompt: they reach no box, no
-binding, nothing the choice opens and not the pane. A read is decoded before
-its keys act (issue #178).
+agent a person's authority. Keys after the key that closes the tree act on
+what is there then.
 
 **The status bar.** The bar is cells in the frames the server already sends,
 so it needs no change to the wire protocol and the client stays thin. Each

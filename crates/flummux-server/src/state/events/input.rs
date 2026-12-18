@@ -1,10 +1,10 @@
-//! A client's input: decoding its keys, what they are bound to, the
-//! bottom-row message a key takes down, and the keys a floating box takes
-//! before anything else sees them: any key, or the key after the prefix,
-//! closes a box that only shows, and a box that asks swallows every key but
-//! its answer.
+//! A client's input: decoding its keys one action at a time under what takes
+//! them, what they are bound to, the bottom-row message a key takes down,
+//! and the keys a floating box takes before anything else sees them: any
+//! key, or the key after the prefix, closes a box that only shows, and a box
+//! that asks swallows every key but its answer.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flummux_protocol::TermModes;
 
@@ -12,8 +12,8 @@ use crate::bindings::{Binding, Bound, TableId};
 use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
-use crate::keys::{InputAction, Key};
-use crate::model::{ClientEntry, ClientId, Focus, Message, PaneId};
+use crate::keys::{Decoded, InputAction, Key, Taker};
+use crate::model::{ClientEntry, ClientId, Focus, Life, Message, PaneId};
 use crate::render::MESSAGE_STYLE;
 use crate::screen::text_width;
 use crate::state::State;
@@ -24,22 +24,26 @@ const MESSAGE_TITLE: &str = "Message";
 const MESSAGE_FOOTER: &str = "any key closes";
 
 impl State {
-    /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently if its decoder says it was used, as
-    /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
-    /// does, decoding all of them before any key is acted on. Empty for
-    /// unknown clients. Its session is not fitted to it here:
-    /// [`State::client_input`] does that once the actions have run, so that
-    /// a click is placed in the layout the client was shown.
+    /// Decodes all of `bytes` as `client`'s input, one
+    /// [`State::decode_step`] after another, as if each key ran and changed
+    /// nothing but the repeat window it opens.
     #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
-        let (mut actions, mut used) = self.feed_keys_until_switch(client, bytes);
-        while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
-            let (more, count) = self.feed_keys_until_switch(client, rest);
-            actions.extend(more);
-            used += count;
+        let now = self.now();
+        let mut read = ReadSoFar::new(false, now);
+        let mut actions = Vec::new();
+        let mut used = 0;
+        loop {
+            let step = self.decode_step(client, &bytes[used..], now, &mut read);
+            if let Some(entry) = self.clients.get_mut(&client) {
+                entry.keys.keys_ran(&step.actions, now, &self.config.keys);
+            }
+            actions.extend(step.actions);
+            used += step.used;
+            if step.done {
+                return actions;
+            }
         }
-        actions
     }
 
     /// Whether a read of `bytes` from `client` holds a bracketed paste: the
@@ -50,51 +54,84 @@ impl State {
             .is_some_and(|entry| entry.keys.holds_paste(bytes))
     }
 
-    /// Runs `bytes` through `client`'s prefix decoder, marking it the client
-    /// used most recently if its decoder says it was used, as
+    /// Decodes the next action of `bytes`, the rest of a read of `client`'s
+    /// that arrived at `now`, as
+    /// [`PrefixDecoder::decode_next`](crate::keys::PrefixDecoder::decode_next)
+    /// does; the caller acts on it, then decodes the next. The base table
+    /// and what is on the client's screen are those of this moment, so each
+    /// action is decoded under what the one before it left.
+    ///
+    /// The client is marked the one used most recently if its decoder says
+    /// it was used, as
     /// [`PrefixDecoder::take_use`](crate::keys::PrefixDecoder::take_use)
-    /// does, with the base table [`State::base_table`] gives at the start of
-    /// the pass, but only up to and including the first key whose binding
-    /// can change what takes the keys after it (see
-    /// [`Binding::changes_key_table`]). Returns the actions and how many of
-    /// `bytes` they came from; the caller acts on them, then decodes the
-    /// rest, which is read in whatever table the client is then in, or by
-    /// the tree it opened. While a box that takes a line of text is on the
-    /// client's screen every byte is decoded, so the box is given whole keys
-    /// and characters however the input is split across reads. An unknown
-    /// client gets no actions and all of `bytes` used. Its session is not
-    /// fitted to it here: [`State::client_input`] does that once every part
-    /// has been acted on.
-    pub(crate) fn feed_keys_until_switch(
+    /// does, but its session is not fitted to it here:
+    /// [`State::client_input`] does that once the whole read has been acted
+    /// on. The first step of `read` that types takes down the client's
+    /// message; no later one does, so a message the read itself shows stays.
+    /// An unknown client gets no actions and its read is done.
+    pub(crate) fn decode_step(
         &mut self,
         client: ClientId,
         bytes: &[u8],
-    ) -> (Vec<InputAction>, usize) {
-        let now = self.clock.now();
-        self.picker_takes_next_key(client);
+        now: Instant,
+        read: &mut ReadSoFar,
+    ) -> Decoded {
         let base = self.base_table(client);
-        let (mut actions, used, took_use) = self.clients.get_mut(&client).map_or_else(
-            || (Vec::new(), bytes.len(), false),
-            |entry| {
-                entry.keys.set_base(base);
-                let takes_text = entry.floats.takes_text();
-                entry.keys.set_keys_only(entry.floats.shows_tree());
-                let (actions, used) = entry.keys.feed_until_switch_decoding(
-                    bytes,
-                    now,
-                    &self.config.keys,
-                    takes_text,
-                );
-                (actions, used, entry.keys.take_use())
-            },
-        );
-        if took_use {
+        let taker = self.taker(client);
+        let Some(entry) = self.clients.get_mut(&client) else {
+            return Decoded {
+                actions: Vec::new(),
+                used: bytes.len(),
+                typed_at: now,
+                done: true,
+            };
+        };
+        entry.keys.set_base(base);
+        entry.keys.set_taker(taker);
+        let step = entry.keys.decode_next(bytes, now, &self.config.keys);
+        if entry.keys.take_use() {
             self.mark_used(client);
         }
-        self.clear_message_on_keys(client, &actions);
-        let forgotten = self.picker_takes_prefix(client, &actions);
-        actions.extend(forgotten);
-        (actions, used)
+        let typed = self.took_typing(client, &step.actions);
+        if typed && !read.message_cleared {
+            read.message_cleared = true;
+            self.clear_message(client);
+        }
+        step
+    }
+
+    /// What takes the next key `client` types: the box on its screen, else
+    /// the pane numbers, else its focused pane, which that key closes if the
+    /// pane is dead and was kept until one is typed.
+    fn taker(&mut self, client: ClientId) -> Taker {
+        let boxed = self
+            .clients
+            .get(&client)
+            .and_then(|entry| entry.floats.taker());
+        if let Some(taker) = boxed {
+            return taker;
+        }
+        if let Some(picker) = self.picker_on_show(client) {
+            return Taker::Numbers { nth: picker.nth };
+        }
+        let closes = self
+            .focus(client)
+            .and_then(|focus| self.pane(focus.pane))
+            .is_some_and(|pane| matches!(&pane.life, Life::Dead(dead) if dead.closes_on_key));
+        if closes {
+            Taker::ClosingPane
+        } else {
+            Taker::Pane
+        }
+    }
+
+    /// Notes that `client` has `key`, decoded for `table`, run now, as
+    /// [`PrefixDecoder::key_ran`](crate::keys::PrefixDecoder::key_ran) does.
+    pub(crate) fn key_ran(&mut self, client: ClientId, key: &Key, table: TableId) {
+        let now = self.now();
+        if let Some(entry) = self.clients.get_mut(&client) {
+            entry.keys.key_ran(key, table, now, &self.config.keys);
+        }
     }
 
     /// Takes `client`'s message down if the decoder just reported a key typed:
@@ -105,6 +142,15 @@ impl State {
         client: ClientId,
         actions: &[InputAction],
     ) {
+        if self.took_typing(client, actions) {
+            self.clear_message(client);
+        }
+    }
+
+    /// Whether `client` typed something in the input that decoded to
+    /// `actions`, which [`State::clear_message_on_keys`] says what counts as.
+    /// Forgets that the prefix was pressed, so it counts once.
+    fn took_typing(&mut self, client: ClientId, actions: &[InputAction]) -> bool {
         let prefix_pressed = self
             .clients
             .get_mut(&client)
@@ -112,29 +158,24 @@ impl State {
         let typed = actions
             .iter()
             .any(|action| !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_)));
-        if prefix_pressed || typed {
-            self.clear_message(client);
-        }
+        prefix_pressed || typed
     }
 
-    /// Whether a box on `client`'s screen took `action`, the next action of
-    /// `read`, ending the box if it should. A paste is judged by where it
-    /// began instead, as [`State::paste_swallowed`] does. A key in a read
-    /// that held a paste never answers or closes a box, which swallows it:
-    /// pasted text can hold its own end and start brackets around a `y`.
-    /// Once a key has ended a box that takes a line of text or a tree, or
-    /// ended any box that takes keys and uncovered another, every key after it in the
-    /// read is swallowed, as [`State::end_float_by_key`] says; the mouse and
-    /// host focus reports still pass.
+    /// Whether a box on `client`'s screen took `action`, ending the box if it
+    /// should. A paste is judged by where it began instead, as
+    /// [`State::paste_swallowed`] does. A key of a `read` that held a paste
+    /// never answers or closes a box, which swallows it: pasted
+    /// text can hold its own end and start brackets around a `y`. Typed
+    /// bytes that the read follows with part of a key do not answer one
+    /// either: they were not typed alone. A key that ends a box does nothing
+    /// else; the keys after it act on what is there then, a prefix the
+    /// decoder holds after it among them.
     pub(crate) fn float_takes(
         &mut self,
         client: ClientId,
         action: &InputAction,
-        read: &mut ReadSoFar,
+        read: ReadSoFar,
     ) -> bool {
-        if read.typed_out {
-            return !matches!(action, InputAction::Mouse(_) | InputAction::Focus(_));
-        }
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
         }
@@ -147,72 +188,45 @@ impl State {
         } else {
             self.type_into_float(client, action, modes)
         };
-        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read.pasted))
-        else {
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read)) else {
             return false;
         };
         match take {
             Take::Pass => false,
             Take::Swallow => true,
             Take::End(ending) => {
-                self.end_float_by_key(client, ending, read, typed.is_some());
+                self.end_shown_float(client, ending);
+                let taker = self.taker(client);
+                if let Some(entry) = self.clients.get_mut(&client) {
+                    entry.keys.hand_on(taker);
+                }
                 true
             }
         }
     }
 
-    /// Ends the box on `client`'s screen as `ending`, which a key of `read`
-    /// ended. When the ended box took every key typed (`takes_typing`: a
-    /// line of text or a tree), or another box comes forward in its place,
-    /// the rest of the read was typed for the box that ended, so every key
-    /// after it in the read is swallowed: none reaches a box that comes
-    /// forward, anything the ending key's choice opens, a binding or the
-    /// pane.
-    pub(in crate::state) fn end_float_by_key(
-        &mut self,
-        client: ClientId,
-        ending: Ending,
-        read: &mut ReadSoFar,
-        takes_typing: bool,
-    ) {
-        self.end_shown_float(client, ending);
-        let uncovered = self
-            .clients
-            .get(&client)
-            .is_some_and(|entry| entry.floats.shown().is_some());
-        if takes_typing || uncovered {
-            read.typed_out = true;
-            self.forget_typed_rest(client);
-        }
-    }
-
-    /// Swallows, in `client`'s decoder, the rest of the read whose key
-    /// ended a box, decoded so far: a prefix or repeat mode in it is
-    /// forgotten, and a key it left part way has its rest, in later reads,
-    /// swallowed too, as
-    /// [`PrefixDecoder::discard`](crate::keys::PrefixDecoder::discard) does.
-    /// A paste in progress is kept.
-    pub(crate) fn forget_typed_rest(&mut self, client: ClientId) {
-        let now = self.clock.now();
-        if let Some(entry) = self.clients.get_mut(&client) {
-            entry.keys.discard(now, &self.config.keys);
-        }
-    }
-
     /// What the box on `client`'s screen does with `action` by its keys, for
-    /// a box that is not typed into. `None` when no box is up. A key in a
-    /// read that held a paste (`pasted`) is swallowed.
+    /// a box that is not typed into. `None` when no box is up. A key of
+    /// `read` is judged typed when `read` arrived, however long the keys
+    /// before it took, so a box that a key of the read uncovered is never
+    /// answered by the rest of it. A key in a read that held a paste is
+    /// swallowed, and so are typed bytes that would answer if the decoder,
+    /// which has just decoded them, holds part of another key that came
+    /// after them.
     fn judge_float(
         &self,
         client: ClientId,
         action: &InputAction,
         modes: TermModes,
-        pasted: bool,
+        read: ReadSoFar,
     ) -> Option<Take> {
-        let shown = self.clients.get(&client)?.floats.shown()?;
-        Some(match shown.takes(action, modes, self.clock.now()) {
+        let entry = self.clients.get(&client)?;
+        let shown = entry.floats.shown()?;
+        let runs_on = matches!(action, InputAction::Forward(_)) && entry.keys.is_inside_key();
+        Some(match shown.takes(action, modes, read.at) {
             Take::Pass => Take::Pass,
-            _ if pasted => Take::Swallow,
+            _ if read.pasted => Take::Swallow,
+            Take::End(Ending::Answered(_)) if runs_on => Take::Swallow,
             take => take,
         })
     }
@@ -392,29 +406,6 @@ impl State {
         }
     }
 
-    /// Ends each due client's held Escape, forwards a key left part way and
-    /// ends a paste that went quiet, as
-    /// [`PrefixDecoder::expire`](crate::keys::PrefixDecoder::expire) does,
-    /// returning the actions in client order. A client whose held bytes
-    /// became a key is marked the client used most recently.
-    pub(crate) fn expire_keys(&mut self) -> Vec<(ClientId, Vec<InputAction>)> {
-        let now = self.clock.now();
-        self.clients_due(now, |entry| entry.keys.deadline())
-            .into_iter()
-            .filter_map(|id| {
-                self.picker_takes_next_key(id);
-                let entry = self.clients.get_mut(&id)?;
-                entry.keys.set_keys_only(entry.floats.shows_tree());
-                let actions = entry.keys.expire(now, &self.config.keys);
-                if entry.keys.take_use() {
-                    self.mark_used(id);
-                }
-                self.clear_message_on_keys(id, &actions);
-                Some((id, actions))
-            })
-            .collect()
-    }
-
     /// What `key` is bound to in `table`.
     pub(crate) fn binding(&self, key: Key, table: TableId) -> Option<&Bound> {
         self.config.keys.get(table, &key)
@@ -473,6 +464,9 @@ pub(in crate::state) fn plain(text: String) -> Vec<Span> {
 }
 
 #[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
@@ -480,12 +474,13 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::floating::tests::{N, Y, float};
+    use crate::floating::tests::{ESCAPE, N, Y, float};
     use crate::floating::{ANSWER_GUARD, LineEntry, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
-    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human};
+    use crate::state::harness::{Command, Harness, INPUT_BACKLOG, human, row_message};
+    use crate::testing::config_from;
 
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
@@ -495,10 +490,45 @@ mod tests {
         h.state.open_float(ClientId(1), float);
     }
 
+    /// Client 1 viewing a session with root `F6` bound to `command`.
+    fn f6_runs(command: &str) -> (Harness, OutboxReceiver) {
+        let config = config_from(&format!("[root-bindings]\nF6 = \"{command}\"\n"));
+        Harness::viewing_configured(config, INPUT_BACKLOG, Size::new(80, 24))
+    }
+
+    #[test]
+    fn a_key_after_one_that_failed_in_its_read_leaves_the_failure_on_screen() {
+        for (command, failure) in [
+            ("send-keys -X cancel", "pane %0 is not in copy mode"),
+            ("select-window -t @9", "can't find window: @9"),
+        ] {
+            let (mut h, _rx) = f6_runs(command);
+            h.input(1, b"\x1b[17~x");
+            assert_eq!(row_message(&h).as_deref(), Some(failure));
+            assert_eq!(h.typed(0), [b"x".to_vec()], "the key after it still acts");
+            h.input(1, b"y");
+            assert_eq!(row_message(&h), None, "a key of the next read clears it");
+        }
+    }
+
+    #[test]
+    fn a_key_takes_down_the_message_shown_before_its_read_but_not_one_of_the_read() {
+        let (mut h, _rx) = f6_runs("display-message new");
+        h.show_message(1, "old");
+        h.input(1, b"a\x1b[17~b");
+        assert_eq!(row_message(&h).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn the_last_failure_of_a_read_is_the_one_shown() {
+        let (mut h, _rx) = f6_runs("send-keys -X cancel");
+        h.input(1, b"\x1b[17~\x029");
+        assert_eq!(row_message(&h).as_deref(), Some("can't find window: 9"));
+    }
+
     /// Has client 1 type `bytes`, as the event loop acts on them.
     fn type_keys(h: &mut Harness, bytes: &[u8]) {
-        let actions = h.state.feed_keys(ClientId(1), bytes);
-        h.state.act_on(ClientId(1), actions).unwrap();
+        h.state.run_read(ClientId(1), bytes).unwrap();
     }
 
     fn line_box_body(h: &Harness) -> Option<String> {
@@ -545,11 +575,16 @@ mod tests {
     /// every key is decoded, with `M-h` bound at the root.
     const DECODING_MODES: [&str; 2] = ["", ROOT_BOUND];
 
-    /// Client 1 viewing a session under `config_text`, with a line box up.
-    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+    /// Client 1 viewing a session under `config_text`, showing a message.
+    fn viewing_under(config_text: &str) -> (Harness, OutboxReceiver) {
         let config = flummux_config::parse(config_text).unwrap();
         let resolved = ServerConfig::resolve(&config, Some("/bin/sh")).unwrap();
-        let (mut h, rx) = showing_message(Harness::configured(resolved, INPUT_BACKLOG));
+        showing_message(Harness::configured(resolved, INPUT_BACKLOG))
+    }
+
+    /// Client 1 viewing a session under `config_text`, with a line box up.
+    fn line_box_under(config_text: &str) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = viewing_under(config_text);
         open_line_box(&mut h, "sh");
         (h, rx)
     }
@@ -565,54 +600,41 @@ mod tests {
         (h, rx)
     }
 
-    /// Under each of [`DECODING_MODES`], Enter ends a line box in a read
-    /// that goes on with `rest`, and `next` follows in a read of its own:
-    /// the pane gets `pane`, and no binding runs.
-    fn assert_rest_after_enter(rest: &[u8], next: &[u8], pane: &[u8]) {
+    /// Under each of [`DECODING_MODES`], client 1 types `half` of a key
+    /// into the rename prompt, a resize closes the prompt, and `then`
+    /// happens: the pane gets `pane`, and no binding runs.
+    fn assert_half_key_cut_off(half: &[u8], then: impl Fn(&mut Harness), pane: &[u8]) {
         for mode in DECODING_MODES {
-            let (mut h, _rx) = end_line_box_with(mode, rest);
-            type_keys(&mut h, next);
-            assert_eq!(
-                h.typed(0).concat(),
-                pane,
-                "{mode:?}: {rest:?} then {next:?}"
-            );
-            assert_eq!(windows(&h), 1, "{mode:?}: {rest:?} then {next:?}");
+            let (mut h, _rx) = viewing_under(mode);
+            h.input(1, b"\x02,");
+            h.input(1, half);
+            h.resize(1, Size::new(80, 2)).unwrap();
+            assert_eq!(line_box_body(&h), None, "{mode:?}: the resize closed it");
+            then(&mut h);
+            assert_eq!(h.typed(0).concat(), pane, "{mode:?}: {half:?}");
+            assert_eq!(windows(&h), 1, "{mode:?}: {half:?}");
         }
     }
 
     #[test]
-    fn a_key_finished_after_enter_reaches_nothing_and_the_next_one_reaches_the_pane() {
-        assert_rest_after_enter(b"", b"x", b"x");
-        assert_rest_after_enter(b"ab", b"x", b"x");
-        assert_rest_after_enter(b"\x02", b"\x1b[A", b"\x1b[A");
-    }
-
-    #[test]
-    fn the_rest_of_an_escape_sequence_begun_after_enter_is_swallowed() {
-        for (rest, next) in [
+    fn the_rest_of_a_key_a_resize_cut_off_is_swallowed_and_the_next_key_typed() {
+        for (half, rest) in [
             (&b"\x1b"[..], &b"[Ax"[..]),
-            (b"\x1b", b"hx"),
             (b"\x1b[1", b";5Ax"),
-            (b"\x1b[1;", b"5~x"),
             (b"\x1bO", b"Px"),
-            (b"\x02\x1b[1", b";5Ax"),
+            (b"\xc3", b"\xa9x"),
+            (b"\xf0\x9f", b"\x99\x82x"),
+            (b"\x1b[20", b"5~x"),
+            (b"\x1b\xc3", b"\xa9x"),
+            (b"\x02\x1b", b"[Ax"),
         ] {
-            assert_rest_after_enter(rest, next, b"x");
+            assert_half_key_cut_off(half, |h| type_keys(h, rest), b"x");
+            let given_up = |h: &mut Harness| {
+                pass_escape_time(h);
+                type_keys(h, b"[A");
+            };
+            assert_half_key_cut_off(half, given_up, b"[A");
         }
-    }
-
-    #[test]
-    fn the_rest_of_a_character_begun_after_enter_is_swallowed() {
-        assert_rest_after_enter(b"\xc3", b"\xa9x", b"x");
-        assert_rest_after_enter(b"\xf0\x9f", b"\x99\x82x", b"x");
-        assert_rest_after_enter(b"\x1b\xc3", b"\xa9x", b"x");
-    }
-
-    #[test]
-    fn a_start_bracket_that_breaks_off_after_a_line_box_ended_stays_swallowed() {
-        assert_rest_after_enter(b"\x1b[20", b"5~x", b"x");
-        assert_rest_after_enter(b"\x1b[20", b"5x", b"");
     }
 
     #[test]
@@ -627,29 +649,7 @@ mod tests {
     /// Lets `escape-time` pass, and acts on the keys given up on.
     fn pass_escape_time(h: &mut Harness) {
         h.clock.advance(Duration::from_millis(10));
-        for (client, actions) in h.state.expire_keys() {
-            h.state.act_on(client, actions).unwrap();
-        }
-    }
-
-    #[test]
-    fn a_key_begun_after_enter_that_never_finishes_is_given_up_after_escape_time() {
-        for mode in DECODING_MODES {
-            for rest in [
-                &b"\x1b"[..],
-                b"\x1b[1",
-                b"\xc3",
-                b"\x02\x1b",
-                b"\x02\x1b[1",
-                b"\x02\x1bO",
-                b"\x02\xc3",
-            ] {
-                let (mut h, _rx) = end_line_box_with(mode, rest);
-                pass_escape_time(&mut h);
-                type_keys(&mut h, b"[A");
-                assert_eq!(h.typed(0).concat(), b"[A", "{mode:?}: {rest:?}");
-            }
-        }
+        h.state.act_on_due_keys();
     }
 
     #[test]
@@ -733,6 +733,20 @@ mod tests {
     }
 
     #[test]
+    fn a_prefix_typed_under_a_message_of_its_read_counts_for_no_later_read() {
+        let (mut h, _rx) = harness_with_lasting_message(|o| o.mouse = true);
+        h.input(1, b"\x02;\x02");
+        assert!(
+            has_message(&h),
+            "the chord failed, and the prefix came later"
+        );
+        h.input(1, b"\x1b[<35;5;5M");
+        assert!(has_message(&h), "a motion report is no key");
+        h.input(1, b"d");
+        assert!(!has_message(&h));
+    }
+
+    #[test]
     fn display_message_replaces_the_one_showing_and_needs_a_known_client() {
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         let show = |client: u64, text: &str| Command::DisplayMessage {
@@ -803,10 +817,8 @@ mod tests {
         assert_eq!(h.state.feed_keys(ClientId(1), read), []);
         assert!(has_message(&h));
         h.clock.advance(Duration::from_millis(10));
-        let [(_, actions)] = &h.state.expire_keys()[..] else {
-            panic!("the held key was due");
-        };
-        assert_eq!(actions, &[InputAction::Forward(read.to_vec())]);
+        h.state.act_on_due_keys();
+        assert_eq!(h.typed(0), [read.to_vec()]);
         assert!(!has_message(&h));
     }
 
@@ -870,7 +882,7 @@ mod tests {
     /// 1's screen stays up and that nothing reached `%0`.
     fn assert_swallowed(h: &mut Harness, reads: &[&[u8]]) {
         for read in reads {
-            h.press(1, read);
+            h.input(1, read);
             assert!(shown(h).is_some(), "{read:?}");
         }
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
@@ -879,7 +891,7 @@ mod tests {
     /// Presses `read`, and asserts that it closed the box on client 1's
     /// screen and did not reach `%0`.
     fn assert_closes(h: &mut Harness, read: &[u8]) {
-        h.press(1, read);
+        h.input(1, read);
         assert!(shown(h).is_none(), "{read:?}");
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
@@ -897,11 +909,11 @@ mod tests {
     fn a_showing_box_swallows_the_key_that_closes_it() {
         let (mut h, _rx) = boxed(&[]);
         assert_closes(&mut h, b"x");
-        h.press(1, b"y");
+        h.input(1, b"y");
         assert_eq!(h.typed(0), [b"y".to_vec()]);
 
         h.state.open_float(ClientId(1), float("q", &[], None));
-        h.press(1, b"\x02c");
+        h.input(1, b"\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
     }
@@ -913,6 +925,41 @@ mod tests {
         assert_swallowed(&mut h, &[b"a", b"\x02c", b"\x1b[A"]);
         assert_eq!(windows(&h), 1);
         assert_closes(&mut h, b"n");
+    }
+
+    /// Asserts that the box `ok?` is on client 1's screen, unanswered, and
+    /// that nothing reached `%0`.
+    fn assert_still_asked(h: &Harness) {
+        let body = shown(h).map(|shown| shown.float.content.body.clone());
+        assert_eq!(body.as_deref(), Some("ok?"));
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
+    #[test]
+    fn a_box_uncovered_by_a_read_is_never_answered_by_the_rest_of_it_however_long_it_takes() {
+        let (mut h, _rx) = boxed(&[]);
+        h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+        h.clock.step_each_read(ANSWER_GUARD);
+        h.input(1, b"xy");
+        assert_still_asked(&h);
+    }
+
+    #[test]
+    fn a_held_escape_of_the_read_that_uncovered_a_box_never_answers_it_once_given_up_on() {
+        let escape_time = ANSWER_GUARD + Duration::from_millis(100);
+        let millis = u32::try_from(escape_time.as_millis()).unwrap();
+        let by_deadline = |h: &mut Harness| h.state.act_on_due_keys();
+        let by_next_read = |h: &mut Harness| h.input(1, b"z");
+        for give_up in [&by_deadline as &dyn Fn(&mut Harness), &by_next_read] {
+            let (mut h, _rx) = Harness::viewing_with_options(|o| o.escape_time = millis);
+            h.state.open_float(ClientId(1), float("q", &[], None));
+            h.state
+                .open_float(ClientId(1), float("ok?", &[ESCAPE], None));
+            h.input(1, b"x\x1b");
+            h.clock.advance(escape_time);
+            give_up(&mut h);
+            assert_still_asked(&h);
+        }
     }
 
     #[test]
@@ -932,6 +979,36 @@ mod tests {
     }
 
     #[test]
+    fn typed_text_never_answers_a_box_that_asks_however_it_starts() {
+        for mode in DECODING_MODES {
+            for read in [
+                &b"yes\r"[..],
+                b"yy",
+                b"\x1by",
+                b"y\x1b",
+                b"y\x1b[20",
+                b"y\x1bO",
+                b"y\xc3",
+            ] {
+                let (mut h, _rx) = viewing_under(mode);
+                h.state.open_float(ClientId(1), float("q", &[Y], None));
+                h.clock.advance(ANSWER_GUARD);
+                assert_swallowed(&mut h, &[read]);
+                pass_escape_time(&mut h);
+                assert!(shown(&h).is_some(), "{mode:?}: {read:?}");
+                assert_closes(&mut h, b"y");
+            }
+        }
+    }
+
+    #[test]
+    fn a_meta_key_split_after_its_escape_does_not_answer_a_box() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"\x1b", b"y"]);
+    }
+
+    #[test]
     fn the_prefix_alone_leaves_a_showing_box_up() {
         let (mut h, _rx) = boxed(&[]);
         assert_swallowed(&mut h, &[b"\x02"]);
@@ -943,10 +1020,37 @@ mod tests {
     fn a_burst_is_judged_key_by_key() {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
-        h.press(1, b"y\x02c");
+        h.input(1, b"y\x02c");
         assert!(shown(&h).is_none());
         assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
         assert_eq!(windows(&h), 2, "the chord after the answer ran");
+    }
+
+    #[test]
+    fn a_prefix_after_the_answer_outlives_the_box_when_its_key_comes_later() {
+        let (mut h, _rx) = boxed(&[Y]);
+        h.clock.advance(ANSWER_GUARD);
+        h.input(1, b"y\x02");
+        assert!(shown(&h).is_none(), "y answered");
+        h.input(1, b"c");
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_eq!(windows(&h), 2, "the prefix came after the answer");
+    }
+
+    #[test]
+    fn a_prefix_typed_into_an_asking_box_goes_with_it_when_it_times_out() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        let lasts = Duration::from_secs(1);
+        h.state
+            .open_float(ClientId(1), float("q", &[Y], Some(lasts)));
+        h.clock.advance(ANSWER_GUARD);
+        assert_swallowed(&mut h, &[b"a\x02"]);
+        h.clock.advance(lasts);
+        h.state.on_deadline();
+        assert!(shown(&h).is_none(), "the box timed out");
+        h.input(1, b"c");
+        assert_eq!(h.typed(0), [b"c".to_vec()]);
+        assert_eq!(windows(&h), 1, "the prefix went with the box");
     }
 
     #[test]

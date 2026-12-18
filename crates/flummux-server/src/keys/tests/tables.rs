@@ -58,41 +58,34 @@ fn switch_table_ends_a_repeat_window() {
     assert_eq!(d.feed(b"\x1b[1;5A", t0(), &keys), [forward(b"\x1b[1;5A")]);
 }
 
-/// The default bindings plus `r` entering table `t`, where `h` is bound, and
-/// Escape in the prefix table entering `t` too.
-fn switching() -> KeyTable {
-    tabled(&[
-        (Table::Prefix, "r", "switch-client -T t", false),
-        (Table::Prefix, "Escape", "switch-client -T t", false),
-        (Table::Named("t".into()), "h", "new-window", false),
-    ])
+#[test]
+fn a_step_ends_after_a_key() {
+    let keys = tabled(&[]);
+    let mut d = PrefixDecoder::default();
+    assert_eq!(
+        step(&mut d, b"ab\x02cxy", t0(), &keys),
+        (vec![forward(b"ab"), key("c")], 4, false)
+    );
+    assert_eq!(
+        step(&mut d, b"xy", t0(), &keys),
+        (vec![forward(b"xy")], 2, true)
+    );
 }
 
 #[test]
-fn feed_until_switch_stops_after_a_switching_key() {
-    let keys = switching();
+fn a_key_that_was_due_is_a_step_of_its_own_that_uses_no_byte() {
+    let keys = tabled(&[]);
     let mut d = PrefixDecoder::default();
+    d.feed(b"\x02\x1b", t0(), &keys);
     assert_eq!(
-        d.feed_until_switch(b"\x02rh", t0(), &keys),
-        (vec![key("r")], 2)
-    );
-    let mut d = PrefixDecoder::default();
-    assert_eq!(d.feed(b"\x02rh", t0(), &keys), [key("r"), forward(b"h")]);
-}
-
-#[test]
-fn an_expired_switching_escape_stops_before_the_read() {
-    let keys = switching();
-    let mut d = PrefixDecoder::default();
-    assert_eq!(d.feed(b"\x02\x1b", t0(), &keys), []);
-    assert_eq!(
-        d.feed_until_switch(b"h", ms(20), &keys),
-        (vec![key("Escape")], 0)
+        step(&mut d, b"h", ms(20), &keys),
+        (vec![key("Escape")], 0, false)
     );
     assert_eq!(
-        d.feed_until_switch(b"h", ms(20), &keys),
-        (vec![forward(b"h")], 1)
+        step(&mut d, b"h", ms(20), &keys),
+        (vec![forward(b"h")], 1, true)
     );
+    assert_eq!(step(&mut d, b"", ms(20), &keys), (vec![], 0, true));
 }
 
 #[test]

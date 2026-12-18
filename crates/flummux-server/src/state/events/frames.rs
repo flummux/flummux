@@ -405,8 +405,7 @@ mod tests {
         h.run(human(1), numbers).unwrap();
         assert_eq!(painted(&mut h, red), 12, "a big 0 over the active %0");
         assert_eq!(painted(&mut h, blue), 8, "a big 1 over %1");
-        let actions = h.state.feed_keys(ClientId(1), b"x");
-        drop(h.state.act_on(ClientId(1), actions));
+        h.input(1, b"x");
         assert_eq!(painted(&mut h, red), 0);
     }
 

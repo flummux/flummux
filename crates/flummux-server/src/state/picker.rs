@@ -35,7 +35,9 @@ impl State {
         let window = self.focus(client).map(|focus| focus.window);
         let until = self.config.picker.time.map(|time| self.clock.now() + time);
         self.show_on_client(client, |entry| {
-            entry.picker = window.map(|window| Picker { window, until });
+            entry.pickers_shown += 1;
+            let nth = entry.pickers_shown;
+            entry.picker = window.map(|window| Picker { window, until, nth });
         })
     }
 
@@ -80,49 +82,10 @@ impl State {
         })
     }
 
-    /// Takes `client`'s pane numbers down when the read that decoded to
-    /// `actions` ended on the prefix typed alone, unless a floating box on
-    /// its screen takes the prefix first, and has its decoder forget the
-    /// prefix, so that the key that closed the numbers does nothing else.
-    /// Returns what forgetting it hands back for the pane, as
-    /// [`PrefixDecoder::reset`](crate::keys::PrefixDecoder::reset) does.
-    pub(in crate::state) fn picker_takes_prefix(
-        &mut self,
-        client: ClientId,
-        actions: &[InputAction],
-    ) -> Vec<InputAction> {
-        let typed = actions.iter().any(InputAction::is_typed);
-        let shown = self.picker_on_show(client).is_some();
-        let Some(entry) = self.clients.get_mut(&client) else {
-            return Vec::new();
-        };
-        let boxed = entry.floats.shown().is_some();
-        if typed || boxed || !shown || !entry.keys.awaits_key_after_prefix() {
-            return Vec::new();
-        }
-        entry.picker = None;
-        let forgotten = entry.keys.reset();
-        self.redraw_client(client);
-        forgotten
-    }
-
-    /// Tells `client`'s decoder whether the next key typed is its pane
-    /// numbers': they run nothing of that key, so a key typed after the
-    /// prefix must not let the keys after it skip the prefix, in the same
-    /// read or a later one. A floating box on the client's screen takes
-    /// that key first, and then the numbers take none.
-    pub(in crate::state) fn picker_takes_next_key(&mut self, client: ClientId) {
-        let shown = self.picker_on_show(client).is_some();
-        if let Some(entry) = self.clients.get_mut(&client) {
-            let taken = shown && entry.floats.shown().is_none();
-            entry.keys.set_next_key_taken(taken);
-        }
-    }
-
     /// `client`'s pane numbers, if they are up over the window on show.
     /// Numbers of a window that is no longer on show draw nothing, so they
     /// are taken down instead.
-    fn picker_on_show(&mut self, client: ClientId) -> Option<Picker> {
+    pub(in crate::state) fn picker_on_show(&mut self, client: ClientId) -> Option<Picker> {
         let on_show = self.focus(client).map(|focus| focus.window);
         let entry = self.clients.get_mut(&client)?;
         let picker = entry.picker?;
@@ -145,14 +108,10 @@ impl State {
     }
 }
 
-/// The digit `action` typed: one ASCII digit forwarded alone, or a digit
-/// key bound at the root and typed with no modifier.
+/// The digit `action` typed: a digit key typed without the prefix and with no
+/// modifier.
 fn typed_digit(action: &InputAction) -> Option<u32> {
     match action {
-        InputAction::Forward(bytes) => match bytes.as_slice() {
-            [byte] => char::from(*byte).to_digit(10),
-            _ => None,
-        },
         InputAction::Key { key, table }
             if *table == TableId::ROOT && key.mods == Mods::default() =>
         {
@@ -224,16 +183,6 @@ mod tests {
         drop(h.state.act_on(ClientId(1), actions));
     }
 
-    /// Types `bytes` as client 1 and acts on what they decode to.
-    fn press(h: &mut Harness, bytes: &[u8]) {
-        let actions = h.state.feed_keys(ClientId(1), bytes);
-        act(h, actions);
-    }
-
-    fn forward(bytes: &[u8]) -> Vec<InputAction> {
-        vec![InputAction::Forward(bytes.to_vec())]
-    }
-
     /// Asserts that the numbers are gone, that `pane` is the active pane and
     /// that nothing reached either pane.
     fn assert_closed_on(h: &mut Harness, pane: PaneId) {
@@ -252,7 +201,7 @@ mod tests {
     #[test]
     fn a_digit_picks_the_pane_with_that_number() {
         let (mut h, _rx) = numbered("[options]\npane-base-index = 1\n");
-        act(&mut h, forward(b"2"));
+        h.input(1, b"2");
         assert_closed_on(&mut h, P1);
     }
 
@@ -260,23 +209,40 @@ mod tests {
     fn any_other_key_closes_and_does_nothing_else() {
         for read in [&b"x"[..], b"9", b"\x1b[A"] {
             let (mut h, _rx) = numbered("");
-            press(&mut h, read);
+            h.input(1, read);
             assert_closed_without_picking(&mut h);
         }
         let (mut h, _rx) = numbered("");
-        press(&mut h, b"\x02c");
-        assert_closed_without_picking(&mut h);
-        assert_eq!(windows(&h), 1, "the bound key only closed the numbers");
+        h.input(1, b"\x02c");
+        assert!(!numbers_up(&h));
+        assert_eq!(windows(&h), 1, "the prefix only closed the numbers");
+        assert_eq!(h.typed(0), [b"c".to_vec()]);
     }
 
     #[test]
-    fn a_run_of_digits_or_a_paste_closes_without_picking() {
+    fn a_character_begun_at_numbers_since_put_up_again_never_closes_the_new_numbers() {
+        for expired in [false, true] {
+            let (mut h, _rx) = numbered("[options]\nescape-time = 2000\n");
+            h.input(1, b"\xc3");
+            if expired {
+                h.clock.advance(Duration::from_secs(1));
+                h.state.on_deadline();
+                assert!(!numbers_up(&h));
+            }
+            show_numbers(&mut h);
+            h.input(1, b"\xa9");
+            assert!(numbers_up(&h), "expired: {expired}");
+            assert_eq!(h.typed(0), Vec::<Vec<u8>>::new(), "expired: {expired}");
+        }
+    }
+
+    #[test]
+    fn a_paste_closes_without_picking() {
         let paste = |bytes: &[u8], starts| InputAction::Paste {
             bytes: bytes.to_vec(),
             starts,
         };
         let reads = [
-            vec![forward(b"12")],
             vec![vec![paste(b"\x1b[200~1\x1b[201~", true)]],
             vec![
                 vec![paste(b"\x1b[200~1", true)],
@@ -295,9 +261,9 @@ mod tests {
     #[test]
     fn the_prefix_alone_closes_the_numbers_and_is_forgotten() {
         let (mut h, _rx) = numbered("");
-        press(&mut h, b"\x02");
+        h.input(1, b"\x02");
         assert!(!numbers_up(&h));
-        press(&mut h, b"c");
+        h.input(1, b"c");
         assert_eq!(h.typed(0), [b"c".to_vec()]);
         assert_eq!(windows(&h), 1);
     }
@@ -318,11 +284,11 @@ mod tests {
             let (mut h, _rx) = numbered("");
             let width = width_of_p0(&h);
             for bytes in &read {
-                press(&mut h, bytes);
+                h.input(1, bytes);
             }
             assert!(!numbers_up(&h));
             assert_eq!(active(&h), P0);
-            assert_eq!(h.typed(0), [ctrl_right.to_vec()], "{read:?}");
+            assert_eq!(h.typed(0).concat(), ctrl_right.repeat(2), "{read:?}");
             assert_eq!(width_of_p0(&h), width, "{read:?}");
         }
     }
@@ -332,12 +298,13 @@ mod tests {
         let bound = "[bindings]\n\"Escape\" = { command = \"resize-pane -R\", repeat = true }\n";
         let (mut h, _rx) = numbered(bound);
         let width = width_of_p0(&h);
-        press(&mut h, b"\x02\x1b");
-        assert!(numbers_up(&h), "the Escape waits for its deadline");
+        h.input(1, b"\x02\x1b");
+        assert!(!numbers_up(&h), "the prefix closed the numbers");
         h.clock.advance(Duration::from_secs(1));
         h.state.act_on_due_keys();
-        assert_closed_without_picking(&mut h);
-        press(&mut h, b"\x1b[1;5C");
+        assert_eq!(active(&h), P0);
+        assert_eq!(h.typed(0), [b"\x1b".to_vec()]);
+        h.input(1, b"\x1b[1;5C");
         assert_eq!(h.typed(0), [b"\x1b[1;5C".to_vec()]);
         assert_eq!(width_of_p0(&h), width);
     }
@@ -345,8 +312,8 @@ mod tests {
     #[test]
     fn mouse_and_focus_reports_pass() {
         let (mut h, _rx) = numbered("[options]\nmouse = true\nfocus-events = true\n");
-        press(&mut h, b"\x1b[I");
-        press(&mut h, b"\x1b[<0;5;5M\x1b[<0;5;5m");
+        h.input(1, b"\x1b[I");
+        h.input(1, b"\x1b[<0;5;5M\x1b[<0;5;5m");
         assert!(numbers_up(&h));
     }
 
@@ -355,12 +322,12 @@ mod tests {
         let (mut h, _rx) = numbered("");
         h.state.open_float(ClientId(1), float("q", &[], None));
         let box_up = |h: &Harness| h.state.clients[&ClientId(1)].floats.shown().is_some();
-        press(&mut h, b"\x02");
+        h.input(1, b"\x02");
         assert!(box_up(&h) && numbers_up(&h), "the box swallowed the prefix");
-        press(&mut h, b"c");
+        h.input(1, b"c");
         assert!(!box_up(&h) && numbers_up(&h), "the key closed the box");
         assert_eq!(windows(&h), 1);
-        press(&mut h, b"x");
+        h.input(1, b"x");
         assert_closed_without_picking(&mut h);
     }
 
@@ -398,14 +365,14 @@ mod tests {
     fn numbers_of_a_window_no_longer_on_show_take_no_key() {
         let (mut h, _rx) = numbered("[options]\ndisplay-panes-time = 0\n");
         let (_, pane) = h.new_window(0, true);
-        press(&mut h, b"x");
+        h.input(1, b"x");
         assert!(!numbers_up(&h));
         assert_eq!(h.typed(pane.0), [b"x".to_vec()]);
 
         let (mut h, _rx) = numbered("[options]\ndisplay-panes-time = 0\n");
         h.new_window(0, true);
-        press(&mut h, b"\x02");
-        press(&mut h, b"c");
+        h.input(1, b"\x02");
+        h.input(1, b"c");
         assert_eq!(windows(&h), 3, "the prefix was kept for the next key");
     }
 

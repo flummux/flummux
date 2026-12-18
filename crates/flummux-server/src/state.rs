@@ -442,6 +442,7 @@ impl State {
                 message: None,
                 floats: Floats::default(),
                 picker: None,
+                pickers_shown: 0,
                 grab: None,
                 clicks: None,
                 waiting_copy: None,

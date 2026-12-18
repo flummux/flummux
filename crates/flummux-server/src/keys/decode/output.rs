@@ -1,18 +1,16 @@
-//! What one decoding pass of a client's input comes to.
+//! What one decoding step of a client's input comes to.
 
 use std::time::Instant;
 
 use crate::bindings::{KeyTable, TableId};
 use crate::keys::{InputAction, Key, MouseEvent};
 
-/// Decoded output of one `feed`, with adjacent forwarded bytes, and adjacent
+/// Decoded output of one step, with adjacent forwarded bytes, and adjacent
 /// pasted bytes, coalesced.
 #[derive(Debug)]
 pub(super) struct Output<'a> {
     /// The key table the keys are judged by.
     pub(super) keys: &'a KeyTable,
-    /// Whether every key typed without the prefix is given as a key.
-    pub(super) keys_only: bool,
     /// When the input arrived.
     pub(super) now: Instant,
     /// Whether every byte is decoded into keys, rather than only the prefix
@@ -26,33 +24,18 @@ pub(super) struct Output<'a> {
     pub(super) paste: Vec<u8>,
     /// Whether `paste` holds the paste's start bracket.
     starts: bool,
-    /// What `actions` holds.
-    held: Held,
-}
-
-/// What the actions of an [`Output`] hold, recorded as each is added so that
-/// asking costs nothing however many came before.
-#[derive(Debug, Default)]
-struct Held {
-    /// Whether anything typed: anything but a mouse or focus report.
-    typed: bool,
-    /// Whether a key whose binding can change what takes the keys after it,
-    /// so that what follows it must be decoded after it has run.
-    switch: bool,
 }
 
 impl<'a> Output<'a> {
-    pub(super) fn new(keys: &'a KeyTable, now: Instant, keys_only: bool) -> Self {
+    pub(super) fn new(keys: &'a KeyTable, now: Instant, decodes_all: bool) -> Self {
         Output {
             keys,
-            keys_only,
             now,
-            decodes_all: keys.decodes_all() || keys_only,
+            decodes_all,
             actions: Vec::new(),
             forward: Vec::new(),
             paste: Vec::new(),
             starts: false,
-            held: Held::default(),
         }
     }
 
@@ -66,15 +49,19 @@ impl<'a> Output<'a> {
 
     pub(super) fn key(&mut self, key: Key, table: TableId) {
         self.flush();
-        self.held.typed = true;
-        self.held.switch |= self.keys.changes_table(table, &key);
         self.actions.push(InputAction::Key { key, table });
     }
 
-    /// Whether a key was decoded that can change what takes the keys after
-    /// it.
-    pub(super) fn stopped(&self) -> bool {
-        self.held.switch
+    /// Whether an action was decoded. Bytes still being gathered for the
+    /// pane are none yet.
+    pub(super) fn acted(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// Whether nothing was decoded: no action, and no bytes gathered for
+    /// the pane or a paste.
+    pub(super) fn is_empty(&self) -> bool {
+        self.actions.is_empty() && self.forward.is_empty() && self.paste.is_empty()
     }
 
     pub(super) fn mouse(&mut self, event: MouseEvent) {
@@ -87,16 +74,7 @@ impl<'a> Output<'a> {
         self.actions.push(InputAction::Focus(gained));
     }
 
-    /// Whether anything typed was decoded so far: anything but a mouse or
-    /// focus report.
-    pub(super) fn typed(&self) -> bool {
-        !self.forward.is_empty() || !self.paste.is_empty() || self.held.typed
-    }
-
     pub(super) fn flush(&mut self) {
-        if !self.forward.is_empty() || !self.paste.is_empty() {
-            self.held.typed = true;
-        }
         if !self.forward.is_empty() {
             self.actions
                 .push(InputAction::Forward(std::mem::take(&mut self.forward)));
@@ -114,6 +92,3 @@ impl<'a> Output<'a> {
         self.actions
     }
 }
-
-#[cfg(test)]
-mod tests;

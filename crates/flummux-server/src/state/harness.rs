@@ -416,17 +416,6 @@ impl Harness {
         self.run(human(n), cmd)
     }
 
-    /// Types `bytes` as client `n` and acts on what they decode to, then
-    /// starts the panes that queued unless the harness is holding starts. A
-    /// failed key press is dropped, as the event loop only logs it.
-    pub(super) fn press(&mut self, n: u64, bytes: &[u8]) {
-        let actions = self.state.feed_keys(ClientId(n), bytes);
-        drop(self.state.act_on(ClientId(n), actions));
-        if !self.holding {
-            self.state.start_queued_panes();
-        }
-    }
-
     /// Delivers `bytes` as client `n`'s input as the event loop does, then
     /// starts the panes that queued unless the harness is holding starts.
     pub(super) fn input(&mut self, n: u64, bytes: &[u8]) {

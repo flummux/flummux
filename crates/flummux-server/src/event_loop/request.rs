@@ -27,7 +27,7 @@ enum Boxed {
 
 /// The failures of one read's actions, kept until every action has run.
 #[derive(Default)]
-struct Failures {
+pub(crate) struct Failures {
     /// The last bound key's failure.
     failed_key: Option<CommandError>,
     /// The first busy pane that refused typing.
@@ -317,7 +317,7 @@ impl State {
     /// Takes down the messages, floating boxes, pane numbers and requested
     /// highlights whose time is up, acts on every Escape the clients held that is now due, as if it
     /// had just been typed, and ends every pending reply that is due.
-    fn on_deadline(&mut self) {
+    pub(crate) fn on_deadline(&mut self) {
         self.expire_messages();
         self.expire_floats();
         self.rename_due();
@@ -330,49 +330,61 @@ impl State {
     }
 
     /// Acts on every key the clients held that is now due, as
-    /// [`State::input`] acts on a read, fitting each client's session to it
-    /// afterwards under `window-size = "latest"`.
+    /// [`State::client_input`] acts on a read in which nothing more arrived.
     pub(crate) fn act_on_due_keys(&mut self) {
-        for (client, actions) in self.expire_keys() {
-            if let Err(err) = self.act_on(client, actions) {
-                tracing::debug!(%client, "key press failed: {err}");
-            }
-            self.fit_to_latest(client);
+        let now = self.now();
+        for client in self.clients_due(now, |entry| entry.keys.deadline()) {
+            self.client_input(client, &[]);
         }
     }
 
-    /// Decodes and acts on one read of `client`'s input. The read is decoded
-    /// only up to a key whose binding can change what takes the keys after
-    /// it, which is acted on before the rest is decoded, so that the rest is
-    /// read in the table the client is then in, or by the tree it opened. A
-    /// read that held a paste, or began inside one, never lets a key in it
-    /// answer or close a box, however it is split, and once a key ends a box
-    /// that takes a line of text or a tree, or ends a box and uncovers
-    /// another, the keys after it in every part are swallowed, and what each
-    /// later part leaves in the decoder is forgotten with them, as
-    /// [`State::forget_typed_rest`] forgets it. Under `window-size = "latest"`
-    /// its session is fitted to it only once every part has been acted on: a
-    /// click is placed in the layout the client was shown, not in one
-    /// refitted to it.
+    /// Runs one read of `client`'s input, as [`State::run_read`] does,
+    /// logging what failed. Under `window-size = "latest"` its session is
+    /// fitted to it only once the whole read has been acted on: a click is
+    /// placed in the layout the client was shown, not in one refitted to it.
     pub(crate) fn client_input(&mut self, client: ClientId, bytes: &[u8]) {
-        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes));
-        let mut rest = bytes;
-        loop {
-            let (actions, used) = self.feed_keys_until_switch(client, rest);
-            read.pasted |= holds_paste_action(&actions);
-            let swallowed = read.typed_out;
-            if let Err(err) = self.act_on_read(client, actions, &mut read) {
-                tracing::debug!(%client, "key press failed: {err}");
-            }
-            if swallowed {
-                self.forget_typed_rest(client);
-            }
-            rest = rest.get(used..).unwrap_or_default();
-            if rest.is_empty() {
-                break;
-            }
+        if let Err(err) = self.run_read(client, bytes) {
+            tracing::debug!(%client, "key press failed: {err}");
         }
         self.fit_to_latest(client);
+    }
+
+    /// Decodes one action of `client`'s read of `bytes`, acts on it, then
+    /// decodes the next, so that whatever a key changes (a key table, the
+    /// focus, copy mode, a box or the pane numbers coming or going) holds
+    /// for every key after it, wherever the client's reads happen to split.
+    /// The whole read arrived at one moment, however long its commands take,
+    /// and a key the decoder held from an earlier read, given up on at its
+    /// deadline, was typed when that read arrived.
+    ///
+    /// A read that held a paste, or began inside one, never lets a key in it
+    /// answer or close a box. The keys after one that ends a box act on
+    /// whatever is there then: the pane, a chord, or the box or the pane
+    /// numbers that came up.
+    ///
+    /// # Errors
+    ///
+    /// The one failure of the read that [`State::show_failures`] picks, for
+    /// the caller to log, never to send back.
+    pub(crate) fn run_read(&mut self, client: ClientId, bytes: &[u8]) -> Result<(), CommandError> {
+        let now = self.now();
+        let mut read = ReadSoFar::new(self.read_holds_paste(client, bytes), now);
+        let mut failures = Failures::default();
+        let mut rest = bytes;
+        loop {
+            let step = self.decode_step(client, rest, now, &mut read);
+            read.pasted |= holds_paste_action(&step.actions);
+            let typed = ReadSoFar {
+                at: step.typed_at,
+                ..read
+            };
+            self.act_on_read(client, step.actions, typed, &mut failures);
+            if step.done {
+                break;
+            }
+            rest = rest.get(step.used..).unwrap_or_default();
+        }
+        self.show_failures(client, failures)
     }
 
     /// Acts on what `client`'s input decoded to, in order, as one read.
@@ -382,27 +394,27 @@ impl State {
         client: ClientId,
         actions: Vec<InputAction>,
     ) -> Result<(), CommandError> {
-        let mut read = ReadSoFar::new(holds_paste_action(&actions));
-        self.act_on_read(client, actions, &mut read)
+        let read = ReadSoFar::new(holds_paste_action(&actions), self.now());
+        let mut failures = Failures::default();
+        self.act_on_read(client, actions, read, &mut failures);
+        self.show_failures(client, failures)
     }
 
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
-    /// after a detach go nowhere. `read` says what the boxes made of the read
-    /// they came from so far, whatever part of it `actions` are: whether it
-    /// held a paste, and whether a key ended a box so that the rest of the
-    /// read is swallowed.
-    ///
-    /// Shows one failure per batch on the client's screen: the last bound
-    /// key's failure, else a busy pane's refusal of typing. Returns that
-    /// failure, else the last other failure to forward typing (a pane that
-    /// is gone), for the caller to log, never to send back.
+    /// after a detach go nowhere. `read` says whether the read they came
+    /// from held a paste, whatever part of it `actions` are, and when it
+    /// arrived, which is when each of them was typed (see
+    /// [`ReadSoFar::at`]). The failures of
+    /// the actions are added to
+    /// `failures`, which the caller shows with [`State::show_failures`] once
+    /// the whole read has been acted on.
     pub(crate) fn act_on_read(
         &mut self,
         client: ClientId,
         actions: Vec<InputAction>,
-        read: &mut ReadSoFar,
-    ) -> Result<(), CommandError> {
-        let mut failures = Failures::default();
+        read: ReadSoFar,
+        failures: &mut Failures,
+    ) {
         for action in actions {
             let Some(focus) = self.focus(client) else {
                 continue;
@@ -418,6 +430,13 @@ impl State {
                 failures.note(client, err, is_key);
             }
         }
+    }
+
+    /// Shows one failure of a read on `client`'s screen: the last bound
+    /// key's failure, else a busy pane's refusal of typing. Returns that
+    /// failure, else the last other failure to forward typing (a pane that
+    /// is gone), for the caller to log, never to send back.
+    fn show_failures(&mut self, client: ClientId, failures: Failures) -> Result<(), CommandError> {
         let (shown, lost) = failures.settle(client);
         if let Some(err) = shown {
             self.show_failed_key(client, &err);
@@ -427,16 +446,10 @@ impl State {
     }
 
     /// What the box on `client`'s screen, if any, does with `action`, one of
-    /// the actions of `read`: a tree takes it as [`State::tree_takes`] says,
-    /// any other box as [`State::float_takes`] says. Once a key has ended a
-    /// box so that the rest of the read is swallowed
-    /// ([`State::end_float_by_key`]), it is swallowed as `float_takes`
-    /// swallows it, whichever box came forward.
-    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: &mut ReadSoFar) -> Boxed {
-        if read.typed_out && self.float_takes(client, action, read) {
-            return Boxed::Taken;
-        }
-        match self.tree_takes(client, action, read) {
+    /// the actions of `read`: a tree takes it as [`State::tree_takes`]
+    /// says, any other box as [`State::float_takes`] says.
+    fn box_takes(&mut self, client: ClientId, action: &InputAction, read: ReadSoFar) -> Boxed {
+        match self.tree_takes(client, action, read.pasted) {
             TreeTake::NotTree if self.float_takes(client, action, read) => Boxed::Taken,
             TreeTake::NotTree | TreeTake::Pass => Boxed::Pass,
             TreeTake::Taken => Boxed::Taken,
@@ -446,7 +459,8 @@ impl State {
 
     /// Runs `action` of `client`, who is looking at `focus`: the pane
     /// numbers on its screen take it first, then a mouse or focus report is
-    /// handled, and anything else does what it stands for. Returns whether
+    /// handled, and anything else does what it stands for, a key that repeats
+    /// opening its repeat window as it runs. Returns whether
     /// it counts as a key, with the result of what it did; `None` when it
     /// did nothing. A digit that picked a pane counts as a key.
     fn run_action(
@@ -460,6 +474,9 @@ impl State {
                 return None;
             };
             return Some((true, self.dispatch(&human(client), cmd).map(|_| ())));
+        }
+        if let InputAction::Key { key, table } = &action {
+            self.key_ran(client, key, *table);
         }
         match action {
             InputAction::Mouse(event) => {

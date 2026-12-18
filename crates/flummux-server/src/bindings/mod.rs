@@ -293,24 +293,6 @@ impl Binding {
         matches!(self, Binding::ChooseTree(options) if options.template().is_some())
     }
 
-    /// Whether running it can change what takes the keys typed after it: a
-    /// key table switch, a tree that takes them, or a change of base table.
-    /// That is a `switch-client`, a `choose-tree`, a copy-mode command
-    /// (which can enter or end copy mode, and so change the base table), or
-    /// an `if-pane-command` with one in a branch.
-    pub(crate) fn changes_key_table(&self) -> bool {
-        match self {
-            Binding::SwitchClient(_) | Binding::ChooseTree(_) | Binding::Copy(_) => true,
-            Binding::IfPaneCommand {
-                then, otherwise, ..
-            } => {
-                then.changes_key_table()
-                    || otherwise.as_deref().is_some_and(Binding::changes_key_table)
-            }
-            _ => false,
-        }
-    }
-
     /// Every binding that can run: this one, or the branches of an
     /// `if-pane-command`, however deeply nested.
     fn leaves(&self) -> Vec<&Binding> {
@@ -525,14 +507,6 @@ impl KeyTable {
     /// configured. The decoder holds it at least 1 ms.
     pub(crate) fn escape_time(&self) -> Duration {
         self.escape_time
-    }
-
-    /// Whether `key`, typed for `table`, is bound to a binding that can change
-    /// what takes the client's next key: the key table it is looked up in, or
-    /// a tree that takes it (see [`Binding::changes_key_table`]).
-    pub(crate) fn changes_table(&self, table: TableId, key: &Key) -> bool {
-        self.get(table, key)
-            .is_some_and(|bound| bound.binding.changes_key_table())
     }
 
     /// Whether `key` is bound in `table` to a binding that repeats without

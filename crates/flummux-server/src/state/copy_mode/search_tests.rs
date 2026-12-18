@@ -207,16 +207,12 @@ fn the_prompt_keeps_every_character_a_copy_can_hold() {
 }
 
 #[test]
-fn keys_after_enter_in_a_search_burst_are_swallowed() {
+fn keys_after_enter_in_a_search_burst_act() {
     let (mut h, _rx) = vi_at_top(b"one\r\ntwo one");
     h.typed(0);
-    h.input(1, b"/one\rnn\x02c");
-    assert_eq!(
-        cursor(&h),
-        (1, 4),
-        "one search, the n after Enter swallowed"
-    );
-    assert_eq!(h.session(0).windows.len(), 1, "no binding ran");
+    h.input(1, b"/one\rn\x02c");
+    assert_eq!(cursor(&h), (0, 0), "the n after Enter searched on, round");
+    assert_eq!(h.session(0).windows.len(), 2, "the chord ran");
     assert!(h.typed(0).is_empty(), "nothing reached the pane");
 }
 

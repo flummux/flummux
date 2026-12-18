@@ -147,10 +147,17 @@ fn a_key_begun_before_the_base_changes_ends_in_the_table_it_began_in() {
     assert_eq!(d.feed(b"A", ms(1), &keys), [key_in("Up", TableId::ROOT)]);
     assert_eq!(d.feed(b"j", ms(2), &keys), [key_in("j", VI)]);
 
+    drop(up_typed_as_copy_mode_ends(&keys));
+}
+
+/// A decoder that read `Up` as a key of `copy-mode-vi`, where it began,
+/// though the root table took that one's place half way.
+fn up_typed_as_copy_mode_ends(keys: &KeyTable) -> PrefixDecoder {
     let mut d = in_vi();
-    assert_eq!(d.feed(b"\x1b[", t0(), &keys), []);
+    assert_eq!(d.feed(b"\x1b[", t0(), keys), []);
     d.set_base(TableId::ROOT);
-    assert_eq!(d.feed(b"A", ms(1), &keys), [key_in("Up", VI)]);
+    assert_eq!(d.feed(b"A", ms(1), keys), [key_in("Up", VI)]);
+    d
 }
 
 #[test]
@@ -535,12 +542,29 @@ fn the_pane_has_every_paste_start_bracket_whole_whatever_the_timeouts() {
 fn a_key_swallowed_as_a_box_ends_is_given_up_on_under_a_copy_base() {
     let keys = keys();
     let mut d = PrefixDecoder::default();
-    let read = d.feed_until_switch_decoding(b"\x1b[1", t0(), &keys, true);
-    assert_eq!(read, (vec![], 3), "a key begun while a line box is up");
-    d.discard(t0(), &keys);
+    d.set_taker(Taker::Box {
+        nth: 1,
+        kind: BoxKind::Every,
+    });
+    let read = d.decode_next(b"\x1b[1", t0(), &keys);
+    assert_eq!(read.actions, [], "a key begun while a line box is up");
+    assert!(read.done);
+    d.set_taker(Taker::Pane);
     d.set_base(VI);
     assert_eq!(d.feed(b";", ms(1), &keys), []);
     let due = d.deadline().expect("the swallowed key is given up on");
     assert_eq!(d.expire(due, &keys), [], "its bytes are swallowed");
     assert_eq!(d.feed(b"j", due, &keys), [key_in("j", VI)]);
+}
+
+#[test]
+fn a_key_of_a_base_replaced_while_it_was_typed_opens_no_repeat_window() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::CopyModeVi, "Up", "send -X cursor-up", true)],
+    );
+    let mut d = up_typed_as_copy_mode_ends(&keys);
+    assert_eq!(d.feed(b"\x1b[A", ms(2), &keys), [forward(b"\x1b[A")]);
 }

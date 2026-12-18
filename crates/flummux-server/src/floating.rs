@@ -9,7 +9,7 @@ use flummux_protocol::{Size, TermModes};
 
 use crate::bindings::TableId;
 use crate::copy::SearchDirection;
-use crate::keys::{InputAction, Key, encode_key};
+use crate::keys::{BoxKind, InputAction, Key, Taker, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
 use crate::render::{Panel, full_panel, lay_out};
@@ -293,6 +293,8 @@ pub(crate) struct Shown {
     pub(crate) since: Instant,
     /// When its time runs out, if it has a time.
     pub(crate) due: Option<Instant>,
+    /// Which of the boxes shown to its client it is, counting from 1.
+    nth: u64,
 }
 
 /// What a client's input action does to the box on its screen.
@@ -306,27 +308,31 @@ pub(crate) enum Take {
     End(Ending),
 }
 
-/// What the boxes on a client's screen have made of one read of its input
-/// so far, as [`State::float_takes`](crate::state::State::float_takes) is
-/// given its actions one by one.
+/// What one read of a client's input has come to so far, as its actions are
+/// decoded and acted on one step at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReadSoFar {
     /// Whether the read held a paste: none of its keys is typed into a box,
-    /// answers one or closes one.
+    /// answers one or closes one
+    /// ([`State::float_takes`](crate::state::State::float_takes)).
     pub(crate) pasted: bool,
-    /// Whether a key ended a box that takes a line of text or a tree, or
-    /// ended any box and uncovered another: the rest of the read was typed
-    /// for the box that ended, so its keys are swallowed.
-    pub(crate) typed_out: bool,
+    /// Whether a key of the read has already taken down the client's
+    /// message, so that no later key takes down one the read itself showed.
+    pub(crate) message_cleared: bool,
+    /// When the keys being acted on were typed: when the read arrived, or
+    /// for a key given up on at its deadline, when the read that left it
+    /// held did.
+    pub(crate) at: Instant,
 }
 
 impl ReadSoFar {
-    /// A read, which held a paste when `pasted`, none of whose actions a
-    /// box has seen yet.
-    pub(crate) fn new(pasted: bool) -> Self {
+    /// A read that arrived `at`, which held a paste when `pasted`, none of
+    /// whose actions has been acted on yet.
+    pub(crate) fn new(pasted: bool, at: Instant) -> Self {
         Self {
             pasted,
-            typed_out: false,
+            message_cleared: false,
+            at,
         }
     }
 }
@@ -342,7 +348,8 @@ impl Shown {
     /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
     /// shown; it swallows every other key, the key after the prefix
     /// included, so a burst of typing that arrives in one read cannot answer
-    /// it.
+    /// it. Whether part of another key came after `action` in its read is
+    /// for the caller to judge.
     pub(crate) fn takes(&self, action: &InputAction, modes: TermModes, now: Instant) -> Take {
         if matches!(
             action,
@@ -389,6 +396,9 @@ pub(crate) struct Floats {
     shown: Option<Shown>,
     /// The boxes behind it, oldest first.
     waiting: VecDeque<Float>,
+    /// How many boxes have been on screen, so that each has a number of its
+    /// own.
+    brought: u64,
 }
 
 impl Floats {
@@ -410,11 +420,20 @@ impl Floats {
         ended
     }
 
-    /// Whether the box on screen takes a line of text.
-    pub(crate) fn takes_text(&self) -> bool {
-        self.shown
-            .as_ref()
-            .is_some_and(|shown| shown.float.entry.is_some())
+    /// How the box on screen takes the client's keys, if there is one.
+    pub(crate) fn taker(&self) -> Option<Taker> {
+        let shown = self.shown.as_ref()?;
+        let kind = if shown.float.tree.is_some() {
+            BoxKind::Tree
+        } else if shown.float.keys.is_empty() {
+            BoxKind::Every
+        } else {
+            BoxKind::Asks
+        };
+        Some(Taker::Box {
+            nth: shown.nth,
+            kind,
+        })
     }
 
     /// What typing `action` does to the box on screen when it takes a line
@@ -589,7 +608,9 @@ impl Floats {
             };
             match panel_for(&float, screen) {
                 Some(panel) => {
+                    self.brought += 1;
                     self.shown = Some(Shown {
+                        nth: self.brought,
                         due: float.lasts.map(|lasts| now + lasts),
                         float,
                         panel,
@@ -881,7 +902,7 @@ pub(crate) mod tests {
     }
 
     /// The Escape key.
-    const ESCAPE: Key = Key {
+    pub(crate) const ESCAPE: Key = Key {
         code: KeyCode::Escape,
         mods: NO_MODS,
     };
@@ -901,6 +922,7 @@ pub(crate) mod tests {
             panel,
             since,
             due: None,
+            nth: 1,
         }
     }
 

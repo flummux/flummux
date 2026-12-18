@@ -8,13 +8,15 @@ mod encode;
 mod mouse;
 mod name;
 mod paste;
+mod taker;
 
-pub(crate) use decode::{MAX_PENDING, PrefixDecoder};
+pub(crate) use decode::{Decoded, MAX_PENDING, PrefixDecoder};
 pub(crate) use encode::encode_key;
 pub(crate) use mouse::{Button, MouseEvent, MouseKind, encode_mouse};
 pub(crate) use name::KeyNameError;
 #[cfg(test)]
 pub(crate) use paste::PASTE_IDLE;
+pub(crate) use taker::{BoxKind, Taker};
 
 use crate::bindings::TableId;
 use crate::command::Direction;

@@ -785,6 +785,8 @@ pub(crate) struct ClientEntry {
     pub(crate) floats: Floats,
     /// The pane numbers `display-panes` put on its screen, while they show.
     pub(crate) picker: Option<Picker>,
+    /// How many times `display-panes` has put pane numbers on its screen.
+    pub(crate) pickers_shown: u64,
     /// What the mouse button it holds down is doing.
     pub(crate) grab: Option<Grab>,
     /// Its recent clicks, for telling a double or triple click.
@@ -813,6 +815,9 @@ pub(crate) struct Picker {
     pub(crate) window: WindowId,
     /// The moment they go away by themselves, if they do.
     pub(crate) until: Option<Instant>,
+    /// Which of the pane numbers put on the client's screen they are,
+    /// counting from 1: numbers put up again over them are others.
+    pub(crate) nth: u64,
 }
 
 /// What the server knows of the agent behind a connection.
