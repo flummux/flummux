@@ -319,7 +319,9 @@ pub(crate) struct ReadSoFar {
     /// Whether a key of the read has already taken down the client's
     /// message, so that no later key takes down one the read itself showed.
     pub(crate) message_cleared: bool,
-    /// When the read arrived, which is when every key in it was typed.
+    /// When the keys being acted on were typed: when the read arrived, or
+    /// for a key given up on at its deadline, when the read that left it
+    /// held did.
     pub(crate) at: Instant,
 }
 
@@ -900,7 +902,7 @@ pub(crate) mod tests {
     }
 
     /// The Escape key.
-    const ESCAPE: Key = Key {
+    pub(crate) const ESCAPE: Key = Key {
         code: KeyCode::Escape,
         mods: NO_MODS,
     };

@@ -107,6 +107,9 @@ pub(crate) struct PrefixDecoder {
     /// When a root or repeat key that stopped part way is given up on and
     /// forwarded, or a paste that went quiet is over.
     partial_due: Option<Instant>,
+    /// When the latest bytes decoded arrived, which is when whatever the
+    /// decoder holds of them was typed.
+    fed_at: Option<Instant>,
     /// When the key left part way would be given up on if it were
     /// swallowed: noted for a key typed after the prefix too, which waits
     /// without a deadline while what it was typed into is there.
@@ -170,6 +173,10 @@ pub(crate) struct Decoded {
     pub(crate) actions: Vec<InputAction>,
     /// How many bytes of the read it took.
     pub(crate) used: usize,
+    /// When the bytes `actions` came from arrived: the read's arrival, or,
+    /// for a key given up on at its deadline, the arrival of the read that
+    /// left it held.
+    pub(crate) typed_at: Instant,
     /// Whether the read is decoded to its end, with nothing given back
     /// still to be decoded.
     pub(crate) done: bool,
@@ -185,6 +192,7 @@ impl Default for PrefixDecoder {
             key_base: TableId::ROOT,
             next_base: None,
             partial_due: None,
+            fed_at: None,
             given_up_at: None,
             paste_start: Bracket::default(),
             start_held: false,
@@ -246,7 +254,8 @@ impl PrefixDecoder {
     /// key left part way whose deadline had passed by `now` is a step of its
     /// own, which uses none of `bytes`, so the result does not depend on
     /// whether the deadline was handled first; a repeat that ran out and a
-    /// paste that went quiet for [`PASTE_IDLE`] are over too.
+    /// paste that went quiet for [`PASTE_IDLE`] are over too. Its actions
+    /// were typed when the bytes they came from arrived, not at `now`.
     ///
     /// Every byte is decoded into keys, whatever `keys` say, while anything
     /// but a live pane takes them: it is then given only whole keys and whole
@@ -256,7 +265,9 @@ impl PrefixDecoder {
         self.take_next_base();
         let decodes_all = keys.decodes_all() || self.taker.decodes_all();
         let mut out = Output::new(keys, now, decodes_all);
+        let held_at = self.fed_at.unwrap_or(now);
         self.expire_into(&mut out);
+        let typed_at = if out.is_empty() { now } else { held_at };
         let mut used = 0;
         let mut stepped = false;
         while !self.ends_step(&out) {
@@ -267,6 +278,7 @@ impl PrefixDecoder {
             stepped = true;
         }
         if stepped {
+            self.fed_at = Some(now);
             self.settle(&mut out);
         }
         let actions = out.finish();
@@ -274,6 +286,7 @@ impl PrefixDecoder {
         Decoded {
             actions,
             used,
+            typed_at,
             done: used == bytes.len() && self.replay.is_empty(),
         }
     }

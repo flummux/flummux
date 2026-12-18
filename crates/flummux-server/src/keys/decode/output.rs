@@ -58,6 +58,12 @@ impl<'a> Output<'a> {
         !self.actions.is_empty()
     }
 
+    /// Whether nothing was decoded: no action, and no bytes gathered for
+    /// the pane or a paste.
+    pub(super) fn is_empty(&self) -> bool {
+        self.actions.is_empty() && self.forward.is_empty() && self.paste.is_empty()
+    }
+
     pub(super) fn mouse(&mut self, event: MouseEvent) {
         self.flush();
         self.actions.push(InputAction::Mouse(event));

@@ -353,7 +353,9 @@ impl State {
     /// decodes the next, so that whatever a key changes (a key table, the
     /// focus, copy mode, a box or the pane numbers coming or going) holds
     /// for every key after it, wherever the client's reads happen to split.
-    /// The whole read arrived at one moment, however long its commands take.
+    /// The whole read arrived at one moment, however long its commands take,
+    /// and a key the decoder held from an earlier read, given up on at its
+    /// deadline, was typed when that read arrived.
     ///
     /// A read that held a paste, or began inside one, never lets a key in it
     /// answer or close a box. The keys after one that ends a box act on
@@ -372,7 +374,11 @@ impl State {
         loop {
             let step = self.decode_step(client, rest, now, &mut read);
             read.pasted |= holds_paste_action(&step.actions);
-            self.act_on_read(client, step.actions, read, &mut failures);
+            let typed = ReadSoFar {
+                at: step.typed_at,
+                ..read
+            };
+            self.act_on_read(client, step.actions, typed, &mut failures);
             if step.done {
                 break;
             }
@@ -397,7 +403,8 @@ impl State {
     /// Acts on what `client`'s input decoded to, in order, so bytes typed
     /// after a detach go nowhere. `read` says whether the read they came
     /// from held a paste, whatever part of it `actions` are, and when it
-    /// arrived, which is when each of them was typed. The failures of
+    /// arrived, which is when each of them was typed (see
+    /// [`ReadSoFar::at`]). The failures of
     /// the actions are added to
     /// `failures`, which the caller shows with [`State::show_failures`] once
     /// the whole read has been acted on.

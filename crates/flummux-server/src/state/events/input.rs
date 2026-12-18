@@ -82,6 +82,7 @@ impl State {
             return Decoded {
                 actions: Vec::new(),
                 used: bytes.len(),
+                typed_at: now,
                 done: true,
             };
         };
@@ -473,7 +474,7 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::floating::tests::{N, Y, float};
+    use crate::floating::tests::{ESCAPE, N, Y, float};
     use crate::floating::{ANSWER_GUARD, LineEntry, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
@@ -926,15 +927,39 @@ mod tests {
         assert_closes(&mut h, b"n");
     }
 
+    /// Asserts that the box `ok?` is on client 1's screen, unanswered, and
+    /// that nothing reached `%0`.
+    fn assert_still_asked(h: &Harness) {
+        let body = shown(h).map(|shown| shown.float.content.body.clone());
+        assert_eq!(body.as_deref(), Some("ok?"));
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+    }
+
     #[test]
     fn a_box_uncovered_by_a_read_is_never_answered_by_the_rest_of_it_however_long_it_takes() {
         let (mut h, _rx) = boxed(&[]);
         h.state.open_float(ClientId(1), float("ok?", &[Y], None));
         h.clock.step_each_read(ANSWER_GUARD);
         h.input(1, b"xy");
-        let body = shown(&h).map(|shown| shown.float.content.body.clone());
-        assert_eq!(body.as_deref(), Some("ok?"));
-        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
+        assert_still_asked(&h);
+    }
+
+    #[test]
+    fn a_held_escape_of_the_read_that_uncovered_a_box_never_answers_it_once_given_up_on() {
+        let escape_time = ANSWER_GUARD + Duration::from_millis(100);
+        let millis = u32::try_from(escape_time.as_millis()).unwrap();
+        let by_deadline = |h: &mut Harness| h.state.act_on_due_keys();
+        let by_next_read = |h: &mut Harness| h.input(1, b"z");
+        for give_up in [&by_deadline as &dyn Fn(&mut Harness), &by_next_read] {
+            let (mut h, _rx) = Harness::viewing_with_options(|o| o.escape_time = millis);
+            h.state.open_float(ClientId(1), float("q", &[], None));
+            h.state
+                .open_float(ClientId(1), float("ok?", &[ESCAPE], None));
+            h.input(1, b"x\x1b");
+            h.clock.advance(escape_time);
+            give_up(&mut h);
+            assert_still_asked(&h);
+        }
     }
 
     #[test]
