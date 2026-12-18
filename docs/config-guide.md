@@ -705,6 +705,7 @@ reference under "Formats" and "Capturing a pane".
 
 In a pane, `flummux switch-client -t SESSION` moves the client attached to
 the pane's session to another session, so a script can be your session picker.
+With several clients on that session, the one you used most recently moves.
 This one needs `fzf`. It shows the names but passes on the session's id, which
 a listing prints as it is, while it escapes a backslash in a name:
 
@@ -814,10 +815,7 @@ These are deliberately not built yet.
 - `set-option` sets the user options and `destroy-unattached` of one session
   only: no `-g` (use `[user-options]`), no option of `[options]`, and no
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
-- `flummux switch-client -t`, like every command line that acts on a client,
-  picks the client that connected last when several are attached to the
-  session, which may not be the one you typed on; a key binding moves the
-  client that pressed the key.
+- A command line that acts on a client fails with `no client attached` when its session has none, where tmux takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
