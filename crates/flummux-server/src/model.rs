@@ -321,6 +321,13 @@ impl Pane {
         matches!(self.life, Life::Live)
     }
 
+    /// Whether the start of its first process has yet to settle. A pane kept
+    /// dead before that start was reported has settled, and a start by
+    /// `respawn-pane` is not its first.
+    pub(crate) fn awaits_first_start(&self) -> bool {
+        self.starting && !self.respawned && self.runs()
+    }
+
     /// How its process ended, if it has and the pane was kept.
     pub(crate) fn exit(&self) -> Option<PaneExit> {
         match &self.life {
@@ -497,6 +504,9 @@ pub(crate) struct Session {
     pub(crate) name: String,
     /// The windows, by id.
     pub(crate) windows: BTreeMap<WindowId, Window>,
+    /// The pane it was created with, which may have closed or moved to
+    /// another session since.
+    pub(crate) first_pane: PaneId,
     /// The window clients see.
     pub(crate) active: WindowId,
     /// The window that was active before it.
@@ -515,6 +525,17 @@ impl Session {
     /// The window clients see.
     pub(crate) fn active_window(&self) -> Option<&Window> {
         self.windows.get(&self.active)
+    }
+
+    /// Its first pane, while the session is still starting: the pane is in
+    /// one of its windows, and the start of the pane's first process has yet
+    /// to settle.
+    pub(crate) fn first_start(&self) -> Option<PaneId> {
+        self.windows
+            .values()
+            .find_map(|window| window.panes.get(&self.first_pane))
+            .filter(|pane| pane.awaits_first_start())
+            .map(|pane| pane.id)
     }
 }
 

@@ -6,7 +6,7 @@ use flummux_protocol::{NewSession, ServerMessage, Size};
 use super::request::{human, reply};
 use crate::command::{Command, CommandError, Outcome};
 use crate::format::{Format, Scope};
-use crate::model::{ClientId, PaneId, Session, SessionId};
+use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::{StartReply, State};
 
 impl State {
@@ -20,7 +20,9 @@ impl State {
     ///   session was found or created. A created one starts at the client's
     ///   `size`.
     /// - A session found without attaching is left as it is, and the reply is
-    ///   `SessionCreated`, at once.
+    ///   `SessionCreated`, at once, unless the session's first process is
+    ///   still starting: then the client is owed it, or the error, as the
+    ///   client that created the session without attaching is.
     /// - For a session created without attaching, at `default-size`, the
     ///   client is owed `SessionCreated`, or the error, once the session's
     ///   first pane has started or failed to.
@@ -63,7 +65,8 @@ impl State {
             if asked.attach {
                 return self.attach_request(client, Some(id.to_string()), size);
             }
-            return self.describe_found(found, print.as_ref()).map(Some);
+            let (name, starting) = (found.name.clone(), found.first_start());
+            return self.answer_found(client, id, name, starting, print);
         }
         let cmd = Command::NewSession {
             name: asked.name,
@@ -126,30 +129,30 @@ impl State {
         Ok(attached)
     }
 
-    /// The `SessionCreated` for `session`, which was already there, with the
-    /// line `print` makes of its active window's active pane.
+    /// Answers `client` for `session`, which it found under `name` without
+    /// attaching to it: at once, or, if `starting`, the session's first pane,
+    /// has yet to start, by owing it the reply once that start settles.
     ///
     /// # Errors
     ///
-    /// [`CommandError::WindowNotFound`] if the session has no active window,
-    /// and the errors of [`State::pane_line`].
-    fn describe_found(
-        &self,
-        session: &Session,
-        print: Option<&Format>,
-    ) -> Result<ServerMessage, CommandError> {
-        let output = match print {
-            Some(format) => {
-                let window = session
-                    .active_window()
-                    .ok_or(CommandError::WindowNotFound(session.active))?;
-                self.pane_line(window.active, format)?
-            }
-            None => String::new(),
+    /// Those of [`State::describe_found`], when it is answered at once.
+    fn answer_found(
+        &mut self,
+        client: ClientId,
+        session: SessionId,
+        name: String,
+        starting: Option<PaneId>,
+        print: Option<Format>,
+    ) -> Result<Option<ServerMessage>, CommandError> {
+        let Some(pane) = starting else {
+            return self.describe_found(session, name, print.as_ref()).map(Some);
         };
-        Ok(ServerMessage::SessionCreated {
-            name: session.name.clone(),
-            output,
-        })
+        let reply = StartReply::SessionFound {
+            session,
+            name,
+            print,
+        };
+        self.owe_start_reply(pane, client, reply);
+        Ok(None)
     }
 }

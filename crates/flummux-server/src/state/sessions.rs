@@ -58,6 +58,7 @@ impl State {
                 Window::new(window, self.config.windows.base_index, pane),
             )]
             .into(),
+            first_pane: pane_id,
             active: window,
             last_window: None,
             size,

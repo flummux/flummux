@@ -1,12 +1,13 @@
-//! Pane starts: the reply to a request that created a pane, owed until the
-//! pane's process has started or failed to start. Command-line clients,
-//! `new -d` and agents wait for one, which is sent to them. `new -P` without
-//! `-d` waits for one too: the line shown on the client it attached.
+//! Pane starts: a reply owed until a pane's process has started or failed to
+//! start. Command-line clients that created the pane, `new -d`, `new -A -d`
+//! that found a session still starting, and agents wait for one, which is
+//! sent to them. Several can wait for one start. `new -P` without `-d` waits
+//! for one too: the line shown on the client it attached.
 
 use flummux_protocol::{AgentReply, ServerMessage};
 
 use super::{Awaiting, End, Ticket};
-use crate::command::{Actor, Command, DisplayText, Requester};
+use crate::command::{Actor, Command, CommandError, DisplayText, Requester};
 use crate::format::Format;
 use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::State;
@@ -26,6 +27,19 @@ pub(crate) enum StartReply {
         name: String,
         /// The format of the line to print, expanded for the pane once its
         /// process has started, if one was asked for.
+        print: Option<Format>,
+    },
+    /// `SessionCreated`, for `new -A -d` that found a session whose first
+    /// pane was still starting, or the error the client that created the
+    /// session without attaching gets.
+    SessionFound {
+        /// The session's id.
+        session: SessionId,
+        /// The session's name when it was found.
+        name: String,
+        /// The format of the line to send with it, expanded for the active
+        /// pane once the first pane's process has started, if one was asked
+        /// for.
         print: Option<Format>,
     },
     /// The line of `new -P`, shown on the client if it is attached to the
@@ -83,6 +97,19 @@ impl Start {
                     Ok(()) => state.describe_created(session, self.pane, name, print.as_ref()),
                     Err(message) => ServerMessage::Error { message },
                 };
+                state.send_to(ticket.client, msg);
+            }
+            StartReply::SessionFound {
+                session,
+                name,
+                print,
+            } => {
+                let found = result.and_then(|()| {
+                    state
+                        .describe_found(session, name, print.as_ref())
+                        .map_err(|err| err.to_string())
+                });
+                let msg = found.unwrap_or_else(|message| ServerMessage::Error { message });
                 state.send_to(ticket.client, msg);
             }
             StartReply::SessionShown {
@@ -144,6 +171,39 @@ impl State {
         }
     }
 
+    /// The `SessionCreated` for `session`, which `new -A -d` found under
+    /// `name`: its name now, and the line `print` makes of its active
+    /// window's active pane.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::SessionNotFound`] if the session is gone,
+    /// [`CommandError::WindowNotFound`] if it has no active window, and the
+    /// errors of [`State::pane_line`].
+    pub(crate) fn describe_found(
+        &self,
+        session: SessionId,
+        name: String,
+        print: Option<&Format>,
+    ) -> Result<ServerMessage, CommandError> {
+        let Some(session) = self.sessions.get(&session) else {
+            return Err(CommandError::SessionNotFound(name));
+        };
+        let output = match print {
+            Some(format) => {
+                let window = session
+                    .active_window()
+                    .ok_or(CommandError::WindowNotFound(session.active))?;
+                self.pane_line(window.active, format)?
+            }
+            None => String::new(),
+        };
+        Ok(ServerMessage::SessionCreated {
+            name: session.name.clone(),
+            output,
+        })
+    }
+
     /// Shows `client` the line `print` makes of `pane`, the first pane of
     /// `session`, which `client` created as `name` and whose process has
     /// started. A client no longer attached to `session` is shown nothing.
@@ -190,18 +250,19 @@ impl State {
         }
     }
 
-    /// Records that `client`, a command line, `new -d` or `new -P`, is owed
-    /// `reply` once `pane`'s start settles.
+    /// Records that `client`, a command line, `new -d`, `new -A -d` or
+    /// `new -P`, is owed `reply` once `pane`'s start settles.
     pub(crate) fn owe_start_reply(&mut self, pane: PaneId, client: ClientId, reply: StartReply) {
         let ticket = self.pending.server_ticket(client);
         self.pending.hold(ticket, Box::new(Start { pane, reply }));
     }
 
-    /// Answers the request owed a reply for `pane`'s start, if any: `Ok` once
-    /// its process started, `Err` with why it did not.
-    pub(in crate::state) fn answer_start(&mut self, pane: PaneId, result: Result<(), String>) {
-        if let Some((ticket, start)) = self.pending.take_first(|start: &Start| start.pane == pane) {
-            start.answer(self, ticket, result);
+    /// Answers every request owed a reply for `pane`'s start, in the order
+    /// they arrived: `Ok` once its process started, `Err` with why it did
+    /// not.
+    pub(in crate::state) fn answer_start(&mut self, pane: PaneId, result: &Result<(), String>) {
+        for (ticket, start) in self.pending.take_each(|start: &Start| start.pane == pane) {
+            start.answer(self, ticket, result.clone());
         }
     }
 }

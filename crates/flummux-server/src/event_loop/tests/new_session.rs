@@ -481,3 +481,126 @@ fn a_taken_down_start_warning_is_not_followed_by_the_line() {
     assert_eq!(wire.shown(1).0, None);
     wire.settled();
 }
+
+/// Clients 1 to 3 ask for session `x` in turn, before its process has
+/// started: `new -d -s x`, then `new -A -d -s x` without and with `-P`.
+fn three_ask_for_x() -> Wire {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, printing("x", "#{pane_pid}"));
+    ask(&mut wire, 2, reusing(Some("x"), false));
+    let found = NewSession {
+        reuse: true,
+        ..printing("x", "#{session_id} #{pane_pid}")
+    };
+    ask(&mut wire, 3, found);
+    for n in 1..=3 {
+        assert_eq!(wire.queued(n), [], "client {n} waits for the start");
+    }
+    wire
+}
+
+#[test]
+fn a_session_still_starting_is_answered_for_once_it_has_started() {
+    let mut wire = three_ask_for_x();
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(1), [printed("x", "4242\n")]);
+    assert_eq!(wire.queued(2), [created("x")]);
+    assert_eq!(wire.queued(3), [printed("x", "$1 4242\n")]);
+    wire.settled();
+}
+
+#[test]
+fn a_session_that_cannot_start_fails_for_everyone_who_asked_for_it() {
+    let mut wire = three_ask_for_x();
+    fail_start(&mut wire, PaneId(1));
+    let creator = wire.queued(1);
+    let failed = matches!(&creator[..], [ServerMessage::Error { message }] if message.starts_with("%1 did not start: "));
+    assert!(failed, "{creator:?}");
+    assert_eq!(wire.queued(2), creator);
+    assert_eq!(wire.queued(3), creator);
+    wire.settled();
+}
+
+#[test]
+fn a_session_closed_before_its_start_fails_for_everyone_who_asked_for_it() {
+    let mut wire = three_ask_for_x();
+    wire.command_line(CLI, &["kill-pane", "-t", "%1"]);
+    for n in 1..=3 {
+        let why = "%1 was closed before its process started";
+        assert_eq!(wire.queued(n), [error(why)], "client {n}");
+    }
+    wire.settled();
+}
+
+#[test]
+fn a_client_that_stops_waiting_leaves_the_others_waiting() {
+    let mut wire = three_ask_for_x();
+    let client = ClientId(2);
+    wire.state.handle(StateMsg::ClientGone { client });
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(1), [printed("x", "4242\n")]);
+    assert_eq!(wire.queued(3), [printed("x", "$1 4242\n")]);
+    wire.settled();
+}
+
+#[test]
+fn a_session_whose_only_pane_was_moved_away_is_not_found_at_its_start() {
+    let mut wire = three_ask_for_x();
+    wire.command_line(CLI, &["join-pane", "-d", "-s", "%1", "-t", "%0"]);
+    wire.state.start_queued_panes();
+    for n in [2, 3] {
+        assert_eq!(
+            wire.queued(n),
+            [error("can't find session: x")],
+            "client {n}"
+        );
+    }
+}
+
+#[test]
+fn a_session_an_attached_client_created_is_waited_for_too() {
+    let mut wire = beside("work");
+    let creating = NewSession {
+        name: Some("x".into()),
+        attach: true,
+        ..NewSession::new(SIZE)
+    };
+    ask(&mut wire, 1, creating);
+    ask(&mut wire, 2, reusing(Some("x"), false));
+    assert_eq!(wire.queued(2), [], "waits though nobody is owed the start");
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(2), [created("x")]);
+}
+
+/// Asserts that client 2's `new -A -d -s NAME` is answered at once.
+fn found_at_once(wire: &mut Wire, name: &str, when: &str) {
+    ask(wire, 2, reusing(Some(name), false));
+    assert_eq!(wire.queued(2), [created(name)], "{when}");
+}
+
+#[test]
+fn a_session_whose_first_start_is_over_is_answered_for_at_once() {
+    let config = "[options]\nstatus = \"off\"\nremain-on-exit = \"on\"\n";
+    let mut wire = Wire::connect(config_from(config), INPUT_BACKLOG, CLI);
+    wire.request(1, new_detached("x"));
+    wire.state.handle(process_exit(PaneId(0)));
+    found_at_once(&mut wire, "x", "dead before its start was reported");
+    wire.state.start_queued_panes();
+    wire.request(CLI, command(&["respawn-pane", "-t", "%0"], None));
+    found_at_once(&mut wire, "x", "a dead first pane starting again");
+    wire.state.start_queued_panes();
+    wire.request(CLI, command(&["respawn-pane", "-k", "-t", "%0"], None));
+    found_at_once(&mut wire, "x", "a respawn waiting for the old process");
+}
+
+#[test]
+fn a_start_that_is_not_the_first_panes_is_not_waited_for() {
+    let mut wire = beside("work");
+    wire.request(CLI, command(&["split-window"], Some(0)));
+    found_at_once(&mut wire, "work", "a split is starting");
+
+    let mut wire = beside("work");
+    wire.request(1, new_detached("x"));
+    move_first_pane_out(&mut wire);
+    found_at_once(&mut wire, "x", "its first pane is in another session");
+}
