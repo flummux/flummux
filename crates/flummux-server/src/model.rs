@@ -806,7 +806,8 @@ pub(crate) struct ClientEntry {
     pub(crate) agent: Option<AgentSeat>,
     /// When it was last used, by any input from it or by attaching, in the
     /// state's count of uses: the attached client with the highest is the
-    /// one a confirmation prompt asks.
+    /// one a confirmation prompt asks, and of those attached to a session
+    /// the one with the highest is the one a command line acts on.
     pub(crate) touched: u64,
 }
 

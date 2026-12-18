@@ -157,10 +157,21 @@ impl State {
         ids
     }
 
-    /// The client attached to `session` that connected last, which is the one
-    /// a command line acts on.
+    /// The client a command line acts on: of those attached to `session`, the
+    /// one used most recently.
     pub(crate) fn latest_client_of(&self, session: SessionId) -> Option<ClientId> {
-        self.clients_attached_to(session).pop()
+        self.latest_client(|attached| attached == session)
+    }
+
+    /// The attached client used most recently, among those whose session
+    /// `wanted` accepts: the one with the latest use stamp, the higher id on
+    /// a tie.
+    pub(super) fn latest_client(&self, wanted: impl Fn(SessionId) -> bool) -> Option<ClientId> {
+        self.clients
+            .iter()
+            .filter(|(_, entry)| entry.attached.is_some_and(&wanted))
+            .max_by_key(|(id, entry)| (entry.touched, **id))
+            .map(|(id, _)| *id)
     }
 
     /// Where a command aimed at `pane` runs: its window, and the session that
