@@ -608,6 +608,8 @@ first): a lone digit selects that pane through
 the dispatch, and any key takes them down and does nothing else.
 They take one key, whole, the prefix included, so a chord typed at them closes
 them with its prefix and its second key is typed.
+Numbers put up again count as new ones: the rest of a key begun at the old
+numbers is swallowed, as it is when a box takes another's place.
 
 `choose-tree`'s tree is a fourth kind of box, and the one box whose opening is
 a `Command` (`Command::ChooseTree`, kind `client.message`). It fills the

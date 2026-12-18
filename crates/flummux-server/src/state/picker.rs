@@ -35,7 +35,9 @@ impl State {
         let window = self.focus(client).map(|focus| focus.window);
         let until = self.config.picker.time.map(|time| self.clock.now() + time);
         self.show_on_client(client, |entry| {
-            entry.picker = window.map(|window| Picker { window, until });
+            entry.pickers_shown += 1;
+            let nth = entry.pickers_shown;
+            entry.picker = window.map(|window| Picker { window, until, nth });
         })
     }
 
@@ -215,6 +217,23 @@ mod tests {
         assert!(!numbers_up(&h));
         assert_eq!(windows(&h), 1, "the prefix only closed the numbers");
         assert_eq!(h.typed(0), [b"c".to_vec()]);
+    }
+
+    #[test]
+    fn a_character_begun_at_numbers_since_put_up_again_never_closes_the_new_numbers() {
+        for expired in [false, true] {
+            let (mut h, _rx) = numbered("[options]\nescape-time = 2000\n");
+            h.input(1, b"\xc3");
+            if expired {
+                h.clock.advance(Duration::from_secs(1));
+                h.state.on_deadline();
+                assert!(!numbers_up(&h));
+            }
+            show_numbers(&mut h);
+            h.input(1, b"\xa9");
+            assert!(numbers_up(&h), "expired: {expired}");
+            assert_eq!(h.typed(0), Vec::<Vec<u8>>::new(), "expired: {expired}");
+        }
     }
 
     #[test]

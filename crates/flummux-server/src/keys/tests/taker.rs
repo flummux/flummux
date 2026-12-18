@@ -72,7 +72,7 @@ fn a_key_after_a_repeat_under_a_tree_is_a_key() {
 
 #[test]
 fn the_numbers_are_given_the_prefix_as_a_key() {
-    let mut d = under(Taker::Numbers);
+    let mut d = under(Taker::Numbers { nth: 1 });
     assert_eq!(d.feed(b"\x02", t0(), &table()), [root_key("C-b")]);
     assert!(!d.take_prefix_press());
 }
@@ -150,7 +150,7 @@ fn a_bracket_begun_by_bytes_the_pane_was_given_is_held_once_something_covers_it(
     ] {
         let mut d = PrefixDecoder::default();
         assert_eq!(d.feed(b"\x1b", t0(), &table()), [forward(b"\x1b")]);
-        d.set_taker(Taker::Numbers);
+        d.set_taker(Taker::Numbers { nth: 1 });
         let mut given = d.feed(rest, t0(), &table());
         given.extend(d.expire(ms(10), &table()));
         assert_eq!(given, [expected]);
@@ -194,7 +194,7 @@ fn a_key_whose_taker_is_gone_is_swallowed_to_its_end() {
     );
     assert_eq!(across(PROMPT, b"\x1b[1", NEXT, b";5Ax"), [root_key("x")]);
     assert_eq!(
-        across(Taker::Numbers, b"\x1b", Taker::Pane, b"[Ax"),
+        across(Taker::Numbers { nth: 1 }, b"\x1b", Taker::Pane, b"[Ax"),
         [forward(b"x")]
     );
     assert_eq!(
@@ -248,7 +248,7 @@ fn a_prefix_handed_on_belongs_to_what_takes_the_keys_next() {
 fn a_key_begun_after_the_prefix_belongs_to_what_took_the_keys_when_it_began() {
     let mut d = under(Taker::Pane);
     assert_eq!(d.feed(b"\x02", t0(), &table()), []);
-    d.set_taker(Taker::Numbers);
+    d.set_taker(Taker::Numbers { nth: 1 });
     assert_eq!(d.feed(b"\x1b[", t0(), &table()), []);
     d.set_taker(Taker::Pane);
     assert_eq!(d.feed(b"A", t0(), &table()), []);

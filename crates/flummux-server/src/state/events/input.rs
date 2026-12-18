@@ -110,8 +110,8 @@ impl State {
         if let Some(taker) = boxed {
             return taker;
         }
-        if self.picker_on_show(client).is_some() {
-            return Taker::Numbers;
+        if let Some(picker) = self.picker_on_show(client) {
+            return Taker::Numbers { nth: picker.nth };
         }
         let closes = self
             .focus(client)

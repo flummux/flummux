@@ -11,7 +11,10 @@ pub(crate) enum Taker {
     /// The bindings, then a dead pane that any key typed into it closes.
     ClosingPane,
     /// The pane numbers, which take one key of any kind.
-    Numbers,
+    Numbers {
+        /// Which numbers: the `nth` put on the client's screen.
+        nth: u64,
+    },
     /// A floating box.
     Box {
         /// Which box: the `nth` shown to the client.
@@ -38,7 +41,7 @@ impl Taker {
     pub(super) fn gives_keys(self) -> bool {
         match self {
             Self::Pane | Self::ClosingPane => false,
-            Self::Numbers => true,
+            Self::Numbers { .. } => true,
             Self::Box { kind, .. } => kind != BoxKind::Asks,
         }
     }
@@ -58,7 +61,7 @@ impl Taker {
 
     /// Whether the prefix is a key like any other.
     pub(super) fn takes_prefix(self) -> bool {
-        self == Self::Numbers
+        matches!(self, Self::Numbers { .. })
     }
 
     /// Whether it is on the client's screen over the pane, so that what it
@@ -66,7 +69,7 @@ impl Taker {
     /// is its own: if it goes before the key ends, the rest of the key is
     /// swallowed.
     pub(crate) fn covers_pane(self) -> bool {
-        matches!(self, Self::Numbers | Self::Box { .. })
+        matches!(self, Self::Numbers { .. } | Self::Box { .. })
     }
 
     /// Whether it takes a chord typed after the prefix, so that a prefix
@@ -75,7 +78,7 @@ impl Taker {
     pub(super) fn takes_chords(self) -> bool {
         matches!(
             self,
-            Self::Numbers
+            Self::Numbers { .. }
                 | Self::Box {
                     kind: BoxKind::Every | BoxKind::Asks,
                     ..
