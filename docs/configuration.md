@@ -2055,12 +2055,17 @@ a target, else creates it. The server decides in one step, so launchers that
 race get one session. Without `-s` it is the most recently used session.
 `COMMAND` is ignored for an existing session. With `-d` an existing session is
 left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
-stdout with `-d`, for a session found by `-A` too; without `-d` on the bottom
-row of the client, for a created session only, unless a warning is there. `-F`
-needs `-P`. A format that does not parse creates nothing. One that passes a
-bound as it expands (see [Formats](#formats)) fails after the session is there:
-with `-d`, `new` exits 1 and the session stays; without it, the client attaches
-and the error is on the bottom row. `new` without `-d` and `attach` are
+stdout with `-d`, for a session found by `-A` too; without `-d` on the client,
+as `display-message` shows it (on the bottom row, or in a box when too wide),
+for a created session only, unless a warning is there. With `-d` the line of a
+created session is made once its first process has started; without `-d` it is
+made before, so `#{pane_pid}` is empty in it, as it is for a session found
+while its first process is still starting and for a process that exited before
+its start was reported. `-F` needs `-P`. A format that does not parse creates
+nothing. One that passes a bound as it expands (see [Formats](#formats)) fails
+after the session is there: with `-d`, `new` exits 1 and the session stays;
+without it, the client attaches and the error is shown as the line would be.
+`new` without `-d` and `attach` are
 refused inside a pane, and `new -d` there uses the default server unless `-L`
 names another.
 
