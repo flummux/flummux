@@ -1305,6 +1305,10 @@ killing a session.
   pass `session.kill` three times, each for a reason. Turning it on is checked
   because the end comes later, when no one is watching. Taking a client off such
   a session, whichever client it is, is checked because it can be the last one.
+  Showing a client the session it is already on takes it off nothing, as in
+  tmux, so it is not. A person's yes to that covers no `session.kill`: if the
+  client is on another such session by then, the move is judged as a kill they
+  were not asked about.
   And the actor who turned it on is judged again when it fires: otherwise an
   agent could turn it on in its own session, wait for a person to open a pane
   there, and end that pane when they detach, and a stricter policy after a

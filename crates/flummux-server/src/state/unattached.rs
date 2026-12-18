@@ -2,7 +2,7 @@
 
 use super::State;
 use crate::command::Command;
-use crate::model::SessionId;
+use crate::model::{ClientId, SessionId};
 use crate::policy::PaneOwner;
 use crate::session_options::turns_on_destroy_unattached;
 
@@ -48,7 +48,9 @@ impl State {
     /// unattached: one it turns `destroy-unattached` on for, or one with the
     /// option on that it takes a client off. Ending it is what `kill-session`
     /// does, so it is judged as `session.kill` too, however many clients show
-    /// the session.
+    /// the session. Showing a client the session it is already on takes it
+    /// off nothing, but a target that names no session is judged like a move
+    /// away.
     pub(super) fn ended_owner(&self, cmd: &Command) -> Option<PaneOwner> {
         let session = match cmd {
             Command::SetOption {
@@ -56,14 +58,27 @@ impl State {
                 name,
                 value,
             } if turns_on_destroy_unattached(name, value.as_deref()) => *session,
-            Command::DetachClient { client, .. } | Command::AttachClient { client, .. } => {
-                let shown = self.clients.get(client)?.attached?;
-                let options = &self.sessions.get(&shown)?.options;
-                options.destroy_unattached().map(|_| shown)?
+            Command::DetachClient { client, .. } => self.ephemeral_shown_by(*client)?,
+            Command::AttachClient { client, target } => {
+                let shown = self.ephemeral_shown_by(*client)?;
+                if self
+                    .find_session(target.clone())
+                    .is_ok_and(|to| to == shown)
+                {
+                    return None;
+                }
+                shown
             }
             _ => return None,
         };
         Some(self.session_owner(session))
+    }
+
+    /// The session `client` shows, if `destroy-unattached` is on for it.
+    fn ephemeral_shown_by(&self, client: ClientId) -> Option<SessionId> {
+        let shown = self.clients.get(&client)?.attached?;
+        let options = &self.sessions.get(&shown)?.options;
+        options.destroy_unattached().map(|_| shown)
     }
 }
 
@@ -76,7 +91,7 @@ mod tests {
         Command, Harness, P0, Policy, agent, asked, assert_start_answered, denied_kind, drain,
         human, set_option,
     };
-    use crate::command::{Actor, Axis, CommandKind, Outcome};
+    use crate::command::{Actor, Ask, Axis, CommandKind, Outcome};
     use crate::model::{ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::state::authorize::Confirmed;
@@ -192,6 +207,11 @@ mod tests {
         }
     }
 
+    /// The yes of the person at client 1 to `ask`, which agent 7 made.
+    fn yes_to(ask: Ask) -> Confirmed {
+        Confirmed::new(agent(7), vec![ask.command], ask.kinds, ClientId(1))
+    }
+
     #[test]
     fn a_confirmed_setting_is_the_persons() {
         let mut h = Harness::an_agents_session_beside_a_persons();
@@ -202,8 +222,7 @@ mod tests {
             ask.kinds,
             [CommandKind::SetOption, CommandKind::KillSession]
         );
-        let confirmed = Confirmed::new(agent(7), vec![ask.command], ask.kinds, ClientId(1));
-        h.state.dispatch_confirmed(confirmed).unwrap();
+        h.state.dispatch_confirmed(yes_to(ask)).unwrap();
         assert_eq!(set_by(&h, 0), Some(human(1)));
     }
 
@@ -448,5 +467,85 @@ mod tests {
         person_splits_the_agents(&mut h);
         h.detach(2);
         assert!(alive(&h, 1));
+    }
+
+    /// Client 1 on the person's `$0` (`a`) and client 2 on agent 7's `$1`
+    /// (`b`), with `destroy-unattached` turned on by a person for both.
+    fn both_ephemeral() -> Harness {
+        let mut h = Harness::an_agents_session_beside_a_persons();
+        h.client(2, 80, 24);
+        h.attach(2, Some("$1")).unwrap();
+        for session in [0, 1] {
+            let on = destroy_unattached(session, Some("on"));
+            h.run(human(1), on).unwrap();
+        }
+        h
+    }
+
+    /// Shows the session `target` on client 1.
+    fn show_on_client_1(target: Option<&str>) -> Command {
+        Command::AttachClient {
+            client: ClientId(1),
+            target: target.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn showing_a_client_the_session_it_is_on_is_no_kill() {
+        let kill = Some(CommandKind::KillSession);
+        for (used_last, target, denied) in [
+            (2, Some("a"), None),
+            (2, Some("=a"), None),
+            (2, Some("$0"), None),
+            (1, None, None),
+            (2, None, kill),
+            (1, Some("b"), kill),
+            (1, Some("gone"), kill),
+        ] {
+            let mut h = both_ephemeral();
+            let shown = if used_last == 1 { "a" } else { "b" };
+            h.attach(used_last, Some(shown)).unwrap();
+            allow(&mut h, &[CommandKind::AttachClient]);
+            let result = h.run(agent(7), show_on_client_1(target));
+            let row = format!("{target:?}, {shown} used last: {result:?}");
+            assert_eq!(denied_kind(&result), denied, "{row}");
+            assert_eq!(result.is_ok(), denied.is_none(), "{row}");
+            assert_eq!((alive(&h, 0), alive(&h, 1)), (true, true), "{row}");
+            assert_eq!(attached(&h, 1), Some(SessionId(0)), "{row}");
+        }
+    }
+
+    /// [`both_ephemeral`] under a policy that asks, and the ask agent 7 gets
+    /// for showing client 1 the session `a` it is on.
+    fn asking_to_stay() -> (Harness, Ask) {
+        let mut h = both_ephemeral();
+        let request = "[agents]\nrequest = [\"client.attach\", \"session.kill\"]";
+        h.state.config.policy = config_from(request).policy;
+        let ask = asked(h.run(agent(7), show_on_client_1(Some("a"))));
+        (h, ask)
+    }
+
+    #[test]
+    fn a_confirmed_stay_asks_about_the_attach_alone_and_ends_nothing() {
+        let (mut h, ask) = asking_to_stay();
+        assert_eq!(ask.kinds, [CommandKind::AttachClient]);
+        h.state.dispatch_confirmed(yes_to(ask)).unwrap();
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (true, true));
+        assert_eq!(attached(&h, 1), Some(SessionId(0)));
+    }
+
+    #[test]
+    fn a_confirmed_stay_takes_no_client_off_a_session_it_moved_to() {
+        let (mut h, ask) = asking_to_stay();
+        h.client(3, 80, 24);
+        h.attach(3, Some("a")).unwrap();
+        h.attach(1, Some("b")).unwrap();
+        h.detach(2);
+        let err = h.state.dispatch_confirmed(yes_to(ask)).unwrap_err();
+        let changed = "session.kill denied: the action changed while it waited for the \
+                       user's confirmation";
+        assert_eq!(err.to_string(), changed);
+        assert_eq!((alive(&h, 0), alive(&h, 1)), (true, true));
+        assert_eq!(attached(&h, 1), Some(SessionId(1)));
     }
 }

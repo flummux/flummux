@@ -1520,7 +1520,8 @@ detached when they start, so they would all end at once.
 - **Before anyone can attach.** `new -d` followed by `set-option …
   destroy-unattached on` ends the session before anyone can attach to it.
 - **Agents.** An agent's `on` is also checked as `session.kill`, and so is an
-  agent's detaching or moving a client of such a session. When the session
+  agent's detaching a client of such a session or moving one to another
+  session. When the session
   would end, the agent's setting is checked again, and the session stays if
   the answer is not a plain yes. A setting you made, or confirmed, is yours:
   nobody can be asked once the last client has left.

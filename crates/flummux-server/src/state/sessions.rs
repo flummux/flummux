@@ -131,7 +131,8 @@ impl State {
         Ok(Outcome::Attached { session, name })
     }
 
-    fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
+    /// The session `target` names, or the one used last when it is `None`.
+    pub(super) fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
         if self.sessions.is_empty() {
             return Err(CommandError::NoSessions);
         }
