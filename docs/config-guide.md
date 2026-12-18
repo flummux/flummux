@@ -815,7 +815,9 @@ These are deliberately not built yet.
 - `set-option` sets the user options and `destroy-unattached` of one session
   only: no `-g` (use `[user-options]`), no option of `[options]`, and no
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
-- A command line that acts on a client fails with `no client attached` when its session has none, where tmux takes a client of another session.
+- `switch-client -t`, `display-message` without `-p`, `display-panes` and
+  `choose-tree` from the command line fail with `no client attached` when the
+  session has no client, where tmux takes a client of another session.
 - `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
   `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).
