@@ -138,8 +138,8 @@ pub(crate) struct PrefixDecoder {
     activity: Activity,
     /// What takes the keys.
     taker: Taker,
-    /// What took the keys when the key being decoded began, or the prefix
-    /// before it was pressed, unless [`PrefixDecoder::hand_on`] gave the key
+    /// What took the keys when the key being decoded began, or, while the
+    /// key after the prefix is awaited, when the prefix was pressed, unless [`PrefixDecoder::hand_on`] gave the key
     /// to what took them next. The key is its own: if it goes before the key
     /// ends, the rest of the key is swallowed.
     begun: Taker,
@@ -936,12 +936,14 @@ impl PrefixDecoder {
 
     /// A byte typed where a key of `self.table` is due. The prefix always
     /// wins in a key table other than the prefix table, as in tmux, unless
-    /// what takes the keys takes it too.
+    /// what takes the keys takes it too. The key begun here belongs to what
+    /// takes the keys now, whatever took them when the prefix was pressed.
     fn after_prefix(&mut self, byte: u8, out: &mut Output<'_>) {
         if self.table != TableId::PREFIX && self.presses_prefix(byte, out) {
             self.press_prefix();
             return;
         }
+        self.begun = self.taker;
         if byte == ESC {
             self.pending = Some(Pending::Key(self.table));
         }

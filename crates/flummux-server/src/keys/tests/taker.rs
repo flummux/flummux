@@ -243,3 +243,13 @@ fn a_prefix_handed_on_belongs_to_what_takes_the_keys_next() {
     d.set_taker(Taker::Pane);
     assert_eq!(d.feed(b"c", t0(), &table()), [forward(b"c")]);
 }
+
+#[test]
+fn a_key_begun_after_the_prefix_belongs_to_what_took_the_keys_when_it_began() {
+    let mut d = under(Taker::Pane);
+    assert_eq!(d.feed(b"\x02", t0(), &table()), []);
+    d.set_taker(Taker::Numbers);
+    assert_eq!(d.feed(b"\x1b[", t0(), &table()), []);
+    d.set_taker(Taker::Pane);
+    assert_eq!(d.feed(b"A", t0(), &table()), []);
+}
