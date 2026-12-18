@@ -83,7 +83,12 @@ impl State {
             return Ok(reply(outcome));
         };
         if !asked.attach {
-            self.owe_start_reply(pane, client, StartReply::SessionCreated { name, print });
+            let reply = StartReply::SessionCreated {
+                session,
+                name,
+                print,
+            };
+            self.owe_start_reply(pane, client, reply);
             return Ok(None);
         }
         self.attach_and_show(client, session.to_string(), size, pane, print)

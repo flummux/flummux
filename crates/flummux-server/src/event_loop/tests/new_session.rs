@@ -317,3 +317,13 @@ fn a_line_that_passes_a_bound_still_attaches() {
         .any(|msg| matches!(msg, ServerMessage::Frame(update) if update.runs.iter().any(says)));
     assert!(shown, "{told:?}");
 }
+
+#[test]
+fn a_first_pane_moved_away_before_its_start_is_not_printed_as_another_session() {
+    let mut wire = beside("work");
+    ask(&mut wire, 2, printing("x", "#{session_id} #{session_name}"));
+    wire.command_line(CLI, &["join-pane", "-s", "%1", "-t", "%0"]);
+    wire.state.start_queued_panes();
+    let why = "session x was created, but not printed: %1 left it before its process started";
+    assert_eq!(wire.queued(2), [error(why)]);
+}

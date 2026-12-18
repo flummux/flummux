@@ -7,7 +7,7 @@ use flummux_protocol::{AgentReply, ServerMessage};
 use super::{Awaiting, End, Ticket};
 use crate::command::Requester;
 use crate::format::Format;
-use crate::model::{ClientId, PaneId};
+use crate::model::{ClientId, PaneId, SessionId};
 use crate::state::State;
 
 /// The reply a client is owed once a pane's start settles.
@@ -18,6 +18,8 @@ pub(crate) enum StartReply {
     /// `SessionCreated` with this name, for `new -d`, whose session's first
     /// pane it is.
     SessionCreated {
+        /// The session's id.
+        session: SessionId,
         /// The session's name.
         name: String,
         /// The format of the line to print, expanded for the pane once its
@@ -58,9 +60,13 @@ impl Start {
                 let result = result.map(|()| String::new());
                 state.report(Some(Requester::Cli(ticket.client)), result);
             }
-            StartReply::SessionCreated { name, print } => {
+            StartReply::SessionCreated {
+                session,
+                name,
+                print,
+            } => {
                 let msg = match result {
-                    Ok(()) => state.describe_created(self.pane, name, print.as_ref()),
+                    Ok(()) => state.describe_created(session, self.pane, name, print.as_ref()),
                     Err(message) => ServerMessage::Error { message },
                 };
                 state.send_to(ticket.client, msg);
@@ -88,16 +94,25 @@ impl Awaiting for Start {
 }
 
 impl State {
-    /// What `new -d` is told of the session `name`, whose first pane, `pane`,
-    /// has started: `SessionCreated` with the line `print` makes of the pane,
-    /// or an `Error` that says the session is there when no line can be made.
+    /// What `new -d` is told of `session`, named `name`, whose first pane,
+    /// `pane`, has started: `SessionCreated` with the line `print` makes of
+    /// the pane, or an `Error` that says the session was created when no line
+    /// can be made, as when the pane has left the session: the line would
+    /// describe another one.
     fn describe_created(
         &self,
+        session: SessionId,
         pane: PaneId,
         name: String,
         print: Option<&Format>,
     ) -> ServerMessage {
-        match print.map(|format| self.pane_line(pane, format)).transpose() {
+        let line = |format| match self.locate(pane) {
+            Some(loc) if loc.session != session => {
+                Err(format!("{pane} left it before its process started"))
+            }
+            _ => self.pane_line(pane, format).map_err(|err| err.to_string()),
+        };
+        match print.map(line).transpose() {
             Ok(line) => ServerMessage::SessionCreated {
                 name,
                 output: line.unwrap_or_default(),
