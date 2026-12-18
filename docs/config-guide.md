@@ -725,16 +725,20 @@ row=$(flummux list-sessions -F '#{session_id} #{session_name}' |
 flummux switch-client -t "${row%% *}"
 ```
 
-To let the picker take a new name too, have `fzf` print what you typed, which
-is the last line when nothing matches, and create the session if it is
-missing. The name is empty when you leave `fzf` with Escape:
+To let the picker take a new name too, have `fzf` print what you typed on its
+first line, above the entry you chose, and create the session when nothing
+matched. The name goes to `new` as you typed it, and the picker passes on the
+id that `new -P` prints. Both lines are empty when you leave `fzf` with Escape:
 
 ```sh
 #!/bin/sh
-name=$(flummux list-sessions -F '#{session_name}' | fzf --print-query | tail -n 1) &&
-[ -n "$name" ] &&
-flummux new -A -d -s "$name" &&
-flummux switch-client -t "=$name"
+out=$(flummux list-sessions -F '#{session_id} #{session_name}' |
+  fzf --with-nth 2.. --print-query)
+name=$(printf '%s\n' "$out" | sed -n 1p)
+id=$(printf '%s\n' "$out" | sed -n 2p | cut -d ' ' -f 1)
+[ -n "$id" ] || [ -z "$name" ] ||
+  id=$(flummux new -A -d -P -F '#{session_id}' -s "$name")
+[ -n "$id" ] && flummux switch-client -t "$id"
 ```
 
 `new` uses the default server, so on a `-L` server it needs `-L` too.
