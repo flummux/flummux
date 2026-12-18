@@ -286,7 +286,7 @@ fn exit_code(outcome: &AttachOutcome) -> ExitCode {
         | AttachOutcome::Terminated
         | AttachOutcome::LostTty => ExitCode::FAILURE,
         AttachOutcome::Detached { .. }
-        | AttachOutcome::SessionExited { .. }
+        | AttachOutcome::SessionExited
         | AttachOutcome::ServerExiting => ExitCode::SUCCESS,
     }
 }
@@ -347,7 +347,6 @@ mod tests {
     #[test]
     fn a_session_that_failed_exits_non_zero() {
         let failed = AttachOutcome::SessionFailed {
-            session: "0".into(),
             message: "%0 did not start".into(),
         };
         assert_eq!(

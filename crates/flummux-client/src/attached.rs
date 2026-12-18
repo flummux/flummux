@@ -39,19 +39,14 @@ pub enum AttachTarget {
 pub enum AttachOutcome {
     /// The user detached.
     Detached {
-        /// The session left behind.
+        /// The session the client was in when it detached, by its name then.
         session: String,
     },
     /// The session's last pane exited.
-    SessionExited {
-        /// The session that ended.
-        session: String,
-    },
+    SessionExited,
     /// The session ended, and the server's last word before ending it was
     /// the error `message` (a pane that could not start).
     SessionFailed {
-        /// The session that ended.
-        session: String,
         /// The error the server reported just before the session ended.
         message: String,
     },
@@ -69,8 +64,8 @@ impl fmt::Display for AttachOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AttachOutcome::Detached { session } => write!(f, "[detached (from session {session})]"),
-            AttachOutcome::SessionExited { .. } => f.write_str("[exited]"),
-            AttachOutcome::SessionFailed { message, .. } => write!(f, "[exited: {message}]"),
+            AttachOutcome::SessionExited => f.write_str("[exited]"),
+            AttachOutcome::SessionFailed { message } => write!(f, "[exited: {message}]"),
             AttachOutcome::ServerExiting => f.write_str("[server exited]"),
             AttachOutcome::LostServer => f.write_str("[lost server]"),
             AttachOutcome::Terminated => f.write_str("[terminated]"),
@@ -233,7 +228,6 @@ async fn send<W: AsyncWrite + Unpin>(
 /// right after an error is reported with that error.
 fn handle_server(
     msg: ServerMessage,
-    session: &str,
     renderer: &Renderer,
     last_error: &mut Option<String>,
 ) -> Option<AttachOutcome> {
@@ -241,12 +235,11 @@ fn handle_server(
     match msg {
         ServerMessage::Frame(frame) => renderer.frame(frame),
         ServerMessage::Detached { reason } => {
-            let session = session.to_owned();
             return Some(match reason {
-                DetachReason::Requested => AttachOutcome::Detached { session },
+                DetachReason::Requested { session } => AttachOutcome::Detached { session },
                 DetachReason::SessionExited => match error {
-                    Some(message) => AttachOutcome::SessionFailed { session, message },
-                    None => AttachOutcome::SessionExited { session },
+                    Some(message) => AttachOutcome::SessionFailed { message },
+                    None => AttachOutcome::SessionExited,
                 },
                 DetachReason::ServerExiting => AttachOutcome::ServerExiting,
             });
@@ -273,11 +266,12 @@ fn handle_server(
     None
 }
 
-/// Waits for the server to confirm the attachment and returns the session name.
-async fn await_attached(reader: &mut ServerReader) -> Result<Option<String>, ClientError> {
+/// Waits for the server to confirm the attachment; `false` means it went away
+/// first.
+async fn await_attached(reader: &mut ServerReader) -> Result<bool, ClientError> {
     match reader.next().await? {
-        None => Ok(None),
-        Some(ServerMessage::Attached { name }) => Ok(Some(name)),
+        None => Ok(false),
+        Some(ServerMessage::Attached { .. }) => Ok(true),
         Some(ServerMessage::Error { message }) => Err(ClientError::Server(message)),
         Some(other) => Err(ClientError::Server(format!(
             "unexpected reply to the attach request: {other:?}"
@@ -371,13 +365,13 @@ where
     W: AsyncWrite + Unpin,
     I: AsyncRead + Unpin,
 {
-    let session = tokio::select! {
-        reply = await_attached(&mut reader) => match reply? {
-            Some(session) => session,
-            None => return Ok(AttachOutcome::LostServer),
-        },
+    let attached = tokio::select! {
+        attached = await_attached(&mut reader) => attached?,
         () = renderer.stopped_painting() => return Err(terminal_failed(renderer)),
     };
+    if !attached {
+        return Ok(AttachOutcome::LostServer);
+    }
     let mut last_error = None;
     let mut buf = [0u8; 4096];
     let mut input_open = true;
@@ -387,7 +381,7 @@ where
             msg = reader.next() => match msg? {
                 None => return Ok(AttachOutcome::LostServer),
                 Some(msg) => {
-                    if let Some(outcome) = handle_server(msg, &session, renderer, &mut last_error) {
+                    if let Some(outcome) = handle_server(msg, renderer, &mut last_error) {
                         return Ok(outcome);
                     }
                     continue;
@@ -987,8 +981,14 @@ mod tests {
     }
 
     fn detach() -> ServerMessage {
+        detach_from("0")
+    }
+
+    fn detach_from(session: &str) -> ServerMessage {
         ServerMessage::Detached {
-            reason: DetachReason::Requested,
+            reason: DetachReason::Requested {
+                session: session.into(),
+            },
         }
     }
 
@@ -1054,14 +1054,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_exit_line_names_the_session_the_server_gives() {
+        let run = drive_script(vec![attached(), detach_from("there")]).await;
+        let line = "[detached (from session there)]\r\n";
+        assert!(run.out.ends_with(line), "{:?}", run.out);
+    }
+
+    #[tokio::test]
     async fn session_exit_and_server_exit_are_distinguished() {
         for (reason, expected) in [
-            (
-                DetachReason::SessionExited,
-                AttachOutcome::SessionExited {
-                    session: "0".into(),
-                },
-            ),
+            (DetachReason::SessionExited, AttachOutcome::SessionExited),
             (DetachReason::ServerExiting, AttachOutcome::ServerExiting),
         ] {
             let run = drive_script(vec![attached(), ServerMessage::Detached { reason }]).await;
@@ -1108,7 +1110,7 @@ mod tests {
         let run = drive_script(vec![attached(), error, exit]).await;
         assert!(matches!(
             run.result,
-            Ok(AttachOutcome::SessionFailed { ref message, .. })
+            Ok(AttachOutcome::SessionFailed { ref message })
                 if message == "%0 did not start: no such file"
         ));
         assert!(
@@ -1128,10 +1130,7 @@ mod tests {
             reason: DetachReason::SessionExited,
         };
         let run = drive_script(vec![attached(), error, hi_frame(), exit]).await;
-        assert!(matches!(
-            run.result,
-            Ok(AttachOutcome::SessionExited { .. })
-        ));
+        assert!(matches!(run.result, Ok(AttachOutcome::SessionExited)));
     }
 
     #[tokio::test]
@@ -1216,12 +1215,7 @@ mod tests {
             }),
             "[detached (from session work)]"
         );
-        assert_eq!(
-            shown(AttachOutcome::SessionExited {
-                session: "x".into()
-            }),
-            "[exited]"
-        );
+        assert_eq!(shown(AttachOutcome::SessionExited), "[exited]");
         assert_eq!(shown(AttachOutcome::ServerExiting), "[server exited]");
         assert_eq!(shown(AttachOutcome::LostServer), "[lost server]");
         assert_eq!(shown(AttachOutcome::Terminated), "[terminated]");

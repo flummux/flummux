@@ -158,7 +158,7 @@ impl Wire {
         self.state.render_dirty();
         let told = self.queued(n);
         let detached = told.iter().find_map(|msg| match msg {
-            ServerMessage::Detached { reason } => Some(*reason),
+            ServerMessage::Detached { reason } => Some(reason.clone()),
             _ => None,
         });
         let bottom = told.into_iter().rev().find_map(|msg| match msg {
@@ -168,6 +168,18 @@ impl Wire {
             _ => None,
         });
         (bottom, detached)
+    }
+
+    /// Asserts that each of `clients` was told it detached on request from
+    /// the session named `session`.
+    #[track_caller]
+    pub(super) fn assert_detached_from(&mut self, session: &str, clients: &[u64]) {
+        let requested = Some(DetachReason::Requested {
+            session: session.into(),
+        });
+        for &n in clients {
+            assert_eq!(self.shown(n).1, requested, "client {n}");
+        }
     }
 
     /// Runs the waits' matchers on this thread, as the event loop would off

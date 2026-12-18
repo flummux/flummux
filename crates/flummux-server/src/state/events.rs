@@ -208,18 +208,18 @@ impl State {
     /// why first. Dropping its panes hangs up their processes.
     pub(super) fn end_session(&mut self, session: SessionId) {
         // `remove_session` forgets the attachments, so notify before it.
-        self.notify_detached(Some(session), DetachReason::SessionExited);
+        self.notify_detached(Some(session), &DetachReason::SessionExited);
         self.remove_session(session);
     }
 
     /// Tells every attached client the server is going away.
     pub(crate) fn notify_shutdown(&mut self) {
-        self.notify_detached(None, DetachReason::ServerExiting);
+        self.notify_detached(None, &DetachReason::ServerExiting);
     }
 
     /// Sends `Detached { reason }` to the clients attached to `session`, or
     /// to every attached client when `session` is `None`.
-    fn notify_detached(&mut self, session: Option<SessionId>, reason: DetachReason) {
+    fn notify_detached(&mut self, session: Option<SessionId>, reason: &DetachReason) {
         let attached: Vec<ClientId> = self
             .clients
             .iter()
@@ -227,7 +227,7 @@ impl State {
             .map(|(&id, _)| id)
             .collect();
         for id in attached {
-            self.send_detached(id, reason);
+            self.send_detached(id, reason.clone());
         }
     }
 

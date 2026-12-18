@@ -388,7 +388,9 @@ mod tests {
         let (mut h, mut rx) = on_a(&[Some("on")]);
         h.detach(1);
         let told = drain(&mut rx);
-        let requested = detached(DetachReason::Requested);
+        let requested = detached(DetachReason::Requested {
+            session: "a".into(),
+        });
         assert_eq!(told.iter().filter(|msg| **msg == requested).count(), 1);
         assert!(!told.contains(&detached(DetachReason::SessionExited)));
 

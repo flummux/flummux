@@ -930,9 +930,7 @@ fn display_message_under_request_asks_once_for_every_client() {
 /// clients of [`with_two_clients`] were told they detached on request.
 fn assert_detached_both(s: &mut Scene) {
     assert_eq!(s.replies(AGENT), [done(1)]);
-    let requested = Some(DetachReason::Requested);
-    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
-    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+    s.wire.assert_detached_from("w", &[PERSON, OTHER]);
 }
 
 #[test]

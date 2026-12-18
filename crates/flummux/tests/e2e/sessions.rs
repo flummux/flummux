@@ -174,9 +174,11 @@ async fn switch_client_in_a_pane_moves_the_client_watching_it() {
         .script_ok(&["list-sessions", "-F", "#{session_name} #{session_attached}"])
         .await;
     assert_eq!(attached, "here 0\nthere 1\n");
+    h.script_ok(&["rename-session", "-t", "there", "moved"])
+        .await;
 
     term.write(DETACH).await;
-    term.release_after("[detached (from session ").await;
+    term.release_after("[detached (from session moved)]").await;
     h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
 }

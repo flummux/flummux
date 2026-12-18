@@ -164,10 +164,14 @@ pub enum ServerMessage {
 }
 
 /// Why a client was detached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DetachReason {
-    /// The client asked to detach.
-    Requested,
+    /// A detach was asked for, by the client or on its behalf.
+    Requested {
+        /// The session's name when the client left it, which the client
+        /// prints.
+        session: String,
+    },
     /// The attached session ended.
     SessionExited,
     /// The server is shutting down.
@@ -208,6 +212,17 @@ mod tests {
             postcard::to_stdvec(&ServerMessage::VersionMismatch { server_version: 7 }).unwrap(),
             [0x01, 0x07]
         );
+    }
+
+    #[test]
+    fn detached_encodings_are_frozen() {
+        let encoded = |reason| postcard::to_stdvec(&ServerMessage::Detached { reason }).unwrap();
+        let requested = DetachReason::Requested {
+            session: "ab".into(),
+        };
+        assert_eq!(encoded(requested), [0x05, 0x00, 0x02, b'a', b'b']);
+        assert_eq!(encoded(DetachReason::SessionExited), [0x05, 0x01]);
+        assert_eq!(encoded(DetachReason::ServerExiting), [0x05, 0x02]);
     }
 
     #[test]

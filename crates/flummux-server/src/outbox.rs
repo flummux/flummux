@@ -583,10 +583,11 @@ mod tests {
         let (tx, mut rx) = channel(4);
         tx.send_frame(f(1));
         let reason = DetachReason::SessionExited;
-        tx.send(ServerMessage::Detached { reason });
+        let detached = ServerMessage::Detached { reason };
+        tx.send(detached.clone());
         drop(tx);
         assert_eq!(rx.recv().await, Some(frame(1)));
-        assert_eq!(rx.recv().await, Some(ServerMessage::Detached { reason }));
+        assert_eq!(rx.recv().await, Some(detached));
         assert_eq!(rx.recv().await, None);
     }
 
