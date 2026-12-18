@@ -38,7 +38,9 @@ target_tool!(
             `on` or `off`, ends the session once no client shows it: at once when none does, as \
             with a session this agent has just created. Kind session.option: allowed when this \
             agent created every pane in the session, denied otherwise by default. Turning \
-            destroy-unattached on is also judged as session.kill. ",
+            destroy-unattached on is also judged as session.kill, and judged again when the \
+            session would end: it stays, with the option on, when whoever turned it on may no \
+            longer kill it without asking, so list sessions to check that it ended. ",
         missing_target!("session"),
     ),
     hints: Hints::DESTROYS,
