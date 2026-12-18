@@ -130,7 +130,9 @@ By default:
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, puts a prompt on the client you used last. It names the
   agent and the whole action, never cut: what it types, the command it runs
-  and any name or text it carries. A `paste-buffer` prompt shows the text it
+  and any name or text it carries. The prompt to detach the last client of a
+  session with `destroy-unattached` on says that the session ends.
+  A `paste-buffer` prompt shows the text it
   types, and a `set-buffer` prompt that appends and sets your clipboard shows
   the whole text your clipboard gets. Either is refused if its buffer holds
   anything else by the time you answer. A prompt about the newest automatic

@@ -623,6 +623,36 @@ fn a_confirmed_detach_spares_a_client_that_moved_to_another_session() {
 }
 
 #[test]
+fn a_detach_that_ends_the_session_says_so_when_only_the_detach_asks() {
+    let mut s = with_two_clients("allow = [\"session.kill\"]\nrequest = [\"client.detach\"]");
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    let action = "detach-client client 1\n\
+                  detach-client client 3, and ends its session if no other client shows it";
+    assert_eq!(s.prompts(PERSON), [body(action, 0)]);
+    s.answer(PERSON, b"y");
+    assert_detached_both(&mut s);
+    assert!(!s.alive(0));
+}
+
+#[test]
+fn a_detach_prompt_that_waited_counts_a_client_that_attached_meanwhile() {
+    let mut s = with_two_clients(
+        "allow = [\"session.kill\"]\nrequest = [\"client.detach\", \"pane.kill\"]",
+    );
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, kill(0));
+    s.send(AGENT, 2, AgentRequest::DetachClient { session: Some(0) });
+    s.wire.attach(5, "w");
+    s.answer(PERSON, b"n");
+    let action = "detach-client client 1\ndetach-client client 3";
+    assert_eq!(s.prompts(PERSON), [body(action, 0)]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [denied(1, REFUSED), done(2)]);
+    assert!(s.alive(0), "client 5 still shows $0");
+}
+
+#[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();
     let config = config_from("[agents]\ndeny = [\"pane.kill\"]\n");

@@ -23,14 +23,29 @@ const NEWEST_BUFFER: &str = "the newest automatic buffer";
 const TOGGLES_ZOOM: &str = ": zooms its active pane, or unzooms it if it is zoomed";
 
 impl State {
+    /// Each of `commands`, which run in this order, in one line
+    /// ([`State::describe`]). `asks` are the kinds the policy asked about.
+    /// The command that takes the last client off a session that then ends
+    /// ([`State::ends_by_leaving`]) says that it ends, whether or not the
+    /// policy asked about that.
+    pub(crate) fn describe_all(&self, commands: &[Command], asks: &[CommandKind]) -> Vec<String> {
+        let line = |(at, cmd): (usize, &Command)| {
+            let mut named = asks.to_vec();
+            if self.ends_by_leaving(cmd, &commands[..at]) {
+                named.push(CommandKind::KillSession);
+            }
+            self.describe(cmd, &named)
+        };
+        commands.iter().enumerate().map(line).collect()
+    }
+
     /// `cmd` in one line of one shape, `{tool} {target}{detail}{also}`, for
     /// a person to judge: every argument the command carries that changes
-    /// what it does is shown. `asks` are the kinds the policy asked about,
-    /// which the line names when they go beyond `cmd`'s own. Text from
-    /// outside flummux is shown whole, never cut, since `y` grants all of
-    /// it; it is made one line by [`escaped`], so it cannot start a line of
-    /// its own or end its quote, and other hidden characters are left for
-    /// the box to mark.
+    /// what it does is shown. `asks` are the kinds the line names when they
+    /// go beyond `cmd`'s own. Text from outside flummux is shown whole, never
+    /// cut, since `y` grants all of it; it is made one line by [`escaped`],
+    /// so it cannot start a line of its own or end its quote, and other
+    /// hidden characters are left for the box to mark.
     pub(crate) fn describe(&self, cmd: &Command, asks: &[CommandKind]) -> String {
         let kind = cmd.kind();
         let mut line = tool(cmd);

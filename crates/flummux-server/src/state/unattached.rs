@@ -1,7 +1,7 @@
 //! Sessions that end once no client shows them: `destroy-unattached`.
 
 use super::State;
-use crate::command::Command;
+use crate::command::{Actor, Command, CommandError};
 use crate::model::{ClientId, SessionId};
 use crate::policy::PaneOwner;
 use crate::session_options::turns_on_destroy_unattached;
@@ -23,17 +23,13 @@ impl State {
     /// option on: a confirmation cannot be asked for, as nobody is left to
     /// see it.
     pub(super) fn end_if_unattached(&mut self, session: SessionId) {
-        let Some(by) = self
-            .sessions
-            .get(&session)
-            .and_then(|s| s.options.destroy_unattached())
-        else {
-            return;
-        };
         if !self.clients_attached_to(session).is_empty() {
             return;
         }
-        match self.permit(&by, &Command::KillSession { session }, None) {
+        let Some((by, permitted)) = self.unattached_end(session) else {
+            return;
+        };
+        match permitted {
             Ok(()) => {
                 tracing::info!(%session, ?by, "destroy-unattached: ending the session");
                 self.end_session(session);
@@ -41,6 +37,55 @@ impl State {
             Err(err) => {
                 tracing::info!(%session, ?by, %err, "destroy-unattached: keeping the session");
             }
+        }
+    }
+
+    /// What `destroy-unattached` does to `session` once no client shows it:
+    /// who turned it on, and whether they may still kill the session without
+    /// asking, so that it ends, or why not, so that it stays. `None` while
+    /// the option is off.
+    fn unattached_end(&self, session: SessionId) -> Option<(Actor, Result<(), CommandError>)> {
+        let by = self.sessions.get(&session)?.options.destroy_unattached()?;
+        let permitted = self.permit(&by, &Command::KillSession { session }, None);
+        Some((by, permitted))
+    }
+
+    /// Whether `cmd`, run once every command of `before` has, ends a session
+    /// by taking its last client off it, as things stand now. Unlike
+    /// [`State::ended_owner`], which judges what a command may end, this
+    /// counts the clients that would stay.
+    pub(super) fn ends_by_leaving(&self, cmd: &Command, before: &[Command]) -> bool {
+        let Some((client, session)) = self.taken_off(cmd) else {
+            return false;
+        };
+        let leaves = |shown: &ClientId| {
+            *shown == client
+                || before
+                    .iter()
+                    .any(|cmd| self.taken_off(cmd) == Some((*shown, session)))
+        };
+        self.clients_attached_to(session).iter().all(leaves)
+            && matches!(self.unattached_end(session), Some((_, Ok(()))))
+    }
+
+    /// The client `cmd` takes off the session it shows now, and that
+    /// session. `None` for a command that would leave the client where it is
+    /// or fail: a detach from another session than the one shown, or a move
+    /// to the session shown or to none that exists.
+    fn taken_off(&self, cmd: &Command) -> Option<(ClientId, SessionId)> {
+        let shown_by = |client: ClientId| self.clients.get(&client)?.attached;
+        match cmd {
+            Command::DetachClient { client, from } => {
+                let shown = shown_by(*client)?;
+                from.is_none_or(|from| from == shown)
+                    .then_some((*client, shown))
+            }
+            Command::AttachClient { client, target } => {
+                let shown = shown_by(*client)?;
+                let to = self.find_session(target.clone()).ok()?;
+                (to != shown).then_some((*client, shown))
+            }
+            _ => None,
         }
     }
 
@@ -547,5 +592,128 @@ mod tests {
         assert_eq!(err.to_string(), changed);
         assert_eq!((alive(&h, 0), alive(&h, 1)), (true, true));
         assert_eq!(attached(&h, 1), Some(SessionId(1)));
+    }
+
+    /// Whether the line of each of `commands`, of which the policy asked
+    /// about `asks`, says that a session ends. None says it twice.
+    fn said(h: &Harness, commands: &[Command], asks: &[CommandKind]) -> Vec<bool> {
+        let lines = h.state.describe_all(commands, asks);
+        let ends = |line: &String| {
+            let count = line.matches(", and ends ").count();
+            assert!(count <= 1, "{line}");
+            count == 1
+        };
+        lines.iter().map(ends).collect()
+    }
+
+    /// Detaches client `n`, from session `$from` if it is given.
+    fn detach(n: u64, from: Option<u32>) -> Command {
+        Command::DetachClient {
+            client: ClientId(n),
+            from: from.map(SessionId),
+        }
+    }
+
+    #[test]
+    fn the_prompt_says_so_where_the_last_client_leaves() {
+        let own = [CommandKind::DetachClient, CommandKind::AttachClient];
+        let mut h = both_ephemeral();
+        h.client(3, 80, 24);
+        for (cmd, ends) in [
+            (detach(1, None), true),
+            (detach(1, Some(0)), true),
+            (detach(1, Some(1)), false),
+            (detach(9, None), false),
+            (detach(3, None), false),
+            (show_on_client_1(Some("b")), true),
+            (show_on_client_1(None), true),
+            (show_on_client_1(Some("a")), false),
+            (show_on_client_1(Some("=a")), false),
+            (show_on_client_1(Some("$0")), false),
+            (show_on_client_1(Some("gone")), false),
+        ] {
+            let alone = std::slice::from_ref(&cmd);
+            assert_eq!(said(&h, alone, &own), [ends], "{cmd:?}");
+        }
+
+        h.attach(3, Some("a")).unwrap();
+        for first in leaving() {
+            let kinds = [first.kind(), CommandKind::KillSession];
+            let both = [first, detach(3, Some(0))];
+            assert_eq!(said(&h, &both[..1], &own), [false], "{both:?}");
+            assert_eq!(said(&h, &both, &own), [false, true], "{both:?}");
+            assert_eq!(said(&h, &both, &kinds), [true, true], "{both:?}");
+        }
+
+        h.detach(3);
+        let stay = show_on_client_1(None);
+        assert_eq!(said(&h, &[stay], &own), [false], "`a` was used last");
+        h.run(human(1), destroy_unattached(0, None)).unwrap();
+        for cmd in leaving() {
+            let alone = std::slice::from_ref(&cmd);
+            assert_eq!(said(&h, alone, &own), [false], "unset: {cmd:?}");
+        }
+    }
+
+    #[test]
+    fn a_yes_to_a_leave_that_ends_the_session_was_told_so() {
+        let clauses = [
+            ", and ends its session if no other client shows it",
+            ", and ends the session it leaves if no other client shows it",
+        ];
+        let asking = "[agents]\nallow = [\"session.kill\"]\n\
+                      request = [\"client.detach\", \"client.attach\"]";
+        for (cmd, clause) in leaving().into_iter().zip(clauses) {
+            let mut h = both_ephemeral();
+            h.state.config.policy = config_from(asking).policy;
+            let own = cmd.kind();
+            let ask = asked(h.run(agent(7), cmd));
+            assert_eq!(ask.kinds, [own]);
+            let lines = h
+                .state
+                .describe_all(std::slice::from_ref(&ask.command), &ask.kinds);
+            assert!(lines[0].ends_with(clause), "{lines:?}");
+            h.state.dispatch_confirmed(yes_to(ask)).unwrap();
+            assert_eq!((alive(&h, 0), alive(&h, 1)), (false, true), "{own}");
+        }
+    }
+
+    #[test]
+    fn the_prompt_says_so_only_if_the_setting_still_ends_the_session() {
+        type Change = fn(&mut Harness);
+        let rows: [(&str, Change, bool); 4] = [
+            ("as the agent set it", |_| (), true),
+            (
+                "a person's pane",
+                |h| {
+                    person_splits_the_agents(h);
+                },
+                false,
+            ),
+            (
+                "a person's pane and setting",
+                |h| {
+                    person_splits_the_agents(h);
+                    h.run(human(1), destroy_unattached(1, Some("on"))).unwrap();
+                },
+                true,
+            ),
+            (
+                "a stricter policy",
+                |h| {
+                    let stricter = "[agents]\nrequest = [\"session.kill\"]\n";
+                    h.state.apply_config(config_from(stricter));
+                },
+                false,
+            ),
+        ];
+        for (row, change, ends) in rows {
+            let (mut h, _rx) = an_agents_ephemeral();
+            change(&mut h);
+            let own = [CommandKind::DetachClient];
+            assert_eq!(said(&h, &[detach(2, Some(1))], &own), [ends], "{row}");
+            h.detach(2);
+            assert_eq!(alive(&h, 1), !ends, "{row}");
+        }
     }
 }

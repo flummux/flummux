@@ -1318,6 +1318,12 @@ killing a session.
   session it takes each client off, and is refused if that client shows
   another session by the time the person answers: their yes to ending one
   session must not end another.
+  The prompt for a detach or a move that would end the session says so even
+  when `session.kill` is allowed and not asked about. It follows the rule that
+  ends the session (`State::unattached_end`), not the check of the agent, which
+  counts any client. It is judged over all the commands one prompt asks about,
+  as a detach takes every client off, and when the prompt is put up. A yes
+  covers no more for it.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** It is an own-panes kind

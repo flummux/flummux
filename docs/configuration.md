@@ -1525,6 +1525,10 @@ detached when they start, so they would all end at once.
   would end, the agent's setting is checked again, and the session stays if
   the answer is not a plain yes. A setting you made, or confirmed, is yours:
   nobody can be asked once the last client has left.
+  When your policy asks about the detach or the move but allows
+  `session.kill`, the prompt still says that the session ends, on the line of
+  the last client to leave. It does not say so when another client would still
+  show the session, or when the agent's setting would no longer end it.
 
 For a picker that runs as the terminal's command, see the recipe in the
 [config guide](config-guide.md#an-ephemeral-session).
