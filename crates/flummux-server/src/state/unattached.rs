@@ -56,7 +56,7 @@ impl State {
                 name,
                 value,
             } if turns_on_destroy_unattached(name, value.as_deref()) => *session,
-            Command::DetachClient { client } | Command::AttachClient { client, .. } => {
+            Command::DetachClient { client, .. } | Command::AttachClient { client, .. } => {
                 let shown = self.clients.get(client)?.attached?;
                 let options = &self.sessions.get(&shown)?.options;
                 options.destroy_unattached().map(|_| shown)?
@@ -135,7 +135,7 @@ mod tests {
         let client = ClientId(1);
         let target = Some("$1".into());
         [
-            Command::DetachClient { client },
+            Command::DetachClient { client, from: None },
             Command::AttachClient { client, target },
         ]
     }

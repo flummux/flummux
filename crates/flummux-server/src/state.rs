@@ -363,7 +363,7 @@ impl State {
                 size,
             } => self.new_session(actor, name, command, cwd, size),
             Command::AttachClient { client, target } => self.attach_client(client, target),
-            Command::DetachClient { client } => self.detach_client(client),
+            Command::DetachClient { client, .. } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),
             Command::SplitPane { pane, .. } | Command::RespawnPane { pane, .. } => {
@@ -475,7 +475,13 @@ impl State {
     /// and the panes an agent created stay its own.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
-        if let Err(err) = self.dispatch(&actor, Command::DetachClient { client: id }) {
+        if let Err(err) = self.dispatch(
+            &actor,
+            Command::DetachClient {
+                client: id,
+                from: None,
+            },
+        ) {
             tracing::debug!(%err, "removing a client that is not registered");
         }
         let removed = self.clients.remove(&id);

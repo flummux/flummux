@@ -87,7 +87,7 @@ fn rows_creating() -> Vec<Row> {
             "attach-client client 3 to \"a\"",
         ),
         (
-            Command::DetachClient { client },
+            Command::DetachClient { client, from: None },
             vec![],
             "detach-client client 3",
         ),
@@ -721,7 +721,7 @@ fn rows_ending_a_session_later() -> Vec<Row> {
             "set-option $0 \"a\": sets \"destroy-unattached\" to \"off\"",
         ),
         (
-            Command::DetachClient { client },
+            Command::DetachClient { client, from: None },
             vec![CommandKind::DetachClient, CommandKind::KillSession],
             "detach-client client 3, and ends its session if no other client shows it",
         ),

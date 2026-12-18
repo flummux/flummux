@@ -412,6 +412,7 @@ impl Harness {
     pub(super) fn detach(&mut self, n: u64) {
         let cmd = Command::DetachClient {
             client: ClientId(n),
+            from: None,
         };
         self.run(human(n), cmd).unwrap();
     }

@@ -621,7 +621,7 @@ pub(crate) fn command_for(
 ) -> Option<Command> {
     let client = requester.client();
     let command = match *binding {
-        Binding::Detach => Command::DetachClient { client },
+        Binding::Detach => Command::DetachClient { client, from: None },
         Binding::SplitPane(axis) => Command::SplitPane {
             pane: focus.pane,
             axis,

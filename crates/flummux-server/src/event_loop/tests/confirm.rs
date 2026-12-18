@@ -598,6 +598,31 @@ fn an_agents_detach_ends_the_session_with_its_last_client() {
 }
 
 #[test]
+fn a_confirmed_detach_spares_a_client_that_moved_to_another_session() {
+    let mut s = with_two_clients("request = [\"client.detach\", \"session.kill\"]");
+    s.wire.request(SECOND_AGENT, session("v", false));
+    s.wire.state.start_queued_panes();
+    s.wire.queued(SECOND_AGENT);
+    s.wire.attach(5, "v");
+    s.input(PERSON, b"x");
+    ephemeral(&mut s, 0);
+    ephemeral(&mut s, 1);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+    s.wire.request(OTHER, attach_session("v", BIG));
+    let client = ClientId(5);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    s.wire.queued(OTHER);
+    s.answer(PERSON, b"y");
+    let changed = "client.detach denied: the action changed while it waited for the \
+                   user's confirmation";
+    assert_eq!(s.replies(AGENT), [denied(1, changed)]);
+    assert!(!s.alive(0), "$0 ended with client 1");
+    assert!(s.alive(1), "$1, which client 3 moved to, stays");
+    assert_eq!(s.wire.shown(OTHER).1, None, "client 3 stays on $1");
+}
+
+#[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();
     let config = config_from("[agents]\ndeny = [\"pane.kill\"]\n");

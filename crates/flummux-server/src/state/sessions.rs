@@ -404,6 +404,7 @@ mod tests {
         let _rx = h.client(1, 80, 24);
         let detach = Command::DetachClient {
             client: ClientId(1),
+            from: None,
         };
         assert!(matches!(
             h.run(agent(7), detach),

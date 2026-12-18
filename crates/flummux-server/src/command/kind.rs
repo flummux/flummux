@@ -248,7 +248,10 @@ mod tests {
                 },
                 CommandKind::AttachClient,
             ),
-            (Command::DetachClient { client }, CommandKind::DetachClient),
+            (
+                Command::DetachClient { client, from: None },
+                CommandKind::DetachClient,
+            ),
             (
                 Command::ResizeClient { client, size },
                 CommandKind::ResizeClient,

@@ -54,7 +54,8 @@ impl State {
     /// or an append that sets a clipboard only while its buffer holds the
     /// text the person was shown, and a command on paste buffers only while
     /// each name it uses finds the buffer it found when the person was asked,
-    /// or none where it found none. A clipboard a command sets is that of the
+    /// or none where it found none, and a detach from a session only while
+    /// its client shows that session or none. A clipboard a command sets is that of the
     /// client that confirmed it.
     ///
     /// # Errors
@@ -64,7 +65,8 @@ impl State {
     /// about a kind the person was not asked about, or if it is a paste or
     /// an append that sets a clipboard whose buffer changed since the person
     /// was asked, or a command on paste buffers whose name finds another
-    /// buffer than it found then, and any error [`Self::dispatch`] gives.
+    /// buffer than it found then, or a detach whose client moved to another
+    /// session, and any error [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
         confirmed: Confirmed,
@@ -87,7 +89,8 @@ impl State {
     /// an append that sets a clipboard a person was asked about only while
     /// its buffer holds what they were shown, and a command on paste buffers
     /// a person was asked about only while each name it uses finds the
-    /// buffer it found then.
+    /// buffer it found then, and a detach from a session only while its
+    /// client shows that session or none.
     ///
     /// # Errors
     ///
@@ -95,7 +98,8 @@ impl State {
     /// paste or an append that sets a clipboard whose buffer changed since
     /// the person was asked; with a grant, [`CommandError::Denied`] for a
     /// command on paste buffers whose name finds another buffer than it
-    /// found when the person was asked, even if it no longer asks anything;
+    /// found when the person was asked, or a detach whose client moved to
+    /// another session, even if it no longer asks anything;
     /// then, with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
     /// if any check asked, and with one, [`CommandError::Denied`] for the
@@ -186,7 +190,9 @@ impl State {
     /// Refuses a command on paste buffers that a person was asked about
     /// when a name it uses no longer finds the buffer it found then: a
     /// buffer took the name, or a buffer appeared where there was none. It
-    /// would act on a buffer they were not asked about.
+    /// would act on a buffer they were not asked about. Refuses a detach
+    /// from a session a person was asked about when its client now shows
+    /// another session, which leaving could end.
     fn check_pinned(&self, cmd: &Command) -> Result<(), CommandError> {
         let holds = |name: Option<&str>, pin: &BufferPin| self.buffers.serial(name) == pin.0;
         let same = match cmd {
@@ -209,6 +215,14 @@ impl State {
                 new_name,
                 pin: Some([renamed, replaced]),
             } => holds(name.as_deref(), renamed) && holds(Some(new_name), replaced),
+            Command::DetachClient {
+                client,
+                from: Some(from),
+            } => self
+                .clients
+                .get(client)
+                .and_then(|entry| entry.attached)
+                .is_none_or(|shown| shown == *from),
             _ => true,
         };
         if same {

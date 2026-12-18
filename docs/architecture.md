@@ -1310,7 +1310,10 @@ killing a session.
   there, and end that pane when they detach, and a stricter policy after a
   reload counts too. `State::authorize` is still the only place that asks the
   policy. A confirmed setting is the person's, since nobody can be asked once
-  the last client has left.
+  the last client has left. A detach a person is asked about records the
+  session it takes each client off, and is refused if that client shows
+  another session by the time the person answers: their yes to ending one
+  session must not end another.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** It is an own-panes kind
