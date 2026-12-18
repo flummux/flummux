@@ -926,9 +926,11 @@ an agent gets holds search text it did not supply.
   told why: with a message or, when that ends the session, with an error
   just before they are detached.
 - Some replies come later than their request: a new pane's once its process
-  has started, an agent's `source-file` once its file has been applied or has
-  failed (a newer `source-file` answers it as superseded), and an agent's
-  wait or confirmation. One registry in the state
+  has started (the line `new -P` shows on the client it attached is held the
+  same way, and several clients can wait for one start), an agent's
+  `source-file` once its file has been applied or has failed (a newer
+  `source-file` answers it as superseded), and an agent's wait or confirmation.
+  One registry in the state
   holds them all, by connection and request id, and answers each exactly
   once: when what it waits for happens, when its pane closes, when its time
   is up, when the agent cancels it, or with `server exited` when the server
@@ -1004,7 +1006,9 @@ an agent gets holds search text it did not supply.
   as `source-file` is answered once its file is read. If the pane is closed
   first, the answer is an error saying so. `new -A` is one request: the state
   task finds the session or creates it while handling it, so no client has to
-  ask first, and a session it finds is answered at once.
+  ask first, and a session it finds is answered at once, unless its first
+  process is still starting: then the client waits for that start and gets the
+  answer the creating client gets.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for each agent, by `pane-limit`. A start

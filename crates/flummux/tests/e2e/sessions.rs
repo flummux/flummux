@@ -211,9 +211,11 @@ async fn a_script_creates_an_unnamed_session_and_targets_it_by_id() {
 #[tokio::test]
 async fn launchers_that_race_for_one_session_all_get_it() {
     let h = Harness::new("ra");
-    let new = ["new", "-A", "-d", "-s", "work", "-P", "-F", "#{session_id}"];
+    let format = "#{session_id} #{?pane_pid,started,starting}";
+    let new = ["new", "-A", "-d", "-s", "work", "-P", "-F", format];
     let (a, b, c) = tokio::join!(h.script_ok(&new), h.script_ok(&new), h.script_ok(&new));
-    assert_eq!([a, b, c], ["$0\n", "$0\n", "$0\n"], "no server ran before");
+    let started = "$0 started\n";
+    assert_eq!([a, b, c], [started; 3], "no server ran before");
     h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
 }
@@ -224,14 +226,23 @@ async fn new_attach_creates_a_session_then_attaches_to_it() {
     // The line stays until a key, so a slow frame cannot miss it.
     h.write_default_config("[options]\ndisplay-time = 0\n");
     let new = [
-        "new", "-A", "-s", "work", "-P", "-F", "made #S", "--", "/bin/sh", "-c",
+        "new",
+        "-A",
+        "-s",
+        "work",
+        "-P",
+        "-F",
+        "made #S #{?pane_pid,started,starting}",
+        "--",
+        "/bin/sh",
+        "-c",
     ];
     let mut first = h.run_held(&[&new[..], &[READY_THEN_CAT][..]].concat());
     first.read_until("READY").await;
-    first.read_until("made work").await;
+    first.read_until("made work started").await;
     let out = first.output();
     let at = |needle: &str| out.find(needle).expect("it was written");
-    assert!(at("\x1b[?1049h") < at("made work"), "{out:?}");
+    assert!(at("\x1b[?1049h") < at("made work started"), "{out:?}");
 
     let mut second = h.run_held(&["new", "-A", "-s", "work"]);
     second.read_until("READY").await;
