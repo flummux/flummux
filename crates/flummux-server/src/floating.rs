@@ -319,15 +319,18 @@ pub(crate) struct ReadSoFar {
     /// Whether a key of the read has already taken down the client's
     /// message, so that no later key takes down one the read itself showed.
     pub(crate) message_cleared: bool,
+    /// When the read arrived, which is when every key in it was typed.
+    pub(crate) at: Instant,
 }
 
 impl ReadSoFar {
-    /// A read, which held a paste when `pasted`, none of whose actions has
-    /// been acted on yet.
-    pub(crate) fn new(pasted: bool) -> Self {
+    /// A read that arrived `at`, which held a paste when `pasted`, none of
+    /// whose actions has been acted on yet.
+    pub(crate) fn new(pasted: bool, at: Instant) -> Self {
         Self {
             pasted,
             message_cleared: false,
+            at,
         }
     }
 }

@@ -547,7 +547,9 @@ exactly that key, or a bound root key that is one. In a read without a paste it
 is judged key by key, not read by read, so in one read of `y` followed by a
 prefix chord the `y` answers the box and the chord then runs. The answer must
 come at least 0.5 s after the box appears. A key inside that half second is
-swallowed and forgotten. Every other key is swallowed too, the prefix and the
+swallowed and forgotten. A key counts as typed when its read arrived, so one
+that arrived before the box appeared, in the read whose earlier key uncovered
+it, never answers it, however long acting on that read takes. Every other key is swallowed too, the prefix and the
 key after it included, so nothing reaches the pane beneath. While a box is up
 the host is asked to bracket pastes, and the decoder marks every byte of a
 bracketed paste as pasted, however many reads it comes in. Pasted bytes never

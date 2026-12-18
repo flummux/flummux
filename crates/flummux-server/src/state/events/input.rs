@@ -30,7 +30,7 @@ impl State {
     #[cfg(test)]
     pub(crate) fn feed_keys(&mut self, client: ClientId, bytes: &[u8]) -> Vec<InputAction> {
         let now = self.now();
-        let mut read = ReadSoFar::new(false);
+        let mut read = ReadSoFar::new(false, now);
         let mut actions = Vec::new();
         let mut used = 0;
         loop {
@@ -162,8 +162,8 @@ impl State {
 
     /// Whether a box on `client`'s screen took `action`, ending the box if it
     /// should. A paste is judged by where it began instead, as
-    /// [`State::paste_swallowed`] does. A key in a read that held a paste
-    /// (`pasted`) never answers or closes a box, which swallows it: pasted
+    /// [`State::paste_swallowed`] does. A key of a `read` that held a paste
+    /// never answers or closes a box, which swallows it: pasted
     /// text can hold its own end and start brackets around a `y`. Typed
     /// bytes that the read follows with part of a key do not answer one
     /// either: they were not typed alone. A key that ends a box does nothing
@@ -173,7 +173,7 @@ impl State {
         &mut self,
         client: ClientId,
         action: &InputAction,
-        pasted: bool,
+        read: ReadSoFar,
     ) -> bool {
         if let InputAction::Paste { starts, .. } = action {
             return self.paste_swallowed(client, *starts);
@@ -182,12 +182,12 @@ impl State {
             .focus(client)
             .and_then(|focus| self.pane_modes(focus.pane))
             .unwrap_or_default();
-        let typed = if pasted {
+        let typed = if read.pasted {
             None
         } else {
             self.type_into_float(client, action, modes)
         };
-        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, pasted)) else {
+        let Some(take) = typed.or_else(|| self.judge_float(client, action, modes, read)) else {
             return false;
         };
         match take {
@@ -205,23 +205,26 @@ impl State {
     }
 
     /// What the box on `client`'s screen does with `action` by its keys, for
-    /// a box that is not typed into. `None` when no box is up. A key in a
-    /// read that held a paste (`pasted`) is swallowed, and so are typed
-    /// bytes that would answer if the decoder, which has just decoded them,
-    /// holds part of another key that came after them.
+    /// a box that is not typed into. `None` when no box is up. A key of
+    /// `read` is judged typed when `read` arrived, however long the keys
+    /// before it took, so a box that a key of the read uncovered is never
+    /// answered by the rest of it. A key in a read that held a paste is
+    /// swallowed, and so are typed bytes that would answer if the decoder,
+    /// which has just decoded them, holds part of another key that came
+    /// after them.
     fn judge_float(
         &self,
         client: ClientId,
         action: &InputAction,
         modes: TermModes,
-        pasted: bool,
+        read: ReadSoFar,
     ) -> Option<Take> {
         let entry = self.clients.get(&client)?;
         let shown = entry.floats.shown()?;
         let runs_on = matches!(action, InputAction::Forward(_)) && entry.keys.is_inside_key();
-        Some(match shown.takes(action, modes, self.clock.now()) {
+        Some(match shown.takes(action, modes, read.at) {
             Take::Pass => Take::Pass,
-            _ if pasted => Take::Swallow,
+            _ if read.pasted => Take::Swallow,
             Take::End(Ending::Answered(_)) if runs_on => Take::Swallow,
             take => take,
         })
@@ -921,6 +924,17 @@ mod tests {
         assert_swallowed(&mut h, &[b"a", b"\x02c", b"\x1b[A"]);
         assert_eq!(windows(&h), 1);
         assert_closes(&mut h, b"n");
+    }
+
+    #[test]
+    fn a_box_uncovered_by_a_read_is_never_answered_by_the_rest_of_it_however_long_it_takes() {
+        let (mut h, _rx) = boxed(&[]);
+        h.state.open_float(ClientId(1), float("ok?", &[Y], None));
+        h.clock.step_each_read(ANSWER_GUARD);
+        h.input(1, b"xy");
+        let body = shown(&h).map(|shown| shown.float.content.body.clone());
+        assert_eq!(body.as_deref(), Some("ok?"));
+        assert_eq!(h.typed(0), Vec::<Vec<u8>>::new());
     }
 
     #[test]
