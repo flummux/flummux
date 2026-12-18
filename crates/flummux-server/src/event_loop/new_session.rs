@@ -4,9 +4,9 @@
 use flummux_protocol::{NewSession, ServerMessage, Size};
 
 use super::request::{human, reply};
-use crate::command::{Command, CommandError, DisplayText, Outcome};
+use crate::command::{Command, CommandError, Outcome};
 use crate::format::{Format, Scope};
-use crate::model::{ClientId, PaneId, Session};
+use crate::model::{ClientId, PaneId, Session, SessionId};
 use crate::state::{StartReply, State};
 
 impl State {
@@ -30,10 +30,12 @@ impl State {
     /// attached to. Without attaching, its line goes out in
     /// `SessionCreated`. When attaching to a session just created, the line
     /// is shown on the client's bottom row, as `display-message` would show
-    /// it, unless the configuration's start warnings were waiting for this
-    /// client: they are shown instead. A line that cannot be made is shown
-    /// as the error, and the client is attached all the same. A session that
-    /// was found shows no line.
+    /// it, once the session's first pane has started. Attaching does not wait
+    /// for that. No line shows if the start fails, or if the client is not
+    /// attached to the session by then, or if the configuration's start
+    /// warnings were waiting for this client: they are shown instead. A line
+    /// that cannot be made is shown as the error, and the client stays
+    /// attached. A session that was found shows no line.
     ///
     /// # Errors
     ///
@@ -91,33 +93,35 @@ impl State {
             self.owe_start_reply(pane, client, reply);
             return Ok(None);
         }
-        self.attach_and_show(client, session.to_string(), size, pane, print)
+        let shown = print.map(|print| StartReply::SessionShown {
+            session,
+            name,
+            print,
+        });
+        self.attach_created(client, session, size, pane, shown)
     }
 
-    /// Attaches `client` to the session just created, `session`, and shows
-    /// it the line `print` makes of `pane`, unless start warnings were held
-    /// for it: attaching shows those, and the line would replace them.
-    fn attach_and_show(
+    /// Attaches `client` to the session just created, `session`, and owes it
+    /// `shown`, the line of `new -P`, if one was asked for, once `pane`, the
+    /// session's first, has started. No line is owed when start warnings
+    /// were held for the client: attaching shows those, and the line would
+    /// replace them.
+    fn attach_created(
         &mut self,
         client: ClientId,
-        session: String,
+        session: SessionId,
         size: Size,
         pane: PaneId,
-        print: Option<Format>,
+        shown: Option<StartReply>,
     ) -> Result<Option<ServerMessage>, CommandError> {
         let warned = self.holds_start_warnings();
-        let attached = self.attach_request(client, Some(session), size)?;
-        let Some(format) = print else {
-            return Ok(attached);
-        };
-        if warned {
-            tracing::debug!(%client, "line of new -P not shown: start warnings are");
-            return Ok(attached);
-        }
-        let text = DisplayText::format(format, pane);
-        let shown = self.dispatch(&human(client), Command::DisplayMessage { client, text });
-        if let Err(err) = shown {
-            self.show_failed_key(client, &err);
+        let attached = self.attach_request(client, Some(session.to_string()), size)?;
+        match shown {
+            Some(_) if warned => {
+                tracing::debug!(%client, "line of new -P not shown: start warnings are");
+            }
+            Some(line) => self.owe_start_reply(pane, client, line),
+            None => {}
         }
         Ok(attached)
     }

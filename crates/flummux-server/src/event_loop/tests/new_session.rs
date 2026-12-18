@@ -3,7 +3,7 @@
 
 use super::wire::Wire;
 use super::*;
-use crate::testing::config_from;
+use crate::testing::{cannot_start, config_from};
 
 /// Runs the command lines; the other clients are 1 to 3.
 const CLI: u64 = 4;
@@ -268,6 +268,7 @@ fn bottom_row_after(wire: &mut Wire, asked: NewSession) -> Option<String> {
         ..asked
     };
     ask(wire, 1, attach);
+    wire.state.start_queued_panes();
     wire.shown(1).0.map(|row| row.trim_end().to_owned())
 }
 
@@ -308,6 +309,7 @@ fn a_line_that_passes_a_bound_still_attaches() {
         ..printing(&name, TOO_LONG)
     };
     ask(&mut wire, 1, asked);
+    wire.state.start_queued_panes();
     wire.state.render_dirty();
     let told = wire.queued(1);
     assert_eq!(told[0], attached(&name));
@@ -326,4 +328,156 @@ fn a_first_pane_moved_away_before_its_start_is_not_printed_as_another_session() 
     wire.state.start_queued_panes();
     let why = "session x was created, but not printed: %1 left it before its process started";
     assert_eq!(wire.queued(2), [error(why)]);
+}
+
+/// `new -s NAME -P -F FORMAT`, attaching.
+fn attaching(name: &str, format: &str) -> NewSession {
+    NewSession {
+        attach: true,
+        ..printing(name, format)
+    }
+}
+
+/// Has the start of `pane`'s process fail.
+fn fail_start(wire: &mut Wire, pane: PaneId) {
+    let result = Err(cannot_start());
+    wire.state.handle(StateMsg::PaneStarted { pane, result });
+}
+
+#[test]
+fn the_line_shows_once_the_process_has_started_and_attaching_does_not_wait() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, attaching("x", "made #S #{pane_pid}"));
+    wire.state.render_dirty();
+    let told = wire.queued(1);
+    assert_eq!(told[0], attached("x"), "attached before the start");
+    let frames = told.iter().filter_map(|msg| match msg {
+        ServerMessage::Frame(update) => Some(update),
+        _ => None,
+    });
+    let rows: Vec<_> = frames
+        .filter_map(message::bottom)
+        .map(|(row, _)| row)
+        .collect();
+    assert!(
+        !rows.is_empty() && rows.iter().all(|row| row.trim().is_empty()),
+        "{rows:?}"
+    );
+    wire.state.start_queued_panes();
+    assert_eq!(
+        wire.shown(1).0.as_deref().map(str::trim_end),
+        Some("made x 4242")
+    );
+    wire.settled();
+}
+
+#[test]
+fn a_client_that_left_the_session_before_its_start_is_shown_no_line() {
+    let detach = || ClientMessage::Input(b"\x02d".to_vec());
+    for leave in [detach(), attach_session("work", SIZE)] {
+        let mut wire = beside("work");
+        ask(&mut wire, 1, attaching("x", "made #S"));
+        wire.request(1, leave);
+        wire.state.start_queued_panes();
+        assert_eq!(wire.shown(1).0, None, "where it is now");
+        wire.request(1, attach_session("x", SIZE));
+        assert_eq!(wire.shown(1).0, None, "nor when it comes back");
+        wire.settled();
+    }
+}
+
+#[test]
+fn a_client_back_on_the_session_at_its_start_is_shown_the_line() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, attaching("x", "made #S"));
+    wire.request(1, attach_session("work", SIZE));
+    wire.request(1, attach_session("x", SIZE));
+    wire.state.start_queued_panes();
+    assert_eq!(
+        wire.shown(1).0.as_deref().map(str::trim_end),
+        Some("made x")
+    );
+}
+
+#[test]
+fn a_first_pane_that_cannot_start_is_reported_once_and_shows_no_line() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, attaching("x", "made #S"));
+    wire.queued(1);
+    fail_start(&mut wire, PaneId(1));
+    let told = wire.queued(1);
+    let [
+        ServerMessage::Error { message },
+        ServerMessage::Detached { .. },
+    ] = &told[..]
+    else {
+        panic!("one error, then the detach: {told:?}");
+    };
+    assert!(message.starts_with("%1 did not start: "), "{message}");
+    wire.settled();
+}
+
+#[test]
+fn a_first_pane_closed_before_its_start_shows_no_line() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, attaching("x", "made #S"));
+    wire.queued(1);
+    wire.command_line(CLI, &["kill-pane", "-t", "%1"]);
+    let told = wire.queued(1);
+    assert!(
+        matches!(told[..], [ServerMessage::Detached { .. }]),
+        "{told:?}"
+    );
+    wire.settled();
+}
+
+#[test]
+fn a_first_pane_closed_beside_another_before_its_start_shows_nothing() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, attaching("x", "made #S"));
+    wire.request(CLI, command(&["split-window"], Some(1)));
+    wire.command_line(CLI, &["kill-pane", "-t", "%1"]);
+    wire.state.start_queued_panes();
+    assert_eq!(wire.shown(1).0, None);
+    wire.settled();
+}
+
+/// Moves the starting `%1`, the first pane of `x`, beside `%0`, leaving a
+/// new pane in `x`.
+fn move_first_pane_out(wire: &mut Wire) {
+    wire.request(CLI, command(&["split-window"], Some(1)));
+    wire.command_line(CLI, &["join-pane", "-d", "-s", "%1", "-t", "%0"]);
+}
+
+#[test]
+fn a_first_pane_moved_away_before_its_start_is_said_on_the_client() {
+    let mut wire = beside("work");
+    let asked = NewSession {
+        size: Size::new(80, 24),
+        ..attaching("x", "made #S")
+    };
+    ask(&mut wire, 1, asked);
+    move_first_pane_out(&mut wire);
+    wire.state.start_queued_panes();
+    wire.state.render_dirty();
+    let why = "session x was created, but not printed: %1 left it before its process started";
+    let says = |msg: &ServerMessage| matches!(msg, ServerMessage::Frame(update) if update.runs.iter().any(|run| text(run).starts_with(why)));
+    let told = wire.queued(1);
+    assert!(told.iter().any(says), "{told:?}");
+}
+
+#[test]
+fn a_taken_down_start_warning_is_not_followed_by_the_line() {
+    let mut wire = beside("work");
+    wire.state.hold_start_warnings(vec!["careful".into()]);
+    ask(&mut wire, 1, attaching("x", "made #S"));
+    assert_eq!(
+        wire.shown(1).0.as_deref().map(str::trim_end),
+        Some("warning: careful")
+    );
+    wire.request(1, ClientMessage::Input(b"a".to_vec()));
+    assert_eq!(wire.shown(1).0, None, "the key took it down");
+    wire.state.start_queued_panes();
+    assert_eq!(wire.shown(1).0, None);
+    wire.settled();
 }
