@@ -710,9 +710,9 @@ a listing prints as it is, while it escapes a backslash in a name:
 
 ```sh
 #!/bin/sh
-id=$(flummux list-sessions -F '#{session_id} #{session_name}' |
-  fzf --with-nth 2.. | cut -d ' ' -f 1) &&
-flummux switch-client -t "$id"
+row=$(flummux list-sessions -F '#{session_id} #{session_name}' |
+  fzf --with-nth 2..) &&
+flummux switch-client -t "${row%% *}"
 ```
 
 ### An ephemeral session
