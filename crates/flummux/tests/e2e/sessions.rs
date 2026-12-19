@@ -225,17 +225,9 @@ async fn new_attach_creates_a_session_then_attaches_to_it() {
     let h = Harness::new("ac");
     // The line stays until a key, so a slow frame cannot miss it.
     h.write_default_config("[options]\ndisplay-time = 0\n");
+    let format = "made #S #{?pane_pid,started,starting}";
     let new = [
-        "new",
-        "-A",
-        "-s",
-        "work",
-        "-P",
-        "-F",
-        "made #S #{?pane_pid,started,starting}",
-        "--",
-        "/bin/sh",
-        "-c",
+        "new", "-A", "-s", "work", "-P", "-F", format, "--", "/bin/sh", "-c",
     ];
     let mut first = h.run_held(&[&new[..], &[READY_THEN_CAT][..]].concat());
     first.read_until("READY").await;

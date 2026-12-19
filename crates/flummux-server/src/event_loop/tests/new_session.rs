@@ -555,6 +555,35 @@ fn a_session_whose_only_pane_was_moved_away_is_not_found_at_its_start() {
             "client {n}"
         );
     }
+    let why = "session x was created, but not printed: %1 left it before its process started";
+    assert_eq!(wire.queued(1), [error(why)]);
+    wire.settled();
+}
+
+#[test]
+fn a_session_renamed_before_its_start_is_answered_for_by_its_new_name() {
+    let mut wire = three_ask_for_x();
+    wire.command_line(CLI, &["rename-session", "-t", "x", "y"]);
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(2), [created("y")]);
+    assert_eq!(wire.queued(3), [printed("y", "$1 4242\n")]);
+    wire.settled();
+}
+
+#[test]
+fn a_session_that_is_found_is_printed_for_its_active_pane() {
+    let mut wire = beside("work");
+    ask(&mut wire, 1, printing("x", "#{pane_id}"));
+    let found = NewSession {
+        reuse: true,
+        ..printing("x", "#{pane_id}")
+    };
+    ask(&mut wire, 2, found);
+    wire.request(CLI, command(&["split-window"], Some(1)));
+    wire.state.start_queued_panes();
+    assert_eq!(wire.queued(1), [printed("x", "%1\n")], "its first pane");
+    assert_eq!(wire.queued(2), [printed("x", "%2\n")], "its active pane");
+    wire.settled();
 }
 
 #[test]
