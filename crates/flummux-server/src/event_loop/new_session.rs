@@ -21,8 +21,9 @@ impl State {
     ///   `size`.
     /// - A session found without attaching is left as it is, and the reply is
     ///   `SessionCreated`, at once, unless the session's first process is
-    ///   still starting: then the client is owed it, or the error, as the
-    ///   client that created the session without attaching is.
+    ///   still starting: then the client is owed it once that start settles,
+    ///   with the session as it is then, or an error: the one `new -d` gets
+    ///   if the process did not start, or that the session is gone.
     /// - For a session created without attaching, at `default-size`, the
     ///   client is owed `SessionCreated`, or the error, once the session's
     ///   first pane has started or failed to.

@@ -30,8 +30,9 @@ pub(crate) enum StartReply {
         print: Option<Format>,
     },
     /// `SessionCreated`, for `new -A -d` that found a session whose first
-    /// pane was still starting, or the error the client that created the
-    /// session without attaching gets.
+    /// pane was still starting: the session as it is once that pane has
+    /// started, or an error if it is gone by then or no line can be made. If
+    /// the pane does not start, the error is the one `new -d` gets.
     SessionFound {
         /// The session's id.
         session: SessionId,
