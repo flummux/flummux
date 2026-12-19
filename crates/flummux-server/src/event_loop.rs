@@ -408,6 +408,7 @@ mod agent;
 mod choice;
 mod command_line;
 mod effects;
+mod new_session;
 mod request;
 
 pub(crate) use effects::Outlet;

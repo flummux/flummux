@@ -73,8 +73,8 @@ impl Ticket {
 pub(crate) enum RequestId {
     /// An agent's request, by the id the agent gave it.
     Agent(u64),
-    /// A request that came without an id (a command line's command, `new -d`),
-    /// by one the registry gave it.
+    /// A request that came without an id (a command line's command, `new -d`,
+    /// `new -P`), by one the registry gave it.
     Server(u64),
 }
 

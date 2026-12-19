@@ -189,7 +189,7 @@ impl State {
                     return false;
                 }
                 found.handle.probe = Some(probe);
-                self.answer_start(pane, Ok(()));
+                self.answer_start(pane, &Ok(()));
                 false
             }
             Err(SpawnError::Closed) => {
@@ -199,7 +199,7 @@ impl State {
             Err(error) => {
                 let why = failure(pane, &error);
                 tracing::warn!("{why}");
-                self.answer_start(pane, Err(why.clone()));
+                self.answer_start(pane, &Err(why.clone()));
                 if self.pane(pane).is_some_and(|found| found.respawned) {
                     self.keep_unrespawned(pane, &why);
                     return false;
@@ -247,8 +247,8 @@ impl State {
     }
 
     /// Closes `pane`, whose process exited as `exit` says, unless
-    /// `remain-on-exit` keeps it dead. A client owed a reply for its start
-    /// is answered with success first: the exit can arrive before the
+    /// `remain-on-exit` keeps it dead. Every client owed a reply for its
+    /// start is answered with success first: the exit can arrive before the
     /// start's result, and only a process that started can exit. A pane
     /// whose process `respawn-pane` hung up neither closes nor stays dead:
     /// its new process starts, and the reply owed for the respawn waits for
@@ -260,7 +260,7 @@ impl State {
             self.start_respawn(pane, launch);
             return false;
         }
-        self.answer_start(pane, Ok(()));
+        self.answer_start(pane, &Ok(()));
         match stays(self.config.panes.remain, exit) {
             Some(dead) => {
                 self.keep_dead(pane, dead);

@@ -13,7 +13,7 @@ use crate::keys::InputAction;
 use crate::model::{ClientId, Focus, PaneId};
 use crate::outbox;
 use crate::pty::PaneEvent;
-use crate::state::{Choice, Pick, StartReply, State, TreeTake};
+use crate::state::{Choice, Pick, State, TreeTake};
 
 /// What the box on a client's screen did with an input action.
 enum Boxed {
@@ -98,9 +98,12 @@ enum KeyAction {
 
 /// The reply a client gets for a successful command, if any: only creating
 /// a session and attaching to one are answered.
-fn reply(outcome: Outcome) -> Option<ServerMessage> {
+pub(super) fn reply(outcome: Outcome) -> Option<ServerMessage> {
     match outcome {
-        Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated { name }),
+        Outcome::SessionCreated { name, .. } => Some(ServerMessage::SessionCreated {
+            name,
+            output: String::new(),
+        }),
         Outcome::Attached { name, .. } => Some(ServerMessage::Attached { name }),
         _ => None,
     }
@@ -223,13 +226,7 @@ impl State {
             ClientMessage::Hello { .. } => Ok(Some(ServerMessage::Error {
                 message: "unexpected hello: the handshake is already done".to_owned(),
             })),
-            ClientMessage::NewSession {
-                name,
-                command,
-                cwd,
-                size,
-                attach,
-            } => self.new_session_request(client, name, command, cwd, size, attach),
+            ClientMessage::NewSession(asked) => self.new_session_request(client, asked),
             ClientMessage::AttachSession { target, size } => {
                 self.attach_request(client, target, size)
             }
@@ -263,46 +260,9 @@ impl State {
         }
     }
 
-    /// Creates a session and, if asked, attaches the client to it. The
-    /// session starts at the client's `size` when attaching, else at
-    /// `default-size`. The reply is `Attached`, at once, when attaching.
-    /// Otherwise the client is owed `SessionCreated`, or the error, once the
-    /// session's first pane has started or failed to.
-    fn new_session_request(
-        &mut self,
-        client: ClientId,
-        name: Option<String>,
-        command: Option<Vec<String>>,
-        cwd: Option<std::path::PathBuf>,
-        size: Size,
-        attach: bool,
-    ) -> Result<Option<ServerMessage>, CommandError> {
-        let size = Size::new(size.cols, size.rows);
-        let cmd = Command::NewSession {
-            name,
-            command,
-            cwd,
-            size: if attach { size } else { self.default_size() },
-        };
-        let outcome = self.dispatch(&human(client), cmd)?;
-        let Outcome::SessionCreated {
-            session,
-            name,
-            pane,
-        } = outcome
-        else {
-            return Ok(reply(outcome));
-        };
-        if !attach {
-            self.owe_start_reply(pane, client, StartReply::SessionCreated { name });
-            return Ok(None);
-        }
-        self.attach_request(client, Some(session.to_string()), size)
-    }
-
     /// Records the client's real size, then attaches it, so the session is
     /// sized for it before its first frame.
-    fn attach_request(
+    pub(super) fn attach_request(
         &mut self,
         client: ClientId,
         target: Option<String>,

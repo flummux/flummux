@@ -352,6 +352,7 @@ async fn unknown_ids_and_stray_messages_are_ignored() {
             },
             ServerMessage::SessionCreated {
                 name: "s".to_owned(),
+                output: String::new(),
             },
             ServerMessage::Error {
                 message: "stray".to_owned(),

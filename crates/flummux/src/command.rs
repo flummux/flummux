@@ -96,11 +96,17 @@ pub(crate) fn run(socket_name: Option<&str>, args: Vec<String>) -> anyhow::Resul
         target(socket_name, server_var.as_deref(), pane_var.as_deref())?;
     let runtime = Runtime::new()?;
     let (output, error) = runtime.block_on(send(&socket, args, pane))?;
-    print_output(&mut io::stdout().lock(), &output).context("cannot write the command's output")?;
+    write_output(&output)?;
     match error {
         Some(message) => bail!(message),
         None => Ok(ExitCode::SUCCESS),
     }
+}
+
+/// Writes `output` to stdout as it is: what a command prints, and the line of
+/// `new -d -P`.
+pub(crate) fn write_output(output: &str) -> anyhow::Result<()> {
+    print_output(&mut io::stdout().lock(), output).context("cannot write the command's output")
 }
 
 /// Writes `output` to `out` as it is and flushes. Empty output touches

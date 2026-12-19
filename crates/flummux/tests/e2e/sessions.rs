@@ -182,3 +182,67 @@ async fn switch_client_in_a_pane_moves_the_client_watching_it() {
     h.script_ok(&["kill-server"]).await;
     h.server_exits().await;
 }
+
+#[tokio::test]
+async fn a_script_creates_an_unnamed_session_and_targets_it_by_id() {
+    let h = Harness::new("pf");
+    let run = ["--", "/bin/sh", "-c", READY_THEN_CAT];
+    let first = h
+        .script_ok(&[&["new", "-d", "-P"][..], &run[..]].concat())
+        .await;
+    assert_eq!(first, "0:\n");
+    let by_id = ["new", "-d", "-P", "-F", "#{session_id}"];
+    let id = h.script_ok(&[&by_id[..], &run[..]].concat()).await;
+    assert_eq!(id, "$1\n");
+    h.script_ok(&["has-session", "-t", id.trim_end()]).await;
+
+    let bad = h.script(&["new", "-d", "-P", "-F", "#{nope}"]).await;
+    assert_eq!(bad.status.code(), Some(1));
+    assert!(bad.stdout.is_empty(), "{:?}", bad.stdout);
+    let stderr = String::from_utf8_lossy(&bad.stderr);
+    assert_eq!(stderr, "flummux: unknown format variable: nope\n");
+    let names = h.script_ok(&["list-sessions", "-F", "#S"]).await;
+    assert_eq!(names, "0\n1\n", "the bad format created nothing");
+
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn launchers_that_race_for_one_session_all_get_it() {
+    let h = Harness::new("ra");
+    let format = "#{session_id} #{?pane_pid,started,starting}";
+    let new = ["new", "-A", "-d", "-s", "work", "-P", "-F", format];
+    let (a, b, c) = tokio::join!(h.script_ok(&new), h.script_ok(&new), h.script_ok(&new));
+    let started = "$0 started\n";
+    assert_eq!([a, b, c], [started; 3], "no server ran before");
+    h.script_ok(&["kill-server"]).await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn new_attach_creates_a_session_then_attaches_to_it() {
+    let h = Harness::new("ac");
+    // The line stays until a key, so a slow frame cannot miss it.
+    h.write_default_config("[options]\ndisplay-time = 0\n");
+    let format = "made #S #{?pane_pid,started,starting}";
+    let new = [
+        "new", "-A", "-s", "work", "-P", "-F", format, "--", "/bin/sh", "-c",
+    ];
+    let mut first = h.run_held(&[&new[..], &[READY_THEN_CAT][..]].concat());
+    first.read_until("READY").await;
+    first.read_until("made work started").await;
+    let out = first.output();
+    let at = |needle: &str| out.find(needle).expect("it was written");
+    assert!(at("\x1b[?1049h") < at("made work started"), "{out:?}");
+
+    let mut second = h.run_held(&["new", "-A", "-s", "work"]);
+    second.read_until("READY").await;
+    let sessions = h
+        .script_ok(&["list-sessions", "-F", "#S #{session_attached}"])
+        .await;
+    assert_eq!(sessions, "work 2\n");
+    second.write(DETACH).await;
+    second.release_after("[detached (from session work)]").await;
+    detach_and_stop(&h, first, "work").await;
+}

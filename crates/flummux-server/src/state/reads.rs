@@ -7,6 +7,7 @@ use super::State;
 use crate::command::{
     CommandError, Outcome, PaneFields, PaneRow, PaneScope, SessionRow, WindowRow, WindowScope,
 };
+use crate::format::{Budget, Context, Format, MAX_STEPS};
 use crate::model::{Focus, PaneId, Session, SessionId, Window, WindowId};
 use crate::pty::ProcessProbe;
 
@@ -103,6 +104,24 @@ impl State {
         self.pane_listing(PaneScope::Pane(pane), fields)?
             .pop()
             .ok_or(CommandError::PaneNotFound(pane))
+    }
+
+    /// The line `format` makes of `pane`, with its newline.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] if the pane does not exist, and
+    /// [`CommandError::Format`] if the expansion passes a bound.
+    pub(crate) fn pane_line(&self, pane: PaneId, format: &Format) -> Result<String, CommandError> {
+        let row = self.pane_row(pane, PaneFields::written_by(Some(format)))?;
+        let ctx = Context {
+            row: &row,
+            user: self.user_values(row.window.session.id),
+        };
+        let mut line = String::new();
+        format.expand_text(&ctx, &mut line, &mut Budget::new(MAX_STEPS))?;
+        line.push('\n');
+        Ok(line)
     }
 
     /// The rows of [`State::list_panes`].

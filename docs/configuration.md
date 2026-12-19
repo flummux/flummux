@@ -721,6 +721,8 @@ is used in these places:
   `display-message -p` prints it.
 - `choose-tree -F FORMAT` sets the text after each line's name in the
   tree, expanded against that line's session, window or pane.
+- `flummux new -P -F FORMAT` prints the session, as a format of its pane: the
+  first one of a new session, the active one of a session `-A` found.
 - The five format options of the [status bar](#status-bar) are [status
   formats](#status-formats), which add time conversions and commands.
 
@@ -1847,7 +1849,7 @@ command line: see
 | Kind | Reached by | On a pane the agent created | On any other pane |
 |---|---|---|---|
 | `session.new` | `flummux new`, `flummux` with no command | safe: allowed | safe: allowed |
-| `client.attach` | `flummux attach`, `flummux new` unless `-d`, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
+| `client.attach` | `flummux attach`, `flummux new` unless `-d`, also to a session `-A` found, `flummux` with no command, `switch-client -t` (`switchc`), choosing anything in another session in `choose-tree` | dangerous: denied | dangerous: denied |
 | `client.detach` | `detach-client` (`detach`), the `detach-client` action, a client going away | dangerous: denied | dangerous: denied |
 | `client.resize` | a client attaching, or its terminal changing size | dangerous: denied | dangerous: denied |
 | `pane.input` | `send-keys` (`send`), `send-prefix`, the `send-prefix` action, `paste-buffer` (`pasteb`), the `paste-buffer` action, typing, the wheel in a full-screen program, mouse and focus reports passed to a program | governed by `input`, not by the lists | governed by `input` |
@@ -1860,7 +1862,7 @@ command line: see
 | `pane.kill` | `kill-pane` (`killp`), the `kill-pane` action | safe: allowed | dangerous: denied |
 | `pane.break` | `break-pane` (`breakp`), the `break-pane` action | safe: allowed (focusing the new window also needs `window.focus`) | dangerous: denied |
 | `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions, selecting with the mouse, a search in copy mode (also `pane.read`) | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
-| `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
+| `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions, `flummux new -P` unless `-d`, for a session it created | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
 | `session.kill` | `kill-session`, `set-option destroy-unattached on` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
@@ -2045,6 +2047,31 @@ sessions (one an MCP bridge keeps running) prints nothing for `list-sessions`,
 `list-windows -a` and `list-panes -a`, which exit 0. The other reads there,
 `list-windows` and `list-panes` without `-a`, `has-session`, `capture-pane` and
 `display-message -p`, fail with `no sessions`.
+
+`flummux new [-AdP] [-F FORMAT] [-s NAME] [-- COMMAND...]` creates a session,
+and starts a server if none runs.
+`-A` uses the session named `NAME` if there is one, compared whole and not as
+a target, else creates it. The server decides in one step, so launchers that
+race get one session. Without `-s` it is the most recently used session.
+`COMMAND` is ignored for an existing session. With `-d` an existing session is
+left as it is (tmux attaches). `-P` prints `#{session_name}:`, or `FORMAT`: to
+stdout with `-d`, for a session found by `-A` too; without `-d` on the client,
+as `display-message` shows it (on the bottom row, or in a box when too wide),
+for a created session only, unless a warning is there. The line of a created
+session is made once its first process has started, so `#{pane_pid}` has a
+value, as in tmux; without `-d` the client attaches at once and the line shows
+when it is made, if the client is still attached to that session. `-A -d` waits
+too when the first process of the session it finds is still starting, and fails
+as the `new -d` that created it does if that process cannot start. `#{pane_pid}`
+is empty for a process that exited before its start was reported, and for a
+found session whose active pane is another one still starting. `-F` needs `-P`.
+A format that does not parse creates nothing. One that passes a bound as it
+expands (see [Formats](#formats)) fails after the session is there: with `-d`,
+`new` exits 1 and the session stays; without it, the client attaches and the
+error is shown as the line would be.
+`new` without `-d` and `attach` are
+refused inside a pane, and `new -d` there uses the default server unless `-L`
+names another.
 
 Paste buffers are the server's, so `set-buffer`, `delete-buffer` and
 `list-buffers` work with no session, except `set-buffer -w`, which needs a

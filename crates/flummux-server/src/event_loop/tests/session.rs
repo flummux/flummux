@@ -75,13 +75,11 @@ async fn absurd_wire_sizes_are_bounded_and_the_loop_survives() {
         rows: u16::MAX,
     };
     let cap = Size::new(u16::MAX, u16::MAX);
-    let join = ClientMessage::NewSession {
+    let join = ClientMessage::NewSession(NewSession {
         name: Some("w".into()),
-        command: None,
-        cwd: None,
-        size: huge,
         attach: true,
-    };
+        ..NewSession::new(huge)
+    });
     let (mut rx, first) = rig.join(1, join).await;
     assert_eq!(first.size, cap);
     assert_eq!(rig.spawns(1).await[0].2, cap);
@@ -100,8 +98,7 @@ async fn command_errors_are_reported_not_fatal() {
     // A request from a client that is not registered does nothing.
     rig.request(9, new_session(false)).await;
     rig.request(1, new_session(false)).await;
-    let name = "w".to_owned();
-    assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+    assert_eq!(recv(&mut rx).await, created("w"));
     rig.request(1, attach_session("nope", SIZE)).await;
     let message = "can't find session: nope".to_owned();
     assert_eq!(recv(&mut rx).await, ServerMessage::Error { message });
@@ -121,13 +118,11 @@ async fn command_errors_are_reported_not_fatal() {
 async fn new_session_named_like_an_id_attaches_to_itself() {
     let (rig, _w) = Rig::with_viewer().await;
     let mut rx = rig.connect(2, OUTBOX).await;
-    let join = ClientMessage::NewSession {
+    let join = ClientMessage::NewSession(NewSession {
         name: Some("$0".into()),
-        command: None,
-        cwd: None,
-        size: SIZE,
         attach: true,
-    };
+        ..NewSession::new(SIZE)
+    });
     rig.request(2, join).await;
     // Attaching by name would read `$0` as the id of `w`.
     let name = "$0".to_owned();

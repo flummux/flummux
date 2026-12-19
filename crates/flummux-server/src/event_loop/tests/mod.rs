@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use flummux_protocol::{CellRun, DetachReason, FrameUpdate, ServerMessage};
+use flummux_protocol::{CellRun, DetachReason, FrameUpdate, NewSession, ServerMessage};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -215,8 +215,7 @@ impl Rig {
     async fn create_detached(&self, n: u64) -> OutboxReceiver {
         let mut rx = self.connect(n, OUTBOX).await;
         self.request(n, new_session(false)).await;
-        let name = "w".to_owned();
-        assert_eq!(recv(&mut rx).await, ServerMessage::SessionCreated { name });
+        assert_eq!(recv(&mut rx).await, created("w"));
         rx
     }
 
@@ -394,23 +393,26 @@ pub(super) fn process_exit(pane: PaneId) -> StateMsg {
 }
 
 fn new_session(attach: bool) -> ClientMessage {
-    ClientMessage::NewSession {
+    ClientMessage::NewSession(NewSession {
         name: Some("w".into()),
-        command: None,
-        cwd: None,
-        size: SIZE,
         attach,
-    }
+        ..NewSession::new(SIZE)
+    })
 }
 
 /// `new -d`: a session named `name` that the client does not attach to.
 fn new_detached(name: &str) -> ClientMessage {
-    ClientMessage::NewSession {
+    ClientMessage::NewSession(NewSession {
         name: Some(name.into()),
-        command: None,
-        cwd: None,
-        size: SIZE,
-        attach: false,
+        ..NewSession::new(SIZE)
+    })
+}
+
+/// The answer to `new -d` for session `name`, with nothing to print.
+fn created(name: &str) -> ServerMessage {
+    ServerMessage::SessionCreated {
+        name: name.into(),
+        output: String::new(),
     }
 }
 
@@ -761,6 +763,7 @@ mod kill;
 mod lifecycle;
 mod message;
 mod naming;
+mod new_session;
 mod options;
 mod paste;
 mod pending;

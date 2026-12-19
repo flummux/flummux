@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use flummux_config::{Config, ConfigSource, Options};
 use flummux_protocol::{
-    Cell, CellWidth, ClientMessage, FrameUpdate, ServerMessage, Size, SocketPaths,
+    Cell, CellWidth, ClientMessage, FrameUpdate, NewSession, ServerMessage, Size, SocketPaths,
     client_handshake, read_message, resolve, write_message,
 };
 use flummux_server::{
@@ -241,13 +241,11 @@ impl TestClient {
 
     /// Creates an attached session running `command`.
     pub(crate) async fn create_on(mut client: TestClient, command: Vec<String>) -> TestClient {
-        let msg = ClientMessage::NewSession {
-            name: None,
+        let msg = ClientMessage::NewSession(NewSession {
             command: Some(command),
-            cwd: None,
-            size: SIZE,
             attach: true,
-        };
+            ..NewSession::new(SIZE)
+        });
         client.send(&msg).await;
         client.expect_attached().await;
         client
