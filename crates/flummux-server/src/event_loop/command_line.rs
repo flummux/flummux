@@ -28,10 +28,10 @@ enum CommandLineFailure {
     /// The command ran and failed.
     #[error(transparent)]
     Command(#[from] CommandError),
-    /// The command only makes sense for an attached client.
+    /// The command only makes sense for the client that typed it.
     #[error("{0} is not available from the command line")]
     Refused(&'static str),
-    /// The command shows something to a client and none is attached.
+    /// The command acts on an attached client and there is none.
     #[error("no client attached")]
     NoClient,
 }
@@ -99,13 +99,40 @@ impl State {
         if let Some(name) = refused(binding) {
             return Err(CommandLineFailure::Refused(name));
         }
-        let requester = match binding {
+        let requester = self.command_line_requester(binding, client, focus)?;
+        let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
+            return Ok(None);
+        };
+        let outcome = self.dispatch(&human(client), cmd)?;
+        Ok(Some((outcome, binding.format().cloned())))
+    }
+
+    /// Who asks for `binding` when the command-line client `client` runs it
+    /// at `focus`: an attached client, for a command that acts on one, or
+    /// `client` itself.
+    ///
+    /// A message, the pane numbers and a tree go to a client of the session
+    /// they are aimed at. `switch-client -t` moves a client of the session
+    /// the command runs in, as the one it names is where that client goes. A
+    /// target that does not exist is reported before a missing client.
+    fn command_line_requester(
+        &self,
+        binding: &Binding,
+        client: ClientId,
+        focus: Focus,
+    ) -> Result<Requester, CommandLineFailure> {
+        Ok(match binding {
             Binding::DisplayMessage { print: false, .. }
             | Binding::DisplayPanes
-            | Binding::ChooseTree(_) => {
-                let session = self.aim(binding, focus)?.session;
-                let shown_on = self.latest_client_of(session);
-                Requester::Attached(shown_on.ok_or(CommandLineFailure::NoClient)?)
+            | Binding::ChooseTree(_)
+            | Binding::SwitchSession(_) => {
+                let aimed = self.aim(binding, focus)?;
+                let session = match binding {
+                    Binding::SwitchSession(_) => focus.session,
+                    _ => aimed.session,
+                };
+                let viewer = self.latest_client_of(session);
+                Requester::Attached(viewer.ok_or(CommandLineFailure::NoClient)?)
             }
             Binding::Buffer(BufferBinding::Set {
                 clipboard: true, ..
@@ -116,12 +143,7 @@ impl State {
                 .latest_client_of(focus.session)
                 .map_or(Requester::Cli(client), Requester::Attached),
             _ => Requester::Cli(client),
-        };
-        let Some(cmd) = self.command_for_binding(binding, requester, focus)? else {
-            return Ok(None);
-        };
-        let outcome = self.dispatch(&human(client), cmd)?;
-        Ok(Some((outcome, binding.format().cloned())))
+        })
     }
 
     /// Where a command line aimed at `pane` runs.
@@ -165,13 +187,13 @@ fn unaimed(binding: &Binding, client: ClientId) -> Option<Command> {
     }
 }
 
-/// The name of the command `binding` is, if it only makes sense for an
-/// attached client.
+/// The name of the command `binding` is, if it only makes sense for the
+/// client that typed it.
 fn refused(binding: &Binding) -> Option<&'static str> {
     match binding {
         Binding::Detach => Some("detach-client"),
         Binding::SendPrefix { .. } => Some("send-prefix"),
-        Binding::SwitchClient(_) => Some("switch-client"),
+        Binding::SwitchClient(_) => Some("switch-client -T"),
         _ => None,
     }
 }

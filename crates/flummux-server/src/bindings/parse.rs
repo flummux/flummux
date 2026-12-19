@@ -442,7 +442,7 @@ const SPECS: [Spec; 38] = [
     aliased(
         "switchc",
         Spec {
-            valued: &["-T"],
+            valued: &["-t", "-T"],
             ..plain("switch-client", Build::Fallible(build_switch_client))
         },
     ),
@@ -678,9 +678,13 @@ fn build_if_pane_command(spec: &Spec, scanned: &Scanned) -> Result<Binding, Comm
     })
 }
 
-/// `switch-client -T TABLE`.
+/// `switch-client -t SESSION` or `switch-client -T TABLE`.
 fn build_switch_client(spec: &Spec, scanned: &Scanned) -> Result<Binding, CommandLineError> {
-    let table = scanned.value("-T").ok_or_else(|| spec.needs("-T"))?;
+    scanned.one_of(spec.name, &["-t", "-T"])?;
+    if let Some(session) = target(scanned)? {
+        return Ok(Binding::SwitchSession(session));
+    }
+    let table = scanned.value("-T").ok_or_else(|| spec.needs("-t|-T"))?;
     Ok(Binding::SwitchClient(table.to_owned()))
 }
 

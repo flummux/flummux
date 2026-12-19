@@ -939,9 +939,7 @@ fn detach_client_detaches_every_client_of_the_session() {
     let mut w = crowd("client.detach");
     let detach = AgentRequest::DetachClient { session: Some(0) };
     assert_eq!(w.ask(detach), Ok(AgentReply::Done));
-    let requested = Some(DetachReason::Requested);
-    assert_eq!(w.wire.shown(PERSON).1, requested, "client 1");
-    assert_eq!(w.wire.shown(3).1, requested, "client 3");
+    w.wire.assert_detached_from("w", &[PERSON, 3]);
     assert_eq!(w.wire.shown(4), (None, None), "client 4");
 }
 

@@ -52,19 +52,22 @@ fn press(wire: &mut Wire, n: u64, key: u8) {
 }
 
 /// Command-line client 1, and clients 2 and then 3 attached to the
-/// session `w`.
+/// session `w`; client 2 was used last though client 3 connected last.
 fn attached_twice() -> Wire {
     let mut wire = detached(test_config(), &["w"]);
     wire.attach(2, "w");
     wire.attach(3, "w");
+    wire.request(2, ClientMessage::Input(b"x".to_vec()));
+    wire.queued(2);
+    wire.queued(3);
     wire
 }
 
-/// Asserts that client 3, attached last, was sent `text` for its clipboard
-/// and client 2 nothing.
+/// Asserts that client 2, used last, was sent `text` for its clipboard and
+/// client 3 nothing.
 fn assert_only_the_latest_got(wire: &mut Wire, text: &str) {
-    assert_eq!(clipboards(wire, 3), [text]);
-    assert_eq!(clipboards(wire, 2), [] as [&str; 0]);
+    assert_eq!(clipboards(wire, 2), [text]);
+    assert_eq!(clipboards(wire, 3), [] as [&str; 0]);
 }
 
 #[test]

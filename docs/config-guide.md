@@ -703,6 +703,19 @@ The reads are for scripts only: binding one to a key is a config error. The
 variables, the default lines and the bounds on what a read prints are in the
 reference under "Formats" and "Capturing a pane".
 
+In a pane, `flummux switch-client -t SESSION` moves the client attached to
+the pane's session to another session, so a script can be your session picker.
+With several clients on that session, the one you used most recently moves.
+This one needs `fzf`. It shows the names but passes on the session's id, which
+a listing prints as it is, while it escapes a backslash in a name:
+
+```sh
+#!/bin/sh
+row=$(flummux list-sessions -F '#{session_id} #{session_name}' |
+  fzf --with-nth 2..) &&
+flummux switch-client -t "${row%% *}"
+```
+
 ### An ephemeral session
 
 A picker that runs as the terminal's command wants a session that goes away
@@ -718,7 +731,8 @@ The option is set from inside because a client must have attached first:
 `new -d` followed by `set-option … destroy-unattached on` ends the session
 before anyone can attach. If the terminal has already gone when the inner shell
 sets it, the session ends at once, so nothing leaks. From then on it ends when
-its last client detaches, hangs up or moves to another session. See
+its last client detaches, hangs up or moves to another session, as
+`switch-client -t` does. See
 [`destroy-unattached`](configuration.md#destroy-unattached).
 
 ## Reading a config error
@@ -801,4 +815,9 @@ These are deliberately not built yet.
 - `set-option` sets the user options and `destroy-unattached` of one session
   only: no `-g` (use `[user-options]`), no option of `[options]`, and no
   `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
+- `switch-client -t`, `display-message` without `-p`, `display-panes` and
+  `choose-tree` from the command line fail with `no client attached` when the
+  session has no client, where tmux takes a client of another session.
+- `switch-client` has only `-t` and `-T` (no `-n`, `-p`, `-l`, `-c`, `-r`,
+  `-E`, `-Z`), and `-t` takes a session, not a window or a pane.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

@@ -601,6 +601,7 @@ impl State {
             }),
             Binding::Arrange(arrange) => Some(self.arrange_command(arrange, focus)?),
             Binding::RespawnPane { .. } => self.respawn_command(binding, focus),
+            Binding::SwitchSession(_) => self.move_to_session(requester.client(), focus.session),
             binding => command_for(binding, requester, focus),
         })
     }

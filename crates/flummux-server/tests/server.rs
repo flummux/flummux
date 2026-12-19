@@ -36,6 +36,15 @@ async fn hello_session_on(server: TestServer) -> (TestServer, TestClient) {
     (server, client)
 }
 
+/// Detaches `client` from session `0` with the prefix and `d`.
+async fn detach_by_key(client: &mut TestClient) {
+    client.send(&ClientMessage::Input(b"\x02d".to_vec())).await;
+    let reason = DetachReason::Requested {
+        session: "0".into(),
+    };
+    client.expect(ServerMessage::Detached { reason }).await;
+}
+
 /// Checks a new client can attach to session `0` and sees `hello`.
 async fn reattach_sees_hello(server: &TestServer) {
     let mut client = TestClient::attach(&server.paths).await;
@@ -57,9 +66,7 @@ async fn new_session_shows_command_output() {
 #[tokio::test]
 async fn detach_and_reattach_shows_same_screen() {
     let (server, mut client) = hello_session().await;
-    client.send(&ClientMessage::Input(b"\x02d".to_vec())).await;
-    let reason = DetachReason::Requested;
-    client.expect(ServerMessage::Detached { reason }).await;
+    detach_by_key(&mut client).await;
     reattach_sees_hello(&server).await;
 }
 
@@ -120,9 +127,7 @@ async fn malformed_openings_close_only_that_connection() {
     // A length prefix that ends early, then a garbage body.
     rejected(&server, false, &[0, 0]).await;
     rejected(&server, true, &[0, 0, 0, 2, 0xff, 0xff]).await;
-    client.send(&ClientMessage::Input(b"\x02d".to_vec())).await;
-    let reason = DetachReason::Requested;
-    client.expect(ServerMessage::Detached { reason }).await;
+    detach_by_key(&mut client).await;
 }
 
 /// Ends the `read _` session `client` is attached to, then disconnects.

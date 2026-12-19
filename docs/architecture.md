@@ -138,6 +138,24 @@ mode entered by a command (the command line, MCP) while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves
 the bytes that carry that bracket on to the program.
 
+`switch-client -t` moves the client to another session instead of switching its
+key table: it dispatches the `AttachClient` that choosing a session in
+`choose-tree` does, of kind `client.attach`, both built by
+`State::move_to_session`. A read stops after it too, since the new session's
+pane may be in copy mode. Through `State::attach_client` it leaves the old
+session by `State::client_left`, so it ends a `destroy-unattached` session it
+was the last client of.
+
+A command line has no client of its own, so one that acts on a client takes the
+client used most recently of those attached to the session it looks in:
+`State::latest_client_of`, the one rule for every such command. It reads the
+stamp (`ClientEntry::touched`) that `window-size = "latest"` and the
+confirmation prompt read, so the three agree on which client was used last. A
+client may have moved, and its session may have been renamed, since it
+attached, so the server sends the session's name with a requested detach
+(`DetachReason::Requested`, protocol 16) for the client to print as it exits.
+The client keeps no session name.
+
 ## Workspace layout
 
 | Crate | Responsibility |
@@ -782,7 +800,7 @@ output, with no actor, and the option is its only policy. Copy mode hands its
 text to `Command::copy`, which makes a new automatic buffer (or, for an
 append, adds to the newest one) and sends it to the clipboard of the client
 the copy was made from: the person's own, or from the command line the
-session's latest client.
+client used most recently of those attached to the session.
 
 ### Layouts: tmux's presets as chains of the binary tree
 

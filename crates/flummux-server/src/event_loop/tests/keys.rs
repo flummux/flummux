@@ -8,7 +8,9 @@ use crate::testing::{PaneRequest, config_from, fake_state};
 /// Sends `input` as client 1 and checks the client is detached by request.
 async fn assert_input_detaches(rig: &Rig, rx: &mut OutboxReceiver, input: &[u8]) {
     rig.request(1, ClientMessage::Input(input.to_vec())).await;
-    let reason = DetachReason::Requested;
+    let reason = DetachReason::Requested {
+        session: "w".into(),
+    };
     assert_eq!(recv(rx).await, ServerMessage::Detached { reason });
 }
 

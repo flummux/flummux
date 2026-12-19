@@ -145,3 +145,30 @@ fn an_agents_tree_chooses_as_the_agent() {
     let message = row_message(&h).or_else(|| Some(floats.first()?.content.body.clone()));
     assert!(message.unwrap().contains("pane.kill"));
 }
+
+#[test]
+fn a_switch_client_template_goes_to_a_chosen_session_only() {
+    let (mut h, _rx) = two_sessions(test_config());
+    open(&mut h, human(1), Some("switch-client -t '%%'"));
+    h.input(1, b"4");
+    assert_eq!(looking_at(&h).0, SessionId(0));
+    assert_eq!(row_message(&h).as_deref(), Some("can't find session: @1"));
+    open(&mut h, human(1), Some("switch-client -t '%%'"));
+    h.input(1, b"6");
+    assert_eq!(looking_at(&h).0, SessionId(1));
+}
+
+#[test]
+fn an_agents_template_moves_the_client_only_with_client_attach() {
+    for (kind, shown) in [
+        (None, 0),
+        (Some("client.switch"), 0),
+        (Some("client.attach"), 1),
+    ] {
+        let allow: Vec<&str> = ["client.message"].into_iter().chain(kind).collect();
+        let (mut h, _rx) = two_sessions(config_from(&format!("[agents]\nallow = {allow:?}\n")));
+        open(&mut h, agent(7), Some("switch-client -t '%%'"));
+        h.input(1, b"6");
+        assert_eq!(looking_at(&h).0, SessionId(shown), "{kind:?}");
+    }
+}

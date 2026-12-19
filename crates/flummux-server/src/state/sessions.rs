@@ -111,9 +111,10 @@ impl State {
         let session = self.find_session(target)?;
         let old = self.clients.get_mut(&client).and_then(|c| {
             c.needs_full = true;
-            c.host_focused = true;
             c.picker = None;
-            c.attached.replace(session)
+            let old = c.attached.replace(session);
+            c.host_focused |= old.is_none();
+            old
         });
         if let Some(old) = old.filter(|old| *old != session) {
             self.client_left(old);
@@ -122,13 +123,17 @@ impl State {
         self.touch(session);
         self.touch_client(client);
         self.start_status_commands();
-        let name = self
-            .sessions
-            .get(&session)
-            .map(|s| s.name.clone())
-            .unwrap_or_default();
+        let name = self.session_name(session);
         self.show_start_warnings(client);
         Ok(Outcome::Attached { session, name })
+    }
+
+    /// The name of session `id`, or an empty string if it is gone.
+    fn session_name(&self, id: SessionId) -> String {
+        self.sessions
+            .get(&id)
+            .map(|s| s.name.clone())
+            .unwrap_or_default()
     }
 
     /// The session `target` names, or the one used last when it is `None`.
@@ -152,7 +157,8 @@ impl State {
         entry.message = None;
         entry.picker = None;
         if let Some(old) = entry.attached.take() {
-            self.send_detached(client, DetachReason::Requested);
+            let session = self.session_name(old);
+            self.send_detached(client, DetachReason::Requested { session });
             self.client_left(old);
         }
         Ok(Outcome::Detached)
@@ -187,7 +193,7 @@ mod tests {
     use flummux_protocol::ServerMessage;
 
     use super::super::harness::{
-        CWD, Command, Harness, INPUT_BACKLOG, PaneId, PaneRequest, WindowId, agent, human,
+        CWD, Command, Harness, INPUT_BACKLOG, PaneId, PaneRequest, WindowId, agent, drain, human,
         new_session, session_name,
     };
     use super::*;
@@ -372,15 +378,31 @@ mod tests {
     }
 
     #[test]
-    fn detach_sends_detached_requested() {
-        let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
-        h.detach(1);
-        assert_eq!(
-            rx.try_recv().unwrap(),
-            ServerMessage::Detached {
-                reason: DetachReason::Requested
+    fn a_detach_names_the_session_as_it_is_then() {
+        let switch = Command::AttachClient {
+            client: ClientId(1),
+            target: Some("b".into()),
+        };
+        let rename = Command::RenameSession {
+            session: SessionId(0),
+            name: "c".into(),
+        };
+        for (before, name) in [(None, "a"), (Some(switch), "b"), (Some(rename), "c")] {
+            let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
+            h.create(Some("b"));
+            if let Some(command) = before {
+                h.run(human(1), command).unwrap();
             }
-        );
+            drain(&mut rx);
+            h.detach(1);
+            let detached = ServerMessage::Detached {
+                reason: DetachReason::Requested {
+                    session: name.into(),
+                },
+            };
+            let told = drain(&mut rx);
+            assert!(told.contains(&detached), "{name}: {told:?}");
+        }
     }
 
     #[test]

@@ -360,11 +360,7 @@ impl State {
 
     /// The attached client used most recently: the one a prompt asks.
     pub(crate) fn most_recent_client(&self) -> Option<ClientId> {
-        self.clients
-            .iter()
-            .filter(|(_, entry)| entry.attached.is_some())
-            .max_by_key(|(id, entry)| (entry.touched, **id))
-            .map(|(id, _)| *id)
+        self.latest_client(|_| true)
     }
 }
 
