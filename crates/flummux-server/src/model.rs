@@ -804,10 +804,12 @@ pub(crate) struct ClientEntry {
     /// The agent this connection is, once it has said hello as one. A seat
     /// is never attached to a session.
     pub(crate) agent: Option<AgentSeat>,
-    /// When it was last used, by any input from it or by attaching, in the
-    /// state's count of uses: the attached client with the highest is the
-    /// one a confirmation prompt asks, and of those attached to a session
-    /// the one with the highest is the one a command line acts on.
+    /// When it was last used, by input that counts as a use (see
+    /// [`PrefixDecoder::take_use`]) or by attaching, a move to another
+    /// session included, in the state's count of uses: the attached client
+    /// with the highest is the one a confirmation prompt asks, and of those
+    /// attached to a session the one with the highest is the one a command
+    /// line acts on.
     pub(crate) touched: u64,
 }
 

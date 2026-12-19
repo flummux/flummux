@@ -2023,16 +2023,16 @@ early (`| head`) is not an error. Inside a pane it finds the server through
 that acts on a client takes, as tmux does, the client used most recently of
 those attached to one session. A key, the prefix, a paste, a mouse button and
 the wheel are uses, and so is attaching or being moved to the session; a focus
-report and pointer motion are not. tmux differs in two of these: it counts a
-focus report, and does not count a move by `switch-client`. `display-message`,
-`display-panes` and `choose-tree` look in the target session (the session of
-`display-message`'s `-t` pane, if it has one). `switch-client -t` looks in the
-session the command runs in (the session of `$FLUMMUX_PANE`, else the most
-recently used one), whichever session `-t` names. These four, `display-message`
-with `-p` excepted, fail with `no client attached` if the session they look in
-has no client. A key always acts on the client that pressed it. `flummux
-kill-server` stops the server even when it has no session, and exits 0 once the
-server has answered.
+report and pointer motion are not. tmux differs in three of these: it counts a
+focus report and the pointer motion its terminal reports, and does not count a
+move by `switch-client`. `display-message`, `display-panes` and `choose-tree`
+look in the target session (the session of `display-message`'s `-t` pane, if it
+has one). `switch-client -t` looks in the session the command runs in (the
+session of `$FLUMMUX_PANE`, else the most recently used one), whichever session
+`-t` names. These four, `display-message` with `-p` excepted, fail with
+`no client attached` if the session they look in has no client. A key always
+acts on the client that pressed it. `flummux kill-server` stops the server even
+when it has no session, and exits 0 once the server has answered.
 
 The reads, `list-sessions`, `list-windows`, `list-panes`, `has-session`,
 `capture-pane`, `display-message -p` and `list-buffers`, print to stdout, so a
