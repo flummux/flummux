@@ -21,10 +21,11 @@ impl State {
     /// nothing, and when the expansion passes a bound.
     pub(crate) fn host_title(&self, client: ClientId) -> Option<String> {
         let format = self.config.naming.titles.as_ref()?;
-        let row = self.pane_row_of(self.focus(client)?)?;
+        let focus = self.focus(client)?;
+        let row = self.pane_row_of(focus)?;
         let ctx = Context {
             row: &row,
-            user: self.user_options(),
+            user: self.user_values(focus.session),
         };
         let mut title = String::new();
         if let Err(err) = format.expand_text(&ctx, &mut title, &mut Budget::new(MAX_STEPS)) {
@@ -76,6 +77,7 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::MAX_HOST_TITLE_BYTES;
+    use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
     use crate::state::harness::{Command, Harness, INPUT_BACKLOG, P0, WindowId, drain, human};
@@ -130,6 +132,22 @@ mod tests {
         h.run(human(1), rename).unwrap();
         h.state.render_dirty();
         assert_eq!(titles(&mut rx), [r#"a:0:w - "edit""#]);
+    }
+
+    #[test]
+    fn a_title_follows_its_sessions_option() {
+        let (mut h, mut rx) =
+            viewing_titled("[options]\nset-titles = true\nset-titles-string = \"#{@x}\"");
+        h.state.render_dirty();
+        drain(&mut rx);
+        let set = Command::SetOption {
+            session: SessionId(0),
+            name: "@x".into(),
+            value: Some("1".into()),
+        };
+        h.run(human(1), set).unwrap();
+        h.state.render_dirty();
+        assert_eq!(titles(&mut rx), ["1"]);
     }
 
     #[test]

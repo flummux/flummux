@@ -466,6 +466,7 @@ a command line:
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
 | `rename-window [-t WINDOW] [NAME]` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows`. Naming a window turns `automatic-rename` off for it for good, unless `allow-rename` is on and a program sends an empty `ESC k` name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-window needs NAME`. Bound to `,` by default |
+| `set-option [-u] [-t SESSION] @NAME [VALUE]` (`set`) | Give `SESSION`, or the current one, a [user option](#user-options) of its own, which formats read as `#{@NAME}` before the one of the config. `-u` takes it away again, and removing one that is not set is no error. Only user options can be set: `set-option cannot set "status-left" (a user option is written @name)`. See [A session's own options](#a-sessions-own-options) |
 | `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered. A newer `flummux` whose protocol differs cannot reach an older server, so cannot stop it: see "Upgrading" in the [config guide](config-guide.md#the-basics) |
 | `list-sessions [-F FORMAT]` (`ls`) | Print a line for each session, in name order. See [Formats](#formats) |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
@@ -493,8 +494,8 @@ tmux's short names work too: `splitw`, `neww`, `selectw`, `selectp`, `resizep`,
 `selectl`, `nextl`, `prevl`, `swapp`, `rotatew`,
 `source`, `killp`, `killw`, `rename`, `renamew`, `breakp`, `display`, `last`,
 `lastp`, `next`, `prev`, `detach`, `ls`, `lsw`, `lsp`, `has`, `capturep`,
-`switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp`, `movep`, `respawnp` and
-`displayp`.
+`switchc`, `setb`, `deleteb`, `lsb`, `pasteb`, `joinp`, `movep`, `respawnp`,
+`displayp` and `set`.
 
 Errors read like tmux's: `unknown command: split-windw`, `unknown flag -x for
 split-window`.
@@ -825,13 +826,17 @@ hold`. A `#[` with
 no `]` is `unclosed #[ in format`.
 
 **User options.** `#{@name}` is the value of the user option `name` (see
-[`[user-options]`](#user-options)), or nothing if there is none.
+[`[user-options]`](#user-options)), or nothing if there is none. A session can
+have a value of its own, which comes first: see
+[A session's own options](#a-sessions-own-options).
 `#{E:@name}` expands that value as a format, in the place of the format that
 names it: nothing if there is none, and the error `user option @name is not a
 format: REASON` if its value does not read as one. Inside `E:`, a variable the
 row does not have is empty: `list-sessions -F '#{E:@where}'` leaves the pane
 variables of `where` out. `E:` nests at most 8 deep, so an option that expands
 itself fails with `E: expansions nested more than 8 deep` instead of looping.
+`E:` expands only a value from the config: where the session has its own, `E:`
+inserts that one as text, as `#{@name}` does.
 
 **Cutting and padding.** `#{=N:NAME}` is the first `N` cells of the value of
 `NAME`, a variable's full name or a user option's `@name`, and `#{=-N:NAME}`
@@ -844,7 +849,7 @@ crowding the status bar.
 A value is never read as a format or a style. A pane's title that holds
 `#[fg=red]` or `#{pane_id}` is printed, or shown, as it is, and it cannot
 take part in a style. Only `E:` reads
-text as a format, and only a user option's, which you wrote.
+text as a format, and only a user option's, which you wrote in the config.
 
 Without `-F`, each listing prints its default line. As formats, they are:
 
@@ -897,7 +902,9 @@ only when the format may show `pane_current_command` (a format with an `E:`
 may). The longest listing the bounds allow holds the server for about 35 ms:
 about 16 ms to look up the foreground processes of 4096 panes, up to about
 17 ms to expand its rows, and the rest to build them. The longest expansion
-takes about 0.4 ms (Apple M2, release build).
+takes about 0.4 ms (Apple M2, release build). These times were measured
+without session options, which add a lookup to each step that reads a user
+option.
 
 **Differences from tmux.**
 
@@ -919,7 +926,9 @@ takes about 0.4 ms (Apple M2, release build).
   restyle what shows it.
 - `E:` expands only user options. On a variable it is an error, since a
   variable's value can be text a program sets: `#{E:pane_title}` fails with
-  `E: expands only user options, such as #{E:@name}: #{E:pane_title}`.
+  `E: expands only user options, such as #{E:@name}: #{E:pane_title}`. A value
+  a session was given with `set-option` is inserted as text too, where tmux
+  expands it.
 - Comparisons compare text only; tmux's numeric comparison (`#{e|<|:…}`) is not
   built.
 - The other modifiers (`#{t:…}`, `#{m:…}`, `#{e|…|:…}`, `#{s/…/…/:…}`,
@@ -1440,6 +1449,55 @@ accent = "#89b4fa"
 where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 ```
 
+#### A session's own options
+
+`set-option` gives one session a user option of its own while the server runs,
+from a shell, a key or an agent. A script can tag the sessions it creates and
+find them again in a listing:
+
+```sh
+flummux set-option -t '$3' @picker-ephemeral 1
+flummux list-sessions -F "$(printf '#{session_name}\t#{@picker-ephemeral}')"
+```
+
+The listing prints `1` after the tab for session `$3` and nothing for the
+others.
+
+- **Which value shows.** Every format that shows something of a session (the
+  listings, `display-message`, `choose-tree`, the status bar and
+  `set-titles-string`) reads the session's own value first, then the one of
+  `[user-options]`, then nothing. An empty value is a value, so it hides the
+  config's. `set-option -u @NAME` removes the session's value, and the config's
+  shows again. There is no form that sets a value for every session: that is
+  `[user-options]`.
+- **Names and values.** A name follows the rule above, else `invalid user option
+  name "@a.b": 1 to 64 letters, digits, - or _ after the @`. A value is at most
+  1024 bytes, else `the value of @x is longer than 1024 bytes`, and is kept
+  exactly as given: it is never expanded as a format, not even by `E:`. A
+  session holds at most 256, counted apart from the config's, else `a session
+  holds at most 256 user options`. A refused command changes nothing.
+- **How long it lasts.** The options belong to the session: they stay when it is
+  renamed and when the config is reloaded, and go when it ends. A new session
+  starts with none, also under the name of one that had some. A pane moved to
+  another session with `join-pane` shows that session's. Nothing is written to
+  disk.
+- **In a style.** A value used in a `#[…]`, as in `#[fg=#{@accent}]`, must make
+  a valid style there. It may hold more style words: `red,bold,bg=blue` also
+  sets the attribute and the background. A value that makes no valid style (here
+  `nope`, or the empty value) is an error when the format is expanded: `invalid
+  style #[fg=nope]: unknown colour "nope"`. A listing then fails whole and
+  prints nothing, for the other sessions too.
+  `flummux list-sessions -F '#{session_name} #{@accent}'` shows which session
+  holds the value.
+
+In a binding the name and the value's length are checked when the config loads,
+so this is refused:
+
+```toml-invalid
+[bindings]
+"T" = "set-option status off"
+```
+
 ### Status bar
 
 With `status = "on"`, every attached client shows a status bar on one row of
@@ -1476,11 +1534,12 @@ pane, and the separator against the session's active pane, so every
 same bar, each laid out at its own width. The five format options are
 [status formats](#status-formats).
 
-A part whose expansion fails (past a bound, or an `E:` of a user option that is
-not a format) shows the error's text instead, in `status-style`. The parts of
-one bar share 65,536 steps; past them, the parts left show `format expansions
-take more steps together than their budget`. They also share 262,144 bytes;
-past them, `format expansions write more bytes together than their budget`.
+A part whose expansion fails (past a bound, an `E:` of a user option that is not
+a format, or a user option that makes no valid style) shows the error's text
+instead, in `status-style`. The parts of one bar share 65,536 steps; past them,
+the parts left show `format expansions take more steps together than their
+budget`. They also share 262,144 bytes; past them, `format expansions write more
+bytes together than their budget`.
 
 **When it is drawn.** The bar is expanded again, and drawn if it changed,
 whenever a command has run, a `#()` command has finished, the local time has
@@ -1512,10 +1571,12 @@ on or off, or moving it, refits every session with an attached client (its
 panes are told their new size) and redraws every client in full. It restarts
 the ticks and forgets the output of `#()` commands no format names any more.
 
-**Agents** see nothing of the bar: it is drawn in clients' frames only, and
-no command or tool reads or changes it. Only the config file sets the status
-options, and an agent's `source-file` always asks a person first (see
-[Agent policy](#agent-policy)), so no agent can put a `#()` in the bar.
+**Agents** see nothing of the bar: it is drawn in clients' frames only, and no
+tool reads it. A tool can change what its formats show, such as a window's name
+or an option of the session (`set-option`), but not the formats: only the config
+file sets the status options, and an agent's `source-file` always asks a person
+first (see [Agent policy](#agent-policy)), so no agent can put a `#()` in the
+bar.
 
 **Differences from tmux.**
 
@@ -1734,7 +1795,7 @@ command line: see
   kind and the own-pane kinds (`pane.resize`, `pane.zoom`, `pane.scroll`,
   `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.highlight`, `session.kill`,
   `window.kill`, `session.rename`, `window.rename`, `window.layout`,
-  `pane.swap`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
+  `pane.swap`, `session.option`) and own-buffer kinds (`buffer.write`, `buffer.read`). For
   example `agents may run dangerous
   actions: pane.focus, client.detach (set warning = false in [agents] to hide
   this)`. `warning = false` turns it off. It is shown to you, and on screen it
@@ -1780,6 +1841,7 @@ command line: see
 | `pane.swap` | `swap-pane` (`swapp`), the `swap-pane` actions, the `swap-pane` agent tool | safe: allowed when the agent created both panes (making the target active also needs `pane.focus`) | dangerous: denied |
 | `pane.respawn` | `respawn-pane` (`respawnp`), the `respawn-pane` agent tool | safe: allowed (with `-k`, stopping a program that runs also needs `pane.kill`) | dangerous: denied (same) |
 | `pane.highlight` | `highlight-pane`, the `highlight-pane` agent tool | safe: allowed (an agent may start at most 5 highlights a minute) | dangerous: denied (drawing your eye is yours to grant) |
+| `session.option` | `set-option` (`set`), the `set-option` agent tool | safe: allowed when the agent created every pane in the session | dangerous: denied (an option can steer your scripts and shows in your status bar) |
 | `client.clipboard` | `set-buffer -w`, a copy in copy mode | dangerous: denied (the system clipboard reaches every program on your machine) | dangerous: denied |
 
 Keys, the mouse and the command line run as you and are never checked: the
@@ -1901,7 +1963,10 @@ Reload is declarative: afterwards the configuration is that file over the
 defaults, not the old configuration plus the file (tmux accumulates). Every
 client's input is reset, so a half-typed prefix or a repeat is dropped, and
 every client is redrawn. New options affect new windows and panes; existing
-windows keep their indices, and agents keep the panes they own. If the file is
+windows keep their indices, and agents keep the panes they own. The options a
+session was given with `set-option` are state of the session, not
+configuration, so a reload leaves them (see
+[A session's own options](#a-sessions-own-options)). If the file is
 bad, nothing changes and the error is logged.
 
 ## The command line
@@ -1976,3 +2041,7 @@ sends nothing.
   title, which only listings and `set-titles-string` show
 - A general `command-prompt`: the rename and search prompts are the only
   prompts, and take a single line with no cursor movement, history or completion
+- `set-option` sets the user options of one session only: no `-g` (use
+  `[user-options]`), `-a`, `-F`, `-o`, `-q`, `-s`, `-w` or `-p`, and no option of
+  `[options]`. There is no `show-options` or `set-window-option`, and `E:` does
+  not expand a session's own value

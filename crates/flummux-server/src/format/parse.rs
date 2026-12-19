@@ -43,7 +43,9 @@ pub(super) enum Node {
     /// `#{@name}`: the value of the user option `name`, inserted as a value.
     User(String),
     /// `#{E:@name}`: the value of the user option `name`, expanded as a
-    /// format.
+    /// format when it is the configuration's, which the user wrote. A
+    /// session's own value, which a command set and may come from an agent,
+    /// is inserted as a value.
     Expand(String),
     /// `#(command)` of a status format: the last line of the command's
     /// latest run, inserted as a value.

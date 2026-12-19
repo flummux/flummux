@@ -238,11 +238,12 @@ impl State {
 
     /// Asks the policy about `cmd` for `actor`: its own kind on the panes or
     /// paste buffers it alters (every pane inside a session or window it
-    /// kills or renames), then the focus moves it makes, then the unzoom that
-    /// splitting, resizing, killing, breaking out or joining a pane, or
-    /// rearranging panes, causes in each window it unzooms, then `pane.kill`
-    /// on a pane whose running program a respawn stops, then what it does
-    /// with paste buffers and the clipboard besides, then the panes it adds, then the highlights it starts.
+    /// kills or renames, or a session whose option it sets), then the focus
+    /// moves it makes, then the unzoom that splitting, resizing, killing,
+    /// breaking out or joining a pane, or rearranging panes, causes in each
+    /// window it unzooms, then `pane.kill` on a pane whose running program a
+    /// respawn stops, then what it does with paste buffers and the clipboard
+    /// besides, then the panes it adds, then the highlights it starts.
     /// Returns the kinds whose check asks the user, in that order and
     /// without repeats; empty when every check allows. The only place the
     /// server asks `policy`.
@@ -378,19 +379,23 @@ impl State {
     /// four paths: a command whose [`Command::target`] is a pane is judged
     /// by that pane's owner, `ZoomPane`, whose target is a window, by
     /// [`Self::zoom_owner`] of the panes the zoom changes, the session and
-    /// window kills and renames by [`Self::session_owner`] or
-    /// [`Self::window_owner`] of every pane inside, and the commands on paste
-    /// buffers alone by [`Self::buffer_owner`]. A layout or rotation is
-    /// judged by [`Self::window_owner`], a swap by [`Self::pair_owner`] of the
-    /// two panes it moves. A split has no owner here, because the pane it
+    /// window kills and renames and the setting of a session's option by
+    /// [`Self::session_owner`] or [`Self::window_owner`] of every pane
+    /// inside, and the commands on paste buffers alone by
+    /// [`Self::buffer_owner`]. A layout or rotation is judged by
+    /// [`Self::window_owner`], a swap by [`Self::pair_owner`] of the two
+    /// panes it moves. A split has no owner here, because the pane it
     /// splits is not altered.
     fn target_owner(&self, actor: &Actor, cmd: &Command) -> Option<PaneOwner> {
         match (cmd, cmd.target()) {
             (Command::SplitPane { .. }, _) => None,
             (Command::ZoomPane { window }, _) => Some(self.zoom_owner(*window)),
-            (Command::KillSession { session } | Command::RenameSession { session, .. }, _) => {
-                Some(self.session_owner(*session))
-            }
+            (
+                Command::KillSession { session }
+                | Command::RenameSession { session, .. }
+                | Command::SetOption { session, .. },
+                _,
+            ) => Some(self.session_owner(*session)),
             (
                 Command::KillWindow { window }
                 | Command::RenameWindow { window, .. }

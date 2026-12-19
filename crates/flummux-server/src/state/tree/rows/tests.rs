@@ -183,6 +183,31 @@ fn a_renamed_session_elsewhere_shows_in_the_open_tree() {
 }
 
 #[test]
+fn each_line_reads_its_sessions_options() {
+    let config = config_from("[user-options]\nx = \"config\"");
+    let (mut h, mut rx) = viewing(config, Size::new(80, 24));
+    h.create(Some("b"));
+    h.settle();
+    let mut screen = painted(&mut h, &mut rx, &["-F", "#{@x}"]);
+    let set = Command::SetOption {
+        session: SessionId(0),
+        name: "@x".to_owned(),
+        value: Some("own".to_owned()),
+    };
+    h.run(human(1), set).unwrap();
+    screen.take(&mut rx, &mut h);
+    let lines = body(&screen);
+    assert!(
+        lines[..3].iter().all(|line| line.ends_with(": own")),
+        "{lines:?}"
+    );
+    assert!(
+        lines[3..6].iter().all(|line| line.ends_with(": config")),
+        "{lines:?}"
+    );
+}
+
+#[test]
 fn an_automatic_rename_of_a_window_not_shown_shows_in_the_open_tree() {
     let (mut h, mut rx) = two_sessions();
     let mut screen = painted(&mut h, &mut rx, &[]);

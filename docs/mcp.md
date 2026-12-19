@@ -109,6 +109,13 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rotate-window` | `window.layout` | `target` (a window), `direction` (`up` or `down`) | Denied until `pane.focus` is allowed, since it changes the active pane; then allowed when the agent created every pane in the window |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
+| `set-option` | `session.option` | `target` (a session), `name` (with its `@`), `value` or `unset` | Allowed when the agent created every pane in the session |
+
+`set-option` gives the session a user option of its own, which your formats
+read as `#{@name}`: in your status bar, in `flummux list-sessions -F` and
+wherever else [a session's own options](configuration.md#a-sessions-own-options)
+show. It takes exactly one of `value`, kept as given, and `unset: true`, which
+removes the option. The `list-sessions` tool does not show options.
 
 ### Type
 
@@ -214,8 +221,8 @@ warning = true
 
 This lets an agent create sessions, windows and panes, list everything the
 server has, and type into, read, resize, scroll, break out, zoom and close the
-panes it created. It may rename or close a session or window only when it
-created every pane in it. It may not touch a pane it did not create, move
+panes it created. It may rename or close a session or window, or set a session's
+options, only when it created every pane in it. It may not touch a pane it did not create, move
 your focus, show text on your screen, detach you, reload the config or stop
 the server. It may own 32 panes at once. It may write paste buffers it names
 and read, paste and delete the ones it wrote, but may not read or change
@@ -296,7 +303,7 @@ deny = [
   "session.new", "window.new", "pane.split", "pane.resize", "pane.zoom",
   "pane.scroll", "pane.break", "pane.join", "pane.kill", "pane.read",
   "session.kill", "window.kill", "session.rename", "window.rename",
-  "buffer.write", "window.layout", "pane.swap",
+  "buffer.write", "window.layout", "pane.swap", "session.option",
 ]
 pane-limit = 0
 ```
@@ -327,7 +334,8 @@ allow = ["config.reload"]
 
 An agent owns the panes it created, also after `break-pane` or `join-pane`
 moves one and after a reload. A session or window is judged by every pane in it: one pane
-the agent did not create makes it someone else's. `pane-limit` counts a pane
+the agent did not create makes it someone else's. The options an agent set on a
+session belong to the session, and stay when the agent has gone. `pane-limit` counts a pane
 from its creation, per agent.
 
 A paste buffer belongs to the agent that wrote it. Replacing its text gives
@@ -409,8 +417,10 @@ the socket. See
 - Tools take ids, not names or tmux targets.
 - No tool attaches a person's client, and none reaches copy mode: an agent
   reaches it only through the command line (`copy-mode`, `send-keys -X`).
-  No tool reads or changes the status bar, which is drawn in clients' frames
-  only.
+  No tool reads the status bar, which is drawn in clients' frames only. Only a
+  `source-file` you confirm can change its formats; any other tool changes
+  only what they show, such as a window's name or an option of the session
+  (`set-option`).
 - A wait reads what was printed, not the screen, so a full-screen program
   comes as fragments: use `quiet`, then `capture-pane`.
 - A match longer than 4 KiB across turns may be missed, and text that scrolls

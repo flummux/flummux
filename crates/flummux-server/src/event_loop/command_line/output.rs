@@ -2,15 +2,16 @@
 
 use super::listing::{Listed, print};
 use crate::command::{BufferRow, CommandError, Outcome};
-use crate::format::{Format, UserOptions, push_escaped};
+use crate::format::{Format, UserValues, push_escaped};
+use crate::model::SessionId;
 
 /// How to make a listing of paste buffers shorter.
 const FEWER_BUFFERS: &str = "delete buffers with delete-buffer";
 
 /// The text `outcome` sends to the stdout of the command line that ran it.
 /// A listing writes each row with `format`, or with its default line when
-/// `format` is `None`, and with the user options `user`. A capture writes
-/// each line followed by a newline.
+/// `format` is `None`, and with the user options `user` gives for the row's
+/// session. A capture writes each line followed by a newline.
 ///
 /// There is no wildcard arm: a new [`Outcome`] does not compile until it says
 /// what it prints.
@@ -21,10 +22,10 @@ const FEWER_BUFFERS: &str = "delete buffers with delete-buffer";
 /// bytes, [`CommandError::ListingTooCostly`] if its rows would take too
 /// many steps to expand together, and [`CommandError::Format`] if a row's
 /// expansion fails.
-pub(super) fn output(
+pub(super) fn output<'u>(
     outcome: &Outcome,
     format: Option<&Format>,
-    user: &UserOptions,
+    user: &dyn Fn(SessionId) -> UserValues<'u>,
     limit: usize,
 ) -> Result<String, CommandError> {
     match outcome {
@@ -52,6 +53,7 @@ pub(super) fn output(
         | Outcome::WindowKilled
         | Outcome::SessionRenamed
         | Outcome::WindowRenamed
+        | Outcome::OptionSet
         | Outcome::ServerKilled
         | Outcome::KeyTableSwitched
         | Outcome::SessionFound { .. }
@@ -111,7 +113,15 @@ fn buffer_listing(rows: &[BufferRow], limit: usize) -> Result<String, CommandErr
 mod tests {
     use super::*;
     use crate::command::{BufferRow, MAX_OUTPUT_BYTES};
+    use crate::format::UserOptions;
     use crate::model::{PaneId, SessionId, WindowId};
+
+    /// What `outcome` prints with its default line, no user options and a
+    /// bound of `limit` bytes.
+    fn print_default(outcome: &Outcome, limit: usize) -> Result<String, CommandError> {
+        let config = UserOptions::default();
+        output(outcome, None, &|_| UserValues::new(&config, None), limit)
+    }
 
     #[test]
     fn outcomes_that_are_not_listings_print_nothing() {
@@ -147,6 +157,7 @@ mod tests {
             Outcome::WindowKilled,
             Outcome::SessionRenamed,
             Outcome::WindowRenamed,
+            Outcome::OptionSet,
             Outcome::ServerKilled,
             Outcome::KeyTableSwitched,
             Outcome::SessionFound { session },
@@ -165,7 +176,7 @@ mod tests {
             },
         ];
         for outcome in outcomes {
-            let printed = output(&outcome, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
+            let printed = print_default(&outcome, MAX_OUTPUT_BYTES);
             assert_eq!(printed.ok().as_deref(), Some(""), "{outcome:?}");
         }
     }
@@ -193,19 +204,15 @@ mod tests {
         let listed = Outcome::BuffersListed {
             rows: vec![row("n", 1, "x"), row("buffer0", 2, "yz")],
         };
-        let printed = output(&listed, None, &UserOptions::default(), MAX_OUTPUT_BYTES);
+        let printed = print_default(&listed, MAX_OUTPUT_BYTES);
         let text = "n: 1 bytes: \"x\"\nbuffer0: 2 bytes: \"yz\"\n";
         assert_eq!(printed.ok().as_deref(), Some(text));
         let none = Outcome::BuffersListed { rows: Vec::new() };
         assert_eq!(
-            output(&none, None, &UserOptions::default(), MAX_OUTPUT_BYTES)
-                .ok()
-                .as_deref(),
+            print_default(&none, MAX_OUTPUT_BYTES).ok().as_deref(),
             Some("")
         );
-        let too_large = output(&listed, None, &UserOptions::default(), 20)
-            .unwrap_err()
-            .to_string();
+        let too_large = print_default(&listed, 20).unwrap_err().to_string();
         assert_eq!(
             too_large,
             "listing too large: more than 20 bytes of text; delete buffers with delete-buffer"
@@ -217,12 +224,9 @@ mod tests {
         let captured = Outcome::PaneCaptured {
             lines: vec!["a".into(), String::new(), "\x1b[0;1mb\x1b[0m".into()],
         };
-        let printed = output(&captured, None, &UserOptions::default(), MAX_OUTPUT_BYTES).unwrap();
+        let printed = print_default(&captured, MAX_OUTPUT_BYTES).unwrap();
         assert_eq!(printed, "a\n\n\x1b[0;1mb\x1b[0m\n");
         let empty = Outcome::PaneCaptured { lines: vec![] };
-        assert_eq!(
-            output(&empty, None, &UserOptions::default(), MAX_OUTPUT_BYTES).unwrap(),
-            ""
-        );
+        assert_eq!(print_default(&empty, MAX_OUTPUT_BYTES).unwrap(), "");
     }
 }

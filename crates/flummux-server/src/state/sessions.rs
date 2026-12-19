@@ -9,6 +9,7 @@ use super::State;
 use crate::bindings::SessionRef;
 use crate::command::{Actor, CommandError, Outcome};
 use crate::model::{ClientId, Session, SessionId, Window, is_hidden};
+use crate::session_options::SessionOptions;
 
 /// The longest session or window name a person may give, in bytes.
 pub(super) const MAX_NAME_BYTES: usize = 64;
@@ -61,6 +62,7 @@ impl State {
             last_window: None,
             size,
             cwd,
+            options: SessionOptions::default(),
             dirty: false,
         };
         self.sessions.insert(id, session);

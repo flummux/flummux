@@ -20,6 +20,7 @@ use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
 use crate::screen::Screen;
+use crate::session_options::SessionOptions;
 
 /// The most characters [`visible_label`] keeps.
 const LABEL_CHARS: usize = 32;
@@ -504,6 +505,8 @@ pub(crate) struct Session {
     pub(crate) size: Size,
     /// Where new panes start.
     pub(crate) cwd: Option<PathBuf>,
+    /// The options it holds of its own.
+    pub(crate) options: SessionOptions,
     /// Whether the screen changed since frames were last sent.
     pub(crate) dirty: bool,
 }

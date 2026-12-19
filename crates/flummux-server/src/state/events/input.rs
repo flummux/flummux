@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use flummux_protocol::TermModes;
 
 use crate::bindings::{Binding, Bound, TableId};
-use crate::command::{CommandError, DisplayText, Outcome, PaneFields, Shown};
+use crate::command::{CommandError, DisplayText, InSession, Outcome, PaneFields, Shown};
 use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{Decoded, InputAction, Key, Taker};
@@ -283,7 +283,7 @@ impl State {
                 let row = self.pane_row(*pane, PaneFields::written_by(Some(format)))?;
                 let ctx = Context {
                     row: &row,
-                    user: self.user_options(),
+                    user: self.user_values(row.session_id()),
                 };
                 format.expand_styled(&ctx, MESSAGE_STYLE)?
             }

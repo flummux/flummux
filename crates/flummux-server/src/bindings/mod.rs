@@ -10,6 +10,7 @@ mod compat_tests;
 mod copy;
 mod highlight;
 mod lex;
+mod option;
 mod parse;
 mod pattern;
 mod scan;
@@ -37,6 +38,7 @@ pub(crate) use arrange::{Arrange, SwapSource};
 pub(crate) use buffers::BufferBinding;
 pub(crate) use copy::{CopyBinding, SearchBinding};
 pub(crate) use highlight::HighlightBinding;
+pub(crate) use option::SetOptionBinding;
 pub(crate) use parse::{CommandLineError, parse_args};
 pub(crate) use pattern::PanePattern;
 pub(crate) use tables::TableId;
@@ -70,6 +72,9 @@ pub(crate) enum Binding {
     /// Pulse the border of the pane a `-t` target names, or of the active
     /// pane.
     HighlightPane(HighlightBinding),
+    /// Set or unset a user option of the session a `-t` target names, or of
+    /// the current session.
+    SetOption(SetOptionBinding),
     /// Start a new process in the pane a `-t` target names, or the active
     /// pane.
     RespawnPane {
@@ -245,7 +250,9 @@ impl Binding {
             Binding::KillSession(session) | Binding::HasSession(session) => {
                 session.as_ref().map(BindingTarget::Session)
             }
-            Binding::RenameSession { target, .. } | Binding::ListWindows { target, .. } => {
+            Binding::RenameSession { target, .. }
+            | Binding::ListWindows { target, .. }
+            | Binding::SetOption(SetOptionBinding { target, .. }) => {
                 target.as_ref().map(BindingTarget::Session)
             }
             _ => None,
@@ -655,6 +662,7 @@ pub(crate) fn command_for(
         | Binding::RenameSession { .. }
         | Binding::RenameWindow { .. } => return kill_or_rename_command(binding, focus),
         Binding::HighlightPane(ref highlight) => return Some(highlight.command(focus.pane)),
+        Binding::SetOption(ref option) => return Some(option.command(focus.session)),
         Binding::KillServer => Command::KillServer,
         Binding::BreakPane { focus: select } => Command::BreakPane {
             pane: focus.pane,

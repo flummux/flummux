@@ -23,6 +23,7 @@ mod policy;
 mod pty;
 mod render;
 mod screen;
+mod session_options;
 mod settings;
 mod state;
 
@@ -46,4 +47,5 @@ pub use lone_pane::LonePane;
 pub use model::{AgentId, ClientId, PaneExit, PaneId, SessionId, WindowId};
 pub use policy::Denied;
 pub use pty::SpawnError;
+pub use session_options::OptionError;
 pub use settings::{LoadError, ServerConfig, SettingsError, load_server_config};

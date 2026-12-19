@@ -14,7 +14,10 @@ fn listed(text: &str, user: &UserOptions) -> Result<String, String> {
     let row = sample();
     format
         .expand_text(
-            &Context { row: &row, user },
+            &Context {
+                row: &row,
+                user: UserValues::new(user, None),
+            },
             &mut out,
             &mut Budget::new(MAX_STEPS),
         )
@@ -106,7 +109,10 @@ fn status_in(text: &str, row: &dyn Fields) -> Result<String, String> {
     let user = UserOptions::default();
     format
         .expand_text(
-            &Context { row, user: &user },
+            &Context {
+                row,
+                user: UserValues::new(&user, None),
+            },
             &mut out,
             &mut Budget::new(MAX_STEPS),
         )
@@ -343,7 +349,7 @@ fn an_expansion_over_its_own_bytes_is_too_large_while_shared_bytes_remain() {
         format.expand_text(
             &Context {
                 row: &row,
-                user: &user
+                user: UserValues::new(&user, None)
             },
             &mut String::new(),
             &mut budget

@@ -10,7 +10,7 @@ use crate::buffers::Buffers;
 use crate::clock::Clock;
 use crate::command::{Actor, Command, CommandError, CommandKind, MAX_OUTPUT_BYTES, Outcome};
 use crate::floating::Floats;
-use crate::format::UserOptions;
+use crate::format::UserValues;
 use crate::keys::PrefixDecoder;
 use crate::model::{
     ClientEntry, ClientId, FrameOffsets, HostModesSent, Pane, PaneId, Session, SessionId, Window,
@@ -72,6 +72,7 @@ mod kill;
 mod layouts;
 mod mouse;
 mod naming;
+mod options;
 mod output;
 mod panes;
 mod pending;
@@ -296,9 +297,12 @@ impl State {
         self.output_bytes
     }
 
-    /// The user options formats read.
-    pub(crate) fn user_options(&self) -> &UserOptions {
-        &self.config.user_options
+    /// The user options that formats showing something of `session` read: its
+    /// own over the configuration's, or the configuration's alone once it
+    /// has gone.
+    pub(crate) fn user_values(&self, session: SessionId) -> UserValues<'_> {
+        let own = self.sessions.get(&session).map(|s| s.options.user());
+        UserValues::new(&self.config.user_options, own)
     }
 
     /// Runs `cmd` on behalf of `actor`, once `State::authorize` has let it
@@ -400,6 +404,11 @@ impl State {
             Command::KillWindow { window } => self.kill_window(window),
             Command::RenameSession { session, name } => self.rename_session(session, name),
             Command::RenameWindow { window, name } => self.rename_window(window, name),
+            Command::SetOption {
+                session,
+                name,
+                value,
+            } => self.set_option(session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
 

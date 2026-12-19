@@ -265,6 +265,10 @@ A name is 1 to 64 ASCII letters, digits, `-` or `_`. A value is at most 1024
 bytes. At most 256 entries. Breaking a rule is a config error. A value that is
 not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails.
 
+`set-option` overrides an entry for one session while the server runs. That
+value is not in the file: a reload keeps it, and `set-option -u` brings the
+file's back. `E:` inserts it as text instead of expanding it.
+
 ## Grammars
 
 ### Key names
@@ -335,6 +339,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Renames a session by the rules of `new -s`. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
 | `rename-window [-t WINDOW] [NAME]` (`renamew`) | Renames a window and stops `automatic-rename` for it; it may hold `:` and `.`, and need not be unique. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
+| `set-option [-u] [-t SESSION] @NAME [VALUE]` (`set`) | Gives a session a user option of its own, which formats read as `#{@NAME}` before the one of `[user-options]`; `-u` removes it. Only `@` names can be set, by the rules of `[user-options]`. The value is kept as given, never expanded. Kind `session.option` |
 | `kill-server` | Stops the server; unbound by default. Kind `server.kill`, denied to agents unless `[agents]` allows it |
 | `list-sessions [-F FORMAT]` (`ls`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Prints to the command line; cannot be bound. Kind `server.list` |
@@ -392,7 +397,7 @@ else its default.
 |---|---|
 | `session.new`, `pane.split`, `window.new`, `server.list` | allowed anywhere |
 | `pane.resize`, `pane.zoom`, `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`, `pane.respawn`, `pane.highlight` | allowed on panes you created, denied on others (`pane.highlight` is also limited to at most 5 highlights a minute; `pane.zoom` is judged by the panes it hides or reveals, below; `pane.break` also needs `window.focus` unless it keeps focus; `pane.join` also needs `pane.focus` and `window.focus` when it focuses) |
-| `session.kill`, `window.kill`, `session.rename`, `window.rename` | allowed when you created every pane in the session or window, denied otherwise |
+| `session.kill`, `window.kill`, `session.rename`, `window.rename`, `session.option` | allowed when you created every pane in the session or window, denied otherwise |
 | `window.layout` | allowed when you created every pane in the window, denied otherwise (`rotate-window` also needs `pane.focus`) |
 | `pane.swap` | allowed when you created both panes, denied otherwise (a swap that makes its target active also needs `pane.focus`) |
 | `client.attach`, `client.detach`, `client.resize`, `client.switch`, `pane.focus`, `window.focus`, `client.message`, `server.kill` | denied |
@@ -450,7 +455,7 @@ Grants that trigger a warning: a kind in `allow` that is dangerous on any pane
 (every dangerous kind, and the own-pane kinds `pane.resize`, `pane.zoom`,
 `pane.scroll`, `pane.break`, `pane.join`, `pane.kill`, `pane.read`,
 `session.kill`, `window.kill`, `session.rename`, `window.rename`,
-`window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
+`session.option`, `window.layout` and `pane.swap`, and the own-buffer kinds `buffer.write` and
 `buffer.read`), and `input = "any"`. The warning is `warning = true` by
 default.
 

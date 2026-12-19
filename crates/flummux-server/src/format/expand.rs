@@ -3,9 +3,10 @@
 
 use super::fit;
 use super::parse::{Comparison, Condition, Logic, Node, StyleRun};
+use super::user::Expansion;
 use super::{
-    Conversion, ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserOptions,
-    Value, Variable,
+    Conversion, ExpandError, Fields, MAX_E_DEPTH, MAX_EXPANDED_BYTES, MAX_STEPS, UserValues, Value,
+    Variable,
 };
 use crate::host;
 use crate::render::{BorderStyle, StyleWord, apply_style, parse_style_words};
@@ -15,7 +16,7 @@ pub(crate) struct Context<'a> {
     /// The row that answers the format's variables.
     pub(crate) row: &'a dyn Fields,
     /// The user options `#{@name}` and `#{E:@name}` read.
-    pub(crate) user: &'a UserOptions,
+    pub(crate) user: UserValues<'a>,
 }
 
 /// Text of one style, from a styled expansion.
@@ -220,11 +221,17 @@ impl Evaluator<'_> {
         Ok(())
     }
 
-    /// Expands the value of the user option `name` as a format, one `E:`
-    /// deeper; nothing if it is not set.
+    /// Expands the configuration's value of the user option `name` as a
+    /// format, one `E:` deeper. A session's own value is inserted as text,
+    /// and nothing is written if the option is not set.
     fn expand_option(&mut self, name: &str, sink: &mut dyn Sink) -> Result<(), ExpandError> {
-        let Some(format) = self.ctx.user.format(name) else {
-            return Ok(());
+        let format = match self.ctx.user.expansion(name) {
+            None => return Ok(()),
+            Some(Expansion::Text(text)) => {
+                let written = sink.value(text);
+                return self.spend(written);
+            }
+            Some(Expansion::Format(format)) => format,
         };
         let format = format.as_ref().map_err(|reason| ExpandError::NotAFormat {
             name: name.to_owned(),
@@ -479,7 +486,7 @@ pub(crate) fn push_escaped(out: &mut String, text: &str) {
 mod tests {
     use super::*;
     use crate::format::parse::{Rules, parse_nodes};
-    use crate::format::{Scope, UserOptions};
+    use crate::format::{Scope, UserOptions, UserValues};
 
     /// The expansion of `text`, parsed for panes, against the sample row
     /// and no user options, with `steps` steps to spend.
@@ -502,7 +509,7 @@ mod tests {
         let (row, user) = (super::super::tests::sample(), UserOptions::default());
         let ctx = Context {
             row: &row,
-            user: &user,
+            user: UserValues::new(&user, None),
         };
         expand(&nodes, &ctx, limits, sink)?;
         Ok(out)

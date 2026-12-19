@@ -5,10 +5,10 @@ use std::collections::HashMap;
 
 use flummux_protocol::Cell;
 
-use crate::command::{PaneFields, PaneRow, SessionRow, WindowRow};
+use crate::command::{InSession, PaneFields, PaneRow, SessionRow, WindowRow};
 use crate::floating::tree::{Item, Line, Node, nodes, shortcut_label};
 use crate::format::{Budget, Context, Fields, Format, Span, Variable};
-use crate::model::ClientId;
+use crate::model::{ClientId, SessionId};
 use crate::pty::ProcessProbe;
 use crate::render::{BorderStyle, Glyphs, MESSAGE_STYLE, Panel, line_cells};
 use crate::state::State;
@@ -30,6 +30,11 @@ pub(crate) enum TreeRow {
     Pane(PaneRow),
 }
 
+/// A row of something in a session that a format can read.
+pub(crate) trait SessionFields: Fields + InSession {}
+
+impl<R: Fields + InSession> SessionFields for R {}
+
 impl TreeRow {
     /// The item the row lists.
     pub(crate) fn item(&self) -> Item {
@@ -50,7 +55,7 @@ impl TreeRow {
     }
 
     /// The row as a format reads it.
-    pub(crate) fn fields(&self) -> &dyn Fields {
+    pub(crate) fn fields(&self) -> &dyn SessionFields {
         match self {
             TreeRow::Session(row) => row,
             TreeRow::Window(row) => row,
@@ -66,6 +71,12 @@ impl TreeRow {
             TreeRow::Window(row) => row.index.to_string(),
             TreeRow::Pane(row) => row.index.to_string(),
         }
+    }
+}
+
+impl InSession for TreeRow {
+    fn session_id(&self) -> SessionId {
+        self.fields().session_id()
     }
 }
 
@@ -220,7 +231,7 @@ impl State {
         };
         let ctx = Context {
             row: fields,
-            user: self.user_options(),
+            user: self.user_values(row.session_id()),
         };
         let spans = draw
             .format

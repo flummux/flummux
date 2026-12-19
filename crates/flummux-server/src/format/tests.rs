@@ -1,5 +1,7 @@
 //! Tests of the format engine.
 
+use std::collections::BTreeMap;
+
 use flummux_protocol::{Attrs, Color, Size};
 
 use super::*;
@@ -51,6 +53,18 @@ fn expand_in(
     scope: Scope,
     row: &dyn Fields,
     user: &UserOptions,
+) -> Result<String, String> {
+    expand_with(text, scope, row, UserValues::new(user, None))
+}
+
+/// The expansion of `text`, parsed for rows of `scope`, against `row` and
+/// the values `user`, or the text of the error that parsing or expanding it
+/// gives.
+fn expand_with(
+    text: &str,
+    scope: Scope,
+    row: &dyn Fields,
+    user: UserValues<'_>,
 ) -> Result<String, String> {
     let format = Format::parse(text, scope, "list-panes").map_err(|error| error.to_string())?;
     let mut out = String::new();
@@ -114,7 +128,10 @@ pub(super) fn thrice(
 ) -> (String, Vec<Result<(), ExpandError>>) {
     let format = Format::parse(text, Scope::Pane, "x").unwrap();
     let row = sample();
-    let ctx = Context { row: &row, user };
+    let ctx = Context {
+        row: &row,
+        user: UserValues::new(user, None),
+    };
     let mut out = String::new();
     let results = (0..3)
         .map(|_| format.expand_text(&ctx, &mut out, budget))
@@ -325,7 +342,7 @@ fn no_short_string_panics_the_parser_or_the_expander() {
                 let _ = format.expand_text(
                     &Context {
                         row: &row,
-                        user: &user,
+                        user: UserValues::new(&user, None),
                     },
                     &mut String::new(),
                     &mut one(),
@@ -381,7 +398,7 @@ fn an_expansion_past_its_bytes_fails_whole() {
         .expand_text(
             &Context {
                 row: &row,
-                user: &user,
+                user: UserValues::new(&user, None),
             },
             &mut out,
             &mut one(),
@@ -537,7 +554,7 @@ fn a_style_never_reads_a_text_value() {
     let styled = format.expand_styled(
         &Context {
             row: &row,
-            user: &user,
+            user: UserValues::new(&user, None),
         },
         MESSAGE_STYLE,
     );
@@ -615,6 +632,38 @@ fn user_options_and_e_expand() {
 }
 
 #[test]
+fn a_sessions_own_options_come_before_the_configs() {
+    let config = options();
+    let own: BTreeMap<String, String> = [
+        ("accent", "red"),
+        ("words", "red,bold,bg=blue"),
+        ("flag", "1"),
+        ("loop", ""),
+        ("fmt", "#{pane_id}#(id)\x1b"),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .into();
+    let cases = [
+        ("#{@accent}", "red"),
+        ("#[fg=#{@accent}]x", "#[fg=red]x"),
+        ("#[fg=#{@words}]x", "#[fg=red,bold,bg=blue]x"),
+        ("#{?@flag,y,n}", "y"),
+        ("#{==:#{@accent},red}", "1"),
+        ("#{=2:@accent}", "re"),
+        ("[#{@loop}#{E:@loop}]", "[]"),
+        ("#{@p}", "#{pane_id}"),
+        ("#{@nope}#{E:@nope}|", "|"),
+        ("#{@fmt}", "#{pane_id}#(id)\\033"),
+        ("#{E:@fmt}", "#{pane_id}#(id)\\033"),
+    ];
+    for (text, expected) in cases {
+        let user = UserValues::new(&config, Some(&own));
+        let expansion = expand_with(text, Scope::Pane, &sample(), user);
+        assert_eq!(expansion.as_deref(), Ok(expected), "{text}");
+    }
+}
+
+#[test]
 fn e_errors_are_named() {
     let error = |text: &str| expand_in(text, Scope::Pane, &sample(), &options()).unwrap_err();
     assert_eq!(
@@ -667,7 +716,7 @@ fn expansions_share_a_budget_and_each_keeps_its_own_bound() {
     let (row, user) = (sample(), fan());
     let ctx = Context {
         row: &row,
-        user: &user,
+        user: UserValues::new(&user, None),
     };
     let (mut out, results) = thrice("#S#S", &user, &mut Budget::new(5));
     assert_eq!(results, [Ok(()), Ok(()), Err(ExpandError::BudgetSpent)]);
@@ -750,7 +799,13 @@ fn styled_expansion_gives_spans() {
     let styled = |text: &str, row: &PaneRow| {
         let format = Format::parse(text, Scope::Pane, "x").unwrap();
         let user = UserOptions::default();
-        format.expand_styled(&Context { row, user: &user }, base)
+        format.expand_styled(
+            &Context {
+                row,
+                user: UserValues::new(&user, None),
+            },
+            base,
+        )
     };
     let format = "#[fg=red]#S#[default] x#{?pane_active,#[bold],}!";
     assert_eq!(
@@ -789,7 +844,7 @@ fn styled_expansion_within_a_budget_takes_its_steps() {
     let (row, user) = (sample(), UserOptions::default());
     let ctx = Context {
         row: &row,
-        user: &user,
+        user: UserValues::new(&user, None),
     };
     let mut budget = one();
     let spans = format.expand_styled_within(&ctx, BorderStyle::default(), &mut budget);

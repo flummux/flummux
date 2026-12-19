@@ -42,6 +42,7 @@ mod scroll_pane;
 mod select_layout;
 mod select_pane;
 mod select_window;
+mod set_option;
 mod source_file;
 mod split_window;
 mod swap_pane;
@@ -68,6 +69,7 @@ use scroll_pane::ScrollPane;
 use select_layout::SelectLayout;
 use select_pane::SelectPane;
 use select_window::SelectWindow;
+use set_option::SetOption;
 use source_file::SourceFile;
 use split_window::SplitWindow;
 use swap_pane::SwapPane;
@@ -100,6 +102,7 @@ pub(super) fn routes() -> Vec<Route> {
         RotateWindow,
         RespawnPane,
         HighlightPane,
+        SetOption,
     ]
 }
 
@@ -114,7 +117,7 @@ mod tests {
     use serde_json::{Value, json};
     use std::path::PathBuf;
 
-    const TOOLS: [&str; 24] = [
+    const TOOLS: [&str; 25] = [
         "new-session",
         "new-window",
         "split-window",
@@ -139,6 +142,7 @@ mod tests {
         "rotate-window",
         "respawn-pane",
         "highlight-pane",
+        "set-option",
     ];
 
     fn the_route(name: &str) -> Route {
@@ -644,6 +648,11 @@ mod tests {
             ("scroll-pane", json!({})),
             ("display-message", json!({})),
             ("rename-session", json!({})),
+            (
+                "set-option",
+                json!({"target": "@1", "name": "@x", "value": "1"}),
+            ),
+            ("set-option", json!({})),
             ("rename-window", json!({})),
             ("select-pane", json!({"step": "up-left"})),
             ("new-session", json!({"cwd": "rel"})),
@@ -711,6 +720,7 @@ mod tests {
             ("swap-pane", "pane.focus"),
             ("rename-session", "session.rename"),
             ("rename-window", "window.rename"),
+            ("set-option", "session.option"),
             ("kill-server", "server.kill"),
             ("source-file", "config.reload"),
             ("source-file", "confirmation"),
@@ -767,6 +777,7 @@ mod tests {
             "join-pane" => json!({"beside": "%1"}),
             "select-layout" => json!({"layout": "tiled"}),
             "swap-pane" => json!({"with": "next"}),
+            "set-option" => json!({"name": "@x", "value": "1"}),
             _ => json!({}),
         };
         args.as_object().cloned().unwrap()

@@ -17,7 +17,11 @@ fn probed_state(limits: Limits, foreground: Foreground) -> State {
 }
 
 /// Like [`probed_state`], run by `config`.
-fn configured_state(config: ServerConfig, limits: Limits, foreground: Foreground) -> State {
+pub(super) fn configured_state(
+    config: ServerConfig,
+    limits: Limits,
+    foreground: Foreground,
+) -> State {
     let (state, _spawned, _receivers, _clock) =
         fake_state_running(config, INPUT_BACKLOG, foreground);
     let mut state = state.with_limits(limits);
@@ -31,7 +35,7 @@ fn configured_state(config: ServerConfig, limits: Limits, foreground: Foreground
 
 /// A state with `limits` holding one detached session `name`, whose pane
 /// `%0` has been fed `output`.
-fn one_session(limits: Limits, name: &str, output: &[u8]) -> State {
+pub(super) fn one_session(limits: Limits, name: &str, output: &[u8]) -> State {
     let mut state = empty_state(limits);
     new_session(&mut state, name);
     state.pane_output(PANE, output);
@@ -39,7 +43,7 @@ fn one_session(limits: Limits, name: &str, output: &[u8]) -> State {
 }
 
 /// The error and the output of `line`, run from a shell in `pane`.
-fn run(state: &mut State, line: &[&str], pane: Option<u32>) -> (Option<String>, String) {
+pub(super) fn run(state: &mut State, line: &[&str], pane: Option<u32>) -> (Option<String>, String) {
     match state.command_line_request(ClientId(2), &args(line), pane) {
         Some(ServerMessage::CommandResult { error, output }) => (error, output),
         other => panic!("expected a command result, got {other:?}"),
@@ -47,7 +51,7 @@ fn run(state: &mut State, line: &[&str], pane: Option<u32>) -> (Option<String>, 
 }
 
 /// The output of `line`, which must succeed.
-fn printed(state: &mut State, line: &[&str], pane: Option<u32>) -> String {
+pub(super) fn printed(state: &mut State, line: &[&str], pane: Option<u32>) -> String {
     let (error, output) = run(state, line, pane);
     assert_eq!(error, None, "{line:?}");
     output
@@ -191,7 +195,7 @@ fn join_pane_from_a_shell_moves_a_pane_and_folds_a_session() {
 }
 
 /// Creates the detached session `name` and starts its pane.
-fn new_session(state: &mut State, name: &str) {
+pub(super) fn new_session(state: &mut State, name: &str) {
     state.handle(StateMsg::ClientRequest {
         client: ClientId(2),
         msg: new_detached(name),
@@ -200,7 +204,7 @@ fn new_session(state: &mut State, name: &str) {
 }
 
 /// Splits `pane`, as the person, and starts the new pane.
-fn split(state: &mut State, pane: u32) {
+pub(super) fn split(state: &mut State, pane: u32) {
     let split = Command::SplitPane {
         pane: PaneId(pane),
         axis: Axis::LeftRight,

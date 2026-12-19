@@ -1,16 +1,18 @@
 //! User options: the `[user-options]` table, named strings that formats read
-//! as `#{@name}` and expand as formats with `#{E:@name}`.
+//! as `#{@name}` and expand as formats with `#{E:@name}`, and the values a
+//! session holds of its own, which come before them.
 
 use std::collections::BTreeMap;
 
 use super::{Format, FormatError, MAX_FORMAT_BYTES, Scope};
 use crate::settings::SettingsError;
 
-/// The most user options a configuration may set.
-const MAX_USER_OPTIONS: usize = 256;
+/// The most user options a configuration may set, and the most a session may
+/// hold of its own.
+pub(crate) const MAX_USER_OPTIONS: usize = 256;
 
 /// The longest user option name, in bytes.
-const MAX_USER_OPTION_NAME: usize = 64;
+pub(crate) const MAX_USER_OPTION_NAME: usize = 64;
 
 /// Where in the configuration user options are set.
 const TABLE: &str = "[user-options]";
@@ -82,6 +84,53 @@ impl UserOptions {
     /// one, if it is set.
     pub(crate) fn format(&self, name: &str) -> Option<&Result<Format, FormatError>> {
         self.options.get(name).map(|option| &option.format)
+    }
+}
+
+/// The user options as one session's formats read them: the session's own
+/// value of a name, else the configuration's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UserValues<'a> {
+    /// The options of the configuration.
+    config: &'a UserOptions,
+    /// The session's own values by name, without the `@`.
+    session: Option<&'a BTreeMap<String, String>>,
+}
+
+/// What `#{E:@name}` gives for an option that is set.
+pub(super) enum Expansion<'a> {
+    /// A session's own value: inserted as text, never read as a format.
+    Text(&'a str),
+    /// The configuration's value parsed as a format, or why it is not one.
+    Format(&'a Result<Format, FormatError>),
+}
+
+impl<'a> UserValues<'a> {
+    /// The options of `config` under the values of `session`, whose names
+    /// have no `@`; those of `config` alone when it is `None`.
+    pub(crate) fn new(
+        config: &'a UserOptions,
+        session: Option<&'a BTreeMap<String, String>>,
+    ) -> UserValues<'a> {
+        UserValues { config, session }
+    }
+
+    /// The value of the option `name`, if it is set. An empty value of the
+    /// session is a value: it hides the configuration's.
+    pub(crate) fn text(self, name: &str) -> Option<&'a str> {
+        self.own(name).or_else(|| self.config.text(name))
+    }
+
+    /// What an `E:` of the option `name` gives, if it is set.
+    pub(super) fn expansion(self, name: &str) -> Option<Expansion<'a>> {
+        self.own(name)
+            .map(Expansion::Text)
+            .or_else(|| self.config.format(name).map(Expansion::Format))
+    }
+
+    /// The session's own value of the option `name`, if it has one.
+    fn own(self, name: &str) -> Option<&'a str> {
+        self.session?.get(name).map(String::as_str)
     }
 }
 

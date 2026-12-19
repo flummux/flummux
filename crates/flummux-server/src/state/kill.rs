@@ -163,7 +163,7 @@ mod tests {
         done: fn(&Harness, SessionId, WindowId) -> bool,
     }
 
-    const CASES: [Case; 4] = [
+    const CASES: [Case; 5] = [
         Case {
             make: |session, _| Command::RenameSession {
                 session,
@@ -179,6 +179,20 @@ mod tests {
             done: |h, session, window| h.state.sessions[&session].windows[&window].name == "w",
         },
         Case {
+            make: |session, _| Command::SetOption {
+                session,
+                name: "@x".into(),
+                value: Some("1".into()),
+            },
+            done: |h, session, _| {
+                h.state.sessions[&session]
+                    .options
+                    .user()
+                    .get("x")
+                    .is_some_and(|value| value == "1")
+            },
+        },
+        Case {
             make: |session, _| kill_session(session),
             done: |h, session, _| !h.state.sessions.contains_key(&session),
         },
@@ -189,7 +203,7 @@ mod tests {
     ];
 
     #[test]
-    fn agents_kill_and_rename_only_what_they_created_every_pane_of() {
+    fn agents_kill_rename_and_set_options_only_where_they_created_every_pane() {
         let (persons, agents) = ((SessionId(0), WindowId(0)), (SessionId(1), WindowId(1)));
         for Case { make, done } in CASES {
             let mut h = an_agents_session_beside_a_persons();

@@ -158,6 +158,8 @@ command_kinds! {
     RespawnPane => "pane.respawn", OwnPanes;
     /// [`Command::HighlightPane`].
     HighlightPane => "pane.highlight", OwnPanes;
+    /// [`Command::SetOption`].
+    SetOption => "session.option", OwnPanes;
     @side:
     /// Setting a client's host clipboard, which a [`Command::SetBuffer`]
     /// with a clipboard client does besides writing its buffer.
@@ -543,6 +545,18 @@ mod tests {
         assert_eq!(highlight.focus_kinds(), []);
         assert_eq!(CommandKind::HighlightPane.to_string(), "pane.highlight");
         assert!(CommandKind::HighlightPane.allowed_by_default());
+    }
+
+    #[test]
+    fn setting_an_option_is_its_own_kind() {
+        let set = Command::SetOption {
+            session: SessionId(0),
+            name: "@x".into(),
+            value: None,
+        };
+        assert_eq!(set.kind(), CommandKind::SetOption);
+        assert_eq!(set.focus_kinds(), []);
+        assert_eq!(CommandKind::SetOption.to_string(), "session.option");
     }
 
     #[test]
