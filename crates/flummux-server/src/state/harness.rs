@@ -223,6 +223,23 @@ impl Harness {
         (h, rx)
     }
 
+    /// Client 1 viewing the person's `$0`, whose `@0` holds the person's `%0`
+    /// and agent 7's `%1`, and agent 7's own session `$1`, whose `@1` holds
+    /// its `%2`.
+    pub(super) fn an_agents_session_beside_a_persons() -> Harness {
+        let (mut h, _rx) = Harness::viewing_agent_split();
+        let created = h.run(agent(7), new_session(Some("b")));
+        assert!(matches!(
+            created,
+            Ok(Outcome::SessionCreated {
+                session: SessionId(1),
+                ..
+            })
+        ));
+        assert_eq!(h.session(1).active, WindowId(1));
+        h
+    }
+
     /// Like [`Harness::viewing`], with `%1` split off `%0` and its start
     /// held, and client 2 (80x24), a command line, owed the split's reply.
     /// The receivers are client 1's and client 2's outboxes.
@@ -395,6 +412,7 @@ impl Harness {
     pub(super) fn detach(&mut self, n: u64) {
         let cmd = Command::DetachClient {
             client: ClientId(n),
+            from: None,
         };
         self.run(human(n), cmd).unwrap();
     }
@@ -824,6 +842,24 @@ pub(super) fn assert_session_ended(h: &Harness, rx: &mut OutboxReceiver) {
     assert!(h.state.sessions.is_empty());
 }
 
+/// Asserts that the command line `cli`, owed `%1`'s start by
+/// [`Harness::owing_a_start`], was told once that `%1` closed before its
+/// process started, that nothing is left pending, and that the start, when
+/// it comes, finds no pane.
+pub(super) fn assert_start_answered(h: &mut Harness, cli: &mut OutboxReceiver) {
+    assert_eq!(
+        drain(cli),
+        [ServerMessage::CommandResult {
+            error: Some("%1 was closed before its process started".into()),
+            output: String::new(),
+        }]
+    );
+    assert!(h.state.pending.is_empty());
+    assert!(!h.start(P1));
+    assert_eq!(drain(cli), []);
+    assert!(h.state.locate(P1).is_none());
+}
+
 /// The text on client 1's message row, if it shows one.
 pub(super) fn row_message(h: &Harness) -> Option<String> {
     let message = h.state.clients[&ClientId(1)].message.as_ref();
@@ -887,6 +923,15 @@ pub(super) fn new_session(name: Option<&str>) -> Command {
         command: None,
         cwd: Some(CWD.into()),
         size: Size::new(80, 24),
+    }
+}
+
+/// Sets the option `name` of session `$session` to `value`, or unsets it.
+pub(super) fn set_option(session: u32, name: &str, value: Option<&str>) -> Command {
+    Command::SetOption {
+        session: SessionId(session),
+        name: name.into(),
+        value: value.map(str::to_owned),
     }
 }
 

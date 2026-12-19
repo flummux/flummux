@@ -703,6 +703,24 @@ The reads are for scripts only: binding one to a key is a config error. The
 variables, the default lines and the bounds on what a read prints are in the
 reference under "Formats" and "Capturing a pane".
 
+### An ephemeral session
+
+A picker that runs as the terminal's command wants a session that goes away
+with its terminal. Turn `destroy-unattached` on from inside the session, after
+the client has attached:
+
+```sh
+exec flummux new -s scratch -- sh -c \
+  'flummux set-option destroy-unattached on; exec "${SHELL:-/bin/sh}" -l'
+```
+
+The option is set from inside because a client must have attached first:
+`new -d` followed by `set-option … destroy-unattached on` ends the session
+before anyone can attach. If the terminal has already gone when the inner shell
+sets it, the session ends at once, so nothing leaks. From then on it ends when
+its last client detaches, hangs up or moves to another session. See
+[`destroy-unattached`](configuration.md#destroy-unattached).
+
 ## Reading a config error
 
 An error names the file, then the table and key, then the problem. Fix the
@@ -780,6 +798,7 @@ These are deliberately not built yet.
 - Layouts: `select-layout -E` and `-o`, layout strings, `-Z` on `swap-pane` and
   `rotate-window`, percentages in `main-pane-width` and `main-pane-height`, and
   `swap-pane` between windows. See [Layouts](configuration.md#layouts).
-- `set-option` sets the user options of one session only: no `-g` (use
-  `[user-options]`), no option of `[options]`, and no `show-options`.
+- `set-option` sets the user options and `destroy-unattached` of one session
+  only: no `-g` (use `[user-options]`), no option of `[options]`, and no
+  `show-options`. `keep-last`, `keep-group` and `detach-on-destroy` are missing.
 - The MCP bridge's own limits are in [mcp.md](mcp.md#known-limitations).

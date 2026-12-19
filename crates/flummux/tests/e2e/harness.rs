@@ -271,6 +271,17 @@ impl Harness {
         assert_eq!(out, "", "a detached create prints nothing");
     }
 
+    /// Checks that `name` is the one session left, then stops the server
+    /// and waits for it to exit.
+    pub(crate) async fn end_with_only_session(&self, name: &str) {
+        let sessions = self
+            .script_ok(&["list-sessions", "-F", "#{session_name}"])
+            .await;
+        assert_eq!(sessions, format!("{name}\n"));
+        self.script_ok(&["kill-server"]).await;
+        self.server_exits().await;
+    }
+
     /// Runs `invocation` to completion with no input and both output
     /// streams piped.
     async fn piped(&self, invocation: &[OsString], extra: &[(&str, &str)]) -> Output {
@@ -422,6 +433,20 @@ impl Terminal {
         let digits = out.split(BESIDE).next().unwrap_or_default();
         let pid = digits.parse().ok().and_then(Pid::from_raw);
         pid.unwrap_or_else(|| panic!("no process id before {BESIDE:?}: {out:?}"))
+    }
+
+    /// Closes the terminal, which is a real hang-up: the kernel sends the
+    /// client SIGHUP. Reports how the client exited.
+    pub(crate) async fn hang_up(self) -> ExitStatus {
+        let Terminal {
+            reader,
+            writer,
+            mut child,
+            ..
+        } = self;
+        drop((reader, writer));
+        let status = timeout(GUARD, child.wait()).await;
+        status.expect("exits in time").expect("wait succeeds")
     }
 
     /// Reads to the end of the output, then reports how the process exited.

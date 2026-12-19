@@ -30,7 +30,7 @@ pub(super) fn display_message(
         );
         return Reply::Now(Err(long));
     }
-    let show = |client| Command::DisplayMessage {
+    let show = |client, _| Command::DisplayMessage {
         client,
         text: DisplayText::plain(text),
     };
@@ -45,13 +45,16 @@ pub(super) fn detach_clients(
     origin: Option<PaneId>,
     session: Option<u32>,
 ) -> Reply {
-    fan_out(state, actor, origin, session, |client| {
-        Command::DetachClient { client }
+    fan_out(state, actor, origin, session, |client, session| {
+        Command::DetachClient {
+            client,
+            from: Some(session),
+        }
     })
 }
 
 /// Dispatches the command `command` makes for each client attached to
-/// `session`, in id order, as `actor`. Each is judged by policy on its own.
+/// `session`, given that client and `session`, in id order, as `actor`. Each is judged by policy on its own.
 /// The first error stops the rest and is the answer. When the policy asks
 /// about one, the person is asked once for it and the ones after it, and the
 /// request is answered `Done` once they have run.
@@ -60,7 +63,7 @@ fn fan_out(
     actor: &Actor,
     origin: Option<PaneId>,
     session: Option<u32>,
-    command: impl Fn(ClientId) -> Command,
+    command: impl Fn(ClientId, SessionId) -> Command,
 ) -> Reply {
     let session = match state.target(session, origin, SessionId, |focus| focus.session) {
         Ok(session) => session,
@@ -70,7 +73,7 @@ fn fan_out(
     if clients.is_empty() {
         return Reply::Now(Err(format!("no client attached to ${}", session.0)));
     }
-    let mut commands = clients.into_iter().map(command);
+    let mut commands = clients.into_iter().map(|client| command(client, session));
     while let Some(next) = commands.next() {
         match state.dispatch(actor, next) {
             Ok(_) => {}

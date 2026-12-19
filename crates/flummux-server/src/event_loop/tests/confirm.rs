@@ -535,6 +535,123 @@ fn a_confirmed_split_answers_once_when_its_pane_starts() {
     s.assert_no_prompt();
 }
 
+/// The scene in which agent 0's request 1 turns `destroy-unattached` on for
+/// `$0`, and the one prompt on the person's client says it ends the session.
+fn asking_to_end_the_session_later() -> Scene {
+    let mut s = Scene::new("allow = [\"session.option\"]\nrequest = [\"session.kill\"]");
+    let on = AgentRequest::SetOption {
+        session: Some(0),
+        name: "destroy-unattached".into(),
+        value: Some("on".into()),
+    };
+    s.send(AGENT, 1, on);
+    let sets = "set-option $0 \"w\": sets \"destroy-unattached\" to \"on\", \
+                and ends the session once no client shows it";
+    assert_eq!(s.prompts(PERSON), [body(sets, 0)]);
+    s
+}
+
+#[test]
+fn an_option_that_ends_the_session_later_asks_and_says_so() {
+    let mut yes = asking_to_end_the_session_later();
+    yes.answer(PERSON, b"y");
+    assert_eq!(yes.replies(AGENT), [done(1)]);
+    let mut no = asking_to_end_the_session_later();
+    no.answer(PERSON, b"n");
+    assert_eq!(
+        no.replies(AGENT),
+        [denied(1, "session.kill denied: the user refused it")]
+    );
+}
+
+/// Has client [`SECOND_AGENT`], a person's command line here, turn
+/// `destroy-unattached` on for session `$session`.
+fn ephemeral(s: &mut Scene, session: u32) {
+    let target = format!("${session}");
+    let line = ["set-option", "-t", &target, "destroy-unattached", "on"];
+    s.wire.command_line(SECOND_AGENT, &line);
+}
+
+#[test]
+fn a_prompt_about_a_session_that_ended_meanwhile_fails_when_answered() {
+    let mut s = Scene::new("request = [\"session.kill\"]");
+    s.other_in_its_own_session();
+    ephemeral(&mut s, 1);
+    s.input(PERSON, b"x");
+    s.send(AGENT, 1, AgentRequest::KillSession { session: Some(1) });
+    assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+    let client = ClientId(OTHER);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    assert!(!s.alive(1), "$1 ended");
+    assert_eq!(s.prompts(PERSON).len(), 1, "still asked");
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [denied(1, "can't find session: $1")]);
+}
+
+#[test]
+fn an_agents_detach_ends_the_session_with_its_last_client() {
+    let mut s = with_two_clients("allow = [\"client.detach\", \"session.kill\"]");
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    assert_detached_both(&mut s);
+    assert!(!s.alive(0));
+}
+
+#[test]
+fn a_confirmed_detach_spares_a_client_that_moved_to_another_session() {
+    let mut s = with_two_clients("request = [\"client.detach\", \"session.kill\"]");
+    s.wire.request(SECOND_AGENT, session("v", false));
+    s.wire.state.start_queued_panes();
+    s.wire.queued(SECOND_AGENT);
+    s.wire.attach(5, "v");
+    s.input(PERSON, b"x");
+    ephemeral(&mut s, 0);
+    ephemeral(&mut s, 1);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    assert_eq!(s.prompts(PERSON).len(), 1, "asked");
+    s.wire.request(OTHER, attach_session("v", BIG));
+    let client = ClientId(5);
+    s.wire.state.handle(StateMsg::ClientGone { client });
+    s.wire.queued(OTHER);
+    s.answer(PERSON, b"y");
+    let changed = "client.detach denied: the action changed while it waited for the \
+                   user's confirmation";
+    assert_eq!(s.replies(AGENT), [denied(1, changed)]);
+    assert!(!s.alive(0), "$0 ended with client 1");
+    assert!(s.alive(1), "$1, which client 3 moved to, stays");
+    assert_eq!(s.wire.shown(OTHER).1, None, "client 3 stays on $1");
+}
+
+#[test]
+fn a_detach_that_ends_the_session_says_so_when_only_the_detach_asks() {
+    let mut s = with_two_clients("allow = [\"session.kill\"]\nrequest = [\"client.detach\"]");
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, AgentRequest::DetachClient { session: Some(0) });
+    let action = "detach-client client 1\n\
+                  detach-client client 3, and ends its session if no other client shows it";
+    assert_eq!(s.prompts(PERSON), [body(action, 0)]);
+    s.answer(PERSON, b"y");
+    assert_detached_both(&mut s);
+    assert!(!s.alive(0));
+}
+
+#[test]
+fn a_detach_prompt_that_waited_counts_a_client_that_attached_meanwhile() {
+    let mut s = with_two_clients(
+        "allow = [\"session.kill\"]\nrequest = [\"client.detach\", \"pane.kill\"]",
+    );
+    ephemeral(&mut s, 0);
+    s.send(AGENT, 1, kill(0));
+    s.send(AGENT, 2, AgentRequest::DetachClient { session: Some(0) });
+    s.wire.attach(5, "w");
+    s.answer(PERSON, b"n");
+    let action = "detach-client client 1\ndetach-client client 3";
+    assert_eq!(s.prompts(PERSON), [body(action, 0)]);
+    s.answer(PERSON, b"y");
+    assert_eq!(s.replies(AGENT), [denied(1, REFUSED), done(2)]);
+    assert!(s.alive(0), "client 5 still shows $0");
+}
+
 #[test]
 fn a_reload_while_asked_is_judged_when_answered() {
     let mut s = Scene::asking_to_kill_p0();
@@ -809,6 +926,15 @@ fn display_message_under_request_asks_once_for_every_client() {
     }
 }
 
+/// Asserts that agent 0's request 1 was answered `Done` and that both
+/// clients of [`with_two_clients`] were told they detached on request.
+fn assert_detached_both(s: &mut Scene) {
+    assert_eq!(s.replies(AGENT), [done(1)]);
+    let requested = Some(DetachReason::Requested);
+    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
+    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+}
+
 #[test]
 fn detach_client_under_request_lists_every_client_and_detaches_them_after_y() {
     let mut s = with_two_clients("request = [\"client.detach\"]");
@@ -816,8 +942,5 @@ fn detach_client_under_request_lists_every_client_and_detaches_them_after_y() {
     let action = "detach-client client 1\ndetach-client client 3";
     assert_eq!(s.prompts(PERSON), [body(action, 0)]);
     s.answer(PERSON, b"y");
-    assert_eq!(s.replies(AGENT), [done(1)]);
-    let requested = Some(DetachReason::Requested);
-    assert_eq!(s.wire.shown(PERSON).1, requested, "client 1");
-    assert_eq!(s.wire.shown(OTHER).1, requested, "client 3");
+    assert_detached_both(&mut s);
 }

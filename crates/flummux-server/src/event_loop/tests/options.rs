@@ -100,3 +100,42 @@ fn a_key_sets_an_option_its_message_shows() {
             .is_some_and(|row| row.contains("[from-a-key]"))
     );
 }
+
+/// Client 2 runs `set-option destroy-unattached on` from a shell in `%0`,
+/// is told it succeeded, and leaves.
+async fn set_from_a_shell(rig: &Rig) {
+    let mut rx = rig.connect(2, OUTBOX).await;
+    let line = ["set-option", "destroy-unattached", "on"];
+    rig.request(2, command(&line, Some(0))).await;
+    assert_eq!(result(&mut rx).await, None);
+    let client = ClientId(2);
+    rig.send(StateMsg::ClientGone { client }).await;
+}
+
+#[tokio::test]
+async fn the_server_exits_with_the_last_session_of_its_last_client() {
+    let rig = Rig::start();
+    let _rx = rig.create(1).await;
+    set_from_a_shell(&rig).await;
+    rig.ends_once_gone(1).await;
+}
+
+#[tokio::test]
+async fn the_server_exits_when_a_client_that_reads_nothing_is_dropped() {
+    let rig = Rig::start();
+    let rx = rig.create(1).await;
+    set_from_a_shell(&rig).await;
+    drop(rx);
+    rig.output(b"x").await;
+    rig.ends().await;
+}
+
+#[tokio::test]
+async fn the_server_exits_when_its_last_session_is_set_while_detached() {
+    let rig = Rig::start();
+    let _rx = rig.create_detached(1).await;
+    let client = ClientId(1);
+    rig.send(StateMsg::ClientGone { client }).await;
+    set_from_a_shell(&rig).await;
+    rig.ends().await;
+}

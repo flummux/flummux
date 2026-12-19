@@ -13,14 +13,15 @@ pub(crate) struct Params {
     /// The session, by its id, like "$0". Defaults to the session that holds
     /// the pane this agent runs in.
     target: Option<String>,
-    /// The option, a user option with its `@`, like "@ticket": 1 to 64
-    /// letters, digits, `-` or `_` after the `@`.
+    /// The option: a user option with its `@`, like "@ticket" (1 to 64
+    /// letters, digits, `-` or `_` after the `@`), or "destroy-unattached".
     name: String,
     /// The value, at most 1024 bytes, kept as given and never read as a
-    /// format. Not with `unset`.
+    /// format. `on` or `off` for destroy-unattached. Not with `unset`.
     value: Option<String>,
-    /// Whether to remove the session's value instead, so that the config's,
-    /// if any, shows again. Defaults to false.
+    /// Whether to remove the session's value instead: the config's value, if
+    /// any, shows again for a user option, and destroy-unattached turns off.
+    /// Defaults to false.
     #[serde(default)]
     unset: bool,
 }
@@ -32,13 +33,17 @@ target_tool!(
     "set-option",
     Params,
     concat!(
-        "Sets an option of a flummux session, which formats (listings, the status bar) read as \
-            `#{@name}`, or removes it. Only user options can be set. Kind session.option: \
-            allowed when this agent created every pane in the session, denied otherwise by \
-            default. ",
+        "Sets an option of a flummux session, or removes it. A user option, like `@ticket`, is \
+            what formats (listings, the status bar) read as `#{@name}`. `destroy-unattached`, \
+            `on` or `off`, ends the session once no client shows it: at once when none does, as \
+            with a session this agent has just created. Kind session.option: allowed when this \
+            agent created every pane in the session, denied otherwise by default. Turning \
+            destroy-unattached on is also judged as session.kill, and judged again when the \
+            session would end: it stays, with the option on, when whoever turned it on may no \
+            longer kill it without asking, so list sessions to check that it ended. ",
         missing_target!("session"),
     ),
-    hints: Hints::SETS,
+    hints: Hints::DESTROYS,
     |target, params| {
         let value = match (params.value, params.unset) {
             (Some(value), false) => Some(value),

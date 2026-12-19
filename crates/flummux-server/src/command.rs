@@ -229,6 +229,10 @@ pub enum Command {
     DetachClient {
         /// The client to detach.
         client: ClientId,
+        /// For a detach from a session a person is asked to confirm, that
+        /// session: it is refused if the client shows another one by the
+        /// time it runs. `None` for a detach from whatever the client shows.
+        from: Option<SessionId>,
     },
     /// Tell the server a client's terminal changed size.
     ResizeClient {
@@ -448,7 +452,8 @@ pub enum Command {
     SetOption {
         /// The session whose option it is.
         session: SessionId,
-        /// The option's name; a user option's is written with its `@`.
+        /// The option's name: a user option's with its `@`, or
+        /// `destroy-unattached`.
         name: String,
         /// Its new value, kept as given; `None` unsets it.
         value: Option<String>,

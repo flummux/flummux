@@ -336,8 +336,7 @@ impl State {
         asked_by: &str,
     ) -> Option<String> {
         let mut lines = vec![HEADING.to_owned()];
-        for cmd in commands {
-            let line = self.describe(cmd, kinds);
+        for line in self.describe_all(commands, kinds) {
             if !lines[1..].contains(&line) {
                 lines.push(line);
             }

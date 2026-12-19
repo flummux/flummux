@@ -43,7 +43,10 @@ By default:
   pane. They may kill or rename a session or window (`session.kill`,
   `window.kill`, `session.rename`, `window.rename`) when they created every
   pane in it, and rearrange a window (`window.layout`) or set a session's own
-  options (`session.option`) likewise. They may swap
+  options (`session.option`) likewise. Turning on `destroy-unattached`, which
+  ends the session once no client shows it, and at once when none does, also
+  needs `session.kill`, and is checked again when it would end the session.
+  They may swap
   two panes (`pane.swap`) they both created. Making a swapped pane active, and
   rotating a window, also need `pane.focus`, which is denied.
 - An option an agent sets on its own session can fail a listing of yours: a
@@ -128,7 +131,9 @@ By default:
 - A kind listed in `request`, and typing into other panes under
   `input = "confirm"`, puts a prompt on the client you used last. It names the
   agent and the whole action, never cut: what it types, the command it runs
-  and any name or text it carries. A `paste-buffer` prompt shows the text it
+  and any name or text it carries. The prompt for a detach that would end
+  a session with `destroy-unattached` on says so.
+  A `paste-buffer` prompt shows the text it
   types, and a `set-buffer` prompt that appends and sets your clipboard shows
   the whole text your clipboard gets. Either is refused if its buffer holds
   anything else by the time you answer. A prompt about the newest automatic

@@ -874,7 +874,10 @@ mod tests {
     #[test]
     fn a_detached_client_is_not_sent_host_modes_for_motion() {
         let (mut h, mut rx) = showing_a_pane_that_wants_motion();
-        let detach = Command::DetachClient { client: CLIENT };
+        let detach = Command::DetachClient {
+            client: CLIENT,
+            from: None,
+        };
         h.run(human(1), detach).unwrap();
         h.state.render_dirty();
         assert_eq!(host_modes(&mut rx), []);

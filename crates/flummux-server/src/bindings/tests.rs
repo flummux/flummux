@@ -364,6 +364,7 @@ fn expected(s: u32, w: u32, p: u32) -> Vec<(Binding, Command)> {
             Binding::Detach,
             Command::DetachClient {
                 client: ClientId(9),
+                from: None,
             },
         ),
         (Binding::SplitPane(Axis::TopBottom), open(Axis::TopBottom)),

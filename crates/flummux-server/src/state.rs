@@ -87,6 +87,7 @@ mod sizing;
 mod spawn;
 mod status;
 mod tree;
+mod unattached;
 mod warnings;
 mod windows;
 
@@ -336,7 +337,7 @@ impl State {
         self.trees_stale = true;
         let result = self.tracking_focus(|state| {
             state.permit(actor, &cmd, grant)?;
-            state.execute(actor, cmd)
+            state.execute(actor, grant, cmd)
         });
         if let Some(audit) = audit {
             audit.log(&result);
@@ -348,7 +349,12 @@ impl State {
     }
 
     /// Carries out `cmd` for `actor`, whom the policy has let run it.
-    fn execute(&mut self, actor: &Actor, cmd: Command) -> Result<Outcome, CommandError> {
+    fn execute(
+        &mut self,
+        actor: &Actor,
+        grant: Option<Grant<'_>>,
+        cmd: Command,
+    ) -> Result<Outcome, CommandError> {
         match cmd {
             Command::NewSession {
                 name,
@@ -357,7 +363,7 @@ impl State {
                 size,
             } => self.new_session(actor, name, command, cwd, size),
             Command::AttachClient { client, target } => self.attach_client(client, target),
-            Command::DetachClient { client } => self.detach_client(client),
+            Command::DetachClient { client, .. } => self.detach_client(client),
             Command::ResizeClient { client, size } => self.resize_client(client, size),
             Command::SendInput { pane, bytes, typed } => self.type_into(actor, pane, bytes, typed),
             Command::SplitPane { pane, .. } | Command::RespawnPane { pane, .. } => {
@@ -408,7 +414,7 @@ impl State {
                 session,
                 name,
                 value,
-            } => self.set_option(session, &name, value),
+            } => self.set_option(actor, grant, session, &name, value),
             Command::KillServer => Ok(self.kill_server()),
             Command::SwitchClient { client, table } => self.switch_client(client, &table),
 
@@ -469,7 +475,13 @@ impl State {
     /// and the panes an agent created stay its own.
     pub(crate) fn remove_client(&mut self, id: ClientId) {
         let actor = Actor::Human { client: id };
-        if let Err(err) = self.dispatch(&actor, Command::DetachClient { client: id }) {
+        if let Err(err) = self.dispatch(
+            &actor,
+            Command::DetachClient {
+                client: id,
+                from: None,
+            },
+        ) {
             tracing::debug!(%err, "removing a client that is not registered");
         }
         let removed = self.clients.remove(&id);

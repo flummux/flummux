@@ -10,7 +10,8 @@ pub(crate) struct SetOptionBinding {
     /// The session whose option it is (`-t`); the current session when
     /// `None`.
     pub(crate) target: Option<SessionRef>,
-    /// The option's name, with its `@`.
+    /// The option's name: a user option's with its `@`, or
+    /// `destroy-unattached`.
     pub(crate) name: String,
     /// The value to set; `None` unsets the option (`-u`).
     pub(crate) value: Option<String>,

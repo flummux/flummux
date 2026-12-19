@@ -68,7 +68,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, assert_session_ended,
-        denied_kind, drain, human, new_session,
+        assert_start_answered, denied_kind, drain, human,
     };
     use crate::command::{CommandKind, Outcome, Requester};
     use crate::model::{ClientId, SessionId};
@@ -126,34 +126,7 @@ mod tests {
     fn killing_a_session_answers_a_start_still_owed_inside_it() {
         let (mut h, _rx, mut cli) = Harness::owing_a_start();
         h.run(human(1), kill_session(SessionId(0))).unwrap();
-        assert_eq!(
-            drain(&mut cli),
-            [ServerMessage::CommandResult {
-                error: Some("%1 was closed before its process started".into()),
-                output: String::new(),
-            }]
-        );
-        assert!(h.state.pending.is_empty());
-        assert!(!h.start(P1));
-        assert_eq!(drain(&mut cli), []);
-        assert!(h.state.locate(P1).is_none());
-    }
-
-    /// Client 1 viewing the person's `$0`, whose `@0` holds the person's `%0`
-    /// and agent 7's `%1`, and agent 7's own session `$1`, whose `@1` holds
-    /// its `%2`.
-    fn an_agents_session_beside_a_persons() -> Harness {
-        let (mut h, _rx) = Harness::viewing_agent_split();
-        let created = h.run(agent(7), new_session(Some("b")));
-        assert!(matches!(
-            created,
-            Ok(Outcome::SessionCreated {
-                session: SessionId(1),
-                ..
-            })
-        ));
-        assert_eq!(h.session(1).active, WindowId(1));
-        h
+        assert_start_answered(&mut h, &mut cli);
     }
 
     /// A command aimed at a session and a window, and what it has done to
@@ -206,7 +179,7 @@ mod tests {
     fn agents_kill_rename_and_set_options_only_where_they_created_every_pane() {
         let (persons, agents) = ((SessionId(0), WindowId(0)), (SessionId(1), WindowId(1)));
         for Case { make, done } in CASES {
-            let mut h = an_agents_session_beside_a_persons();
+            let mut h = Harness::an_agents_session_beside_a_persons();
             let kind = make(persons.0, persons.1).kind();
             for (session, window) in [persons, (SessionId(9), WindowId(9))] {
                 let denied = h.run(agent(7), make(session, window));
@@ -221,7 +194,7 @@ mod tests {
             assert!(own.is_ok(), "{kind}: {own:?}");
             assert!(done(&h, agents.0, agents.1), "{kind}: done to its own");
 
-            let mut h = an_agents_session_beside_a_persons();
+            let mut h = Harness::an_agents_session_beside_a_persons();
             h.state.config.policy = Policy::with_dangerous([kind], InputMode::OwnPanes);
             let listed = h.run(agent(7), make(persons.0, persons.1));
             assert!(listed.is_ok(), "{kind}: {listed:?}");

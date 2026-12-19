@@ -116,7 +116,7 @@ impl State {
             c.attached.replace(session)
         });
         if let Some(old) = old.filter(|old| *old != session) {
-            self.recompute_size(old);
+            self.client_left(old);
         }
         self.recompute_size(session);
         self.touch(session);
@@ -131,7 +131,8 @@ impl State {
         Ok(Outcome::Attached { session, name })
     }
 
-    fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
+    /// The session `target` names, or the one used last when it is `None`.
+    pub(super) fn find_session(&self, target: Option<String>) -> Result<SessionId, CommandError> {
         if self.sessions.is_empty() {
             return Err(CommandError::NoSessions);
         }
@@ -152,7 +153,7 @@ impl State {
         entry.picker = None;
         if let Some(old) = entry.attached.take() {
             self.send_detached(client, DetachReason::Requested);
-            self.recompute_size(old);
+            self.client_left(old);
         }
         Ok(Outcome::Detached)
     }
@@ -404,6 +405,7 @@ mod tests {
         let _rx = h.client(1, 80, 24);
         let detach = Command::DetachClient {
             client: ClientId(1),
+            from: None,
         };
         assert!(matches!(
             h.run(agent(7), detach),

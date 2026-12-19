@@ -466,7 +466,7 @@ a command line:
 | `kill-window [-t WINDOW]` (`killw`) | Close `WINDOW`, or the current one, and every pane in it. The session closes with its last window |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Rename a session. The name follows `new -s`'s rules. A client attached before the rename still names the old session when it detaches. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-session needs NAME`. Bound to `$` by default |
 | `rename-window [-t WINDOW] [NAME]` (`renamew`) | Rename a window. The name follows a session name's rules: 1 to 64 bytes, with no control, bidirectional or zero-width character. Unlike a session name it may hold `:` and `.`, and two windows may share one. A name that breaks the rules is refused, not changed. Window names show in `list-windows`. Naming a window turns `automatic-rename` off for it for good, unless `allow-rename` is on and a program sends an empty `ESC k` name. Without `NAME`, run from a key, it opens a prompt on that client: see [Window names and titles](#window-names-and-titles). From the command line `NAME` is required: `rename-window needs NAME`. Bound to `,` by default |
-| `set-option [-u] [-t SESSION] @NAME [VALUE]` (`set`) | Give `SESSION`, or the current one, a [user option](#user-options) of its own, which formats read as `#{@NAME}` before the one of the config. `-u` takes it away again, and removing one that is not set is no error. Only user options can be set: `set-option cannot set "status-left" (a user option is written @name)`. See [A session's own options](#a-sessions-own-options) |
+| `set-option [-u] [-t SESSION] NAME [VALUE]` (`set`) | `NAME` is a [user option](#user-options) (`@NAME`) or `destroy-unattached`. Give `SESSION`, or the current one, a user option of its own, which formats read as `#{@NAME}` before the one of the config. `-u` takes it away again, and removing one that is not set is no error. No other option can be set: `set-option cannot set "status-left" (a user option is written @name)`. See [A session's own options](#a-sessions-own-options) |
 | `kill-server` | Stop the server: every attached client is detached and shows `[server exited]`, and every pane's process is hung up. From the command line it needs no session, and exits 0 once the server has answered. A newer `flummux` whose protocol differs cannot reach an older server, so cannot stop it: see "Upgrading" in the [config guide](config-guide.md#the-basics) |
 | `list-sessions [-F FORMAT]` (`ls`) | Print a line for each session, in name order. See [Formats](#formats) |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Print a line for each window of `SESSION`, or of the current session. `-a` lists every session's windows, and cannot be combined with `-t` |
@@ -1451,9 +1451,9 @@ where = "#[fg=#{@accent}]#S#[default]:#I.#P"
 
 #### A session's own options
 
-`set-option` gives one session a user option of its own while the server runs,
-from a shell, a key or an agent. A script can tag the sessions it creates and
-find them again in a listing:
+`set-option` gives one session a user option of its own, or turns its
+`destroy-unattached` on, while the server runs, from a shell, a key or an agent.
+A script can tag the sessions it creates and find them again in a listing:
 
 ```sh
 flummux set-option -t '$3' @picker-ephemeral 1
@@ -1490,13 +1490,48 @@ others.
   `flummux list-sessions -F '#{session_name} #{@accent}'` shows which session
   holds the value.
 
-In a binding the name and the value's length are checked when the config loads,
-so this is refused:
+In a binding the name and the value's length, and that `destroy-unattached` is
+`on` or `off`, are checked when the config loads, so this is refused:
 
 ```toml-invalid
 [bindings]
 "T" = "set-option status off"
 ```
+
+##### destroy-unattached
+
+`set-option [-u] [-t SESSION] destroy-unattached on|off` makes `SESSION`, or
+the current one, end as `kill-session` does once no client shows it. Its value
+is `on` or `off`, and the default is off. `-u` turns it off, as `off` does.
+Any other value is an error: `destroy-unattached must be on or off, not "yes"`,
+and a missing one is an error too, where tmux toggles. There is no form for
+every session and no `[options]` entry: `new -d` and every agent's session are
+detached when they start, so they would all end at once.
+
+- **When it ends the session.** When its last client detaches, hangs up, is
+  dropped for not reading, or moves to another session, and at once when
+  `on` is set for a session nobody shows. The last client prints `[detached
+  (from session NAME)]`. A client that leaves while another still shows the
+  session leaves it as it is.
+- **Not counted.** The option does not count towards the 256 of a session's
+  user options.
+- **Not taken from tmux.** `keep-last` and `keep-group` are not taken, as
+  flummux has no session groups.
+- **Before anyone can attach.** `new -d` followed by `set-option …
+  destroy-unattached on` ends the session before anyone can attach to it.
+- **Agents.** An agent's `on` is also checked as `session.kill`, and so is an
+  agent's detaching a client of such a session or moving one to another
+  session. When the session
+  would end, the agent's setting is checked again, and the session stays if
+  the answer is not a plain yes. A setting you made, or confirmed, is yours:
+  nobody can be asked once the last client has left.
+  When your policy asks about the detach or the move but allows
+  `session.kill`, the prompt still says that the session ends, on the line of
+  the last client to leave. It does not say so when another client would still
+  show the session, or when the agent's setting would no longer end it.
+
+For a picker that runs as the terminal's command, see the recipe in the
+[config guide](config-guide.md#an-ephemeral-session).
 
 ### Status bar
 
@@ -1826,7 +1861,7 @@ command line: see
 | `pane.scroll` | the mouse wheel over history, the `scroll-pane` agent tool, `copy-mode`, `send-keys -X`, the `copy-mode` actions, selecting with the mouse, a search in copy mode (also `pane.read`) | safe: allowed (the wheel scrolls history; it only moves the view) | dangerous: denied |
 | `client.message` | `display-message` (`display`) without `-p`, `display-panes` (`displayp`), the `display-panes` action, `choose-tree`, the `choose-tree` actions | dangerous: denied (text on a human's screen could pass for flummux's own) | dangerous: denied |
 | `config.reload` | `source-file` (`source`), the `source-file` action | confirm-only: denied; may be put in `request`, never in `allow` | confirm-only: denied; same |
-| `session.kill` | `kill-session` | safe: allowed when the agent created every pane in the session | dangerous: denied |
+| `session.kill` | `kill-session`, `set-option destroy-unattached on` | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.kill` | `kill-window` (`killw`) | safe: allowed when the agent created every pane in the window | dangerous: denied |
 | `session.rename` | `rename-session` (`rename`), the `rename-session` action | safe: allowed when the agent created every pane in the session | dangerous: denied |
 | `window.rename` | `rename-window` (`renamew`), the `rename-window` action | safe: allowed when the agent created every pane in the window | dangerous: denied |
@@ -1861,7 +1896,10 @@ unzoom. An agent's
 `respawn-pane -k` of a pane whose program runs is also checked as `pane.kill`
 on that pane, since it stops that program: `pane.respawn` alone only starts a
 program in a dead pane. A denied `pane.kill` refuses it, and a requested one
-asks first. A program
+asks first. An agent's `set-option destroy-unattached on` is also checked as
+`session.kill` on the session, since it ends the session once no client shows
+it, and so are its `detach-client` and a move of a client to another session
+from a session that has it on. A program
 exiting in a hidden pane unzooms its window, as in tmux, and the policy does
 not govern a program exiting. Selecting another pane of a zoomed window unzooms
 it too, as in tmux, but is checked only as `pane.focus`, so allowing
@@ -2043,5 +2081,7 @@ sends nothing.
   prompts, and take a single line with no cursor movement, history or completion
 - `set-option` sets the user options of one session only: no `-g` (use
   `[user-options]`), `-a`, `-F`, `-o`, `-q`, `-s`, `-w` or `-p`, and no option of
-  `[options]`. There is no `show-options` or `set-window-option`, and `E:` does
+  `[options]`. It also sets `destroy-unattached`, again of one session only.
+  `keep-last`, `keep-group` and `detach-on-destroy` are missing. There is no
+  `show-options` or `set-window-option`, and `E:` does
   not expand a session's own value

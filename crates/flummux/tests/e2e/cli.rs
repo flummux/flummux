@@ -3,9 +3,8 @@
 //! before a server starts.
 
 use rustix::process::{Signal, kill_process};
-use tokio::time::timeout;
 
-use crate::harness::{DETACH, GUARD, Harness, NEW_DETACHED, READY_THEN_CAT, Terminal};
+use crate::harness::{DETACH, Harness, NEW_DETACHED, READY_THEN_CAT};
 
 #[tokio::test]
 async fn new_detach_attach_round_trip() {
@@ -50,21 +49,9 @@ async fn a_signalled_client_restores_the_terminal_and_keeps_the_session() {
     );
 
     // Closing the PTY master is a real hang-up: the kernel sends SIGHUP.
-    let Terminal {
-        reader,
-        writer,
-        mut child,
-        ..
-    } = {
-        let mut t = h.run(&["attach", "-t", "work"], &[]);
-        t.read_until("READY").await;
-        t
-    };
-    drop((reader, writer));
-    let status = timeout(GUARD, child.wait())
-        .await
-        .expect("exits in time")
-        .expect("wait");
+    let mut t = h.run(&["attach", "-t", "work"], &[]);
+    t.read_until("READY").await;
+    let status = t.hang_up().await;
     assert_eq!(status.code(), Some(1), "{status:?}");
 
     let mut again = h.run(&["attach", "-t", "work"], &[]);

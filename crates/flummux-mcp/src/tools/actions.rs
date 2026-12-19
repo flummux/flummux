@@ -721,6 +721,8 @@ mod tests {
             ("rename-session", "session.rename"),
             ("rename-window", "window.rename"),
             ("set-option", "session.option"),
+            ("set-option", "session.kill"),
+            ("detach-client", "session.kill"),
             ("kill-server", "server.kill"),
             ("source-file", "config.reload"),
             ("source-file", "confirmation"),

@@ -75,7 +75,7 @@ impl Command {
             | Self::SetOption { session, .. }
             | Self::HasSession { session } => Some(CommandTarget::Session(*session)),
             Self::AttachClient { client, .. }
-            | Self::DetachClient { client }
+            | Self::DetachClient { client, .. }
             | Self::ResizeClient { client, .. }
             | Self::DisplayMessage { client, .. }
             | Self::SwitchClient { client, .. }
@@ -149,7 +149,10 @@ mod tests {
                 },
                 Some("client 3"),
             ),
-            (Command::DetachClient { client }, Some("client 3")),
+            (
+                Command::DetachClient { client, from: None },
+                Some("client 3"),
+            ),
             (Command::DisplayPanes { client }, Some("client 3")),
             (
                 Command::ResizeClient {

@@ -109,13 +109,17 @@ as you. It defaults to your default command. `cwd` is an absolute path.
 | `rotate-window` | `window.layout` | `target` (a window), `direction` (`up` or `down`) | Denied until `pane.focus` is allowed, since it changes the active pane; then allowed when the agent created every pane in the window |
 | `rename-session` | `session.rename` | `target`, `name` | Allowed when the agent created every pane in the session |
 | `rename-window` | `window.rename` | `target`, `name` | Allowed when the agent created every pane in the window. Turns automatic renaming off for the window |
-| `set-option` | `session.option` | `target` (a session), `name` (with its `@`), `value` or `unset` | Allowed when the agent created every pane in the session |
+| `set-option` | `session.option` | `target` (a session), `name` (with its `@`, or `destroy-unattached`), `value` or `unset` | Allowed when the agent created every pane in the session. Turning `destroy-unattached` on also needs `session.kill` |
 
 `set-option` gives the session a user option of its own, which your formats
 read as `#{@name}`: in your status bar, in `flummux list-sessions -F` and
 wherever else [a session's own options](configuration.md#a-sessions-own-options)
 show. It takes exactly one of `value`, kept as given, and `unset: true`, which
 removes the option. The `list-sessions` tool does not show options.
+
+`set-option` also turns the session's `destroy-unattached` on or off. When it is
+on, the session ends once no client shows it, and at once when none does, as in
+a session the agent has just created.
 
 ### Type
 
@@ -185,7 +189,7 @@ negative number counts into history, and `"-"` is the oldest history line for
 | `kill-window` | `window.kill` | `target` | Allowed when the agent created every pane in the window |
 | `kill-session` | `session.kill` | `target` | Allowed when the agent created every pane in the session |
 | `display-message` | `client.message` | `target` (a session), `text` | Denied: text on your screen could pass for flummux's own |
-| `detach-client` | `client.detach` | `target` (a session) | Denied |
+| `detach-client` | `client.detach` | `target` (a session) | Denied. On a session with `destroy-unattached` on, it also needs `session.kill` |
 | `source-file` | `config.reload` | `path` | Denied, and can only be asked about: see below |
 | `kill-server` | `server.kill` | none | Denied |
 
@@ -264,7 +268,8 @@ One line names each action, then who asked. An action is shown whole, never
 cut, with every argument that changes what it does: the text it types, the
 command it runs, a name or a path, the pane or window it selects and from
 where, how far it resizes or scrolls, the lines it captures, and what ends a
-wait. A command's
+wait. The prompt for a detach that would end a session with
+`destroy-unattached` on says so, even when only `client.detach` asks. A command's
 arguments are quoted one by one, so `"sh" "-c" "a b"` and `"sh" "-c" "a" "b"`
 differ, and the folder it starts in is shown when the agent gave one. A line
 too long for the box wraps at the box's edge, inside a word if need be, and

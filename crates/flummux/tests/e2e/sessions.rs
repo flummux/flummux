@@ -84,6 +84,49 @@ async fn kill_session_ends_only_the_killed_sessions_client() {
     h.server_exits().await;
 }
 
+/// What a picker runs in an ephemeral session: the pane's own program turns
+/// the option on, which it can only do once the client is attached.
+fn ephemeral() -> String {
+    let flummux = env!("CARGO_BIN_EXE_flummux");
+    format!("'{flummux}' set-option destroy-unattached on && printf READY; exec cat")
+}
+
+#[tokio::test]
+async fn an_ephemeral_session_ends_with_its_terminal() {
+    let h = Harness::new("du");
+    let mut term = h.run(
+        &["new", "-s", "scratch", "--", "/bin/sh", "-c", &ephemeral()],
+        &[],
+    );
+    term.read_until("READY").await;
+    term.hang_up().await;
+    h.server_exits().await;
+}
+
+#[tokio::test]
+async fn an_ephemeral_session_ends_beside_one_that_stays() {
+    let h = Harness::new("dk");
+    h.new_detached_session("kept", READY_THEN_CAT).await;
+    let mut term = h.run_held(&["new", "-s", "scratch", "--", "/bin/sh", "-c", &ephemeral()]);
+    term.read_until("READY").await;
+    term.write(DETACH).await;
+    term.release_after("[detached (from session scratch)]")
+        .await;
+    h.end_with_only_session("kept").await;
+}
+
+#[tokio::test]
+async fn turning_it_on_for_a_detached_session_ends_it_at_once() {
+    let h = Harness::new("dn");
+    h.new_detached_session("kept", READY_THEN_CAT).await;
+    h.new_detached_session("gone", READY_THEN_CAT).await;
+    let set = h
+        .script_ok(&["set-option", "-t", "gone", "destroy-unattached", "on"])
+        .await;
+    assert_eq!(set, "");
+    h.end_with_only_session("kept").await;
+}
+
 #[tokio::test]
 async fn the_status_bar_shows_the_session() {
     let h = Harness::new("sb");

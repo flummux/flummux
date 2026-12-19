@@ -269,6 +269,11 @@ not a valid format is accepted (`#1e1e2e`); only an `E:` of it fails.
 value is not in the file: a reload keeps it, and `set-option -u` brings the
 file's back. `E:` inserts it as text instead of expanding it.
 
+`set-option -t SESSION destroy-unattached on` is the one other option: it ends
+the session once no client shows it, so it is also checked as `session.kill`,
+and again when it would end the session. A session you create is detached, so
+turning it on there ends it at once.
+
 ## Grammars
 
 ### Key names
@@ -339,7 +344,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `kill-window [-t WINDOW]` (`killw`) | Closes `WINDOW` or the active window; unbound by default |
 | `rename-session [-t SESSION] [NAME]` (`rename`) | Renames a session by the rules of `new -s`. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
 | `rename-window [-t WINDOW] [NAME]` (`renamew`) | Renames a window and stops `automatic-rename` for it; it may hold `:` and `.`, and need not be unique. `NAME` may be left out only on a key, which opens a prompt for it; from the command line it is required |
-| `set-option [-u] [-t SESSION] @NAME [VALUE]` (`set`) | Gives a session a user option of its own, which formats read as `#{@NAME}` before the one of `[user-options]`; `-u` removes it. Only `@` names can be set, by the rules of `[user-options]`. The value is kept as given, never expanded. Kind `session.option` |
+| `set-option [-u] [-t SESSION] NAME [VALUE]` (`set`) | Gives a session a user option of its own, which formats read as `#{@NAME}` before the one of `[user-options]`; `-u` removes it. Only `@` names, by the rules of `[user-options]`, and `destroy-unattached` can be set. The value is kept as given, never expanded. `destroy-unattached` (`on` or `off`) ends the session once no client shows it, at once when none does; turning it on also needs `session.kill`. Kind `session.option` |
 | `kill-server` | Stops the server; unbound by default. Kind `server.kill`, denied to agents unless `[agents]` allows it |
 | `list-sessions [-F FORMAT]` (`ls`) | Prints to the command line; cannot be bound. Kind `server.list` |
 | `list-windows [-a] [-F FORMAT] [-t SESSION]` (`lsw`) | Prints to the command line; cannot be bound. Kind `server.list` |
@@ -420,6 +425,12 @@ in a hidden pane unzooms its window, as in tmux, and the policy does not
 govern a program exiting. Selecting another pane of a zoomed window unzooms
 it too, as in tmux, but is checked only as `pane.focus`: if you may focus a
 pane, you may unzoom any window.
+
+Turning `destroy-unattached` on is checked as `session.kill` as well as
+`session.option`, since it ends the session. So is your `detach-client`, or
+anything that moves a client away, on a session that has it on. When the session
+would end, your setting is checked again, and the session stays if the answer is
+not a plain yes. A setting the user made or confirmed is theirs.
 
 `pane-limit` caps the panes you own. You are one agent for as long as your
 bridge connection (`flummux mcp`) lasts. A new connection is a new agent with

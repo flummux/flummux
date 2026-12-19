@@ -54,7 +54,8 @@ impl State {
     /// or an append that sets a clipboard only while its buffer holds the
     /// text the person was shown, and a command on paste buffers only while
     /// each name it uses finds the buffer it found when the person was asked,
-    /// or none where it found none. A clipboard a command sets is that of the
+    /// or none where it found none, and a detach from a session only while
+    /// its client shows that session or none. A clipboard a command sets is that of the
     /// client that confirmed it.
     ///
     /// # Errors
@@ -64,7 +65,8 @@ impl State {
     /// about a kind the person was not asked about, or if it is a paste or
     /// an append that sets a clipboard whose buffer changed since the person
     /// was asked, or a command on paste buffers whose name finds another
-    /// buffer than it found then, and any error [`Self::dispatch`] gives.
+    /// buffer than it found then, or a detach whose client moved to another
+    /// session, and any error [`Self::dispatch`] gives.
     pub(crate) fn dispatch_confirmed(
         &mut self,
         confirmed: Confirmed,
@@ -87,7 +89,8 @@ impl State {
     /// an append that sets a clipboard a person was asked about only while
     /// its buffer holds what they were shown, and a command on paste buffers
     /// a person was asked about only while each name it uses finds the
-    /// buffer it found then.
+    /// buffer it found then, and a detach from a session only while its
+    /// client shows that session or none.
     ///
     /// # Errors
     ///
@@ -95,7 +98,8 @@ impl State {
     /// paste or an append that sets a clipboard whose buffer changed since
     /// the person was asked; with a grant, [`CommandError::Denied`] for a
     /// command on paste buffers whose name finds another buffer than it
-    /// found when the person was asked, even if it no longer asks anything;
+    /// found when the person was asked, or a detach whose client moved to
+    /// another session, even if it no longer asks anything;
     /// then, with no grant,
     /// [`CommandError::NeedsConfirmation`] with [`Self::as_asked`] of `cmd`
     /// if any check asked, and with one, [`CommandError::Denied`] for the
@@ -186,7 +190,9 @@ impl State {
     /// Refuses a command on paste buffers that a person was asked about
     /// when a name it uses no longer finds the buffer it found then: a
     /// buffer took the name, or a buffer appeared where there was none. It
-    /// would act on a buffer they were not asked about.
+    /// would act on a buffer they were not asked about. Refuses a detach
+    /// from a session a person was asked about when its client now shows
+    /// another session, which leaving could end.
     fn check_pinned(&self, cmd: &Command) -> Result<(), CommandError> {
         let holds = |name: Option<&str>, pin: &BufferPin| self.buffers.serial(name) == pin.0;
         let same = match cmd {
@@ -209,6 +215,14 @@ impl State {
                 new_name,
                 pin: Some([renamed, replaced]),
             } => holds(name.as_deref(), renamed) && holds(Some(new_name), replaced),
+            Command::DetachClient {
+                client,
+                from: Some(from),
+            } => self
+                .clients
+                .get(client)
+                .and_then(|entry| entry.attached)
+                .is_none_or(|shown| shown == *from),
             _ => true,
         };
         if same {
@@ -242,7 +256,8 @@ impl State {
     /// moves it makes, then the unzoom that splitting, resizing, killing,
     /// breaking out or joining a pane, or rearranging panes, causes in each
     /// window it unzooms, then `pane.kill` on a pane whose running program a
-    /// respawn stops, then what it does with paste buffers and the clipboard
+    /// respawn stops, then `session.kill` on a session it may end by leaving
+    /// it unattached, then what it does with paste buffers and the clipboard
     /// besides, then the panes it adds, then the highlights it starts.
     /// Returns the kinds whose check asks the user, in that order and
     /// without repeats; empty when every check allows. The only place the
@@ -270,22 +285,21 @@ impl State {
             let verdict = policy::check_unzoom(policy, actor, zoomed);
             (CommandKind::ZoomPane, verdict)
         });
-        let side = self
-            .buffer_side_checks(cmd)
-            .into_iter()
-            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
-        let read = self
-            .read_side_check(cmd)
-            .map(|(kind, owner)| (kind, policy::check(policy, actor, kind, owner)));
-        let stopped = self.stopped_owner(cmd).map(|stopped| {
-            let kind = CommandKind::KillPane;
-            (kind, policy::check(policy, actor, kind, Some(stopped)))
-        });
+        let judge = |(kind, owner)| (kind, policy::check(policy, actor, kind, owner));
+        let side = self.buffer_side_checks(cmd).into_iter().map(judge);
+        let read = self.read_side_check(cmd).map(judge);
+        let stopped = self
+            .stopped_owner(cmd)
+            .map(|owner| judge((CommandKind::KillPane, Some(owner))));
+        let ended = self
+            .ended_owner(cmd)
+            .map(|owner| judge((CommandKind::KillSession, Some(owner))));
         let mut asked = Vec::new();
         let all = std::iter::once(own)
             .chain(focus)
             .chain(unzoom)
             .chain(stopped)
+            .chain(ended)
             .chain(side)
             .chain(read);
         for (kind, verdict) in all {
@@ -540,7 +554,7 @@ impl State {
 
     /// Who created every pane of every window of `session`; unowned when it
     /// does not exist.
-    fn session_owner(&self, session: SessionId) -> PaneOwner {
+    pub(super) fn session_owner(&self, session: SessionId) -> PaneOwner {
         self.sessions
             .get(&session)
             .map_or(PaneOwner(None), |found| {

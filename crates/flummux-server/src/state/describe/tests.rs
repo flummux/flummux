@@ -87,7 +87,7 @@ fn rows_creating() -> Vec<Row> {
             "attach-client client 3 to \"a\"",
         ),
         (
-            Command::DetachClient { client },
+            Command::DetachClient { client, from: None },
             vec![],
             "detach-client client 3",
         ),
@@ -699,6 +699,44 @@ fn a_paste_nobody_was_asked_about_shows_what_its_buffer_holds() {
     );
 }
 
+fn rows_ending_a_session_later() -> Vec<Row> {
+    let (client, session) = (ClientId(3), SessionId(0));
+    let set = |value: &str| Command::SetOption {
+        session,
+        name: "destroy-unattached".into(),
+        value: Some(value.into()),
+    };
+    let on = "set-option $0 \"a\": sets \"destroy-unattached\" to \"on\", \
+              and ends the session once no client shows it";
+    vec![
+        (set("on"), vec![], on),
+        (
+            set("on"),
+            vec![CommandKind::SetOption, CommandKind::KillSession],
+            on,
+        ),
+        (
+            set("off"),
+            vec![CommandKind::SetOption],
+            "set-option $0 \"a\": sets \"destroy-unattached\" to \"off\"",
+        ),
+        (
+            Command::DetachClient { client, from: None },
+            vec![CommandKind::DetachClient, CommandKind::KillSession],
+            "detach-client client 3, and ends its session if no other client shows it",
+        ),
+        (
+            Command::AttachClient {
+                client,
+                target: Some("$1".into()),
+            },
+            vec![CommandKind::KillSession],
+            "attach-client client 3 to \"$1\", and ends the session it leaves if no other \
+             client shows it",
+        ),
+    ]
+}
+
 fn rows_arranging() -> Vec<Row> {
     let window = WindowId(0);
     vec![
@@ -796,8 +834,17 @@ fn each_kind_is_described_in_one_shape() {
         rows_arranging(),
     ]
     .concat();
-    for (cmd, asks, line) in all {
-        assert_eq!(described(&h, &cmd, &asks), line, "{cmd:?}");
+    assert_rows_described(&h, all);
+}
+
+#[test]
+fn a_session_that_may_end_later_is_named_in_the_prompt() {
+    assert_rows_described(&setup(), rows_ending_a_session_later());
+}
+
+fn assert_rows_described(h: &Harness, rows: Vec<Row>) {
+    for (cmd, asks, line) in rows {
+        assert_eq!(described(h, &cmd, &asks), line, "{cmd:?}");
     }
 }
 

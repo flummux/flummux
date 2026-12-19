@@ -11,6 +11,7 @@ use crate::command::{
 use crate::copy::CopySearch;
 use crate::model::{Pane, PaneId, WindowId};
 use crate::pty::ProcessProbe;
+use crate::session_options::turns_on_destroy_unattached;
 use flummux_protocol::Size;
 
 /// The buffer a paste buffer command that names none uses.
@@ -22,14 +23,29 @@ const NEWEST_BUFFER: &str = "the newest automatic buffer";
 const TOGGLES_ZOOM: &str = ": zooms its active pane, or unzooms it if it is zoomed";
 
 impl State {
+    /// Each of `commands`, which run in this order, in one line
+    /// ([`State::describe`]). `asks` are the kinds the policy asked about.
+    /// The command that takes the last client off a session that then ends
+    /// ([`State::ends_by_leaving`]) says that it ends, whether or not the
+    /// policy asked about that.
+    pub(crate) fn describe_all(&self, commands: &[Command], asks: &[CommandKind]) -> Vec<String> {
+        let line = |(at, cmd): (usize, &Command)| {
+            let mut named = asks.to_vec();
+            if self.ends_by_leaving(cmd, &commands[..at]) {
+                named.push(CommandKind::KillSession);
+            }
+            self.describe(cmd, &named)
+        };
+        commands.iter().enumerate().map(line).collect()
+    }
+
     /// `cmd` in one line of one shape, `{tool} {target}{detail}{also}`, for
     /// a person to judge: every argument the command carries that changes
-    /// what it does is shown. `asks` are the kinds the policy asked about,
-    /// which the line names when they go beyond `cmd`'s own. Text from
-    /// outside flummux is shown whole, never cut, since `y` grants all of
-    /// it; it is made one line by [`escaped`], so it cannot start a line of
-    /// its own or end its quote, and other hidden characters are left for
-    /// the box to mark.
+    /// what it does is shown. `asks` are the kinds the line names when they
+    /// go beyond `cmd`'s own. Text from outside flummux is shown whole, never
+    /// cut, since `y` grants all of it; it is made one line by [`escaped`],
+    /// so it cannot start a line of its own or end its quote, and other
+    /// hidden characters are left for the box to mark.
     pub(crate) fn describe(&self, cmd: &Command, asks: &[CommandKind]) -> String {
         let kind = cmd.kind();
         let mut line = tool(cmd);
@@ -415,7 +431,8 @@ fn which_buffer(name: Option<&str>) -> String {
 }
 
 /// What `cmd` does beyond its own kind that its line names whether or not
-/// the policy asked about it: moving focus, and a join's unzooming.
+/// the policy asked about it: moving focus, a join's unzooming, and a
+/// session that ends once nothing shows it.
 fn effects(cmd: &Command) -> Vec<String> {
     let mut kinds = Vec::new();
     if !cmd.focus_kinds().is_empty() {
@@ -423,6 +440,11 @@ fn effects(cmd: &Command) -> Vec<String> {
     }
     if matches!(cmd, Command::JoinPane { .. }) {
         kinds.push(CommandKind::ZoomPane);
+    }
+    if let Command::SetOption { name, value, .. } = cmd
+        && turns_on_destroy_unattached(name, value.as_deref())
+    {
+        kinds.push(CommandKind::KillSession);
     }
     kinds.into_iter().map(|kind| also(cmd, kind)).collect()
 }
@@ -641,6 +663,15 @@ fn also(cmd: &Command, ask: CommandKind) -> String {
             ", and unzooms the window of each pane if it is zoomed".to_owned()
         }
         (CommandKind::ZoomPane, _) => ", and unzooms its window".to_owned(),
+        (CommandKind::KillSession, Command::SetOption { .. }) => {
+            ", and ends the session once no client shows it".to_owned()
+        }
+        (CommandKind::KillSession, Command::DetachClient { .. }) => {
+            ", and ends its session if no other client shows it".to_owned()
+        }
+        (CommandKind::KillSession, Command::AttachClient { .. }) => {
+            ", and ends the session it leaves if no other client shows it".to_owned()
+        }
         (other, _) => format!(", and needs {other}"),
     }
 }
