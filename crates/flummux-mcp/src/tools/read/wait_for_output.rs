@@ -93,6 +93,7 @@ target_tool!(
             quiet_ms,
             until_exit: params.until_exit,
             timeout_ms,
+            after: None,
         })
     }
 );
@@ -115,7 +116,8 @@ mod tests {
                 pattern: Some("ok".into()),
                 quiet_ms: None,
                 until_exit: false,
-                timeout_ms: 30_000
+                timeout_ms: 30_000,
+                after: None
             }
         );
         assert_eq!(
@@ -127,7 +129,8 @@ mod tests {
                 pattern: None,
                 quiet_ms: Some(500),
                 until_exit: true,
-                timeout_ms: 600_000
+                timeout_ms: 600_000,
+                after: None
             }
         );
         assert_eq!(
@@ -137,7 +140,8 @@ mod tests {
                 pattern: None,
                 quiet_ms: Some(1),
                 until_exit: false,
-                timeout_ms: 30_000
+                timeout_ms: 30_000,
+                after: None
             }
         );
     }
@@ -193,7 +197,8 @@ mod tests {
                 pattern: None,
                 quiet_ms: None,
                 until_exit: true,
-                timeout_ms: 30_000
+                timeout_ms: 30_000,
+                after: None
             }
         );
     }

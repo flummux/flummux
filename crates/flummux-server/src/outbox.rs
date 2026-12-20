@@ -425,6 +425,7 @@ mod tests {
             quiet_ms: None,
             until_exit: false,
             timeout_ms: 1000,
+            after: None,
         };
         let others = [
             agent(split),

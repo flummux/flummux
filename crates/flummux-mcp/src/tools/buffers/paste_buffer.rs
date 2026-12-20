@@ -120,8 +120,14 @@ mod tests {
     fn pasting_says_whether_anything_was_typed() {
         for typed in [true, false] {
             assert_eq!(
-                finished::<PasteBuffer>(&json!({}), AgentReply::Pasted { typed }),
-                Ok(json!({ "typed": typed }))
+                finished::<PasteBuffer>(
+                    &json!({}),
+                    AgentReply::Pasted {
+                        typed,
+                        output_at: 7
+                    }
+                ),
+                Ok(json!({ "typed": typed, "output_at": 7 }))
             );
         }
         let description = PasteBuffer::DESCRIPTION;

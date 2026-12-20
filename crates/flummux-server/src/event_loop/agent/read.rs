@@ -78,6 +78,7 @@ pub(super) fn answer(
             quiet_ms,
             until_exit,
             timeout_ms,
+            after: _,
         } => {
             let cmd = aim.pane(pane).and_then(|pane| {
                 let until = WaitFor::from_wire(pattern, quiet_ms, until_exit, timeout_ms)?;

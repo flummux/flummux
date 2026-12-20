@@ -215,6 +215,7 @@ fn wait(
         quiet_ms,
         until_exit,
         timeout_ms,
+        after: None,
     };
     ClientMessage::AgentRequest { id, request }
 }

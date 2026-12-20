@@ -154,7 +154,8 @@ pub enum AgentRequest {
         /// An absolute path; the file the server started with when `None`.
         path: Option<PathBuf>,
     },
-    /// Types into a pane.
+    /// Types into a pane. Answered [`AgentReply::Typed`] with the pane's
+    /// output cursor once the keys are queued.
     SendKeys {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
@@ -191,19 +192,19 @@ pub enum AgentRequest {
         scope: PanesOf,
     },
     /// Waits until a pane prints what the agent waits for, then answers
-    /// [`AgentReply::Waited`] with what it printed since the call. Ends at the
-    /// first condition met; with no condition it ends at its timeout. Not
-    /// answered in turn: the agent may send other requests, [`Cancel`]
-    /// among them, meanwhile.
+    /// [`AgentReply::Waited`] with what it printed since the call, or from
+    /// `after`. Ends at the first condition met; with no condition it ends at
+    /// its timeout. Not answered in turn: the agent may send other requests,
+    /// [`Cancel`] among them, meanwhile.
     ///
     /// [`Cancel`]: AgentRequest::Cancel
     WaitPane {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
-        /// Ends the wait once what the pane printed since the call matches
-        /// this regular expression (`regex-lite` syntax). The server refuses a
-        /// pattern over [`MAX_WAIT_PATTERN`] (1,024) bytes or one that does
-        /// not compile.
+        /// Ends the wait once what the pane printed since the call, or from
+        /// `after`, matches this regular expression (`regex-lite` syntax). The
+        /// server refuses a pattern over [`MAX_WAIT_PATTERN`] (1,024) bytes or
+        /// one that does not compile.
         pattern: Option<String>,
         /// Ends the wait once the pane has printed nothing for this many
         /// milliseconds, within [`WAIT_MS_RANGE`] (1 to 600,000). The server
@@ -217,6 +218,13 @@ pub enum AgentRequest {
         /// within [`WAIT_MS_RANGE`] (1 to 600,000). The server refuses any
         /// other value.
         timeout_ms: u32,
+        /// An output cursor of the pane: an `output_at` that an
+        /// [`AgentReply::Typed`] or [`AgentReply::Pasted`] gave. The wait
+        /// reads what the pane printed from it on, including what it printed
+        /// before the call, from the latest 65,536 bytes the server kept.
+        /// `None` reads from the call. A cursor ahead of the pane's output is
+        /// refused.
+        after: Option<u64>,
     },
     /// Settles the waiting reply of request `id` on this connection early:
     /// that request is answered `Err("request cancelled")` at once, and what
@@ -560,10 +568,10 @@ pub enum AgentReply {
     Waited {
         /// Which condition ended it.
         ended: WaitEnd,
-        /// What the pane printed since the call, as plain text: no escape
-        /// sequences, and no control characters but newline and tab. At most
-        /// [`MAX_WAIT_TEXT`] (65,536) bytes, the latest kept, cut at a
-        /// character boundary.
+        /// What the pane printed since the call, or from the wait's `after`,
+        /// as plain text: no escape sequences, and no control characters but
+        /// newline and tab. At most [`MAX_WAIT_TEXT`] (65,536) bytes, the
+        /// latest kept, cut at a character boundary.
         text: String,
         /// Set whenever earlier text was left out to keep within the bound.
         cut: bool,
@@ -591,6 +599,16 @@ pub enum AgentReply {
         /// bracket markers either, and the buffer was kept, even with
         /// `delete`.
         typed: bool,
+        /// The pane's output cursor when the paste was queued, or at the call
+        /// when nothing was typed.
+        output_at: u64,
+    },
+    /// An [`AgentRequest::SendKeys`] queued its keys when the pane's output
+    /// cursor was `output_at`: the count of the bytes the pane had printed
+    /// since it was created.
+    Typed {
+        /// The pane's output cursor once the keys were queued.
+        output_at: u64,
     },
 }
 
@@ -936,8 +954,9 @@ mod tests {
                     quiet_ms: Some(500),
                     until_exit: true,
                     timeout_ms: 30_000,
+                    after: Some(300),
                 },
-                b"\x17\x01\x01\x01\x02ok\x01\xf4\x03\x01\xb0\xea\x01",
+                b"\x17\x01\x01\x01\x02ok\x01\xf4\x03\x01\xb0\xea\x01\x01\xac\x02",
             ),
             (
                 AgentRequest::WaitPane {
@@ -946,8 +965,9 @@ mod tests {
                     quiet_ms: None,
                     until_exit: false,
                     timeout_ms: 0,
+                    after: None,
                 },
-                b"\x17\x00\x00\x00\x00\x00",
+                b"\x17\x00\x00\x00\x00\x00\x00",
             ),
             (AgentRequest::Cancel { id: 300 }, b"\x18\xac\x02"),
         ]
@@ -1389,8 +1409,21 @@ mod tests {
                 b"\x0a\x01\x01n\xac\x02\x00\x01\x07\x02hi",
             ),
             (AgentReply::Buffers { buffers: vec![] }, b"\x0a\x00"),
-            (AgentReply::Pasted { typed: true }, b"\x0b\x01"),
-            (AgentReply::Pasted { typed: false }, b"\x0b\x00"),
+            (
+                AgentReply::Pasted {
+                    typed: true,
+                    output_at: 300,
+                },
+                b"\x0b\x01\xac\x02",
+            ),
+            (
+                AgentReply::Pasted {
+                    typed: false,
+                    output_at: 0,
+                },
+                b"\x0b\x00\x00",
+            ),
+            (AgentReply::Typed { output_at: 300 }, b"\x0c\xac\x02"),
         ];
         for (reply, expected) in table {
             assert_eq!(bytes(&reply), expected, "{reply:?}");

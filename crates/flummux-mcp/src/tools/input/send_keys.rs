@@ -1,6 +1,6 @@
 //! `send-keys`: types text and keys into a pane.
 
-use crate::tools::Hints;
+use crate::tools::{Hints, ReplyKind};
 use flummux_protocol::{AgentRequest, KeyInput};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
@@ -55,6 +55,7 @@ target_tool!(
         "The list is typed whole or not at all: a pane whose input is backed up is busy and \
             nothing is typed, and the call can be retried. Returns {}.",
     ),
+    reply: ReplyKind::Typed,
     hints: Hints::DESTROYS,
     |target, params| {
         Ok(AgentRequest::SendKeys {
@@ -120,11 +121,11 @@ mod tests {
     }
 
     #[test]
-    fn typing_is_done_with_an_empty_result() {
+    fn typing_returns_the_output_cursor() {
         let enter = json!({"keys": [{"key": "Enter"}]});
         assert_eq!(
-            finished::<SendKeys>(&enter, AgentReply::Done),
-            Ok(json!({}))
+            finished::<SendKeys>(&enter, AgentReply::Typed { output_at: 42 }),
+            Ok(json!({"output_at": 42}))
         );
     }
 

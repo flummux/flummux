@@ -784,7 +784,10 @@ fn typing_under_input_confirm_shows_all_it_would_type() {
     assert_eq!(s.prompts(PERSON), [typing]);
     assert_eq!(s.typed(), b"");
     s.answer(PERSON, b"y");
-    assert_eq!(s.replies(AGENT), [done(1)]);
+    assert_eq!(
+        s.replies(AGENT),
+        [(1, Ok(AgentReply::Typed { output_at: 0 }))]
+    );
     assert_eq!(s.typed(), format!("{text}\r").as_bytes());
     s.assert_no_prompt();
 }

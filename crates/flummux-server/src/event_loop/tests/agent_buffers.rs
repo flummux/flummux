@@ -106,7 +106,10 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
         c.set(Some("mine"), "echo hi\n", false),
         Ok(written("mine", false))
     );
-    let typed = Ok(AgentReply::Pasted { typed: true });
+    let typed = Ok(AgentReply::Pasted {
+        typed: true,
+        output_at: 0,
+    });
     assert_eq!(c.ask(paste(Some(1), "mine")), typed);
     assert_eq!(c.typed(1), b"echo hi\r");
     let separated = AgentRequest::PasteBuffer {
