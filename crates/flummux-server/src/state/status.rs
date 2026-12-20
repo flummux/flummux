@@ -345,11 +345,7 @@ impl State {
     /// whose line did change. Forgets the lines of sessions no client is
     /// attached to.
     pub(crate) fn refresh_status(&mut self) {
-        let attached: HashSet<SessionId> = self
-            .clients
-            .values()
-            .filter_map(|client| client.attached)
-            .collect();
+        let attached: HashSet<SessionId> = self.viewed_sessions().collect();
         self.status.lines.retain(|id, _| attached.contains(id));
         let stale = std::mem::take(&mut self.status.stale);
         for session in attached {

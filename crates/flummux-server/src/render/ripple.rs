@@ -120,7 +120,7 @@ mod tests {
         cells
     }
 
-    fn ring(col: u16, row: u16) -> u16 {
+    fn ring_8x8(col: u16, row: u16) -> u16 {
         col.min(SIDE - 1 - col).min(row).min(SIDE - 1 - row)
     }
 
@@ -140,7 +140,7 @@ mod tests {
             let front = u16::try_from(age % PULSE_PERIOD).expect("a small age");
             for row in 0..SIDE {
                 for col in 0..SIDE {
-                    let want = if ring(col, row) == front {
+                    let want = if ring_8x8(col, row) == front {
                         ORANGE
                     } else {
                         BLACK
@@ -158,7 +158,7 @@ mod tests {
         for age in 0..PULSE_PERIOD {
             let cells = tinted(ripple, PANE, age, WINDOW, BLACK);
             for row in 0..SIDE {
-                for col in (0..SIDE).filter(|&col| ring(col, row) >= 2) {
+                for col in (0..SIDE).filter(|&col| ring_8x8(col, row) >= 2) {
                     assert_eq!(at(&cells, col, row).bg, BLACK, "age {age} ({col},{row})");
                 }
             }

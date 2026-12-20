@@ -107,11 +107,7 @@ impl State {
     /// Clears the flag of each session's active window, in each session an
     /// attached client shows. A session no client shows keeps its flags.
     pub(super) fn clear_shown_flags(&mut self) {
-        let shown: HashSet<SessionId> = self
-            .clients
-            .values()
-            .filter_map(|client| client.attached)
-            .collect();
+        let shown: HashSet<SessionId> = self.viewed_sessions().collect();
         for session in self.sessions.values_mut() {
             if !shown.contains(&session.id) {
                 continue;

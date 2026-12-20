@@ -272,11 +272,17 @@ impl State {
         sessions
     }
 
+    /// The session each attached client views, once per client, so a
+    /// session two clients view comes twice.
+    pub(in crate::state) fn viewed_sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.clients.values().filter_map(|client| client.attached)
+    }
+
     /// How many clients are attached to each session that has any, in one
     /// pass over the clients.
     pub(in crate::state) fn attached_counts(&self) -> HashMap<SessionId, usize> {
         let mut counts = HashMap::new();
-        for session in self.clients.values().filter_map(|client| client.attached) {
+        for session in self.viewed_sessions() {
             *counts.entry(session).or_insert(0) += 1;
         }
         counts
