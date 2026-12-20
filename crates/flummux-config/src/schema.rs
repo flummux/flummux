@@ -80,6 +80,11 @@ pub struct Options {
     /// Border colour of a pane `highlight-pane` pulses; it uses the effects
     /// of `pane-highlight-pulse`.
     pub highlight_pane_colour: String,
+    /// Rings in from a pane's edge the `ripple` effect travels; from 1 to 20.
+    pub highlight_ripple_depth: u16,
+    /// Rings the `ripple` effect tints at once, its front and the trail
+    /// behind it; from 1 to `highlight-ripple-depth`.
+    pub highlight_ripple_width: u16,
     /// Who may set the host terminal's clipboard.
     pub set_clipboard: SetClipboard,
     /// Automatic paste buffers kept; from 1 to 1000.
@@ -182,8 +187,14 @@ impl Default for Options {
             pane_active_border_style: "fg=green".into(),
             pane_border_lines: BorderLines::Single,
             pane_highlight_colour: "yellow".into(),
-            pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
+            pane_highlight_pulse: vec![
+                PulseEffect::Colour,
+                PulseEffect::Brightness,
+                PulseEffect::Ripple,
+            ],
             highlight_pane_colour: "magenta".into(),
+            highlight_ripple_depth: 4,
+            highlight_ripple_width: 2,
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
             automatic_rename: true,
@@ -325,6 +336,8 @@ pub enum PulseEffect {
     Colour,
     /// Brighten the pane.
     Brightness,
+    /// Ripple a requested highlight inward across the pane's cells.
+    Ripple,
 }
 
 /// Who may set the host terminal's clipboard, with OSC 52.

@@ -91,8 +91,10 @@ TOML. Names are exact.
 | `pane-active-border-style` | string | `"fg=green"` | a style |
 | `pane-border-lines` | string | `"single"` | `single`, `double`, `heavy`, `simple` |
 | `pane-highlight-colour` | string | `"yellow"` | a colour; the border of a pane an agent created (steady) or is typing into (3 s) |
-| `pane-highlight-pulse` | array of strings | `["colour", "brightness"]` | any of `"colour"`, `"brightness"`; `[]` keeps the border steady instead of pulsing |
+| `pane-highlight-pulse` | array of strings | `["colour", "brightness", "ripple"]` | any of `"colour"`, `"brightness"`, `"ripple"`; `[]` keeps the border steady instead of pulsing. `"ripple"` applies only to `highlight-pane` |
 | `highlight-pane-colour` | string | `"magenta"` | the border colour of a pane `highlight-pane` pulses, a colour as in Styles; typing pulses are drawn over it in `pane-highlight-colour` |
+| `highlight-ripple-depth` | integer | `4` | from 1 to 20: the rings in from its edge that the ripple of a pane `highlight-pane` pulses travels across its cells, in `highlight-pane-colour`, once each pulse; only the background changes |
+| `highlight-ripple-width` | integer | `2` | from 1 to `highlight-ripple-depth`: the rings the ripple tints at once, its front and a fading trail |
 | `set-clipboard` | string | `"external"` | `"on"`, `"external"`, `"off"`: who may set the host terminal's clipboard with OSC 52. `"external"`: the user's `set-buffer -w`; `"on"`: also any program in a pane, whose OSC 52 becomes a paste buffer; `"off"`: nothing |
 | `buffer-limit` | integer | `50` | automatic paste buffers kept, from 1 to 1000; adding one past it deletes the oldest |
 | `main-pane-width` | integer | `80` | an integer from 1 to 65535: the columns of the main pane of the `main-vertical` layouts, read each time one is applied; a string such as `"60%"` is an error |

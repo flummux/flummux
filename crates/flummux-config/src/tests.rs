@@ -36,9 +36,34 @@ fn empty_file_is_the_defaults() {
     assert_eq!(config.options.pane_border_lines, BorderLines::Single);
     assert_eq!(
         config.options.pane_highlight_pulse,
-        [PulseEffect::Colour, PulseEffect::Brightness]
+        [
+            PulseEffect::Colour,
+            PulseEffect::Brightness,
+            PulseEffect::Ripple
+        ]
     );
     assert_eq!(config.options.highlight_pane_colour, "magenta");
+}
+
+#[test]
+fn ripple_is_a_pulse_effect() {
+    let o = parse("[options]\npane-highlight-pulse = [\"ripple\"]")
+        .expect("parses")
+        .options;
+    assert_eq!(o.pane_highlight_pulse, [PulseEffect::Ripple]);
+    let err = parse("[options]\npane-highlight-pulse = [\"ripples\"]").expect_err("rejected");
+    assert!(err.to_string().contains("ripple"), "{err}");
+}
+
+#[test]
+fn ripple_options_default_and_parse() {
+    let d = Config::default().options;
+    assert_eq!((d.highlight_ripple_depth, d.highlight_ripple_width), (4, 2));
+    let o = parse("[options]\nhighlight-ripple-depth = 9\nhighlight-ripple-width = 3")
+        .expect("parses")
+        .options;
+    assert_eq!((o.highlight_ripple_depth, o.highlight_ripple_width), (9, 3));
+    assert!(parse("[options]\nhighlight-ripple-depth = -1").is_err());
 }
 
 #[test]

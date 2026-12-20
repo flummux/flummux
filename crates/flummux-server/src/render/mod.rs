@@ -11,10 +11,6 @@ mod glyphs;
 mod highlight;
 mod message;
 mod numbers;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "compose draws the ripple from the next commit on")
-)]
 mod ripple;
 mod scroll_marker;
 mod status;

@@ -2,6 +2,7 @@
 
 use flummux_protocol::{Attrs, Color};
 
+use super::ripple::Ripple;
 use super::style::BorderStyle;
 
 /// Which pulse effects are on and what colour a highlight is.
@@ -13,6 +14,8 @@ pub(crate) struct PulseOptions {
     pub(crate) brightness: bool,
     /// The highlight colour.
     pub(crate) highlight: Color,
+    /// How a requested highlight ripples across its pane, when it does.
+    pub(crate) ripple: Option<Ripple>,
 }
 
 impl Default for PulseOptions {
@@ -21,6 +24,11 @@ impl Default for PulseOptions {
             colour: true,
             brightness: true,
             highlight: Color::Indexed(3),
+            ripple: Some(Ripple {
+                depth: 4,
+                width: 2,
+                colour: Color::Indexed(5),
+            }),
         }
     }
 }
@@ -48,6 +56,15 @@ impl Pulse {
     /// activity pulse or an agent's steady mark, perhaps under a request.
     pub(crate) fn marks_pane(self) -> bool {
         self.cue != Cue::Request
+    }
+
+    /// The ripple to draw across its pane now: only a requested highlight's,
+    /// and only while it still pulses.
+    pub(crate) fn ripple(self) -> Option<Ripple> {
+        let requested = matches!(self.cue, Cue::Request | Cue::RequestOverMark);
+        self.options
+            .ripple
+            .filter(|_| requested && self.age < self.length)
     }
 }
 

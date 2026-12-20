@@ -34,6 +34,9 @@ const MAX_ESCAPE_TIME: u32 = 10_000;
 /// The highest `history-limit`: a million lines of history per pane.
 const MAX_HISTORY_LIMIT: u32 = 1_000_000;
 
+/// The highest `highlight-ripple-depth`.
+const MAX_RIPPLE_DEPTH: u16 = 20;
+
 /// The highest `buffer-limit`. Each buffer holds at most 1 MiB, so this bounds
 /// the automatic buffers to about a gigabyte.
 pub(crate) const MAX_BUFFER_LIMIT: u32 = 1000;
@@ -231,7 +234,7 @@ impl ServerConfig {
             .with_mouse(options.mouse)
             .with_focus_events(options.focus_events),
             policy: Policy::from_config(&config.agents)?,
-            look: Look::from_options(options)?,
+            look: look(options)?,
             windows: WindowOptions {
                 base_index: options.base_index,
                 renumber: options.renumber_windows,
@@ -333,6 +336,25 @@ fn binding_error(error: ConfigError) -> SettingsError {
             message: other.to_string(),
         },
     }
+}
+
+/// How borders and highlights look, with the ripple's depth and width
+/// checked.
+fn look(options: &flummux_config::Options) -> Result<Look, SettingsError> {
+    let depth = options.highlight_ripple_depth;
+    if !(1..=MAX_RIPPLE_DEPTH).contains(&depth) {
+        return Err(SettingsError::option(
+            "highlight-ripple-depth",
+            format!("must be from 1 to {MAX_RIPPLE_DEPTH}"),
+        ));
+    }
+    if !(1..=depth).contains(&options.highlight_ripple_width) {
+        return Err(SettingsError::option(
+            "highlight-ripple-width",
+            format!("must be from 1 to highlight-ripple-depth ({depth})"),
+        ));
+    }
+    Look::from_options(options)
 }
 
 /// How paste buffers are kept, with `buffer-limit` checked.
@@ -625,6 +647,35 @@ mod tests {
         );
         let pulse = config.look.pulse;
         assert!(!pulse.colour && pulse.brightness);
+    }
+
+    #[test]
+    fn ripple_options_default_and_range() {
+        let ripple = |edit: Edit| {
+            resolve_with(edit).map(|config| {
+                let ripple = config.look.pulse.ripple;
+                ripple.map(|ripple| (ripple.depth, ripple.width, ripple.colour))
+            })
+        };
+        assert_eq!(ripple(|_| ()), Ok(Some((4, 2, Color::Indexed(5)))));
+        assert_eq!(ripple(|o| o.pane_highlight_pulse.clear()), Ok(None));
+        let widest = |o: &mut Options| {
+            o.highlight_ripple_depth = 20;
+            o.highlight_ripple_width = 20;
+        };
+        assert_eq!(ripple(widest), Ok(Some((20, 20, Color::Indexed(5)))));
+        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
+        let depth = Err("[options] highlight-ripple-depth".to_owned());
+        let width = Err("[options] highlight-ripple-width".to_owned());
+        assert_eq!(at(|o| o.highlight_ripple_depth = 0).map(drop), depth);
+        assert_eq!(at(|o| o.highlight_ripple_depth = 21).map(drop), depth);
+        assert_eq!(at(|o| o.highlight_ripple_width = 0).map(drop), width);
+        assert_eq!(at(|o| o.highlight_ripple_width = 5).map(drop), width);
+        let narrow = |o: &mut Options| {
+            o.highlight_ripple_depth = 1;
+            o.highlight_ripple_width = 2;
+        };
+        assert_eq!(at(narrow).map(drop), width);
     }
 
     #[test]

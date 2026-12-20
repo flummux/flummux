@@ -61,8 +61,10 @@ pane-border-style = "default"
 pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
 pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
-pane-highlight-pulse = ["colour", "brightness"]
+pane-highlight-pulse = ["colour", "brightness", "ripple"]
 highlight-pane-colour = "magenta"    # highlight-pane's pulse
+highlight-ripple-depth = 4           # rings highlight-pane's ripple travels in, 1 to 20
+highlight-ripple-width = 2           # rings it tints at once, 1 to highlight-ripple-depth
 set-clipboard = "external"           # on | external | off: who sets the host clipboard
 buffer-limit = 50                    # automatic paste buffers kept
 main-pane-width = 80                 # columns of the main pane in main-vertical layouts
@@ -1309,8 +1311,10 @@ for at least 1 ms, as with `mouse`.
 | `pane-border-style`, `pane-active-border-style` | Styles, see below |
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |
-| `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
+| `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"`, `"brightness"` and `"ripple"` (default all three); `[]` keeps the border steady instead. `"ripple"` applies only to `highlight-pane`: see `highlight-ripple-depth` |
 | `highlight-pane-colour` | The border colour of a pane `highlight-pane` pulses (default `magenta`), a colour as in Styles. The pulse uses the `pane-highlight-pulse` effects. An agent's typing pulse is drawn over it in `pane-highlight-colour` while it runs |
+| `highlight-ripple-depth` | With `"ripple"` in `pane-highlight-pulse`, a pane `highlight-pane` pulses also ripples: once each pulse, for as long as it pulses, a wave in `highlight-pane-colour` moves in from the pane's edge across its cells, one ring a tick, and stops this many rings in, from 1 to 20 (default 4). It changes only the cells' background, never their text, and works on a pane with no borders too, such as the only or zoomed pane. An agent's typing pulse never ripples |
+| `highlight-ripple-width` | Rings the ripple tints at once, from 1 to `highlight-ripple-depth` (default 2): the front in `highlight-pane-colour` and a trail fading behind it. Where the pane's background or the colour is not an RGB colour, the front takes the colour and the trail is dimmed instead |
 | `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
 | `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
 | `main-pane-width`, `main-pane-height` | Columns of the main pane of the `main-vertical` layouts (default 80) and rows of the main pane of the `main-horizontal` layouts (default 24): integers from 1 to 65535, read each time a layout is applied. A string such as tmux's `"60%"` is an error |

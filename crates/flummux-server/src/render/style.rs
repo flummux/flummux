@@ -5,6 +5,7 @@ use flummux_config::{BorderLines, Options, PulseEffect};
 use flummux_protocol::{Attrs, Cell, Color};
 
 use super::highlight::PulseOptions;
+use super::ripple::Ripple;
 use crate::settings::SettingsError;
 
 /// How a border cell is drawn.
@@ -121,6 +122,11 @@ impl Look {
                 colour: pulse_has(PulseEffect::Colour),
                 brightness: pulse_has(PulseEffect::Brightness),
                 highlight,
+                ripple: pulse_has(PulseEffect::Ripple).then_some(Ripple {
+                    depth: options.highlight_ripple_depth,
+                    width: options.highlight_ripple_width,
+                    colour: highlight_pane,
+                }),
             },
             highlight_pane,
             mode: style("mode-style", &options.mode_style)?,
@@ -392,5 +398,8 @@ mod tests {
         assert_eq!(look.pulse.highlight, Color::Indexed(3));
         assert_eq!(look.highlight_pane, Color::Indexed(5));
         assert!(look.pulse.colour && look.pulse.brightness);
+        let ripple = look.pulse.ripple.expect("the default look ripples");
+        assert_eq!((ripple.depth, ripple.width), (4, 2));
+        assert_eq!(ripple.colour, look.highlight_pane);
     }
 }
