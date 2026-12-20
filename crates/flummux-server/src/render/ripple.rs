@@ -546,7 +546,9 @@ mod tests {
             let rings_of_age: Vec<u16> = (0..BIG)
                 .filter(|&col| {
                     let ring = u64::from(BIG - col);
-                    age < 4 && ring <= age && age - ring < 4
+                    age < u64::from(ripple.depth)
+                        && ring <= age
+                        && age - ring < u64::from(ripple.width)
                 })
                 .collect();
             assert_eq!(tinted, rings_of_age, "age {age}: ring 0 is off the window");

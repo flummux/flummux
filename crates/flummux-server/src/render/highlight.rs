@@ -60,8 +60,8 @@ impl Pulse {
         self.cue != Cue::Request
     }
 
-    /// The ripple to draw across its pane now: only a requested highlight's,
-    /// and only while it still pulses.
+    /// The ripple to draw from its pane's edge now, in its direction: only a
+    /// requested highlight's, and only while it still pulses.
     pub(crate) fn ripple(self) -> Option<Ripple> {
         let requested = matches!(self.cue, Cue::Request | Cue::RequestOverMark);
         self.options

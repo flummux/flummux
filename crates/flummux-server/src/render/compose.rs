@@ -788,7 +788,7 @@ mod tests {
         );
     }
 
-    /// A ripple one ring wide that travels three rings in, in `OTHER_FG`.
+    /// A ripple one ring wide and three rings deep, in `OTHER_FG`.
     const RIPPLE: Ripple = Ripple {
         depth: 3,
         width: 1,

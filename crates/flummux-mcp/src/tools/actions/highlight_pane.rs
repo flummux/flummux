@@ -27,8 +27,9 @@ target_tool!(
     concat!(
         "Draws the person's eye to a flummux pane for `duration` seconds (default 3, from 0.1 \
             to 10): its border pulses and a ripple moves inward across its cells from the edge, \
-            both in the `highlight-pane-colour`, which tells it apart from the pulse an agent's \
-            typing makes. If the pane's window is not on show, the status bar flags that window \
+            and outward across its neighbours' cells if the person's `highlight-ripple-direction` \
+            says so, all in the `highlight-pane-colour`, which tells it apart from the pulse an \
+            agent's typing makes. If the pane's window is not on show, the status bar flags that window \
             with `^` until it is shown. It changes no text in the pane and moves no focus. Kind \
             pane.highlight: allowed on panes this agent created, denied on others by default; at \
             most 5 highlights a minute. ",

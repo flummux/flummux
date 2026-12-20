@@ -1355,9 +1355,11 @@ killing a session.
   border, ripples its cells inward from the edge (so a lone or zoomed pane,
   which has no border, still shows it), and flags a window not on show with
   `^` in the status bar until a client shows it, since a pulse nobody sees
-  draws no eye. The ripple only ever tints the pane's own cells' background,
-  never another pane's, and only a requested highlight ripples: an agent's
-  typing pulse stays on the border. It is an own-panes kind
+  draws no eye. The ripple only ever tints cells' background: by default only
+  the pane's own cells, and the cells of the panes around it only when the
+  person opts in with `highlight-ripple-direction`, never over a border. Only
+  a requested highlight ripples: an agent's typing pulse stays on the
+  border. It is an own-panes kind
   because on a person's pane, drawing their eye is a kind of message on their
   screen, which is theirs to grant, while on the agent's own pane it can
   already pulse the border by typing. It is not `client.message`, which
