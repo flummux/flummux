@@ -100,7 +100,7 @@ fn reply(outcome: Outcome, renamed: Option<String>) -> Result<Reply, Outcome> {
             clipboard: false,
         },
         Outcome::BufferDeleted => AgentReply::Done,
-        Outcome::Pasted { typed } => AgentReply::Pasted { typed },
+        Outcome::Pasted { typed, .. } => AgentReply::Pasted { typed },
         Outcome::BuffersListed { rows } => AgentReply::Buffers {
             buffers: rows.into_iter().map(buffer_info).collect(),
         },

@@ -8,16 +8,12 @@ use crate::model::{ClientId, Pane, PaneId, Window};
 use crate::pty::input::Refused;
 
 impl State {
-    pub(super) fn send_input(
-        &mut self,
-        pane: PaneId,
-        bytes: Vec<u8>,
-    ) -> Result<Outcome, CommandError> {
+    pub(super) fn send_input(&mut self, pane: PaneId, bytes: Vec<u8>) -> Result<(), CommandError> {
         let target = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
         match target.handle.input.write(bytes) {
-            Ok(()) => Ok(Outcome::InputSent),
+            Ok(()) => Ok(()),
             Err(Refused::Full) => Err(CommandError::PaneBusy(pane)),
             Err(Refused::Gone) => Err(CommandError::PaneNotFound(pane)),
         }
@@ -25,22 +21,23 @@ impl State {
 
     /// Types `bytes` into `pane` as `actor`: when `typed`, as a person types,
     /// which returns a scrolled pane to live output, and as an agent, which
-    /// pulses the pane's border.
+    /// pulses the pane's border. Returns the pane's output cursor once the
+    /// bytes are queued (see [`State::hand_cursor`]).
     pub(super) fn type_input(
         &mut self,
         actor: &Actor,
         pane: PaneId,
         bytes: Vec<u8>,
         typed: bool,
-    ) -> Result<Outcome, CommandError> {
-        let sent = self.send_input(pane, bytes)?;
+    ) -> Result<u64, CommandError> {
+        self.send_input(pane, bytes)?;
         if typed {
             self.return_to_live(pane);
         }
         if matches!(actor, Actor::Agent { .. }) {
             self.restart_pulse(pane);
         }
-        Ok(sent)
+        self.hand_cursor(actor, pane)
     }
 
     /// How many bytes of typed input a pane's backlog holds: a write larger
@@ -220,7 +217,7 @@ mod tests {
         let mut h = Harness::with_session();
         assert!(matches!(
             h.run(human(0), type_into(0)),
-            Ok(Outcome::InputSent)
+            Ok(Outcome::InputSent { .. })
         ));
         assert_eq!(h.requests(0), [PaneRequest::Write(b"x".to_vec())]);
         assert!(matches!(
@@ -239,6 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn typing_returns_the_cursor_and_an_agent_starts_keeping() {
+        let agents = flummux_config::Agents {
+            input: InputMode::Any,
+            ..flummux_config::Agents::default()
+        };
+        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
+        h.create(None);
+        h.state.pane_output(P0, b"prompt$ ");
+        assert_eq!(
+            h.run(human(0), send(b"a")).ok(),
+            Some(Outcome::InputSent { output_at: 8 })
+        );
+        assert!(!h.pane(0).output.is_kept());
+        assert_eq!(
+            h.run(agent(1), send(b"b")).ok(),
+            Some(Outcome::InputSent { output_at: 8 })
+        );
+        assert!(h.pane(0).output.is_kept());
+    }
+
+    #[test]
     fn input_queued_behind_a_stalled_pane_is_all_delivered_in_order() {
         // The issue's regression test: one more write than the old 256-request
         // queue held.
@@ -249,7 +267,7 @@ mod tests {
         for chunk in &chunks {
             assert!(matches!(
                 h.run(human(0), send(chunk)),
-                Ok(Outcome::InputSent)
+                Ok(Outcome::InputSent { .. })
             ));
         }
         assert_eq!(h.typed(0), chunks);
@@ -261,7 +279,7 @@ mod tests {
         h.create(None);
         assert!(matches!(
             h.run(human(0), send(b"ab")),
-            Ok(Outcome::InputSent)
+            Ok(Outcome::InputSent { .. })
         ));
         assert!(matches!(
             h.run(human(0), send(b"c")),
@@ -270,7 +288,7 @@ mod tests {
         assert_eq!(h.typed(0), [b"ab"]);
         assert!(matches!(
             h.run(human(0), send(b"cd")),
-            Ok(Outcome::InputSent)
+            Ok(Outcome::InputSent { .. })
         ));
         h.receivers.lock().unwrap().clear();
         assert!(matches!(
@@ -502,12 +520,18 @@ mod tests {
             Err(CommandError::Denied(_))
         ));
         assert_eq!(h.requests(0), [] as [PaneRequest; 0]);
-        assert!(matches!(h.run(human(0), cmd), Ok(Outcome::InputSent)));
+        assert!(matches!(
+            h.run(human(0), cmd),
+            Ok(Outcome::InputSent { .. })
+        ));
 
         let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
         h.run(agent(1), split(0, Axis::LeftRight, false)).unwrap();
         let own = typing(&h, 1);
-        assert!(matches!(h.run(agent(1), own), Ok(Outcome::InputSent)));
+        assert!(matches!(
+            h.run(agent(1), own),
+            Ok(Outcome::InputSent { .. })
+        ));
         assert_eq!(h.requests(1), [PaneRequest::Write(b"ls".to_vec())]);
 
         let agents = flummux_config::Agents {
@@ -517,7 +541,10 @@ mod tests {
         let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
         h.create(None);
         let cmd = typing(&h, 0);
-        assert!(matches!(h.run(agent(1), cmd), Ok(Outcome::InputSent)));
+        assert!(matches!(
+            h.run(agent(1), cmd),
+            Ok(Outcome::InputSent { .. })
+        ));
         assert_eq!(h.requests(0), [PaneRequest::Write(b"ls".to_vec())]);
     }
 

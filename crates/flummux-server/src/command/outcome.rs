@@ -44,8 +44,12 @@ pub enum Outcome {
     Detached,
     /// A client's size was recorded.
     Resized,
-    /// Input was queued for the pane.
-    InputSent,
+    /// Input was queued for the pane, whose output cursor was then
+    /// `output_at`.
+    InputSent {
+        /// The pane's output cursor once the input was queued.
+        output_at: u64,
+    },
     /// A pane was split.
     PaneCreated {
         /// The new pane.
@@ -184,6 +188,9 @@ pub enum Outcome {
         /// markers removed. Then nothing was queued, no bracket markers
         /// either, and the buffer was kept, even with `-d`.
         typed: bool,
+        /// The pane's output cursor when the paste was queued, or at the
+        /// call when nothing was typed.
+        output_at: u64,
     },
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,

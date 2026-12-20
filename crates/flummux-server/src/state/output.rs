@@ -7,6 +7,7 @@
 //! once all of its read is fed, so a backlog holds at most one read.
 
 use super::State;
+use crate::command::{Actor, CommandError};
 use crate::model::PaneId;
 use crate::pty::NextRead;
 use crate::pty::input::Refused;
@@ -64,9 +65,41 @@ impl State {
     }
 
     /// Drops the output of `pane` read and not yet fed, letting its reader
-    /// read again.
+    /// read again. They stay counted in the pane's output cursor, and the
+    /// pane's kept output, which would no longer run on to what comes next,
+    /// is cleared.
     pub(super) fn drop_backlog(&mut self, pane: PaneId) {
+        let dropped = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
         self.backlogs.retain(|backlog| backlog.pane != pane);
+        if let Some(target) = self.pane_mut(pane) {
+            target.output.skip(dropped);
+        }
+    }
+
+    /// `pane`'s output cursor: the bytes of output read from its PTY since
+    /// it was created, fed or not. `None` for an unknown pane.
+    pub(crate) fn output_cursor(&self, pane: PaneId) -> Option<u64> {
+        let unfed = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
+        self.pane(pane)
+            .map(|found| found.output.end().saturating_add(unfed))
+    }
+
+    /// `pane`'s output cursor, handed to `actor`. A cursor handed to an
+    /// agent starts keeping the pane's latest output, so that a wait from
+    /// it can read what the pane printed before the wait began.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::PaneNotFound`] for an unknown pane.
+    pub(super) fn hand_cursor(&mut self, actor: &Actor, pane: PaneId) -> Result<u64, CommandError> {
+        let target = self
+            .pane_mut(pane)
+            .ok_or(CommandError::PaneNotFound(pane))?;
+        if matches!(actor, Actor::Agent { .. }) {
+            target.output.keep();
+        }
+        self.output_cursor(pane)
+            .ok_or(CommandError::PaneNotFound(pane))
     }
 
     /// Whether any pane has output waiting for a turn.
@@ -92,8 +125,9 @@ impl State {
 
     /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
     /// terminal's replies (such as cursor position reports) back to the
-    /// pane, and takes what the pane's program put on the clipboard. Returns
-    /// how many bytes were fed, or `None` if the pane is gone.
+    /// pane, takes what the pane's program put on the clipboard, and counts
+    /// them in the pane's output cursor. Returns how many bytes were fed, or
+    /// `None` if the pane is gone.
     ///
     /// Only output in a session's active window changes what its clients
     /// see. A held update is drawn as it stood when it began, and has
@@ -112,6 +146,7 @@ impl State {
         let epoch = target.screen.sync_epoch();
         let bells = target.screen.bells();
         let fed = target.screen.feed_within(bytes, budget);
+        target.output.push(&bytes[..fed.consumed]);
         let clipboard = target.screen.take_clipboard();
         let named = target.screen.take_window_name();
         let rang = target.screen.bells() != bells;
@@ -384,6 +419,37 @@ mod tests {
             replies.chunks(CPR.len()).all(|r| r == CPR),
             "only whole replies are queued"
         );
+    }
+
+    #[test]
+    fn the_output_cursor_counts_what_was_read_fed_or_not() {
+        let mut h = one_cell();
+        assert_eq!(h.state.output_cursor(P0), Some(0));
+        let read_len = R.len() as u64;
+        read(&mut h, P0, R);
+        assert!(h.state.has_backlog());
+        assert_eq!(h.state.output_cursor(P0), Some(read_len));
+        finish(&mut h);
+        assert_eq!(h.state.output_cursor(P0), Some(read_len));
+        h.state.pane_output(P0, b"xy");
+        assert_eq!(h.state.output_cursor(P0), Some(read_len + 2));
+        assert_eq!(h.state.output_cursor(PaneId(9)), None);
+    }
+
+    #[test]
+    fn a_respawn_that_drops_unfed_output_counts_it_and_clears_the_kept_output() {
+        let mut h = one_cell();
+        h.state.pane_mut(P0).unwrap().output.keep();
+        h.state.pane_output(P0, b"kept");
+        read(&mut h, P0, R);
+        assert!(h.state.has_backlog());
+        let cursor = h.state.output_cursor(P0).unwrap();
+        h.state.drop_backlog(P0);
+        assert_eq!(h.state.output_cursor(P0), Some(cursor));
+        assert_eq!(h.pane(0).output.end(), cursor);
+        let since = h.pane(0).output.since(4);
+        assert!(since.cut);
+        assert!(since.from.concat().is_empty());
     }
 
     #[test]

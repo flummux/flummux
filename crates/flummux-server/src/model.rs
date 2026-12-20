@@ -22,6 +22,10 @@ use crate::render::{Grid, styled_cells};
 use crate::screen::Screen;
 use crate::session_options::SessionOptions;
 
+mod recent;
+
+pub(crate) use recent::RecentOutput;
+
 /// The most characters [`visible_label`] keeps.
 const LABEL_CHARS: usize = 32;
 
@@ -201,6 +205,9 @@ pub(crate) struct Pane {
     pub(crate) copy_run: CopyRun,
     /// The search `search-again` repeats, kept after copy mode ends.
     pub(crate) last_search: Option<LastSearch>,
+    /// Its output count and, once an agent was handed a cursor on it, its
+    /// latest output.
+    pub(crate) output: RecentOutput,
 }
 
 /// One stay of a pane in copy mode, from entering it to leaving it: the

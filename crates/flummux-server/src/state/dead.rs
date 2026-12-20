@@ -89,6 +89,7 @@ impl State {
         }
         self.check_takes_input(pane)?;
         self.type_input(actor, pane, bytes, typed)
+            .map(|output_at| Outcome::InputSent { output_at })
     }
 
     /// Checks that `pane` has a program to read what is written to it. An

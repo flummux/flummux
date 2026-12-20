@@ -153,9 +153,8 @@ impl State {
             .pane_modes(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
         self.check_takes_input(pane)?;
-        let nothing = Outcome::Pasted { typed: false };
         let Some(buffer) = self.buffers.get(name)? else {
-            return Ok(nothing);
+            return self.pasted_nothing(actor, pane);
         };
         let bracket = bracket && modes.bracketed_paste;
         let Some(bytes) = paste_bytes(&buffer.text, separator, bracket, self.input_backlog())
@@ -163,14 +162,27 @@ impl State {
             return Err(CommandError::PaneBusy(pane));
         };
         if bytes.is_empty() {
-            return Ok(nothing);
+            return self.pasted_nothing(actor, pane);
         }
         let pasted = buffer.name.clone();
-        self.type_input(actor, pane, bytes, true)?;
+        let output_at = self.type_input(actor, pane, bytes, true)?;
         if delete {
             self.buffers.delete(Some(&pasted))?;
         }
-        Ok(Outcome::Pasted { typed: true })
+        Ok(Outcome::Pasted {
+            typed: true,
+            output_at,
+        })
+    }
+
+    /// The outcome of a paste into `pane` by `actor` that typed nothing,
+    /// with the pane's output cursor at the call (see
+    /// [`State::hand_cursor`]).
+    fn pasted_nothing(&mut self, actor: &Actor, pane: PaneId) -> Result<Outcome, CommandError> {
+        Ok(Outcome::Pasted {
+            typed: false,
+            output_at: self.hand_cursor(actor, pane)?,
+        })
     }
 
     /// Sends `text` to `client`'s host clipboard, unless `set-clipboard` is
@@ -316,7 +328,10 @@ pub(super) mod tests {
         assert_set(&mut h, set(None, "echo hi\n"), Some("buffer0"), false);
         assert_eq!(
             h.run(human(1), paste(0, None, false)).ok(),
-            Some(Outcome::Pasted { typed: true })
+            Some(Outcome::Pasted {
+                typed: true,
+                output_at: 0
+            })
         );
         assert_eq!(h.typed(0).concat(), b"echo hi\r");
     }
@@ -373,7 +388,10 @@ pub(super) mod tests {
         let mut h = Harness::with_session();
         assert_eq!(
             h.run(human(1), paste(0, None, false)).ok(),
-            Some(Outcome::Pasted { typed: false })
+            Some(Outcome::Pasted {
+                typed: false,
+                output_at: 0
+            })
         );
         assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
         assert_fails(&mut h, paste(0, Some("x"), false), "unknown buffer: x");
@@ -402,17 +420,41 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_paste_returns_the_cursor_typed_or_not() {
+        let mut h = Harness::with_session();
+        h.state.pane_output(P0, b"abc");
+        assert_eq!(
+            h.run(human(1), paste(0, None, false)).ok(),
+            Some(Outcome::Pasted {
+                typed: false,
+                output_at: 3
+            })
+        );
+        assert!(!h.pane(0).output.is_kept());
+        h.run(human(1), set(None, "x")).unwrap();
+        assert_eq!(
+            h.run(human(1), paste(0, None, false)).ok(),
+            Some(Outcome::Pasted {
+                typed: true,
+                output_at: 3
+            })
+        );
+    }
+
+    #[test]
     fn a_paste_that_types_nothing_keeps_the_buffer() {
         let mut h = Harness::with_session();
         h.run(human(1), set(None, "\n\n")).unwrap();
-        let nothing = Some(Outcome::Pasted { typed: false });
-        for bracketed_paste_mode in [false, true] {
+        for (bracketed_paste_mode, output_at) in [(false, 0), (true, 8)] {
             if bracketed_paste_mode {
                 h.state.pane_output(P0, b"\x1b[?2004h");
             }
             assert_eq!(
                 h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
-                nothing
+                Some(Outcome::Pasted {
+                    typed: false,
+                    output_at
+                })
             );
             assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
             assert_eq!(names(&mut h), ["buffer0"]);

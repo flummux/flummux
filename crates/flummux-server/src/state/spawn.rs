@@ -12,7 +12,7 @@ use super::{Effect, State};
 use crate::command::{Actor, Command, CommandError, Outcome};
 use crate::model::{
     ClientId, CopyRun, DroppedReplies, Highlight, Launched, Life, Pane, PaneExit, PaneId,
-    SessionId, visible_label,
+    RecentOutput, SessionId, visible_label,
 };
 use crate::pty::{PaneHandle, PaneStart, ProcessProbe, SpawnError, SpawnSpec};
 use crate::render::PULSE_TICKS;
@@ -146,6 +146,7 @@ impl State {
             copy: None,
             copy_run: CopyRun::default(),
             last_search: None,
+            output: RecentOutput::default(),
         })
     }
 
@@ -514,7 +515,10 @@ mod tests {
                 bytes: bytes.to_vec(),
                 typed: true,
             };
-            assert_eq!(h.run(human(1), typed).ok(), Some(Outcome::InputSent));
+            assert_eq!(
+                h.run(human(1), typed).ok(),
+                Some(Outcome::InputSent { output_at: 0 })
+            );
         }
         assert!(!h.start(P1));
         assert_eq!(h.typed(1), [b"a".to_vec(), b"b".to_vec()]);
