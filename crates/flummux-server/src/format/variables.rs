@@ -59,6 +59,7 @@ variables! {
     WindowWidth => "window_width", Window;
     WindowHeight => "window_height", Window;
     WindowZoomedFlag => "window_zoomed_flag", Window;
+    WindowHighlightFlag => "window_highlight_flag", Window;
     PaneId => "pane_id", Pane;
     PaneIndex => "pane_index", Pane;
     PaneActive => "pane_active", Pane;

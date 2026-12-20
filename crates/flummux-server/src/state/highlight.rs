@@ -1,13 +1,13 @@
 //! `highlight-pane`: pulsing a pane's border to draw the eye to it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::time::Instant;
 
 use flummux_protocol::HIGHLIGHT_MS_RANGE;
 
 use super::State;
 use crate::command::{Actor, CommandError, Outcome};
-use crate::model::{AgentId, Cause, Highlight, PaneId};
+use crate::model::{AgentId, Cause, Highlight, PaneId, SessionId};
 use crate::policy::HIGHLIGHT_WINDOW;
 use crate::render::ticks_for;
 
@@ -79,10 +79,47 @@ impl State {
         }
         let ticks = ticks_for(ms).max(MIN_HIGHLIGHT_TICKS);
         self.start_mark(pane, Cause::Asked, ticks);
+        self.flag_hidden_window(pane);
         if let Some(agent) = actor.agent() {
             self.highlights.record(agent, self.clock.now());
         }
         Ok(Outcome::PaneHighlighted)
+    }
+
+    /// Flags the window `pane` is in, unless it is its session's active
+    /// window, and has the session's bar drawn again.
+    fn flag_hidden_window(&mut self, pane: PaneId) {
+        let Some(loc) = self.locate(pane) else {
+            return;
+        };
+        let Some(session) = self.sessions.get_mut(&loc.session) else {
+            return;
+        };
+        if session.active == loc.window {
+            return;
+        }
+        if let Some(window) = session.windows.get_mut(&loc.window) {
+            window.highlighted = true;
+            session.dirty = true;
+        }
+    }
+
+    /// Clears the flag of each session's active window, in each session an
+    /// attached client shows. A session no client shows keeps its flags.
+    pub(super) fn clear_shown_flags(&mut self) {
+        let shown: HashSet<SessionId> = self
+            .clients
+            .values()
+            .filter_map(|client| client.attached)
+            .collect();
+        for session in self.sessions.values_mut() {
+            if !shown.contains(&session.id) {
+                continue;
+            }
+            if let Some(window) = session.windows.get_mut(&session.active) {
+                window.highlighted = false;
+            }
+        }
     }
 
     /// Ends every requested highlight whose time is up, on show or not, and
@@ -111,12 +148,13 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, denied_kind, human,
+        select_window,
     };
     use std::time::{Duration, Instant};
 
     use super::*;
     use crate::clock::Clock;
-    use crate::command::{CommandError, CommandKind, Outcome, WindowTarget};
+    use crate::command::{CommandError, CommandKind, Outcome, PaneFields, WindowTarget};
     use crate::model::{AgentId, Cause, ClientId, PaneId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::{Cue, PULSE_TICKS, Pulse, PulseOptions, ticks_for};
@@ -323,6 +361,85 @@ mod tests {
         };
         h.run(human(1), back).unwrap();
         h.assert_unmarked(P0);
+    }
+
+    /// Whether window `window` of session `$0` carries the highlight flag.
+    fn flagged(h: &Harness, window: WindowId) -> bool {
+        h.session(0).windows[&window].highlighted
+    }
+
+    /// Client 1 viewing session `$0` with a second window open and shown,
+    /// and `%0`, in the hidden first window, highlighted for `ms`.
+    fn hidden_highlight(ms: u32) -> (Harness, OutboxReceiver, WindowId) {
+        let (mut h, rx) = Harness::viewing(INPUT_BACKLOG);
+        let (shown, _) = h.new_window(0, true);
+        h.state.render_dirty();
+        h.run(human(1), highlight(P0, Some(ms))).unwrap();
+        (h, rx, shown)
+    }
+
+    #[test]
+    fn highlighting_a_hidden_window_flags_it() {
+        let (mut h, _rx, shown) = hidden_highlight(500);
+        assert!(flagged(&h, WindowId(0)));
+        assert!(!flagged(&h, shown));
+        assert!(h.take_dirty(0), "the bar is drawn again");
+        h.state.render_dirty();
+        assert!(
+            flagged(&h, WindowId(0)),
+            "a frame of another window keeps it"
+        );
+    }
+
+    #[test]
+    fn highlighting_the_shown_window_flags_nothing() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.run(human(1), highlight(P1, None)).unwrap();
+        assert!(!flagged(&h, WindowId(0)));
+    }
+
+    #[test]
+    fn showing_the_window_clears_the_flag() {
+        let (mut h, _rx, _) = hidden_highlight(500);
+        assert!(flagged(&h, WindowId(0)));
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        let rows = h.state.status_rows(SessionId(0), PaneFields::NONE);
+        let shown = &rows[0].window;
+        assert!(
+            shown.active && !shown.highlighted,
+            "a shown window is never flagged"
+        );
+        h.state.render_dirty();
+        assert!(!flagged(&h, WindowId(0)));
+    }
+
+    #[test]
+    fn the_flag_outlives_the_highlight() {
+        let (mut h, _rx, _) = hidden_highlight(500);
+        pass(&mut h, 500);
+        h.state.render_dirty();
+        assert_eq!(h.pane(0).asked, None);
+        assert!(
+            flagged(&h, WindowId(0)),
+            "it waits for the window to be shown"
+        );
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        h.state.render_dirty();
+        assert!(!flagged(&h, WindowId(0)));
+    }
+
+    #[test]
+    fn a_session_no_client_views_keeps_the_flag() {
+        let mut h = Harness::with_session();
+        h.new_window(0, true);
+        h.run(human(0), highlight(P0, None)).unwrap();
+        h.run(human(0), select_window(WindowId(0))).unwrap();
+        h.state.render_dirty();
+        assert!(flagged(&h, WindowId(0)), "nobody has seen it");
+        let _rx = h.client(1, 80, 24);
+        h.attach(1, None).unwrap();
+        h.state.render_dirty();
+        assert!(!flagged(&h, WindowId(0)));
     }
 
     #[test]

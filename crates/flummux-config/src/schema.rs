@@ -233,7 +233,8 @@ impl Default for Options {
     }
 }
 
-const WINDOW_STATUS_FORMAT: &str = "#I:#W#{?window_flags,#{window_flags}, }";
+const WINDOW_STATUS_FORMAT: &str =
+    "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
 
 /// Whether the status bar is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

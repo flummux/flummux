@@ -319,6 +319,7 @@ pub(in crate::state) fn window_row(
         active: session.active == window.id,
         last: session.last_window == Some(window.id),
         zoomed: window.zoomed,
+        highlighted: window.highlighted && session.active != window.id,
         panes: window.panes.len(),
         size: window.layout.size(),
     }

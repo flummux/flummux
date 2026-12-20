@@ -394,6 +394,10 @@ impl Highlight {
 
 /// A window: panes arranged by a layout, one of them active. Its panes
 /// follow the layout's sizes only while it is its session's active window.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "zoom, automatic naming, a stale name and the highlight flag change independently"
+)]
 pub(crate) struct Window {
     /// This window's id.
     pub(crate) id: WindowId,
@@ -424,6 +428,9 @@ pub(crate) struct Window {
     /// When the name is checked next, and the active pane the check was
     /// scheduled for, if a check is scheduled.
     pub(crate) name_due: Option<(Instant, PaneId)>,
+    /// Whether one of its panes was highlighted while the window was not
+    /// on show, and no client has shown the window since.
+    pub(crate) highlighted: bool,
 }
 
 impl Window {
@@ -444,6 +451,7 @@ impl Window {
             name_stale: false,
             named_for: Some(active),
             name_due: None,
+            highlighted: false,
         };
         tracing::debug!(window = %id, index, name = %window.name, "window opened");
         window

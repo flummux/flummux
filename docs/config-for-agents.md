@@ -124,8 +124,8 @@ TOML. Names are exact.
 | `status-left-length` | integer | `10` | cells; at most 32767 |
 | `status-right` | string | `'#{?pane_title,"#{=21:pane_title}" ,}%H:%M %d-%b-%y'` | a status format |
 | `status-right-length` | integer | `40` | cells; at most 32767 |
-| `window-status-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for each window but the active one |
-| `window-status-current-format` | string | `"#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for the session's active window |
+| `window-status-format` | string | `"#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for each window but the active one |
+| `window-status-current-format` | string | `"#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"` | a status format, for the session's active window |
 | `window-status-separator` | string | `" "` | a status format, between two windows |
 | `wrap-search` | boolean | `true` | whether a copy-mode search that reaches one end goes on from the other |
 | `copy-mode-match-style` | string | `"bg=cyan,fg=black"` | a style: the search matches on show in copy mode |
@@ -338,7 +338,7 @@ shell, each argument is one word as is; only a trailing `;` is reserved
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Moves `-s` (default the active pane) beside `-t` (default the active pane); `-d` keeps the selection; unbound by default. Kind `pane.join` |
 | `display-message [-p] [-t PANE] TEXT...` (`display`) | The words are joined by single spaces; a binding needs at least one. The text is a format (see Formats in `docs/configuration.md`) of `PANE` or the active pane: `##` is a `#`, and any other unknown `#x` is a config error. `-p` prints it to the command line; it cannot be bound. Kind `client.message`, or `server.list` with `-p` |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Starts a new program in a pane, on a fresh screen; one word runs through `default-shell -c`; `DIR` is absolute; a running pane needs `-k`, and then also `pane.kill`. Kind `pane.respawn` |
-| `highlight-pane [-d DURATION] [-t PANE]` | Pulses the border of a pane for `DURATION` milliseconds (100 to 10000, default 3000) to draw the person's eye to it, in `highlight-pane-colour`. Kind `pane.highlight` |
+| `highlight-pane [-d DURATION] [-t PANE]` | Pulses the border of a pane for `DURATION` milliseconds (100 to 10000, default 3000) to draw the person's eye to it, in `highlight-pane-colour`. A pane in a window not on show also flags that window in the status bar (`^`) until it is shown. Kind `pane.highlight` |
 | `display-panes` (`displayp`) | Shows each pane's number until a key; a digit typed then selects that pane. Kind `client.message` |
 | `if-pane-command PATTERN THEN [ELSE]` | PATTERN is a regular expression matched, unanchored, against the pane's foreground process name; THEN and ELSE are quoted command lines. It has no kind of its own: the branch that runs is checked |
 | `source-file [PATH]` | PATH is absolute after `~/` expansion |

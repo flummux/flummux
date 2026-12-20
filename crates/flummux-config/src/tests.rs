@@ -257,7 +257,7 @@ fn status_options_have_tmux_defaults() {
         "#{?pane_title,\"#{=21:pane_title}\" ,}%H:%M %d-%b-%y"
     );
     assert_eq!(options.status_right_length, 40);
-    let window = "#I:#W#{?window_flags,#{window_flags}, }";
+    let window = "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
     assert_eq!(options.window_status_format, window);
     assert_eq!(options.window_status_current_format, window);
     assert_eq!(options.window_status_separator, " ");

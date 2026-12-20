@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use flummux_config::{Config, Options, Status, StatusPosition, WindowSize};
-use flummux_protocol::{ServerMessage, Size};
+use flummux_protocol::{Attrs, ServerMessage, Size};
 
 use super::*;
 use crate::command::{Axis, Command, WindowTarget};
@@ -230,6 +230,36 @@ fn a_program_naming_a_hidden_window_redraws_the_bar() {
     assert!(line[1].starts_with("1:hidden"), "{line:?}");
     h.state.pane_output(pane, b"\x1bkhidden\x1b\\");
     assert!(!h.state.status.stale, "the same name changes nothing");
+}
+
+#[test]
+fn a_flagged_window_is_drawn_in_reverse_and_only_it() {
+    let (mut h, _rx) = Harness::viewing_options(|_| {});
+    let (_, flagged) = h.new_window(0, false);
+    h.new_window(0, false);
+    let highlight = Command::HighlightPane {
+        pane: flagged,
+        duration_ms: None,
+    };
+    h.run(human(1), highlight).unwrap();
+    h.state.render_dirty();
+    let names = names(&h);
+    let frame = h.state.clients[&ClientId(1)].last_frame.as_ref().unwrap();
+    let bar = &frame.cells[23 * 80..24 * 80];
+    let text: String = bar.iter().map(|cell| cell.ch).collect();
+    let entry = format!("1:{}^", names[1]);
+    let start = text.find(&entry).unwrap();
+    let end = start + entry.len();
+    assert!(
+        text[end..].starts_with(&format!(" 2:{} ", names[2])),
+        "{text}"
+    );
+    let reversed: Vec<bool> = bar
+        .iter()
+        .map(|cell| cell.attrs.contains(Attrs::REVERSE))
+        .collect();
+    let expected: Vec<bool> = (0..80).map(|col| (start..end).contains(&col)).collect();
+    assert_eq!(reversed, expected, "{text}");
 }
 
 #[test]
