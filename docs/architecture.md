@@ -1351,7 +1351,13 @@ killing a session.
   covers no more for it.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
-- **Why `pane.highlight` is shaped as it is.** It is an own-panes kind
+- **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
+  border, ripples its cells inward from the edge (so a lone or zoomed pane,
+  which has no border, still shows it), and flags a window not on show with
+  `^` in the status bar until a client shows it, since a pulse nobody sees
+  draws no eye. The ripple only ever tints the pane's own cells' background,
+  never another pane's, and only a requested highlight ripples: an agent's
+  typing pulse stays on the border. It is an own-panes kind
   because on a person's pane, drawing their eye is a kind of message on their
   screen, which is theirs to grant, while on the agent's own pane it can
   already pulse the border by typing. It is not `client.message`, which
@@ -1367,7 +1373,7 @@ killing a session.
   typing pulse does, because extending would let repeated calls build an
   arbitrarily long highlight. The caller never picks the effects:
   `pane-highlight-pulse = []` is the person's protection against flashing and
-  must hold for every pulse. A highlight never moves focus, otherwise it
+  must hold for every pulse, the ripple included. A highlight never moves focus, otherwise it
   would be a way round `pane.focus` and `window.focus`. The default duration
   and the range check live in the state, so every front end gets the same.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a

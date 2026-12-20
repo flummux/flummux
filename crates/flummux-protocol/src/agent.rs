@@ -343,8 +343,8 @@ pub enum AgentRequest {
         /// `None`.
         cwd: Option<PathBuf>,
     },
-    /// Pulses a pane's border to draw the person's eye to it. Answered `Done`
-    /// once the pulse has started.
+    /// Pulses a pane's border and ripples its cells to draw the person's eye
+    /// to it. Answered `Done` once the pulse has started.
     HighlightPane {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,

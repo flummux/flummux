@@ -1,4 +1,5 @@
-//! `highlight-pane`: pulses a pane's border to draw the person's eye to it.
+//! `highlight-pane`: pulses a pane's border and ripples its cells to draw the
+//! person's eye to it.
 
 use crate::tools::seconds::millis;
 use flummux_protocol::{AgentRequest, HIGHLIGHT_MS_RANGE};
@@ -24,11 +25,13 @@ target_tool!(
     "highlight-pane",
     Params,
     concat!(
-        "Pulses the border of a flummux pane to draw the person's eye to it, for `duration` \
-            seconds (default 3, from 0.1 to 10), in the `highlight-pane-colour`, which tells it \
-            apart from the pulse an agent's typing makes. It changes nothing in the pane and \
-            moves no focus. Kind pane.highlight: allowed on panes this agent created, denied on \
-            others by default; at most 5 highlights a minute. ",
+        "Draws the person's eye to a flummux pane for `duration` seconds (default 3, from 0.1 \
+            to 10): its border pulses and a ripple moves inward across its cells from the edge, \
+            both in the `highlight-pane-colour`, which tells it apart from the pulse an agent's \
+            typing makes. If the pane's window is not on show, the status bar flags that window \
+            with `^` until it is shown. It changes no text in the pane and moves no focus. Kind \
+            pane.highlight: allowed on panes this agent created, denied on others by default; at \
+            most 5 highlights a minute. ",
         missing_target!(pane),
     ),
     |target, params| {
