@@ -117,20 +117,30 @@ fn border_style(options: PulseOptions, base: BorderStyle, age: u64, length: u64)
 
 /// The colour `distance` ticks from the highlight end of the wave.
 fn pulse_colour(base: Color, highlight: Color, distance: u64, first_half: bool) -> Color {
-    match (base, highlight) {
-        (Color::Rgb(br, bg, bb), Color::Rgb(hr, hg, hb)) => {
-            let mix = |from: u8, to: u8| {
-                let delta = (i64::from(to) - i64::from(from))
-                    * i64::try_from(distance).unwrap_or(0)
-                    / i64::try_from(HALF_PERIOD).unwrap_or(1);
-                let mixed = i64::from(from) + delta;
-                u8::try_from(mixed.clamp(0, 255)).unwrap_or(to)
-            };
-            Color::Rgb(mix(hr, br), mix(hg, bg), mix(hb, bb))
-        }
-        _ if first_half => highlight,
-        _ => base,
+    match mix(highlight, base, distance, HALF_PERIOD) {
+        Some(mixed) => mixed,
+        None if first_half => highlight,
+        None => base,
     }
+}
+
+/// The colour `num / den` of the way from `from` to `to`, or `None` unless
+/// both are RGB. A fraction above one counts as one.
+pub(super) fn mix(from: Color, to: Color, num: u64, den: u64) -> Option<Color> {
+    let (Color::Rgb(fr, fg, fb), Color::Rgb(tr, tg, tb)) = (from, to) else {
+        return None;
+    };
+    let den = i128::from(den.max(1));
+    let num = i128::from(num).min(den);
+    let channel = |from: u8, to: u8| {
+        let mixed = i128::from(from) + (i128::from(to) - i128::from(from)) * num / den;
+        u8::try_from(mixed).unwrap_or(to)
+    };
+    Some(Color::Rgb(
+        channel(fr, tr),
+        channel(fg, tg),
+        channel(fb, tb),
+    ))
 }
 
 #[cfg(test)]
