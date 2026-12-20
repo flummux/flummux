@@ -80,7 +80,8 @@ pub struct Options {
     /// Border colour of a pane `highlight-pane` pulses; it uses the effects
     /// of `pane-highlight-pulse`.
     pub highlight_pane_colour: String,
-    /// Rings in from a pane's edge the `ripple` effect travels; from 1 to 20.
+    /// Rings from a pane's edge the `ripple` effect travels, in or out;
+    /// from 1 to 20.
     pub highlight_ripple_depth: u16,
     /// Rings the `ripple` effect tints at once, its front and the trail
     /// behind it; from 1 to `highlight-ripple-depth`.
@@ -341,7 +342,8 @@ pub enum PulseEffect {
     Colour,
     /// Brighten the pane.
     Brightness,
-    /// Ripple a requested highlight inward across the pane's cells.
+    /// Ripple a requested highlight from the pane's edge, in the direction
+    /// `highlight-ripple-direction` sets.
     Ripple,
 }
 

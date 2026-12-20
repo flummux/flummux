@@ -289,6 +289,7 @@ fn parse_hex(hex: &str) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flummux_config::RippleDirection;
 
     fn style(fg: Color, bg: Color, attrs: Attrs) -> BorderStyle {
         BorderStyle { fg, bg, attrs }
@@ -402,5 +403,12 @@ mod tests {
         let ripple = look.pulse.ripple.expect("the default look ripples");
         assert_eq!((ripple.depth, ripple.width), (4, 2));
         assert_eq!(ripple.colour, look.highlight_pane);
+    }
+
+    #[test]
+    fn default_ripple_direction_is_in() {
+        let look = Look::from_options(&Options::default()).expect("the defaults are valid");
+        let ripple = look.pulse.ripple.expect("the default look ripples");
+        assert_eq!(ripple.direction, RippleDirection::In);
     }
 }

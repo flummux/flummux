@@ -499,7 +499,9 @@ fn main_pane(options: &flummux_config::Options) -> Result<MainPane, SettingsErro
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::{Config, ConfigSource, ModeKeys, Options, PulseEffect, SetClipboard};
+    use flummux_config::{
+        Config, ConfigSource, ModeKeys, Options, PulseEffect, RippleDirection, SetClipboard,
+    };
     use flummux_protocol::Color;
 
     use std::time::Duration;
@@ -676,6 +678,18 @@ mod tests {
             o.highlight_ripple_width = 2;
         };
         assert_eq!(at(narrow).map(drop), width);
+    }
+
+    #[test]
+    fn ripple_direction_reaches_the_look() {
+        let direction = |edit: Edit| {
+            resolve_with(edit).map(|config| config.look.pulse.ripple.map(|r| r.direction))
+        };
+        assert_eq!(direction(|_| ()), Ok(Some(RippleDirection::In)));
+        let out = |o: &mut Options| o.highlight_ripple_direction = RippleDirection::Out;
+        assert_eq!(direction(out), Ok(Some(RippleDirection::Out)));
+        let both = |o: &mut Options| o.highlight_ripple_direction = RippleDirection::Both;
+        assert_eq!(direction(both), Ok(Some(RippleDirection::Both)));
     }
 
     #[test]

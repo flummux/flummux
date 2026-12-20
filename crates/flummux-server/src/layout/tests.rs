@@ -221,3 +221,15 @@ fn every_cell_is_a_pane_or_a_separator() {
         }
     }
 }
+
+#[test]
+fn grown_stops_at_zero_and_at_the_largest_coordinate() {
+    assert_eq!(r(5, 6, 3, 2).grown(2), r(3, 4, 7, 6));
+    assert_eq!(r(1, 0, 3, 2).grown(2), r(0, 0, 6, 4));
+    let far = r(u16::MAX - 3, u16::MAX - 1, 2, 1);
+    assert_eq!(far.grown(4), r(u16::MAX - 7, u16::MAX - 5, 7, 5));
+    assert_eq!(
+        r(0, 0, u16::MAX, u16::MAX).grown(1),
+        r(0, 0, u16::MAX, u16::MAX)
+    );
+}

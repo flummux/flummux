@@ -6,7 +6,7 @@ use flummux_protocol::{Cell, CellWidth, Cursor, Size};
 use super::Grid;
 use super::glyphs::{Neighbours, glyph};
 use super::highlight::Pulse;
-use super::ripple::ripple_tint;
+use super::ripple::{Ripple, ripple_tint, ripple_tint_outward};
 use super::scroll_marker::overlay_scroll_marker;
 use super::style::Look;
 use crate::command::Axis;
@@ -97,19 +97,22 @@ pub(crate) fn compose(client: Size, view: &View, look: &Look) -> Grid {
 ///
 /// Panes are clipped to their rectangle and to the window, and cells their
 /// snapshot does not cover are blank. A pane whose highlight ripples (see
-/// [`Pulse::ripple`]) has its own cells tinted. Borders are drawn as `look`
-/// says. The cursor is the active pane's, in window coordinates, hidden when
-/// it falls outside its pane or the window.
+/// [`Pulse::ripple`]) has its own cells tinted, the cells of the panes
+/// around it, or both, as the ripple's direction says; scroll markers and
+/// borders, drawn as `look` says, go over the tint. The cursor is the active
+/// pane's, in window coordinates, hidden when it falls outside its pane or
+/// the window.
 pub(crate) fn compose_window(view: &View, look: &Look) -> Grid {
     let size = view.size;
     let mut cells = vec![Cell::blank(); size.area()];
     for pane in &view.panes {
         blit_pane(&mut cells, size, pane);
-        if let Some(pulse) = pane.border
-            && let Some(ripple) = pulse.ripple()
-        {
-            ripple_tint(ripple, pane.rect, pulse.age, &mut cells, size);
+        if let Some((ripple, age)) = ripple_of(pane).filter(|(ripple, _)| ripple.inward()) {
+            ripple_tint(ripple, pane.rect, age, &mut cells, size);
         }
+    }
+    ripple_outward(&mut cells, size, &view.panes);
+    for pane in &view.panes {
         if let Some((offset, history)) = pane.scroll {
             overlay_scroll_marker(&mut cells, size, pane.rect, offset, history);
         }
@@ -121,6 +124,24 @@ pub(crate) fn compose_window(view: &View, look: &Look) -> Grid {
         cells,
         cursor: active.map_or_else(hidden_cursor, |p| pane_cursor(size, p)),
         modes: active.map(|p| p.snapshot.modes).unwrap_or_default(),
+    }
+}
+
+/// The ripple of `pane`'s highlight and the highlight's age, while it
+/// ripples (see [`Pulse::ripple`]).
+fn ripple_of(pane: &PaneView) -> Option<(Ripple, u64)> {
+    let pulse = pane.border?;
+    Some((pulse.ripple()?, pulse.age))
+}
+
+/// Tints the cells around every pane whose ripple moves outward, in `cells`,
+/// a `window`-sized grid, one pane after another in `panes` order, so that
+/// where two waves meet the later one's tint goes over the earlier one's.
+fn ripple_outward(cells: &mut [Cell], window: Size, panes: &[PaneView]) {
+    for pane in panes {
+        if let Some((ripple, age)) = ripple_of(pane).filter(|(ripple, _)| ripple.outward()) {
+            ripple_tint_outward(ripple, pane.rect, age, cells, window);
+        }
     }
 }
 
@@ -376,7 +397,6 @@ fn border_glyph(separators: &[Separator], look: &Look, axis: Axis, col: u16, row
 #[cfg(test)]
 mod tests {
     use super::super::highlight::PULSE_PERIOD;
-    use super::super::ripple::Ripple;
     use super::super::tests::{at, snapshot, text};
     use super::super::*;
     use super::*;
@@ -776,11 +796,11 @@ mod tests {
         direction: RippleDirection::In,
     };
 
-    /// A highlight showing `cue` at `age` that ripples as `RIPPLE`.
-    fn rippling(cue: Cue, age: u64) -> Pulse {
+    /// A highlight showing `cue` at `age` that ripples as `ripple`.
+    fn rippling_as(ripple: Ripple, cue: Cue, age: u64) -> Pulse {
         Pulse {
             options: PulseOptions {
-                ripple: Some(RIPPLE),
+                ripple: Some(ripple),
                 ..HIGHLIGHT.options
             },
             age,
@@ -789,13 +809,30 @@ mod tests {
         }
     }
 
+    /// A highlight showing `cue` at `age` that ripples as `RIPPLE`.
+    fn rippling(cue: Cue, age: u64) -> Pulse {
+        rippling_as(RIPPLE, cue, age)
+    }
+
+    /// `RIPPLE` moving in `direction`.
+    const fn towards(direction: RippleDirection) -> Ripple {
+        Ripple {
+            direction,
+            ..RIPPLE
+        }
+    }
+
+    /// `side_by_side` with the left pane's highlight showing `cue` at `age`,
+    /// rippling as `RIPPLE` in `direction`.
+    fn rippled_towards(direction: RippleDirection, cue: Cue, age: u64) -> Grid {
+        let pulse = rippling_as(towards(direction), cue, age);
+        draw(Size::new(7, 5), &side_by_side(Some(pulse), None))
+    }
+
     /// `side_by_side` with the left pane's highlight showing `cue` at `age`,
     /// rippling as `RIPPLE`.
     fn rippled(cue: Cue, age: u64) -> Grid {
-        draw(
-            Size::new(7, 5),
-            &side_by_side(Some(rippling(cue, age)), None),
-        )
+        rippled_towards(RippleDirection::In, cue, age)
     }
 
     /// The backgrounds of `rows` × `cols` of `grid`, row by row.
@@ -825,12 +862,147 @@ mod tests {
         assert_eq!(backgrounds(&ended, 0..5, 0..3), [Color::Default; 15]);
     }
 
+    const DIRECTIONS: [RippleDirection; 3] = [
+        RippleDirection::In,
+        RippleDirection::Out,
+        RippleDirection::Both,
+    ];
+
     #[test]
     fn an_activity_mark_does_not_ripple() {
-        for age in 0..PULSE_TICKS {
-            let g = rippled(Cue::Mark, age);
-            assert_eq!(backgrounds(&g, 0..5, 0..7), [Color::Default; 35], "{age}");
+        for direction in DIRECTIONS {
+            for age in 0..PULSE_TICKS {
+                let g = rippled_towards(direction, Cue::Mark, age);
+                let all = backgrounds(&g, 0..5, 0..7);
+                assert_eq!(all, [Color::Default; 35], "{direction:?} {age}");
+            }
         }
+    }
+
+    #[test]
+    fn an_outward_ripple_tints_the_neighbour() {
+        let g = rippled_towards(RippleDirection::Out, Cue::Request, 0);
+        assert_eq!(backgrounds(&g, 0..5, 4..5), [OTHER_FG; 5]);
+        assert_eq!(backgrounds(&g, 0..5, 5..7), [Color::Default; 10]);
+        assert_eq!(backgrounds(&g, 0..5, 0..3), [Color::Default; 15]);
+        let g = rippled_towards(RippleDirection::Out, Cue::Request, 1);
+        assert_eq!(backgrounds(&g, 0..5, 4..5), [Color::Default; 5]);
+        assert_eq!(backgrounds(&g, 0..5, 5..6), [OTHER_FG; 5]);
+        assert_eq!(backgrounds(&g, 0..5, 0..3), [Color::Default; 15]);
+    }
+
+    #[test]
+    fn an_outward_ripple_spares_the_border() {
+        for age in 0..PULSE_PERIOD {
+            let border = |direction| {
+                let g = rippled_towards(direction, Cue::Request, age);
+                (0..5).map(|row| at(&g, row, 3).clone()).collect::<Vec<_>>()
+            };
+            let inward = border(RippleDirection::In);
+            assert_eq!(border(RippleDirection::Out), inward, "{age}");
+            assert_eq!(border(RippleDirection::Both), inward, "{age}");
+        }
+        let g = rippled_towards(RippleDirection::Out, Cue::Request, 0);
+        let cell = at(&g, 0, 3);
+        assert_eq!(
+            (cell.fg, cell.bg, cell.attrs),
+            (HIGHLIGHT_FG, Color::Default, Attrs::BOLD)
+        );
+    }
+
+    #[test]
+    fn both_directions_tint_both_sides() {
+        let g = rippled_towards(RippleDirection::Both, Cue::Request, 0);
+        assert_eq!(at(&g, 0, 0).bg, OTHER_FG);
+        assert_eq!(at(&g, 4, 2).bg, OTHER_FG);
+        assert_eq!(at(&g, 2, 1).bg, Color::Default);
+        assert_eq!(backgrounds(&g, 0..5, 4..5), [OTHER_FG; 5]);
+        assert_eq!(backgrounds(&g, 0..5, 5..7), [Color::Default; 10]);
+        let g = rippled_towards(RippleDirection::Both, Cue::Request, 1);
+        assert_eq!(at(&g, 2, 1).bg, OTHER_FG);
+        assert_eq!(at(&g, 0, 0).bg, Color::Default);
+        assert_eq!(backgrounds(&g, 0..5, 5..6), [OTHER_FG; 5]);
+        assert_eq!(backgrounds(&g, 0..5, 4..5), [Color::Default; 5]);
+    }
+
+    #[test]
+    fn an_outward_ripple_leaves_a_scroll_marker_alone() {
+        let mut view = side_by_side(
+            Some(rippling_as(towards(RippleDirection::Out), Cue::Request, 0)),
+            None,
+        );
+        view.panes[1].scroll = Some((1, 9));
+        let g = draw(Size::new(7, 5), &view);
+        for col in 4..7 {
+            let cell = at(&g, 0, col);
+            assert_eq!(
+                (cell.attrs, cell.bg),
+                (Attrs::REVERSE, Color::Default),
+                "{col}"
+            );
+        }
+        assert_eq!(at(&g, 0, 4).ch, '[');
+        assert_eq!(backgrounds(&g, 1..5, 4..5), [OTHER_FG; 4]);
+    }
+
+    const BLACK: Color = Color::Rgb(0, 0, 0);
+    const ORANGE: Color = Color::Rgb(200, 100, 0);
+    const BLUE: Color = Color::Rgb(0, 0, 200);
+
+    /// A wave of `colour` three rings deep and two wide, at age 1: its
+    /// first ring half tinted and its second fully, in both directions.
+    fn wave(colour: Color) -> Pulse {
+        let ripple = Ripple {
+            depth: 3,
+            width: 2,
+            colour,
+            direction: RippleDirection::Both,
+        };
+        rippling_as(ripple, Cue::Request, 1)
+    }
+
+    /// `view` drawn with every pane's cells on a black background.
+    fn on_black(mut view: View) -> Grid {
+        for pane in &mut view.panes {
+            for cell in &mut pane.snapshot.cells {
+                cell.bg = BLACK;
+            }
+        }
+        draw(view.size, &view)
+    }
+
+    #[test]
+    fn overlapping_ripples_compound_in_pane_order() {
+        let g = on_black(side_by_side(Some(wave(ORANGE)), Some(wave(BLUE))));
+        assert_eq!(
+            backgrounds(&g, 2..3, 0..7),
+            [
+                Color::Rgb(100, 50, 0),
+                BLUE,
+                Color::Rgb(50, 25, 100),
+                Color::Default,
+                Color::Rgb(100, 50, 50),
+                ORANGE,
+                Color::Rgb(0, 0, 100),
+            ],
+            "each pane's inward tint, then the other's outward one"
+        );
+        let stacked = |upper, lower| {
+            let mut view = three(0);
+            view.panes[1].border = Some(wave(upper));
+            view.panes[2].border = Some(wave(lower));
+            backgrounds(&on_black(view), 0..5, 2..3)
+        };
+        let mixed = Color::Rgb(50, 25, 100);
+        assert_eq!(
+            stacked(ORANGE, BLUE),
+            [BLUE, mixed, mixed, mixed, Color::Rgb(100, 50, 100)]
+        );
+        let mixed = Color::Rgb(100, 50, 50);
+        assert_eq!(
+            stacked(BLUE, ORANGE),
+            [ORANGE, mixed, mixed, mixed, Color::Rgb(100, 50, 100)]
+        );
     }
 
     #[test]

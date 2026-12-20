@@ -7,7 +7,7 @@ use flummux_protocol::{Attrs, Cell, CellWidth, Color, Size};
 use super::highlight::{PULSE_PERIOD, mix};
 use crate::layout::Rect;
 
-/// How a requested highlight ripples across its pane.
+/// How a requested highlight ripples from its pane's edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ripple {
     /// Rings from the pane's edge the wave travels before it stops.
@@ -18,6 +18,18 @@ pub(crate) struct Ripple {
     pub(crate) colour: Color,
     /// Which way the wave moves from the pane's edge.
     pub(crate) direction: RippleDirection,
+}
+
+impl Ripple {
+    /// Whether the wave moves in across the pane's own cells.
+    pub(crate) fn inward(self) -> bool {
+        matches!(self.direction, RippleDirection::In | RippleDirection::Both)
+    }
+
+    /// Whether the wave moves out across the cells around the pane.
+    pub(crate) fn outward(self) -> bool {
+        matches!(self.direction, RippleDirection::Out | RippleDirection::Both)
+    }
 }
 
 /// Tints the cells of `pane` in `cells`, a `window`-sized grid, with the
@@ -39,10 +51,6 @@ pub(crate) fn ripple_tint(ripple: Ripple, pane: Rect, age: u64, cells: &mut [Cel
 ///
 /// Ring 0 is the cells just outside the pane's border, one cell beyond
 /// the pane grown by one; the pane and its border are never tinted.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "compose does not ripple outward yet")
-)]
 pub(crate) fn ripple_tint_outward(
     ripple: Ripple,
     pane: Rect,
@@ -531,7 +539,17 @@ mod tests {
                 tinted_outward(ripple, far, age, BLACK),
                 filled(BIG_WINDOW, BLACK)
             );
-            tinted_outward(ripple, past, age, BLACK);
+            let cells = tinted_outward(ripple, past, age, BLACK);
+            let tinted: Vec<u16> = (0..BIG)
+                .filter(|&col| big_at(&cells, col, 0).bg != BLACK)
+                .collect();
+            let rings_of_age: Vec<u16> = (0..BIG)
+                .filter(|&col| {
+                    let ring = u64::from(BIG - col);
+                    age < 4 && ring <= age && age - ring < 4
+                })
+                .collect();
+            assert_eq!(tinted, rings_of_age, "age {age}: ring 0 is off the window");
         }
         let cells = tinted_outward(ripple, past, 1, BLACK);
         assert_eq!(big_at(&cells, BIG - 1, 0).bg, ORANGE);

@@ -15,7 +15,7 @@ pub(crate) struct PulseOptions {
     pub(crate) brightness: bool,
     /// The highlight colour.
     pub(crate) highlight: Color,
-    /// How a requested highlight ripples across its pane, when it does.
+    /// How a requested highlight ripples from its pane's edge, when it does.
     pub(crate) ripple: Option<Ripple>,
 }
 
