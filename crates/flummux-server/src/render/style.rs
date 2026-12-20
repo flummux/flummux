@@ -4,7 +4,7 @@
 use flummux_config::{BorderLines, Options, PulseEffect};
 use flummux_protocol::{Attrs, Cell, Color};
 
-use super::highlight::PulseOptions;
+use super::highlight::{HIGHLIGHT_PANE_COLOUR, PulseOptions};
 use super::ripple::Ripple;
 use crate::settings::SettingsError;
 
@@ -76,7 +76,7 @@ impl Default for Look {
             },
             lines: BorderLines::Single,
             pulse: PulseOptions::default(),
-            highlight_pane: Color::Indexed(5),
+            highlight_pane: HIGHLIGHT_PANE_COLOUR,
             mode: BorderStyle {
                 fg: Color::Indexed(0),
                 bg: Color::Indexed(3),

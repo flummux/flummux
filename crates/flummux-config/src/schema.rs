@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+/// The default `highlight-ripple-depth`.
+pub const DEFAULT_RIPPLE_DEPTH: u16 = 4;
+/// The default `highlight-ripple-width`.
+pub const DEFAULT_RIPPLE_WIDTH: u16 = 2;
+
 /// A parsed configuration file laid over the defaults.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -81,7 +86,7 @@ pub struct Options {
     /// of `pane-highlight-pulse`.
     pub highlight_pane_colour: String,
     /// Rings from a pane's edge the `ripple` effect travels, in or out;
-    /// from 1 to 20.
+    /// from 1 to 10.
     pub highlight_ripple_depth: u16,
     /// Rings the `ripple` effect tints at once, its front and the trail
     /// behind it; from 1 to `highlight-ripple-depth`.
@@ -197,9 +202,9 @@ impl Default for Options {
                 PulseEffect::Ripple,
             ],
             highlight_pane_colour: "magenta".into(),
-            highlight_ripple_depth: 4,
-            highlight_ripple_width: 2,
-            highlight_ripple_direction: RippleDirection::In,
+            highlight_ripple_depth: DEFAULT_RIPPLE_DEPTH,
+            highlight_ripple_width: DEFAULT_RIPPLE_WIDTH,
+            highlight_ripple_direction: RippleDirection::default(),
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
             automatic_rename: true,

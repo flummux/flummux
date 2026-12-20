@@ -12,7 +12,7 @@ use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
-use crate::render::{Look, parse_colour};
+use crate::render::{Look, MAX_RIPPLE_DEPTH, parse_colour};
 
 mod size;
 
@@ -33,9 +33,6 @@ const MAX_ESCAPE_TIME: u32 = 10_000;
 
 /// The highest `history-limit`: a million lines of history per pane.
 const MAX_HISTORY_LIMIT: u32 = 1_000_000;
-
-/// The highest `highlight-ripple-depth`.
-const MAX_RIPPLE_DEPTH: u16 = 20;
 
 /// The highest `buffer-limit`. Each buffer holds at most 1 MiB, so this bounds
 /// the automatic buffers to about a gigabyte.
@@ -662,15 +659,15 @@ mod tests {
         assert_eq!(ripple(|_| ()), Ok(Some((4, 2, Color::Indexed(5)))));
         assert_eq!(ripple(|o| o.pane_highlight_pulse.clear()), Ok(None));
         let widest = |o: &mut Options| {
-            o.highlight_ripple_depth = 20;
-            o.highlight_ripple_width = 20;
+            o.highlight_ripple_depth = 10;
+            o.highlight_ripple_width = 10;
         };
-        assert_eq!(ripple(widest), Ok(Some((20, 20, Color::Indexed(5)))));
+        assert_eq!(ripple(widest), Ok(Some((10, 10, Color::Indexed(5)))));
         let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
         let depth = Err("[options] highlight-ripple-depth".to_owned());
         let width = Err("[options] highlight-ripple-width".to_owned());
         assert_eq!(at(|o| o.highlight_ripple_depth = 0).map(drop), depth);
-        assert_eq!(at(|o| o.highlight_ripple_depth = 21).map(drop), depth);
+        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
         assert_eq!(at(|o| o.highlight_ripple_width = 0).map(drop), width);
         assert_eq!(at(|o| o.highlight_ripple_width = 5).map(drop), width);
         let narrow = |o: &mut Options| {
@@ -678,6 +675,13 @@ mod tests {
             o.highlight_ripple_width = 2;
         };
         assert_eq!(at(narrow).map(drop), width);
+    }
+
+    #[test]
+    fn ripple_depth_stops_at_one_pulse_period() {
+        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
+        let depth = Err("[options] highlight-ripple-depth".to_owned());
+        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
     }
 
     #[test]

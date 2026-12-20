@@ -1,11 +1,26 @@
 //! The ripple that moves from a highlighted pane's edge, inward across its
-//! cells and outward across its neighbours'.
+//! cells and outward across its neighbours', as `highlight-ripple-direction`
+//! sets (inward by default).
 
 use flummux_config::RippleDirection;
 use flummux_protocol::{Attrs, Cell, CellWidth, Color, Size};
 
 use super::highlight::{PULSE_PERIOD, mix};
 use crate::layout::Rect;
+
+/// The most rings a ripple can cross: a new wave starts each pulse period, so
+/// its front never passes ring `PULSE_PERIOD - 1`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assert proves the period fits a u16, and `try_from` is not const"
+)]
+pub(crate) const MAX_RIPPLE_DEPTH: u16 = {
+    assert!(
+        PULSE_PERIOD <= u16::MAX as u64,
+        "a pulse period of rings fits a u16"
+    );
+    PULSE_PERIOD as u16
+};
 
 /// How a requested highlight ripples from its pane's edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

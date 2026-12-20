@@ -21,4 +21,4 @@ pub use schema::{
     Agents, BorderLines, Config, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit,
     RippleDirection, SetClipboard, Status, StatusPosition,
 };
-pub use schema::{BellAction, VisualBell, WindowSize};
+pub use schema::{BellAction, DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, VisualBell, WindowSize};
