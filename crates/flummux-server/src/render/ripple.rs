@@ -52,8 +52,9 @@ impl Ripple {
 ///
 /// A cell's ring is its distance from the pane's nearest edge. A new wave
 /// starts each pulse period, its front at ring `age % PULSE_PERIOD`; it stops
-/// once the front reaches `depth`. Only `bg` and `attrs` change, and a wide
-/// character's spacer takes the tint of its first column.
+/// once the front reaches `depth`. Only the background a cell shows (its `fg`
+/// when it is reversed) and `attrs` change, and a wide character's spacer
+/// takes the tint of its first column.
 pub(crate) fn ripple_tint(ripple: Ripple, pane: Rect, age: u64, cells: &mut [Cell], window: Size) {
     tint_rings(ripple, pane, age, cells, window, |col, row| {
         Some(ring(pane, col, row))
@@ -158,13 +159,19 @@ fn ring_outward(border: Rect, col: u16, row: u16) -> Option<u16> {
         .map(|ring| u16::try_from(ring).unwrap_or(u16::MAX))
 }
 
-/// Tints `cell` `strength` parts in `width` toward `colour`. Without RGB the
-/// front, at full strength, takes `colour` and the trail is dimmed.
+/// Tints the background `cell` shows, its `fg` when it is reversed,
+/// `strength` parts in `width` toward `colour`. Without RGB the front, at
+/// full strength, takes `colour` and the trail is dimmed.
 fn tint(cell: &mut Cell, colour: Color, strength: u64, width: u64) {
-    if let Some(mixed) = mix(cell.bg, colour, strength, width) {
-        cell.bg = mixed;
+    let shown = if cell.attrs.contains(Attrs::REVERSE) {
+        &mut cell.fg
+    } else {
+        &mut cell.bg
+    };
+    if let Some(mixed) = mix(*shown, colour, strength, width) {
+        *shown = mixed;
     } else if strength == width {
-        cell.bg = colour;
+        *shown = colour;
     } else {
         cell.attrs = cell.attrs | Attrs::DIM;
     }
@@ -379,18 +386,43 @@ mod tests {
         assert_eq!(at(&cells, SIDE - 3, SIDE - 1).bg, BLACK);
     }
 
+    const TEXT: Color = Color::Rgb(1, 2, 3);
+
+    fn reversed(window: Size, shown_bg: Color) -> Vec<Cell> {
+        let cell = Cell {
+            ch: 'x',
+            fg: shown_bg,
+            bg: TEXT,
+            attrs: Attrs::REVERSE,
+            ..Cell::blank()
+        };
+        vec![cell; usize::from(window.cols) * usize::from(window.rows)]
+    }
+
     #[test]
     fn a_wide_cell_and_its_spacer_share_a_tint() {
-        let mut cells = filled(WINDOW, BLACK);
-        let index = 2 * usize::from(SIDE) + 1;
-        cells[index].width = CellWidth::Wide;
-        cells[index + 1].width = CellWidth::WideSpacer;
-        let ripple = ripple(3, 1, ORANGE);
-        for (age, want) in [(1, ORANGE), (2, BLACK)] {
-            let mut frame = cells.clone();
-            ripple_tint(ripple, PANE, age, &mut frame, WINDOW);
-            assert_eq!(frame[index].bg, want, "age {age}");
-            assert_eq!(frame[index + 1].bg, want, "age {age}");
+        for (mut cells, shown_bg) in [
+            (
+                filled(WINDOW, BLACK),
+                (|cell: &Cell| cell.bg) as fn(&Cell) -> Color,
+            ),
+            (reversed(WINDOW, BLACK), |cell: &Cell| cell.fg),
+        ] {
+            let index = 2 * usize::from(SIDE) + 1;
+            cells[index].width = CellWidth::Wide;
+            cells[index + 1].width = CellWidth::WideSpacer;
+            let ripple = ripple(3, 1, ORANGE);
+            for (age, want) in [(1, ORANGE), (2, BLACK)] {
+                let mut frame = cells.clone();
+                ripple_tint(ripple, PANE, age, &mut frame, WINDOW);
+                for (cell, original) in frame[index..=index + 1].iter().zip(&cells[index..]) {
+                    assert_eq!(shown_bg(cell), want, "age {age}");
+                    assert_eq!(cell.attrs, original.attrs, "age {age}");
+                }
+                if cells[index].attrs.contains(Attrs::REVERSE) {
+                    assert!(frame.iter().all(|cell| cell.bg == TEXT), "age {age}");
+                }
+            }
         }
     }
 
@@ -419,6 +451,46 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The `fg`, `bg` and `attrs` of rings 0 to 2 of a grid of reversed
+    /// cells showing `shown_bg`, one tick into a ripple in `colour`.
+    fn reversed_rings(colour: Color, shown_bg: Color) -> Vec<(Color, Color, Attrs)> {
+        let mut cells = reversed(WINDOW, shown_bg);
+        ripple_tint(ripple(4, 2, colour), PANE, 1, &mut cells, WINDOW);
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.ch == 'x' && cell.width == CellWidth::Normal)
+        );
+        (0..3)
+            .map(|ring| {
+                let cell = at(&cells, ring, ring);
+                (cell.fg, cell.bg, cell.attrs)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reversed_cell_tints_its_shown_background() {
+        let reverse = Attrs::REVERSE;
+        assert_eq!(
+            reversed_rings(ORANGE, BLACK),
+            [
+                (Color::Rgb(100, 50, 0), TEXT, reverse),
+                (ORANGE, TEXT, reverse),
+                (BLACK, TEXT, reverse),
+            ]
+        );
+        let colour = Color::Indexed(3);
+        assert_eq!(
+            reversed_rings(colour, Color::Default),
+            [
+                (Color::Default, TEXT, reverse | Attrs::DIM),
+                (colour, TEXT, reverse),
+                (Color::Default, TEXT, reverse),
+            ]
+        );
     }
 
     const BIG: u16 = 12;
