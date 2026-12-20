@@ -1352,8 +1352,8 @@ killing a session.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
 - **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
-  border, ripples its cells inward from the edge (so a lone or zoomed pane,
-  which has no border, still shows it), and flags a window not on show with
+  border, ripples from its edge (inward across its cells by default, so a
+  lone or zoomed pane, which has no border, still shows it), and flags a window not on show with
   `^` in the status bar until a client shows it, since a pulse nobody sees
   draws no eye. The ripple only ever tints cells' background: by default only
   the pane's own cells, and the cells of the panes around it only when the

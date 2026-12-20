@@ -271,7 +271,7 @@ pane-highlight-pulse = []
 agent created or is typing into. An empty list keeps the border steady instead
 of pulsing. The values are `"colour"`, `"brightness"` and `"ripple"`, all
 three by default. `"ripple"` sends a wave in from the edge of a pane
-`highlight-pane` pulses, across its cells; `highlight-ripple-depth` and
+`highlight-pane` pulses, across its cells by default; `highlight-ripple-depth` and
 `highlight-ripple-width` set how far it goes and how wide it is.
 `highlight-ripple-direction = "out"` sends the wave out across the panes
 around it instead, and `"both"` sends one each way; the default is `"in"`.
