@@ -208,11 +208,17 @@ mod tests {
         h.assert_agent_mark_steady(P1);
     }
 
-    #[test]
-    fn activity_wins_over_a_requested_highlight_and_it_resumes() {
-        let (mut h, _rx) = Harness::viewing_pair();
+    /// Two panes viewed, `P1` two ticks into a 50-tick requested highlight.
+    fn two_ticks_into_a_request() -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_pair();
         h.state.start_mark(P1, Cause::Asked, 50);
         h.ticks(2);
+        (h, rx)
+    }
+
+    #[test]
+    fn activity_wins_over_a_requested_highlight_and_it_resumes() {
+        let (mut h, _rx) = two_ticks_into_a_request();
         h.state.restart_pulse(P1);
         assert_eq!(
             h.border(P1),
@@ -285,6 +291,22 @@ mod tests {
         let view = h.state.view(SessionId(0)).unwrap();
         assert_eq!(view.panes.len(), 1);
         assert_eq!(view.panes[0].border, None);
+    }
+
+    #[test]
+    fn a_reload_to_an_empty_pulse_list_stops_a_running_ripple() {
+        let (mut h, _rx) = two_ticks_into_a_request();
+        let ripple = |h: &Harness| h.border(P1).and_then(Pulse::ripple);
+        assert!(
+            ripple(&h).is_some(),
+            "the highlight ripples before the reload"
+        );
+        h.state
+            .apply_config(config_from("[options]\npane-highlight-pulse = []\n"));
+        assert!(h.border(P1).is_some(), "the highlight itself still runs");
+        assert_eq!(ripple(&h), None);
+        h.state.tick();
+        assert_eq!(ripple(&h), None);
     }
 
     fn highlight(pane: PaneId, duration_ms: Option<u32>) -> Command {
