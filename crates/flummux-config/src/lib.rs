@@ -19,6 +19,6 @@ pub use load::{ConfigError, load, parse};
 pub use locate::{ConfigSource, locate};
 pub use schema::{
     Agents, BorderLines, Config, InputMode, ModeKeys, Options, PulseEffect, RemainOnExit,
-    SetClipboard, Status, StatusPosition,
+    RippleDirection, SetClipboard, Status, StatusPosition,
 };
 pub use schema::{BellAction, VisualBell, WindowSize};

@@ -85,6 +85,9 @@ pub struct Options {
     /// Rings the `ripple` effect tints at once, its front and the trail
     /// behind it; from 1 to `highlight-ripple-depth`.
     pub highlight_ripple_width: u16,
+    /// Which way the `ripple` effect moves from a pane's edge: in across
+    /// the pane, out across its neighbours, or both.
+    pub highlight_ripple_direction: RippleDirection,
     /// Who may set the host terminal's clipboard.
     pub set_clipboard: SetClipboard,
     /// Automatic paste buffers kept; from 1 to 1000.
@@ -195,6 +198,7 @@ impl Default for Options {
             highlight_pane_colour: "magenta".into(),
             highlight_ripple_depth: 4,
             highlight_ripple_width: 2,
+            highlight_ripple_direction: RippleDirection::In,
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
             automatic_rename: true,
@@ -339,6 +343,19 @@ pub enum PulseEffect {
     Brightness,
     /// Ripple a requested highlight inward across the pane's cells.
     Ripple,
+}
+
+/// Which way the `ripple` effect moves from a pane's edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RippleDirection {
+    /// Inward, across the pane's own cells.
+    #[default]
+    In,
+    /// Outward, across the cells of the panes around it.
+    Out,
+    /// Inward and outward at once, the two waves moving apart.
+    Both,
 }
 
 /// Who may set the host terminal's clipboard, with OSC 52.

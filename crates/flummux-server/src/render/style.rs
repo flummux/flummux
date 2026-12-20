@@ -126,6 +126,7 @@ impl Look {
                     depth: options.highlight_ripple_depth,
                     width: options.highlight_ripple_width,
                     colour: highlight_pane,
+                    direction: options.highlight_ripple_direction,
                 }),
             },
             highlight_pane,

@@ -302,7 +302,7 @@ fn is_active_border(view: &View, axis: Axis, col: u16, row: u16) -> bool {
         None => view
             .panes
             .get(view.active)
-            .is_some_and(|pane| grown(pane.rect).contains(col, row)),
+            .is_some_and(|pane| pane.rect.grown(1).contains(col, row)),
     }
 }
 
@@ -334,24 +334,12 @@ fn highlight_at(panes: &[PaneView], col: u16, row: u16) -> Option<Pulse> {
         panes
             .iter()
             .rev()
-            .filter(|pane| grown(pane.rect).contains(col, row))
+            .filter(|pane| pane.rect.grown(1).contains(col, row))
             .filter_map(|pane| pane.border)
     };
     covering()
         .find(|pulse| pulse.marks_pane())
         .or_else(|| covering().next())
-}
-
-/// `rect` extended by one cell on every side.
-fn grown(rect: Rect) -> Rect {
-    let col = rect.col.saturating_sub(1);
-    let row = rect.row.saturating_sub(1);
-    Rect {
-        col,
-        row,
-        cols: rect.right().saturating_add(1) - col,
-        rows: rect.bottom().saturating_add(1) - row,
-    }
 }
 
 /// Whether any separator covers the cell at `col`, `row`.
@@ -392,7 +380,7 @@ mod tests {
     use super::super::tests::{at, snapshot, text};
     use super::super::*;
     use super::*;
-    use flummux_config::BorderLines;
+    use flummux_config::{BorderLines, RippleDirection};
     use flummux_protocol::{Attrs, CellWidth, Color, TermModes};
 
     /// The default look's active border colour (palette green).
@@ -785,6 +773,7 @@ mod tests {
         depth: 3,
         width: 1,
         colour: OTHER_FG,
+        direction: RippleDirection::In,
     };
 
     /// A highlight showing `cue` at `age` that ripples as `RIPPLE`.

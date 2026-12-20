@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::load::read_regular_file;
 use crate::{
     Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys,
-    Options, PulseEffect, RemainOnExit, SetClipboard, Status, StatusPosition, Table, load, locate,
-    parse,
+    Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition,
+    Table, load, locate, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -64,6 +64,29 @@ fn ripple_options_default_and_parse() {
         .options;
     assert_eq!((o.highlight_ripple_depth, o.highlight_ripple_width), (9, 3));
     assert!(parse("[options]\nhighlight-ripple-depth = -1").is_err());
+}
+
+#[test]
+fn ripple_direction_parses() {
+    let d = Config::default().options;
+    assert_eq!(d.highlight_ripple_direction, RippleDirection::In);
+    for (value, want) in [
+        ("in", RippleDirection::In),
+        ("out", RippleDirection::Out),
+        ("both", RippleDirection::Both),
+    ] {
+        let o = parse(&format!(
+            "[options]\nhighlight-ripple-direction = \"{value}\""
+        ))
+        .expect("parses")
+        .options;
+        assert_eq!(o.highlight_ripple_direction, want, "{value}");
+    }
+    let err = parse("[options]\nhighlight-ripple-direction = \"sideways\"").expect_err("rejected");
+    let ConfigError::Syntax(message) = err else {
+        panic!("expected Syntax, got {err:?}");
+    };
+    assert!(message.contains("highlight-ripple-direction"), "{message}");
 }
 
 #[test]

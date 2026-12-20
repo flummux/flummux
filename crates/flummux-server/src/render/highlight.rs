@@ -1,5 +1,6 @@
 //! Border styles for highlighted panes, including the pulse.
 
+use flummux_config::RippleDirection;
 use flummux_protocol::{Attrs, Color};
 
 use super::ripple::Ripple;
@@ -28,6 +29,7 @@ impl Default for PulseOptions {
                 depth: 4,
                 width: 2,
                 colour: Color::Indexed(5),
+                direction: RippleDirection::In,
             }),
         }
     }

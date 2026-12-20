@@ -68,6 +68,19 @@ impl Rect {
         self.row + self.rows
     }
 
+    /// This rectangle extended by `by` cells on every side, stopping at
+    /// column and row 0 and at `u16::MAX`.
+    pub(crate) fn grown(self, by: u16) -> Self {
+        let col = self.col.saturating_sub(by);
+        let row = self.row.saturating_sub(by);
+        Self {
+            col,
+            row,
+            cols: self.col.saturating_add(self.cols).saturating_add(by) - col,
+            rows: self.row.saturating_add(self.rows).saturating_add(by) - row,
+        }
+    }
+
     /// Whether the cell at `col`, `row` lies inside.
     pub(crate) fn contains(self, col: u16, row: u16) -> bool {
         (self.col..self.right()).contains(&col) && (self.row..self.bottom()).contains(&row)
