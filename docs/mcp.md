@@ -400,8 +400,9 @@ reload keeps a running wait only if the new policy allows it outright.
 `after` is an output cursor, the `output_at` that `send-keys` or
 `paste-buffer` returned. The wait then reads what the pane printed from that
 cursor on, including what it printed before the call. The server keeps the
-latest 64 KiB of a pane's output once an agent has typed or pasted into it, so
-a cursor older than that starts at the oldest byte kept, with `cut` set. A
+latest 64 KiB of a pane's output once `send-keys` or `paste-buffer` has
+returned a cursor for it to an agent, so a cursor older than that starts at the
+oldest byte kept, with `cut` set. A
 cursor ahead of the pane's output is refused. `quiet`, `until_exit` and
 `timeout` still count from the call. So an agent that types and then waits
 sees the output whatever order and timing its host uses: `send-keys` returns
@@ -460,8 +461,9 @@ the socket. See
   blocking pool with pane starts and config loads, so many costly patterns can
   delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
-- Output is kept only for panes an agent has typed or pasted into, at most
-  the latest 64 KiB, so a wait from an older cursor reads with `cut`.
+- Output is kept only for panes an agent's `send-keys` or `paste-buffer` has
+  returned a cursor for, at most the latest 64 KiB, so a wait from an older
+  cursor reads with `cut`.
 - With `after`, `until_exit` still watches the foreground at the call, so a
   command that finished before the wait is missed: pair it with `pattern` or
   `quiet`.
