@@ -19,9 +19,10 @@
 //!
 //! A wait's text starts at an output cursor: the pane's cursor at the call,
 //! or the `after` it was given. One from a cursor before the call starts by
-//! stripping the output the pane keeps (at most 64 KiB, about 0.3 ms at the
-//! 4.5 ns a byte measured below) from that cursor on, and `begin` hands that
-//! text to its matcher when the wait is held.
+//! stripping all the output the pane keeps (at most 64 KiB, about 0.3 ms at
+//! the 4.5 ns a byte measured below), the bytes before its cursor only to
+//! keep the stripper's place in an escape sequence, and `begin` hands the
+//! text from its cursor on to its matcher when the wait is held.
 //!
 //! The state task's work per wait per turn is in proportion to the bytes
 //! the turn fed: it never runs a pattern. With 32 waits on one pane, each
@@ -272,8 +273,9 @@ impl State {
     }
 
     /// The entry of `actor`'s wait on `pane` for what `until` asks, begun
-    /// now, watching `exit` if it ends on an exit. A wait with `after` has
-    /// already stripped the output the pane keeps from that cursor on.
+    /// now, watching `exit` if it ends on an exit. A wait with `after`
+    /// already holds the plain text of the output the pane keeps from that
+    /// cursor on (see [`catch_up`]).
     pub(crate) fn wait_entry(
         &self,
         actor: &Actor,
