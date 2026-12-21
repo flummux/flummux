@@ -959,7 +959,22 @@ an agent gets holds search text it did not supply.
   task. Quiet and the timeout are deadlines on the server's clock, and a wait
   that ends on an exit reads its pane's foreground process group every 100 ms on
   the same clock, never per turn of output. A command that starts and ends
-  between two checks is missed.
+  between two checks is missed. A wait's text starts at an output cursor:
+  each pane counts the bytes read from its PTY since it was created (the
+  bytes fed, counted in the pane's `RecentOutput` in the state, plus its
+  backlog), and `send-keys` and `paste-buffer` answer an agent with the
+  cursor once its keys are queued (protocol 18). A wait given that cursor as
+  `after` reads from it, including what the pane printed before the call:
+  once an agent has been handed a cursor on a pane, `RecentOutput` keeps the
+  latest 64 KiB of the bytes fed to it, and never more. Only then, so that a
+  person's untouched panes keep nothing an agent with `pane.read` could read
+  back, such as what a full-screen program showed or `clear` erased; and
+  every cursor an agent holds has its output kept. It keeps fed bytes, since
+  the backlog already holds the rest. Such a wait strips the kept bytes from
+  its cursor to the end on the state task when it starts (at most 64 KiB, about
+  0.3 ms), and `Awaiting::begin` hands that text to its matcher just before
+  the wait is held, so a match in it ends the wait though the pane prints
+  nothing more.
 - Pane input. What is typed into a pane (keys, pastes, `send-keys`, an agent's
   input) waits in the pane's input queue for its writer task, up to 16 MiB
   (`INPUT_BACKLOG`, the largest message); a write that would not fit is refused

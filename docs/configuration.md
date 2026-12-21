@@ -1921,7 +1921,11 @@ and `request` asks about it on every pane, the agent's own included.
 `allow = ["pane.kill"]` lets agents close any pane, yours included, and
 `allow = ["pane.read"]` lets them read what any pane shows and keeps in its
 history. It also lets them wait on what any pane prints, as the
-`wait-for-output` tool does. Under `request` a wait asks first and starts
+`wait-for-output` tool does. A wait given an output cursor (`after`) also
+reads what the pane printed before the call, from that cursor on, out of the
+latest 64 KiB of raw output the server keeps for a pane once an agent's
+`send-keys` or `paste-buffer` has returned a cursor for it; that can hold what
+a full-screen program showed or `clear` erased. Under `request` a wait asks first and starts
 after your `y`. A reload judges the waits already running again and keeps
 only those the new policy allows outright. One it refuses is answered with
 the denial a new wait would get. One it would ask about is ended without a
