@@ -65,13 +65,12 @@ target_tool!(
             `cut` is set when the start was dropped. `after` is an output cursor, the \
             `output_at` that `send-keys` or `paste-buffer` returned: the wait then reads what \
             the pane printed from that point on, including what it printed before this call, \
-            from the latest 64 KiB the server keeps, with `cut` set when the start was dropped. \
-            `quiet`, `until_exit` and `timeout` still count from the call. A cursor taken \
-            before the command was typed can match output from before the command. A cursor \
-            ahead of the pane's output is refused. The pattern is tried as output arrives, so \
-            `$` matches the end of what has arrived and a match longer than 4 KiB may be \
-            missed. Matching runs beside the server and \
-            can fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
+            from the latest 64 KiB the server keeps. `quiet`, `until_exit` and `timeout` still \
+            count from the call. A cursor taken before the command was typed can match output \
+            from before the command. A cursor ahead of the pane's output is refused. The \
+            pattern is tried as output arrives, so `$` matches the end of what has arrived and \
+            a match longer than 4 KiB may be missed. Matching runs beside the server and can \
+            fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
             searched is never matched, after which `^` matches where the kept text begins, and \
             a match found after quiet or the timeout has ended the wait does not count. \
             `until_exit` is checked every 100 ms, and a command suspended or sent to the \
