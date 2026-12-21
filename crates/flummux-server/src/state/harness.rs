@@ -941,12 +941,12 @@ pub(super) fn type_into(pane: u32) -> Command {
     type_bytes_into(pane, b"x")
 }
 
-/// A person typing `bytes` into `%0`.
+/// Typing `bytes` into `%0`, as a person types (`typed`).
 pub(super) fn type_bytes(bytes: &[u8]) -> Command {
     type_bytes_into(0, bytes)
 }
 
-/// A person typing `bytes` into `%pane`.
+/// Typing `bytes` into `%pane`, as a person types (`typed`).
 fn type_bytes_into(pane: u32, bytes: &[u8]) -> Command {
     Command::SendInput {
         pane: PaneId(pane),
