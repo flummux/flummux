@@ -4,7 +4,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, BufferInfo};
 
-use super::agent::split;
+use super::agent::{CURSOR_ROWS, split};
 use super::wire::Wire;
 use super::*;
 
@@ -127,14 +127,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
 
 #[test]
 fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
-    let rows = [
-        ("", 1, Some(0)),
-        ("deny = [\"pane.read\"]", 1, None),
-        ("request = [\"pane.read\"]", 1, None),
-        ("input = \"any\"", 0, None),
-        ("input = \"any\"\nallow = [\"pane.read\"]", 0, Some(0)),
-    ];
-    for (agents, pane, output_at) in rows {
+    for (agents, pane, output_at) in CURSOR_ROWS {
         let mut c = Clerk::new(agents, false);
         c.typed(pane);
         let nothing = AgentRequest::PasteBuffer {

@@ -3,7 +3,7 @@
 
 use flummux_protocol::{AgentReply, AgentRequest, KeyInput};
 
-use super::agent::split;
+use super::agent::{CURSOR_ROWS, split};
 use super::wire::Wire;
 use super::*;
 use crate::testing::PaneRequest;
@@ -288,14 +288,7 @@ fn any_types_into_every_pane() {
 
 #[test]
 fn the_cursor_is_returned_only_where_the_agent_may_read_the_pane() {
-    let rows = [
-        ("", 1, Some(0)),
-        ("deny = [\"pane.read\"]", 1, None),
-        ("request = [\"pane.read\"]", 1, None),
-        ("input = \"any\"", 0, None),
-        ("input = \"any\"\nallow = [\"pane.read\"]", 0, Some(0)),
-    ];
-    for (agents, pane, output_at) in rows {
+    for (agents, pane, output_at) in CURSOR_ROWS {
         let mut d = Desk::new(agents, INPUT_BACKLOG, Some(0));
         assert_eq!(
             d.send(Some(pane), vec![text("a")]),
