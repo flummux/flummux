@@ -517,8 +517,9 @@ fn captured(range: CaptureRange, escapes: bool) -> String {
     format!(": from {start} to {end}{styles}")
 }
 
-/// `: ` and what ends a wait for `until`: its pattern, its quiet time,
-/// the command's exit and its timeout, in that order.
+/// `: ` and what a wait for `until` reads and what ends it: the cursor it
+/// reads from, its pattern, its quiet time, the command's exit and its
+/// timeout, in that order.
 fn waiting(until: &WaitFor) -> String {
     let mut ends = Vec::new();
     if let Some(after) = until.after {
