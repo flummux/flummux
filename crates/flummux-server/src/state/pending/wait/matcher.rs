@@ -284,6 +284,17 @@ mod tests {
         Chunk::Text(text.to_owned())
     }
 
+    /// Asserts that `matcher`, searching for `ok`, finds nothing in what is
+    /// queued for it and then `first`, sent unless empty, and then finds `ok`.
+    fn matches_only_at_ok(feed: &mut Feed, matcher: &mut Matcher, first: &str) {
+        if !first.is_empty() {
+            assert!(feed.send(first.to_owned(), unreachable).is_none());
+        }
+        assert_eq!(searched(matcher), []);
+        assert!(feed.send("ok".to_owned(), unreachable).is_none());
+        assert_eq!(searched(matcher), [Found::Match]);
+    }
+
     /// A wait's kept text, `text`, all printed by one program.
     fn kept(text: &str) -> Kept {
         let mut kept = Kept::default();
@@ -295,10 +306,7 @@ mod tests {
     fn a_restart_keeps_a_match_from_joining_two_programs_output() {
         let (mut feed, mut matcher) = started("ok", "o");
         feed.restart();
-        assert!(feed.send("k".to_owned(), unreachable).is_none());
-        assert_eq!(searched(&mut matcher), []);
-        assert!(feed.send("ok".to_owned(), unreachable).is_none());
-        assert_eq!(searched(&mut matcher), [Found::Match]);
+        matches_only_at_ok(&mut feed, &mut matcher, "k");
     }
 
     #[test]
@@ -410,9 +418,7 @@ mod tests {
         }
         assert_eq!(searched(&mut matcher), [Found::CaughtUp]);
         feed.afresh(&kept("abcd"));
-        assert_eq!(searched(&mut matcher), []);
-        assert!(feed.send("ok".to_owned(), unreachable).is_none());
-        assert_eq!(searched(&mut matcher), [Found::Match]);
+        matches_only_at_ok(&mut feed, &mut matcher, "");
     }
 
     #[test]
