@@ -55,7 +55,8 @@ target_tool!(
         "The list is typed whole or not at all: a pane whose input is backed up is busy and \
             nothing is typed, and the call can be retried. Returns {\"output_at\": N}: the pane's \
             output cursor when the keys were queued. Pass it to wait-for-output as after to \
-            read what they made the pane print, however late the wait starts.",
+            read what they made the pane print, even before the wait started, from the latest \
+            64 KiB the server keeps.",
     ),
     reply: ReplyKind::Typed,
     hints: Hints::DESTROYS,

@@ -137,7 +137,7 @@ a session the agent has just created.
 `send-keys` returns `{"output_at": N}`: the pane's output cursor (a count of
 the bytes it has printed since it was created) when the keys were queued.
 Pass it to `wait-for-output` as `after` to read what the keys made the pane
-print, however late the wait starts.
+print, even before the wait started, from the latest 64 KiB the server keeps.
 
 ### Paste buffers
 

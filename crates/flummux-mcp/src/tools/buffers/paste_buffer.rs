@@ -58,7 +58,7 @@ target_tool!(
             markers either, and the buffer is kept even with delete. output_at is the pane's \
             output cursor when the paste was queued, or at the call when nothing was typed: \
             pass it to wait-for-output as after to read what the paste made the pane print, \
-            however late the wait starts.",
+            even before the wait started, from the latest 64 KiB the server keeps.",
     ),
     reply: ReplyKind::Pasted,
     hints: Hints::DESTROYS,

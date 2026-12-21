@@ -16,10 +16,10 @@ pub(crate) struct Params {
     target: Option<String>,
     /// A regular expression in `regex-lite` syntax, at most 1,024 bytes,
     /// matched against what the pane prints from the call on, or from `after`
-    /// when it is given. It is the Rust `regex` crate's syntax with ASCII-only `\d`, `\s` and `\w`, no
-    /// `\p{...}` classes, case-insensitive matching for ASCII only, and no
-    /// class intersection (`&&`), difference (`--`) or symmetric difference
-    /// (`~~`).
+    /// when it is given. It is the Rust `regex` crate's syntax with
+    /// ASCII-only `\d`, `\s` and `\w`, no `\p{...}` classes,
+    /// case-insensitive matching for ASCII only, and no class intersection
+    /// (`&&`), difference (`--`) or symmetric difference (`~~`).
     pattern: Option<String>,
     /// Seconds with nothing printed, from the call or the last output.
     /// Fractions are allowed: 0.001 to 600.
@@ -68,8 +68,9 @@ target_tool!(
             from the latest 64 KiB the server keeps, with `cut` set when the start was dropped. \
             `quiet`, `until_exit` and `timeout` still count from the call. A cursor taken \
             before the command was typed can match output from before the command. A cursor \
-            ahead of the pane's output is refused. The pattern is tried as output arrives, so `$` matches the end of what has arrived \
-            and a match longer than 4 KiB may be missed. Matching runs beside the server and \
+            ahead of the pane's output is refused. The pattern is tried as output arrives, so \
+            `$` matches the end of what has arrived and a match longer than 4 KiB may be \
+            missed. Matching runs beside the server and \
             can fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
             searched is never matched, after which `^` matches where the kept text begins, and \
             a match found after quiet or the timeout has ended the wait does not count. \
