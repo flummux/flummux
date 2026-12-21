@@ -406,14 +406,16 @@ reload keeps a running wait only if the new policy allows it outright.
 `paste-buffer` returned. The wait then reads what the pane printed from that
 cursor on, including what it printed before the call. The server keeps the
 latest 64 KiB of a pane's output once `send-keys` or `paste-buffer` has
-returned a cursor for it to an agent, so a cursor older than that starts at the
+returned a cursor for it to an agent (from when the call runs, whether or not
+its reply reaches the agent), so a cursor older than that starts at the
 oldest byte kept, with `cut` set. A
 cursor ahead of the pane's output is refused. `quiet`, `until_exit` and
 `timeout` still count from the call. So an agent that types and then waits
 sees the output whatever order and timing its host uses: `send-keys` returns
 `{"output_at": N}`, then `wait-for-output` with `after: N` reads everything the
 command printed. A cursor taken before the command was typed can also match
-output from before the command.
+output from before the command. A match never spans a `respawn-pane`: what
+each program printed is searched on its own.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)

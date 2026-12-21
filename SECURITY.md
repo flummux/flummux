@@ -90,7 +90,8 @@ By default:
   asked. Either way what the wait had read is discarded. A wait may start
   from an output cursor (`after`), and then also reads what the pane printed
   before the call: the latest 64 KiB of raw output, kept for a pane once an
-  agent's `send-keys` or `paste-buffer` has returned a cursor for it (up to
+  agent's `send-keys` or `paste-buffer` has returned a cursor for it (from
+  when the call runs, even if its reply never reaches the agent; up to
   64 KiB a pane, never more, about 2 MiB for one agent's 32 panes by default).
   It can hold what a full-screen program showed or a `clear` erased, which
   `capture-pane` cannot read. It is read only under `pane.read`, and panes no

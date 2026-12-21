@@ -61,13 +61,16 @@ target_tool!(
         "Returns `{ended, text, cut}`: `ended` is one of `pattern`, `quiet`, `exit`, `timeout` \
             and `pane-closed`, and a timeout is an answer, not an error. `text` is what the \
             program wrote after the call, or from `after` when it is given, with escape \
-            sequences and control characters removed, at most 64 KiB: the latest is kept and \
-            `cut` is set when the start was dropped. `after` is an output cursor, the \
+            sequences and control characters removed (but for the rest of one the pane was \
+            already inside when the wait began, or with `after` when the server began keeping \
+            its output), at most 64 KiB: the latest is kept and `cut` is set when the start \
+            was dropped. `after` is an output cursor, the \
             `output_at` that `send-keys` or `paste-buffer` returned: the wait then reads what \
             the pane printed from that point on, including what it printed before this call, \
             from the latest 64 KiB the server keeps. `quiet`, `until_exit` and `timeout` still \
             count from the call. A cursor taken before the command was typed can match output \
-            from before the command. A cursor ahead of the pane's output is refused. The \
+            from before the command. A match never spans a respawn: what each program printed \
+            is searched on its own. A cursor ahead of the pane's output is refused. The \
             pattern is tried as output arrives, so `$` matches the end of what has arrived and \
             a match longer than 4 KiB may be missed. Matching runs beside the server and can \
             fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
