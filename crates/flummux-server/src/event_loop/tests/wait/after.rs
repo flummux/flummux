@@ -200,3 +200,16 @@ fn a_wait_from_a_cursor_is_still_a_pane_read() {
     let mut w = Watch::new("allow = [\"pane.read\"]", Limits::default());
     w.hold(after(wait_ok(1, P0), 0));
 }
+
+#[test]
+fn a_reload_rejudges_a_wait_from_a_cursor_as_any_wait() {
+    let mut w = Watch::new("allow = [\"pane.read\"]", Limits::default());
+    w.hold(after(wait_ok(1, P0), 0));
+    let n = typed(&mut w, 10, P1);
+    w.print(P1, b"mine\n");
+    w.hold(after(wait_ok(2, P1), n));
+    reload(&mut w, "");
+    assert_eq!(refusal(&w.wire.queued(AGENT), 1), NOT_YOURS);
+    w.print(P1, b"ok");
+    w.ends(&[waited(2, WaitEnd::Pattern, "mine\nok", false)]);
+}
