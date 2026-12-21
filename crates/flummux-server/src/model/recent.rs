@@ -74,8 +74,9 @@ pub(crate) struct Since<'a> {
 impl Since<'_> {
     /// Strips the kept bytes from `primed`, those in `before` only for the
     /// place, then `from`, then `restarted` afresh. Returns the stripper as
-    /// they left it and the text of `from` and `restarted`.
-    pub(crate) fn read(self) -> (Plain, String) {
+    /// they left it, the text of `from` and `restarted`, and where in it the
+    /// text of `restarted` begins, if it is there.
+    pub(crate) fn read(self) -> (Plain, String, Option<usize>) {
         let mut plain = self.primed;
         for bytes in self.before {
             plain.pass(bytes);
@@ -84,13 +85,15 @@ impl Since<'_> {
         for bytes in self.from {
             plain.push(bytes, &mut text);
         }
+        let mut program = None;
         if let Some(restarted) = self.restarted {
             plain = Plain::default();
+            program = Some(text.len());
             for bytes in restarted {
                 plain.push(bytes, &mut text);
             }
         }
-        (plain, text)
+        (plain, text, program)
     }
 }
 
@@ -236,7 +239,7 @@ mod tests {
     /// The text a wait from `cursor` reads out of `out`'s kept bytes and
     /// then `then`, fed after them.
     fn read(out: &RecentOutput, cursor: u64, then: &[u8]) -> String {
-        let (mut plain, mut text) = out.since(cursor).read();
+        let (mut plain, mut text, _) = out.since(cursor).read();
         plain.push(then, &mut text);
         text
     }
@@ -406,6 +409,14 @@ mod tests {
         assert_eq!(joined(at_the_restart.before), b"");
         assert_eq!(joined(at_the_restart.from), b"new");
         assert_eq!(at_the_restart.restarted, None);
+    }
+
+    #[test]
+    fn a_read_across_a_restart_says_where_the_new_programs_text_begins() {
+        let out = restarted_between(b"old", &[b"new"]);
+        let (_, text, program) = out.since(1).read();
+        assert_eq!((text.as_str(), program), ("ldnew", Some(2)));
+        assert_eq!(out.since(4).read().2, None);
     }
 
     #[test]

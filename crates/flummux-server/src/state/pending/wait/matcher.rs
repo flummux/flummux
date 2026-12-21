@@ -18,11 +18,16 @@
 //! text, but text that was printed and left the kept text while the feed
 //! was behind may never be searched.
 //!
+//! When a respawn starts a program in the pane, the feed tells the matcher
+//! to search what follows without the text before it, and the kept text it
+//! hands afresh comes in one piece per program, each searched on its own,
+//! so that no match joins the output of two programs.
+//!
 //! [`MATCH_OVERLAP`]: super::seen::MATCH_OVERLAP
 
 use tokio::sync::mpsc;
 
-use super::seen::Seen;
+use super::seen::{Kept, Seen};
 use crate::command::WaitPattern;
 
 /// How many pieces of text may wait for a matcher, its marker included.
@@ -39,10 +44,14 @@ pub(crate) struct MatcherId(pub(super) u64);
 pub(crate) enum Chunk {
     /// What a turn added to the kept text.
     Text(String),
+    /// A respawn started a program: what follows is searched without the
+    /// text before it.
+    Restart,
     /// The feed is behind: it sends nothing more until told it was reached.
     Behind,
-    /// All of the kept text, to search afresh in place of what came before.
-    Afresh(String),
+    /// All of the kept text, in one piece per program that printed it, each
+    /// searched afresh on its own, in place of what came before.
+    Afresh(Vec<String>),
 }
 
 /// What a matcher tells the state task.
@@ -110,10 +119,11 @@ impl Matcher {
     pub(crate) fn search(&mut self, chunk: Chunk) -> Option<WaitReport> {
         let found = match chunk {
             Chunk::Text(text) => self.found_in(&text),
-            Chunk::Afresh(text) => {
+            Chunk::Restart => {
                 self.seen = Seen::default();
-                self.found_in(&text)
+                None
             }
+            Chunk::Afresh(pieces) => self.afresh(&pieces),
             Chunk::Behind => Some(Found::CaughtUp),
         }?;
         if found == Found::Match {
@@ -122,6 +132,19 @@ impl Matcher {
         Some(WaitReport {
             matcher: self.id,
             found,
+        })
+    }
+
+    /// Searches each of `pieces` afresh, in order, until one matches. What
+    /// follows is searched with the last of them.
+    fn afresh(&mut self, pieces: &[String]) -> Option<Found> {
+        pieces.iter().find_map(|piece| {
+            self.seen = Seen::default();
+            if piece.is_empty() {
+                None
+            } else {
+                self.found_in(piece)
+            }
         })
     }
 
@@ -170,27 +193,45 @@ impl Feed {
                 self.queue(Chunk::Text(text));
                 Some(matcher)
             }
-            Feed::Open { behind: true, .. } => None,
-            Feed::Open { tx, behind, .. } => {
-                let chunk = if tx.capacity() > 1 {
-                    Chunk::Text(text)
-                } else {
-                    *behind = true;
-                    Chunk::Behind
-                };
-                self.queue(chunk);
+            Feed::Open { .. } => {
+                self.hand(Chunk::Text(text));
                 None
             }
         }
     }
 
-    /// The matcher reached the marker: hands it `kept`, all of the kept
-    /// text, to search afresh. Nothing is sent unless the feed is behind.
-    pub(super) fn afresh(&mut self, kept: &str) {
+    /// Tells the matcher that a respawn started a program, so that it
+    /// searches what follows without the text before it. A feed that is
+    /// behind sends nothing: the kept text it hands afresh is split where
+    /// the program started.
+    pub(super) fn restart(&mut self) {
+        self.hand(Chunk::Restart);
+    }
+
+    /// The matcher reached the marker: hands it all of `kept`, one piece per
+    /// program, to search afresh. Nothing is sent unless the feed is behind.
+    pub(super) fn afresh(&mut self, kept: &Kept) {
         if let Feed::Open { behind, .. } = self
             && std::mem::take(behind)
         {
-            self.queue(Chunk::Afresh(kept.to_owned()));
+            self.queue(Chunk::Afresh(kept.pieces()));
+        }
+    }
+
+    /// Queues `chunk` for a started matcher, or the marker in its place
+    /// when the queue has one slot left, which puts the feed behind. A feed
+    /// that is behind, or has no matcher, sends nothing.
+    fn hand(&mut self, chunk: Chunk) {
+        if let Feed::Open { tx, behind, .. } = self
+            && !*behind
+        {
+            let chunk = if tx.capacity() > 1 {
+                chunk
+            } else {
+                *behind = true;
+                Chunk::Behind
+            };
+            self.queue(chunk);
         }
     }
 
@@ -243,6 +284,56 @@ mod tests {
         Chunk::Text(text.to_owned())
     }
 
+    /// A wait's kept text, `text`, all printed by one program.
+    fn kept(text: &str) -> Kept {
+        let mut kept = Kept::default();
+        kept.add(text);
+        kept
+    }
+
+    #[test]
+    fn a_restart_keeps_a_match_from_joining_two_programs_output() {
+        let (mut feed, mut matcher) = started("ok", "o");
+        feed.restart();
+        assert!(feed.send("k".to_owned(), unreachable).is_none());
+        assert_eq!(searched(&mut matcher), []);
+        assert!(feed.send("ok".to_owned(), unreachable).is_none());
+        assert_eq!(searched(&mut matcher), [Found::Match]);
+    }
+
+    #[test]
+    fn afresh_searches_each_programs_piece_on_its_own() {
+        let mut matcher = Matcher::new(MatcherId(1), pattern("ok"), mpsc::channel(1).1);
+        let pieces = |pieces: &[&str]| Chunk::Afresh(pieces.iter().map(|&p| p.into()).collect());
+        assert_eq!(matcher.search(pieces(&["o", "k"])).map(|r| r.found), None);
+        assert_eq!(matcher.search(pieces(&["o", ""])).map(|r| r.found), None);
+        assert_eq!(
+            matcher.search(text("k")).map(|r| r.found),
+            None,
+            "the last program printed nothing yet"
+        );
+        assert_eq!(
+            matcher.search(pieces(&["x", "ok"])).map(|r| r.found),
+            Some(Found::Match)
+        );
+    }
+
+    #[test]
+    fn a_restart_when_the_queue_is_nearly_full_puts_the_feed_behind() {
+        let (mut feed, mut matcher) = started("ok", "o");
+        for piece in ["b", "c"] {
+            assert!(feed.send(piece.to_owned(), unreachable).is_none());
+        }
+        feed.restart();
+        let mut text = Kept::default();
+        text.add("obc");
+        text.restart();
+        text.add("k");
+        assert_eq!(searched(&mut matcher), [Found::CaughtUp]);
+        feed.afresh(&text);
+        assert_eq!(searched(&mut matcher), [], "o and k are two programs'");
+    }
+
     #[test]
     fn the_first_text_starts_the_matcher_and_is_searched() {
         let (feed, mut matcher) = started("ok", "all ok");
@@ -268,7 +359,7 @@ mod tests {
     fn afresh_searches_all_of_the_text_it_is_given() {
         let mut matcher = Matcher::new(MatcherId(1), pattern("ok"), mpsc::channel(1).1);
         assert_eq!(matcher.search(text("o")).map(|r| r.found), None);
-        let afresh = Chunk::Afresh(format!("ok{}", "x".repeat(5_000)));
+        let afresh = Chunk::Afresh(vec![format!("ok{}", "x".repeat(5_000))]);
         assert_eq!(matcher.search(afresh).map(|r| r.found), Some(Found::Match));
     }
 
@@ -276,7 +367,7 @@ mod tests {
     fn afresh_replaces_what_the_matcher_had() {
         let mut matcher = started("<x>", "<").1;
         assert_eq!(searched(&mut matcher), []);
-        let afresh = Chunk::Afresh("x".to_owned());
+        let afresh = Chunk::Afresh(vec!["x".to_owned()]);
         assert_eq!(matcher.search(afresh).map(|r| r.found), None);
         assert_eq!(
             matcher.search(text(">")).map(|r| r.found),
@@ -303,7 +394,7 @@ mod tests {
             reports.iter().map(|r| r.found).collect::<Vec<_>>(),
             [Found::CaughtUp]
         );
-        feed.afresh("abcdeok");
+        feed.afresh(&kept("abcdeok"));
         assert_eq!(
             searched(&mut matcher),
             [Found::Match],
@@ -318,7 +409,7 @@ mod tests {
             assert!(feed.send(piece.to_owned(), unreachable).is_none());
         }
         assert_eq!(searched(&mut matcher), [Found::CaughtUp]);
-        feed.afresh("abcd");
+        feed.afresh(&kept("abcd"));
         assert_eq!(searched(&mut matcher), []);
         assert!(feed.send("ok".to_owned(), unreachable).is_none());
         assert_eq!(searched(&mut matcher), [Found::Match]);
@@ -328,7 +419,7 @@ mod tests {
     fn afresh_when_not_behind_sends_nothing() {
         let (mut feed, mut matcher) = started("ok", "a");
         assert_eq!(searched(&mut matcher), []);
-        feed.afresh("ok");
+        feed.afresh(&kept("ok"));
         assert!(matcher.try_next().is_none());
     }
 

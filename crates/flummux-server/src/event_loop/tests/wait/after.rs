@@ -256,10 +256,48 @@ fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string()
     ]);
 }
 
+/// A watch whose panes stay when their program exits.
+fn remaining_on_exit() -> Watch {
+    let config = config_from("[options]\nstatus = \"off\"\nremain-on-exit = \"on\"\n");
+    Watch::on(Wire::connect(config, INPUT_BACKLOG, 3))
+}
+
+/// Has `%1`'s new program print `ok`, and asserts that it, not the `o` and
+/// `k` two programs printed either side of a respawn, ends wait 1.
+fn ok_ends_not_the_join(w: &mut Watch) {
+    w.wire.search();
+    assert_eq!(w.wire.queued(AGENT), [], "o and k are two programs' output");
+    w.print(P1, b"ok");
+    w.ends(&[waited(1, WaitEnd::Pattern, "okok", false)]);
+}
+
+#[test]
+fn a_wait_from_before_a_respawn_never_matches_across_it() {
+    let mut w = Watch::standard();
+    let before = typed(&mut w, 10, P1);
+    w.print(P1, b"o");
+    respawned(&mut w);
+    w.print(P1, b"k");
+    w.hold(after(wait_ok(1, P1), before));
+    ok_ends_not_the_join(&mut w);
+}
+
+#[test]
+fn a_wait_held_across_a_respawn_never_matches_across_it() {
+    let mut w = remaining_on_exit();
+    let before = typed(&mut w, 10, P1);
+    w.print(P1, b"o");
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.hold(after(wait_ok(1, P1), before));
+    w.wire.search();
+    respawn(&mut w, false);
+    w.print(P1, b"k");
+    ok_ends_not_the_join(&mut w);
+}
+
 #[test]
 fn a_wait_held_across_a_respawn_reads_the_new_programs_output_afresh() {
-    let config = config_from("[options]\nstatus = \"off\"\nremain-on-exit = \"on\"\n");
-    let mut w = Watch::on(Wire::connect(config, INPUT_BACKLOG, 3));
+    let mut w = remaining_on_exit();
     let before = typed(&mut w, 10, P1);
     w.print(P1, b"old\x1b]0;");
     w.wire.state.handle(process_exit(PaneId(P1)));

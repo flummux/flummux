@@ -210,14 +210,18 @@ impl Awaiting for Wait {
 
     /// Hands the text the wait caught up on, from before the call, to its
     /// matcher, so that a match in it ends the wait even if the pane prints
-    /// nothing more.
+    /// nothing more: the text of each program that printed it on its own.
     fn begin(&mut self, state: &mut State) {
         if self.kept.text().is_empty() {
             return;
         }
-        let text = self.kept.text().to_owned();
-        let started = self.search(text, &mut state.matchers_started);
-        state.effects.extend(started.map(Effect::Match));
+        for (n, piece) in self.kept.pieces().into_iter().enumerate() {
+            if n > 0 {
+                self.feed.restart();
+            }
+            let started = self.search(piece, &mut state.matchers_started);
+            state.effects.extend(started.map(Effect::Match));
+        }
     }
 
     /// A closed pane answers with the text so far, unless the server is
@@ -333,12 +337,15 @@ impl State {
 
     /// Strips what the program a respawn starts in `pane` prints afresh for
     /// every wait on it, as its new screen reads it, so that no escape
-    /// sequence the old program left open swallows the new one's output.
-    /// Each wait keeps the text it has.
+    /// sequence the old program left open swallows the new one's output,
+    /// and searches it without the old program's text, so that no match
+    /// joins the two. Each wait keeps the text it has.
     pub(in crate::state) fn waits_restarted(&mut self, pane: PaneId) {
         for wait in self.pending.each_mut::<Wait>() {
             if wait.pane == pane {
                 wait.plain = Plain::default();
+                wait.kept.restart();
+                wait.feed.restart();
             }
         }
     }
@@ -407,7 +414,7 @@ impl State {
             }
             Found::CaughtUp => {
                 if let Some(wait) = self.pending.each_mut::<Wait>().find(|wait| mine(wait)) {
-                    wait.feed.afresh(wait.kept.text());
+                    wait.feed.afresh(&wait.kept);
                 }
             }
         }
@@ -433,14 +440,17 @@ impl State {
 /// its place in an escape sequence, those from it on into `kept`, which is
 /// marked cut when the cursor is older than them. The output of a program a
 /// respawn started after the cursor is stripped afresh, as its new screen
-/// read it.
+/// read it, and searched apart from the text before it.
 fn catch_up(since: Since<'_>, plain: &mut Plain, kept: &mut Kept) {
     let cut = since.cut;
-    let text;
-    (*plain, text) = since.read();
-    if !text.is_empty() {
-        kept.add(&text);
+    let (text, program);
+    (*plain, text, program) = since.read();
+    let (old, new) = text.split_at(program.unwrap_or(text.len()));
+    kept.add(old);
+    if program.is_some() {
+        kept.restart();
     }
+    kept.add(new);
     if cut {
         kept.mark_cut();
     }

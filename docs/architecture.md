@@ -978,7 +978,9 @@ an agent gets holds search text it did not supply.
   started the program (the same per-byte work a wait does, for kept panes
   only; where keeping began nothing earlier is known, so the stripper starts
   afresh there). A wait running when a respawn starts a program strips the
-  new program's output afresh too.
+  new program's output afresh too. No match joins two programs' output: at
+  a respawn a wait's matcher starts afresh, and the text it is handed afresh
+  or caught up on comes in one piece per program, each searched on its own.
   Such a wait strips all the kept bytes, from that state, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and
