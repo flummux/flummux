@@ -118,9 +118,10 @@ pub(crate) trait Awaiting: Any + Send + fmt::Debug {
         None
     }
 
-    /// Called once, by the one place that holds a late reply, just before
-    /// this entry is held: an entry that has work to start with `state`
-    /// starts it here.
+    /// Called once, by `State::deliver_agent_reply` just before it holds an
+    /// agent's `Reply::Later` entry: an entry that has work to start with
+    /// `state` starts it here. Entries held elsewhere, and an entry held
+    /// again, are not begun.
     fn begin(&mut self, _state: &mut State) {}
 
     /// Answers this entry's request, already taken from the registry, because
