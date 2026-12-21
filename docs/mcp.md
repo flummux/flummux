@@ -415,7 +415,9 @@ sees the output whatever order and timing its host uses: `send-keys` returns
 `{"output_at": N}`, then `wait-for-output` with `after: N` reads everything the
 command printed. A cursor taken before the command was typed can also match
 output from before the command. A match never spans a `respawn-pane`: what
-each program printed is searched on its own.
+each program printed is searched on its own. A `respawn-pane` with `kill`
+drops the old program's output the server has read but not yet shown, so a
+wait whose start lies in it ends `exit` with `cut` set.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)

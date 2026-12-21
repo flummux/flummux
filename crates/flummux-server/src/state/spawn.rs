@@ -252,11 +252,13 @@ impl State {
     /// start is answered with success first: the exit can arrive before the
     /// start's result, and only a process that started can exit. A pane
     /// whose process `respawn-pane` hung up neither closes nor stays dead:
-    /// its new process starts, and the reply owed for the respawn waits for
-    /// that start. Returns whether its session ended.
+    /// its waits end, cut where the output the respawn drops unfed holds
+    /// their start, its new process starts, and the reply owed for the
+    /// respawn waits for that start. Returns whether its session ended.
     pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
         tracing::debug!(%pane, ?exit, "pane's process exited");
         if let Some(launch) = self.respawn_due(pane) {
+            self.waits_lose_unfed(pane);
             self.end_waits_on_exit(pane);
             self.start_respawn(pane, launch);
             return false;

@@ -181,6 +181,7 @@ mod tests {
     use super::super::harness::{
         CWD, Command, Harness, P0, P1, agent, dead_before_its_start, dead_split, denied_kind,
         drain, failure, held_split, human, type_into, viewing_remaining, wait_exited,
+        wait_exited_cut,
     };
     use crate::bindings::Binding;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
@@ -367,17 +368,28 @@ mod tests {
         assert_eq!(drain(&mut starter).len(), 1, "answered once it started");
     }
 
-    #[test]
-    fn old_output_left_unfed_at_the_exit_never_reaches_the_new_screen() {
+    /// `%0`, fed one step of output a turn, its output kept when `kept`,
+    /// hung up by a kill respawn and then read output of which only its
+    /// first step, `o`, is fed: the rest waits as its backlog.
+    fn killed_with_a_backlog(kept: bool) -> Harness {
         let (h, _rx) = viewing_remaining("off", "");
         let mut h = h.with_limits(Limits {
             feed_budget: 1,
             ..Limits::default()
         });
+        if kept {
+            h.state.pane_mut(P0).unwrap().output.keep();
+        }
         assert!(h.run(human(1), respawn(P0, true)).is_ok());
         let steps = b"o\x1b[2b\x1b[3b".to_vec();
         h.state.pane_read(P0, steps, NextRead::new().0);
         assert!(h.state.has_backlog(), "fed one step per turn");
+        h
+    }
+
+    #[test]
+    fn old_output_left_unfed_at_the_exit_never_reaches_the_new_screen() {
+        let mut h = killed_with_a_backlog(false);
         assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
         assert!(!h.state.has_backlog());
         assert!(blank(&h, 0));
@@ -392,6 +404,21 @@ mod tests {
         h.state.process_exited(P0, PaneExit::Status(0));
         assert_eq!(drain(&mut waiter), [wait_exited("bye")]);
         assert!(h.state.pending.is_empty());
+    }
+
+    #[test]
+    fn a_wait_whose_start_a_kill_respawn_drops_unfed_is_cut() {
+        let mut h = killed_with_a_backlog(true);
+        let fed = h.pane(0).output.end();
+        let read = h.state.output_cursor(P0).unwrap();
+        assert!(fed < read, "some of the read is left unfed");
+        let mut before = h.agent_waiting_after(P0, 2, Some(0));
+        let mut within = h.agent_waiting_after(P0, 3, Some(fed));
+        let mut past = h.agent_waiting_after(P0, 4, Some(read));
+        assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        assert_eq!(drain(&mut before), [wait_exited("o")], "its start was fed");
+        assert_eq!(drain(&mut within), [wait_exited_cut("", true)]);
+        assert_eq!(drain(&mut past), [wait_exited("")], "nothing of it dropped");
     }
 
     #[test]

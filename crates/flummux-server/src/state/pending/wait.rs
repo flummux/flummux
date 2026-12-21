@@ -350,6 +350,23 @@ impl State {
         }
     }
 
+    /// Marks cut every wait on `pane` whose text starts in the output read
+    /// and not yet fed, which the respawn about to start in `pane` drops
+    /// unfed: none of what it would have read from its start is ever fed,
+    /// as for a wait from the same cursor begun after the respawn.
+    pub(in crate::state) fn waits_lose_unfed(&mut self, pane: PaneId) {
+        let unfed = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
+        let Some(fed) = self.pane(pane).map(|found| found.output.end()) else {
+            return;
+        };
+        let dropped = fed..fed.saturating_add(unfed);
+        for wait in self.pending.each_mut::<Wait>() {
+            if wait.pane == pane && dropped.contains(&wait.from) {
+                wait.kept.mark_cut();
+            }
+        }
+    }
+
     /// Ends every wait on `pane`, whose process exited while the pane
     /// stays, with [`WaitEnd::Exited`] and the text so far: nothing will
     /// print in it again.

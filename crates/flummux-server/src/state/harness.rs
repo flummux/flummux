@@ -574,13 +574,24 @@ impl Harness {
     /// Holds agent request 9 of client `n`, a new 80x24 client, waiting up
     /// to 30 s on `pane`'s output. The receiver is client `n`'s outbox.
     pub(super) fn agent_waiting_on(&mut self, pane: PaneId, n: u64) -> OutboxReceiver {
+        self.agent_waiting_after(pane, n, None)
+    }
+
+    /// As [`Harness::agent_waiting_on`], from output cursor `after` when
+    /// given.
+    pub(super) fn agent_waiting_after(
+        &mut self,
+        pane: PaneId,
+        n: u64,
+        after: Option<u64>,
+    ) -> OutboxReceiver {
         let rx = self.client(n, 80, 24);
         let until = WaitFor {
             pattern: None,
             quiet: None,
             until_exit: false,
             timeout: Duration::from_secs(30),
-            after: None,
+            after,
         };
         let entry = self.state.wait_entry(&agent(1), pane, until, None);
         self.state
@@ -877,10 +888,16 @@ pub(super) fn row_message(h: &Harness) -> Option<String> {
 
 /// The reply to agent request 9 for a wait that ended `exited` with `text`.
 pub(super) fn wait_exited(text: &str) -> ServerMessage {
+    wait_exited_cut(text, false)
+}
+
+/// The reply to agent request 9 for a wait that ended `exited` with `text`,
+/// `cut` saying whether its start was dropped.
+pub(super) fn wait_exited_cut(text: &str, cut: bool) -> ServerMessage {
     let waited = AgentReply::Waited {
         ended: WaitEnd::Exited,
         text: text.to_owned(),
-        cut: false,
+        cut,
     };
     ServerMessage::AgentReply {
         id: 9,
