@@ -985,6 +985,11 @@ an agent gets holds search text it did not supply.
   the pane first, each marked cut whose cursor lies in that backlog.
   Closing a pane drops its backlog too, at its next turn, and a wait ended
   by the closing is marked cut the same way.
+  A process can exit before its last read is fed, when a write to its pane
+  fails. A pane `remain-on-exit` keeps is then dead at once, but shows its
+  dead line and ends its waits only once that read is fed, so each wait reads
+  all of it; a respawn before then drops it and ends the waits as a kill
+  respawn does.
   Such a wait strips all the kept bytes, from that state, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and

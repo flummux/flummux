@@ -33,9 +33,20 @@ pub(super) fn dead_line(exit: PaneExit) -> String {
 
 impl State {
     /// Keeps `pane`, whose process exited, as `dead`, saying
-    /// [`dead_line`] as [`Self::keep_dead_saying`] does.
+    /// [`dead_line`] as [`Self::keep_dead_saying`] does. A process can exit
+    /// before its last read is fed, when a write to its pane fails: the
+    /// pane is then dead at once, its process forgotten, but says so and
+    /// ends its waits only once that read is fed, so that the line comes
+    /// below all of its program's output and each wait reads all of it.
     pub(super) fn keep_dead(&mut self, pane: PaneId, dead: Dead) {
-        self.keep_dead_saying(pane, dead, &dead_line(dead.exit));
+        if !self.die_once_fed(pane, dead) {
+            self.keep_dead_saying(pane, dead, &dead_line(dead.exit));
+            return;
+        }
+        if let Some(found) = self.pane_mut(pane) {
+            found.life = Life::Dead(dead);
+            found.handle.probe = None;
+        }
     }
 
     /// Keeps `pane`, whose process is gone, as `dead`. It forgets the
@@ -116,7 +127,7 @@ mod tests {
 
     use super::super::harness::{
         Command, Harness, P0, P1, agent, dead_before_its_start, dead_split, denied_kind, drain,
-        failure, human, split, type_into, viewing_remaining, wait_exited,
+        failure, human, split, type_into, viewing_remaining, wait_exited, with_a_backlog_under,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern};
@@ -203,6 +214,21 @@ mod tests {
             h.state.process_exited(P0, PaneExit::Signal(9));
             assert_eq!(rows(&h, 0)[23], "Pane is dead (signal 9)", "after {set:?}");
         }
+    }
+
+    #[test]
+    fn a_pane_that_exits_before_its_last_read_is_fed_is_said_dead_after_it() {
+        let mut h = with_a_backlog_under("on", true, b"o\x1b[mk");
+        let fed = h.pane(0).output.end();
+        let mut waiter = h.agent_waiting_after(P0, 2, Some(fed));
+        assert!(!h.state.process_exited(P0, PaneExit::Status(0)));
+        assert_eq!(exit_of(&h, 0), Some(PaneExit::Status(0)));
+        assert_eq!(drain(&mut waiter), [], "its start is not fed yet");
+        while h.state.has_backlog() {
+            h.state.take_turn();
+        }
+        assert_eq!(drain(&mut waiter), [wait_exited("k")]);
+        assert_eq!(rows(&h, 0)[23], "Pane is dead (status 0)");
     }
 
     #[test]

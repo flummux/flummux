@@ -258,9 +258,7 @@ impl State {
     pub(crate) fn process_exited(&mut self, pane: PaneId, exit: PaneExit) -> bool {
         tracing::debug!(%pane, ?exit, "pane's process exited");
         if let Some(launch) = self.respawn_due(pane) {
-            self.waits_lose_unfed(pane);
-            self.end_waits_on_exit(pane);
-            self.start_respawn(pane, launch);
+            self.respawn_exited(pane, launch);
             return false;
         }
         self.answer_start(pane, &Ok(()));

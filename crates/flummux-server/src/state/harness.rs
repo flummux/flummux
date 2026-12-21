@@ -768,7 +768,14 @@ pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxRec
 /// output kept when `kept`, having read output of which only the first
 /// step, `o`, is fed: the rest waits as its backlog.
 pub(super) fn with_a_backlog(kept: bool) -> Harness {
-    let (h, _rx) = viewing_remaining("off", "");
+    with_a_backlog_under("off", kept, b"o\x1b[2b\x1b[3b")
+}
+
+/// `%0` under `remain-on-exit = "{remain}"`, fed one step of output a
+/// turn, its output kept when `kept`, having read `read`, of which only the
+/// first step is fed: the rest waits as its backlog.
+pub(super) fn with_a_backlog_under(remain: &str, kept: bool, read: &[u8]) -> Harness {
+    let (h, _rx) = viewing_remaining(remain, "");
     let mut h = h.with_limits(Limits {
         feed_budget: 1,
         ..Limits::default()
@@ -776,8 +783,7 @@ pub(super) fn with_a_backlog(kept: bool) -> Harness {
     if kept {
         h.state.pane_mut(P0).unwrap().output.keep();
     }
-    let steps = b"o\x1b[2b\x1b[3b".to_vec();
-    h.state.pane_read(P0, steps, NextRead::new().0);
+    h.state.pane_read(P0, read.to_vec(), NextRead::new().0);
     assert!(h.state.has_backlog(), "fed one step per turn");
     h
 }

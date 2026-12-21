@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use super::State;
 use crate::command::{Actor, CommandError};
-use crate::model::PaneId;
+use crate::model::{Dead, PaneId};
 use crate::pty::NextRead;
 use crate::pty::input::Refused;
 
@@ -29,6 +29,9 @@ pub(super) struct Backlog {
     /// backlog empties or its pane is gone. More than one only when a
     /// reader read again before its last read was fed.
     next: Vec<NextRead>,
+    /// How the pane is kept dead once all of `bytes` is fed, when its
+    /// process exited before they were (see [`State::keep_dead`]).
+    dead: Option<Dead>,
 }
 
 /// How many bytes one turn fed a pane, and the output cursor of the first.
@@ -57,6 +60,7 @@ impl State {
             start,
             fed: 0,
             next: vec![next],
+            dead: None,
         };
         self.feed_backlog(backlog);
     }
@@ -88,6 +92,25 @@ impl State {
             .iter()
             .find(|b| b.pane == pane)
             .map_or(0..0, |b| cursor(b, b.fed)..cursor(b, b.bytes.len()))
+    }
+
+    /// Has `pane`, whose process exited, kept dead as `dead` once the
+    /// output it read and has not yet fed is all fed. Returns `false`,
+    /// changing nothing, when there is no such output.
+    pub(super) fn die_once_fed(&mut self, pane: PaneId, dead: Dead) -> bool {
+        let Some(backlog) = self.backlogs.iter_mut().find(|b| b.pane == pane) else {
+            return false;
+        };
+        backlog.dead = Some(dead);
+        true
+    }
+
+    /// Whether `pane` is kept dead only once the output it read is all fed
+    /// (see [`State::die_once_fed`]).
+    pub(super) fn dies_once_fed(&self, pane: PaneId) -> bool {
+        self.backlogs
+            .iter()
+            .any(|b| b.pane == pane && b.dead.is_some())
     }
 
     /// Drops the output of `pane` read and not yet fed, letting its reader
@@ -147,7 +170,8 @@ impl State {
     }
 
     /// Feeds one turn of `backlog`, tells the waits on its pane what the turn
-    /// fed, and queues it for another turn if it has output left.
+    /// fed, and queues it for another turn if it has output left. Once all
+    /// of it is fed, a pane whose process exited first is kept dead.
     fn feed_backlog(&mut self, mut backlog: Backlog) {
         let Some(turn) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
             // Output can race the pane's removal; there is nothing to draw.
@@ -159,6 +183,8 @@ impl State {
         backlog.fed = fed;
         if backlog.fed < backlog.bytes.len() {
             self.backlogs.push_back(backlog);
+        } else if let Some(dead) = backlog.dead {
+            self.keep_dead(backlog.pane, dead);
         }
     }
 

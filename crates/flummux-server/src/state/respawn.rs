@@ -16,9 +16,12 @@ use crate::screen::new_screen;
 impl State {
     /// Starts a new process in `pane`: `command` in `cwd`, each the pane's
     /// last when `None`; the pane's last command runs with the argv[0] it had, a
-    /// given one with its own. A pane kept dead gets it at once. A pane whose
-    /// process runs gets it only with `kill`: its process is then hung up,
-    /// as when a pane closes, and the new one starts once it has exited.
+    /// given one with its own. A pane kept dead gets it at once, ending
+    /// first, as [`State::respawn_exited`] does, the waits of one still
+    /// feeding its old process's last read (see [`State::keep_dead`]). A
+    /// pane whose process runs gets it only with `kill`: its process is then
+    /// hung up, as when a pane closes, and the new one starts once it has
+    /// exited.
     ///
     /// # Errors
     ///
@@ -36,6 +39,7 @@ impl State {
         cwd: Option<PathBuf>,
     ) -> Result<Outcome, CommandError> {
         let backlog = self.input_backlog;
+        let dying = self.dies_once_fed(pane);
         let found = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
@@ -61,6 +65,7 @@ impl State {
                 found.life = Life::Respawning(launch);
                 found.starting = true;
             }
+            Life::Dead(_) if dying => self.respawn_exited(pane, launch),
             Life::Dead(_) => self.start_respawn(pane, launch),
         }
         Ok(Outcome::PaneRespawned { pane })
@@ -74,6 +79,15 @@ impl State {
             return None;
         };
         Some(launch.clone())
+    }
+
+    /// Starts `launch` in `pane`, whose process is gone and whose waits
+    /// have not yet ended on that: each ends first, as on an exit, marked
+    /// cut where its start lies in the output the respawn drops unfed.
+    pub(super) fn respawn_exited(&mut self, pane: PaneId, launch: Launched) {
+        self.waits_lose_unfed(pane);
+        self.end_waits_on_exit(pane);
+        self.start_respawn(pane, launch);
     }
 
     /// Starts `launch` in `pane`, whose process is gone: on a fresh screen
@@ -181,7 +195,7 @@ mod tests {
     use super::super::harness::{
         CWD, Command, Harness, P0, P1, agent, assert_unfed_start_cut, dead_before_its_start,
         dead_split, denied_kind, drain, failure, held_split, human, type_into, viewing_remaining,
-        wait_exited, with_a_backlog,
+        wait_exited, with_a_backlog, with_a_backlog_under,
     };
     use crate::bindings::Binding;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
@@ -398,6 +412,15 @@ mod tests {
         let h = killed_with_a_backlog(true);
         assert_unfed_start_cut(h, WaitEnd::Exited, |h| {
             assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        });
+    }
+
+    #[test]
+    fn a_wait_whose_start_respawning_a_pane_dying_drops_unfed_is_cut() {
+        let h = with_a_backlog_under("on", true, b"o\x1b[mk");
+        assert_unfed_start_cut(h, WaitEnd::Exited, |h| {
+            assert!(!h.state.process_exited(P0, PaneExit::Status(0)));
+            assert!(h.run(human(1), respawn(P0, false)).is_ok());
         });
     }
 
