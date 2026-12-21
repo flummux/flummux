@@ -64,11 +64,11 @@ impl State {
 #[cfg(test)]
 mod tests {
     use flummux_config::InputMode;
-    use flummux_protocol::{DetachReason, ServerMessage};
+    use flummux_protocol::{DetachReason, ServerMessage, WaitEnd};
 
     use super::super::harness::{
         Command, Harness, INPUT_BACKLOG, P0, P1, Policy, WindowId, agent, assert_session_ended,
-        assert_start_answered, denied_kind, drain, human,
+        assert_start_answered, assert_unfed_start_cut, denied_kind, drain, human, with_a_backlog,
     };
     use crate::command::{CommandKind, Outcome, Requester};
     use crate::model::{ClientId, SessionId};
@@ -120,6 +120,14 @@ mod tests {
         assert_eq!(error(kill_session(SessionId(9))), "can't find session: $9");
         assert_eq!(error(kill_window(WindowId(9))), "can't find window: @9");
         assert_eq!(h.session(0).windows.len(), 1);
+    }
+
+    #[test]
+    fn a_wait_whose_start_killing_its_pane_drops_unfed_is_cut() {
+        let h = with_a_backlog(true);
+        assert_unfed_start_cut(h, WaitEnd::PaneClosed, |h| {
+            assert!(h.run(human(1), Command::KillPane { pane: P0 }).is_ok());
+        });
     }
 
     #[test]

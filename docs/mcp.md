@@ -417,7 +417,8 @@ command printed. A cursor taken before the command was typed can also match
 output from before the command. A match never spans a `respawn-pane`: what
 each program printed is searched on its own. A `respawn-pane` with `kill`
 drops the old program's output the server has read but not yet shown, so a
-wait whose start lies in it ends `exit` with `cut` set.
+wait whose start lies in it ends `exit` with `cut` set. Closing the pane drops
+that output too: such a wait ends `pane-closed` with `cut` set.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)

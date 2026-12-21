@@ -17,7 +17,7 @@ pub(super) use crate::model::{PaneId, WindowId};
 use crate::policy::Denied;
 pub(super) use crate::policy::Policy;
 pub(super) use crate::pty::{INPUT_BACKLOG, SpawnError};
-use crate::pty::{PaneStart, SpawnSpec};
+use crate::pty::{NextRead, PaneStart, SpawnSpec};
 use crate::render::{BorderStyle, Pulse};
 use crate::settings::ServerConfig;
 pub(super) use crate::testing::PaneRequest;
@@ -764,6 +764,45 @@ pub(super) fn viewing_remaining(mode: &str, agents: &str) -> (Harness, OutboxRec
     Harness::viewing_configured(config_from(&toml), INPUT_BACKLOG, Size::new(80, 24))
 }
 
+/// `%0` under `remain-on-exit = "off"`, fed one step of output a turn, its
+/// output kept when `kept`, having read output of which only the first
+/// step, `o`, is fed: the rest waits as its backlog.
+pub(super) fn with_a_backlog(kept: bool) -> Harness {
+    let (h, _rx) = viewing_remaining("off", "");
+    let mut h = h.with_limits(Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    });
+    if kept {
+        h.state.pane_mut(P0).unwrap().output.keep();
+    }
+    let steps = b"o\x1b[2b\x1b[3b".to_vec();
+    h.state.pane_read(P0, steps, NextRead::new().0);
+    assert!(h.state.has_backlog(), "fed one step per turn");
+    h
+}
+
+/// Asserts that `close`, which drops the backlog of `%0` from
+/// [`with_a_backlog`] and ends its waits as `ended`, marks cut only a wait
+/// whose start lies in that backlog: one from before it keeps what was fed
+/// (`o`), and one from after it lost nothing.
+pub(super) fn assert_unfed_start_cut(
+    mut h: Harness,
+    ended: WaitEnd,
+    close: impl FnOnce(&mut Harness),
+) {
+    let fed = h.pane(0).output.end();
+    let read = h.state.output_cursor(P0).unwrap();
+    assert!(fed < read, "some of the read is left unfed");
+    let mut before = h.agent_waiting_after(P0, 2, Some(0));
+    let mut within = h.agent_waiting_after(P0, 3, Some(fed));
+    let mut past = h.agent_waiting_after(P0, 4, Some(read));
+    close(&mut h);
+    assert_eq!(drain(&mut before), [wait_ended(ended, "o", false)]);
+    assert_eq!(drain(&mut within), [wait_ended(ended, "", true)]);
+    assert_eq!(drain(&mut past), [wait_ended(ended, "", false)]);
+}
+
 /// `%1`, split off `%0` and kept dead under `remain-on-exit = "{mode}"`,
 /// with client 1 viewing them. The receiver is client 1's outbox.
 pub(super) fn dead_split(mode: &str) -> (Harness, OutboxReceiver) {
@@ -888,14 +927,14 @@ pub(super) fn row_message(h: &Harness) -> Option<String> {
 
 /// The reply to agent request 9 for a wait that ended `exited` with `text`.
 pub(super) fn wait_exited(text: &str) -> ServerMessage {
-    wait_exited_cut(text, false)
+    wait_ended(WaitEnd::Exited, text, false)
 }
 
-/// The reply to agent request 9 for a wait that ended `exited` with `text`,
-/// `cut` saying whether its start was dropped.
-pub(super) fn wait_exited_cut(text: &str, cut: bool) -> ServerMessage {
+/// The reply to agent request 9 for a wait that `ended` with `text`, `cut`
+/// saying whether its start was dropped.
+pub(super) fn wait_ended(ended: WaitEnd, text: &str, cut: bool) -> ServerMessage {
     let waited = AgentReply::Waited {
-        ended: WaitEnd::Exited,
+        ended,
         text: text.to_owned(),
         cut,
     };

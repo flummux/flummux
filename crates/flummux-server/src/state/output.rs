@@ -6,6 +6,8 @@
 //! its other work between two turns. The pane's reader reads again only
 //! once all of its read is fed, so a backlog holds at most one read.
 
+use std::ops::Range;
+
 use super::State;
 use crate::command::{Actor, CommandError};
 use crate::model::PaneId;
@@ -19,6 +21,8 @@ pub(super) struct Backlog {
     pane: PaneId,
     /// The output read and not yet all fed.
     bytes: Vec<u8>,
+    /// The output cursor of the first of `bytes`.
+    start: u64,
     /// How many bytes at the start of `bytes` are fed.
     fed: usize,
     /// One for each read appended to `bytes`, all dropped together when the
@@ -46,9 +50,11 @@ impl State {
             backlog.next.push(next);
             return;
         }
+        let start = self.pane(pane).map_or(0, |found| found.output.end());
         let backlog = Backlog {
             pane,
             bytes,
+            start,
             fed: 0,
             next: vec![next],
         };
@@ -70,6 +76,18 @@ impl State {
             .iter()
             .find(|b| b.pane == pane)
             .map_or(0, |b| b.bytes.len() - b.fed)
+    }
+
+    /// The output cursors of `pane`'s output read and not yet fed, empty
+    /// when there is none. A backlog outlives its pane until its turn, so
+    /// this still holds for a pane just closed.
+    pub(super) fn unfed_cursors(&self, pane: PaneId) -> Range<u64> {
+        let cursor =
+            |b: &Backlog, n: usize| b.start.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        self.backlogs
+            .iter()
+            .find(|b| b.pane == pane)
+            .map_or(0..0, |b| cursor(b, b.fed)..cursor(b, b.bytes.len()))
     }
 
     /// Drops the output of `pane` read and not yet fed, letting its reader

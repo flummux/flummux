@@ -983,6 +983,8 @@ an agent gets holds search text it did not supply.
   or caught up on comes in one piece per program, each searched on its own.
   A kill respawn drops the old program's backlog unfed and ends the waits on
   the pane first, each marked cut whose cursor lies in that backlog.
+  Closing a pane drops its backlog too, at its next turn, and a wait ended
+  by the closing is marked cut the same way.
   Such a wait strips all the kept bytes, from that state, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and

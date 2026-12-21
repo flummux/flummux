@@ -42,6 +42,7 @@
 mod matcher;
 mod seen;
 
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use flummux_protocol::{AgentReply, WaitEnd};
@@ -188,6 +189,15 @@ impl Wait {
         })
     }
 
+    /// Marks the wait cut when its text starts in `dropped`, output read
+    /// and never to be fed: none of what it would have read from its start
+    /// ever is.
+    fn lose(&mut self, dropped: &Range<u64>) {
+        if dropped.contains(&self.from) {
+            self.kept.mark_cut();
+        }
+    }
+
     /// Answers `ticket` that `ended` ended the wait, with the text since the
     /// call, or from `after`.
     fn answer(self: Box<Self>, state: &mut State, ticket: Ticket, ended: WaitEnd) {
@@ -224,14 +234,18 @@ impl Awaiting for Wait {
         }
     }
 
-    /// A closed pane answers with the text so far, unless the server is
+    /// A closed pane answers with the text so far, cut where its start lay
+    /// in the output the pane read and never fed, unless the server is
     /// stopping: then, as for every wait left, the server exited.
     fn end(mut self: Box<Self>, state: &mut State, ticket: Ticket, why: End) {
         match why {
             End::PaneClosed(_) if state.is_stopping() => {
                 state.reply_to_agent(ticket, Err(End::Stopping.to_string()));
             }
-            End::PaneClosed(_) => self.answer(state, ticket, WaitEnd::PaneClosed),
+            End::PaneClosed(pane) => {
+                self.lose(&state.unfed_cursors(pane));
+                self.answer(state, ticket, WaitEnd::PaneClosed);
+            }
             End::Due => match self.due(state.now(), state.probe(self.pane)) {
                 Some(ended) => self.answer(state, ticket, ended),
                 None => state.pending.hold(ticket, self),
@@ -355,14 +369,10 @@ impl State {
     /// unfed: none of what it would have read from its start is ever fed,
     /// as for a wait from the same cursor begun after the respawn.
     pub(in crate::state) fn waits_lose_unfed(&mut self, pane: PaneId) {
-        let unfed = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
-        let Some(fed) = self.pane(pane).map(|found| found.output.end()) else {
-            return;
-        };
-        let dropped = fed..fed.saturating_add(unfed);
+        let dropped = self.unfed_cursors(pane);
         for wait in self.pending.each_mut::<Wait>() {
-            if wait.pane == pane && dropped.contains(&wait.from) {
-                wait.kept.mark_cut();
+            if wait.pane == pane {
+                wait.lose(&dropped);
             }
         }
     }

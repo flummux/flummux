@@ -176,19 +176,18 @@ impl State {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use flummux_protocol::Size;
+    use flummux_protocol::{Size, WaitEnd};
 
     use super::super::harness::{
-        CWD, Command, Harness, P0, P1, agent, dead_before_its_start, dead_split, denied_kind,
-        drain, failure, held_split, human, type_into, viewing_remaining, wait_exited,
-        wait_exited_cut,
+        CWD, Command, Harness, P0, P1, agent, assert_unfed_start_cut, dead_before_its_start,
+        dead_split, denied_kind, drain, failure, held_split, human, type_into, viewing_remaining,
+        wait_exited, with_a_backlog,
     };
     use crate::bindings::Binding;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
     use crate::model::{AgentId, ClientId, Focus, Life, PaneExit, PaneId, SessionId, WindowId};
     use crate::outbox::OutboxReceiver;
-    use crate::pty::NextRead;
-    use crate::state::{Limits, StartReply};
+    use crate::state::StartReply;
 
     /// A respawn of `pane` running what it ran before, hanging up its
     /// process first when `kill`.
@@ -368,22 +367,10 @@ mod tests {
         assert_eq!(drain(&mut starter).len(), 1, "answered once it started");
     }
 
-    /// `%0`, fed one step of output a turn, its output kept when `kept`,
-    /// hung up by a kill respawn and then read output of which only its
-    /// first step, `o`, is fed: the rest waits as its backlog.
+    /// `%0` of [`with_a_backlog`], hung up by a kill respawn.
     fn killed_with_a_backlog(kept: bool) -> Harness {
-        let (h, _rx) = viewing_remaining("off", "");
-        let mut h = h.with_limits(Limits {
-            feed_budget: 1,
-            ..Limits::default()
-        });
-        if kept {
-            h.state.pane_mut(P0).unwrap().output.keep();
-        }
+        let mut h = with_a_backlog(kept);
         assert!(h.run(human(1), respawn(P0, true)).is_ok());
-        let steps = b"o\x1b[2b\x1b[3b".to_vec();
-        h.state.pane_read(P0, steps, NextRead::new().0);
-        assert!(h.state.has_backlog(), "fed one step per turn");
         h
     }
 
@@ -408,17 +395,10 @@ mod tests {
 
     #[test]
     fn a_wait_whose_start_a_kill_respawn_drops_unfed_is_cut() {
-        let mut h = killed_with_a_backlog(true);
-        let fed = h.pane(0).output.end();
-        let read = h.state.output_cursor(P0).unwrap();
-        assert!(fed < read, "some of the read is left unfed");
-        let mut before = h.agent_waiting_after(P0, 2, Some(0));
-        let mut within = h.agent_waiting_after(P0, 3, Some(fed));
-        let mut past = h.agent_waiting_after(P0, 4, Some(read));
-        assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
-        assert_eq!(drain(&mut before), [wait_exited("o")], "its start was fed");
-        assert_eq!(drain(&mut within), [wait_exited_cut("", true)]);
-        assert_eq!(drain(&mut past), [wait_exited("")], "nothing of it dropped");
+        let h = killed_with_a_backlog(true);
+        assert_unfed_start_cut(h, WaitEnd::Exited, |h| {
+            assert!(!h.state.process_exited(P0, PaneExit::Signal(1)));
+        });
     }
 
     #[test]
