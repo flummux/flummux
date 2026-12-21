@@ -94,7 +94,10 @@ By default:
   64 KiB a pane, never more, about 2 MiB for one agent's 32 panes by default).
   It can hold what a full-screen program showed or a `clear` erased, which
   `capture-pane` cannot read. It is read only under `pane.read`, and panes no
-  agent was handed a cursor for keep none.
+  agent was handed a cursor for keep none. Under `request = ["pane.read"]`
+  a wait with `after` asks you as any wait does, its prompt naming the
+  cursor (`from byte N of its output`), and your `y` lets it read that kept
+  output too.
   `send-keys` and `paste-buffer` return the cursor, and start keeping, only
   where the agent may also read the pane outright (`pane.read` allowed without
   asking): an agent that may only type into a pane learns neither what it

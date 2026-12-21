@@ -415,7 +415,10 @@ sees the output whatever order and timing its host uses: `send-keys` returns
 command printed. A cursor taken before the command was typed can also match
 output from before the command.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
-cursor, so a wait there reads from its call.
+cursor, so a wait there without `after` reads from its call. One given an
+`after` all the same (one taken before a reload, or a number the agent chose)
+reads the kept output from it once you confirm, which can hold output no longer
+on screen: its prompt names the cursor (`from byte N of its output`).
 
 If the server goes away while a call waits, the agent is told `the flummux
 server went away before answering: the call may or may not have taken effect`.
