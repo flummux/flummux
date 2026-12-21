@@ -478,10 +478,10 @@ the socket. See
   cursor (`output_at` is `null`), so a wait there reads from its call and can
   miss a fast command's output: wait first, as before.
 - A wait from a cursor strips the kept output as the pane's whole output
-  before it would, except where keeping began on the pane and where a respawn
-  started its program: there it starts afresh, as a wait without `after` does
-  at its call, so the rest of an escape sequence the pane was inside then is
-  read as text.
+  before it would, except where keeping began on the pane: there it starts
+  afresh, as a wait without `after` does at its call, so the rest of an
+  escape sequence the pane was inside then is read as text. (A respawn starts
+  it afresh too, as the new program's screen does.)
 - A prompt is asked on one client and is not moved when that client leaves.
 - A prompt waiting behind a message box that stays until a key
   (`display-time = 0`) is not timed until the message closes, so a capture

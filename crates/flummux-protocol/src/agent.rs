@@ -605,9 +605,9 @@ pub enum AgentReply {
         /// pane outright (`pane.read` denied, or asking the user first).
         output_at: Option<u64>,
     },
-    /// An [`AgentRequest::SendKeys`] queued its keys when the pane's output
-    /// cursor was `output_at`: the count of the bytes the pane had printed
-    /// since it was created.
+    /// An [`AgentRequest::SendKeys`] queued its keys. `output_at` is the
+    /// pane's output cursor then (the count of the bytes the pane had
+    /// printed since it was created), where the agent may read the pane.
     Typed {
         /// The pane's output cursor once the keys were queued; `None` when
         /// the agent may not read the pane outright (`pane.read` denied, or

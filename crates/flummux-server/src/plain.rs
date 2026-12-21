@@ -67,8 +67,7 @@ impl Plain {
         self.strip(bytes, out);
     }
 
-    /// Strips `bytes` only to keep its place, keeping no text and
-    /// allocating nothing.
+    /// Strips `bytes` only to keep its place, building no text.
     pub(crate) fn pass(&mut self, bytes: &[u8]) {
         self.strip(bytes, &mut Discard);
     }

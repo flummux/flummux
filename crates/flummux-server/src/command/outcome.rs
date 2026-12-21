@@ -44,8 +44,8 @@ pub enum Outcome {
     Detached,
     /// A client's size was recorded.
     Resized,
-    /// Input was queued for the pane, whose output cursor was then
-    /// `output_at`.
+    /// Input was queued for the pane; `output_at` is its output cursor then,
+    /// where the actor may read the pane.
     InputSent {
         /// The pane's output cursor once the input was queued; `None` when
         /// the actor, an agent, may not read the pane outright.
