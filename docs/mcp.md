@@ -140,7 +140,7 @@ Pass it to `wait-for-output` as `after` to read what the keys made the pane
 print, even before the wait started, from the latest 64 KiB the server keeps.
 It is `null` where the agent may not read the pane outright (`pane.read` is
 denied there, or asks you first), so an agent allowed only to type into a pane
-is not told how much it printed, and that pane keeps nothing.
+is not told how much it printed, and its typing starts no keeping.
 
 ### Paste buffers
 
