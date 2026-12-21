@@ -60,6 +60,7 @@ impl Fields for WindowRow {
             Variable::WindowWidth => Some(number(self.size.cols)),
             Variable::WindowHeight => Some(number(self.size.rows)),
             Variable::WindowZoomedFlag => Some(flag(self.zoomed)),
+            Variable::WindowHighlightFlag => Some(flag(self.highlighted)),
             var if is_row_kind(var) => Some(flag(var == Variable::WindowFormat)),
             _ => self.session.value(var),
         }
@@ -68,7 +69,7 @@ impl Fields for WindowRow {
 
 impl WindowRow {
     /// The window's flags: `*` if active, else `-` if the session's last
-    /// window, then `Z` if zoomed.
+    /// window, then `^` if flagged for a highlight, then `Z` if zoomed.
     fn flags(&self) -> String {
         let mark = if self.active {
             "*"
@@ -77,8 +78,9 @@ impl WindowRow {
         } else {
             ""
         };
+        let highlight = if self.highlighted { "^" } else { "" };
         let zoom = if self.zoomed { "Z" } else { "" };
-        format!("{mark}{zoom}")
+        format!("{mark}{highlight}{zoom}")
     }
 }
 

@@ -1,7 +1,9 @@
 //! Border styles for highlighted panes, including the pulse.
 
+use flummux_config::{DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, RippleDirection};
 use flummux_protocol::{Attrs, Color};
 
+use super::ripple::Ripple;
 use super::style::BorderStyle;
 
 /// Which pulse effects are on and what colour a highlight is.
@@ -13,7 +15,12 @@ pub(crate) struct PulseOptions {
     pub(crate) brightness: bool,
     /// The highlight colour.
     pub(crate) highlight: Color,
+    /// How a requested highlight ripples from its pane's edge, when it does.
+    pub(crate) ripple: Option<Ripple>,
 }
+
+/// The default `highlight-pane-colour`, magenta.
+pub(super) const HIGHLIGHT_PANE_COLOUR: Color = Color::Indexed(5);
 
 impl Default for PulseOptions {
     fn default() -> Self {
@@ -21,6 +28,12 @@ impl Default for PulseOptions {
             colour: true,
             brightness: true,
             highlight: Color::Indexed(3),
+            ripple: Some(Ripple {
+                depth: DEFAULT_RIPPLE_DEPTH,
+                width: DEFAULT_RIPPLE_WIDTH,
+                colour: HIGHLIGHT_PANE_COLOUR,
+                direction: RippleDirection::default(),
+            }),
         }
     }
 }
@@ -48,6 +61,15 @@ impl Pulse {
     /// activity pulse or an agent's steady mark, perhaps under a request.
     pub(crate) fn marks_pane(self) -> bool {
         self.cue != Cue::Request
+    }
+
+    /// The ripple to draw from its pane's edge now, in its direction: only a
+    /// requested highlight's, and only while it still pulses.
+    pub(crate) fn ripple(self) -> Option<Ripple> {
+        let requested = matches!(self.cue, Cue::Request | Cue::RequestOverMark);
+        self.options
+            .ripple
+            .filter(|_| requested && self.age < self.length)
     }
 }
 
@@ -117,20 +139,30 @@ fn border_style(options: PulseOptions, base: BorderStyle, age: u64, length: u64)
 
 /// The colour `distance` ticks from the highlight end of the wave.
 fn pulse_colour(base: Color, highlight: Color, distance: u64, first_half: bool) -> Color {
-    match (base, highlight) {
-        (Color::Rgb(br, bg, bb), Color::Rgb(hr, hg, hb)) => {
-            let mix = |from: u8, to: u8| {
-                let delta = (i64::from(to) - i64::from(from))
-                    * i64::try_from(distance).unwrap_or(0)
-                    / i64::try_from(HALF_PERIOD).unwrap_or(1);
-                let mixed = i64::from(from) + delta;
-                u8::try_from(mixed.clamp(0, 255)).unwrap_or(to)
-            };
-            Color::Rgb(mix(hr, br), mix(hg, bg), mix(hb, bb))
-        }
-        _ if first_half => highlight,
-        _ => base,
+    match mix(highlight, base, distance, HALF_PERIOD) {
+        Some(mixed) => mixed,
+        None if first_half => highlight,
+        None => base,
     }
+}
+
+/// The colour `num / den` of the way from `from` to `to`, or `None` unless
+/// both are RGB. A fraction above one counts as one.
+pub(super) fn mix(from: Color, to: Color, num: u64, den: u64) -> Option<Color> {
+    let (Color::Rgb(fr, fg, fb), Color::Rgb(tr, tg, tb)) = (from, to) else {
+        return None;
+    };
+    let den = i128::from(den.max(1));
+    let num = i128::from(num).min(den);
+    let channel = |from: u8, to: u8| {
+        let mixed = i128::from(from) + (i128::from(to) - i128::from(from)) * num / den;
+        u8::try_from(mixed).unwrap_or(to)
+    };
+    Some(Color::Rgb(
+        channel(fr, tr),
+        channel(fg, tg),
+        channel(fb, tb),
+    ))
 }
 
 #[cfg(test)]

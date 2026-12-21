@@ -269,7 +269,12 @@ pane-highlight-pulse = []
 
 `pane-highlight-pulse` lists the effects of the pulse that marks a pane an
 agent created or is typing into. An empty list keeps the border steady instead
-of pulsing. The other values are `"colour"` and `"brightness"`.
+of pulsing. The values are `"colour"`, `"brightness"` and `"ripple"`, all
+three by default. `"ripple"` sends a wave in from the edge of a pane
+`highlight-pane` pulses, across its cells by default; `highlight-ripple-depth` and
+`highlight-ripple-width` set how far it goes and how wide it is.
+`highlight-ripple-direction = "out"` sends the wave out across the panes
+around it instead, and `"both"` sends one each way; the default is `"in"`.
 `pane-highlight-pulse = []` also keeps `highlight-pane` steady.
 `pane-border-lines` can also be `single`, `heavy` or `simple` (plain ASCII, for
 terminals without line-drawing characters).

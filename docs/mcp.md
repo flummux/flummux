@@ -46,14 +46,18 @@ otherwise. Standard output carries only MCP.
 
 To see what the agent does, attach to the same server: `flummux attach`, with
 the same `-L` name if you gave one. A pane an agent created has a highlight
-border, and a pane an agent types into pulses for 3 seconds. An agent's `highlight-pane` pulses a pane in
-`highlight-pane-colour`, which typing never uses, so you can tell a request to
-look from an agent typing. The server logs
-at least one line in its log file for every command an agent runs, with the
-agent, its label, the kind, the target and whether it was allowed, denied or
-failed. A command that needs your confirmation logs "needs confirmation" when
-it asks, a "confirmation ended" line saying how it was answered and, if you
-allowed it, "allowed" when it runs.
+border, and a pane an agent types into pulses for 3 seconds. An agent's
+`highlight-pane` pulses a pane's border and ripples from its edge, inward
+across its cells by default, or outward across its neighbours' cells or both
+if `highlight-ripple-direction` says so, in `highlight-pane-colour`, which
+typing never uses, so you can tell a request to look from an agent typing. If
+the pane's window is not its session's active window, the status bar flags
+that window with `^` until a client shows it. The server logs at least one
+line in its log file for every command an agent runs, with the agent, its
+label, the kind, the target and whether it was allowed, denied or failed. A
+command that needs your confirmation logs "needs confirmation" when it asks, a
+"confirmation ended" line saying how it was answered and, if you allowed it,
+"allowed" when it runs.
 
 ## Targets and FLUMMUX_PANE
 

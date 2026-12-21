@@ -1351,11 +1351,20 @@ killing a session.
   covers no more for it.
 - An agent may start at most 5 `pane.highlight` highlights in any 60 s, beside
   `pane-limit`, refused before any prompt whatever the lists say.
-- **Why `pane.highlight` is shaped as it is.** It is an own-panes kind
-  because on a person's pane, drawing their eye is a kind of message on their
-  screen, which is theirs to grant, while on the agent's own pane it can
-  already pulse the border by typing. It is not `client.message`, which
-  targets a client, not a pane, and is not harmless on the agent's own pane.
+- **Why `pane.highlight` is shaped as it is.** A highlight pulses the pane's
+  border, ripples from its edge (inward across its cells by default, so a lone
+  or zoomed pane, which has no border, still shows it), and flags a window
+  other than its session's active one with `^` in the status bar until a
+  client shows it, since a pulse nobody sees draws no eye. The ripple only
+  ever tints cells' background: by default only the pane's own cells, and the
+  cells of the panes around it only when the person opts in with
+  `highlight-ripple-direction`, never over a border. Only a requested
+  highlight ripples: an agent's typing pulse stays on the border. It is an
+  own-panes kind because on a person's pane, drawing their eye is a kind of
+  message on their screen, which is theirs to grant, while on the agent's own
+  pane it can already pulse the border by typing. It is not `client.message`,
+  which targets a client, not a pane, and is not harmless on the agent's own
+  pane.
   The duration is 100 ms to 10 s (long enough to find a pane), and every
   request runs at least two ticks, because a tick already queued when it
   arrives can use one up before the first frame. It also ends by the clock,
@@ -1367,9 +1376,10 @@ killing a session.
   typing pulse does, because extending would let repeated calls build an
   arbitrarily long highlight. The caller never picks the effects:
   `pane-highlight-pulse = []` is the person's protection against flashing and
-  must hold for every pulse. A highlight never moves focus, otherwise it
-  would be a way round `pane.focus` and `window.focus`. The default duration
-  and the range check live in the state, so every front end gets the same.
+  must hold for every pulse, the ripple included. A highlight never moves
+  focus, otherwise it would be a way round `pane.focus` and `window.focus`.
+  The default duration and the range check live in the state, so every front
+  end gets the same.
 - `[agents] pane-limit` caps the panes one agent owns at once, counting a
   pane from the moment it is created, before its process has started,
   whatever the lists say. An agent is one bridge connection, so each

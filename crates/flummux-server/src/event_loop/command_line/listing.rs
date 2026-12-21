@@ -178,6 +178,7 @@ mod tests {
             active: true,
             last: false,
             zoomed: false,
+            highlighted: false,
             panes: 1,
             size: Size::new(80, 24),
         }

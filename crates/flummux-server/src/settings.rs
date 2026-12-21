@@ -12,7 +12,7 @@ use crate::bindings::KeyTable;
 use crate::format::{Format, Scope, UserOptions, Variable};
 use crate::layout::MainPane;
 use crate::policy::Policy;
-use crate::render::{Look, parse_colour};
+use crate::render::{Look, MAX_RIPPLE_DEPTH, parse_colour};
 
 mod size;
 
@@ -231,7 +231,7 @@ impl ServerConfig {
             .with_mouse(options.mouse)
             .with_focus_events(options.focus_events),
             policy: Policy::from_config(&config.agents)?,
-            look: Look::from_options(options)?,
+            look: look(options)?,
             windows: WindowOptions {
                 base_index: options.base_index,
                 renumber: options.renumber_windows,
@@ -333,6 +333,25 @@ fn binding_error(error: ConfigError) -> SettingsError {
             message: other.to_string(),
         },
     }
+}
+
+/// How borders and highlights look, with the ripple's depth and width
+/// checked.
+fn look(options: &flummux_config::Options) -> Result<Look, SettingsError> {
+    let depth = options.highlight_ripple_depth;
+    if !(1..=MAX_RIPPLE_DEPTH).contains(&depth) {
+        return Err(SettingsError::option(
+            "highlight-ripple-depth",
+            format!("must be from 1 to {MAX_RIPPLE_DEPTH}"),
+        ));
+    }
+    if !(1..=depth).contains(&options.highlight_ripple_width) {
+        return Err(SettingsError::option(
+            "highlight-ripple-width",
+            format!("must be from 1 to highlight-ripple-depth ({depth})"),
+        ));
+    }
+    Look::from_options(options)
 }
 
 /// How paste buffers are kept, with `buffer-limit` checked.
@@ -477,7 +496,9 @@ fn main_pane(options: &flummux_config::Options) -> Result<MainPane, SettingsErro
 
 #[cfg(test)]
 mod tests {
-    use flummux_config::{Config, ConfigSource, ModeKeys, Options, PulseEffect, SetClipboard};
+    use flummux_config::{
+        Config, ConfigSource, ModeKeys, Options, PulseEffect, RippleDirection, SetClipboard,
+    };
     use flummux_protocol::Color;
 
     use std::time::Duration;
@@ -625,6 +646,54 @@ mod tests {
         );
         let pulse = config.look.pulse;
         assert!(!pulse.colour && pulse.brightness);
+    }
+
+    #[test]
+    fn ripple_options_default_and_range() {
+        let ripple = |edit: Edit| {
+            resolve_with(edit).map(|config| {
+                let ripple = config.look.pulse.ripple;
+                ripple.map(|ripple| (ripple.depth, ripple.width, ripple.colour))
+            })
+        };
+        assert_eq!(ripple(|_| ()), Ok(Some((4, 2, Color::Indexed(5)))));
+        assert_eq!(ripple(|o| o.pane_highlight_pulse.clear()), Ok(None));
+        let widest = |o: &mut Options| {
+            o.highlight_ripple_depth = 10;
+            o.highlight_ripple_width = 10;
+        };
+        assert_eq!(ripple(widest), Ok(Some((10, 10, Color::Indexed(5)))));
+        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
+        let depth = Err("[options] highlight-ripple-depth".to_owned());
+        let width = Err("[options] highlight-ripple-width".to_owned());
+        assert_eq!(at(|o| o.highlight_ripple_depth = 0).map(drop), depth);
+        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
+        assert_eq!(at(|o| o.highlight_ripple_width = 0).map(drop), width);
+        assert_eq!(at(|o| o.highlight_ripple_width = 5).map(drop), width);
+        let narrow = |o: &mut Options| {
+            o.highlight_ripple_depth = 1;
+            o.highlight_ripple_width = 2;
+        };
+        assert_eq!(at(narrow).map(drop), width);
+    }
+
+    #[test]
+    fn ripple_depth_stops_at_one_pulse_period() {
+        let at = |edit: Edit| resolve_with(edit).map_err(|err| err.at);
+        let depth = Err("[options] highlight-ripple-depth".to_owned());
+        assert_eq!(at(|o| o.highlight_ripple_depth = 11).map(drop), depth);
+    }
+
+    #[test]
+    fn ripple_direction_reaches_the_look() {
+        let direction = |edit: Edit| {
+            resolve_with(edit).map(|config| config.look.pulse.ripple.map(|r| r.direction))
+        };
+        assert_eq!(direction(|_| ()), Ok(Some(RippleDirection::In)));
+        let out = |o: &mut Options| o.highlight_ripple_direction = RippleDirection::Out;
+        assert_eq!(direction(out), Ok(Some(RippleDirection::Out)));
+        let both = |o: &mut Options| o.highlight_ripple_direction = RippleDirection::Both;
+        assert_eq!(direction(both), Ok(Some(RippleDirection::Both)));
     }
 
     #[test]

@@ -51,6 +51,10 @@ pub struct SessionRow {
 
 /// One window, as a listing describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact a format variable reads on its own"
+)]
 pub struct WindowRow {
     /// The session the window belongs to.
     pub session: SessionRow,
@@ -66,6 +70,9 @@ pub struct WindowRow {
     pub last: bool,
     /// Whether one pane of the window is zoomed.
     pub zoomed: bool,
+    /// Whether the window is flagged for a highlight not yet seen: never
+    /// for the session's active window.
+    pub highlighted: bool,
     /// How many panes the window has.
     pub panes: usize,
     /// The window's layout size.

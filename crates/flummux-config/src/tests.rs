@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::load::read_regular_file;
 use crate::{
     Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigSource, InputMode, ModeKeys,
-    Options, PulseEffect, RemainOnExit, SetClipboard, Status, StatusPosition, Table, load, locate,
-    parse,
+    Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status, StatusPosition,
+    Table, load, locate, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
 
@@ -36,9 +36,57 @@ fn empty_file_is_the_defaults() {
     assert_eq!(config.options.pane_border_lines, BorderLines::Single);
     assert_eq!(
         config.options.pane_highlight_pulse,
-        [PulseEffect::Colour, PulseEffect::Brightness]
+        [
+            PulseEffect::Colour,
+            PulseEffect::Brightness,
+            PulseEffect::Ripple
+        ]
     );
     assert_eq!(config.options.highlight_pane_colour, "magenta");
+}
+
+#[test]
+fn ripple_is_a_pulse_effect() {
+    let o = parse("[options]\npane-highlight-pulse = [\"ripple\"]")
+        .expect("parses")
+        .options;
+    assert_eq!(o.pane_highlight_pulse, [PulseEffect::Ripple]);
+    let err = parse("[options]\npane-highlight-pulse = [\"ripples\"]").expect_err("rejected");
+    assert!(err.to_string().contains("ripple"), "{err}");
+}
+
+#[test]
+fn ripple_options_default_and_parse() {
+    let d = Config::default().options;
+    assert_eq!((d.highlight_ripple_depth, d.highlight_ripple_width), (4, 2));
+    let o = parse("[options]\nhighlight-ripple-depth = 9\nhighlight-ripple-width = 3")
+        .expect("parses")
+        .options;
+    assert_eq!((o.highlight_ripple_depth, o.highlight_ripple_width), (9, 3));
+    assert!(parse("[options]\nhighlight-ripple-depth = -1").is_err());
+}
+
+#[test]
+fn ripple_direction_parses() {
+    let d = Config::default().options;
+    assert_eq!(d.highlight_ripple_direction, RippleDirection::In);
+    for (value, want) in [
+        ("in", RippleDirection::In),
+        ("out", RippleDirection::Out),
+        ("both", RippleDirection::Both),
+    ] {
+        let o = parse(&format!(
+            "[options]\nhighlight-ripple-direction = \"{value}\""
+        ))
+        .expect("parses")
+        .options;
+        assert_eq!(o.highlight_ripple_direction, want, "{value}");
+    }
+    let err = parse("[options]\nhighlight-ripple-direction = \"sideways\"").expect_err("rejected");
+    let ConfigError::Syntax(message) = err else {
+        panic!("expected Syntax, got {err:?}");
+    };
+    assert!(message.contains("highlight-ripple-direction"), "{message}");
 }
 
 #[test]
@@ -232,7 +280,7 @@ fn status_options_have_tmux_defaults() {
         "#{?pane_title,\"#{=21:pane_title}\" ,}%H:%M %d-%b-%y"
     );
     assert_eq!(options.status_right_length, 40);
-    let window = "#I:#W#{?window_flags,#{window_flags}, }";
+    let window = "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
     assert_eq!(options.window_status_format, window);
     assert_eq!(options.window_status_current_format, window);
     assert_eq!(options.window_status_separator, " ");

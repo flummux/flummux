@@ -61,8 +61,11 @@ pane-border-style = "default"
 pane-active-border-style = "fg=green"
 pane-border-lines = "single"         # single | double | heavy | simple
 pane-highlight-colour = "yellow"     # marks panes an agent created or is typing into
-pane-highlight-pulse = ["colour", "brightness"]
+pane-highlight-pulse = ["colour", "brightness", "ripple"]
 highlight-pane-colour = "magenta"    # highlight-pane's pulse
+highlight-ripple-depth = 4           # rings highlight-pane's ripple travels, 1 to 10
+highlight-ripple-width = 2           # rings it tints at once, 1 to highlight-ripple-depth
+highlight-ripple-direction = "in"    # in | out | both: across the pane, its neighbours, or both
 set-clipboard = "external"           # on | external | off: who sets the host clipboard
 buffer-limit = 50                    # automatic paste buffers kept
 main-pane-width = 80                 # columns of the main pane in main-vertical layouts
@@ -92,8 +95,8 @@ status-left = "[#S] "
 status-left-length = 10
 status-right = '#{?pane_title,"#{=21:pane_title}" ,}%H:%M %d-%b-%y'
 status-right-length = 40
-window-status-format = "#I:#W#{?window_flags,#{window_flags}, }"
-window-status-current-format = "#I:#W#{?window_flags,#{window_flags}, }"
+window-status-format = "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"
+window-status-current-format = "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }"
 window-status-separator = " "
 wrap-search = true                   # a copy-mode search goes on from the other end
 copy-mode-match-style = "bg=cyan,fg=black"            # search matches in copy mode
@@ -457,7 +460,7 @@ a command line:
 | `break-pane [-d]` (`breakp`) | Move the active pane into a new window and select it; `-d` leaves the selection alone. Unbound by default |
 | `join-pane [-d] [-h\|-v] [-s PANE] [-t PANE]` (`joinp`), `move-pane` (`movep`) | Move the pane `-s` names beside the pane `-t` names (each a pane target, see [Targets](#targets); each defaults to the active pane), splitting that pane: `-v` (the default) puts it below, `-h` to the right. It may come from any window of any session, its own included. A window left with no pane closes, and a session left with no window ends. The moved pane becomes its window's active pane and that window the current one; `-d` leaves the selection alone. `move-pane` is the same command. Unbound by default: `j = "join-pane -h -s :1"` folds window 1's active pane into the current window |
 | `respawn-pane [-k] [-c DIR] [-t PANE] [COMMAND...]` (`respawnp`) | Start a new program in `PANE`, or the active pane, keeping its id, size and place, on a fresh screen. Without `COMMAND` it runs the command the pane last started, a login shell again as a login shell, in the directory it started in; one word runs as `default-shell -c WORD`, several run as they are. `-c DIR` (absolute) sets the working directory. A pane whose program still runs is refused with `pane %N is still running` unless `-k`, which hangs that program up first and starts the new one once it has exited. A program that cannot start leaves the pane dead, with why on its last row, whatever `remain-on-exit` says. From the command line it answers once the program has started. Unbound by default |
-| `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`. A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or content, and prints nothing from the command line. Unbound by default |
+| `highlight-pane [-d DURATION] [-t PANE]` | Pulse the border of `PANE`, or the active pane, for `DURATION` milliseconds (100 to 10000, default 3000) in `highlight-pane-colour`, while a ripple moves from its edge, inward across the pane's cells by default, or outward across its neighbours' cells or both if `highlight-ripple-direction` says so (see `highlight-ripple-depth`). A second one restarts the pulse; the border then returns to what it was. It changes no focus, zoom or text, and prints nothing from the command line. A pane in a window other than its session's active one also flags that window (`window_highlight_flag`, `^` in `window_flags`) until a client shows it; the flag stays with the window when the highlight ends or the pane moves to another window. Unbound by default |
 | `display-message [-p] [-t PANE] TEXT` (`display`) | Show `TEXT`, a [format](#formats) of `PANE` (see [Targets](#targets)) or of the active pane, on the bottom row, in reverse video, for `display-time` ms or until the client types a key (`display-time = 0`: until then). Its `#[STYLE]` runs colour the text after them, and `#[default]` returns to reverse video. Text too wide for the row shows in a box over the panes instead, titled `Message`, without its styles, for `display-time` ms or until a key, and that key does nothing else. Words are joined by single spaces, and the result is read as a format when the command line is: a `#` is written `##`, and a bad format in a binding is a config error. From the command line it shows on a client attached to `PANE`'s session (see "The command line"). `-p` prints the expansion and a newline to the command line instead, escaped as a listing is; it is a read. Bind it with `[bindings]`; no key has it by default |
 | `display-panes` (`displayp`) | Show each visible pane's number over it, the active pane's in `display-panes-active-colour` and the others in `display-panes-colour`, for `display-panes-time` ms or until the client types a key. A single digit typed then selects the pane with that number, even while the active pane is in copy mode: the numbers take the key, and copy mode does not see it. Any key takes the numbers down and does nothing else. From the command line it shows on the client used most recently of those attached to the session, or fails with `no client attached`. Bound to `q` by the `display-panes` action |
 | `if-pane-command PATTERN THEN [ELSE]` | Run the command line `THEN` when the active pane's foreground process name matches the regular expression `PATTERN` (unanchored; `^` and `$` anchor it), else `ELSE` if given. A process whose name cannot be read, or a pane whose process has not started yet, matches nothing. The name is the one the kernel keeps, cut to 15 bytes on Linux and 31 on macOS, so match a longer name by its start (`'^my-long-program'`). Each branch is a command line, so quote it: `if-pane-command '^n?vim$' 'send-keys C-h' 'select-pane -L'`. Agent policy is that of the branch that runs |
@@ -744,10 +747,11 @@ active pane is, such as `work:1.0`.
 | `window_id` | The window's id, `@N` |
 | `window_name` | The window's name: the program its first pane started (`unnamed` if that has no name), then, while `automatic-rename` is on, its active pane's foreground command (made visible, at most 32 characters), until `rename-window` or a program's `ESC k` names it |
 | `window_active` | `1` for the session's active window, else `0` |
-| `window_flags` | `*` for the active window, else `-` for the session's last window, then `Z` if a pane is zoomed |
+| `window_flags` | `*` for the active window, else `-` for the session's last window, then `^` if the window is flagged for a highlight (see `window_highlight_flag`), then `Z` if a pane is zoomed |
 | `window_panes` | How many panes the window has |
 | `window_width`, `window_height` | The window's size in cells |
 | `window_zoomed_flag` | `1` if a pane of the window is zoomed, else `0` |
+| `window_highlight_flag` | `1` if `highlight-pane` highlighted one of the window's panes while the window was not its session's active window, and no client has shown the window since; else `0`, and always `0` for the active window. The default `window-status-format` draws such a window's entry in reverse |
 | `pane_id` | The pane's id, `%N` |
 | `pane_index` | The pane's place in its window's layout order, from `pane-base-index` |
 | `pane_active` | `1` for the window's active pane, else `0` |
@@ -1309,8 +1313,11 @@ for at least 1 ms, as with `mouse`.
 | `pane-border-style`, `pane-active-border-style` | Styles, see below |
 | `pane-border-lines` | `single`, `double`, `heavy` or `simple` |
 | `pane-highlight-colour` | Border colour of a pane an agent created, steady for as long as the pane lives, and of a pane an agent is typing into, for 3 s |
-| `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"` and `"brightness"`; `[]` keeps the border steady instead |
+| `pane-highlight-pulse` | The effects of the pulse those panes start with, a list of `"colour"`, `"brightness"` and `"ripple"` (default all three); `[]` keeps the border steady instead. `"ripple"` applies only to `highlight-pane`: see `highlight-ripple-depth` |
 | `highlight-pane-colour` | The border colour of a pane `highlight-pane` pulses (default `magenta`), a colour as in Styles. The pulse uses the `pane-highlight-pulse` effects. An agent's typing pulse is drawn over it in `pane-highlight-colour` while it runs |
+| `highlight-ripple-depth` | With `"ripple"` in `pane-highlight-pulse`, a pane `highlight-pane` pulses also ripples: once each pulse, for as long as it pulses, a wave in `highlight-pane-colour` moves from the pane's edge, one ring a tick, in the direction `highlight-ripple-direction` sets, and stops this many rings from it, from 1 to 10 (default 4). It changes only the cells' background, never their text, and the inward wave works on a pane with no borders too, such as the only or zoomed pane. An agent's typing pulse never ripples |
+| `highlight-ripple-width` | Rings the ripple tints at once, from 1 to `highlight-ripple-depth` (default 2): the front in `highlight-pane-colour` and a trail fading behind it. Where the pane's background or the colour is not an RGB colour, the front takes the colour and the trail is dimmed instead. A cell on the terminal's default background counts as not RGB, so there the trail shows as dim text |
+| `highlight-ripple-direction` | Which way the ripple moves from the pane's edge (default `"in"`): `"in"` across the pane's own cells, `"out"` across the cells of the panes around it, starting beyond the pane's border and never tinting a border, and `"both"` the two at once, moving apart. Depth and width apply to each direction. Where two panes' waves overlap, both tints apply, in pane order. A pane that fills its window, such as the only or zoomed pane, has nothing around it, so `"out"` shows nothing there. Scroll position markers and floating panes are drawn over the ripple |
 | `set-clipboard` | Who may set the host terminal's clipboard: `"external"` (the default) lets `set-buffer -w` set it, `"on"` lets a program in a pane set it too, with OSC 52, and `"off"` lets nothing set it. See [Paste buffers and the clipboard](#paste-buffers-and-the-clipboard) |
 | `buffer-limit` | Automatic paste buffers kept, from 1 to 1000 (default 50). Adding one past it deletes the oldest. A lower limit after a reload takes effect when the next automatic buffer is added |
 | `main-pane-width`, `main-pane-height` | Columns of the main pane of the `main-vertical` layouts (default 80) and rows of the main pane of the `main-horizontal` layouts (default 24): integers from 1 to 65535, read each time a layout is applied. A string such as tmux's `"60%"` is an error |

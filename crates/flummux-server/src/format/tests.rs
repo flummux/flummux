@@ -24,6 +24,7 @@ pub(super) fn sample() -> PaneRow {
             active: true,
             last: false,
             zoomed: true,
+            highlighted: false,
             panes: 3,
             size: Size { cols: 80, rows: 24 },
         },
@@ -186,6 +187,7 @@ fn every_variable_has_its_value() {
         ("window_width", "80"),
         ("window_height", "24"),
         ("window_zoomed_flag", "1"),
+        ("window_highlight_flag", "0"),
         ("pane_id", "%5"),
         ("pane_index", "1"),
         ("pane_active", "1"),
@@ -324,6 +326,16 @@ fn a_window_that_is_last_and_not_active_is_flagged() {
     let mut row = sample();
     (row.window.active, row.window.last, row.window.zoomed) = (false, true, false);
     assert_eq!(expanded("#{window_flags}", &row), "-");
+}
+
+#[test]
+fn window_flags_order_is_mark_highlight_zoom() {
+    let mut row = sample();
+    let flags = "#{window_flags} #{window_highlight_flag}";
+    (row.window.active, row.window.last, row.window.highlighted) = (false, true, true);
+    assert_eq!(expanded(flags, &row), "-^Z 1");
+    (row.window.last, row.window.zoomed) = (false, false);
+    assert_eq!(expanded(flags, &row), "^ 1");
 }
 
 #[test]

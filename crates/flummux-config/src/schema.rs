@@ -4,6 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+/// The default `highlight-ripple-depth`.
+pub const DEFAULT_RIPPLE_DEPTH: u16 = 4;
+/// The default `highlight-ripple-width`.
+pub const DEFAULT_RIPPLE_WIDTH: u16 = 2;
+
 /// A parsed configuration file laid over the defaults.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -80,6 +85,15 @@ pub struct Options {
     /// Border colour of a pane `highlight-pane` pulses; it uses the effects
     /// of `pane-highlight-pulse`.
     pub highlight_pane_colour: String,
+    /// Rings from a pane's edge the `ripple` effect travels, in or out;
+    /// from 1 to 10.
+    pub highlight_ripple_depth: u16,
+    /// Rings the `ripple` effect tints at once, its front and the trail
+    /// behind it; from 1 to `highlight-ripple-depth`.
+    pub highlight_ripple_width: u16,
+    /// Which way the `ripple` effect moves from a pane's edge: in across
+    /// the pane, out across its neighbours, or both.
+    pub highlight_ripple_direction: RippleDirection,
     /// Who may set the host terminal's clipboard.
     pub set_clipboard: SetClipboard,
     /// Automatic paste buffers kept; from 1 to 1000.
@@ -182,8 +196,15 @@ impl Default for Options {
             pane_active_border_style: "fg=green".into(),
             pane_border_lines: BorderLines::Single,
             pane_highlight_colour: "yellow".into(),
-            pane_highlight_pulse: vec![PulseEffect::Colour, PulseEffect::Brightness],
+            pane_highlight_pulse: vec![
+                PulseEffect::Colour,
+                PulseEffect::Brightness,
+                PulseEffect::Ripple,
+            ],
             highlight_pane_colour: "magenta".into(),
+            highlight_ripple_depth: DEFAULT_RIPPLE_DEPTH,
+            highlight_ripple_width: DEFAULT_RIPPLE_WIDTH,
+            highlight_ripple_direction: RippleDirection::default(),
             set_clipboard: SetClipboard::External,
             buffer_limit: 50,
             automatic_rename: true,
@@ -222,7 +243,8 @@ impl Default for Options {
     }
 }
 
-const WINDOW_STATUS_FORMAT: &str = "#I:#W#{?window_flags,#{window_flags}, }";
+const WINDOW_STATUS_FORMAT: &str =
+    "#{?window_highlight_flag,#[reverse],}#I:#W#{?window_flags,#{window_flags}, }";
 
 /// Whether the status bar is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -325,6 +347,22 @@ pub enum PulseEffect {
     Colour,
     /// Brighten the pane.
     Brightness,
+    /// Ripple a requested highlight from the pane's edge, in the direction
+    /// `highlight-ripple-direction` sets.
+    Ripple,
+}
+
+/// Which way the `ripple` effect moves from a pane's edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RippleDirection {
+    /// Inward, across the pane's own cells.
+    #[default]
+    In,
+    /// Outward, across the cells of the panes around it.
+    Out,
+    /// Inward and outward at once, the two waves moving apart.
+    Both,
 }
 
 /// Who may set the host terminal's clipboard, with OSC 52.
