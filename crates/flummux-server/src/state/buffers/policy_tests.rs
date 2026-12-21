@@ -5,7 +5,7 @@
 use flummux_config::InputMode;
 
 use super::super::harness::{
-    Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, drain, human,
+    Harness, INPUT_BACKLOG, Policy, agent, asked, denied_kind, denying_pane_read, drain, human,
 };
 use super::tests::{
     agent_pane_under, bracketed, clipboards, copied, list, names, paste, requesting_buffer_read,
@@ -221,12 +221,7 @@ fn agent_paste_without_any_buffer_needs_only_input() {
 
 #[test]
 fn an_agents_paste_gets_no_cursor_where_reading_is_denied() {
-    let mut h = with_agent_pane();
-    h.state.config.policy = Policy::from_config(&flummux_config::Agents {
-        deny: vec!["pane.read".into()],
-        ..flummux_config::Agents::default()
-    })
-    .unwrap();
+    let mut h = agent_pane_under(denying_pane_read());
     assert_eq!(
         h.run(agent(1), paste(1, None, true)).ok(),
         Some(Outcome::Pasted {
@@ -242,8 +237,7 @@ fn an_agents_paste_gets_no_cursor_where_reading_is_denied() {
             output_at: None
         })
     );
-    assert_eq!(h.typed(1), [b"x".to_vec()]);
-    assert!(!h.pane(1).output.is_kept());
+    h.assert_typed_unkept(1, b"x");
 }
 
 #[test]

@@ -206,7 +206,8 @@ mod tests {
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, denied_kind, drain, human, new_window, split, type_bytes, type_into,
+        agent, denied_kind, denying_pane_read, drain, human, new_window, split, type_bytes,
+        type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
@@ -270,17 +271,12 @@ mod tests {
     fn an_agent_denied_reading_its_own_pane_types_without_a_cursor() {
         let mut h = Harness::with_session();
         assert_eq!(h.agent_split(1, 0), P1);
-        h.state.config.policy = Policy::from_config(&flummux_config::Agents {
-            deny: vec!["pane.read".into()],
-            ..flummux_config::Agents::default()
-        })
-        .unwrap();
+        h.state.config.policy = denying_pane_read();
         assert_eq!(
             h.run(agent(1), type_into(1)).ok(),
             Some(Outcome::InputSent { output_at: None })
         );
-        assert_eq!(h.typed(1), [b"x".to_vec()]);
-        assert!(!h.pane(1).output.is_kept());
+        h.assert_typed_unkept(1, b"x");
     }
 
     #[test]

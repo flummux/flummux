@@ -241,6 +241,18 @@ mod tests {
         text
     }
 
+    /// Kept output fed `old`, then a respawn that drops nothing, then `new`.
+    fn restarted_between(old: &[u8], new: &[&[u8]]) -> RecentOutput {
+        let mut out = RecentOutput::default();
+        out.keep();
+        out.push(old);
+        out.restart(0);
+        for bytes in new {
+            out.push(bytes);
+        }
+        out
+    }
+
     /// Kept output whose oldest kept byte is inside an OSC whose introducer
     /// was evicted.
     fn in_an_evicted_string() -> RecentOutput {
@@ -464,22 +476,13 @@ mod tests {
 
     #[test]
     fn an_eviction_across_a_restart_strips_from_the_mark_on() {
-        let mut out = RecentOutput::default();
-        out.keep();
-        out.push(b"ab");
-        out.restart(0);
-        out.push(b"\x1b]0;");
-        out.push(&vec![b'x'; RECENT_OUTPUT - 2]);
+        let out = restarted_between(b"ab", &[b"\x1b]0;", &vec![b'x'; RECENT_OUTPUT - 2]]);
         assert_eq!(read(&out, out.end(), b"READY\x07ok"), "ok");
     }
 
     #[test]
     fn the_stripper_starts_afresh_where_an_evicted_restart_was() {
-        let mut out = RecentOutput::default();
-        out.keep();
-        out.push(b"\x1b]0;");
-        out.restart(0);
-        out.push(&vec![b'y'; RECENT_OUTPUT + 2]);
+        let out = restarted_between(b"\x1b]0;", &[&vec![b'y'; RECENT_OUTPUT + 2]]);
         assert_eq!(read(&out, out.end(), b"ok"), "ok");
     }
 

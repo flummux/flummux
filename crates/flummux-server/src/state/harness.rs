@@ -473,6 +473,14 @@ impl Harness {
             .collect()
     }
 
+    /// Asserts that `bytes` alone were typed into `%n` since the last look,
+    /// and that `%n` keeps none of its output: no agent was handed a cursor
+    /// on it.
+    pub(super) fn assert_typed_unkept(&self, n: u32, bytes: &[u8]) {
+        assert_eq!(self.typed(n), [bytes.to_vec()]);
+        assert!(!self.pane(n).output.is_kept());
+    }
+
     /// Checks that `%0` exiting frees whatever writes it had queued.
     pub(super) fn assert_exit_frees_queued_writes(&mut self) {
         let mut pane = self.receivers.lock().unwrap().remove(&P0).unwrap();
@@ -939,6 +947,12 @@ pub(super) fn set_option(session: u32, name: &str, value: Option<&str>) -> Comma
 /// Types `x` into `%pane`.
 pub(super) fn type_into(pane: u32) -> Command {
     type_bytes_into(pane, b"x")
+}
+
+/// The default policy with `pane.read` in `[agents] deny`: agents may still
+/// type into their own panes, but not read them.
+pub(super) fn denying_pane_read() -> Policy {
+    config_from("[agents]\ndeny = [\"pane.read\"]\n").policy
 }
 
 /// Typing `bytes` into `%0`, as a person types (`typed`).
