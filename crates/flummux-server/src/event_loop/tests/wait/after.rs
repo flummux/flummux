@@ -158,22 +158,11 @@ fn a_cursor_inside_the_backlog_reads_from_it() {
         n - 1,
     ));
     w.hold(after(wait(2, Some(P1), Some("c"), None, false, LONG), m));
-    w.wire
-        .state
-        .pane_read(PaneId(P1), b"c".to_vec(), NextRead::new().0);
-    while w.wire.state.has_backlog() {
-        w.wire.state.take_turn();
-    }
-    w.wire.search();
-    let told = w.wire.queued(AGENT);
-    for answer in [
+    w.read_in_turns(P1, b"c");
+    w.ends_in_any_order(&[
         waited(1, WaitEnd::Pattern, "bc", false),
         waited(2, WaitEnd::Pattern, "abc", false),
-    ] {
-        assert!(told.contains(&answer), "{answer:?} in {told:?}");
-    }
-    assert_eq!(told.len(), 2, "each once: {told:?}");
-    w.wire.settled();
+    ]);
 }
 
 #[test]
@@ -261,15 +250,10 @@ fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string()
     w.hold(after(wait_ok(1, P1), after_respawn));
     w.hold(after(wait_ok(2, P1), before));
     w.print(P1, b"ok");
-    let told = w.wire.queued(AGENT);
-    for answer in [
+    w.ends_in_any_order(&[
         waited(1, WaitEnd::Pattern, "ok", false),
         waited(2, WaitEnd::Pattern, "oldok", false),
-    ] {
-        assert!(told.contains(&answer), "{answer:?} in {told:?}");
-    }
-    assert_eq!(told.len(), 2, "each once: {told:?}");
-    w.wire.settled();
+    ]);
 }
 
 #[test]

@@ -110,6 +110,25 @@ impl Watch {
         self.wire.state.pane_output(PaneId(pane), bytes);
     }
 
+    /// Has `pane` read `bytes` as one read, fed in turns, then feeds every
+    /// turn as [`Watch::feed_turns`] does.
+    fn read_in_turns(&mut self, pane: u32, bytes: &[u8]) {
+        let next = NextRead::new().0;
+        self.wire
+            .state
+            .pane_read(PaneId(pane), bytes.to_vec(), next);
+        self.feed_turns();
+    }
+
+    /// Feeds every pane's backlog turn by turn until none is left, then lets
+    /// the waits' matchers search what was fed.
+    fn feed_turns(&mut self) {
+        while self.wire.state.has_backlog() {
+            self.wire.state.take_turn();
+        }
+        self.wire.search();
+    }
+
     /// Moves the clock on `ms` milliseconds and lets the state act on what
     /// is due.
     fn due(&mut self, ms: u64) {
@@ -163,6 +182,17 @@ impl Watch {
     /// reply is held any more.
     fn ends(&mut self, told: &[ServerMessage]) {
         assert_eq!(self.wire.queued(AGENT), told);
+        self.wire.settled();
+    }
+
+    /// Asserts that agent 0 was told each of `told` once, in any order, and
+    /// nothing else, and that no reply is held any more.
+    fn ends_in_any_order(&mut self, told: &[ServerMessage]) {
+        let queued = self.wire.queued(AGENT);
+        for answer in told {
+            assert!(queued.contains(answer), "{answer:?} in {queued:?}");
+        }
+        assert_eq!(queued.len(), told.len(), "each once: {queued:?}");
         self.wire.settled();
     }
 
@@ -413,10 +443,7 @@ fn waiting_behind_a_read() -> Watch {
 #[test]
 fn output_read_before_the_call_is_not_what_a_wait_sees() {
     let mut w = waiting_behind_a_read();
-    while w.wire.state.has_backlog() {
-        w.wire.state.take_turn();
-    }
-    w.wire.search();
+    w.feed_turns();
     w.still_held("the ok was printed before the call");
     w.due(LONG.into());
     w.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
@@ -425,13 +452,7 @@ fn output_read_before_the_call_is_not_what_a_wait_sees() {
 #[test]
 fn output_read_after_the_call_behind_a_backlog_is_seen() {
     let mut w = waiting_behind_a_read();
-    w.wire
-        .state
-        .pane_read(PaneId(P1), b"\x1b[1mok".to_vec(), NextRead::new().0);
-    while w.wire.state.has_backlog() {
-        w.wire.state.take_turn();
-    }
-    w.wire.search();
+    w.read_in_turns(P1, b"\x1b[1mok");
     w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
 }
 
@@ -550,13 +571,10 @@ fn two_waits_on_one_pane_are_both_answered() {
     w.hold(wait_ok(1, P1));
     w.hold(wait_ok(2, P1));
     w.print(P1, b"ok");
-    let told = w.wire.queued(AGENT);
-    for id in [1, 2] {
-        let answer = waited(id, WaitEnd::Pattern, "ok", false);
-        assert!(told.contains(&answer), "wait {id} is answered: {told:?}");
-    }
-    assert_eq!(told.len(), 2, "each once: {told:?}");
-    w.wire.settled();
+    w.ends_in_any_order(&[
+        waited(1, WaitEnd::Pattern, "ok", false),
+        waited(2, WaitEnd::Pattern, "ok", false),
+    ]);
 }
 
 #[test]
