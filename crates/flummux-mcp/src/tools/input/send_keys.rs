@@ -53,7 +53,9 @@ target_tool!(
             may type only into panes it created, and a refusal names the setting. ",
         missing_target!(pane),
         "The list is typed whole or not at all: a pane whose input is backed up is busy and \
-            nothing is typed, and the call can be retried. Returns {}.",
+            nothing is typed, and the call can be retried. Returns {\"output_at\": N}: the pane's \
+            output cursor when the keys were queued. Pass it to wait-for-output as after to \
+            read what they made the pane print, however late the wait starts.",
     ),
     reply: ReplyKind::Typed,
     hints: Hints::DESTROYS,
@@ -155,7 +157,13 @@ mod tests {
         }
 
         let description = tool.description.as_deref().unwrap();
-        for part in ["own-panes", "control characters", "bracketed paste"] {
+        for part in [
+            "own-panes",
+            "control characters",
+            "bracketed paste",
+            "{\"output_at\": N}",
+            "wait-for-output as after",
+        ] {
             assert!(description.contains(part), "{description}");
         }
     }

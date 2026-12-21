@@ -51,11 +51,14 @@ target_tool!(
         "Reading the buffer is kind buffer.read, and deleting it after (delete) kind \
             buffer.write: both allowed on buffers this agent wrote, denied on others by default. \
             The paste is typed whole or not at all: a pane whose input is backed up is busy and \
-            nothing is typed. Returns {\"typed\": true} once the paste is queued for the pane, \
-            and {\"typed\": false} when there was no buffer to paste, or nothing was left of its \
-            text once its linefeeds were replaced and, in a bracketed paste, its paste markers \
-            removed: nothing was typed, no bracket markers either, and the buffer is kept even \
-            with delete.",
+            nothing is typed. Returns {\"typed\": true, \"output_at\": N} once the paste is \
+            queued for the pane, and {\"typed\": false, \"output_at\": N} when there was no \
+            buffer to paste, or nothing was left of its text once its linefeeds were replaced \
+            and, in a bracketed paste, its paste markers removed: nothing was typed, no bracket \
+            markers either, and the buffer is kept even with delete. output_at is the pane's \
+            output cursor when the paste was queued, or at the call when nothing was typed: \
+            pass it to wait-for-output as after to read what the paste made the pane print, \
+            however late the wait starts.",
     ),
     reply: ReplyKind::Pasted,
     hints: Hints::DESTROYS,
@@ -131,7 +134,13 @@ mod tests {
             );
         }
         let description = PasteBuffer::DESCRIPTION;
-        for part in ["own-panes", "buffer.read", "bracketed paste"] {
+        for part in [
+            "own-panes",
+            "buffer.read",
+            "bracketed paste",
+            "\"output_at\": N",
+            "wait-for-output as after",
+        ] {
             assert!(description.contains(part), "{description}");
         }
     }

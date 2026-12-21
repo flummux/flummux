@@ -15,8 +15,8 @@ pub(crate) struct Params {
     /// agent runs in.
     target: Option<String>,
     /// A regular expression in `regex-lite` syntax, at most 1,024 bytes,
-    /// matched against what the pane prints from the call on. It is the Rust
-    /// `regex` crate's syntax with ASCII-only `\d`, `\s` and `\w`, no
+    /// matched against what the pane prints from the call on, or from `after`
+    /// when it is given. It is the Rust `regex` crate's syntax with ASCII-only `\d`, `\s` and `\w`, no
     /// `\p{...}` classes, case-insensitive matching for ASCII only, and no
     /// class intersection (`&&`), difference (`--`) or symmetric difference
     /// (`~~`).
@@ -32,6 +32,12 @@ pub(crate) struct Params {
     /// command run there exits.
     #[serde(default)]
     until_exit: bool,
+    /// An output cursor: the `output_at` that `send-keys` or `paste-buffer`
+    /// returned for this pane. The wait then reads what the pane printed from
+    /// that point on, including what it printed before this call, from the
+    /// latest 64 KiB the server keeps; `cut` is set when the start was
+    /// dropped. Without it the wait reads from the call.
+    after: Option<u64>,
 }
 
 /// The timeout of a call that gives none, in seconds.
@@ -54,9 +60,15 @@ target_tool!(
         missing_target!(pane),
         "Returns `{ended, text, cut}`: `ended` is one of `pattern`, `quiet`, `exit`, `timeout` \
             and `pane-closed`, and a timeout is an answer, not an error. `text` is what the \
-            program wrote after the call with escape sequences and control characters removed, \
-            at most 64 KiB: the latest is kept and `cut` is set when the start was dropped. \
-            The pattern is tried as output arrives, so `$` matches the end of what has arrived \
+            program wrote after the call, or from `after` when it is given, with escape \
+            sequences and control characters removed, at most 64 KiB: the latest is kept and \
+            `cut` is set when the start was dropped. `after` is an output cursor, the \
+            `output_at` that `send-keys` or `paste-buffer` returned: the wait then reads what \
+            the pane printed from that point on, including what it printed before this call, \
+            from the latest 64 KiB the server keeps, with `cut` set when the start was dropped. \
+            `quiet`, `until_exit` and `timeout` still count from the call. A cursor taken \
+            before the command was typed can match output from before the command. A cursor \
+            ahead of the pane's output is refused. The pattern is tried as output arrives, so `$` matches the end of what has arrived \
             and a match longer than 4 KiB may be missed. Matching runs beside the server and \
             can fall behind a pane printing fast: text that leaves the kept 64 KiB before it is \
             searched is never matched, after which `^` matches where the kept text begins, and \
@@ -93,7 +105,7 @@ target_tool!(
             quiet_ms,
             until_exit: params.until_exit,
             timeout_ms,
-            after: None,
+            after: params.after,
         })
     }
 );
@@ -117,7 +129,7 @@ mod tests {
                 quiet_ms: None,
                 until_exit: false,
                 timeout_ms: 30_000,
-                after: None
+                after: None,
             }
         );
         assert_eq!(
@@ -130,7 +142,7 @@ mod tests {
                 quiet_ms: Some(500),
                 until_exit: true,
                 timeout_ms: 600_000,
-                after: None
+                after: None,
             }
         );
         assert_eq!(
@@ -141,7 +153,7 @@ mod tests {
                 quiet_ms: Some(1),
                 until_exit: false,
                 timeout_ms: 30_000,
-                after: None
+                after: None,
             }
         );
     }
@@ -178,13 +190,62 @@ mod tests {
             (
                 json!({"pattern": "a", "lines": 1}),
                 "unknown field `lines`, expected one of `target`, `pattern`, `quiet`, `timeout`, \
-                 `until_exit`",
+                 `until_exit`, `after`",
+            ),
+            (
+                json!({"pattern": "a", "after": -1}),
+                "invalid value: integer `-1`, expected u64",
+            ),
+            (
+                json!({"pattern": "a", "after": 1.5}),
+                "invalid type: floating point `1.5`, expected u64",
             ),
         ] {
             let Err(InvalidParams(message)) = prepare::<WaitForOutput>(&args) else {
                 panic!("{args} was accepted");
             };
             assert_eq!(message, expected, "{args}");
+        }
+    }
+
+    #[test]
+    fn after_reaches_the_request() {
+        assert_eq!(
+            request::<WaitForOutput>(&json!({"pattern": "ok", "after": 12})),
+            AgentRequest::WaitPane {
+                pane: None,
+                pattern: Some("ok".into()),
+                quiet_ms: None,
+                until_exit: false,
+                timeout_ms: 30_000,
+                after: Some(12),
+            }
+        );
+    }
+
+    #[test]
+    fn the_description_says_what_after_reads() {
+        for part in [
+            "or from `after` when it is given",
+            "including what it printed before this call",
+            "still count from the call",
+            "output from before the command",
+            "ahead of the pane's output is refused",
+        ] {
+            assert!(
+                WaitForOutput::DESCRIPTION.contains(part),
+                "{part}: {}",
+                WaitForOutput::DESCRIPTION
+            );
+        }
+        let schema = serde_json::to_string(&rmcp::schemars::schema_for!(Params))
+            .unwrap()
+            .replace("\\n", " ");
+        for part in [
+            "or from `after` when it is given",
+            "including what it printed before this call",
+        ] {
+            assert!(schema.contains(part), "{part}: {schema}");
         }
     }
 
@@ -198,7 +259,7 @@ mod tests {
                 quiet_ms: None,
                 until_exit: true,
                 timeout_ms: 30_000,
-                after: None
+                after: None,
             }
         );
     }

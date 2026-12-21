@@ -1,6 +1,7 @@
 //! `wait-for-output` end to end: a wait ends when its pattern prints, when
-//! its pane goes quiet and when its pane closes, and a wait the agent host
-//! cancels is gone from the server.
+//! its pane goes quiet and when its pane closes, a wait from the cursor
+//! `send-keys` returned sees what the keys printed before it began, and a
+//! wait the agent host cancels is gone from the server.
 
 use super::{SPLIT_FIRST, assert_made, assert_ok, assert_tool_error, start_session};
 use crate::harness::{Bridge, Harness};
@@ -55,6 +56,50 @@ async fn a_wait_ends_when_its_pattern_prints() {
     let typing = r#"{"target":"%0","keys":[{"text":"sleep 0.1; printf 'mark-%s\\n' done"},{"key":"Enter"}]}"#;
     assert_ok(&bridge.call("send-keys", typing).await);
     let waited = bridge.response(wait).await;
+    assert!(
+        assert_ended(&waited, "pattern").contains("mark-done"),
+        "{waited}"
+    );
+}
+
+/// The output cursor in `response`, a `send-keys` or `paste-buffer` result.
+fn output_at(response: &str) -> u64 {
+    const FIELD: &str = r#""output_at":"#;
+    let start = response.find(FIELD).map(|at| at + FIELD.len());
+    let digits: String = start
+        .map(|start| &response[start..])
+        .unwrap_or_default()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits
+        .parse()
+        .unwrap_or_else(|_| panic!("no output_at in {response}"))
+}
+
+#[tokio::test]
+async fn a_wait_after_the_keys_sees_what_they_printed_before_it_began() {
+    let h = Harness::new("mcp-wait-after");
+    let mut bridge = h.bridge();
+    bridge.initialize().await;
+    assert_ok(
+        &bridge
+            .call("new-session", r#"{"command":["/bin/sh"]}"#)
+            .await,
+    );
+
+    // A barrier: once it ends, the command's output has been fed.
+    let barrier = r#"{"target":"%0","pattern":"mark-done","timeout":600}"#;
+    let wait = bridge.start_call("wait-for-output", barrier).await;
+    h.logged(&WAIT_STARTED, 1).await;
+    let typing = r#"{"target":"%0","keys":[{"text":"printf 'mark-%s\\n' done"},{"key":"Enter"}]}"#;
+    let typed = bridge.call("send-keys", typing).await;
+    assert_ok(&typed);
+    let cursor = output_at(&typed);
+    assert_ended(&bridge.response(wait).await, "pattern");
+
+    let late = format!(r#"{{"target":"%0","pattern":"mark-done","timeout":10,"after":{cursor}}}"#);
+    let waited = bridge.call("wait-for-output", &late).await;
     assert!(
         assert_ended(&waited, "pattern").contains("mark-done"),
         "{waited}"

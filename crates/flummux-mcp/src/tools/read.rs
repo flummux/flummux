@@ -193,7 +193,14 @@ mod tests {
             ("list-panes", vec!["all", "target"]),
             (
                 "wait-for-output",
-                vec!["pattern", "quiet", "target", "timeout", "until_exit"],
+                vec![
+                    "after",
+                    "pattern",
+                    "quiet",
+                    "target",
+                    "timeout",
+                    "until_exit",
+                ],
             ),
         ];
         assert_eq!(routes.len(), expected.len());
