@@ -185,6 +185,13 @@ impl Watch {
         self.wire.settled();
     }
 
+    /// Moves the clock on to the timeout, [`LONG`], of wait 1, the last one
+    /// held, and asserts that it ends the wait with no text.
+    fn times_out_empty(&mut self) {
+        self.due(LONG.into());
+        self.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
+    }
+
     /// Asserts that agent 0 was told each of `told` once, in any order, and
     /// nothing else, and that no reply is held any more.
     fn ends_in_any_order(&mut self, told: &[ServerMessage]) {
@@ -445,8 +452,7 @@ fn output_read_before_the_call_is_not_what_a_wait_sees() {
     let mut w = waiting_behind_a_read();
     w.feed_turns();
     w.still_held("the ok was printed before the call");
-    w.due(LONG.into());
-    w.ends(&[waited(1, WaitEnd::Timeout, "", false)]);
+    w.times_out_empty();
 }
 
 #[test]

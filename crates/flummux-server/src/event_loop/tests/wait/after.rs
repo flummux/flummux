@@ -223,9 +223,9 @@ fn respawned(w: &mut Watch) {
     respawn(w, true);
 }
 
-/// Has agent 0 respawn `%1`, with `kill` when its process runs, and the
-/// new program start, the old one having exited first if it ran.
-fn respawn(w: &mut Watch, kill: bool) {
+/// Has agent 0 ask, as request 20, to respawn `%1`, with `kill` when its
+/// process runs.
+fn ask_respawn(w: &mut Watch, kill: bool) {
     let respawn = AgentRequest::RespawnPane {
         pane: Some(P1),
         kill,
@@ -233,6 +233,12 @@ fn respawn(w: &mut Watch, kill: bool) {
         cwd: None,
     };
     w.wire.request(AGENT, agent_request(20, respawn));
+}
+
+/// Has agent 0 respawn `%1`, with `kill` when its process runs, and the
+/// new program start, the old one having exited first if it ran.
+fn respawn(w: &mut Watch, kill: bool) {
+    ask_respawn(w, kill);
     if kill {
         w.wire.state.handle(process_exit(PaneId(P1)));
     }
@@ -305,4 +311,53 @@ fn a_wait_held_across_a_respawn_reads_the_new_programs_output_afresh() {
     respawn(&mut w, false);
     w.print(P1, b"ok");
     w.ends(&[waited(1, WaitEnd::Pattern, "oldok", false)]);
+}
+
+/// A [`remaining_on_exit`] watch whose `%1` has read `okay`, of which only
+/// the first turn, up to the `k`, is fed, with request 1 held: a wait from
+/// the cursor of the `k` until the command in the foreground exits.
+fn waiting_for_exit_in_the_backlog() -> Watch {
+    let mut w = remaining_on_exit();
+    w.wire = w.wire.within(Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    });
+    w.group(Some(COMMAND));
+    let start = typed(&mut w, 10, P1);
+    let read = b"o\x1b[mk\x1b[may".to_vec();
+    w.wire.state.pane_read(PaneId(P1), read, NextRead::new().0);
+    assert!(w.wire.state.has_backlog(), "fed one step per turn");
+    w.hold(after(until_exit(1, LONG), start + 4));
+    w
+}
+
+#[test]
+fn an_exit_check_before_a_dead_panes_last_read_is_fed_does_not_end_the_wait() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.due(CHECK_MS);
+    w.still_held("the pane's last read is not fed yet");
+    w.feed_turns();
+    w.ends(&[waited(1, WaitEnd::Exited, "kay", false)]);
+}
+
+#[test]
+fn a_timeout_still_ends_an_exit_wait_before_a_dead_panes_last_read_is_fed() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.times_out_empty();
+}
+
+#[test]
+fn an_exit_check_while_a_kill_respawn_waits_does_not_end_the_wait() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    ask_respawn(&mut w, true);
+    w.due(CHECK_MS);
+    w.still_held("the old process has not exited yet");
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.wire.state.start_queued_panes();
+    w.ends_in_any_order(&[
+        waited(1, WaitEnd::Exited, "", true),
+        reply(20, Ok(AgentReply::Done)),
+    ]);
 }

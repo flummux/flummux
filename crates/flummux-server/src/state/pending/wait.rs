@@ -15,7 +15,10 @@
 //! left the foreground, each check also asks whether it still exists, with
 //! one `kill` call that sends no signal, so a command suspended or sent to
 //! the background is not taken for one that exited. A command that starts
-//! and ends between two checks is not seen.
+//! and ends between two checks is not seen. A pane has no process to ask
+//! once it is dead but not yet said to be, its last read still being fed,
+//! or while a kill respawn waits for its old process: a check then finds
+//! nothing, and the wait ends when the pane settles that exit.
 //!
 //! A wait's text starts at an output cursor: the pane's cursor at the call,
 //! or the `after` it was given. One from a cursor before the call starts by
@@ -125,18 +128,15 @@ impl Wait {
 
     /// Whether the check of the foreground due by `now`, if one is, finds
     /// the command watched has left it. Reads the group from `pane` once,
-    /// and schedules the next check if not.
+    /// and schedules the next check if not. A pane with no process to ask
+    /// tells nothing of the command: its process's exit, which
+    /// [`State::end_waits_on_exit`] acts on, ends the wait instead.
     fn exit_due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> bool {
         if self.next_check.is_none_or(|at| at > now) {
             return false;
         }
-        let group = pane.and_then(ProcessProbe::group);
-        let exists = |group| pane.is_some_and(|pane| pane.group_exists(group));
-        if self.exited(group, exists) {
-            return true;
-        }
         self.next_check = Some(now + EXIT_CHECK);
-        false
+        pane.is_some_and(|pane| self.exited(pane.group(), |group| pane.group_exists(group)))
     }
 
     /// Whether `group`, now in the foreground, means the command watched has

@@ -990,7 +990,9 @@ an agent gets holds search text it did not supply.
   dead line and ends its waits only once that read is fed, so each wait reads
   all of it; a respawn before then drops it and ends the waits as a kill
   respawn does.
-  Such a wait strips all the kept bytes, from that state, on
+  Until then, as while a kill respawn waits for the old process, the pane has
+  no process to ask, so the 100 ms check never ends a wait.
+  A wait given `after` strips all the kept bytes, from the state above, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and
   `Awaiting::begin` hands the text from its cursor on to its matcher just before
