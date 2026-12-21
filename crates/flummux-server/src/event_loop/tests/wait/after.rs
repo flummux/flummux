@@ -43,7 +43,9 @@ fn typed(w: &mut Watch, id: u64, pane: u32) -> u64 {
         keys: vec![KeyInput::Text("x".into())],
     };
     match w.wire.ask(AGENT, id, keys) {
-        Ok(AgentReply::Typed { output_at }) => output_at,
+        Ok(AgentReply::Typed {
+            output_at: Some(output_at),
+        }) => output_at,
         told => panic!("typed: {told:?}"),
     }
 }

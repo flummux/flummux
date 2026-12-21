@@ -517,7 +517,7 @@ mod tests {
             };
             assert_eq!(
                 h.run(human(1), typed).ok(),
-                Some(Outcome::InputSent { output_at: 0 })
+                Some(Outcome::InputSent { output_at: Some(0) })
             );
         }
         assert!(!h.start(P1));

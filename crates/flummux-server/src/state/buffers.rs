@@ -330,7 +330,7 @@ pub(super) mod tests {
             h.run(human(1), paste(0, None, false)).ok(),
             Some(Outcome::Pasted {
                 typed: true,
-                output_at: 0
+                output_at: Some(0)
             })
         );
         assert_eq!(h.typed(0).concat(), b"echo hi\r");
@@ -390,7 +390,7 @@ pub(super) mod tests {
             h.run(human(1), paste(0, None, false)).ok(),
             Some(Outcome::Pasted {
                 typed: false,
-                output_at: 0
+                output_at: Some(0)
             })
         );
         assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);
@@ -427,7 +427,7 @@ pub(super) mod tests {
             h.run(human(1), paste(0, None, false)).ok(),
             Some(Outcome::Pasted {
                 typed: false,
-                output_at: 3
+                output_at: Some(3)
             })
         );
         assert!(!h.pane(0).output.is_kept());
@@ -436,7 +436,7 @@ pub(super) mod tests {
             h.run(human(1), paste(0, None, false)).ok(),
             Some(Outcome::Pasted {
                 typed: true,
-                output_at: 3
+                output_at: Some(3)
             })
         );
     }
@@ -453,7 +453,7 @@ pub(super) mod tests {
                 h.run(human(1), pasting_linefeeds_as_nothing(true)).ok(),
                 Some(Outcome::Pasted {
                     typed: false,
-                    output_at
+                    output_at: Some(output_at)
                 })
             );
             assert_eq!(h.typed(0), [] as [Vec<u8>; 0]);

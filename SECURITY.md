@@ -95,6 +95,10 @@ By default:
   It can hold what a full-screen program showed or a `clear` erased, which
   `capture-pane` cannot read. It is read only under `pane.read`, and panes no
   agent was handed a cursor for keep none.
+  `send-keys` and `paste-buffer` return the cursor, and start keeping, only
+  where the agent may also read the pane outright (`pane.read` allowed without
+  asking): an agent that may only type into a pane learns neither what it
+  printed nor how much.
 - Agents may not attach, detach or resize clients, move a person's focus
   between panes or windows, read, change or close a pane, kill or rename a
   session or window holding one, or set an option of a session holding one, they did not create, show messages on a

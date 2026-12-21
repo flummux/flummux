@@ -115,7 +115,8 @@ fn send_key(item: KeyInput) -> Result<SendKey, Refusal> {
     }
 }
 
-/// The reply to the dispatched command: the cursor once the input is queued.
+/// The reply to the dispatched command: the cursor once the input is queued,
+/// where the agent may read the pane.
 fn typed(_: &State, outcome: Outcome) -> Result<Reply, Outcome> {
     match outcome {
         Outcome::InputSent { output_at } => Ok(Reply::Now(Ok(AgentReply::Typed { output_at }))),

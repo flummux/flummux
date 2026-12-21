@@ -963,7 +963,8 @@ an agent gets holds search text it did not supply.
   each pane counts the bytes read from its PTY since it was created (the
   bytes fed, counted in the pane's `RecentOutput` in the state, plus its
   backlog), and `send-keys` and `paste-buffer` answer an agent with the
-  cursor once its keys are queued (protocol 18). A wait given that cursor as
+  cursor once its keys are queued (protocol 18), where it may read the pane
+  outright. A wait given that cursor as
   `after` reads from it, including what the pane printed before the call:
   once an agent has been handed a cursor on a pane, `RecentOutput` keeps the
   latest 64 KiB of the bytes fed to it, and never more. Only then, so that a
@@ -1506,6 +1507,11 @@ This is a separate permission, `input` in `[agents]`:
 - `"own-panes"`: only into panes the agent created itself (the default)
 - `"confirm"`: own panes, and others after the user confirms at the prompt
 - `"any"`: unrestricted (produces the warning)
+
+Typing tells an agent nothing of what the pane printed: `send-keys` and
+`paste-buffer` return its output cursor only where the agent may also read the
+pane outright, asked of `State::authorize` as a capture of it, and `null`
+otherwise; the check never refuses the typing or prompts for it.
 
 flummux does **not** try to filter the *shell commands* an agent types.
 Aliases, scripts, `eval` or typing one character at a time defeat any such

@@ -1925,7 +1925,11 @@ history. It also lets them wait on what any pane prints, as the
 reads what the pane printed before the call, from that cursor on, out of the
 latest 64 KiB of raw output the server keeps for a pane once an agent's
 `send-keys` or `paste-buffer` has returned a cursor for it; that can hold what
-a full-screen program showed or `clear` erased. Under `request` a wait asks first and starts
+a full-screen program showed or `clear` erased.
+`send-keys` and `paste-buffer` return that cursor only where `pane.read` is
+allowed outright; where it is denied or under `request`, they still type and
+return `null`.
+Under `request` a wait asks first and starts
 after your `y`. A reload judges the waits already running again and keeps
 only those the new policy allows outright. One it refuses is answered with
 the denial a new wait would get. One it would ask about is ended without a

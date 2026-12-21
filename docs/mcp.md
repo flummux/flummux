@@ -138,6 +138,9 @@ a session the agent has just created.
 the bytes it has printed since it was created) when the keys were queued.
 Pass it to `wait-for-output` as `after` to read what the keys made the pane
 print, even before the wait started, from the latest 64 KiB the server keeps.
+It is `null` where the agent may not read the pane outright (`pane.read` is
+denied there, or asks you first), so an agent allowed only to type into a pane
+is not told how much it printed, and that pane keeps nothing.
 
 ### Paste buffers
 
@@ -164,7 +167,9 @@ nothing was left of the text once its linefeeds were replaced and, in a
 bracketed paste, its paste markers removed. Then nothing is typed, no
 bracket markers either, and the buffer is kept even with `delete`. It also
 returns `output_at`, the pane's output cursor when the paste was queued (at
-the call when nothing was typed), to pass to `wait-for-output` as `after`. A listing's samples
+the call when nothing was typed), to pass to `wait-for-output` as `after`
+(`null` where the agent may not read the pane, as for `send-keys`). A
+listing's samples
 show each control, bidirectional formatting and zero-width character as
 U+FFFD.
 
@@ -409,6 +414,8 @@ sees the output whatever order and timing its host uses: `send-keys` returns
 `{"output_at": N}`, then `wait-for-output` with `after: N` reads everything the
 command printed. A cursor taken before the command was typed can also match
 output from before the command.
+Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
+cursor, so a wait there reads from its call.
 
 If the server goes away while a call waits, the agent is told `the flummux
 server went away before answering: the call may or may not have taken effect`.
@@ -467,6 +474,9 @@ the socket. See
 - With `after`, `until_exit` still watches the foreground at the call, so a
   command that finished before the wait is missed: pair it with `pattern` or
   `quiet`.
+- Under `request = ["pane.read"]`, `send-keys` and `paste-buffer` return no
+  cursor (`output_at` is `null`), so a wait there reads from its call and can
+  miss a fast command's output: wait first, as before.
 - A prompt is asked on one client and is not moved when that client leaves.
 - A prompt waiting behind a message box that stays until a key
   (`display-time = 0`) is not timed until the message closes, so a capture

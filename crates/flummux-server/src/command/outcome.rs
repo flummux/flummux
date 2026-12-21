@@ -47,8 +47,9 @@ pub enum Outcome {
     /// Input was queued for the pane, whose output cursor was then
     /// `output_at`.
     InputSent {
-        /// The pane's output cursor once the input was queued.
-        output_at: u64,
+        /// The pane's output cursor once the input was queued; `None` when
+        /// the actor, an agent, may not read the pane outright.
+        output_at: Option<u64>,
     },
     /// A pane was split.
     PaneCreated {
@@ -189,8 +190,9 @@ pub enum Outcome {
         /// either, and the buffer was kept, even with `-d`.
         typed: bool,
         /// The pane's output cursor when the paste was queued, or at the
-        /// call when nothing was typed.
-        output_at: u64,
+        /// call when nothing was typed; `None` when the actor, an agent, may
+        /// not read the pane outright.
+        output_at: Option<u64>,
     },
     /// A pane went into copy mode, or paged up in it.
     CopyModeEntered,

@@ -786,7 +786,7 @@ fn typing_under_input_confirm_shows_all_it_would_type() {
     s.answer(PERSON, b"y");
     assert_eq!(
         s.replies(AGENT),
-        [(1, Ok(AgentReply::Typed { output_at: 0 }))]
+        [(1, Ok(AgentReply::Typed { output_at: None }))]
     );
     assert_eq!(s.typed(), format!("{text}\r").as_bytes());
     s.assert_no_prompt();

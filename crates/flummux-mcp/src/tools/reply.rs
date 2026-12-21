@@ -357,11 +357,11 @@ mod tests {
             (
                 AgentReply::Pasted {
                     typed: true,
-                    output_at: 0,
+                    output_at: None,
                 },
                 ReplyKind::Pasted,
             ),
-            (AgentReply::Typed { output_at: 0 }, ReplyKind::Typed),
+            (AgentReply::Typed { output_at: None }, ReplyKind::Typed),
             (
                 AgentReply::Waited {
                     ended: WaitEnd::Timeout,

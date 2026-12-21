@@ -22,14 +22,15 @@ impl State {
     /// Types `bytes` into `pane` as `actor`: when `typed`, as a person types,
     /// which returns a scrolled pane to live output, and as an agent, which
     /// pulses the pane's border. Returns the pane's output cursor once the
-    /// bytes are queued (see [`State::hand_cursor`]).
+    /// bytes are queued, where `actor` may read the pane (see
+    /// [`State::hand_cursor`]).
     pub(super) fn type_input(
         &mut self,
         actor: &Actor,
         pane: PaneId,
         bytes: Vec<u8>,
         typed: bool,
-    ) -> Result<u64, CommandError> {
+    ) -> Result<Option<u64>, CommandError> {
         self.send_input(pane, bytes)?;
         if typed {
             self.return_to_live(pane);
@@ -238,19 +239,48 @@ mod tests {
     }
 
     #[test]
-    fn typing_returns_the_cursor_and_an_agent_starts_keeping() {
+    fn typing_returns_the_cursor_where_the_typist_may_read() {
         let mut h = typing_anywhere();
         h.state.pane_output(P0, b"prompt$ ");
         assert_eq!(
             h.run(human(0), type_bytes(b"a")).ok(),
-            Some(Outcome::InputSent { output_at: 8 })
+            Some(Outcome::InputSent { output_at: Some(8) })
         );
         assert!(!h.pane(0).output.is_kept());
         assert_eq!(
             h.run(agent(1), type_bytes(b"b")).ok(),
-            Some(Outcome::InputSent { output_at: 8 })
+            Some(Outcome::InputSent { output_at: None })
+        );
+        assert!(!h.pane(0).output.is_kept());
+        assert_eq!(h.typed(0), [b"a".to_vec(), b"b".to_vec()]);
+        h.state.config.policy = Policy::from_config(&flummux_config::Agents {
+            input: InputMode::Any,
+            allow: vec!["pane.read".into()],
+            ..flummux_config::Agents::default()
+        })
+        .unwrap();
+        assert_eq!(
+            h.run(agent(1), type_bytes(b"c")).ok(),
+            Some(Outcome::InputSent { output_at: Some(8) })
         );
         assert!(h.pane(0).output.is_kept());
+    }
+
+    #[test]
+    fn an_agent_denied_reading_its_own_pane_types_without_a_cursor() {
+        let mut h = Harness::with_session();
+        assert_eq!(h.agent_split(1, 0), P1);
+        h.state.config.policy = Policy::from_config(&flummux_config::Agents {
+            deny: vec!["pane.read".into()],
+            ..flummux_config::Agents::default()
+        })
+        .unwrap();
+        assert_eq!(
+            h.run(agent(1), type_into(1)).ok(),
+            Some(Outcome::InputSent { output_at: None })
+        );
+        assert_eq!(h.typed(1), [b"x".to_vec()]);
+        assert!(!h.pane(1).output.is_kept());
     }
 
     #[test]

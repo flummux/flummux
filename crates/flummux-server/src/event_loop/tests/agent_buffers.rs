@@ -108,7 +108,7 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
     );
     let typed = Ok(AgentReply::Pasted {
         typed: true,
-        output_at: 0,
+        output_at: Some(0),
     });
     assert_eq!(c.ask(paste(Some(1), "mine")), typed);
     assert_eq!(c.typed(1), b"echo hi\r");
@@ -123,6 +123,24 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
     assert_eq!(c.typed(1), b"echo hi;");
     let probe = Err(READ_DENIED.to_owned());
     assert_eq!(c.ask(paste(Some(1), "mine")), probe);
+}
+
+#[test]
+fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
+    let mut c = Clerk::new("deny = [\"pane.read\"]", false);
+    c.typed(1);
+    assert_eq!(
+        c.set(Some("mine"), "echo hi\n", false),
+        Ok(written("mine", false))
+    );
+    assert_eq!(
+        c.ask(paste(Some(1), "mine")),
+        Ok(AgentReply::Pasted {
+            typed: true,
+            output_at: None,
+        })
+    );
+    assert_eq!(c.typed(1), b"echo hi\r");
 }
 
 #[test]

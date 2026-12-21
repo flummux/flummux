@@ -54,7 +54,8 @@ target_tool!(
         missing_target!(pane),
         "The list is typed whole or not at all: a pane whose input is backed up is busy and \
             nothing is typed, and the call can be retried. Returns {\"output_at\": N}: the pane's \
-            output cursor when the keys were queued. Pass it to wait-for-output as after to \
+            output cursor when the keys were queued, or null when you may not read the pane \
+            (kind pane.read). Pass it to wait-for-output as after to \
             read what they made the pane print, even before the wait started, from the latest \
             64 KiB the server keeps.",
     ),
@@ -127,8 +128,17 @@ mod tests {
     fn typing_returns_the_output_cursor() {
         let enter = json!({"keys": [{"key": "Enter"}]});
         assert_eq!(
-            finished::<SendKeys>(&enter, AgentReply::Typed { output_at: 42 }),
+            finished::<SendKeys>(
+                &enter,
+                AgentReply::Typed {
+                    output_at: Some(42)
+                }
+            ),
             Ok(json!({"output_at": 42}))
+        );
+        assert_eq!(
+            finished::<SendKeys>(&enter, AgentReply::Typed { output_at: None }),
+            Ok(json!({"output_at": null}))
         );
     }
 
@@ -164,6 +174,7 @@ mod tests {
             "bracketed paste",
             "{\"output_at\": N}",
             "wait-for-output as after",
+            "null when you may not read the pane",
         ] {
             assert!(description.contains(part), "{description}");
         }

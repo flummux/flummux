@@ -94,21 +94,32 @@ impl State {
             .map(|found| found.output.end().saturating_add(unfed))
     }
 
-    /// `pane`'s output cursor, handed to `actor`. A cursor handed to an
-    /// agent starts keeping the pane's latest output, so that a wait from
-    /// it can read what the pane printed before the wait began.
+    /// `pane`'s output cursor, handed to `actor` where it may read the pane
+    /// outright (see [`State::may_read`]); `None` for an agent that may not.
+    /// A cursor handed to an agent starts keeping the pane's latest output,
+    /// so that a wait from it can read what the pane printed before the
+    /// wait began; an agent handed none starts no keeping.
     ///
     /// # Errors
     ///
     /// [`CommandError::PaneNotFound`] for an unknown pane.
-    pub(super) fn hand_cursor(&mut self, actor: &Actor, pane: PaneId) -> Result<u64, CommandError> {
+    pub(super) fn hand_cursor(
+        &mut self,
+        actor: &Actor,
+        pane: PaneId,
+    ) -> Result<Option<u64>, CommandError> {
+        let agent = matches!(actor, Actor::Agent { .. });
+        if self.pane(pane).is_some() && agent && !self.may_read(actor, pane) {
+            return Ok(None);
+        }
         let target = self
             .pane_mut(pane)
             .ok_or(CommandError::PaneNotFound(pane))?;
-        if matches!(actor, Actor::Agent { .. }) {
+        if agent {
             target.output.keep();
         }
         self.output_cursor(pane)
+            .map(Some)
             .ok_or(CommandError::PaneNotFound(pane))
     }
 

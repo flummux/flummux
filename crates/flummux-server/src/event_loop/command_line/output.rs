@@ -138,7 +138,7 @@ mod tests {
             },
             Outcome::Detached,
             Outcome::Resized,
-            Outcome::InputSent { output_at: 0 },
+            Outcome::InputSent { output_at: Some(0) },
             Outcome::PaneCreated { pane },
             Outcome::WindowCreated { window, pane },
             Outcome::WindowSelected { window },

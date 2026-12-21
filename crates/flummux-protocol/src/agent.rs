@@ -154,8 +154,9 @@ pub enum AgentRequest {
         /// An absolute path; the file the server started with when `None`.
         path: Option<PathBuf>,
     },
-    /// Types into a pane. Answered [`AgentReply::Typed`] with the pane's
-    /// output cursor once the keys are queued.
+    /// Types into a pane. Answered [`AgentReply::Typed`], with the pane's
+    /// output cursor once the keys are queued where the agent may also read
+    /// the pane.
     SendKeys {
         /// The pane; `None` means the agent's origin pane.
         pane: Option<u32>,
@@ -600,15 +601,18 @@ pub enum AgentReply {
         /// `delete`.
         typed: bool,
         /// The pane's output cursor when the paste was queued, or at the call
-        /// when nothing was typed.
-        output_at: u64,
+        /// when nothing was typed; `None` when the agent may not read the
+        /// pane outright (`pane.read` denied, or asking the user first).
+        output_at: Option<u64>,
     },
     /// An [`AgentRequest::SendKeys`] queued its keys when the pane's output
     /// cursor was `output_at`: the count of the bytes the pane had printed
     /// since it was created.
     Typed {
-        /// The pane's output cursor once the keys were queued.
-        output_at: u64,
+        /// The pane's output cursor once the keys were queued; `None` when
+        /// the agent may not read the pane outright (`pane.read` denied, or
+        /// asking the user first).
+        output_at: Option<u64>,
     },
 }
 
@@ -1412,18 +1416,24 @@ mod tests {
             (
                 AgentReply::Pasted {
                     typed: true,
-                    output_at: 300,
+                    output_at: Some(300),
                 },
-                b"\x0b\x01\xac\x02",
+                b"\x0b\x01\x01\xac\x02",
             ),
             (
                 AgentReply::Pasted {
                     typed: false,
-                    output_at: 0,
+                    output_at: None,
                 },
                 b"\x0b\x00\x00",
             ),
-            (AgentReply::Typed { output_at: 300 }, b"\x0c\xac\x02"),
+            (
+                AgentReply::Typed {
+                    output_at: Some(300),
+                },
+                b"\x0c\x01\xac\x02",
+            ),
+            (AgentReply::Typed { output_at: None }, b"\x0c\x00"),
         ];
         for (reply, expected) in table {
             assert_eq!(bytes(&reply), expected, "{reply:?}");
