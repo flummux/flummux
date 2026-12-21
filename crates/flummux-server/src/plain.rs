@@ -33,7 +33,7 @@ enum Mode {
 /// proportional to the bytes fed, and a string sequence's contents are not
 /// kept.
 #[derive(Debug, Default)]
-pub(super) struct Plain {
+pub(crate) struct Plain {
     mode: Mode,
     /// The start of a UTF-8 character the last read ended inside.
     held: Vec<u8>,
@@ -44,7 +44,7 @@ pub(super) struct Plain {
 
 impl Plain {
     /// Appends the plain text of `bytes` to `out`.
-    pub(super) fn push(&mut self, bytes: &[u8], out: &mut String) {
+    pub(crate) fn push(&mut self, bytes: &[u8], out: &mut String) {
         for &byte in bytes {
             self.byte(byte, out);
         }

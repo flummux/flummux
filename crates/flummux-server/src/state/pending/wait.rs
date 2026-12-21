@@ -39,7 +39,6 @@
 //! has ended the wait is too late, and the reply says what ended it.
 
 mod matcher;
-mod plain;
 mod seen;
 
 use std::time::{Duration, Instant};
@@ -49,12 +48,12 @@ use flummux_protocol::{AgentReply, WaitEnd};
 use super::{Awaiting, End, Ticket};
 use crate::command::{Actor, Command, CommandError, ExitWatch, Outcome, WaitFor};
 use crate::model::{PaneId, Since};
+use crate::plain::Plain;
 use crate::policy::Denied;
 use crate::pty::ProcessProbe;
 use crate::state::{Effect, State};
 use matcher::{Feed, Found, MatcherId};
 pub(crate) use matcher::{Matcher, WaitReport};
-use plain::Plain;
 use seen::Kept;
 
 /// Why a running wait is ended by a reload whose policy would ask the user
