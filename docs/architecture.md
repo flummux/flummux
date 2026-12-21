@@ -971,7 +971,13 @@ an agent gets holds search text it did not supply.
   person's untouched panes keep nothing an agent with `pane.read` could read
   back, such as what a full-screen program showed or `clear` erased; and
   every cursor an agent holds has its output kept. It keeps fed bytes, since
-  the backlog already holds the rest. Such a wait strips all the kept bytes on
+  the backlog already holds the rest.
+  Each byte that leaves them is stripped as it leaves, so the oldest kept byte
+  carries the stripper's state and a wait from any kept cursor strips as it
+  would have from where keeping began or a respawn started the program (the
+  same per-byte work a wait does, for kept panes only; where keeping began
+  nothing earlier is known, so the stripper starts afresh there).
+  Such a wait strips all the kept bytes, from that state, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and
   `Awaiting::begin` hands the text from its cursor on to its matcher just before

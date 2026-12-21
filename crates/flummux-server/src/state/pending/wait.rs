@@ -19,7 +19,8 @@
 //!
 //! A wait's text starts at an output cursor: the pane's cursor at the call,
 //! or the `after` it was given. One from a cursor before the call starts by
-//! stripping all the output the pane keeps (at most 64 KiB, about 0.3 ms at
+//! stripping all the output the pane keeps, from the stripper's state at the
+//! oldest kept byte (at most 64 KiB, about 0.3 ms at
 //! the 4.5 ns a byte measured below), the bytes before its cursor only to
 //! keep the stripper's place in an escape sequence, and `begin` hands the
 //! text from its cursor on to its matcher when the wait is held.
@@ -290,7 +291,7 @@ impl State {
         let mut plain = Plain::default();
         let mut kept = Kept::default();
         if let (Some(_), Some(found)) = (until.after, self.pane(pane)) {
-            catch_up(&found.output.since(from), &mut plain, &mut kept);
+            catch_up(found.output.since(from), &mut plain, &mut kept);
         }
         Box::new(Wait {
             actor: *actor,
@@ -415,30 +416,20 @@ impl State {
     }
 }
 
-/// Strips the kept bytes `since` gives into `plain`: those before the
-/// cursor only to keep its place in an escape sequence, those from it on
-/// into `kept`, which is marked cut when the cursor is older than them.
-/// The output of a program a respawn started after the cursor is stripped
-/// afresh, as its new screen read it.
-fn catch_up(since: &Since<'_>, plain: &mut Plain, kept: &mut Kept) {
-    let mut place = String::new();
-    for bytes in since.before {
-        plain.push(bytes, &mut place);
-    }
-    let mut text = String::new();
-    for bytes in since.from {
-        plain.push(bytes, &mut text);
-    }
-    if let Some(restarted) = since.restarted {
-        *plain = Plain::default();
-        for bytes in restarted {
-            plain.push(bytes, &mut text);
-        }
-    }
+/// Strips the kept bytes `since` gives into `plain`, from the stripper's
+/// state at the first byte it strips: those before the cursor only to keep
+/// its place in an escape sequence, those from it on into `kept`, which is
+/// marked cut when the cursor is older than them. The output of a program a
+/// respawn started after the cursor is stripped afresh, as its new screen
+/// read it.
+fn catch_up(since: Since<'_>, plain: &mut Plain, kept: &mut Kept) {
+    let cut = since.cut;
+    let text;
+    (*plain, text) = since.read();
     if !text.is_empty() {
         kept.add(&text);
     }
-    if since.cut {
+    if cut {
         kept.mark_cut();
     }
 }

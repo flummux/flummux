@@ -128,6 +128,18 @@ fn a_cursor_at_the_end_of_the_kept_output_keeps_the_strippers_place() {
 }
 
 #[test]
+fn an_escape_sequence_cut_by_the_eviction_point_still_hides_its_end() {
+    let mut w = Watch::standard();
+    typed(&mut w, 10, P1);
+    w.print(P1, b"\x1b]0;");
+    w.print(P1, &vec![b'x'; 65_536]);
+    let n = typed(&mut w, 11, P1);
+    w.hold(after(wait_ok(1, P1), n));
+    w.print(P1, b"READY\x07ok");
+    matched(&mut w, "ok");
+}
+
+#[test]
 fn a_cursor_inside_the_backlog_reads_from_it() {
     let one_cell = Limits {
         feed_budget: 1,

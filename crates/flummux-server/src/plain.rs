@@ -26,13 +26,32 @@ enum Mode {
     StrEscape,
 }
 
+/// Where the stripper puts the text it keeps.
+trait Sink {
+    /// Takes one character of text.
+    fn put(&mut self, c: char);
+}
+
+impl Sink for String {
+    fn put(&mut self, c: char) {
+        self.push(c);
+    }
+}
+
+/// A sink that keeps nothing.
+struct Discard;
+
+impl Sink for Discard {
+    fn put(&mut self, _: char) {}
+}
+
 /// Strips bytes to plain text, one read at a time.
 ///
 /// Where a read ends never changes the text: an unfinished sequence,
 /// character or carriage return is carried to the next call. The work is
 /// proportional to the bytes fed, and a string sequence's contents are not
 /// kept.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Plain {
     mode: Mode,
     /// The start of a UTF-8 character the last read ended inside.
@@ -45,12 +64,22 @@ pub(crate) struct Plain {
 impl Plain {
     /// Appends the plain text of `bytes` to `out`.
     pub(crate) fn push(&mut self, bytes: &[u8], out: &mut String) {
+        self.strip(bytes, out);
+    }
+
+    /// Strips `bytes` only to keep its place, keeping no text and
+    /// allocating nothing.
+    pub(crate) fn pass(&mut self, bytes: &[u8]) {
+        self.strip(bytes, &mut Discard);
+    }
+
+    fn strip(&mut self, bytes: &[u8], out: &mut impl Sink) {
         for &byte in bytes {
             self.byte(byte, out);
         }
     }
 
-    fn byte(&mut self, byte: u8, out: &mut String) {
+    fn byte(&mut self, byte: u8, out: &mut impl Sink) {
         let after_cr = std::mem::take(&mut self.after_cr);
         if after_cr && byte == b'\r' {
             self.after_cr = true;
@@ -80,7 +109,7 @@ impl Plain {
         }
     }
 
-    fn ground(&mut self, byte: u8, out: &mut String) {
+    fn ground(&mut self, byte: u8, out: &mut impl Sink) {
         if !self.held.is_empty() {
             if byte & 0xc0 == 0x80 {
                 self.held.push(byte);
@@ -100,19 +129,19 @@ impl Plain {
     }
 
     /// A byte below 0x80 outside any sequence, or a control inside one.
-    fn control(&mut self, byte: u8, out: &mut String) {
+    fn control(&mut self, byte: u8, out: &mut impl Sink) {
         match byte {
-            b'\n' | b'\t' => out.push(char::from(byte)),
+            b'\n' | b'\t' => out.put(char::from(byte)),
             b'\r' => {
-                out.push('\n');
+                out.put('\n');
                 self.after_cr = true;
             }
             0x00..=0x1f | DEL => {}
-            _ => out.push(char::from(byte)),
+            _ => out.put(char::from(byte)),
         }
     }
 
-    fn escape(&mut self, byte: u8, out: &mut String) {
+    fn escape(&mut self, byte: u8, out: &mut impl Sink) {
         if self.interrupts(byte, out) {
             return;
         }
@@ -128,7 +157,7 @@ impl Plain {
         }
     }
 
-    fn csi(&mut self, byte: u8, out: &mut String) {
+    fn csi(&mut self, byte: u8, out: &mut impl Sink) {
         if !self.interrupts(byte, out) && (0x40..=0x7e).contains(&byte) {
             self.mode = Mode::Ground;
         }
@@ -138,7 +167,7 @@ impl Plain {
     /// that every such sequence treats alike, and says whether it was: ESC
     /// begins a new sequence, a C0 control acts as it does in text, and a
     /// byte past 0x7f ends the sequence and is text.
-    fn interrupts(&mut self, byte: u8, out: &mut String) -> bool {
+    fn interrupts(&mut self, byte: u8, out: &mut impl Sink) -> bool {
         match byte {
             ESC => self.mode = Mode::Escape,
             0x00..=0x1f => self.control(byte, out),
@@ -161,7 +190,7 @@ impl Plain {
 
     /// Emits the held bytes once they make a whole character, or once they
     /// are known to be invalid.
-    fn finish_held(&mut self, out: &mut String) {
+    fn finish_held(&mut self, out: &mut impl Sink) {
         let wanted = match self.held[0] {
             0xc2..=0xdf => 2,
             0xe0..=0xef => 3,
@@ -175,17 +204,17 @@ impl Plain {
                 Ok(text) => text
                     .chars()
                     .filter(|c| !('\u{80}'..='\u{9f}').contains(c))
-                    .for_each(|c| out.push(c)),
-                Err(_) => out.push(char::REPLACEMENT_CHARACTER),
+                    .for_each(|c| out.put(c)),
+                Err(_) => out.put(char::REPLACEMENT_CHARACTER),
             }
             self.held.clear();
         }
     }
 
     /// Emits a replacement character for held bytes that never completed.
-    fn flush_held(&mut self, out: &mut String) {
+    fn flush_held(&mut self, out: &mut impl Sink) {
         if !self.held.is_empty() {
-            out.push(char::REPLACEMENT_CHARACTER);
+            out.put(char::REPLACEMENT_CHARACTER);
             self.held.clear();
         }
     }
@@ -280,5 +309,19 @@ mod tests {
     fn a_carriage_return_ends_the_line_even_when_a_read_ends_after_it() {
         assert_eq!(plain(&[b"a\r", b"b"]), "a\nb");
         assert_eq!(plain(&[b"a\r", b"\x1b[0mb"]), "a\nb");
+    }
+
+    #[test]
+    fn passing_bytes_keeps_the_place_and_no_text() {
+        let mut stripper = Plain::default();
+        let mut out = String::new();
+        stripper.pass(b"a\x1b]0;ti");
+        stripper.push(b"tle\x07ok", &mut out);
+        assert_eq!(out, "ok");
+        let mut stripper = Plain::default();
+        let mut out = String::new();
+        stripper.pass(b"x\r");
+        stripper.push(b"\ny", &mut out);
+        assert_eq!(out, "y");
     }
 }
