@@ -419,6 +419,8 @@ impl State {
 /// Strips the kept bytes `since` gives into `plain`: those before the
 /// cursor only to keep its place in an escape sequence, those from it on
 /// into `kept`, which is marked cut when the cursor is older than them.
+/// The output of a program a respawn started after the cursor is stripped
+/// afresh, as its new screen read it.
 fn catch_up(since: &Since<'_>, plain: &mut Plain, kept: &mut Kept) {
     let mut place = String::new();
     for bytes in since.before {
@@ -427,6 +429,12 @@ fn catch_up(since: &Since<'_>, plain: &mut Plain, kept: &mut Kept) {
     let mut text = String::new();
     for bytes in since.from {
         plain.push(bytes, &mut text);
+    }
+    if let Some(restarted) = since.restarted {
+        *plain = Plain::default();
+        for bytes in restarted {
+            plain.push(bytes, &mut text);
+        }
     }
     if !text.is_empty() {
         kept.add(&text);

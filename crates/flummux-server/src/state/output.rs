@@ -73,14 +73,16 @@ impl State {
     }
 
     /// Drops the output of `pane` read and not yet fed, letting its reader
-    /// read again. They stay counted in the pane's output cursor, and the
-    /// pane's kept output, which would no longer run on to what comes next,
-    /// is cleared.
+    /// read again, and marks where the output of the program a respawn
+    /// starts in it begins. The dropped bytes stay counted in the pane's
+    /// output cursor, and the pane's kept output, which would no longer run
+    /// on to what comes next, is cleared if there were any (see
+    /// [`RecentOutput::restart`](crate::model::RecentOutput::restart)).
     pub(super) fn drop_backlog(&mut self, pane: PaneId) {
         let dropped = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
         self.backlogs.retain(|backlog| backlog.pane != pane);
         if let Some(target) = self.pane_mut(pane) {
-            target.output.skip(dropped);
+            target.output.restart(dropped);
         }
     }
 

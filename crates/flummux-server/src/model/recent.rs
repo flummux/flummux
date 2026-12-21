@@ -30,6 +30,10 @@ pub(crate) struct RecentOutput {
     kept: VecDeque<u8>,
     /// Whether bytes fed are kept.
     keeping: bool,
+    /// The output cursor where the pane's current program's output starts,
+    /// while bytes of the program before it are kept too. Its output is
+    /// stripped afresh from there, as its new screen read it.
+    restarted: Option<u64>,
 }
 
 /// The kept bytes around a cursor, as [`RecentOutput::since`] gives them.
@@ -38,12 +42,16 @@ pub(crate) struct RecentOutput {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Since<'a> {
     /// The kept bytes before the cursor (or before the oldest kept byte, for
-    /// a cursor older than them): all of them for a cursor at or past the
-    /// end.
+    /// a cursor older than them), from where the output of the program that
+    /// printed them starts if a respawn started it: all of those for a
+    /// cursor at or past the end.
     pub(crate) before: [&'a [u8]; 2],
     /// The kept bytes from the cursor on, or from the oldest kept byte for a
-    /// cursor older than them.
+    /// cursor older than them, up to where a later program's output starts.
     pub(crate) from: [&'a [u8]; 2],
+    /// The kept output of a program started after the cursor, to be stripped
+    /// afresh, if one was.
+    pub(crate) restarted: Option<[&'a [u8]; 2]>,
     /// Whether the cursor is older than the oldest kept byte, so output from
     /// it on was dropped.
     pub(crate) cut: bool,
@@ -80,32 +88,61 @@ impl RecentOutput {
             let excess = (self.kept.len() + incoming.len()).saturating_sub(RECENT_OUTPUT);
             self.kept.drain(..excess);
             self.kept.extend(incoming);
+            let oldest = self.oldest();
+            self.restarted = self.restarted.filter(|&start| start > oldest);
         }
         at
     }
 
-    /// Counts `bytes` bytes dropped unfed. When there are any, the kept bytes
-    /// would no longer run on to what is fed next, so they are cleared.
-    pub(crate) fn skip(&mut self, bytes: u64) {
-        self.end = self.end.saturating_add(bytes);
-        if bytes > 0 {
+    /// Marks where the output of a program a respawn starts in the pane
+    /// begins, counting `dropped` bytes of the old program's output dropped
+    /// unfed. When there are any, the kept bytes would no longer run on to
+    /// what is fed next, so they are cleared. Otherwise they are kept, but
+    /// only from where the old program's output starts if a respawn started
+    /// it and it printed, so that the kept bytes hold the output of two
+    /// programs at most.
+    pub(crate) fn restart(&mut self, dropped: u64) {
+        self.end = self.end.saturating_add(dropped);
+        if dropped > 0 {
             self.kept.clear();
+        } else if let Some(previous) = self.restarted.filter(|&start| start < self.end) {
+            let len = self.kept.len();
+            let older =
+                usize::try_from(previous.saturating_sub(self.oldest())).map_or(len, |n| n.min(len));
+            self.kept.drain(..older);
         }
+        self.restarted = (!self.kept.is_empty()).then_some(self.end);
     }
 
     /// The kept bytes before and from cursor `from`.
     pub(crate) fn since(&self, from: u64) -> Since<'_> {
         let len = self.kept.len();
-        let oldest = self
-            .end
-            .saturating_sub(u64::try_from(len).unwrap_or(u64::MAX));
-        let start = from.clamp(oldest, self.end) - oldest;
-        let split = usize::try_from(start).map_or(len, |start| start.min(len));
+        let oldest = self.oldest();
+        let offset = |cursor: u64| {
+            let start = cursor.clamp(oldest, self.end) - oldest;
+            usize::try_from(start).map_or(len, |start| start.min(len))
+        };
+        let split = offset(from);
+        let restarted = self.restarted.map(offset);
+        let (first, last) = match restarted {
+            Some(start) if start <= split => (start, len),
+            Some(start) => (0, start),
+            None => (0, len),
+        };
         Since {
-            before: self.slices(0..split),
-            from: self.slices(split..len),
+            before: self.slices(first..split),
+            from: self.slices(split..last),
+            restarted: restarted
+                .filter(|&start| start > split)
+                .map(|start| self.slices(start..len)),
             cut: from < oldest,
         }
+    }
+
+    /// The output cursor of the oldest kept byte, or the end if none is.
+    fn oldest(&self) -> u64 {
+        self.end
+            .saturating_sub(u64::try_from(self.kept.len()).unwrap_or(u64::MAX))
     }
 
     /// The kept bytes in `range`, as the two pieces of the ring in order.
@@ -241,17 +278,85 @@ mod tests {
     }
 
     #[test]
-    fn a_skip_counts_the_dropped_bytes_and_clears_what_was_kept() {
+    fn a_restart_that_dropped_bytes_counts_them_and_clears_what_was_kept() {
         let mut out = RecentOutput::default();
         out.keep();
         out.push(b"old");
-        out.skip(4);
+        out.restart(4);
         assert_eq!(out.end(), 7);
         assert!(out.since(3).cut);
         assert_eq!(joined(out.since(3).from), b"");
+        assert_eq!(out.since(3).restarted, None);
         assert_eq!(out.push(b"new"), 7);
         assert_eq!(joined(out.since(7).from), b"new");
-        out.skip(0);
-        assert_eq!(joined(out.since(7).from), b"new");
+    }
+
+    #[test]
+    fn a_restart_that_dropped_nothing_splits_the_kept_bytes_where_it_was() {
+        let mut out = RecentOutput::default();
+        out.keep();
+        out.push(b"old");
+        out.restart(0);
+        out.push(b"new");
+        let across = out.since(1);
+        assert_eq!(joined(across.before), b"o");
+        assert_eq!(joined(across.from), b"ld");
+        assert_eq!(across.restarted.map(joined), Some(b"new".to_vec()));
+        assert!(!across.cut);
+        let within = out.since(4);
+        assert_eq!(joined(within.before), b"n");
+        assert_eq!(joined(within.from), b"ew");
+        assert_eq!(within.restarted, None);
+        let at_the_restart = out.since(3);
+        assert_eq!(joined(at_the_restart.before), b"");
+        assert_eq!(joined(at_the_restart.from), b"new");
+        assert_eq!(at_the_restart.restarted, None);
+    }
+
+    #[test]
+    fn a_restart_before_any_new_output_still_splits_the_kept_bytes() {
+        let mut out = RecentOutput::default();
+        out.keep();
+        out.push(b"old");
+        out.restart(0);
+        let since = out.since(1);
+        assert_eq!(joined(since.from), b"ld");
+        assert_eq!(since.restarted.map(joined), Some(Vec::new()));
+        assert_eq!(joined(out.since(3).before), b"");
+    }
+
+    #[test]
+    fn a_second_restart_keeps_only_the_output_of_the_program_it_ends() {
+        let mut out = RecentOutput::default();
+        out.keep();
+        out.push(b"one");
+        out.restart(0);
+        out.push(b"two");
+        out.restart(0);
+        out.restart(0);
+        out.push(b"three");
+        let since = out.since(0);
+        assert!(since.cut);
+        assert_eq!(joined(since.from), b"two");
+        assert_eq!(since.restarted.map(joined), Some(b"three".to_vec()));
+    }
+
+    #[test]
+    fn a_restart_pushed_out_of_the_kept_bytes_is_forgotten() {
+        let mut out = RecentOutput::default();
+        out.keep();
+        out.push(b"old");
+        out.restart(0);
+        out.push(&vec![b'n'; RECENT_OUTPUT]);
+        assert_eq!(out.restarted, None);
+        assert_eq!(out.since(3).restarted, None);
+    }
+
+    #[test]
+    fn a_restart_with_nothing_kept_marks_nothing() {
+        let mut out = RecentOutput::default();
+        out.push(b"old");
+        out.restart(0);
+        assert_eq!(out.restarted, None);
     }
 }

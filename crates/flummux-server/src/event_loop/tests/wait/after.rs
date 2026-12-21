@@ -213,3 +213,39 @@ fn a_reload_rejudges_a_wait_from_a_cursor_as_any_wait() {
     w.print(P1, b"ok");
     w.ends(&[waited(2, WaitEnd::Pattern, "mine\nok", false)]);
 }
+
+/// Has agent 0 respawn `%1`, hanging up its process, and the new program
+/// start once the old one has exited.
+fn respawned(w: &mut Watch) {
+    let respawn = AgentRequest::RespawnPane {
+        pane: Some(P1),
+        kill: true,
+        command: None,
+        cwd: None,
+    };
+    w.wire.request(AGENT, agent_request(20, respawn));
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.wire.state.start_queued_panes();
+    assert_eq!(w.wire.queued(AGENT), [reply(20, Ok(AgentReply::Done))]);
+}
+
+#[test]
+fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string() {
+    let mut w = Watch::standard();
+    let before = typed(&mut w, 10, P1);
+    w.print(P1, b"old\x1b]0;");
+    respawned(&mut w);
+    let after_respawn = typed(&mut w, 11, P1);
+    w.hold(after(wait_ok(1, P1), after_respawn));
+    w.hold(after(wait_ok(2, P1), before));
+    w.print(P1, b"ok");
+    let told = w.wire.queued(AGENT);
+    for answer in [
+        waited(1, WaitEnd::Pattern, "ok", false),
+        waited(2, WaitEnd::Pattern, "oldok", false),
+    ] {
+        assert!(told.contains(&answer), "{answer:?} in {told:?}");
+    }
+    assert_eq!(told.len(), 2, "each once: {told:?}");
+    w.wire.settled();
+}
