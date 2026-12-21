@@ -20,6 +20,12 @@
 //! or while a kill respawn waits for its old process: a check then finds
 //! nothing, and the wait ends when the pane settles that exit.
 //!
+//! Output the pane has read may still wait to be fed. Neither an exit nor
+//! quiet ends a wait before it: an exit ends the wait once the output read
+//! when a check found it is fed, but does not wait for what is read later,
+//! which another program may print without end, and a pane with output of
+//! the wait's still to be fed is not quiet. The timeout waits for nothing.
+//!
 //! A wait's text starts at an output cursor: the pane's cursor at the call,
 //! or the `after` it was given. One from a cursor before the call starts by
 //! stripping all the output the pane keeps, from the stripper's state at the
@@ -83,6 +89,9 @@ pub(crate) struct Wait {
     /// The group of the next command to take the foreground, once one has,
     /// when the wait began with the pane's own process in the foreground.
     next_command: Option<u32>,
+    /// The end of the output the pane had read and not yet fed when a check
+    /// found the command watched had exited, once one has.
+    exited_at: Option<u64>,
     /// The output cursor its text starts at: the pane's cursor at the call,
     /// or its `after`. Bytes before it are stripped only to keep the
     /// stripper's place in an escape sequence.
@@ -95,7 +104,8 @@ pub(crate) struct Wait {
     feed: Feed,
     /// When the wait began.
     started: Instant,
-    /// When the pane last printed, or when the wait began.
+    /// When the pane last printed or was last found to have output of the
+    /// wait's still to be fed, or when the wait began.
     last_output: Instant,
     /// When the foreground is next checked for an exit.
     next_check: Option<Instant>,
@@ -115,9 +125,18 @@ impl Wait {
 
     /// What ends the wait at `now`, if anything is due: an exit, which
     /// reads `pane`'s foreground if a check is due, before quiet, before the
-    /// timeout.
-    fn due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> Option<WaitEnd> {
-        if self.exit_due(now, pane) {
+    /// timeout. `unfed` is the output the pane read and has not yet fed: an
+    /// exit and quiet wait for it.
+    fn due(
+        &mut self,
+        now: Instant,
+        pane: Option<&dyn ProcessProbe>,
+        unfed: &Range<u64>,
+    ) -> Option<WaitEnd> {
+        if self.from < unfed.end {
+            self.last_output = now;
+        }
+        if self.exit_due(now, pane, unfed) {
             Some(WaitEnd::Exited)
         } else if self.quiet_at().is_some_and(|at| at <= now) {
             Some(WaitEnd::Quiet)
@@ -127,16 +146,29 @@ impl Wait {
     }
 
     /// Whether the check of the foreground due by `now`, if one is, finds
-    /// the command watched has left it. Reads the group from `pane` once,
-    /// and schedules the next check if not. A pane with no process to ask
-    /// tells nothing of the command: its process's exit, which
-    /// [`State::end_waits_on_exit`] acts on, ends the wait instead.
-    fn exit_due(&mut self, now: Instant, pane: Option<&dyn ProcessProbe>) -> bool {
+    /// the command watched has exited, and the output in `unfed` when a check
+    /// first found so is fed. Reads the group from `pane` once, unless an
+    /// earlier check found the exit, and schedules the next check. A pane
+    /// with no process to ask tells nothing of the command: its process's
+    /// exit, which [`State::end_waits_on_exit`] acts on, ends the wait
+    /// instead.
+    fn exit_due(
+        &mut self,
+        now: Instant,
+        pane: Option<&dyn ProcessProbe>,
+        unfed: &Range<u64>,
+    ) -> bool {
         if self.next_check.is_none_or(|at| at > now) {
             return false;
         }
         self.next_check = Some(now + EXIT_CHECK);
-        pane.is_some_and(|pane| self.exited(pane.group(), |group| pane.group_exists(group)))
+        if self.exited_at.is_none()
+            && pane.is_some_and(|pane| self.exited(pane.group(), |group| pane.group_exists(group)))
+        {
+            self.exited_at = Some(unfed.end);
+        }
+        self.exited_at
+            .is_some_and(|end| unfed.is_empty() || end <= unfed.start)
     }
 
     /// Whether `group`, now in the foreground, means the command watched has
@@ -246,10 +278,13 @@ impl Awaiting for Wait {
                 self.lose(&state.unfed_cursors(pane));
                 self.answer(state, ticket, WaitEnd::PaneClosed);
             }
-            End::Due => match self.due(state.now(), state.probe(self.pane)) {
-                Some(ended) => self.answer(state, ticket, ended),
-                None => state.pending.hold(ticket, self),
-            },
+            End::Due => {
+                let unfed = state.unfed_cursors(self.pane);
+                match self.due(state.now(), state.probe(self.pane), &unfed) {
+                    Some(ended) => self.answer(state, ticket, ended),
+                    None => state.pending.hold(ticket, self),
+                }
+            }
             End::Cancelled | End::Stopping => state.reply_to_agent(ticket, Err(why.to_string())),
             End::Gone => {}
         }
@@ -317,6 +352,7 @@ impl State {
             until,
             exit,
             next_command: None,
+            exited_at: None,
             from,
             plain,
             kept,

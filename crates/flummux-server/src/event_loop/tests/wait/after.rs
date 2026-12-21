@@ -314,9 +314,9 @@ fn a_wait_held_across_a_respawn_reads_the_new_programs_output_afresh() {
 }
 
 /// A [`remaining_on_exit`] watch whose `%1` has read `okay`, of which only
-/// the first turn, up to the `k`, is fed, with request 1 held: a wait from
-/// the cursor of the `k` until the command in the foreground exits.
-fn waiting_for_exit_in_the_backlog() -> Watch {
+/// the first turn, up to the `k`, is fed, with `msg`, a wait on `%1` as
+/// request 1, held from the cursor of the `k`.
+fn waiting_in_the_backlog(msg: ClientMessage) -> Watch {
     let mut w = remaining_on_exit();
     w.wire = w.wire.within(Limits {
         feed_budget: 1,
@@ -327,8 +327,13 @@ fn waiting_for_exit_in_the_backlog() -> Watch {
     let read = b"o\x1b[mk\x1b[may".to_vec();
     w.wire.state.pane_read(PaneId(P1), read, NextRead::new().0);
     assert!(w.wire.state.has_backlog(), "fed one step per turn");
-    w.hold(after(until_exit(1, LONG), start + 4));
+    w.hold(after(msg, start + 4));
     w
+}
+
+/// [`waiting_in_the_backlog`] until the command in the foreground exits.
+fn waiting_for_exit_in_the_backlog() -> Watch {
+    waiting_in_the_backlog(until_exit(1, LONG))
 }
 
 #[test]
@@ -360,4 +365,38 @@ fn an_exit_check_while_a_kill_respawn_waits_does_not_end_the_wait() {
         waited(1, WaitEnd::Exited, "", true),
         reply(20, Ok(AgentReply::Done)),
     ]);
+}
+
+#[test]
+fn a_command_that_exits_before_the_output_read_is_fed_ends_the_wait_after_it() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    w.check(FIXED_PID);
+    w.still_held("the wait's start is read and not fed yet");
+    w.feed_turns();
+    w.due(CHECK_MS);
+    w.ends(&[waited(1, WaitEnd::Exited, "kay", false)]);
+}
+
+#[test]
+fn output_read_after_a_commands_exit_is_found_does_not_hold_the_wait() {
+    let mut w = waiting_for_exit_in_the_backlog();
+    w.check(FIXED_PID);
+    w.feed_turns();
+    let more = b"b\x1b[mc".to_vec();
+    w.wire.state.pane_read(PaneId(P1), more, NextRead::new().0);
+    assert!(w.wire.state.has_backlog(), "another program prints on");
+    w.due(CHECK_MS);
+    w.ends(&[waited(1, WaitEnd::Exited, "kayb", false)]);
+}
+
+#[test]
+fn quiet_counts_only_once_the_output_read_is_fed() {
+    let mut w = waiting_in_the_backlog(wait(1, Some(P1), None, Some(500), false, LONG));
+    w.due(500);
+    w.still_held("the wait's start is read and not fed yet");
+    w.feed_turns();
+    w.due(499);
+    w.still_held("quiet counts from the last output");
+    w.due(1);
+    w.ends(&[waited(1, WaitEnd::Quiet, "kay", false)]);
 }

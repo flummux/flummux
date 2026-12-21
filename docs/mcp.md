@@ -422,6 +422,8 @@ that output too: such a wait ends `pane-closed` with `cut` set.
 A wait on a pane that `remain-on-exit` keeps ends `exit` only once the server
 has shown all the output it read; a `respawn-pane` before then drops the rest,
 with `cut` set as above.
+Neither `until_exit` nor `quiet` ends a wait before the output the server had
+already read is shown, so the reply holds it; the timeout does not wait for it.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)
@@ -479,6 +481,9 @@ the socket. See
   blocking pool with pane starts and config loads, so many costly patterns can
   delay those for about a second at a time.
 - `until_exit` misses a command shorter than its 100 ms check.
+- `until_exit` can end before the last output of the command, if the server had
+  not yet read it from the terminal when it found the command gone: a second
+  wait from the same cursor reads it.
 - Output is kept only for panes an agent's `send-keys` or `paste-buffer` has
   returned a cursor for, at most the latest 64 KiB, so a wait from an older
   cursor reads with `cut`.
