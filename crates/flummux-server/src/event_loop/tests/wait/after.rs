@@ -1,0 +1,192 @@
+//! A wait from an output cursor (`after`): it reads what the pane printed
+//! from the cursor on, including before the call, out of the output the
+//! server keeps once an agent was handed a cursor on the pane.
+
+use flummux_protocol::KeyInput;
+
+use super::*;
+
+/// `msg`, a wait request, reading from output cursor `cursor`.
+fn after(msg: ClientMessage, cursor: u64) -> ClientMessage {
+    match msg {
+        ClientMessage::AgentRequest {
+            id,
+            request:
+                AgentRequest::WaitPane {
+                    pane,
+                    pattern,
+                    quiet_ms,
+                    until_exit,
+                    timeout_ms,
+                    after: _,
+                },
+        } => agent_request(
+            id,
+            AgentRequest::WaitPane {
+                pane,
+                pattern,
+                quiet_ms,
+                until_exit,
+                timeout_ms,
+                after: Some(cursor),
+            },
+        ),
+        other => panic!("not a wait: {other:?}"),
+    }
+}
+
+/// Has agent 0 type `x` into `pane` as request `id`, and returns the output
+/// cursor the reply gave.
+fn typed(w: &mut Watch, id: u64, pane: u32) -> u64 {
+    let keys = AgentRequest::SendKeys {
+        pane: Some(pane),
+        keys: vec![KeyInput::Text("x".into())],
+    };
+    match w.wire.ask(AGENT, id, keys) {
+        Ok(AgentReply::Typed { output_at }) => output_at,
+        told => panic!("typed: {told:?}"),
+    }
+}
+
+#[test]
+fn a_match_in_output_printed_before_the_call_ends_the_wait() {
+    let mut w = Watch::standard();
+    let n = typed(&mut w, 10, P1);
+    w.print(P1, b"ok\r\n");
+    w.hold(after(wait_ok(1, P1), n));
+    w.wire.search();
+    w.ends(&[waited(1, WaitEnd::Pattern, "ok\n", false)]);
+}
+
+#[test]
+fn a_wait_from_a_cursor_reads_from_it_and_on() {
+    let mut w = Watch::standard();
+    w.print(P1, b"old\n");
+    let n = typed(&mut w, 10, P1);
+    w.print(P1, b"new\n");
+    w.hold(after(wait(1, Some(P1), Some("done"), None, false, LONG), n));
+    w.print(P1, b"done");
+    w.ends(&[waited(1, WaitEnd::Pattern, "new\ndone", false)]);
+}
+
+#[test]
+fn a_cursor_older_than_the_kept_output_starts_at_the_oldest_and_is_cut() {
+    let mut w = Watch::standard();
+    typed(&mut w, 10, P1);
+    w.print(P1, "x".repeat(70_000).as_bytes());
+    w.hold(after(wait(1, Some(P1), None, Some(500), false, LONG), 0));
+    w.due(500);
+    w.ends(&[waited(1, WaitEnd::Quiet, &"x".repeat(65_536), true)]);
+}
+
+#[test]
+fn a_cursor_ahead_of_the_output_is_refused_at_once() {
+    let mut w = Watch::standard();
+    let n = typed(&mut w, 10, P1);
+    let told = w.send(AGENT, after(wait_ok(1, P1), n + 1));
+    assert_eq!(
+        refusal(&told, 1),
+        format!("after {} is ahead of %1's output, which is at {n}", n + 1)
+    );
+    w.ends(&[]);
+}
+
+#[test]
+fn bytes_kept_before_the_cursor_only_keep_the_strippers_place() {
+    let mut w = Watch::standard();
+    typed(&mut w, 10, P1);
+    w.print(P1, b"a\x1b[3");
+    let n = typed(&mut w, 11, P1);
+    w.print(P1, b"1mok");
+    w.hold(after(wait_ok(1, P1), n));
+    w.wire.search();
+    w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
+}
+
+#[test]
+fn a_cursor_at_the_end_of_the_kept_output_keeps_the_strippers_place() {
+    let mut w = Watch::standard();
+    typed(&mut w, 10, P1);
+    w.print(P1, b"a\x1b[3");
+    let n = typed(&mut w, 11, P1);
+    assert_eq!(n, 4);
+    w.hold(after(wait_ok(1, P1), n));
+    w.print(P1, b"1mok");
+    w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
+}
+
+#[test]
+fn a_cursor_inside_the_backlog_reads_from_it() {
+    let one_cell = Limits {
+        feed_budget: 1,
+        ..Limits::default()
+    };
+    let mut w = Watch::new("", one_cell);
+    let m = typed(&mut w, 10, P1);
+    assert_eq!(m, 0);
+    let read = b"a\x1b\x18b".to_vec();
+    w.wire.state.pane_read(PaneId(P1), read, NextRead::new().0);
+    assert!(w.wire.state.has_backlog());
+    let n = typed(&mut w, 11, P1);
+    assert_eq!(n, m + 4);
+    w.hold(after(
+        wait(1, Some(P1), Some("c"), None, false, LONG),
+        n - 1,
+    ));
+    w.hold(after(wait(2, Some(P1), Some("c"), None, false, LONG), m));
+    w.wire
+        .state
+        .pane_read(PaneId(P1), b"c".to_vec(), NextRead::new().0);
+    while w.wire.state.has_backlog() {
+        w.wire.state.take_turn();
+    }
+    w.wire.search();
+    let told = w.wire.queued(AGENT);
+    for answer in [
+        waited(1, WaitEnd::Pattern, "bc", false),
+        waited(2, WaitEnd::Pattern, "abc", false),
+    ] {
+        assert!(told.contains(&answer), "{answer:?} in {told:?}");
+    }
+    assert_eq!(told.len(), 2, "each once: {told:?}");
+    w.wire.settled();
+}
+
+#[test]
+fn a_pane_no_agent_typed_into_keeps_nothing() {
+    let mut w = Watch::new("allow = [\"pane.read\"]", Limits::default());
+    w.print(P0, b"secret\n");
+    w.hold(after(
+        wait(1, Some(P0), Some("later"), None, false, LONG),
+        0,
+    ));
+    w.print(P0, b"later");
+    w.ends(&[waited(1, WaitEnd::Pattern, "later", true)]);
+}
+
+#[test]
+fn quiet_counts_from_the_call_not_from_the_kept_output() {
+    let mut w = Watch::standard();
+    let n = typed(&mut w, 10, P1);
+    w.print(P1, b"hi");
+    w.hold(after(wait(1, Some(P1), None, Some(500), false, LONG), n));
+    w.due(499);
+    w.still_held("quiet counts from the call");
+    w.due(1);
+    w.ends(&[waited(1, WaitEnd::Quiet, "hi", false)]);
+}
+
+#[test]
+fn a_wait_from_a_cursor_is_still_a_pane_read() {
+    let mut w = Watch::standard();
+    assert_eq!(
+        w.send(AGENT, after(wait_ok(1, P0), 0)),
+        [refused(1, NOT_YOURS)]
+    );
+    assert_eq!(
+        w.send(AGENT, after(wait_ok(2, P0), u64::MAX)),
+        [refused(2, NOT_YOURS)]
+    );
+    let mut w = Watch::new("allow = [\"pane.read\"]", Limits::default());
+    w.hold(after(wait_ok(1, P0), 0));
+}

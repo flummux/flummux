@@ -572,6 +572,7 @@ impl Harness {
             quiet: None,
             until_exit: false,
             timeout: Duration::from_secs(30),
+            after: None,
         };
         let entry = self.state.wait_entry(&agent(1), pane, until, None);
         self.state

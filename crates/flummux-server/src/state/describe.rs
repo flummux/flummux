@@ -521,6 +521,9 @@ fn captured(range: CaptureRange, escapes: bool) -> String {
 /// the command's exit and its timeout, in that order.
 fn waiting(until: &WaitFor) -> String {
     let mut ends = Vec::new();
+    if let Some(after) = until.after {
+        ends.push(format!("from byte {after} of its output"));
+    }
     if let Some(pattern) = &until.pattern {
         ends.push(format!("for {}", quoted(pattern.source())));
     }

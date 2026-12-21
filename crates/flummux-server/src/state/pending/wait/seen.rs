@@ -46,6 +46,11 @@ impl Kept {
         &self.text[self.start()..]
     }
 
+    /// Records that earlier text was left out.
+    pub(super) fn mark_cut(&mut self) {
+        self.dropped = true;
+    }
+
     /// The text and whether earlier text was left out.
     pub(super) fn into_parts(mut self) -> (String, bool) {
         self.drop_old();
@@ -128,6 +133,14 @@ mod tests {
     /// `source` compiled.
     fn pattern(source: &str) -> WaitPattern {
         WaitPattern::new(source).expect("compiles")
+    }
+
+    #[test]
+    fn a_kept_text_marked_cut_says_so() {
+        let mut kept = Kept::default();
+        kept.add("x");
+        kept.mark_cut();
+        assert_eq!(kept.into_parts(), ("x".into(), true));
     }
 
     #[test]

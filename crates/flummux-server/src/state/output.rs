@@ -27,6 +27,14 @@ pub(super) struct Backlog {
     next: Vec<NextRead>,
 }
 
+/// How many bytes one turn fed a pane, and the output cursor of the first.
+struct Fed {
+    /// The output cursor of the first byte fed.
+    at: u64,
+    /// How many bytes were fed.
+    consumed: usize,
+}
+
 impl State {
     /// Takes a read of `pane`'s output, `next` held until all of it is fed.
     /// Output for a pane that has a backlog is appended to it. Otherwise one
@@ -110,13 +118,13 @@ impl State {
     /// Feeds one turn of `backlog`, tells the waits on its pane what the turn
     /// fed, and queues it for another turn if it has output left.
     fn feed_backlog(&mut self, mut backlog: Backlog) {
-        let Some(consumed) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
+        let Some(turn) = self.feed_turn(backlog.pane, &backlog.bytes[backlog.fed..]) else {
             // Output can race the pane's removal; there is nothing to draw.
             tracing::debug!(pane = %backlog.pane, "output from an unknown pane dropped");
             return;
         };
-        let fed = backlog.fed + consumed;
-        self.waits_saw(backlog.pane, &backlog.bytes[backlog.fed..fed]);
+        let fed = backlog.fed + turn.consumed;
+        self.waits_saw(backlog.pane, turn.at, &backlog.bytes[backlog.fed..fed]);
         backlog.fed = fed;
         if backlog.fed < backlog.bytes.len() {
             self.backlogs.push_back(backlog);
@@ -126,15 +134,15 @@ impl State {
     /// Feeds `bytes` to `pane`'s screen within the feed budget, writes the
     /// terminal's replies (such as cursor position reports) back to the
     /// pane, takes what the pane's program put on the clipboard, and counts
-    /// them in the pane's output cursor. Returns how many bytes were fed, or
-    /// `None` if the pane is gone.
+    /// them in the pane's output cursor. Returns how many bytes were fed and
+    /// the output cursor of the first, or `None` if the pane is gone.
     ///
     /// Only output in a session's active window changes what its clients
     /// see. A held update is drawn as it stood when it began, and has
     /// [`SYNC_TIMEOUT`](super::events::SYNC_TIMEOUT) from then; one
     /// beginning in the turn that ended another starts afresh. An update
     /// that spans turns is held across them as across reads.
-    fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<usize> {
+    fn feed_turn(&mut self, pane: PaneId, bytes: &[u8]) -> Option<Fed> {
         let loc = self.locate(pane)?;
         let budget = self.feed_budget;
         let session = self.sessions.get_mut(&loc.session)?;
@@ -146,7 +154,7 @@ impl State {
         let epoch = target.screen.sync_epoch();
         let bells = target.screen.bells();
         let fed = target.screen.feed_within(bytes, budget);
-        target.output.push(&bytes[..fed.consumed]);
+        let at = target.output.push(&bytes[..fed.consumed]);
         let clipboard = target.screen.take_clipboard();
         let named = target.screen.take_window_name();
         let rang = target.screen.bells() != bells;
@@ -187,7 +195,10 @@ impl State {
         if rang {
             self.rang(loc);
         }
-        Some(fed.consumed)
+        Some(Fed {
+            at,
+            consumed: fed.consumed,
+        })
     }
 
     /// Feeds all of `bytes` as one read of `pane`'s output, taking turns
@@ -449,7 +460,7 @@ mod tests {
         assert_eq!(h.pane(0).output.end(), cursor);
         let since = h.pane(0).output.since(4);
         assert!(since.cut);
-        assert!(since.from.concat().is_empty());
+        assert_eq!(since.from.concat(), b"");
     }
 
     #[test]

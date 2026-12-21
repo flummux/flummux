@@ -24,7 +24,7 @@ use crate::session_options::SessionOptions;
 
 mod recent;
 
-pub(crate) use recent::RecentOutput;
+pub(crate) use recent::{RecentOutput, Since};
 
 /// The most characters [`visible_label`] keeps.
 const LABEL_CHARS: usize = 32;

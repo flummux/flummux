@@ -845,3 +845,5 @@ fn a_reload_that_keeps_pane_read_keeps_every_wait() {
     w.print(P1, b"ok");
     w.ends(&[waited(2, WaitEnd::Pattern, "mine\nok", false)]);
 }
+
+mod after;

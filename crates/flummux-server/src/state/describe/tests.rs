@@ -547,18 +547,19 @@ fn rows_reading() -> Vec<Row> {
 }
 
 fn rows_waiting() -> Vec<Row> {
-    let wait = |pattern: Option<&str>, quiet, until_exit, timeout| Command::WaitPane {
+    let wait = |pattern: Option<&str>, quiet, until_exit, timeout, after| Command::WaitPane {
         pane: P1,
         until: WaitFor {
             pattern: pattern.map(|p| WaitPattern::new(p).expect("compiles")),
             quiet,
             until_exit,
             timeout,
+            after,
         },
     };
     vec![
         (
-            wait(None, None, true, Duration::from_secs(1)),
+            wait(None, None, true, Duration::from_secs(1), None),
             vec![],
             "wait-for-output %1 (vim): until its command exits, at most 1 s",
         ),
@@ -568,9 +569,15 @@ fn rows_waiting() -> Vec<Row> {
                 Some(Duration::from_millis(500)),
                 false,
                 Duration::from_millis(30_001),
+                None,
             ),
             vec![],
             "wait-for-output %1 (vim): for \"ok\\\"\", quiet 0.5 s, at most 30.001 s",
+        ),
+        (
+            wait(Some("ok"), None, false, Duration::from_secs(30), Some(120)),
+            vec![],
+            "wait-for-output %1 (vim): from byte 120 of its output, for \"ok\", at most 30 s",
         ),
     ]
 }

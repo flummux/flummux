@@ -417,6 +417,17 @@ pub enum CommandError {
     /// failed.
     #[error("can't tell what runs in {0}'s foreground")]
     ForegroundUnknown(PaneId),
+    /// A wait's `after` is ahead of its pane's output cursor: it was never
+    /// one of the pane's cursors, which only grow.
+    #[error("after {after} is ahead of {pane}'s output, which is at {at}")]
+    CursorAhead {
+        /// The pane waited on.
+        pane: PaneId,
+        /// The cursor the wait asked to read from.
+        after: u64,
+        /// The pane's output cursor at the call.
+        at: u64,
+    },
     /// A format could not be expanded.
     #[error(transparent)]
     Format(#[from] ExpandError),

@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(out.push(b"de"), 3);
         assert_eq!(out.end(), 5);
         assert!(!out.is_kept());
-        assert!(joined(out.since(0).from).is_empty());
+        assert_eq!(joined(out.since(0).from), b"");
         assert!(out.since(0).cut);
     }
 
@@ -155,7 +155,7 @@ mod tests {
         for cursor in [11, 20] {
             let since = out.since(cursor);
             assert_eq!(joined(since.before), b"hello world", "{cursor}");
-            assert!(joined(since.from).is_empty(), "{cursor}");
+            assert_eq!(joined(since.from), b"", "{cursor}");
             assert!(!since.cut, "{cursor}");
         }
     }
@@ -167,7 +167,7 @@ mod tests {
         out.keep();
         out.push(b"z");
         let since = out.since(0);
-        assert!(joined(since.before).is_empty());
+        assert_eq!(joined(since.before), b"");
         assert_eq!(joined(since.from), b"z");
         assert!(since.cut);
     }
@@ -248,7 +248,7 @@ mod tests {
         out.skip(4);
         assert_eq!(out.end(), 7);
         assert!(out.since(3).cut);
-        assert!(joined(out.since(3).from).is_empty());
+        assert_eq!(joined(out.since(3).from), b"");
         assert_eq!(out.push(b"new"), 7);
         assert_eq!(joined(out.since(7).from), b"new");
         out.skip(0);

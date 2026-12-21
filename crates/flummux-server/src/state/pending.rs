@@ -118,6 +118,11 @@ pub(crate) trait Awaiting: Any + Send + fmt::Debug {
         None
     }
 
+    /// Called once, by the one place that holds a late reply, just before
+    /// this entry is held: an entry that has work to start with `state`
+    /// starts it here.
+    fn begin(&mut self, _state: &mut State) {}
+
     /// Answers this entry's request, already taken from the registry, because
     /// of `why`. For [`End::Gone`] the connection is already removed: it
     /// answers nothing and only lets go of what it keeps elsewhere.
