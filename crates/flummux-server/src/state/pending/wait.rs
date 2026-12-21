@@ -331,6 +331,18 @@ impl State {
         }
     }
 
+    /// Strips what the program a respawn starts in `pane` prints afresh for
+    /// every wait on it, as its new screen reads it, so that no escape
+    /// sequence the old program left open swallows the new one's output.
+    /// Each wait keeps the text it has.
+    pub(in crate::state) fn waits_restarted(&mut self, pane: PaneId) {
+        for wait in self.pending.each_mut::<Wait>() {
+            if wait.pane == pane {
+                wait.plain = Plain::default();
+            }
+        }
+    }
+
     /// Ends every wait on `pane`, whose process exited while the pane
     /// stays, with [`WaitEnd::Exited`] and the text so far: nothing will
     /// print in it again.

@@ -231,14 +231,22 @@ fn a_reload_rejudges_a_wait_from_a_cursor_as_any_wait() {
 /// Has agent 0 respawn `%1`, hanging up its process, and the new program
 /// start once the old one has exited.
 fn respawned(w: &mut Watch) {
+    respawn(w, true);
+}
+
+/// Has agent 0 respawn `%1`, with `kill` when its process runs, and the
+/// new program start, the old one having exited first if it ran.
+fn respawn(w: &mut Watch, kill: bool) {
     let respawn = AgentRequest::RespawnPane {
         pane: Some(P1),
-        kill: true,
+        kill,
         command: None,
         cwd: None,
     };
     w.wire.request(AGENT, agent_request(20, respawn));
-    w.wire.state.handle(process_exit(PaneId(P1)));
+    if kill {
+        w.wire.state.handle(process_exit(PaneId(P1)));
+    }
     w.wire.state.start_queued_panes();
     assert_eq!(w.wire.queued(AGENT), [reply(20, Ok(AgentReply::Done))]);
 }
@@ -262,4 +270,17 @@ fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string()
     }
     assert_eq!(told.len(), 2, "each once: {told:?}");
     w.wire.settled();
+}
+
+#[test]
+fn a_wait_held_across_a_respawn_reads_the_new_programs_output_afresh() {
+    let config = config_from("[options]\nstatus = \"off\"\nremain-on-exit = \"on\"\n");
+    let mut w = Watch::on(Wire::connect(config, INPUT_BACKLOG, 3));
+    let before = typed(&mut w, 10, P1);
+    w.print(P1, b"old\x1b]0;");
+    w.wire.state.handle(process_exit(PaneId(P1)));
+    w.hold(after(wait_ok(1, P1), before));
+    respawn(&mut w, false);
+    w.print(P1, b"ok");
+    w.ends(&[waited(1, WaitEnd::Pattern, "oldok", false)]);
 }

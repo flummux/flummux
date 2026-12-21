@@ -51,7 +51,11 @@ struct Watch {
 impl Watch {
     /// Sets the scene under the `[agents]` lines `agents`, within `limits`.
     fn new(agents: &str, limits: Limits) -> Watch {
-        let mut wire = Wire::with_agents(agents, INPUT_BACKLOG, 3).within(limits);
+        Watch::on(Wire::with_agents(agents, INPUT_BACKLOG, 3).within(limits))
+    }
+
+    /// Sets the scene on `wire`, which connects three clients.
+    fn on(mut wire: Wire) -> Watch {
         wire.request(PERSON, new_session(false));
         wire.state.start_queued_panes();
         wire.queued(PERSON);

@@ -977,7 +977,8 @@ an agent gets holds search text it did not supply.
   cursor strips as it would have from where keeping began or a respawn
   started the program (the same per-byte work a wait does, for kept panes
   only; where keeping began nothing earlier is known, so the stripper starts
-  afresh there).
+  afresh there). A wait running when a respawn starts a program strips the
+  new program's output afresh too.
   Such a wait strips all the kept bytes, from that state, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and
