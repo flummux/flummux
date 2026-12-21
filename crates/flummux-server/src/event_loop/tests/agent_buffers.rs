@@ -127,20 +127,47 @@ fn agent_sets_and_pastes_a_named_buffer_into_its_pane() {
 
 #[test]
 fn a_paste_returns_a_cursor_only_where_the_agent_may_read_the_pane() {
-    let mut c = Clerk::new("deny = [\"pane.read\"]", false);
-    c.typed(1);
-    assert_eq!(
-        c.set(Some("mine"), "echo hi\n", false),
-        Ok(written("mine", false))
-    );
-    assert_eq!(
-        c.ask(paste(Some(1), "mine")),
-        Ok(AgentReply::Pasted {
-            typed: true,
-            output_at: None,
-        })
-    );
-    assert_eq!(c.typed(1), b"echo hi\r");
+    let rows = [
+        ("", 1, Some(0)),
+        ("deny = [\"pane.read\"]", 1, None),
+        ("request = [\"pane.read\"]", 1, None),
+        ("input = \"any\"", 0, None),
+        ("input = \"any\"\nallow = [\"pane.read\"]", 0, Some(0)),
+    ];
+    for (agents, pane, output_at) in rows {
+        let mut c = Clerk::new(agents, false);
+        c.typed(pane);
+        let nothing = AgentRequest::PasteBuffer {
+            pane: Some(pane),
+            name: None,
+            delete: false,
+            bracket: true,
+            separator: None,
+        };
+        assert_eq!(
+            c.ask(nothing),
+            Ok(AgentReply::Pasted {
+                typed: false,
+                output_at,
+            }),
+            "{agents}"
+        );
+        assert_eq!(c.typed(pane), b"", "{agents}");
+        assert_eq!(
+            c.set(Some("mine"), "echo hi\n", false),
+            Ok(written("mine", false)),
+            "{agents}"
+        );
+        assert_eq!(
+            c.ask(paste(Some(pane), "mine")),
+            Ok(AgentReply::Pasted {
+                typed: true,
+                output_at,
+            }),
+            "{agents}"
+        );
+        assert_eq!(c.typed(pane), b"echo hi\r", "{agents}");
+    }
 }
 
 #[test]
