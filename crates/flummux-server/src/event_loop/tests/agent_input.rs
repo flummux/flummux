@@ -154,7 +154,9 @@ fn control_bytes_and_escapes_are_typed_as_given_whatever_the_modes() {
     let raw = "\x03\x1b[201~\x1b]0;title\x07\x00\u{9b}";
     assert_eq!(
         d.send(Some(1), vec![text(raw), key("Up")]),
-        Ok(AgentReply::Typed { output_at: Some(13) })
+        Ok(AgentReply::Typed {
+            output_at: Some(13)
+        })
     );
     let mut want = raw.as_bytes().to_vec();
     want.extend(b"\x1bOA"); // no paste brackets; the key follows the pane's modes
