@@ -997,6 +997,10 @@ an agent gets holds search text it did not supply.
   may print without end. A pane whose backlog holds output of the wait's is not
   quiet. So neither ends a wait before the start it asked for is fed; the
   timeout may.
+  At a respawn `RecentOutput` drops what precedes the old program's output, if
+  that program printed, so it marks one boundary between programs and keeps two
+  programs' output at most, even when more would fit in 64 KiB. A respawn that
+  drops a backlog clears it, as the bytes would no longer run on.
   A wait given `after` strips all the kept bytes, from the state above, on
   the state task when it starts (at most 64 KiB, about 0.3 ms), those before
   its cursor only to keep the stripper's place in an escape sequence, and

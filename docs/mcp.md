@@ -424,6 +424,10 @@ has shown all the output it read; a `respawn-pane` before then drops the rest,
 with `cut` set as above.
 Neither `until_exit` nor `quiet` ends a wait before the output the server had
 already read is shown, so the reply holds it; the timeout does not wait for it.
+The kept output is that of at most the pane's last two programs, however little
+they printed: a respawn drops what was printed before the program it replaces
+if that program printed anything, and drops all of it when the old program's
+output was not all shown. A wait from an older cursor has `cut` set.
 Under `request = ["pane.read"]` `send-keys` and `paste-buffer` return no
 cursor, so a wait there without `after` reads from its call. One given an
 `after` all the same (one taken before a reload, or a number the agent chose)
@@ -485,8 +489,8 @@ the socket. See
   not yet read it from the terminal when it found the command gone: a second
   wait from the same cursor reads it.
 - Output is kept only for panes an agent's `send-keys` or `paste-buffer` has
-  returned a cursor for, at most the latest 64 KiB, so a wait from an older
-  cursor reads with `cut`.
+  returned a cursor for, at most the latest 64 KiB and the pane's last two
+  programs, so a wait from an older cursor reads with `cut`.
 - With `after`, `until_exit` still watches the foreground at the call, so a
   command that finished before the wait is missed: pair it with `pattern` or
   `quiet`.
