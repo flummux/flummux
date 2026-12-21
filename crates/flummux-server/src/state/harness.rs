@@ -938,9 +938,19 @@ pub(super) fn set_option(session: u32, name: &str, value: Option<&str>) -> Comma
 
 /// Types `x` into `%pane`.
 pub(super) fn type_into(pane: u32) -> Command {
+    type_bytes_into(pane, b"x")
+}
+
+/// A person typing `bytes` into `%0`.
+pub(super) fn type_bytes(bytes: &[u8]) -> Command {
+    type_bytes_into(0, bytes)
+}
+
+/// A person typing `bytes` into `%pane`.
+fn type_bytes_into(pane: u32, bytes: &[u8]) -> Command {
     Command::SendInput {
         pane: PaneId(pane),
-        bytes: b"x".to_vec(),
+        bytes: bytes.to_vec(),
         typed: true,
     }
 }

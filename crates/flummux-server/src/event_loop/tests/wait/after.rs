@@ -48,14 +48,29 @@ fn typed(w: &mut Watch, id: u64, pane: u32) -> u64 {
     }
 }
 
+/// Has agent 0 type into `%1`, which then prints `a` and the start of an
+/// escape sequence, and returns the cursor after them, which the agent's
+/// typing again gives.
+fn mid_escape(w: &mut Watch) -> u64 {
+    typed(w, 10, P1);
+    w.print(P1, b"a\x1b[3");
+    typed(w, 11, P1)
+}
+
+/// Lets the waits' matchers search, and asserts that wait 1 ended on its
+/// pattern with `text`, and nothing else is held.
+fn matched(w: &mut Watch, text: &str) {
+    w.wire.search();
+    w.ends(&[waited(1, WaitEnd::Pattern, text, false)]);
+}
+
 #[test]
 fn a_match_in_output_printed_before_the_call_ends_the_wait() {
     let mut w = Watch::standard();
     let n = typed(&mut w, 10, P1);
     w.print(P1, b"ok\r\n");
     w.hold(after(wait_ok(1, P1), n));
-    w.wire.search();
-    w.ends(&[waited(1, WaitEnd::Pattern, "ok\n", false)]);
+    matched(&mut w, "ok\n");
 }
 
 #[test]
@@ -94,21 +109,16 @@ fn a_cursor_ahead_of_the_output_is_refused_at_once() {
 #[test]
 fn bytes_kept_before_the_cursor_only_keep_the_strippers_place() {
     let mut w = Watch::standard();
-    typed(&mut w, 10, P1);
-    w.print(P1, b"a\x1b[3");
-    let n = typed(&mut w, 11, P1);
+    let n = mid_escape(&mut w);
     w.print(P1, b"1mok");
     w.hold(after(wait_ok(1, P1), n));
-    w.wire.search();
-    w.ends(&[waited(1, WaitEnd::Pattern, "ok", false)]);
+    matched(&mut w, "ok");
 }
 
 #[test]
 fn a_cursor_at_the_end_of_the_kept_output_keeps_the_strippers_place() {
     let mut w = Watch::standard();
-    typed(&mut w, 10, P1);
-    w.print(P1, b"a\x1b[3");
-    let n = typed(&mut w, 11, P1);
+    let n = mid_escape(&mut w);
     assert_eq!(n, 4);
     w.hold(after(wait_ok(1, P1), n));
     w.print(P1, b"1mok");

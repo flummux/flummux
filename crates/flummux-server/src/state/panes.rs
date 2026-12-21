@@ -205,7 +205,7 @@ mod tests {
 
     use super::super::harness::{
         CWD, Command, Harness, INPUT_BACKLOG, P0, P1, P2, P3, PaneRequest, Policy, SpawnError,
-        agent, denied_kind, drain, human, new_window, split, type_into,
+        agent, denied_kind, drain, human, new_window, split, type_bytes, type_into,
     };
     use super::*;
     use crate::bindings::{Binding, PanePattern, SendKey, command_for, send_keys_command};
@@ -226,31 +226,28 @@ mod tests {
         ));
     }
 
-    /// A person typing `bytes` into `%0`.
-    fn send(bytes: &[u8]) -> Command {
-        Command::SendInput {
-            pane: P0,
-            bytes: bytes.to_vec(),
-            typed: true,
-        }
-    }
-
-    #[test]
-    fn typing_returns_the_cursor_and_an_agent_starts_keeping() {
+    /// A harness whose agents may type into any pane, with one session.
+    fn typing_anywhere() -> Harness {
         let agents = flummux_config::Agents {
             input: InputMode::Any,
             ..flummux_config::Agents::default()
         };
         let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
         h.create(None);
+        h
+    }
+
+    #[test]
+    fn typing_returns_the_cursor_and_an_agent_starts_keeping() {
+        let mut h = typing_anywhere();
         h.state.pane_output(P0, b"prompt$ ");
         assert_eq!(
-            h.run(human(0), send(b"a")).ok(),
+            h.run(human(0), type_bytes(b"a")).ok(),
             Some(Outcome::InputSent { output_at: 8 })
         );
         assert!(!h.pane(0).output.is_kept());
         assert_eq!(
-            h.run(agent(1), send(b"b")).ok(),
+            h.run(agent(1), type_bytes(b"b")).ok(),
             Some(Outcome::InputSent { output_at: 8 })
         );
         assert!(h.pane(0).output.is_kept());
@@ -266,7 +263,7 @@ mod tests {
             .collect();
         for chunk in &chunks {
             assert!(matches!(
-                h.run(human(0), send(chunk)),
+                h.run(human(0), type_bytes(chunk)),
                 Ok(Outcome::InputSent { .. })
             ));
         }
@@ -278,21 +275,21 @@ mod tests {
         let mut h = Harness::new(Policy::safe(), 2);
         h.create(None);
         assert!(matches!(
-            h.run(human(0), send(b"ab")),
+            h.run(human(0), type_bytes(b"ab")),
             Ok(Outcome::InputSent { .. })
         ));
         assert!(matches!(
-            h.run(human(0), send(b"c")),
+            h.run(human(0), type_bytes(b"c")),
             Err(CommandError::PaneBusy(P0))
         ));
         assert_eq!(h.typed(0), [b"ab"]);
         assert!(matches!(
-            h.run(human(0), send(b"cd")),
+            h.run(human(0), type_bytes(b"cd")),
             Ok(Outcome::InputSent { .. })
         ));
         h.receivers.lock().unwrap().clear();
         assert!(matches!(
-            h.run(human(0), send(b"e")),
+            h.run(human(0), type_bytes(b"e")),
             Err(CommandError::PaneNotFound(P0))
         ));
     }
@@ -300,8 +297,8 @@ mod tests {
     #[test]
     fn a_pane_that_exits_with_a_backlog_lets_it_go() {
         let mut h = Harness::with_session();
-        h.run(human(0), send(b"ab")).unwrap();
-        h.run(human(0), send(b"cd")).unwrap();
+        h.run(human(0), type_bytes(b"ab")).unwrap();
+        h.run(human(0), type_bytes(b"cd")).unwrap();
         h.assert_exit_frees_queued_writes();
     }
 
@@ -534,12 +531,7 @@ mod tests {
         ));
         assert_eq!(h.requests(1), [PaneRequest::Write(b"ls".to_vec())]);
 
-        let agents = flummux_config::Agents {
-            input: InputMode::Any,
-            ..flummux_config::Agents::default()
-        };
-        let mut h = Harness::new(Policy::from_config(&agents).unwrap(), INPUT_BACKLOG);
-        h.create(None);
+        let mut h = typing_anywhere();
         let cmd = typing(&h, 0);
         assert!(matches!(
             h.run(agent(1), cmd),
