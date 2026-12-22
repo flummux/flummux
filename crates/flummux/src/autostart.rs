@@ -2,13 +2,14 @@
 
 use std::fmt::Display;
 use std::io;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use flummux_config::ConfigSource;
 use flummux_protocol::{SocketPaths, ensure_private_dir};
 use flummux_server::load_server_config;
+use rustix::io::Errno;
 use tokio::net::UnixStream;
 use tokio::time::{Instant, sleep};
 
@@ -77,9 +78,7 @@ async fn start_until_connected(
     loop {
         // Read before connecting, acted on after: a server that ended is
         // reported only if nobody else's answers since.
-        let ended = server
-            .try_wait()
-            .context("cannot tell whether the server is running")?;
+        let ended = how_it_ended(&mut server)?;
         let refused = match UnixStream::connect(&paths.socket).await {
             Ok(stream) => return Ok(stream),
             Err(err) => err,
@@ -96,6 +95,20 @@ async fn start_until_connected(
             _ => {}
         }
         sleep(RETRY_EVERY).await;
+    }
+}
+
+/// The exit status of `server`, or `None` while it runs.
+///
+/// Where SIGCHLD is ignored, which a process inherits from the one that
+/// started it, the kernel may reap the server and drop its status. That
+/// counts as success: a failure cannot be told from a name that is taken.
+fn how_it_ended(server: &mut Child) -> anyhow::Result<Option<ExitStatus>> {
+    match server.try_wait() {
+        Err(err) if Errno::from_io_error(&err) == Some(Errno::CHILD) => {
+            Ok(Some(ExitStatus::default()))
+        }
+        status => status.context("cannot tell whether the server is running"),
     }
 }
 
@@ -143,6 +156,7 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     use flummux_protocol::resolve;
+    use rustix::process::{Pid, WaitOptions, waitpid};
     use tempfile::TempDir;
 
     use super::*;
@@ -166,16 +180,27 @@ mod tests {
         Ok(child)
     }
 
+    /// A process that has ended and whose status is gone, as when the kernel
+    /// reaps it because SIGCHLD is ignored.
+    fn ended_unseen() -> anyhow::Result<Child> {
+        let child = Command::new("/bin/sh").args(["-c", "exit 0"]).spawn()?;
+        waitpid(Some(Pid::from_child(&child)), WaitOptions::empty())?;
+        Ok(child)
+    }
+
     /// A process that runs until its handle is dropped.
     fn running() -> anyhow::Result<Child> {
         let child = Command::new("/bin/cat").stdin(Stdio::piped()).spawn()?;
         Ok(child)
     }
 
-    /// How many starts it takes to connect when every server started runs
-    /// `script` and ends, and somebody else's server listens from the
-    /// `listens_at`th start on.
-    async fn starts_to_connect(listens_at: usize, script: &str) -> usize {
+    /// How many starts it takes to connect when every server started is a
+    /// `child` and somebody else's server listens from the `listens_at`th
+    /// start on.
+    async fn starts_to_connect(
+        listens_at: usize,
+        child: impl Fn() -> anyhow::Result<Child>,
+    ) -> usize {
         let (_dir, paths) = paths();
         let mut starts = 0;
         let mut listeners = Vec::new();
@@ -184,7 +209,7 @@ mod tests {
             if starts == listens_at {
                 listeners.push(UnixListener::bind(&paths.socket)?);
             }
-            ended(script)
+            child()
         })
         .await;
         connected.expect("connects");
@@ -211,17 +236,22 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_that_finds_the_name_taken_is_started_again() {
-        assert_eq!(starts_to_connect(3, "exit 0").await, 3);
+        assert_eq!(starts_to_connect(3, || ended("exit 0")).await, 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_ended_unseen_is_started_again() {
+        assert_eq!(starts_to_connect(3, ended_unseen).await, 3);
     }
 
     #[tokio::test]
     async fn a_server_someone_else_started_is_used() {
-        assert_eq!(starts_to_connect(1, "exit 0").await, 1);
+        assert_eq!(starts_to_connect(1, || ended("exit 0")).await, 1);
     }
 
     #[tokio::test]
     async fn a_server_someone_else_started_wins_over_a_failed_start() {
-        assert_eq!(starts_to_connect(1, "exit 1").await, 1);
+        assert_eq!(starts_to_connect(1, || ended("exit 1")).await, 1);
     }
 
     #[tokio::test]
