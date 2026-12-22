@@ -17,6 +17,10 @@
 //! with the cursor on the top row and widens again. The cursor's line
 //! rejoins the newest line of history, which alacritty left there and
 //! flummux-term brings back with the cursor (X27), so it has no file.
+//!
+//! One case, "a moved wrap whose next row is cleared", narrows after ED 2.
+//! alacritty brought the wrap back, and flummux-term ended it with the clear
+//! (X36), so it has no file.
 
 use super::{Case, Feature, Step};
 
@@ -413,7 +417,7 @@ pub(super) const RESIZE: &[Case<'static>] = &[
         ],
     ),
     resize(
-        "a moved wrap comes back after the screen is cleared",
+        "a moved wrap whose next row is cleared",
         (10, 4),
         10,
         &[

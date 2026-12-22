@@ -620,3 +620,134 @@ fn x26_a_top_line_with_too_few_rows_under_it_leaves_the_view_live() {
     assert_eq!(rows(&t), ["Z", "AB", "CDEFGHIJKL"]);
     assert_eq!(t.scroll_position(), (0, 0));
 }
+
+/// The bytes of issue #249, as zsh 5 writes them: a `%` and a screen width
+/// of spaces after output with no newline, which wrap, then the prompt on
+/// the row they wrapped onto, cleared with ED 0. zsh draws it again after a
+/// resize, and that must not reach the output (X36).
+#[test]
+fn x36_a_shell_prompt_keeps_off_the_output_above_when_widened() {
+    const PROMPT: &str = "\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jhost% \x1b[K";
+    let mark = format!("\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m{:19}\r \r", "");
+    let mut t = term(20, 4, format!("abc{mark}{PROMPT}").as_bytes());
+    assert_eq!(rows(&t), ["abc%", "host%", "", ""]);
+    t.resize(Size::new(30, 4));
+    t.feed(PROMPT.as_bytes());
+    assert_eq!(rows(&t), ["abc%", "host%", "", ""]);
+    assert_eq!(at(&t), (1, 6));
+}
+
+/// A 10 x 3 terminal where `KLM` wrapped under `abcdefghij`, `edit` came
+/// from the first column of its row, and `new` was then typed there.
+fn x36_replaced(edit: &str) -> Terminal {
+    term(10, 3, format!("abcdefghijKLM\r{edit}\rnew").as_bytes())
+}
+
+/// Asserts `edit` ends the line above, so that `new` and the cursor stay on
+/// their own row when the screen widens (X36).
+fn x36_cuts(edit: &str) {
+    let mut t = x36_replaced(edit);
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["abcdefghij", "new", ""], "{edit:?}");
+    assert_eq!(at(&t), (1, 3), "{edit:?}");
+}
+
+/// X36: alacritty keeps the wrap when the row it continued onto is erased.
+#[test]
+fn x36_erasing_a_whole_row_ends_the_line_that_wrapped_onto_it() {
+    for edit in [
+        "\x1b[2K",
+        "\x1b[5C\x1b[2K",
+        "\x1b[K",
+        "\x1b[J",
+        "\x1b[10X",
+        "\x1b[99X",
+        "\x1b[99C\x1b[1K",
+        "\x1b[41m\x1b[2K\x1b[0m",
+    ] {
+        x36_cuts(edit);
+    }
+}
+
+/// X36 on the top row: the line above is the newest line of history.
+#[test]
+fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
+    for edit in [
+        "\x1b[1;1H\x1b[2K",
+        "\x1b[1;1H\x1b[J",
+        "\x1b[2;1H\x1b[1J",
+        "\x1b[?3h",
+    ] {
+        let bytes = format!("abcdefghijKLM\r\nx\r\ny{edit}\x1b[1;1Hnew\x1b[3;1Hend");
+        let mut t = term(10, 3, bytes.as_bytes());
+        assert_eq!(t.scroll_position(), (0, 1), "{edit:?}");
+        t.resize(Size::new(20, 3));
+        assert_eq!(rows(&t)[0], "new", "{edit:?}");
+        t.scroll(1);
+        assert_eq!(rows(&t)[..2], ["abcdefghij", "new"], "{edit:?}");
+    }
+}
+
+/// X36: ED 2 moves the rows in use into history and clears what is left, so
+/// a line that wrapped onto blanks ends there.
+#[test]
+fn x36_ed_2_ends_the_line_it_moves_into_history() {
+    let mut t = term(10, 3, b"abcdefghij     \x1b[2J\x1b[Hnew\x1b[3;1Hend");
+    assert_eq!(t.scroll_position(), (0, 1));
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["new", "", "end"]);
+    t.scroll(1);
+    assert_eq!(rows(&t), ["abcdefghij", "new", ""]);
+}
+
+/// X36: the clear also ends a wrap that DCH moved along its row, which
+/// narrowing to that column would bring back.
+#[test]
+fn x36_a_clear_ends_a_wrap_moved_along_its_row() {
+    let mut t = term(10, 4, b"abcdefghij     \x1b[1;3H\x1b[P\x1b[2J");
+    t.resize(Size::new(8, 4));
+    assert_eq!(rows(&t), ["", "", "", ""]);
+    assert_eq!(t.scroll_position(), (0, 2));
+}
+
+/// X36 with X31: the padding a wide character left goes with the wrap.
+#[test]
+fn x36_a_cleared_row_takes_the_padding_with_the_wrap() {
+    for clear in ["\x1b[2K", "\x1b[K", "\x1b[J", "\x1b[4X"] {
+        x31_cut_under(&format!("\x1b[2;1H{clear}"));
+    }
+}
+
+#[test]
+fn x36_erasing_the_only_cell_of_a_one_column_row_cuts() {
+    let mut t = term(1, 3, b"ab\r\x1b[Xz");
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["a", "z", ""]);
+}
+
+/// Only a row cleared whole by one sequence ends the line above, as in
+/// tmux. ICH does not, on a row of more than one column.
+#[test]
+fn x36_a_row_not_cleared_whole_still_continues_the_line_above() {
+    for edit in [
+        "",
+        "\x1b[9X",
+        "\x1b[C\x1b[K",
+        "\x1b[4C\x1b[1K",
+        "\x1b[4C\x1b[1K\x1b[K",
+        "\x1b[9P",
+        "\x1b[99@",
+    ] {
+        let mut t = x36_replaced(edit);
+        t.resize(Size::new(20, 3));
+        assert_eq!(rows(&t), ["abcdefghijnew", "", ""], "{edit:?}");
+    }
+}
+
+#[test]
+fn x36_clears_on_the_alternate_screen_leave_the_history_joined() {
+    let bytes = b"abcdefghijKLM\r\nx\r\ny\x1b[?1049h\x1b[2J\x1b[1;1H\x1b[2K\x1b[J\x1b[?1049l";
+    let mut t = term(10, 3, bytes);
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["abcdefghijKLM", "x", "y"]);
+}

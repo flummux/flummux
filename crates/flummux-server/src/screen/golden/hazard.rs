@@ -5,7 +5,10 @@
 //! single feed to blame (X21, X23 at one row, X24), are not read here: the
 //! seeds that reach them are listed in `golden.rs` instead. X25 and X34 change
 //! only a reply, and X28 (DECCOLM at one row) and X33 (SGR 21) no stream's
-//! final answer, so none of them is read here.
+//! final answer, so none of them is read here. X36 (a cleared row ending the
+//! line that wrapped onto it) is read only as ED 2 on the primary screen:
+//! otherwise it shows only when the columns change, which composed resizes
+//! never do.
 
 use flummux_term::char_width;
 
@@ -125,7 +128,7 @@ impl Csi {
             b'J' if self.first() == 1 => Some("ED 1 (X7)"),
             b'J' if self.first() == 2 && !alt => Some(
                 "ED 2 on the primary screen, which counts a wrap marker the oracle \
-                 keeps on a row whose continuation is gone (X17)",
+                 keeps on a row whose continuation is gone or cleared (X17, X36)",
             ),
             b'J' if self.first() == 3 && self.end < len => {
                 Some("bytes after ED 3 in the same feed")
