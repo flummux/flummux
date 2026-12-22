@@ -1,6 +1,6 @@
 //! The public face of the emulator.
 
-use flummux_protocol::Cell;
+use flummux_protocol::{Cell, CursorStyle};
 
 use crate::alt::{self, Stash, Switch};
 use crate::cell::Pen;
@@ -45,7 +45,7 @@ pub struct Config {
     pub history: usize,
 }
 
-/// Where the cursor is and whether it is shown.
+/// Where the cursor is, whether it is shown and how it is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     /// Zero-based row.
@@ -55,6 +55,8 @@ pub struct Cursor {
     /// Whether the program shows the cursor and the view is on the live
     /// screen.
     pub visible: bool,
+    /// The shape and blink the program asked for.
+    pub style: CursorStyle,
 }
 
 /// How much of the mouse a program asked to be told about.
@@ -174,6 +176,8 @@ pub(crate) struct Emulator {
     /// Nothing else changes it, not even a reset.
     pub(crate) preceding: Option<char>,
     pub(crate) show_cursor: bool,
+    /// The cursor's shape and blink, which both screens share.
+    pub(crate) cursor_style: CursorStyle,
     /// The screen that is not on show: the primary one while the alternate
     /// one is, and the other way round.
     pub(crate) stash: Stash,
@@ -233,6 +237,7 @@ impl Emulator {
             saved: Saved::default(),
             preceding: None,
             show_cursor: true,
+            cursor_style: CursorStyle::default(),
             stash: Stash::new(size),
             history: History::new(config.history),
             replies: Vec::new(),
@@ -304,6 +309,16 @@ impl Emulator {
             row: self.cursor.row,
             col: self.cursor.col.min(self.grid.cols() - 1),
             visible: self.show_cursor,
+            style: self.cursor_style,
+        }
+    }
+
+    /// The cursor's style once the terminal starts afresh: its shape, not
+    /// blinking (X40).
+    fn style_after_reset(&self) -> CursorStyle {
+        CursorStyle {
+            blinking: false,
+            ..self.cursor_style
         }
     }
 
@@ -311,10 +326,10 @@ impl Emulator {
     /// is kept, as in tmux (X37), and the view returns to the live screen.
     /// The lines in history then stay there when the pane grows (X39).
     /// Everything else but the character REP repeats, the title, the
-    /// replies, clipboard and window name not yet taken and the counts of
-    /// freezes, bells and cell writes goes back to how a new terminal
-    /// starts, so the primary screen is on show. It is charged a screen of
-    /// cell writes.
+    /// cursor's shape (X40), the replies, clipboard and window name not yet
+    /// taken and the counts of freezes, bells and cell writes goes back to
+    /// how a new terminal starts, so the primary screen is on show. It is
+    /// charged a screen of cell writes.
     pub(crate) fn reset(&mut self) {
         alt::leave(self, Switch::Plain);
         edit::retire_screen(self);
@@ -330,6 +345,7 @@ impl Emulator {
             title: std::mem::take(&mut self.title),
             clipboard: self.clipboard.take(),
             window_name: std::mem::take(&mut self.window_name),
+            cursor_style: self.style_after_reset(),
             ..fresh
         };
     }
@@ -369,6 +385,16 @@ impl Terminal {
             held: Vec::new(),
             emu: Emulator::new(Size::new(size.cols, size.rows), config),
         }
+    }
+
+    /// A blank terminal of `size` for a new program to take over from this
+    /// one's. It takes nothing from this terminal but the shape of the
+    /// cursor, not blinking, as after a reset.
+    #[must_use]
+    pub fn renewed(&self, size: Size, config: Config) -> Terminal {
+        let mut fresh = Terminal::new(size, config);
+        fresh.emu.cursor_style = self.emu.style_after_reset();
+        fresh
     }
 
     /// Applies all of a program's output. Returns the bytes the terminal
@@ -498,8 +524,8 @@ impl Terminal {
     }
 
     /// The cursor as it should be drawn on the view: hidden while the view
-    /// shows history, and where it was when an update began while one is
-    /// open.
+    /// shows history, and where it was, in the style it had, when an update
+    /// began while one is open.
     pub fn cursor(&self) -> Cursor {
         let cursor = self
             .emu

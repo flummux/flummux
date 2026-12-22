@@ -5,6 +5,7 @@
 //! [`Modes`](crate::Modes). The rest are here, whether or not they change
 //! anything the emulator does, because a program can ask after any of them.
 
+use flummux_protocol::CursorStyle;
 use vte::Params;
 
 use crate::alt::{self, Switch};
@@ -56,9 +57,6 @@ const BRACKETED_PASTE: u16 = 2004;
 /// Updates are synchronized.
 const SYNCHRONIZED: u16 = 2026;
 
-/// The highest cursor style DECSCUSR knows.
-const MAX_CURSOR_STYLE: u16 = 6;
-
 /// What DECRQM says about a mode.
 #[derive(Debug, Clone, Copy)]
 enum State {
@@ -93,8 +91,6 @@ pub(crate) struct DecModes {
     pub(crate) wrap: bool,
     /// Bells ask for attention.
     urgency_hints: bool,
-    /// The cursor blinks.
-    blinking: bool,
     /// Line feeds also return the carriage. Nothing acts on it.
     line_feed_new_line: bool,
     /// An update is being drawn that is not to be shown until it is done.
@@ -108,7 +104,6 @@ impl Default for DecModes {
             origin: false,
             wrap: true,
             urgency_hints: true,
-            blinking: false,
             line_feed_new_line: false,
             synchronized: false,
         }
@@ -148,7 +143,7 @@ fn private(emu: &mut Emulator, mode: u16, on: bool) {
             cursor::goto_origin(emu, 0, 0);
         }
         WRAP => emu.dec.wrap = on,
-        BLINK => emu.dec.blinking = on,
+        BLINK => emu.cursor_style.blinking = on,
         SHOW_CURSOR => emu.show_cursor = on,
         ALT_SCREEN => switch_screen(emu, on, Switch::Plain),
         ALT_SCREEN_CLEARING => switch_screen(emu, on, Switch::ClearOnLeave),
@@ -192,11 +187,11 @@ fn mouse(emu: &mut Emulator, mode: MouseMode, on: bool) {
     }
 }
 
-/// DECSCUSR: an odd style makes the cursor blink and an even one steady,
-/// and 0 returns to steady. The shape is not kept.
-pub(crate) fn cursor_style(emu: &mut Emulator, style: u16) {
-    if style <= MAX_CURSOR_STYLE {
-        emu.dec.blinking = style % 2 == 1;
+/// DECSCUSR: sets the cursor's shape and blink, and 0 returns to the default
+/// shape, steady. A number it does not know changes nothing.
+pub(crate) fn cursor_style(emu: &mut Emulator, ps: u16) {
+    if let Some(style) = CursorStyle::from_decscusr(ps) {
+        emu.cursor_style = style;
     }
 }
 
@@ -223,7 +218,7 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
         COLUMN => emu.dec.column.into(),
         ORIGIN => emu.dec.origin.into(),
         WRAP => emu.dec.wrap.into(),
-        BLINK => emu.dec.blinking.into(),
+        BLINK => emu.cursor_style.blinking.into(),
         SHOW_CURSOR => emu.show_cursor.into(),
         ALT_SCREEN | ALT_SCREEN_CLEARING | ALT_SCREEN_SAVING => modes.alt_screen.into(),
         MOUSE_CLICK => (modes.mouse == MouseMode::Click).into(),
@@ -242,10 +237,10 @@ fn private_state(emu: &Emulator, mode: u16) -> State {
 
 #[cfg(test)]
 mod tests {
-    use flummux_protocol::CellWidth;
+    use flummux_protocol::{CellWidth, CursorShape, CursorStyle};
 
-    use crate::MouseMode;
-    use crate::testing::{at, cell, rows, term, text};
+    use crate::testing::{CONFIG, at, cell, rows, term, text};
+    use crate::{Cursor, MouseMode, Size};
 
     #[test]
     fn with_wrap_off_the_last_column_is_overwritten() {
@@ -438,6 +433,81 @@ mod tests {
             answers(b"\x1b[5 q\x1b[7 q\x1b[?12$p\x1b[0 q\x1b[?12$p"),
             "\x1b[?12;1$y\x1b[?12;2$y"
         );
+    }
+
+    /// The cursor's style after `bytes`.
+    fn style(bytes: &[u8]) -> CursorStyle {
+        term(10, 3, bytes).cursor().style
+    }
+
+    fn steady(shape: CursorShape) -> CursorStyle {
+        CursorStyle {
+            shape,
+            blinking: false,
+        }
+    }
+
+    fn blinking(shape: CursorShape) -> CursorStyle {
+        CursorStyle {
+            shape,
+            blinking: true,
+        }
+    }
+
+    #[test]
+    fn decscusr_sets_the_cursors_shape_and_blink() {
+        assert_eq!(style(b"\x1b[1 q"), blinking(CursorShape::Block));
+        assert_eq!(style(b"\x1b[2 q"), steady(CursorShape::Block));
+        assert_eq!(style(b"\x1b[3 q"), blinking(CursorShape::Underline));
+        assert_eq!(style(b"\x1b[4 q"), steady(CursorShape::Underline));
+        assert_eq!(style(b"\x1b[5 q"), blinking(CursorShape::Bar));
+        assert_eq!(style(b"\x1b[6 q"), steady(CursorShape::Bar));
+        assert_eq!(style(b"\x1b[6 q\x1b[ q"), steady(CursorShape::Default));
+        assert_eq!(style(b"\x1b[6 q\x1b[7 q"), steady(CursorShape::Bar));
+    }
+
+    #[test]
+    fn mode_12_changes_the_blink_alone() {
+        assert_eq!(style(b"\x1b[6 q\x1b[?12h"), blinking(CursorShape::Bar));
+        assert_eq!(style(b"\x1b[5 q\x1b[?12l"), steady(CursorShape::Bar));
+        assert_eq!(style(b"\x1b[?12h"), blinking(CursorShape::Default));
+        assert_eq!(style(b"\x1b[?12h\x1b[0 q"), steady(CursorShape::Default));
+    }
+
+    #[test]
+    fn both_screens_share_the_cursors_style() {
+        assert_eq!(
+            style(b"\x1b[3 q\x1b[?1049h"),
+            blinking(CursorShape::Underline)
+        );
+        assert_eq!(
+            style(b"\x1b[?1049h\x1b[6 q\x1b[?1049l"),
+            steady(CursorShape::Bar)
+        );
+    }
+
+    /// X40: alacritty returns to the default shape. flummux-term keeps it, as
+    /// tmux does.
+    #[test]
+    fn x40_a_reset_keeps_the_cursors_shape_and_ends_its_blink() {
+        assert_eq!(style(b"\x1b[5 q\x1bc"), steady(CursorShape::Bar));
+        assert_eq!(style(b"\x1b[?12h\x1bc"), steady(CursorShape::Default));
+    }
+
+    #[test]
+    fn a_renewed_terminal_keeps_the_cursors_shape_alone() {
+        let old = term(10, 3, b"\x1b]2;t\x07\x1b[4 qab\x1b[?25l\x1b[?2026h\x1b[5 q");
+        let new = old.renewed(Size::new(8, 2), CONFIG);
+        let expected = Cursor {
+            row: 0,
+            col: 0,
+            visible: true,
+            style: steady(CursorShape::Bar),
+        };
+        assert_eq!(new.cursor(), expected, "the live shape, not the held one");
+        assert_eq!(new.size(), Size::new(8, 2));
+        assert_eq!((text(&new, 0).as_str(), new.title()), ("", ""));
+        assert!(!new.sync_open());
     }
 
     #[test]

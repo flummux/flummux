@@ -7,6 +7,7 @@
 
 mod agent;
 mod codec;
+mod cursor_style;
 mod excerpt;
 mod frame;
 pub mod fuzz;
@@ -20,6 +21,7 @@ pub use agent::{
     SessionInfo, SplitAxis, SwapWith, WAIT_MS_RANGE, WaitEnd, WindowInfo, WindowsOf,
 };
 pub use codec::{CodecError, read_message, write_message};
+pub use cursor_style::{CursorShape, CursorStyle};
 pub use excerpt::excerpt;
 pub use frame::{
     Attrs, Cell, CellRun, CellWidth, Color, Cursor, FrameUpdate, MAX_COLS, MAX_ROWS, MAX_ZEROWIDTH,
