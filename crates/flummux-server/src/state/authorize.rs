@@ -640,6 +640,9 @@ fn sole_owner<'a>(mut panes: impl Iterator<Item = &'a Pane>) -> PaneOwner {
 }
 
 #[cfg(test)]
+mod checks_tests;
+
+#[cfg(test)]
 mod tests {
     use flummux_protocol::Size;
 
