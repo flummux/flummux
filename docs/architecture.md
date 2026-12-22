@@ -1215,6 +1215,15 @@ an agent gets holds search text it did not supply.
   with `serve` spawned on a worker, the `rep` flood gave 8.7 ms median and
   p99 of 13.3 ms (200×60) and 17.6 ms (500×200). This is a documented
   requirement on how `serve` is driven, not one the code checks.
+- A panic on any of the server's threads is recorded in its log with the
+  thread, the location, the message and a backtrace, whatever
+  `RUST_BACKTRACE` says, because a server that a client started has
+  `/dev/null` as its stderr. Only the record is added: a panic in the state
+  task still ends the server, and one in another task ends that task. The hook
+  belongs to the process, so the `flummux` binary installs it, for the server
+  role only. Unless `FLUMMUX_LOG` filters the record out, a server whose log
+  just stops did not panic: it was killed, or crashed in a way no hook sees,
+  such as a stack overflow.
 - Timers (a held Escape, a message's display time, a synchronized update's
   150 ms, a window's name check 500 ms after its active pane prints or
   changes, a selecting mouse drag scrolling at the top or bottom row of the

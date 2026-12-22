@@ -45,6 +45,17 @@ Each pull request solves one issue, to keep pull requests small. Open or find
 the issue first. A bug fix comes with a regression test that fails without the
 fix. [AGENTS.md](AGENTS.md) has the rest.
 
+## Reporting a crash
+
+When clients print `[lost server]`, look at the end of the server's log. A
+panic is recorded there as an `ERROR` with its location and a backtrace: put
+that whole record in the issue. If the log just stops, say so, and say whether
+`FLUMMUX_LOG` was set: without it, the server was killed or crashed without a
+panic. The log is `NAME.log` in the socket directory (see
+[SECURITY.md](SECURITY.md#the-socket)), and `NAME` is `default` unless you
+gave `-L`. Read the record before you post it: a panic message can quote text
+from a pane.
+
 ## Security issues
 
 Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).
