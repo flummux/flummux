@@ -8,9 +8,9 @@
 //! final answer, so none of them is read here. X36 (a cleared row ending the
 //! line that wrapped onto it) is read only as ED 2 on the primary screen:
 //! otherwise it shows only when the columns change, which composed resizes
-//! never do. X38 (a clear leaving out rows that show nothing) and X39 (a pane
-//! that grows leaving the cleared lines in history) are kept out by the same
-//! rule, and by the one for RIS.
+//! never do. X38 (a clear leaving out the bottom rows that show nothing) and
+//! X39 (a pane that grows leaving the cleared lines in history) are kept out by
+//! the same rule, and by the one for RIS.
 
 use flummux_term::char_width;
 

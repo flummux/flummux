@@ -264,10 +264,10 @@ must get a person out of the screen of a program that died there.
 
 RIS, and ED 2 on the primary screen, first move that screen's rows into
 history, down to the last row that shows something. Rows below it that hold
-only spaces are left out, where tmux keeps them, so a blank row never pushes
-an older line out of a full history. Whatever is in history after either one
-stays there: a pane that grows brings back only lines that left the screen
-since.
+only spaces are left out, where tmux keeps them, so they never push older
+lines out of a full history. Blank rows above it move with the rest. Whatever
+is in history after either one stays there: a pane that grows brings back only
+lines that left the screen since.
 
 **OSC strings.** vte keeps an OSC string in a buffer inline in its parser,
 with its `std` feature off so that the buffer cannot grow without bound. The

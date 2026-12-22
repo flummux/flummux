@@ -269,11 +269,11 @@ pub(crate) fn clear_screen(emu: &mut Emulator, mode: u16) {
 
 /// What RIS, and ED 2 on the primary screen, do to that screen, which must
 /// be on show. The rows from the top down to the last that shows something
-/// move into history, so blank rows never push older lines out of it (X38).
-/// The screen is then blanked, which ends the line that wrapped onto its top
-/// row (X36). Every line then in history is settled, whether or not a row
-/// moved: it stays there when the pane grows (X39). It is charged one screen
-/// of cell writes.
+/// move into history, blank ones among them too; the blank rows below stay
+/// out, so they never push older lines out of it (X38). The screen is then
+/// blanked, which ends the line that wrapped onto its top row (X36). Every
+/// line then in history is settled, whether or not a row moved: it stays
+/// there when the pane grows (X39). It is charged one screen of cell writes.
 pub(crate) fn retire_screen(emu: &mut Emulator) {
     let rows = emu.grid.rows();
     lift(emu, 0, rows, emu.grid.rows_in_use());
