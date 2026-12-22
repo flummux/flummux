@@ -44,6 +44,14 @@ const SECOND: Duration = Duration::from_secs(1);
 /// or of the default `display-panes-time`, is up.
 const LONG_ESCAPE: &str = "[options]\nescape-time = 2000\n";
 
+/// Alt-[ at the root puts the pane numbers up, under an `escape-time` that
+/// outlasts them.
+const LONG_ESCAPE_TO_NUMBERS: &str =
+    "[options]\nescape-time = 2000\n[root-bindings]\n\"M-[\" = \"display-panes\"\n";
+
+/// The `escape-time` of [`LONG_ESCAPE_TO_NUMBERS`].
+const LONG_WAIT: Duration = Duration::from_secs(2);
+
 /// `t` opens a tree whose choice puts the pane numbers up.
 const TREE_OF_NUMBERS: &str = "[bindings]\nt = \"choose-tree display-panes\"\n";
 
@@ -250,8 +258,8 @@ fn gone_then_x(seen: &mut Seen) {
     seen.typed = vec![(0, b"x".to_vec())];
 }
 
-/// What a case comes to when the box went, a chord opened a window and `x`
-/// was typed into its pane.
+/// What a case comes to when any box went, a key opened a window and `x` was
+/// typed into its pane.
 fn gone_then_a_window(seen: &mut Seen) {
     seen.boxes.clear();
     seen.windows = 2;
@@ -568,6 +576,27 @@ fn a_key_cut_off_by_a_timeout_is_swallowed_however_a_read_is_split() {
     ]);
 }
 
+/// The digit may carry on the start bracket that Alt-[ began, so it is still
+/// held when the numbers go, and until `escape-time` if nothing follows it.
+#[test]
+fn a_digit_held_when_the_numbers_time_out_is_swallowed_however_a_read_is_split() {
+    for until_x in [SECOND, LONG_WAIT] {
+        check(&[Case {
+            name: "a digit held when the numbers time out",
+            config: LONG_ESCAPE_TO_NUMBERS,
+            before: split,
+            events: &[
+                Event::Keys(b"\x1b["),
+                Event::Wait(LONG_WAIT),
+                Event::Keys(b"2"),
+                Event::Wait(until_x),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_x,
+        }]);
+    }
+}
+
 /// The pane is given a paste whole, its start bracket included.
 fn a_whole_paste(seen: &mut Seen) {
     seen.boxes.clear();
@@ -789,4 +818,43 @@ fn a_large_read_of_text_is_one_write() {
     let text = vec![b'a'; 64 * 1024];
     h.input(1, &text);
     assert_eq!(h.typed(0), [text]);
+}
+
+#[test]
+fn alt_bracket_and_alt_o_are_keys_however_a_read_is_split() {
+    check(&[
+        Case {
+            name: "typing after a prefix and an unbound Alt-[",
+            config: "",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x02\x1b["),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"123 ls"),
+            ],
+            expect: |seen| seen.typed = vec![(0, b"123 ls".to_vec())],
+        },
+        Case {
+            name: "Alt-[ bound at the root",
+            config: "[root-bindings]\n\"M-[\" = \"new-window\"\n",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x1b["),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_a_window,
+        },
+        Case {
+            name: "Alt-O bound after the prefix",
+            config: "[bindings]\n\"M-O\" = \"new-window\"\n",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x02\x1bO"),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_a_window,
+        },
+    ]);
 }

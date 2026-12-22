@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::keys::paste::PASTE_IDLE;
+use crate::keys::paste::{PASTE_IDLE, PASTE_START};
 use crate::testing::key_table;
 
 /// A paste holding the prefix and a key it binds.
@@ -325,6 +325,32 @@ fn the_held_rest_of_a_start_bracket_is_typed_text_after_escape_time() {
 }
 
 #[test]
+fn a_start_bracket_given_up_on_after_the_prefix_still_reaches_the_pane_whole() {
+    for_every_mode(|keys, mode| {
+        for split in 2..PASTE_START.len() {
+            let mut d = PrefixDecoder::default();
+            let first = [b"\x02", &PASTE[..split]].concat();
+            assert_eq!(
+                d.feed(&first, ms(0), keys),
+                [],
+                "mode {mode}, split {split}"
+            );
+            let given_up_on = d.expire(ms(10), keys);
+            if split == 2 {
+                assert_eq!(given_up_on, [key("M-[")], "mode {mode}");
+            } else {
+                assert_eq!(given_up_on, [], "mode {mode}, split {split}");
+            }
+            assert_eq!(
+                d.feed(&PASTE[split..], ms(20), keys),
+                [pasted(PASTE)],
+                "mode {mode}, split {split}"
+            );
+        }
+    });
+}
+
+#[test]
 fn a_step_never_splits_a_paste_or_parts_it_from_the_typing_before_it() {
     let keys = table();
     let mut d = PrefixDecoder::default();
@@ -334,4 +360,23 @@ fn a_step_never_splits_a_paste_or_parts_it_from_the_typing_before_it() {
         step(&mut d, read, t0(), &keys),
         (vec![forward(b"ab"), paste], read.len() - 2, false)
     );
+}
+
+#[test]
+fn a_start_bracket_whose_introducer_fired_is_a_paste_or_typed_text() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "M-[", "select-pane -l", false)],
+    );
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x1b[", ms(0), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), [root_key("M-[")]);
+    assert_eq!(d.feed(&PASTE[2..], ms(20), &keys), [pasted(PASTE)]);
+
+    assert_eq!(d.feed(b"\x1b[", ms(30), &keys), []);
+    assert_eq!(d.expire(ms(40), &keys), [root_key("M-[")]);
+    assert_eq!(d.feed(b"2", ms(50), &keys), []);
+    assert_eq!(d.expire(ms(60), &keys), [forward(b"2")]);
 }

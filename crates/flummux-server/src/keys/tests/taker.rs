@@ -253,3 +253,63 @@ fn a_key_begun_after_the_prefix_belongs_to_what_took_the_keys_when_it_began() {
     d.set_taker(Taker::Pane);
     assert_eq!(d.feed(b"A", t0(), &table()), []);
 }
+
+#[test]
+fn a_tree_is_given_an_introducer_alone_as_a_meta_key() {
+    for (typed, name) in INTRODUCERS {
+        let mut d = under_a_tree();
+        assert_eq!(d.feed(typed, t0(), &table()), []);
+        assert_eq!(d.expire(ms(10), &table()), [root_key(name)]);
+    }
+}
+
+#[test]
+fn an_introducer_whose_taker_is_gone_is_swallowed_after_escape_time() {
+    for (typed, name) in INTRODUCERS {
+        let mut d = under(PROMPT);
+        assert_eq!(d.feed(typed, ms(0), &table()), []);
+        d.set_taker(Taker::Pane);
+        assert_eq!(d.deadline(), Some(ms(10)), "{name}");
+        assert_eq!(d.expire(ms(10), &table()), [], "{name}");
+        assert_eq!(d.feed(b"x", ms(20), &table()), [forward(b"x")], "{name}");
+    }
+}
+
+/// Bytes held as the rest of a start bracket were typed into what took the
+/// keys then: if that is gone, the pane gets them only as part of a paste.
+#[test]
+fn held_bytes_of_a_bracket_go_with_the_taker_they_were_typed_into() {
+    let whole = InputAction::Paste {
+        bytes: b"\x1b[200~hi\x1b[201~".to_vec(),
+        starts: true,
+    };
+    for (rest, expected) in [
+        (&b"00~hi\x1b[201~"[..], vec![whole]),
+        (b"x", vec![forward(b"x")]),
+        (b"0x", vec![forward(b"0x")]),
+        (b"", vec![]),
+    ] {
+        for before in [Taker::Numbers { nth: 1 }, PROMPT] {
+            let mut d = PrefixDecoder::default();
+            assert_eq!(d.feed(b"\x02\x1b[", ms(0), &table()), []);
+            assert_eq!(d.expire(ms(10), &table()), [key("M-[")]);
+            d.set_taker(before);
+            assert_eq!(d.feed(b"2", ms(11), &table()), []);
+            d.set_taker(Taker::Pane);
+            let mut given = d.feed(rest, ms(12), &table());
+            given.extend(d.expire(ms(30), &table()));
+            assert_eq!(given, expected, "{rest:?} after {before:?}");
+        }
+    }
+}
+
+#[test]
+fn held_bytes_of_a_bracket_reach_the_taker_they_were_typed_into() {
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x02\x1b[", ms(0), &table()), []);
+    assert_eq!(d.expire(ms(10), &table()), [key("M-[")]);
+    d.set_taker(Taker::Numbers { nth: 1 });
+    assert_eq!(d.feed(b"2", ms(11), &table()), []);
+    d.set_taker(Taker::Numbers { nth: 1 });
+    assert_eq!(d.expire(ms(21), &table()), [root_key("2")]);
+}

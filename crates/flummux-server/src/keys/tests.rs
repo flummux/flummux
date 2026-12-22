@@ -6,6 +6,7 @@ use flummux_config::{Config, Table};
 use super::*;
 use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
+use crate::testing::key_table;
 
 mod base;
 mod focus;
@@ -394,7 +395,11 @@ fn split_repeat_key_finishing_before_the_deadline_is_still_a_key() {
     assert_eq!(at(&mut d, &keys, 105, b"5A"), [key("C-Up")]);
     assert_eq!(d.deadline(), None);
     assert_eq!(at(&mut d, &keys, 106, b"\x02\x1b["), []);
-    assert_eq!(d.deadline(), None, "the earlier hold must not carry over");
+    assert_eq!(
+        d.deadline(),
+        Some(ms(116)),
+        "the earlier hold must not carry over"
+    );
 }
 
 #[test]
@@ -407,12 +412,56 @@ fn partial_sequence_in_repeat_window_is_held_at_least_1_ms_with_escape_time_zero
     assert_eq!(d.expire(ms(101), &keys), [forward(b"\x1b[")]);
 }
 
+/// The start of a sequence, and the key it is when nothing follows it.
+const INTRODUCERS: [(&[u8], &str); 2] = [(b"\x1b[", "M-["), (b"\x1bO", "M-O")];
+
 #[test]
-fn partial_sequence_straight_after_the_prefix_has_no_deadline() {
-    let (mut d, keys) = after_repeatable(500);
-    assert_eq!(at(&mut d, &keys, 100, b"\x02\x1b["), []);
-    assert_eq!(d.deadline(), None);
-    assert_eq!(d.expire(ms(10_000), &keys), []);
+fn an_introducer_alone_after_the_prefix_is_a_meta_key_after_escape_time() {
+    let keys = table();
+    for (typed, name) in INTRODUCERS {
+        let mut d = PrefixDecoder::default();
+        assert_eq!(d.feed(b"\x02", ms(0), &keys), []);
+        assert_eq!(d.feed(typed, ms(100), &keys), [], "{name}");
+        assert_eq!(d.deadline(), Some(ms(110)), "{name}");
+        assert_eq!(d.expire(ms(109), &keys), [], "{name}");
+        assert_eq!(d.expire(ms(110), &keys), [key(name)], "{name}");
+        assert_eq!(d.deadline(), None, "{name}");
+        assert_eq!(
+            d.feed(b"123 ls", ms(5000), &keys),
+            [forward(b"123 ls")],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_introducer_bound_to_repeat_repeats_in_its_window() {
+    let extra = [(Table::Prefix, "M-[", "resize-pane -U", true)];
+    let keys = key_table("C-b", "none", 10, &extra);
+    let mut d = PrefixDecoder::default();
+    for (typed, read_at) in [(&b"\x02\x1b["[..], 0), (b"\x1b[", 100)] {
+        assert_eq!(d.feed(typed, ms(read_at), &keys), []);
+        assert_eq!(d.expire(ms(read_at + 10), &keys), [key("M-[")]);
+    }
+}
+
+#[test]
+fn a_sequence_cut_off_after_the_prefix_is_swallowed_after_escape_time() {
+    let keys = table();
+    for typed in [
+        &b"\x1b[1;"[..],
+        b"\x1b[<0;1",
+        b"\xc3",
+        b"\x1b\x1b[",
+        b"\x1b\x1bO",
+        b"\x1b\x1b\xc3",
+    ] {
+        let mut d = PrefixDecoder::default();
+        assert_eq!(d.feed(&[b"\x02", typed].concat(), ms(0), &keys), []);
+        assert_eq!(d.deadline(), Some(ms(10)), "{typed:?}");
+        assert_eq!(d.expire(ms(10), &keys), [], "{typed:?}");
+        assert_eq!(d.feed(b"ls", ms(20), &keys), [forward(b"ls")], "{typed:?}");
+    }
 }
 
 /// A decoder holding an Escape typed after the prefix at `t0`.
@@ -449,13 +498,14 @@ fn escape_then_bracket_in_one_read_is_a_sequence() {
 }
 
 #[test]
-fn expire_does_nothing_when_no_escape_is_held() {
+fn expire_does_nothing_when_nothing_is_held() {
     let keys = table();
     let mut d = PrefixDecoder::default();
     assert_eq!(d.expire(ms(1000), &keys), []);
-    assert_eq!(d.feed(b"\x02\x1b[", ms(0), &keys), []);
+    assert_eq!(d.feed(b"\x02", ms(0), &keys), []);
     assert_eq!(d.deadline(), None);
     assert_eq!(d.expire(ms(1000), &keys), []);
+    assert_eq!(d.feed(b"c", ms(2000), &keys), [key("c")]);
 }
 
 #[test]
@@ -543,7 +593,7 @@ fn encode_round_trips_through_decoder() {
     let keys = table();
     let names = [
         "C-h", "C-\\", "C-_", "Up", "M-x", "F5", "S-Left", "Escape", "›", "F2", "C-M-Home", "BTab",
-        "DC", "M-Escape",
+        "DC", "M-Escape", "M-[", "M-O",
     ];
     for name in names {
         let wanted: Key = name.parse().expect("a valid key name");

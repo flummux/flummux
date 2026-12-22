@@ -181,10 +181,13 @@ table its sequence began in. A key begun in the old base ends there. A start
 bracket begun under the root table, whose bytes were forwarded as they came,
 keeps the root table until it completes, when the pane has it whole (typed,
 then pasted), or a byte breaks it off; that byte is the first read in the new
-base. A bracket held because its `ESC` was a key has reached nothing, so it
+base. A bracket held because its `ESC`, or its `ESC [`, was a key, or because
+its first part was swallowed, has reached nothing, so it
 goes whole to the pane as a paste or, once given back, is decoded as if typed
 then, in the base in force and in the state each byte leaves, and can no
-longer complete. A bracket whose bytes
+longer complete. If a box or the pane numbers go away while such bytes are held,
+the bytes held by then are not given back, since they were not typed for what
+comes after. A bracket whose bytes
 were read as keys of a copy table is over when that key ends. The cost: copy
 mode entered from the command line while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves

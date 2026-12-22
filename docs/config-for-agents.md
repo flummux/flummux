@@ -77,7 +77,7 @@ TOML. Names are exact.
 | `prefix` | string | `"C-b"` | a one-byte key |
 | `prefix2` | string | `"none"` | a one-byte key, or `"none"` |
 | `repeat-time` | integer | `500` | milliseconds; `0` turns repeat off |
-| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane; `0` never waits, except that a key that stopped part way is always held 1, and so is a lone Escape while input is decoded (a `[root-bindings]` entry, `mouse = true` or `focus-events = true`); at most 10000 |
+| `escape-time` | integer | `10` | milliseconds a lone Escape, or a key sequence that stopped part way, is held before it is a key of its own or goes to the pane (after the prefix, after `switch-client -T` and in copy mode it is swallowed); either is held at least 1, even at `0`; at most 10000 |
 | `mouse` | boolean | `false` | click focuses a pane, clicking a window in the status bar selects it and the wheel over one steps windows, left-drag on a border resizes, apps that ask get mouse events (the sideways wheel and buttons 8 to 11 included, which do nothing else), otherwise the wheel scrolls history (arrow keys on the alternate screen unless the app turns mode 1007 off), drag selects and copies on release (entering copy mode), double/triple click copy a word/line |
 | `focus-events` | boolean | `false` | tell panes whose program asked (mode 1004) when the terminal gains or loses focus and when the active pane changes |
 | `history-limit` | integer | `2000` | lines of scrollback each new pane keeps; at most 1000000; panes already open keep theirs; each line costs about 90 bytes plus 24 per column up to its last non-blank cell, and a cell with combining marks another 16 bytes plus 4 per mark (1000000 full lines at 200 columns without marks: about 4.9 GB per pane) |
@@ -298,7 +298,9 @@ alias    = PageUp (PPage) | PageDown (NPage) | Insert (IC) | Delete (DC)
 - `C-\`, `C-]`, `C-^` and `C-_` are valid keys. In TOML a backslash key is
   written `"C-\\"`.
 - `Escape` is bindable. After the prefix it fires once `escape-time` ms pass
-  with nothing following it.
+  with nothing following it. `M-[` and `M-O` are bindable too and, with or
+  without the prefix, fire after the same wait, because their bytes also start
+  arrow and function keys.
 
 ### Command lines
 
