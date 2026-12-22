@@ -1006,6 +1006,24 @@ mod tests {
     }
 
     #[test]
+    fn thumb_button_reports_reach_a_program_that_asked_for_the_mouse() {
+        let reports: [&[u8]; 4] = [
+            b"\x1b[<128;50;6M",
+            b"\x1b[<128;50;6m",
+            b"\x1b[<129;50;6M",
+            b"\x1b[<129;50;6m",
+        ];
+        let expected: [&[u8]; 4] = [
+            b"\x1b[<128;9;6M",
+            b"\x1b[<128;9;6m",
+            b"\x1b[<129;9;6M",
+            b"\x1b[<129;9;6m",
+        ];
+        assert_eq!(told_of(WANTS_MOUSE, &reports), expected.map(<[u8]>::to_vec));
+        assert_eq!(told_of(b"", &reports), nothing());
+    }
+
+    #[test]
     fn the_sideways_wheel_goes_to_the_program_under_the_pointer_if_it_wants_the_mouse() {
         for (kind, report) in [
             (MouseKind::WheelLeft, b"\x1b[<66;10;6M"),

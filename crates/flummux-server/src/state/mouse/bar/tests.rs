@@ -98,7 +98,12 @@ fn a_click_on_the_current_window_or_with_another_button_selects_nothing() {
 fn the_sideways_wheel_and_thumb_buttons_over_the_bar_do_nothing() {
     for (position, row) in [(StatusPosition::Bottom, 23), (StatusPosition::Top, 0)] {
         let (mut h, _rx, [first, ..]) = three_windows(position);
-        for kind in [MouseKind::WheelLeft, MouseKind::WheelRight] {
+        for kind in [
+            MouseKind::WheelLeft,
+            MouseKind::WheelRight,
+            MouseKind::Press(Button::Back),
+            MouseKind::Release(Button::Back),
+        ] {
             press(&mut h, kind, 10, row);
             press(&mut h, kind, 40, row);
         }

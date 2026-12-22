@@ -646,6 +646,10 @@ impl Buttons {
             Button::Left => 1,
             Button::Middle => 2,
             Button::Right => 4,
+            Button::Back => 8,
+            Button::Forward => 16,
+            Button::Tenth => 32,
+            Button::Eleventh => 64,
         }
     }
 
