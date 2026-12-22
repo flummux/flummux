@@ -523,7 +523,14 @@ landed on that program's pane, still on show and not in copy mode, and its
 report was encoded and taken by the pane's input queue, its button joins
 the grab. So a program hears a drag or a release only of a
 button whose press it heard; a press it does not hear ends its grab, and
-it then hears no release of the buttons it still holds. The release of a
+it then hears no release of the buttons it still holds. Buttons 8 to 11 (8
+and 9 are the back and forward thumb buttons) are buttons like the right
+one: a press of one joins or replaces a program's grab, and selects, focuses
+and pastes nothing. A sideways turn of the wheel is told to the program
+under the pointer, as motion is, and touches no grab. Straight after the
+prefix, or in a table entered with `switch-client -T`, the decoder swallows
+a sideways turn and a press of buttons 8 to 11, because tmux drops a mouse
+key that nothing binds there. The release of a
 button the grab does not belong to ends
 nothing and reaches no program, which never heard its press: in the X10
 and UTF-8 encodings, whose releases name no button, it would read as the
