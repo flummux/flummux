@@ -152,6 +152,17 @@ fn a_window_switch_moves_the_host_to_the_new_active_panes_request() {
 }
 
 #[test]
+fn a_session_switch_moves_the_host_to_the_new_active_panes_request() {
+    let (mut h, mut rx) = asked(1000, MouseReport::Click);
+    h.create(Some("b"));
+    assert_eq!(told(&mut h, &mut rx), [], "the client stays in a");
+    for (session, level) in [("b", MouseReport::Off), ("a", MouseReport::Click)] {
+        h.attach(1, Some(session)).unwrap();
+        assert_eq!(told(&mut h, &mut rx), [level], "in {session}");
+    }
+}
+
+#[test]
 fn each_client_is_asked_by_what_its_own_screen_shows() {
     let (mut h, [mut one, mut two]) = Harness::viewed_twice(Size::new(80, 24));
     asks(&mut h, P0, 1000);

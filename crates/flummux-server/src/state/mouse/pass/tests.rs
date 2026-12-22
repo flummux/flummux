@@ -10,6 +10,8 @@ use crate::testing::config_from;
 const CLICKS: &[u8] = b"\x1b[?1000h\x1b[?1006h";
 /// What a program says to ask for clicks and drags in SGR form.
 const DRAGS: &[u8] = b"\x1b[?1002h\x1b[?1006h";
+/// What a program says to ask for all motion in SGR form.
+const MOTION: &[u8] = b"\x1b[?1003h\x1b[?1006h";
 
 /// Has the decoder of client `n` expect mouse reports, as it does once its
 /// host terminal was asked for them.
@@ -115,12 +117,13 @@ fn a_reload_that_leaves_the_mouse_off_keeps_the_programs_gesture() {
 fn a_report_is_placed_past_a_bar_at_the_top() {
     let (mut h, _rx) = Harness::viewing_options(|o| o.status_position = StatusPosition::Top);
     assert_eq!(h.new_window(0, true), (WindowId(1), P1));
-    h.state.pane_output(P1, CLICKS);
+    h.state.pane_output(P1, MOTION);
     let bar = h.frame_row(1, 0);
     assert!(bar.starts_with("[a] 0:"), "{bar:?}");
     expect_mouse(&mut h, 1);
     h.input(1, b"\x1b[<0;6;1M\x1b[<0;6;1m");
     assert_eq!(h.window_focus(0).0, WindowId(1), "a press on the bar");
+    h.input(1, b"\x1b[<65;6;1M\x1b[<35;6;1M");
     assert_told(&h, 0, &[]);
     assert_told(&h, 1, &[]);
     h.input(1, b"\x1b[<0;10;2M");
