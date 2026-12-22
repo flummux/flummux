@@ -1,14 +1,12 @@
 //! A client's floating boxes: opening them, ending them, and telling each
 //! box's opener how it ended.
 
-use flummux_config::{BoxPosition, MessageType, StatusPosition};
+use flummux_config::{BoxPosition, StatusPosition};
 use flummux_protocol::Size;
 
-use crate::command::{CommandError, Outcome};
 use crate::floating::{Ended, Ending, Float, Floats, Opener, Screen};
 use crate::layout::Rect;
 use crate::model::ClientId;
-use crate::notices::Notice;
 use crate::render::{bar_row, window_area};
 use crate::state::State;
 use crate::state::copy_mode::SEARCH_PROMPT;
@@ -137,16 +135,9 @@ impl State {
     }
 
     /// Tells each box's opener how it ended: the one place every ending of
-    /// every box goes. A box that only shows and cannot be drawn puts its
-    /// body on the message line instead, so its text is not lost.
+    /// every box goes.
     fn float_ended(&mut self, client: ClientId, ended: Ended) {
         for (float, ending) in ended {
-            if ending == Ending::CannotShow
-                && !float.asks()
-                && let Err(err) = self.show_float_on_line(client, &float)
-            {
-                tracing::debug!(%client, %err, "no row for a box that cannot show");
-            }
             let entered = if let (Ending::Entered, Some(entry)) = (ending, &float.entry) {
                 Some(entry.text())
             } else {
@@ -156,7 +147,6 @@ impl State {
                 None
             };
             match float.opener {
-                Opener::Message => tracing::debug!(%client, %ending, "message box closed"),
                 Opener::Confirm(prompt) => self.prompt_ended(prompt, client, ending),
                 Opener::Rename(renaming) => {
                     if let Some(text) = entered {
@@ -173,25 +163,10 @@ impl State {
         }
     }
 
-    /// Shows `float`'s text on `client`'s message line, for the time it had
-    /// as a box.
-    fn show_float_on_line(
-        &mut self,
-        client: ClientId,
-        float: &Float,
-    ) -> Result<Outcome, CommandError> {
-        let line = Notice {
-            kind: MessageType::Line,
-            lasts: float.lasts,
-            ..self.text_notice(float.content.body.clone())
-        };
-        self.show_notice(client, line)
-    }
-
     /// Tells `client` in a message why the box it opened as `what`
     /// closed when that was for want of room: `ending` is
     /// [`Ending::CannotShow`] (the screen is too small for it) or
-    /// [`Ending::Displaced`] (eight boxes that ask already wait). Returns
+    /// [`Ending::Displaced`] (it already has eight boxes). Returns
     /// whether it was; any other ending shows nothing.
     pub(in crate::state) fn tell_why_it_closed(
         &mut self,
@@ -243,7 +218,7 @@ mod tests {
     use flummux_protocol::{Cell, Size};
 
     use crate::floating::tests::{N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Opener, Renaming, Shown};
+    use crate::floating::{ANSWER_GUARD, Content, Ending, Float, Renaming, Shown};
     use crate::model::{ClientId, SessionId};
     use crate::outbox::OutboxReceiver;
     use crate::render::compose;
@@ -276,14 +251,14 @@ mod tests {
         h.state.clients[&ClientId(client)].floats.shown().is_some()
     }
 
-    /// Opens one asking and two showing boxes on client 1, each with a time.
+    /// Opens three boxes on client 1, each with a time.
     fn open_three(h: &mut Harness) {
         h.state
             .open_float(ClientId(1), float("q", &[Y, N], Some(5 * ONE_SECOND)));
         h.state
-            .open_float(ClientId(1), float("a", &[], Some(ONE_SECOND)));
+            .open_float(ClientId(1), float("a", &[Y], Some(ONE_SECOND)));
         h.state
-            .open_float(ClientId(1), float("b", &[], Some(ONE_SECOND)));
+            .open_float(ClientId(1), float("b", &[Y], Some(ONE_SECOND)));
         assert_eq!(floats_of(h, 1), 3);
         assert!(h.state.next_deadline().is_some());
     }
@@ -315,7 +290,7 @@ mod tests {
         let (mut h, _rxs) = Harness::viewed_twice(Size::new(80, 24));
         for client in [1, 2] {
             h.state
-                .open_float(ClientId(client), float("hi", &[], Some(ONE_SECOND)));
+                .open_float(ClientId(client), float("hi", &[Y], Some(ONE_SECOND)));
             assert!(shows_a_box(&h, client));
         }
         h.clock.advance(ONE_SECOND);
@@ -326,40 +301,19 @@ mod tests {
     }
 
     #[test]
-    fn a_box_that_cannot_be_drawn_falls_back_or_cannot_show() {
+    fn a_box_that_cannot_be_drawn_ends_and_shows_nothing() {
         let long = "x".repeat(200);
-        let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(20, 5));
-        h.state.open_float(ClientId(1), float(&long, &[], None));
-        assert_eq!(floats_of(&h, 1), 0);
-        assert_eq!(row_message(&h).as_deref(), Some(long.as_str()));
-        let cells = &h.state.clients[&ClientId(1)]
-            .message
-            .as_ref()
-            .unwrap()
-            .cells;
-        assert_eq!(cells.len(), 20);
-
         let (mut h, _rx) = Harness::viewing_sized(INPUT_BACKLOG, Size::new(20, 5));
         h.state.open_float(ClientId(1), float(&long, &[Y], None));
         assert_eq!(floats_of(&h, 1), 0);
-        assert_eq!(row_message(&h), None);
-    }
-
-    #[test]
-    fn a_box_that_stops_fitting_on_a_resize_falls_back_to_the_row() {
-        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
-        h.state.open_float(ClientId(1), float("hello", &[], None));
-        assert!(shows_a_box(&h, 1));
-        h.resize(1, Size::new(5, 5)).unwrap();
-        assert_eq!(floats_of(&h, 1), 0);
-        assert_eq!(row_message(&h).as_deref(), Some("hello"));
+        assert_eq!(h.shown(1), None);
     }
 
     #[test]
     fn an_unattached_client_gets_no_box() {
         let (mut h, _rxs) = Harness::two_clients_and_a();
-        h.state.open_float(ClientId(1), float("hi", &[], None));
-        h.state.open_float(ClientId(9), float("hi", &[], None));
+        h.state.open_float(ClientId(1), float("hi", &[Y], None));
+        h.state.open_float(ClientId(9), float("hi", &[Y], None));
         assert_eq!(floats_of(&h, 1), 0);
         assert_eq!(h.state.next_deadline(), None);
     }
@@ -389,8 +343,8 @@ mod tests {
 
     /// Opens the boxes `a` and `b` on the client, `b` waiting behind `a`.
     fn open_a_then_b(h: &mut Harness) {
-        h.state.open_float(ClientId(1), float("a", &[], None));
-        h.state.open_float(ClientId(1), float("b", &[], None));
+        h.state.open_float(ClientId(1), float("a", &[Y], None));
+        h.state.open_float(ClientId(1), float("b", &[Y], None));
     }
 
     #[test]
@@ -407,11 +361,7 @@ mod tests {
         let (mut h, mut rx, mut screen) = viewing_painted();
         let asking = Float {
             content: Content::new("Confirm", "Kill the pane?", Some("y yes, n no")),
-            keys: vec![Y, N],
-            lasts: None,
-            opener: Opener::Message,
-            entry: None,
-            tree: None,
+            ..float("", &[Y, N], None)
         };
         h.state.open_float(ClientId(1), asking);
         screen.take(&mut rx, &mut h);
@@ -428,7 +378,7 @@ mod tests {
     fn a_resize_that_moves_a_shown_box_redraws_it() {
         let (mut h, [mut rx, _small]) = Harness::viewed_twice(Size::new(40, 10));
         let mut screen = Painted::new(Size::new(80, 24));
-        h.state.open_float(ClientId(1), float("hello", &[], None));
+        h.state.open_float(ClientId(1), float("hello", &[Y], None));
         screen.take(&mut rx, &mut h);
         let old = shown(&h).panel.rect;
         h.resize(1, Size::new(100, 30)).unwrap();
@@ -460,7 +410,7 @@ mod tests {
     #[test]
     fn laying_a_shown_box_out_again_marks_its_session_for_a_redraw() {
         let (mut h, mut rx) = Harness::viewing(INPUT_BACKLOG);
-        h.state.open_float(ClientId(1), float("hello", &[], None));
+        h.state.open_float(ClientId(1), float("hello", &[Y], None));
         h.state.render_dirty();
         drain(&mut rx);
         let entry = h.state.clients.get_mut(&ClientId(1)).unwrap();
@@ -496,7 +446,7 @@ mod tests {
         let mut screen = Painted::new(Size::new(80, 24));
         screen.take(&mut rx, &mut h);
         let plain = screen.clone();
-        h.state.open_float(ClientId(1), float("hello", &[], None));
+        h.state.open_float(ClientId(1), float("hello", &[Y], None));
         screen.take(&mut rx, &mut h);
         let boxed = screen.clone();
         assert_ne!(boxed, plain);

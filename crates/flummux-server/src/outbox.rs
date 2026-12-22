@@ -63,7 +63,7 @@ pub(crate) fn is_answered(msg: &ClientMessage) -> bool {
 /// request sent behind it, `Cancel` among them. A read the user is asked about does hold them up, until its
 /// prompt ends: at the latest `[agents] confirm-timeout` after a client
 /// shows the prompt. A prompt waiting its turn, behind another prompt or a
-/// message box, is not yet timed.
+/// tree, is not yet timed.
 pub(crate) fn is_answered_agent_request(request: &AgentRequest) -> bool {
     matches!(
         request,

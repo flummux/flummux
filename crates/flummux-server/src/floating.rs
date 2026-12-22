@@ -125,12 +125,6 @@ fn safe(text: &str, max: usize, lines: bool) -> String {
 /// Who opened a box, so who hears how it ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Opener {
-    /// Nobody: a box that shows a text, which is not told how it ended.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "messages are no longer shown in these boxes")
-    )]
-    Message,
     /// The confirmation prompt with this number, which settles the
     /// confirmation waiting for it.
     Confirm(u64),
@@ -164,15 +158,16 @@ pub(crate) struct Searching {
     pub(crate) count: u32,
 }
 
-/// A box to show one client: what it says and what ends it.
+/// A box to show one client that asks something of it: for one of the keys
+/// that answer it, a line of text or a choice from a tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Float {
     /// What it says.
     pub(crate) content: Content,
-    /// The keys that answer it; empty: it only shows, and any key, or the
-    /// key after the prefix, closes it, unless it takes a line of text.
+    /// The keys that answer it; empty for a box that takes a line of text and
+    /// for a tree, which take keys in their own ways.
     pub(crate) keys: Vec<Key>,
-    /// How long it stays once shown; `None`: until a key.
+    /// How long it stays once shown; `None`: until it is answered.
     pub(crate) lasts: Option<Duration>,
     /// Who is told how it ended.
     pub(crate) opener: Opener,
@@ -203,12 +198,6 @@ impl Float {
             entry: Some(entry),
             tree: None,
         }
-    }
-
-    /// Whether it asks: only its named keys answer it, or, when it takes a
-    /// line of text, Enter does, or it is a tree.
-    pub(crate) fn asks(&self) -> bool {
-        !self.keys.is_empty() || self.entry.is_some() || self.tree.is_some()
     }
 }
 
@@ -275,7 +264,7 @@ fn panel_for(float: &Float, screen: Screen, position: BoxPosition) -> Option<Pan
 pub(crate) enum Ending {
     /// One of its named keys was typed.
     Answered(Key),
-    /// A key closed a box that only shows.
+    /// A key cancelled it: it takes a line of text, or is a tree.
     Dismissed,
     /// Its time ran out.
     TimedOut,
@@ -342,7 +331,8 @@ pub(crate) struct ReadSoFar {
     /// ([`State::float_takes`](crate::state::State::float_takes)).
     pub(crate) pasted: bool,
     /// Whether a key of the read, not one a message box took, has already
-    /// taken down the client's message, so that no later key takes down one the read itself showed.
+    /// taken down the client's message, so that no later key takes down one
+    /// the read itself showed.
     pub(crate) message_cleared: bool,
     /// When the keys being acted on were typed: when the read arrived, or
     /// for a key given up on at its deadline, when the read that left it
@@ -367,23 +357,19 @@ impl Shown {
     ///
     /// The mouse and host focus reports pass. So does a paste: it never
     /// answers or closes a box, and is judged by where it began, in
-    /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). Any
-    /// key ends a box that only shows. A box that asks is answered only by an
-    /// action that is exactly one of its keys, a root key or the bytes the
-    /// pane's modes give it, typed at least [`ANSWER_GUARD`] after it was
-    /// shown; it swallows every other key, the key after the prefix
-    /// included, so a burst of typing that arrives in one read cannot answer
-    /// it. Whether part of another key came after `action` in its read is
-    /// for the caller to judge.
+    /// [`State::paste_swallowed`](crate::state::State::paste_swallowed). The
+    /// box is answered only by an action that is exactly one of its keys, a
+    /// root key or the bytes the pane's modes give it, typed at least
+    /// [`ANSWER_GUARD`] after it was shown; it swallows every other key, the
+    /// key after the prefix included, so a burst of typing that arrives in one
+    /// read cannot answer it. Whether part of another key came after `action`
+    /// in its read is for the caller to judge.
     pub(crate) fn takes(&self, action: &InputAction, modes: TermModes, now: Instant) -> Take {
         if matches!(
             action,
             InputAction::Mouse(_) | InputAction::Focus(_) | InputAction::Paste { .. }
         ) {
             return Take::Pass;
-        }
-        if !self.float.asks() {
-            return Take::End(Ending::Dismissed);
         }
         if now < self.since + ANSWER_GUARD {
             return Take::Swallow;
@@ -427,9 +413,9 @@ pub(crate) struct Floats {
 }
 
 impl Floats {
-    /// Queues `float`, showing it at once if no box is on screen. Past
-    /// [`MAX_FLOATS`] the oldest waiting box that only shows is displaced to
-    /// make room; when every waiting box asks, `float` itself is.
+    /// Queues `float`, showing it at once if no box is on screen. When there
+    /// are [`MAX_FLOATS`] already it is refused, ending
+    /// [`Ending::Displaced`]: none of them is dropped unanswered for it.
     pub(crate) fn open(
         &mut self,
         float: Float,
@@ -437,15 +423,10 @@ impl Floats {
         position: BoxPosition,
         now: Instant,
     ) -> Ended {
-        let mut ended = Ended::new();
         if self.len() >= MAX_FLOATS {
-            let Some(at) = self.waiting.iter().position(|w| !w.asks()) else {
-                return vec![(float, Ending::Displaced)];
-            };
-            if let Some(dropped) = self.waiting.remove(at) {
-                ended.push((dropped, Ending::Displaced));
-            }
+            return vec![(float, Ending::Displaced)];
         }
+        let mut ended = Ended::new();
         self.waiting.push_back(float);
         self.bring_forward(screen.into(), position, now, &mut ended);
         ended
@@ -725,14 +706,14 @@ pub(crate) mod tests {
     /// No box ended.
     const NOTHING: [(Float, Ending); 0] = [];
 
-    /// A box from a message, saying `text`, answered by `keys`, lasting
-    /// `lasts` once shown.
+    /// A confirmation prompt that no confirmation waits for, saying `text`,
+    /// answered by `keys`, lasting `lasts` once shown.
     pub(crate) fn float(text: &str, keys: &[Key], lasts: Option<Duration>) -> Float {
         Float {
             content: Content::new("Box", text, None),
             keys: keys.to_vec(),
             lasts,
-            opener: Opener::Message,
+            opener: Opener::Confirm(u64::MAX),
             entry: None,
             tree: None,
         }
@@ -756,30 +737,16 @@ pub(crate) mod tests {
     fn boxes_show_one_at_a_time_oldest_first() {
         let t0 = Instant::now();
         let mut f = Floats::default();
-        assert_eq!(f.open(float("a", &[], None), SIZE, CENTER, t0), NOTHING);
-        assert_eq!(f.open(float("b", &[], None), SIZE, CENTER, t0), NOTHING);
+        assert_eq!(f.open(float("a", &[Y], None), SIZE, CENTER, t0), NOTHING);
+        assert_eq!(f.open(float("b", &[Y], None), SIZE, CENTER, t0), NOTHING);
         assert_eq!(body(&f), Some("a"));
         let ended = f.end_shown(Ending::Dismissed, SIZE, CENTER, t0);
-        assert_eq!(ended, [(float("a", &[], None), Ending::Dismissed)]);
+        assert_eq!(ended, [(float("a", &[Y], None), Ending::Dismissed)]);
         assert_eq!(body(&f), Some("b"));
     }
 
     #[test]
-    fn a_full_queue_drops_the_oldest_waiting_box_that_shows() {
-        let t0 = Instant::now();
-        let showing = (2..8).map(|n| float(&n.to_string(), &[], None));
-        let waiting = std::iter::once(float("1", &[Y], None)).chain(showing);
-        let mut f = queued(float("0", &[Y], None), waiting, t0);
-        assert_eq!(f.len(), MAX_FLOATS);
-        let ended = f.open(float("8", &[], None), SIZE, CENTER, t0);
-        assert_eq!(ended, [(float("2", &[], None), Ending::Displaced)]);
-        assert_eq!(f.len(), MAX_FLOATS);
-        assert_eq!(body(&f), Some("0"));
-        assert_eq!(f.waiting.back(), Some(&float("8", &[], None)));
-    }
-
-    #[test]
-    fn a_full_queue_of_asking_boxes_refuses_the_new_one() {
+    fn a_full_queue_refuses_the_new_box() {
         let t0 = Instant::now();
         let waiting = (1..8).map(|n| float(&n.to_string(), &[Y], None));
         let mut f = queued(float("0", &[Y], None), waiting, t0);
@@ -795,12 +762,12 @@ pub(crate) mod tests {
         let t0 = Instant::now();
         let second = Duration::from_secs(1);
         let mut f = Floats::default();
-        f.open(float("a", &[], Some(second)), SIZE, CENTER, t0);
-        f.open(float("b", &[], Some(second)), SIZE, CENTER, t0);
+        f.open(float("a", &[Y], Some(second)), SIZE, CENTER, t0);
+        f.open(float("b", &[Y], Some(second)), SIZE, CENTER, t0);
         assert_eq!(f.due(), Some(t0 + second));
         let later = t0 + FIVE_SECONDS;
         let ended = f.expire(SIZE, CENTER, later);
-        assert_eq!(ended, [(float("a", &[], Some(second)), Ending::TimedOut)]);
+        assert_eq!(ended, [(float("a", &[Y], Some(second)), Ending::TimedOut)]);
         assert_eq!(body(&f), Some("b"));
         assert_eq!(f.due(), Some(later + second));
         let just_before = later + Duration::from_millis(999);
@@ -812,7 +779,7 @@ pub(crate) mod tests {
     #[test]
     fn no_time_means_no_deadline() {
         let t0 = Instant::now();
-        let mut f = queued(float("a", &[], None), [], t0);
+        let mut f = queued(float("a", &[Y], None), [], t0);
         assert_eq!(f.due(), None);
         assert_eq!(
             f.expire(SIZE, CENTER, t0 + Duration::from_secs(86_400)),
@@ -826,9 +793,9 @@ pub(crate) mod tests {
         let t0 = Instant::now();
         let long = "x".repeat(200);
         let mut f = Floats::default();
-        let ended = f.open(float(&long, &[], None), SMALL, CENTER, t0);
-        assert_eq!(ended, [(float(&long, &[], None), Ending::CannotShow)]);
-        assert_eq!(f.open(float("hi", &[], None), SMALL, CENTER, t0), NOTHING);
+        let ended = f.open(float(&long, &[Y], None), SMALL, CENTER, t0);
+        assert_eq!(ended, [(float(&long, &[Y], None), Ending::CannotShow)]);
+        assert_eq!(f.open(float("hi", &[Y], None), SMALL, CENTER, t0), NOTHING);
         assert_eq!(body(&f), Some("hi"));
         assert_eq!(
             f.resize(SIZE, CENTER, t0),
@@ -836,7 +803,7 @@ pub(crate) mod tests {
             "a box that still fits stays"
         );
         let ended = f.resize(Size::new(5, 5), CENTER, t0);
-        assert_eq!(ended, [(float("hi", &[], None), Ending::CannotShow)]);
+        assert_eq!(ended, [(float("hi", &[Y], None), Ending::CannotShow)]);
         assert!(f.shown().is_none());
         assert_eq!(f.len(), 0);
     }
@@ -844,7 +811,7 @@ pub(crate) mod tests {
     #[test]
     fn a_resize_lays_the_shown_box_out_again_and_keeps_its_time() {
         let t0 = Instant::now();
-        let mut f = queued(float("hi", &[], Some(FIVE_SECONDS)), [], t0);
+        let mut f = queued(float("hi", &[Y], Some(FIVE_SECONDS)), [], t0);
         let later = t0 + Duration::from_secs(1);
         assert_eq!(f.resize(SMALL, CENTER, later), NOTHING);
         let shown = f.shown().unwrap();
@@ -874,17 +841,17 @@ pub(crate) mod tests {
 
     #[test]
     fn withdrawing_the_shown_box_shows_the_next() {
-        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[], None)], "a");
+        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "a");
         assert_eq!(
             ended.as_slice(),
-            [(float("a", &[], None), Ending::Withdrawn)]
+            [(float("a", &[Y], None), Ending::Withdrawn)]
         );
         assert_eq!(body(&f), Some("b"));
     }
 
     #[test]
     fn withdrawing_a_waiting_box_leaves_the_shown_one() {
-        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[Y], None)], "b");
+        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "b");
         assert_eq!(
             ended.as_slice(),
             [(float("b", &[Y], None), Ending::Withdrawn)]
@@ -894,7 +861,7 @@ pub(crate) mod tests {
 
     #[test]
     fn withdrawing_what_is_not_there_ends_nothing() {
-        let (f, ended) = withdrawn(float("a", &[], None), [float("b", &[], None)], "c");
+        let (f, ended) = withdrawn(float("a", &[Y], None), [float("b", &[Y], None)], "c");
         assert_eq!(ended.as_slice(), NOTHING);
         assert_eq!((body(&f), f.len()), (Some("a"), 2));
     }
@@ -903,13 +870,13 @@ pub(crate) mod tests {
     fn close_all_ends_every_box_as_gone() {
         let t0 = Instant::now();
         let mut f = queued(
-            float("a", &[], None),
-            [float("b", &[Y], None), float("c", &[], None)],
+            float("a", &[Y], None),
+            [float("b", &[Y], None), float("c", &[Y], None)],
             t0,
         );
         let ended = f.close_all();
-        let gone = |text: &str, keys: &[Key]| (float(text, keys, None), Ending::Gone);
-        assert_eq!(ended, [gone("a", &[]), gone("b", &[Y]), gone("c", &[])]);
+        let gone = |text: &str| (float(text, &[Y], None), Ending::Gone);
+        assert_eq!(ended, [gone("a"), gone("b"), gone("c")]);
         assert_eq!((f.len(), f.due()), (0, None));
         assert!(f.shown().is_none());
     }
@@ -955,8 +922,6 @@ pub(crate) mod tests {
         for (ending, text) in read {
             assert_eq!(ending.to_string(), text);
         }
-        assert!(float("q", &[Y], None).asks());
-        assert!(!float("q", &[], None).asks());
     }
 
     /// The Escape key.
@@ -1015,16 +980,17 @@ pub(crate) mod tests {
         })
     }
 
-    /// A box with a line of text, which `prefill` starts.
-    fn entry_float(prefill: &str) -> Float {
+    /// A prompt for a new name of `@0`, which starts as `prefill`.
+    pub(crate) fn line_box(prefill: &str) -> Float {
         let entry = LineEntry::new(prefill, 64);
-        Float::taking_line("Rename", Some("Enter renames"), entry, Opener::Message)
+        let opener = Opener::Rename(Renaming::Window(WindowId(0)));
+        Float::taking_line("Rename", Some("Enter renames"), entry, opener)
     }
 
     #[test]
     fn a_box_with_a_line_takes_keys_as_text() {
         let mut f = Floats::default();
-        f.open(entry_float("sh"), SIZE, CENTER, Instant::now());
+        f.open(line_box("sh"), SIZE, CENTER, Instant::now());
         assert_eq!(
             f.type_into(&forward(b"ell"), MODES, SIZE, CENTER),
             Some(Take::Swallow)
@@ -1063,7 +1029,7 @@ pub(crate) mod tests {
     #[test]
     fn a_box_with_a_line_follows_its_text_and_ends_when_it_cannot_show_it() {
         let mut f = Floats::default();
-        f.open(entry_float(""), SMALL, CENTER, Instant::now());
+        f.open(line_box(""), SMALL, CENTER, Instant::now());
         let rows = |f: &Floats| f.shown().unwrap().panel.rect.rows;
         assert_eq!(rows(&f), 3);
         let sixteen = forward(b"abcdefghijklmnop");
@@ -1092,7 +1058,7 @@ pub(crate) mod tests {
         };
         let position = BoxPosition::TopLeft;
         let mut f = Floats::default();
-        f.open(entry_float(""), screen, position, Instant::now());
+        f.open(line_box(""), screen, position, Instant::now());
         let place = |f: &Floats| {
             let rect = f.shown().unwrap().panel.rect;
             (rect.col, rect.row, rect.rows)
@@ -1107,26 +1073,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_box_with_a_line_asks_and_so_never_closes_on_any_key() {
-        assert!(entry_float("x").asks());
+    fn a_box_with_a_line_has_no_key_that_answers_it() {
         let mut f = Floats::default();
-        f.open(entry_float("x"), SIZE, CENTER, Instant::now());
+        f.open(line_box("x"), SIZE, CENTER, Instant::now());
         let shown = f.shown().unwrap();
         assert_eq!(
             shown.takes(&forward(b"z"), MODES, shown.since + ANSWER_GUARD),
             Take::Swallow
         );
-    }
-
-    #[test]
-    fn a_showing_box_takes_any_key_and_passes_the_mouse() {
-        let t0 = Instant::now();
-        let s = shown(&[], t0);
-        let dismissed = Take::End(Ending::Dismissed);
-        assert_eq!(s.takes(&forward(b"abc"), MODES, t0), dismissed);
-        assert_eq!(s.takes(&prefix_key('d'), MODES, t0), dismissed);
-        assert_eq!(s.takes(&InputAction::Focus(true), MODES, t0), Take::Pass);
-        assert_eq!(s.takes(&mouse_press(), MODES, t0), Take::Pass);
     }
 
     #[test]
@@ -1153,18 +1107,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_paste_passes_every_box() {
+    fn a_paste_passes_a_box() {
         let t0 = Instant::now();
         let late = t0 + ANSWER_GUARD;
-        for keys in [&[][..], &[Y]] {
-            let s = shown(keys, t0);
-            for starts in [true, false] {
-                let paste = InputAction::Paste {
-                    bytes: b"y".to_vec(),
-                    starts,
-                };
-                assert_eq!(s.takes(&paste, MODES, late), Take::Pass, "{keys:?}");
-            }
+        let s = shown(&[Y], t0);
+        for starts in [true, false] {
+            let paste = InputAction::Paste {
+                bytes: b"y".to_vec(),
+                starts,
+            };
+            assert_eq!(s.takes(&paste, MODES, late), Take::Pass, "{starts}");
         }
     }
 

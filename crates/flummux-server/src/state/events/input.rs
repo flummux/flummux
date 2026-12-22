@@ -1,8 +1,8 @@
 //! A client's input: decoding its keys one action at a time under what takes
 //! them, what they are bound to, the messages a key takes down, and the keys
-//! a box takes before anything else sees them. Any key, or the key after the
-//! prefix, closes a box that only shows, and a box that asks swallows every
-//! key but its answer. A message box that takes no input takes none of them.
+//! a box takes before anything else sees them. A prompt swallows every key
+//! but its answer. Any key, or the key after the prefix, closes a message box
+//! that takes input; one that does not takes none of them.
 
 use std::time::Instant;
 
@@ -384,8 +384,8 @@ mod tests {
     use flummux_protocol::Size;
 
     use super::*;
-    use crate::floating::tests::{ESCAPE, N, Y, float};
-    use crate::floating::{ANSWER_GUARD, Float, LineEntry, Opener, Shown};
+    use crate::floating::tests::{ESCAPE, N, Y, float, line_box};
+    use crate::floating::{ANSWER_GUARD, Shown};
     use crate::model::SessionId;
     use crate::outbox::OutboxReceiver;
     use crate::settings::ServerConfig;
@@ -395,9 +395,7 @@ mod tests {
     /// Opens a box taking a line of text, which starts as `prefill`, on
     /// client 1.
     fn open_line_box(h: &mut Harness, prefill: &str) {
-        let entry = LineEntry::new(prefill, 64);
-        let float = Float::taking_line("Rename", None, entry, Opener::Message);
-        h.state.open_float(ClientId(1), float);
+        h.state.open_float(ClientId(1), line_box(prefill));
     }
 
     /// Client 1 viewing a session with root `F6` bound to `command`, where a
@@ -820,19 +818,6 @@ mod tests {
     }
 
     #[test]
-    fn a_showing_box_swallows_the_key_that_closes_it() {
-        let (mut h, _rx) = boxed(&[]);
-        assert_closes(&mut h, b"x");
-        h.input(1, b"y");
-        assert_eq!(h.typed(0), [b"y".to_vec()]);
-
-        h.state.open_float(ClientId(1), float("q", &[], None));
-        h.input(1, b"\x02c");
-        assert!(shown(&h).is_none());
-        assert_eq!(windows(&h), 1, "the key after the prefix only closed it");
-    }
-
-    #[test]
     fn an_asking_box_keeps_every_other_key_from_the_pane() {
         let (mut h, _rx) = boxed(&[Y, N]);
         h.clock.advance(ANSWER_GUARD);
@@ -851,10 +836,11 @@ mod tests {
 
     #[test]
     fn a_box_uncovered_by_a_read_is_never_answered_by_the_rest_of_it_however_long_it_takes() {
-        let (mut h, _rx) = boxed(&[]);
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        open_line_box(&mut h, "sh");
         h.state.open_float(ClientId(1), float("ok?", &[Y], None));
         h.clock.step_each_read(ANSWER_GUARD);
-        h.input(1, b"xy");
+        h.input(1, b"\ry");
         assert_still_asked(&h);
     }
 
@@ -866,10 +852,10 @@ mod tests {
         let by_next_read = |h: &mut Harness| h.input(1, b"z");
         for give_up in [&by_deadline as &dyn Fn(&mut Harness), &by_next_read] {
             let (mut h, _rx) = Harness::viewing_with_options(|o| o.escape_time = millis);
-            h.state.open_float(ClientId(1), float("q", &[], None));
+            open_line_box(&mut h, "sh");
             h.state
                 .open_float(ClientId(1), float("ok?", &[ESCAPE], None));
-            h.input(1, b"x\x1b");
+            h.input(1, b"\r\x1b");
             h.clock.advance(escape_time);
             give_up(&mut h);
             assert_still_asked(&h);
@@ -920,14 +906,6 @@ mod tests {
         let (mut h, _rx) = boxed(&[Y]);
         h.clock.advance(ANSWER_GUARD);
         assert_swallowed(&mut h, &[b"\x1b", b"y"]);
-    }
-
-    #[test]
-    fn the_prefix_alone_leaves_a_showing_box_up() {
-        let (mut h, _rx) = boxed(&[]);
-        assert_swallowed(&mut h, &[b"\x02"]);
-        assert_closes(&mut h, b"c");
-        assert_eq!(windows(&h), 1);
     }
 
     #[test]

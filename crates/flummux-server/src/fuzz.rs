@@ -85,12 +85,13 @@ const TABLES_BINDINGS: &str = "[bindings]\nT = \"switch-client -T t\"\n[key-tabl
 /// to the root table (16), so that `[` and `2` of a start bracket given back
 /// switch twice. The top three bits, read as a number, choose what takes
 /// the keys: the pane (0), a tree (1), a dead pane that a key closes (2), the
-/// pane numbers (3), a box that any key closes (4), a box that asks (5), or a
-/// message box that takes input (6) or the pane numbers (7) until the first thing
-/// typed, then the pane. Every other option is the default (prefix `C-b`). A key
-/// bound to `switch-client` switches the decoder's table as the server does,
-/// and the rest of its read is decoded after that. Every op is run twice,
-/// once as it is and once with its bytes fed one at a time.
+/// pane numbers (3), a box that takes a line of text (4), a box that asks (5),
+/// or a message box that takes input (6) or the pane numbers (7) until the
+/// first thing typed, then the pane. Every other option is the default (prefix
+/// `C-b`). A key bound to `switch-client` switches the decoder's table as
+/// the server does, and the rest of its read is decoded after that. Every
+/// op is run twice, once as it is and once with its bytes fed one at a
+/// time.
 /// The ops are:
 ///
 /// - `0xFF` resets the decoder;

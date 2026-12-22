@@ -33,7 +33,7 @@ pub(crate) enum Taker {
 /// How a floating box takes keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxKind {
-    /// Every key: it shows, and any key closes it, or takes a line of text.
+    /// Every key: it takes a line of text.
     Every,
     /// Only its own keys, and only typed alone: it asks.
     Asks,

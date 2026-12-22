@@ -13,7 +13,7 @@ use super::agent::{hello, split};
 use super::keys::cell_at;
 use super::wire::Wire;
 use super::*;
-use crate::floating::tests::{Y, float};
+use crate::floating::tests::line_box;
 use crate::floating::{ANSWER_GUARD, Opener};
 use crate::settings::{LoadError, ServerConfig};
 use crate::state::Effect;
@@ -456,8 +456,8 @@ fn a_prompt_that_cannot_show_or_is_displaced_is_denied() {
         },
         |s| {
             for _ in 0..8 {
-                let asking = float("q", &[Y], None);
-                s.wire.state.open_float(ClientId(PERSON), asking);
+                let renaming = line_box("sh");
+                s.wire.state.open_float(ClientId(PERSON), renaming);
             }
         },
     ];

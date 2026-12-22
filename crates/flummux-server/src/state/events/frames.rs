@@ -365,7 +365,7 @@ mod tests {
     use flummux_protocol::{Color, Size};
 
     use crate::command::Axis;
-    use crate::floating::tests::float;
+    use crate::floating::tests::{Y, float};
     use crate::model::{ClientId, PaneId, SessionId, StatusEntry};
     use crate::outbox::OutboxReceiver;
     use crate::state::harness::{
@@ -506,7 +506,7 @@ mod tests {
     /// Puts a box over client 1's bar, on its columns 10 to 69, and renders.
     fn cover_the_bar(h: &mut Harness) {
         let tall = format!("{}{}", "x".repeat(56), "\nx".repeat(21));
-        h.state.open_float(ClientId(1), float(&tall, &[], None));
+        h.state.open_float(ClientId(1), float(&tall, &[Y], None));
         h.state.render_dirty();
     }
 

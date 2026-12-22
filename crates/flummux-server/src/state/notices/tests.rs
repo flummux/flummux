@@ -5,8 +5,8 @@ use flummux_protocol::{Attrs, Color, Size};
 use super::*;
 use crate::bindings::TableId;
 use crate::command::{Axis, Command};
-use crate::floating::tests::{Y, float};
-use crate::floating::{ANSWER_GUARD, Float, LineEntry, Opener};
+use crate::floating::ANSWER_GUARD;
+use crate::floating::tests::{Y, float, line_box};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, StatusEntry, WindowId};
 use crate::outbox::OutboxReceiver;
@@ -85,9 +85,7 @@ fn frame(h: &mut Harness) -> &Grid {
 
 /// Opens a box taking a line of text, which starts as `sh`, on client 1.
 fn open_prompt(h: &mut Harness) {
-    let entry = LineEntry::new("sh", 64);
-    let prompt = Float::taking_line("Rename", None, entry, Opener::Message);
-    h.state.open_float(ClientId(1), prompt);
+    h.state.open_float(ClientId(1), line_box("sh"));
 }
 
 /// What the prompt on client 1's screen says.
