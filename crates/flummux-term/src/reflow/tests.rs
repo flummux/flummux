@@ -669,6 +669,14 @@ fn x36_erasing_a_whole_row_ends_the_line_that_wrapped_onto_it() {
     }
 }
 
+/// X36: DCH of every cell clears the row, so it ends the line above too.
+#[test]
+fn x36_deleting_every_cell_of_a_row_ends_the_line_that_wrapped_onto_it() {
+    x36_cuts("\x1b[10P");
+    x36_cuts("\x1b[99P");
+    x31_cut_under("\x1b[2;1H\x1b[4P");
+}
+
 /// X36 on the top row: the line above is the newest line of history.
 #[test]
 fn x36_clearing_the_top_row_ends_the_newest_line_of_history() {
@@ -721,6 +729,14 @@ fn x36_a_cleared_row_takes_the_padding_with_the_wrap() {
 #[test]
 fn x36_erasing_the_only_cell_of_a_one_column_row_cuts() {
     let mut t = term(1, 3, b"ab\r\x1b[Xz");
+    t.resize(Size::new(20, 3));
+    assert_eq!(rows(&t), ["a", "z", ""]);
+}
+
+/// X36: where the row is one cell, ICH clears all of it, as in tmux.
+#[test]
+fn x36_inserting_in_the_only_cell_of_a_one_column_row_cuts() {
+    let mut t = term(1, 3, b"ab\r\x1b[@z");
     t.resize(Size::new(20, 3));
     assert_eq!(rows(&t), ["a", "z", ""]);
 }

@@ -192,7 +192,9 @@ pub(crate) fn delete_chars(emu: &mut Emulator, count: u16) {
 /// Moves the cells from the cursor to the end of the row by `count`, at
 /// most the cells there are, right when `insert` and left otherwise, and
 /// blanks the cells left behind. The row's last cell is replaced, so the row
-/// no longer wraps.
+/// no longer wraps. Deleting every cell of the row also ends the line that
+/// wrapped onto it (X36); as in tmux, inserting does so only where the row
+/// is one cell.
 fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     let blank = blank(emu);
     let col = usize::from(emu.cursor.col);
@@ -212,9 +214,13 @@ fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     };
     tail[vacated].fill(blank);
     let moved = tail.len();
+    let whole_row = col == 0 && count == moved && (!insert || moved == 1);
     line.shift_ends(col, count, insert);
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
+    if whole_row {
+        cut_wrap(emu, emu.cursor.row);
+    }
 }
 
 /// ECH: blanks `count` cells from the cursor on, stopping at the end of
