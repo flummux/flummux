@@ -99,8 +99,47 @@ Consequences:
   request, which the server turns into a `Command`. The tool layer depends only
   on those request types, never on the transport. This keeps a future
   non-stdio transport possible without designing for it now.
-- **Parity.** Anything a human can do, an agent can do if policy allows, and
-  the reverse.
+- **Parity is a goal, not yet a fact.** Anything a human can do, an agent
+  should be able to do if policy allows, and the reverse. What `[agents]`
+  denies or asks about is policy, not a gap. Two kinds of command are not gaps
+  either: one that serves a person's own keys or screen (`attach`,
+  `send-prefix`, `switch-client -T`, `display-panes`, `choose-tree`), and one
+  whose answer an agent gets from a listing (`has-session`,
+  `if-pane-command`). These differences remain.
+
+  Only an agent can:
+  - split a pane it names, choose the new pane's command and directory, and
+    leave the focus alone (#313): a person's `split-window` takes only `-h`
+    and `-v`;
+  - open a window in a session it names, with a command, without selecting it
+    (#314), and in a directory it names (#294): a person's `new-window` takes
+    no arguments;
+  - scroll a pane it names by a number of lines (#315): a person's wheel
+    scrolls the pane under the pointer, and `send-keys -X` the current one;
+  - name the pane that `resize-pane`, `break-pane`, `select-pane` and
+    `send-keys` act on, or the window to zoom: a person's commands act on the
+    current pane or window, or step from it (from the command line,
+    `$FLUMMUX_PANE` says which pane is current);
+  - get back the id of the pane or window that `split-window`, `new-window` or
+    `break-pane` creates: a person's commands print nothing;
+  - detach every client of a session: a person's `detach-client` is for keys
+    only and detaches the client that pressed the key;
+  - show a message on every client of a session: a person's `display-message`
+    reaches one client;
+  - wait for a pane's output (`wait-for-output`);
+  - list which agent created a pane or wrote a paste buffer, and whether the
+    server named the buffer.
+
+  Only a person can:
+  - use copy mode (`copy-mode`, `send-keys -X`);
+  - move a client to another session (`switch-client -t`);
+  - use a session if it exists and create it if not, in one step (`new -A`);
+  - go back to the window used before (`last-window`): an agent's listing does
+    not say which it was;
+  - apply a window's last preset layout again (`select-layout` with no name);
+  - use formats in `display-message`;
+  - read a session's user options, which an agent can set but not read, and
+    whether a window is highlighted (`window_highlight_flag`).
 - **Attribution.** Agent-originated changes are shown and logged. A pane an
   agent created keeps a `pane-highlight-colour` border, a pane an agent types
   into pulses for 3 s, and every agent command is logged with the agent,
@@ -147,7 +186,7 @@ goes whole to the pane as a paste or, once given back, is decoded as if typed
 then, in the base in force and in the state each byte leaves, and can no
 longer complete. A bracket whose bytes
 were read as keys of a copy table is over when that key ends. The cost: copy
-mode entered by a command (the command line, MCP) while the client's latest
+mode entered from the command line while the client's latest
 input is the forwarded start of a bracket, most often a lone Escape, leaves
 the bytes that carry that bracket on to the program.
 
