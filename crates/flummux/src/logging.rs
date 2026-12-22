@@ -84,8 +84,20 @@ mod tests {
 
     use super::*;
 
+    const PREVIOUS_HOOK: &str = "the hook installed before";
+
+    /// Puts a hook that logs [`PREVIOUS_HOOK`] in front of the current one.
+    fn install_a_hook_that_logs() {
+        let default = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            tracing::error!("{PREVIOUS_HOOK}");
+            default(info);
+        }));
+    }
+
     #[test]
-    fn a_panic_off_the_main_thread_is_logged_under_the_threads_name() {
+    fn a_panic_off_the_main_thread_is_logged_before_the_previous_hook_runs() {
+        install_a_hook_that_logs();
         log_panics();
         let log = NamedTempFile::new().expect("create a log file");
         let subscriber = tracing_subscriber::fmt()
@@ -104,5 +116,9 @@ mod tests {
             "ERROR flummux_server: thread 'doomed' panicked at crates/flummux/src/logging.rs:";
         assert!(logged.contains(first), "{logged}");
         assert!(logged.contains(":\nboom 7\nstack backtrace:\n"), "{logged}");
+        let (before, _) = logged
+            .split_once(PREVIOUS_HOOK)
+            .expect("the previous hook runs");
+        assert!(before.contains(first), "{logged}");
     }
 }
