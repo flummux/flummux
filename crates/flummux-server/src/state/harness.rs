@@ -586,13 +586,7 @@ impl Harness {
         after: Option<u64>,
     ) -> OutboxReceiver {
         let rx = self.client(n, 80, 24);
-        let until = WaitFor {
-            pattern: None,
-            quiet: None,
-            until_exit: false,
-            timeout: Duration::from_secs(30),
-            after,
-        };
+        let until = wait_30_s(after);
         let entry = self.state.wait_entry(&agent(1), pane, until, None);
         self.state
             .pending
@@ -929,6 +923,18 @@ pub(super) fn assert_start_answered(h: &mut Harness, cli: &mut OutboxReceiver) {
 pub(super) fn row_message(h: &Harness) -> Option<String> {
     let message = h.state.clients[&ClientId(1)].message.as_ref();
     message.map(crate::model::Message::text)
+}
+
+/// A wait of up to 30 s with no other end, from output cursor `after` when
+/// given.
+pub(super) fn wait_30_s(after: Option<u64>) -> WaitFor {
+    WaitFor {
+        pattern: None,
+        quiet: None,
+        until_exit: false,
+        timeout: Duration::from_secs(30),
+        after,
+    }
 }
 
 /// The reply to agent request 9 for a wait that ended `exited` with `text`.

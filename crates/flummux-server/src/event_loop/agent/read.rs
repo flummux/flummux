@@ -7,7 +7,7 @@
 //! `WaitPane` (issue #19), a wait for what a pane prints, runs
 //! `Command::WaitPane`, judged as reading the pane as a capture is. Its
 //! reply comes later, from the registry of pending replies, once the wait
-//! ends.
+//! ends, or at once when the pane is already dead.
 //!
 //! An agent's pane listing always asks for every field, so it reads each
 //! pane's foreground process, a system call per pane. The longest listing
@@ -161,11 +161,15 @@ fn read(state: &State, outcome: Outcome) -> Result<Reply, Outcome> {
     Ok(Reply::Now(Ok(reply)))
 }
 
-/// The reply to a wait that began: the entry that answers it once it ends.
+/// The reply to a wait: the entry that answers one that began once it ends,
+/// or the answer to one that was over as it began.
 fn wait(state: &State, actor: &Actor, outcome: Outcome) -> Result<Reply, Outcome> {
     match outcome {
         Outcome::WaitStarted { pane, until, exit } => {
             Ok(Reply::Later(state.wait_entry(actor, pane, until, exit)))
+        }
+        Outcome::WaitEnded { ended, text, cut } => {
+            Ok(Reply::Now(Ok(AgentReply::Waited { ended, text, cut })))
         }
         other => Err(other),
     }

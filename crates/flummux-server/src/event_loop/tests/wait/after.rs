@@ -7,7 +7,7 @@ use flummux_protocol::KeyInput;
 use super::*;
 
 /// `msg`, a wait request, reading from output cursor `cursor`.
-fn after(msg: ClientMessage, cursor: u64) -> ClientMessage {
+pub(super) fn after(msg: ClientMessage, cursor: u64) -> ClientMessage {
     match msg {
         ClientMessage::AgentRequest {
             id,
@@ -37,7 +37,7 @@ fn after(msg: ClientMessage, cursor: u64) -> ClientMessage {
 
 /// Has agent 0 type `x` into `pane` as request `id`, and returns the output
 /// cursor the reply gave.
-fn typed(w: &mut Watch, id: u64, pane: u32) -> u64 {
+pub(super) fn typed(w: &mut Watch, id: u64, pane: u32) -> u64 {
     let keys = AgentRequest::SendKeys {
         pane: Some(pane),
         keys: vec![KeyInput::Text("x".into())],
@@ -237,7 +237,7 @@ fn ask_respawn(w: &mut Watch, kill: bool) {
 
 /// Has agent 0 respawn `%1`, with `kill` when its process runs, and the
 /// new program start, the old one having exited first if it ran.
-fn respawn(w: &mut Watch, kill: bool) {
+pub(super) fn respawn(w: &mut Watch, kill: bool) {
     ask_respawn(w, kill);
     if kill {
         w.wire.state.handle(process_exit(PaneId(P1)));
@@ -263,7 +263,7 @@ fn a_respawned_programs_output_is_read_afresh_after_one_that_ended_in_a_string()
 }
 
 /// A watch whose panes stay when their program exits.
-fn remaining_on_exit() -> Watch {
+pub(super) fn remaining_on_exit() -> Watch {
     let config = config_from("[options]\nstatus = \"off\"\nremain-on-exit = \"on\"\n");
     Watch::on(Wire::connect(config, INPUT_BACKLOG, 3))
 }
@@ -289,34 +289,22 @@ fn a_wait_from_before_a_respawn_never_matches_across_it() {
 }
 
 #[test]
-fn a_wait_held_across_a_respawn_never_matches_across_it() {
+fn a_wait_from_before_a_dead_panes_respawn_never_matches_across_it() {
     let mut w = remaining_on_exit();
     let before = typed(&mut w, 10, P1);
     w.print(P1, b"o");
     w.wire.state.handle(process_exit(PaneId(P1)));
-    w.hold(after(wait_ok(1, P1), before));
-    w.wire.search();
+    let dead = w.send(AGENT, after(wait_ok(1, P1), before));
+    assert_eq!(dead, [waited(1, WaitEnd::Exited, "o", false)]);
     respawn(&mut w, false);
     w.print(P1, b"k");
+    w.hold(after(wait_ok(1, P1), before));
     ok_ends_not_the_join(&mut w);
 }
 
-#[test]
-fn a_wait_held_across_a_respawn_reads_the_new_programs_output_afresh() {
-    let mut w = remaining_on_exit();
-    let before = typed(&mut w, 10, P1);
-    w.print(P1, b"old\x1b]0;");
-    w.wire.state.handle(process_exit(PaneId(P1)));
-    w.hold(after(wait_ok(1, P1), before));
-    respawn(&mut w, false);
-    w.print(P1, b"ok");
-    w.ends(&[waited(1, WaitEnd::Pattern, "oldok", false)]);
-}
-
 /// A [`remaining_on_exit`] watch whose `%1` has read `okay`, of which only
-/// the first turn, up to the `k`, is fed, with `msg`, a wait on `%1` as
-/// request 1, held from the cursor of the `k`.
-fn waiting_in_the_backlog(msg: ClientMessage) -> Watch {
+/// the first turn, up to the `k`, is fed, and the cursor of the `k`.
+pub(super) fn reading_in_the_backlog() -> (Watch, u64) {
     let mut w = remaining_on_exit();
     w.wire = w.wire.within(Limits {
         feed_budget: 1,
@@ -327,7 +315,14 @@ fn waiting_in_the_backlog(msg: ClientMessage) -> Watch {
     let read = b"o\x1b[mk\x1b[may".to_vec();
     w.wire.state.pane_read(PaneId(P1), read, NextRead::new().0);
     assert!(w.wire.state.has_backlog(), "fed one step per turn");
-    w.hold(after(msg, start + 4));
+    (w, start + 4)
+}
+
+/// [`reading_in_the_backlog`] with `msg`, a wait on `%1` as request 1, held
+/// from the cursor of the `k`.
+fn waiting_in_the_backlog(msg: ClientMessage) -> Watch {
+    let (mut w, k) = reading_in_the_backlog();
+    w.hold(after(msg, k));
     w
 }
 

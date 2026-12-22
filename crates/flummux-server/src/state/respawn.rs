@@ -195,7 +195,7 @@ mod tests {
     use super::super::harness::{
         CWD, Command, Harness, P0, P1, agent, assert_unfed_start_cut, dead_before_its_start,
         dead_split, denied_kind, drain, failure, held_split, human, type_into, viewing_remaining,
-        wait_exited, with_a_backlog, with_a_backlog_under,
+        wait_30_s, wait_exited, with_a_backlog, with_a_backlog_under,
     };
     use crate::bindings::Binding;
     use crate::command::{Axis, CommandError, CommandKind, Outcome};
@@ -515,6 +515,21 @@ mod tests {
             h.run(human(1), respawn(P1, false)).is_ok(),
             "respawned again"
         );
+    }
+
+    #[test]
+    fn a_wait_on_a_pane_whose_respawn_failed_is_over_at_once() {
+        let (mut h, _rx) = failed_respawn();
+        let wait = Command::WaitPane {
+            pane: P1,
+            until: wait_30_s(None),
+        };
+        let over = Outcome::WaitEnded {
+            ended: WaitEnd::Exited,
+            text: String::new(),
+            cut: false,
+        };
+        assert_eq!(h.run(human(1), wait).ok(), Some(over));
     }
 
     #[test]

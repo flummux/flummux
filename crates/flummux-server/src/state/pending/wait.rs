@@ -27,6 +27,12 @@
 //! which another program may print without end, and a pane with output of
 //! the wait's still to be fed is not quiet. The timeout waits for nothing.
 //!
+//! A wait begun on a pane that is dead and has said so is never held:
+//! nothing will print there, so it is answered at once that the program
+//! exited, with the text from its `after`, if it has one, and its pattern is
+//! not searched for. One begun while a dead pane's last read is still being
+//! fed is held as any wait is, and ends at the latest once that read is fed.
+//!
 //! A wait's text starts at an output cursor: the pane's cursor at the call,
 //! or the `after` it was given. One from a cursor before the call starts by
 //! stripping all the output the pane keeps, from the stripper's state at the
@@ -85,7 +91,9 @@ pub(crate) struct Wait {
     pane: PaneId,
     /// What ends it.
     until: WaitFor,
-    /// The foreground it watches for an exit, when it ends on one.
+    /// The foreground it watches for an exit, when it ends on one; `None`
+    /// also when it began while a dead pane's last read was still being fed,
+    /// as the pane's own exit then ends it.
     exit: Option<ExitWatch>,
     /// The group of the next command to take the foreground, once one has,
     /// when the wait began with the pane's own process in the foreground.
@@ -295,7 +303,10 @@ impl Awaiting for Wait {
 impl State {
     /// Starts a wait on `pane` for what `until` asks: it must exist and,
     /// if the wait ends on an exit, its foreground process group must be
-    /// readable.
+    /// readable. A wait on a pane that is dead and has said so is over at
+    /// once, with the output from its `after`. One on a pane still feeding
+    /// its dead program's last read watches no foreground: the pane has no
+    /// process to ask, and ends the wait itself once that read is fed.
     pub(in crate::state) fn wait_pane(
         &mut self,
         pane: PaneId,
@@ -307,8 +318,12 @@ impl State {
         if let Some(after) = until.after.filter(|&after| after > at) {
             return Err(CommandError::CursorAhead { pane, after, at });
         }
-        let exit = until
-            .until_exit
+        if self.said_dead(pane) {
+            let (text, cut) = self.caught_up(pane, until.after).1.into_parts();
+            let ended = WaitEnd::Exited;
+            return Ok(Outcome::WaitEnded { ended, text, cut });
+        }
+        let exit = (until.until_exit && !self.dies_once_fed(pane))
             .then(|| self.exit_watch(pane))
             .transpose()?;
         Ok(Outcome::WaitStarted { pane, until, exit })
@@ -326,10 +341,21 @@ impl State {
         Ok(ExitWatch { group, shell })
     }
 
+    /// The stripper and the text a wait on `pane` begins with: with `after`,
+    /// the plain text of the output the pane keeps from that cursor on (see
+    /// [`catch_up`]); without, nothing.
+    fn caught_up(&self, pane: PaneId, after: Option<u64>) -> (Plain, Kept) {
+        let mut plain = Plain::default();
+        let mut kept = Kept::default();
+        if let (Some(after), Some(found)) = (after, self.pane(pane)) {
+            catch_up(found.output.since(after), &mut plain, &mut kept);
+        }
+        (plain, kept)
+    }
+
     /// The entry of `actor`'s wait on `pane` for what `until` asks, begun
-    /// now, watching `exit` if it ends on an exit. A wait with `after`
-    /// already holds the plain text of the output the pane keeps from that
-    /// cursor on (see [`catch_up`]).
+    /// now, watching the foreground `exit` names, if any. A wait with
+    /// `after` already holds the text it has [caught up](Self::caught_up) on.
     pub(crate) fn wait_entry(
         &self,
         actor: &Actor,
@@ -342,11 +368,7 @@ impl State {
             .after
             .or_else(|| self.output_cursor(pane))
             .unwrap_or(0);
-        let mut plain = Plain::default();
-        let mut kept = Kept::default();
-        if let (Some(_), Some(found)) = (until.after, self.pane(pane)) {
-            catch_up(found.output.since(from), &mut plain, &mut kept);
-        }
+        let (plain, kept) = self.caught_up(pane, until.after);
         Box::new(Wait {
             actor: *actor,
             pane,

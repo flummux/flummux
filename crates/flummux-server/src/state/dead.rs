@@ -74,6 +74,12 @@ impl State {
         self.end_waits_on_exit(pane);
     }
 
+    /// Whether `pane` is dead and has said so (see [`Self::keep_dead`]): all
+    /// its program printed is fed, and nothing prints in it until a respawn.
+    pub(super) fn said_dead(&self, pane: PaneId) -> bool {
+        self.pane(pane).is_some_and(|found| found.exit().is_some()) && !self.dies_once_fed(pane)
+    }
+
     /// Types `bytes` into `pane` for `actor`, as [`State::type_input`]
     /// does, `typed` when it is input rather than a report the server makes
     /// for the pane's program. A pane that does not take input refuses them

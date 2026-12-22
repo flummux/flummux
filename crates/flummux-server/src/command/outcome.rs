@@ -14,7 +14,7 @@ use crate::model::{ClientId, PaneId, SessionId, WindowId};
 use crate::policy::Denied;
 use crate::pty::SpawnError;
 use crate::session_options::OptionError;
-use flummux_protocol::{HIGHLIGHT_MS_RANGE, MAX_WAIT_PATTERN, WAIT_MS_RANGE, excerpt};
+use flummux_protocol::{HIGHLIGHT_MS_RANGE, MAX_WAIT_PATTERN, WAIT_MS_RANGE, WaitEnd, excerpt};
 
 /// The most bytes of text one read may print: a quarter of
 /// [`MAX_MESSAGE_LEN`](flummux_protocol::MAX_MESSAGE_LEN), so a reply always
@@ -160,8 +160,20 @@ pub enum Outcome {
         pane: PaneId,
         /// What ends it.
         until: WaitFor,
-        /// The foreground it watches for an exit, when it ends on one.
+        /// The foreground it watches for an exit, when it ends on one;
+        /// `None` also when the pane is dead and only its last read is still
+        /// to be fed, as the pane's own exit then ends the wait.
         exit: Option<ExitWatch>,
+    },
+    /// A wait on a pane's output was over as it began: the pane is dead, so
+    /// nothing will print in it.
+    WaitEnded {
+        /// What ended it.
+        ended: WaitEnd,
+        /// The plain text of the pane's output the wait asked for.
+        text: String,
+        /// Whether the start of that output was not kept.
+        cut: bool,
     },
 
     /// A paste buffer was written.

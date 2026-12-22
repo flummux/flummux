@@ -875,3 +875,4 @@ fn a_reload_that_keeps_pane_read_keeps_every_wait() {
 }
 
 mod after;
+mod dead;
