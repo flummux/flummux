@@ -582,7 +582,7 @@ for at least 1 ms so that reports split across two reads stay whole.
 [mcp.md](mcp.md) says how to set an agent host up. This section is about the
 policy.
 
-AI agents are subject to a policy that is safe by default. They may create
+A policy limits what AI agents do through flummux. By default they may create
 sessions, windows and panes, and type into, read, resize, scroll, break out and
 close panes they created. They may zoom a window when they created every pane
 the zoom hides, or unzoom it when they created the zoomed pane, and kill or

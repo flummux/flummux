@@ -13,8 +13,9 @@ output.
 1. **tmux-like daily use.** Sessions survive detach/reattach; windows, split
    panes, a prefix key, copy mode and a status bar. tmux muscle memory should
    mostly carry over. It does not need to be a 1:1 clone.
-2. **First-class MCP.** Agents are real clients of the multiplexer, subject to a
-   policy that is safe by default.
+2. **First-class MCP.** Agents are real clients of the multiplexer. A
+   policy limits what they do through flummux's tools; it is a precaution, not a
+   sandbox.
 3. **Publishable quality.** The code is intended for public release. See
    [`AGENTS.md`](../AGENTS.md) for the enforced quality rules.
 
