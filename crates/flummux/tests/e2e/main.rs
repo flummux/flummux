@@ -13,3 +13,4 @@ mod sessions;
 mod warnings;
 #[cfg(not(feature = "mcp"))]
 mod without_mcp;
+mod without_terminal;

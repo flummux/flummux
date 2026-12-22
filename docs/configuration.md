@@ -2086,7 +2086,9 @@ expands (see [Formats](#formats)) fails after the session is there: with `-d`,
 error is shown as the line would be.
 `new` without `-d` and `attach` are
 refused inside a pane, and `new -d` there uses the default server unless `-L`
-names another.
+names another. `new` without `-d` and `attach` also need stdin and stdout to
+be a terminal, and otherwise fail with
+`open terminal failed: not a terminal`.
 
 Paste buffers are the server's, so `set-buffer`, `delete-buffer` and
 `list-buffers` work with no session, except `set-buffer -w`, which needs a

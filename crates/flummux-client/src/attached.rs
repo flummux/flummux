@@ -51,7 +51,7 @@ pub enum AttachOutcome {
     LostServer,
     /// The client was told to terminate (SIGTERM).
     Terminated,
-    /// The client's terminal hung up (SIGHUP).
+    /// The client's terminal hung up: it sent SIGHUP or its input ended.
     LostTty,
 }
 
@@ -81,12 +81,16 @@ pub enum ClientError {
     /// The server refused the request.
     #[error("{0}")]
     Server(String),
+    /// Stdin or stdout is not a terminal, so there is nothing to attach.
+    #[error("open terminal failed: not a terminal")]
+    NotATerminal,
 }
 
 /// Capacity of the queue between the socket reader task and the loop.
 const SERVER_QUEUE: usize = 16;
 
-/// How long a stop waits for the teardown to reach the terminal.
+/// How long a stop or the end of input waits for the teardown to reach the
+/// terminal.
 const STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn request(target: AttachTarget, size: Size) -> ClientMessage {
@@ -101,19 +105,22 @@ fn request(target: AttachTarget, size: Size) -> ClientMessage {
 }
 
 /// Attaches the host terminal to a session over `stream`, whose handshake
-/// must already be done, and runs until the attachment ends.
+/// must already be done, and runs until the attachment ends. The caller has
+/// checked the terminal with [`require_terminal`](crate::require_terminal):
+/// by the time there is a `stream`, a server is running.
 ///
 /// SIGTERM and SIGHUP end the attachment as [`AttachOutcome::Terminated`]
-/// and [`AttachOutcome::LostTty`] rather than killing the process. Raw mode
-/// is left on every exit path, including those signals and panics, and the
-/// paint thread writes the rest of the teardown on each of them unless the
-/// terminal has stopped reading. Every write to the terminal goes through
-/// the paint thread, which prints the outcome's exit line once the alternate
-/// screen is left, and nothing on an error. The request is sent only once
-/// the terminal has entered the alternate screen, so a terminal that cannot
-/// be written to fails before the server starts a session. A stop ends the
-/// attachment within a second even if the terminal never reads again; the
-/// paint thread, blocked in its write, then ends with the process.
+/// and [`AttachOutcome::LostTty`] rather than killing the process; the end
+/// of input ends it as [`AttachOutcome::LostTty`] too. Raw mode is left on
+/// every exit path, including those signals and panics, and the paint thread
+/// writes the rest of the teardown on each of them unless the terminal has
+/// stopped reading. Every write to the terminal goes through the paint
+/// thread, which prints the outcome's exit line once the alternate screen is
+/// left, and nothing on an error. The request is sent only once the terminal
+/// has entered the alternate screen, so a terminal that cannot be written to
+/// fails before the server starts a session. A stop or the end of input ends
+/// the attachment within a second even if the terminal never reads again;
+/// the paint thread, blocked in its write, then ends with the process.
 ///
 /// # Errors
 ///
@@ -274,14 +281,14 @@ async fn await_attached(reader: &mut ServerReader) -> Result<bool, ClientError> 
 
 /// The testable core. Paints to `out` on its own thread, sends `request` on
 /// `conn` once the thread has entered the alternate screen, and runs until
-/// the attachment ends, by the server, by a stop in `events` or by the
-/// terminal failing, then has the thread write the teardown. `events` also
-/// carries host resizes.
+/// the attachment ends, by the server, by a stop in `events`, by the end of
+/// `input` or by the terminal failing, then has the thread write the teardown.
+/// `events` also carries host resizes.
 ///
-/// After a stop it waits at most `grace` for the teardown; otherwise it waits
-/// until the teardown is written, unless a stop arrives meanwhile. A failure
-/// to write the teardown is returned as the error, unless the attachment
-/// already ended with one.
+/// After a stop or the end of `input` it waits at most `grace` for the
+/// teardown and ignores a failure to write it. Otherwise it waits until the
+/// teardown is written, unless a stop arrives meanwhile, and returns a failure
+/// to write it as the error, unless the attachment already ended with one.
 pub(crate) async fn run_attached<S, I, W>(
     conn: S,
     request: ClientMessage,
@@ -300,11 +307,12 @@ where
     let mut stop = std::pin::pin!(stopped(stop));
     let result = tokio::select! {
         result = request_and_run(conn, &request, input, size, &mut renderer) => result,
-        outcome = &mut stop => {
-            renderer.close(CloseWait::Bounded, Some(&outcome));
-            return Ok(outcome);
-        }
+        outcome = &mut stop => Ok(outcome),
     };
+    if let Ok(outcome @ (AttachOutcome::Terminated | AttachOutcome::LostTty)) = &result {
+        renderer.close(CloseWait::Bounded, Some(outcome));
+        return result;
+    }
     renderer.close(CloseWait::Unbounded, result.as_ref().ok());
     tokio::select! {
         () = renderer.ended() => {}
@@ -367,7 +375,6 @@ where
     }
     let mut last_error = None;
     let mut buf = [0u8; 4096];
-    let mut input_open = true;
     let mut resizes_open = true;
     loop {
         let outgoing = tokio::select! {
@@ -380,12 +387,8 @@ where
                     continue;
                 }
             },
-            n = input.read(&mut buf), if input_open => match n? {
-                // End of input stops forwarding, not the session view.
-                0 => {
-                    input_open = false;
-                    continue;
-                }
+            n = input.read(&mut buf) => match n? {
+                0 => return Ok(AttachOutcome::LostTty),
                 n => ClientMessage::Input(buf[..n].to_vec()),
             },
             changed = size.changed(), if resizes_open => if changed.is_ok() {
@@ -416,7 +419,7 @@ mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::task::{Context, Poll};
-    use tokio::io::{DuplexStream, ReadBuf};
+    use tokio::io::{AsyncWriteExt, DuplexStream, ReadBuf};
     use tokio::sync::{oneshot, watch};
 
     /// Long enough that a test never sees it run out.
@@ -534,18 +537,21 @@ mod tests {
         terminal: TestTerminal,
         grace: Duration,
         input: &'static [u8],
+        input_ends: bool,
         resizes: Vec<Size>,
     }
 
     impl Client {
         /// A client painting to `terminal` with a grace that never runs out,
-        /// with no input or resizes, whose server starts after the request.
+        /// with no resizes and an input that stays open and silent, whose
+        /// server starts after the request.
         fn on(terminal: TestTerminal) -> Client {
             Client {
                 start: Start::AfterRequest,
                 terminal,
                 grace: GRACE,
                 input: b"",
+                input_ends: false,
                 resizes: Vec::new(),
             }
         }
@@ -556,6 +562,14 @@ mod tests {
 
         fn input(self, input: &'static [u8]) -> Client {
             Client { input, ..self }
+        }
+
+        /// Has the input end after its bytes.
+        fn input_ends(self) -> Client {
+            Client {
+                input_ends: true,
+                ..self
+            }
         }
 
         fn resizes(self, resizes: &[Size]) -> Client {
@@ -591,8 +605,12 @@ mod tests {
             terminal,
             grace,
             input,
+            input_ends,
             resizes,
         } = client;
+        let (mut typist, keys) = tokio::io::duplex(64);
+        typist.write_all(input).await.unwrap();
+        let _typist = (!input_ends).then_some(typist);
         let (client, mut server) = tokio::io::duplex(64 * 1024);
         let (tx, size) = watch::channel(Size::new(80, 24));
         for resize in resizes {
@@ -613,7 +631,7 @@ mod tests {
         };
         let both = async {
             tokio::join!(
-                run_attached(client, attach_request(), input, terminal, events, grace),
+                run_attached(client, attach_request(), keys, terminal, events, grace),
                 serve
             )
         };
@@ -753,6 +771,51 @@ mod tests {
         .await;
         assert_eq!(seen, [ClientMessage::Input(b"x".to_vec())]);
         assert_eq!(result.unwrap(), AttachOutcome::Terminated);
+        assert!(!probe.writer_dropped());
+        probe.release();
+        probe.released_writer().await;
+    }
+
+    /// Runs `client` against a server that attaches it and never ends the
+    /// attachment itself, with input that ends after the client's bytes.
+    async fn drive_input_end(
+        client: Client,
+    ) -> (Result<AttachOutcome, ClientError>, Vec<ClientMessage>) {
+        drive_on(client.input_ends(), |mut s, _stop| async move {
+            send(&mut s, &[attached()]).await;
+            until_closed(&mut s).await
+        })
+        .await
+    }
+
+    /// Regression for #253: the client stayed up with a dead keyboard.
+    #[tokio::test]
+    async fn the_end_of_input_ends_the_attachment_after_the_last_bytes() {
+        let (terminal, probe) = TestTerminal::open();
+        let ran = drive_input_end(Client::on(terminal).input(b"x")).await;
+        let run = Run::new(ran, &probe);
+        assert_eq!(run.result.unwrap(), AttachOutcome::LostTty);
+        assert_eq!(run.seen, [ClientMessage::Input(b"x".to_vec())]);
+        assert!(
+            run.out.ends_with("\x1b[?1049l\x1b[?25h[lost tty]\r\n"),
+            "{:?}",
+            run.out
+        );
+    }
+
+    /// The terminal has gone, so its failing to take the teardown is no news.
+    #[tokio::test]
+    async fn the_end_of_input_is_the_outcome_even_if_the_teardown_fails() {
+        let (terminal, _probe) = TestTerminal::failing_from(1);
+        let (result, _) = drive_input_end(Client::on(terminal)).await;
+        assert_eq!(result.unwrap(), AttachOutcome::LostTty);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_input_leaves_at_once_while_the_terminal_is_blocked() {
+        let (terminal, mut probe) = TestTerminal::gated_at(1);
+        let (result, _) = drive_input_end(Client::on(terminal).grace(Duration::ZERO)).await;
+        assert_eq!(result.unwrap(), AttachOutcome::LostTty);
         assert!(!probe.writer_dropped());
         probe.release();
         probe.released_writer().await;

@@ -14,3 +14,4 @@ mod terminal;
 
 pub use attached::{AttachOutcome, AttachTarget, ClientError, attach};
 pub use frame_painter::FramePainter;
+pub use terminal::require_terminal;

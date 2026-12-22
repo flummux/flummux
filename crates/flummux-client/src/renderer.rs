@@ -98,10 +98,10 @@ pub(crate) enum CloseWait {
     /// Until the teardown is written: the clipboard text still pending is
     /// written after it.
     Unbounded,
-    /// At most a stop signal's grace: the clipboard text still pending is
-    /// never written, since a write cut off when the grace runs out would
-    /// leave the terminal inside an unterminated OSC 52, swallowing what the
-    /// shell prints next.
+    /// At most the grace of a stop signal or of the end of input: the
+    /// clipboard text still pending is never written, since a write cut off
+    /// when the grace runs out would leave the terminal inside an unterminated
+    /// OSC 52, swallowing what the shell prints next.
     Bounded,
 }
 
