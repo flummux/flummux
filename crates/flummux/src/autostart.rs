@@ -237,6 +237,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_socket_directory_that_cannot_be_made_is_named() {
+        let (dir, _) = paths();
+        let missing = dir.path().join("missing");
+        let paths = resolve("s", Some(missing.as_os_str()), None, 0).expect("a valid name");
+        let result = connect_or_start(&paths, "s", None).await;
+        let err = format!("{:#}", result.expect_err("no directory"));
+        let why = format!(
+            "cannot use the socket directory {}: No such file or directory (os error 2)",
+            paths.dir.display()
+        );
+        assert_eq!(err, why);
+    }
+
+    #[tokio::test]
     async fn a_server_that_finds_the_name_taken_is_started_again() {
         assert_eq!(starts_to_connect(3, || ended("exit 0")).await, 3);
     }
