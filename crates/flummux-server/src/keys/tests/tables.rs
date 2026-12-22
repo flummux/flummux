@@ -109,3 +109,13 @@ fn holds_paste_sees_a_start_bracket_or_a_paste_in_progress() {
     d.feed(b"\x1b[200~x", t0(), &keys);
     assert!(d.holds_paste(b"abc"));
 }
+
+#[test]
+fn an_introducer_alone_is_a_key_of_the_table_switched_to() {
+    let keys = tabled(&[(Table::Named("t".into()), "M-[", "new-window", false)]);
+    let t = keys.table_named("t").expect("declared");
+    let mut d = PrefixDecoder::default();
+    d.switch_table(t);
+    assert_eq!(d.feed(b"\x1b[", ms(0), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), [key_in("M-[", t)]);
+}

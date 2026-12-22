@@ -335,7 +335,12 @@ fn a_start_bracket_given_up_on_after_the_prefix_still_reaches_the_pane_whole() {
                 [],
                 "mode {mode}, split {split}"
             );
-            assert_eq!(d.expire(ms(10), keys), [], "mode {mode}, split {split}");
+            let given_up_on = d.expire(ms(10), keys);
+            if split == 2 {
+                assert_eq!(given_up_on, [key("M-[")], "mode {mode}");
+            } else {
+                assert_eq!(given_up_on, [], "mode {mode}, split {split}");
+            }
             assert_eq!(
                 d.feed(&PASTE[split..], ms(20), keys),
                 [pasted(PASTE)],
@@ -355,4 +360,23 @@ fn a_step_never_splits_a_paste_or_parts_it_from_the_typing_before_it() {
         step(&mut d, read, t0(), &keys),
         (vec![forward(b"ab"), paste], read.len() - 2, false)
     );
+}
+
+#[test]
+fn a_start_bracket_whose_introducer_fired_is_a_paste_or_typed_text() {
+    let keys = key_table(
+        "C-b",
+        "none",
+        10,
+        &[(Table::Root, "M-[", "select-pane -l", false)],
+    );
+    let mut d = PrefixDecoder::default();
+    assert_eq!(d.feed(b"\x1b[", ms(0), &keys), []);
+    assert_eq!(d.expire(ms(10), &keys), [root_key("M-[")]);
+    assert_eq!(d.feed(&PASTE[2..], ms(20), &keys), [pasted(PASTE)]);
+
+    assert_eq!(d.feed(b"\x1b[", ms(30), &keys), []);
+    assert_eq!(d.expire(ms(40), &keys), [root_key("M-[")]);
+    assert_eq!(d.feed(b"2", ms(50), &keys), []);
+    assert_eq!(d.expire(ms(60), &keys), [forward(b"2")]);
 }

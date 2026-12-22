@@ -6,6 +6,7 @@ use flummux_config::{Config, Table};
 use super::*;
 use crate::bindings::{KeyTable, TableId};
 use crate::keys::encode::encode_key;
+use crate::testing::key_table;
 
 mod base;
 mod focus;
@@ -411,6 +412,39 @@ fn partial_sequence_in_repeat_window_is_held_at_least_1_ms_with_escape_time_zero
     assert_eq!(d.expire(ms(101), &keys), [forward(b"\x1b[")]);
 }
 
+/// The start of a sequence, and the key it is when nothing follows it.
+const INTRODUCERS: [(&[u8], &str); 2] = [(b"\x1b[", "M-["), (b"\x1bO", "M-O")];
+
+#[test]
+fn an_introducer_alone_after_the_prefix_is_a_meta_key_after_escape_time() {
+    let keys = table();
+    for (typed, name) in INTRODUCERS {
+        let mut d = PrefixDecoder::default();
+        assert_eq!(d.feed(b"\x02", ms(0), &keys), []);
+        assert_eq!(d.feed(typed, ms(100), &keys), [], "{name}");
+        assert_eq!(d.deadline(), Some(ms(110)), "{name}");
+        assert_eq!(d.expire(ms(109), &keys), [], "{name}");
+        assert_eq!(d.expire(ms(110), &keys), [key(name)], "{name}");
+        assert_eq!(d.deadline(), None, "{name}");
+        assert_eq!(
+            d.feed(b"123 ls", ms(5000), &keys),
+            [forward(b"123 ls")],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_introducer_bound_to_repeat_repeats_in_its_window() {
+    let extra = [(Table::Prefix, "M-[", "resize-pane -U", true)];
+    let keys = key_table("C-b", "none", 10, &extra);
+    let mut d = PrefixDecoder::default();
+    for (typed, read_at) in [(&b"\x02\x1b["[..], 0), (b"\x1b[", 100)] {
+        assert_eq!(d.feed(typed, ms(read_at), &keys), []);
+        assert_eq!(d.expire(ms(read_at + 10), &keys), [key("M-[")]);
+    }
+}
+
 #[test]
 fn a_sequence_cut_off_after_the_prefix_is_swallowed_after_escape_time() {
     let keys = table();
@@ -559,7 +593,7 @@ fn encode_round_trips_through_decoder() {
     let keys = table();
     let names = [
         "C-h", "C-\\", "C-_", "Up", "M-x", "F5", "S-Left", "Escape", "›", "F2", "C-M-Home", "BTab",
-        "DC", "M-Escape",
+        "DC", "M-Escape", "M-[", "M-O",
     ];
     for name in names {
         let wanted: Key = name.parse().expect("a valid key name");

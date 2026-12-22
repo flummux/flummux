@@ -253,3 +253,24 @@ fn a_key_begun_after_the_prefix_belongs_to_what_took_the_keys_when_it_began() {
     d.set_taker(Taker::Pane);
     assert_eq!(d.feed(b"A", t0(), &table()), []);
 }
+
+#[test]
+fn a_tree_is_given_an_introducer_alone_as_a_meta_key() {
+    for (typed, name) in INTRODUCERS {
+        let mut d = under_a_tree();
+        assert_eq!(d.feed(typed, t0(), &table()), []);
+        assert_eq!(d.expire(ms(10), &table()), [root_key(name)]);
+    }
+}
+
+#[test]
+fn an_introducer_whose_taker_is_gone_is_swallowed_after_escape_time() {
+    for (typed, name) in INTRODUCERS {
+        let mut d = under(PROMPT);
+        assert_eq!(d.feed(typed, ms(0), &table()), []);
+        d.set_taker(Taker::Pane);
+        assert_eq!(d.deadline(), Some(ms(10)), "{name}");
+        assert_eq!(d.expire(ms(10), &table()), [], "{name}");
+        assert_eq!(d.feed(b"x", ms(20), &table()), [forward(b"x")], "{name}");
+    }
+}

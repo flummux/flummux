@@ -250,8 +250,8 @@ fn gone_then_x(seen: &mut Seen) {
     seen.typed = vec![(0, b"x".to_vec())];
 }
 
-/// What a case comes to when the box went, a chord opened a window and `x`
-/// was typed into its pane.
+/// What a case comes to when any box went, a key opened a window and `x` was
+/// typed into its pane.
 fn gone_then_a_window(seen: &mut Seen) {
     seen.boxes.clear();
     seen.windows = 2;
@@ -793,15 +793,39 @@ fn a_large_read_of_text_is_one_write() {
 
 #[test]
 fn alt_bracket_and_alt_o_are_keys_however_a_read_is_split() {
-    check(&[Case {
-        name: "typing after a prefix and an unbound Alt-[",
-        config: "",
-        before: |_| {},
-        events: &[
-            Event::Keys(b"\x02\x1b["),
-            Event::Wait(ESCAPE),
-            Event::Keys(b"123 ls"),
-        ],
-        expect: |seen| seen.typed = vec![(0, b"123 ls".to_vec())],
-    }]);
+    check(&[
+        Case {
+            name: "typing after a prefix and an unbound Alt-[",
+            config: "",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x02\x1b["),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"123 ls"),
+            ],
+            expect: |seen| seen.typed = vec![(0, b"123 ls".to_vec())],
+        },
+        Case {
+            name: "Alt-[ bound at the root",
+            config: "[root-bindings]\n\"M-[\" = \"new-window\"\n",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x1b["),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_a_window,
+        },
+        Case {
+            name: "Alt-O bound after the prefix",
+            config: "[bindings]\n\"M-O\" = \"new-window\"\n",
+            before: |_| {},
+            events: &[
+                Event::Keys(b"\x02\x1bO"),
+                Event::Wait(ESCAPE),
+                Event::Keys(b"x"),
+            ],
+            expect: gone_then_a_window,
+        },
+    ]);
 }
