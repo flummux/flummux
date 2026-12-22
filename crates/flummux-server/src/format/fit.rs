@@ -1,6 +1,6 @@
 //! The `=N:` and `pN:` modifiers: a value cut or padded to a width in cells.
 
-use crate::render::text_width;
+use crate::render::{Cluster, clusters, text_width};
 
 /// How a modifier fits a value to a width, in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,40 +20,33 @@ pub(super) enum Fit {
 /// leaves out.
 pub(super) fn fit(text: &str, fit: Fit) -> String {
     match fit {
-        Fit::First(cells) => take(text.chars(), cells).collect(),
+        Fit::First(cells) => text[..taken(clusters(text), cells)].to_owned(),
         Fit::Last(cells) => {
-            let mut kept: Vec<char> = take(text.chars().rev(), cells).collect();
-            if kept.len() < text.chars().count() {
-                while kept.last().is_some_and(|&c| width(c) == 0) {
-                    kept.pop();
-                }
-            }
-            kept.reverse();
-            kept.into_iter().collect()
+            let all: Vec<Cluster<'_>> = clusters(text).collect();
+            let kept = taken(all.into_iter().rev(), cells);
+            text[text.len() - kept..].to_owned()
         }
         Fit::PadRight(cells) => format!("{text}{}", padding(text, cells)),
         Fit::PadLeft(cells) => format!("{}{text}", padding(text, cells)),
     }
 }
 
-/// The characters of `chars` up to the first that would take the cells they
+/// The bytes of the clusters up to the first that would take the cells they
 /// fill past `cells`.
-fn take(chars: impl Iterator<Item = char>, cells: u16) -> impl Iterator<Item = char> {
+fn taken<'t>(clusters: impl Iterator<Item = Cluster<'t>>, cells: u16) -> usize {
     let mut used = 0;
-    chars.take_while(move |&c| {
-        used += width(c);
-        used <= usize::from(cells)
-    })
+    clusters
+        .take_while(|cluster| {
+            used += cluster.width;
+            used <= usize::from(cells)
+        })
+        .map(|cluster| cluster.text.len())
+        .sum()
 }
 
 /// The spaces that pad `text` to `cells` cells.
 fn padding(text: &str, cells: u16) -> String {
     " ".repeat(usize::from(cells).saturating_sub(text_width(text)))
-}
-
-/// The cells `c` takes.
-fn width(c: char) -> usize {
-    text_width(c.encode_utf8(&mut [0; 4]))
 }
 
 #[cfg(test)]

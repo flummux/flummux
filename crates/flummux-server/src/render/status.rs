@@ -7,7 +7,7 @@ use std::ops::Range;
 use flummux_config::StatusPosition;
 use flummux_protocol::{Cell, Size};
 
-use super::{BorderStyle, Grid, styled_cells, text_width};
+use super::{BorderStyle, Grid, clusters, styled_cells, text_width};
 use crate::format::Span;
 
 mod list;
@@ -136,18 +136,14 @@ fn spans_end(spans: &[Span], cells: usize) -> Vec<Span> {
         }
         let excess = wide - left;
         let mut skipped = 0;
-        let start = span
-            .text
-            .char_indices()
-            .find(|&(_, c)| {
-                let width = text_width(c.encode_utf8(&mut [0; 4]));
-                if skipped >= excess && width > 0 {
-                    return true;
-                }
-                skipped += width;
-                false
+        let start: usize = clusters(&span.text)
+            .take_while(|cluster| {
+                let skip = skipped < excess;
+                skipped += cluster.width;
+                skip
             })
-            .map_or(span.text.len(), |(at, _)| at);
+            .map(|cluster| cluster.text.len())
+            .sum();
         if start < span.text.len() {
             kept.push(Span {
                 style: span.style,

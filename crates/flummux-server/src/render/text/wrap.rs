@@ -1,6 +1,12 @@
 //! Breaking a text into rows of at most so many columns.
 
-use super::columns;
+use super::{Cluster, clusters, text_width};
+
+/// What stands for a cluster wider than a whole line.
+const TOO_WIDE: Cluster<'static> = Cluster {
+    text: "\u{FFFD}",
+    width: 1,
+};
 
 /// A line of [`wrap`] being built.
 #[derive(Default)]
@@ -9,18 +15,18 @@ struct Line {
     text: String,
     /// The columns it takes.
     width: usize,
-    /// The byte offset of its last space, if any.
+    /// The byte offset of its last space that carries no mark, if any.
     last_space: Option<usize>,
 }
 
 impl Line {
-    /// Adds `c`, which takes `width` columns.
-    fn push(&mut self, c: char, width: usize) {
-        if c == ' ' {
+    /// Adds `cluster`.
+    fn push(&mut self, cluster: Cluster<'_>) {
+        if cluster.text == " " {
             self.last_space = Some(self.text.len());
         }
-        self.text.push(c);
-        self.width += width;
+        self.text.push_str(cluster.text);
+        self.width += cluster.width;
     }
 
     /// Ends the line, at its last space when it has one (the space is
@@ -31,11 +37,13 @@ impl Line {
             self.width = 0;
             return std::mem::take(&mut self.text);
         };
-        let mut rest = Line::default();
-        for c in self.text[at + 1..].chars() {
-            rest.push(c, columns(c));
-        }
+        let text = self.text.split_off(at + 1);
         self.text.truncate(at);
+        let rest = Line {
+            width: text_width(&text),
+            text,
+            last_space: None,
+        };
         std::mem::replace(self, rest).text
     }
 
@@ -74,9 +82,10 @@ pub(crate) enum Wrap {
 }
 
 /// Breaks `text` into lines of at most `cols` columns, as `how` says. Each
-/// `\n` starts a line. A wide character is never split, and one wider than
-/// `cols` becomes U+FFFD. With no columns there are no lines. An empty
-/// paragraph is an empty line.
+/// `\n` starts a line. A cluster is never split, and one wider than `cols`
+/// becomes U+FFFD, without its marks. A space that carries a mark is not a
+/// place to break. With no columns there are no lines. An empty paragraph
+/// is an empty line.
 pub(crate) fn wrap(text: &str, cols: u16, how: Wrap) -> Vec<String> {
     let cols = usize::from(cols);
     let mut lines = Vec::new();
@@ -85,22 +94,23 @@ pub(crate) fn wrap(text: &str, cols: u16, how: Wrap) -> Vec<String> {
     }
     for paragraph in text.split('\n') {
         let mut line = Line::default();
-        for c in paragraph.chars() {
-            let (c, width) = match columns(c) {
-                w if w > cols => ('\u{FFFD}', 1),
-                w => (c, w),
+        for cluster in clusters(paragraph) {
+            let cluster = if cluster.width > cols {
+                TOO_WIDE
+            } else {
+                cluster
             };
-            if how == Wrap::Words && c == ' ' && line.width + width > cols {
+            if how == Wrap::Words && cluster.text == " " && line.width + cluster.width > cols {
                 lines.push(std::mem::take(&mut line).text);
                 continue;
             }
-            while line.width + width > cols {
+            while line.width + cluster.width > cols {
                 lines.push(match how {
                     Wrap::Words => line.break_line(),
                     Wrap::Width => line.break_before_spaces(),
                 });
             }
-            line.push(c, width);
+            line.push(cluster);
         }
         lines.push(line.text);
     }
@@ -110,7 +120,6 @@ pub(crate) fn wrap(text: &str, cols: u16, how: Wrap) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::text_width;
 
     #[test]
     fn wrap_breaks_at_spaces_and_inside_long_words() {
@@ -152,5 +161,14 @@ mod tests {
                 assert!(text_width(row) <= usize::from(cols), "{rows:?}");
             }
         }
+    }
+
+    #[test]
+    fn wrap_breaks_between_clusters() {
+        for how in [Wrap::Words, Wrap::Width] {
+            assert_eq!(wrap("e\u{301}e\u{301}", 1, how), ["e\u{301}", "e\u{301}"]);
+            assert_eq!(wrap("世\u{301}世", 1, how), ["\u{FFFD}", "\u{FFFD}"]);
+        }
+        assert_eq!(wrap("ab \u{301}cd", 4, Wrap::Words), ["ab \u{301}c", "d"]);
     }
 }
