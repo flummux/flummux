@@ -74,14 +74,6 @@ impl State {
         }
     }
 
-    /// How many bytes of `pane`'s output are read and not yet fed.
-    pub(super) fn unfed(&self, pane: PaneId) -> usize {
-        self.backlogs
-            .iter()
-            .find(|b| b.pane == pane)
-            .map_or(0, |b| b.bytes.len() - b.fed)
-    }
-
     /// The output cursors of `pane`'s output read and not yet fed, empty
     /// when there is none. A backlog outlives its pane until its turn, so
     /// this still holds for a pane just closed.
@@ -120,19 +112,19 @@ impl State {
     /// on to what comes next, is cleared if there were any (see
     /// [`RecentOutput::restart`](crate::model::RecentOutput::restart)).
     pub(super) fn drop_backlog(&mut self, pane: PaneId) {
-        let dropped = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
+        let dropped = self.unfed_cursors(pane);
         self.backlogs.retain(|backlog| backlog.pane != pane);
         if let Some(target) = self.pane_mut(pane) {
-            target.output.restart(dropped);
+            target.output.restart(dropped.end - dropped.start);
         }
     }
 
     /// `pane`'s output cursor: the bytes of output read from its PTY since
     /// it was created, fed or not. `None` for an unknown pane.
     pub(crate) fn output_cursor(&self, pane: PaneId) -> Option<u64> {
-        let unfed = u64::try_from(self.unfed(pane)).unwrap_or(u64::MAX);
+        let unfed = self.unfed_cursors(pane);
         self.pane(pane)
-            .map(|found| found.output.end().saturating_add(unfed))
+            .map(|found| found.output.end().saturating_add(unfed.end - unfed.start))
     }
 
     /// `pane`'s output cursor, handed to `actor` where it may read the pane
