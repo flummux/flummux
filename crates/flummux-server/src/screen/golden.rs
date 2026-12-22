@@ -27,6 +27,8 @@
 //! The case that sets every attribute and then sends SGR 21 (X33) lost its
 //! file when 21 became an underline; it too runs with its invariants
 //! checked.
+//! The two cases that clear the row a line wrapped onto and then show where
+//! that line ends (X36) lost their files the same way.
 //! `FLUMMUX_BLESS=1` rewrites the files from `TermScreen`, so a blessed
 //! change must be one of those deliberate differences, with one exception:
 //! the dump writes the protocol's cursor, modes, colours, attributes and
@@ -335,14 +337,21 @@ const X32: &[&str] = &[
 /// checked, but have no golden file.
 const X33: &[&str] = &["sgr 1;2;3;4;7;8;9 then 21"];
 
-/// Whether `case` has no golden file because X20, X23, X27, X32 or X33
+/// Cases whose answer X36 changes: clearing a whole row ends the line that
+/// wrapped onto it, where the oracle kept the wrap, so a moved wrap does
+/// not come back and ED 2 counts a row of spaces as blank. They still run,
+/// with the invariants checked, but have no golden file.
+const X36: &[&str] = &[
+    "a moved wrap whose next row is cleared",
+    "ed 2 after the row a blank row wrapped onto is erased",
+];
+
+/// Whether `case` has no golden file because X20, X23, X27, X32, X33 or X36
 /// changes its answer.
 fn has_no_file(case: &Case<'_>) -> bool {
-    X20.contains(&case.name)
-        || X23.contains(&case.name)
-        || X27.contains(&case.name)
-        || X32.contains(&case.name)
-        || X33.contains(&case.name)
+    [X20, X23, X27, X32, X33, X36]
+        .iter()
+        .any(|cases| cases.contains(&case.name))
 }
 
 /// Runs `case`, which has no golden file, once per seed in `splits`, fed in

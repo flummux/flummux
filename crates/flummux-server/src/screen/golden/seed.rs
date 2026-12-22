@@ -125,6 +125,13 @@ const COMPOSED_SCROLL: RangeInclusive<u8> = 0..=15;
 /// stream ends with a cell printed under it on screen, so it costs no stream
 /// its golden file and no feed is kept out for it.
 ///
+/// X36, clearing a whole row ending the line that wrapped onto it, is
+/// reached: composed feeds send EL, ECH, ED 0 and DECCOLM. It shows only
+/// when the columns change, and resizes here change only the rows, or when
+/// ED 2 on the primary screen counts the rows in use, and no feed sends ED 2
+/// there (X17). So it costs no stream its golden file, and no feed is kept
+/// out for reaching it.
+///
 /// X21, CBT with no stop left of the cursor, is one of three divergences
 /// that cost a composed stream its golden file (X23 and X24 are the
 /// others): one feed clears the stops and a later one sends CBT. Keeping TBC

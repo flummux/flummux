@@ -154,6 +154,17 @@ mod tests {
         assert!(!s.wraps(1));
     }
 
+    /// X36, as copy mode sees it.
+    #[test]
+    fn x36_a_clear_ends_the_wrap_but_not_in_a_copy_taken_before() {
+        let mut t = term(4, 2, 100);
+        t.feed(b"abcdef\r\ng");
+        let before = t.scrollback();
+        t.feed(b"\x1b[1;1H\x1b[2K");
+        assert!(before.wraps(0));
+        assert!(!t.scrollback().wraps(0));
+    }
+
     #[test]
     fn later_output_eviction_and_clears_do_not_change_it() {
         let mut t = term(10, 2, 3);

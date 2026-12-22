@@ -109,8 +109,8 @@ impl Row {
     }
 
     /// Takes every wrap and every padding from the row, as when the row it
-    /// continued onto is gone (X17): it no longer joins the next row, and no
-    /// cell stands in for a wide character there (X31).
+    /// continued onto is gone or cleared (X17, X36): it no longer joins the
+    /// next row, and no cell stands in for a wide character there (X31).
     pub(crate) fn clear_continuation(&mut self) {
         self.ends.clear();
     }
@@ -764,6 +764,7 @@ mod tests {
             (b"\x1b[3;1H\t\x1b[2J", 1),
             ("\x1b[2;1H \u{301}\x1b[2J".as_bytes(), 2),
             (b"          a\x1b[2;1H\x1b[2K\x1b[2J", 1),
+            (b"\x1b[2;1H          a\x1b[3;1H\x1b[2K\x1b[2J", 1),
         ] {
             let t = with_history(100, bytes);
             assert_eq!(t.scroll_position(), (0, lines), "{bytes:?}");

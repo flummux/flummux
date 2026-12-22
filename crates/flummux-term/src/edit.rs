@@ -83,8 +83,9 @@ fn lower(emu: &mut Emulator, top: u16, bottom: u16, lines: u16) {
     cut_wrap(emu, first_dropped);
 }
 
-/// X17: the line now above `row` lost the row it wrapped onto, so it no
-/// longer wraps, and a later, unrelated row never joins it on a resize.
+/// X17, X36: the row the line above `row` wrapped onto was scrolled away or
+/// cleared, so that line no longer wraps, and a later, unrelated row never
+/// joins it on a resize.
 /// Its padding goes too, where alacritty keeps it and narrowing then wraps
 /// the line again (X31).
 fn cut_wrap(emu: &mut Emulator, row: u16) {
@@ -191,7 +192,9 @@ pub(crate) fn delete_chars(emu: &mut Emulator, count: u16) {
 /// Moves the cells from the cursor to the end of the row by `count`, at
 /// most the cells there are, right when `insert` and left otherwise, and
 /// blanks the cells left behind. The row's last cell is replaced, so the row
-/// no longer wraps.
+/// no longer wraps. Deleting every cell of the row also ends the line that
+/// wrapped onto it (X36); as in tmux, inserting does so only where the row
+/// is one cell.
 fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     let blank = blank(emu);
     let col = usize::from(emu.cursor.col);
@@ -211,9 +214,13 @@ fn shift_cells(emu: &mut Emulator, count: u16, insert: bool) {
     };
     tail[vacated].fill(blank);
     let moved = tail.len();
+    let whole_row = col == 0 && count == moved && (!insert || moved == 1);
     line.shift_ends(col, count, insert);
     let fixed = line.blank_orphans();
     emu.wrote(moved + fixed);
+    if whole_row {
+        cut_wrap(emu, emu.cursor.row);
+    }
 }
 
 /// ECH: blanks `count` cells from the cursor on, stopping at the end of
@@ -277,6 +284,7 @@ fn in_use(emu: &Emulator) -> u16 {
 }
 
 /// Blanks columns `from..to` of row `row`, cut at the end of the row.
+/// Blanking all of them also ends the line that wrapped onto the row (X36).
 fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
     let blank = blank(emu);
     let Some(line) = emu.grid.row_mut(row) else {
@@ -289,14 +297,22 @@ fn erase_cells(emu: &mut Emulator, row: u16, from: usize, to: usize) {
     cells.fill(blank);
     line.clear_ends(from, to);
     let fixed = line.blank_orphans();
+    let whole_row = from == 0 && to == line.cells.len();
     emu.wrote(to - from + fixed);
+    if whole_row {
+        cut_wrap(emu, row);
+    }
 }
 
-/// Replaces rows `from..to` with blank rows.
+/// Replaces rows `from..to` with blank rows, which ends the line that
+/// wrapped onto the first of them (X36).
 fn reset_rows(emu: &mut Emulator, from: u16, to: u16) {
     let blank = blank(emu);
     let area = emu.grid.fill_rows(from..to, &blank);
     emu.wrote(area);
+    if area > 0 {
+        cut_wrap(emu, from);
+    }
 }
 
 /// What erased cells become: a blank in the pen's background.

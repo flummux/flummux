@@ -227,7 +227,7 @@ pub(super) const SCROLLBACK: &[Case<'static>] = &[
         ],
     ),
     scrollback(
-        "ed 2 counts a wrapped blank row",
+        "ed 2 after the row a blank row wrapped onto is erased",
         50,
         &[
             Step::Feed(b"\x1b[3;1H          a\x1b[4;1H\x1b[2K\x1b[2J"),
