@@ -12,8 +12,10 @@ use super::{
 };
 use crate::harness::{Bridge, GUARD, Harness, Terminal};
 
-/// The keys a prompt names on its bottom edge: it is up once these show.
-const PROMPT_KEYS: &str = "y allow once · n or Esc deny";
+/// The keys a prompt names on its bottom edge: it is up once these show. The
+/// client moves the cursor after the dot between them, so each is awaited
+/// alone.
+const PROMPT_KEYS: [&str; 2] = ["y allow once", "n or Esc deny"];
 /// How long a prompt ignores keys once it is up: the server's
 /// `ANSWER_GUARD`.
 const ANSWER_GUARD: Duration = Duration::from_millis(500);
@@ -35,8 +37,7 @@ const TYPED: &str = "agent-typed-0123456789-abcdefghij-klmnop";
 /// puts the prompt up, before the client draws it, so the guard has always
 /// passed once its own length has gone by since the test saw the prompt.
 async fn prompt_shows(term: &mut Terminal, parts: &[&str]) {
-    term.read_until(PROMPT_KEYS).await;
-    for part in parts {
+    for part in PROMPT_KEYS.iter().chain(parts) {
         term.read_until(part).await;
     }
     tokio::time::sleep(ANSWER_GUARD).await;

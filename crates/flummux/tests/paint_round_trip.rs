@@ -3,6 +3,8 @@
 //! painted bytes are fed to a second emulator standing for the host terminal.
 //! After every paint the two screens must hold the same cells and cursor,
 //! whether the frames are painted one by one or folded from any point.
+//! One test has the host draw a character at another width; there only that
+//! character's columns may differ.
 #![cfg(test)]
 
 use std::fmt::Write as _;
@@ -190,6 +192,60 @@ fn combining_marks_stay_on_their_cells() {
         Act::Output(b"\x1b[1;1Hq"),
     ];
     round_trip("marks", (12, 3), &acts, 0..acts.len());
+}
+
+/// Paints a frame after each of `outputs` on a host that sees `drawn` wherever
+/// the client writes `cluster`, and returns the cells, as (row, column), where
+/// the host then differs from the pane.
+fn cells_off(cluster: &str, drawn: &str, outputs: &[&str]) -> Vec<(usize, usize)> {
+    const COLS: u16 = 24;
+    let mut pane = LonePane::new(Size::new(COLS, 2), HISTORY);
+    let mut host = LonePane::new(pane.size(), 0);
+    let mut painter = FramePainter::new();
+    let mut bytes = Vec::new();
+    for output in outputs {
+        pane.feed(output.as_bytes());
+        painter
+            .paint(&mut bytes, &pane.frame())
+            .expect("writing to a Vec cannot fail");
+    }
+    let bytes = String::from_utf8(bytes).expect("the client writes UTF-8");
+    assert!(bytes.contains(cluster), "{cluster:?} is split in {bytes:?}");
+    host.feed(bytes.replace(cluster, drawn).as_bytes());
+    assert_eq!(host.cursor(), pane.cursor(), "{cluster:?}: the cursors");
+    let (pane, host) = (pane.cells(), host.cells());
+    (0..pane.len())
+        .filter(|&i| host[i] != pane[i])
+        .map(|i| (i / usize::from(COLS), i % usize::from(COLS)))
+        .collect()
+}
+
+#[test]
+fn a_cluster_the_host_draws_at_another_width_costs_only_its_own_columns() {
+    // What starts the row, the part of it the host judges differently, what
+    // the host draws for that part, and the columns the pane gives the part.
+    let cases = [
+        ("\u{26a0}\u{fe0f}", "\u{26a0}\u{fe0f}", "界", 0..1),
+        ("1\u{fe0f}\u{20e3}", "1\u{fe0f}\u{20e3}", "界", 0..1),
+        ("👨\u{200d}👩\u{200d}👧", "👩\u{200d}", "", 2..4),
+        ("👍🏽", "🏽", "", 2..4),
+        ("👍", "👍", "x", 0..2),
+        ("│", "│", "界", 0..1),
+        ("🇩🇪", "🇩🇪", "x", 0..2),
+        ("🇩🇪", "🇩🇪", "界界", 0..2),
+    ];
+    // A full frame of the row, then the row painted over a filled one.
+    let filled = "#".repeat(24);
+    for (start, cluster, drawn, own) in cases {
+        let row = format!("\x1b[H{start} warn|right pane\x1b[K");
+        for outputs in [&[row.as_str()][..], &[&filled, &row]] {
+            let off = cells_off(cluster, drawn, outputs);
+            assert!(
+                off.iter().all(|(row, col)| *row == 0 && own.contains(col)),
+                "{cluster:?} drawn as {drawn:?} in {start:?}: {off:?}"
+            );
+        }
+    }
 }
 
 #[test]
