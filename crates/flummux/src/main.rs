@@ -252,7 +252,8 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
     // exit: `serve` has already waited, bounded, for every pane.
     let outcome = run_then_abandon(Runtime::new()?, serve(options))?;
     // Another server already running is the expected result of a start-up
-    // race between two clients, not a failure.
+    // race between two clients, and while an old server shuts down, not a
+    // failure: the client that started this one relies on success to try again.
     match outcome {
         ServeOutcome::Finished | ServeOutcome::AlreadyRunning => Ok(ExitCode::SUCCESS),
     }

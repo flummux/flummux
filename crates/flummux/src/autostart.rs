@@ -1,10 +1,11 @@
 //! Connecting to the server, starting it first when it is not running.
 
+use std::fmt::Display;
 use std::io;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow};
 use flummux_config::ConfigSource;
 use flummux_protocol::SocketPaths;
 use flummux_server::load_server_config;
@@ -15,20 +16,24 @@ use crate::config::{explicit_arg, shell_env};
 
 /// How often to retry while a freshly started server comes up.
 const RETRY_EVERY: Duration = Duration::from_millis(10);
-/// How long to wait for it before giving up.
+/// How long to wait for one before giving up, over all starts. Longer than the
+/// two seconds a server that is stopping may hold its name.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// The least time between two starts.
+const RESTART_EVERY: Duration = Duration::from_millis(100);
 
 /// Connects to the server called `name`, starting one if none is running.
 ///
 /// Before starting one it checks the config file `config` names, printing
 /// what the file warns about to stderr. A running server is used as it is and
-/// `config` is ignored.
+/// `config` is ignored. While a server that is stopping still holds the name,
+/// the one started here cannot have it, and is started again until it can.
 ///
 /// # Errors
 ///
 /// Fails with the config file's problem if it is invalid, or if the server
-/// cannot be started, or does not accept connections
-/// within five seconds; the message points at its log file.
+/// cannot be started, ends in failure (reported at once), or does not accept
+/// connections within five seconds; the message points at its log file.
 pub(crate) async fn connect_or_start(
     paths: &SocketPaths,
     name: &str,
@@ -45,18 +50,58 @@ pub(crate) async fn connect_or_start(
         Err(e) => return Err(e).context("cannot connect to the server"),
     }
     check_config(config)?;
-    start_server(name, config)?;
-    let deadline = Instant::now() + START_TIMEOUT;
+    start_until_connected(paths, START_TIMEOUT, || start_server(name, config)).await
+}
+
+/// Starts a server with `start` and connects to the first server that
+/// answers, whoever started it, giving up `timeout` after the first start.
+///
+/// A server that ends with success found its name taken, so another is
+/// started: the name may be held by one that is stopping.
+///
+/// # Errors
+///
+/// Fails at once if `start` does or a server it started ends in failure, and
+/// at the deadline if nobody has answered.
+async fn start_until_connected(
+    paths: &SocketPaths,
+    timeout: Duration,
+    mut start: impl FnMut() -> anyhow::Result<Child>,
+) -> anyhow::Result<UnixStream> {
+    let deadline = Instant::now() + timeout;
+    let mut server = start()?;
+    let mut started = Instant::now();
     loop {
-        match UnixStream::connect(&paths.socket).await {
+        // Read before connecting, acted on after: a server that ended is
+        // reported only if nobody else's answers since.
+        let ended = server
+            .try_wait()
+            .context("cannot tell whether the server is running")?;
+        let refused = match UnixStream::connect(&paths.socket).await {
             Ok(stream) => return Ok(stream),
-            Err(_) if Instant::now() < deadline => sleep(RETRY_EVERY).await,
-            Err(e) => bail!(
-                "the server did not start ({e}); see {} for details",
-                paths.log.display()
-            ),
+            Err(err) => err,
+        };
+        match ended {
+            Some(status) if !status.success() => return Err(did_not_start(&status, paths)),
+            _ if Instant::now() >= deadline => return Err(did_not_start(&refused, paths)),
+            // Another server holds the name: one that is stopping, or one
+            // that is about to listen.
+            Some(_) if started.elapsed() >= RESTART_EVERY => {
+                server = start()?;
+                started = Instant::now();
+            }
+            _ => {}
         }
+        sleep(RETRY_EVERY).await;
     }
+}
+
+/// The error for a server that did not start because of `why`.
+fn did_not_start(why: &impl Display, paths: &SocketPaths) -> anyhow::Error {
+    anyhow!(
+        "the server did not start ({why}); see {} for details",
+        paths.log.display()
+    )
 }
 
 /// Refuses a config file the server would refuse, and prints its warnings.
@@ -73,8 +118,8 @@ fn check_config(config: Option<&ConfigSource>) -> anyhow::Result<()> {
 
 /// Starts `flummux server` in the background. The server makes itself a
 /// session leader, so it outlives this process and its terminal; the handle
-/// is dropped on purpose, as nobody here waits for the server.
-fn start_server(name: &str, config: Option<&ConfigSource>) -> anyhow::Result<()> {
+/// only tells how the start went.
+fn start_server(name: &str, config: Option<&ConfigSource>) -> anyhow::Result<Child> {
     let exe = std::env::current_exe().context("cannot find the flummux executable")?;
     let mut command = Command::new(exe);
     command.args(["-L", name]);
@@ -87,6 +132,123 @@ fn start_server(name: &str, config: Option<&ConfigSource>) -> anyhow::Result<()>
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .context("cannot start the server")?;
-    Ok(())
+        .context("cannot start the server")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::net::UnixListener;
+
+    use flummux_protocol::{ensure_private_dir, resolve};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// The paths of a server that is not running, in a directory of its own.
+    fn paths() -> (TempDir, SocketPaths) {
+        let dir = tempfile::Builder::new()
+            .prefix("fxa")
+            .tempdir_in("/tmp")
+            .expect("create a temporary directory");
+        let uid = rustix::process::getuid().as_raw();
+        let paths = resolve("s", Some(dir.path().as_os_str()), None, uid).expect("a valid name");
+        ensure_private_dir(&paths.dir, uid).expect("create the socket directory");
+        (dir, paths)
+    }
+
+    /// A process that has run the shell script `script` to its end.
+    fn ended(script: &str) -> anyhow::Result<Child> {
+        let mut child = Command::new("/bin/sh").args(["-c", script]).spawn()?;
+        child.wait()?;
+        Ok(child)
+    }
+
+    /// A process that runs until its handle is dropped.
+    fn running() -> anyhow::Result<Child> {
+        let child = Command::new("/bin/cat").stdin(Stdio::piped()).spawn()?;
+        Ok(child)
+    }
+
+    /// How many starts it takes to connect when every server started runs
+    /// `script` and ends, and somebody else's server listens from the
+    /// `listens_at`th start on.
+    async fn starts_to_connect(listens_at: usize, script: &str) -> usize {
+        let (_dir, paths) = paths();
+        let mut starts = 0;
+        let mut listeners = Vec::new();
+        let connected = start_until_connected(&paths, START_TIMEOUT, || {
+            starts += 1;
+            if starts == listens_at {
+                listeners.push(UnixListener::bind(&paths.socket)?);
+            }
+            ended(script)
+        })
+        .await;
+        connected.expect("connects");
+        starts
+    }
+
+    /// The error when every server started is a `child` and nobody ever
+    /// listens, with the log's path as `LOG`, and how many were started.
+    async fn fails(
+        timeout: Duration,
+        child: impl Fn() -> anyhow::Result<Child>,
+    ) -> (String, usize) {
+        let (_dir, paths) = paths();
+        let mut starts = 0;
+        let result = start_until_connected(&paths, timeout, || {
+            starts += 1;
+            child()
+        })
+        .await;
+        let err = result.expect_err("nobody listens").to_string();
+        let log = paths.log.display().to_string();
+        (err.replace(&log, "LOG"), starts)
+    }
+
+    #[tokio::test]
+    async fn a_server_that_finds_the_name_taken_is_started_again() {
+        assert_eq!(starts_to_connect(3, "exit 0").await, 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_someone_else_started_is_used() {
+        assert_eq!(starts_to_connect(1, "exit 0").await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_someone_else_started_wins_over_a_failed_start() {
+        assert_eq!(starts_to_connect(1, "exit 1").await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_fails_is_reported_at_once() {
+        let (err, starts) = fails(START_TIMEOUT, || ended("exit 3")).await;
+        assert_eq!(
+            err,
+            "the server did not start (exit status: 3); see LOG for details"
+        );
+        assert_eq!(starts, 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_was_killed_is_reported_at_once() {
+        let (err, starts) = fails(START_TIMEOUT, || ended("kill -9 $$")).await;
+        assert!(err.contains("(signal: 9"), "{err}");
+        assert_eq!(starts, 1);
+    }
+
+    #[tokio::test]
+    async fn a_name_that_stays_held_is_given_up_at_the_deadline() {
+        let (err, starts) = fails(RESTART_EVERY * 3, || ended("exit 0")).await;
+        assert!(err.contains("No such file or directory"), "{err}");
+        assert!((1..=4).contains(&starts), "{starts} starts");
+    }
+
+    #[tokio::test]
+    async fn a_server_still_coming_up_is_not_started_again() {
+        let (err, starts) = fails(RESTART_EVERY * 3, running).await;
+        assert!(err.contains("No such file or directory"), "{err}");
+        assert_eq!(starts, 1);
+    }
 }

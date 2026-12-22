@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
+use flummux_protocol::ensure_private_dir;
 use flummux_pty::{PtyCommand, PtyReader, PtySize, PtyWriter, spawn};
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, getuid, kill_process};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
@@ -68,6 +69,15 @@ impl Harness {
 
     pub(crate) fn socket_path(&self) -> PathBuf {
         self.dir.path().join("flummux").join(&self.socket)
+    }
+
+    /// The file a server locks while it has its name, in a directory that
+    /// this makes sure exists.
+    pub(crate) fn lock_path(&self) -> PathBuf {
+        let socket = self.socket_path();
+        let dir = socket.parent().expect("the socket is in a directory");
+        ensure_private_dir(dir, getuid().as_raw()).expect("create the socket directory");
+        dir.join(format!("{}.lock", self.socket))
     }
 
     /// The environment every test process runs in: controlled, with `extra`
@@ -351,6 +361,18 @@ impl Harness {
     pub(crate) fn server_log(&self) -> String {
         let file = format!("{}.log", self.socket);
         std::fs::read_to_string(self.dir.path().join("flummux").join(file)).unwrap_or_default()
+    }
+
+    /// Waits until the server's log contains `needle`.
+    pub(crate) async fn server_logs(&self, needle: &str) {
+        let logged = async {
+            while !self.server_log().contains(needle) {
+                tokio::task::yield_now().await;
+            }
+        };
+        timeout(GUARD, logged)
+            .await
+            .unwrap_or_else(|_| panic!("{needle:?} is not logged: {}", self.server_log()));
     }
 
     /// The pid the server logged when it started, if it did.
