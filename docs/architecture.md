@@ -114,17 +114,21 @@ Consequences:
   - open a window in a session it names, with a command, without selecting it
     (#314), and in a directory it names (#294): a person's `new-window` takes
     no arguments;
-  - scroll a pane other than the active one (#315);
+  - scroll a pane it names by a number of lines (#315): a person's wheel
+    scrolls the pane under the pointer, and `send-keys -X` the current one;
   - name the pane that `resize-pane`, `break-pane`, `select-pane` and
-    `send-keys` act on, or the window to zoom: a person's act on the current
-    pane or window, or step from it (from the command line, `$FLUMMUX_PANE`
-    says which pane is current);
+    `send-keys` act on, or the window to zoom: a person's commands act on the
+    current pane or window, or step from it (from the command line,
+    `$FLUMMUX_PANE` says which pane is current);
+  - get back the id of the pane or window that `split-window`, `new-window` or
+    `break-pane` creates: a person's commands print nothing;
   - detach every client of a session: a person's `detach-client` is for keys
     only and detaches the client that pressed the key;
   - show a message on every client of a session: a person's `display-message`
     reaches one client;
   - wait for a pane's output (`wait-for-output`);
-  - list which agent created a pane or wrote a paste buffer.
+  - list which agent created a pane or wrote a paste buffer, and whether the
+    server named the buffer.
 
   Only a person can:
   - use copy mode (`copy-mode`, `send-keys -X`);
