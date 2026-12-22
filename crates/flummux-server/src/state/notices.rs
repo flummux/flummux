@@ -93,8 +93,8 @@ impl State {
 
     /// Shows `notice` to `client`: in a box, or on its message line when the
     /// message is a [`MessageType::Line`], there is no room for its box, or
-    /// the client is attached to nothing. A box and a line leave each other
-    /// alone; a line replaces the line before it, and which boxes a box
+    /// the client is attached to nothing. Neither a box nor a line takes the
+    /// other down; a line replaces the line before it, and which boxes a box
     /// replaces is for [`Notices::push`](crate::notices::Notices::push) to
     /// say.
     ///
@@ -242,8 +242,8 @@ fn notice(boxed: Vec<Span>, line: Vec<Span>, settings: MessageSettings) -> Notic
 
 /// Puts the last of `unshown` on `entry`'s message line, if there is one.
 fn put_on_the_line(entry: &mut ClientEntry, unshown: Vec<Unshown>) {
-    for Unshown { notice, expiry } in unshown {
-        entry.message = Some(Message::new(notice.line, entry.size.cols, expiry));
+    for message in unshown {
+        entry.message = Some(Message::new(message, entry.size.cols));
     }
 }
 

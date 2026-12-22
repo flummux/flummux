@@ -245,11 +245,10 @@ fn cue(cause: Cause, owned: bool) -> Cue {
 /// the colours `picker` gives, then fits the window to the client's window
 /// area, puts `bar` on its row when the client's terminal has room for it,
 /// draws over it `tree`, the tree on its screen laid out for this frame in
-/// the rows the bar leaves, if it shows one, then the client's message line,
-/// its message boxes and its prompt, and offers it the difference from its
-/// last frame. The message line takes the bar's row while there is one, else
-/// the last. Messages are drawn over a tree, so they show while it is up, and
-/// under a prompt.
+/// the rows the bar leaves, if it shows one, then the client's messages, as
+/// [`overlay_messages`] does, and its prompt, and offers it the difference
+/// from its last frame. Messages are drawn over a tree, so they show while it
+/// is up, and under a prompt.
 ///
 /// A frame the client has not taken yet is replaced rather than queued
 /// behind, so a client that falls behind gets the current screen next
@@ -268,23 +267,17 @@ fn send_frame(
     let mut window = compose_window(view, look);
     overlay_pane_numbers(&mut window, numbers, picker.colour, picker.active);
     let (mut grid, offset) = fit_window(window, window_area(client.size, position), look);
-    let message = client.message.as_ref().map(|message| &message.cells[..]);
     let bar_at = bar_row(client.size, position);
     let mut entries = Vec::new();
     if let (Some((bar, windows)), Some(row)) = (bar, bar_at) {
         let status = status_row(&bar, client.size.cols);
         grid = frame_with_status(grid, client.size, row, &status.cells);
-        if message.is_none() {
+        if client.message.is_none() {
             entries = bar_entries(status.entries, windows);
         }
     }
     if let Some(tree) = tree {
         overlay_float(&mut grid, tree, look);
-    }
-    match (bar_at, message) {
-        (Some(row), Some(message)) => overlay_message_at(&mut grid.cells, grid.size, row, message),
-        (None, Some(message)) => overlay_message(&mut grid.cells, grid.size, message),
-        (_, None) => {}
     }
     let prompt = client.floats.shown().filter(|_| tree.is_none());
     let mut in_sight = |grid: &Grid, panel: &Panel| {
@@ -294,11 +287,8 @@ fn send_frame(
     };
     for panel in client.notices.panels() {
         in_sight(&grid, panel);
-        draw_panel(&mut grid, panel, look);
     }
-    if client.notices.taker().is_some() {
-        take_cursor(&mut grid);
-    }
+    overlay_messages(&mut grid, client, bar_at, look);
     if let Some(prompt) = prompt {
         in_sight(&grid, &prompt.panel);
         overlay_float(&mut grid, &prompt.panel, look);
@@ -328,6 +318,31 @@ fn send_frame(
         client.needs_full = false;
     }
     delivery
+}
+
+/// Draws `client`'s messages over `grid`: its boxes, and its line, under them
+/// or, when it is a warning, over them, so that no message hides a warning on
+/// the line. The line takes the bar's row, `bar_at`, while there is one, else
+/// the last.
+fn overlay_messages(grid: &mut Grid, client: &ClientEntry, bar_at: Option<u16>, look: &Look) {
+    let draw_line = |grid: &mut Grid, warning: bool| {
+        let line = client.message.as_ref().filter(|m| m.warning == warning);
+        match (bar_at, line) {
+            (Some(row), Some(line)) => {
+                overlay_message_at(&mut grid.cells, grid.size, row, &line.cells);
+            }
+            (None, Some(line)) => overlay_message(&mut grid.cells, grid.size, &line.cells),
+            (_, None) => {}
+        }
+    };
+    draw_line(grid, false);
+    for panel in client.notices.panels() {
+        draw_panel(grid, panel, look);
+    }
+    if client.notices.taker().is_some() {
+        take_cursor(grid);
+    }
+    draw_line(grid, true);
 }
 
 /// The entries the bar shows: `columns` of each of `windows`, by index,

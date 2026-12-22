@@ -227,7 +227,9 @@ at the top right for 750 ms. An agent can choose otherwise for one message:
 milliseconds, where `0` keeps the message until you type a key. Each one left
 out comes from your config. An agent's message never takes your keys: what you
 type under it still reaches your pane. While a warning's box is up it shows as a
-line, and prompts are drawn over it, so it cannot cover either.
+line, and prompts are drawn over it, so it cannot cover either. A warning shown
+as a line is drawn over its box too, though a new line replaces that warning, as
+it does any line.
 
 It shows its text exactly as written: no format is expanded and no style
 applied, so `#{session_name}` shows as `#{session_name}`. Control characters

@@ -691,6 +691,94 @@ fn a_box_is_drawn_over_a_tree_and_a_line_and_under_a_prompt() {
     assert!(frame(&mut h).cursor.visible, "after the prompt's text");
 }
 
+/// A configuration without a status bar, whose messages go at `position`
+/// and stay until a key.
+fn without_bar(position: &str) -> String {
+    format!(
+        "[options]\nstatus = \"off\"\n[options.message]\nposition = \"{position}\"\ndisplay-time = 0\n"
+    )
+}
+
+/// Shows client 1 the warning `text` as a line.
+fn warn_on_the_line(h: &mut Harness, text: &str) {
+    let warning = Notice {
+        kind: MessageType::Line,
+        lasts: None,
+        takes_input: true,
+        ..h.state.text_notice(text.to_owned())
+    };
+    h.state.show_notice(ClientId(1), warning).unwrap();
+}
+
+/// Shows client 1 the message `hi` in a box, and asserts that the box
+/// reaches row `last` and that the row still shows the warning `text`, cut
+/// at the client's width.
+fn assert_warning_over_a_new_box(h: &mut Harness, last: u16, text: &str) {
+    h.show_message(1, "hi");
+    let rect = place(h);
+    assert_eq!(rect.row + rect.rows, last + 1, "the box reaches the line");
+    let row = h.frame_row(1, last);
+    assert!(text.starts_with(row.trim_end()), "{row:?}");
+    assert_ne!(row.trim_end(), "");
+}
+
+#[test]
+fn a_warning_line_is_drawn_over_a_box_on_the_bottom_row() {
+    let (mut h, _rx) = viewing(&without_bar("bottom"));
+    let text = "w".repeat(80);
+    warn_on_the_line(&mut h, &text);
+    assert_warning_over_a_new_box(&mut h, 23, &text);
+}
+
+#[test]
+fn a_warning_that_never_fitted_a_box_is_drawn_over_a_centred_one() {
+    let bar = "[options.message]\nposition = \"center\"\n";
+    for toml in [without_bar("center").as_str(), bar] {
+        let small = Size::new(20, 3);
+        let (mut h, _rx) = Harness::viewing_configured(config_from(toml), INPUT_BACKLOG, small);
+        let text = "w".repeat(200);
+        warn(&mut h, &text);
+        assert_eq!(boxes(&h), [""; 0], "no room for its box");
+        assert_warning_over_a_new_box(&mut h, 2, &text);
+        let entries = &h.state.clients[&ClientId(1)].offsets.shown(false).entries;
+        assert_eq!(entries, &[], "the line covers the whole bar");
+    }
+}
+
+#[test]
+fn a_warning_a_resize_put_on_the_line_is_drawn_over_a_box() {
+    let (mut h, _rx) = viewing(&without_bar("bottom"));
+    let text = "w".repeat(200);
+    warn(&mut h, &text);
+    assert_eq!(boxes(&h).len(), 1);
+    h.resize(1, Size::new(20, 5)).unwrap();
+    assert_eq!(boxes(&h), [""; 0]);
+    assert_warning_over_a_new_box(&mut h, 4, &text);
+}
+
+#[test]
+fn an_ordinary_line_without_a_time_limit_stays_under_a_box() {
+    let (mut h, _rx) = viewing(&without_bar("bottom"));
+    let line = MessageOverrides {
+        kind: Some(MessageType::Line),
+        ..MessageOverrides::default()
+    };
+    show_with(&mut h, line);
+    h.show_message(1, "hi");
+    let row = h.frame_row(1, 23);
+    assert!(row.starts_with("hi") && row.contains('╰'), "{row:?}");
+}
+
+#[test]
+fn a_prompt_is_drawn_over_a_warning_line() {
+    let prompt_below = "[options.prompt]\nposition = \"bottom\"\n";
+    let (mut h, _rx) = viewing(&format!("{}{prompt_below}", without_bar("top")));
+    warn_on_the_line(&mut h, &"w".repeat(80));
+    open_prompt(&mut h);
+    let row = h.frame_row(1, 23);
+    assert!(row.starts_with('w') && row.contains('╰'), "{row:?}");
+}
+
 #[test]
 fn a_centred_box_over_the_status_bar_hides_its_entries_from_the_mouse() {
     let (mut h, _rx) = viewing(

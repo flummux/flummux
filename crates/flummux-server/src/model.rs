@@ -16,7 +16,7 @@ use crate::floating::Floats;
 use crate::format::Span;
 use crate::keys::{Button, PrefixDecoder, Taker};
 use crate::layout::{Layout, Rect, Separator};
-use crate::notices::Notices;
+use crate::notices::{Notices, Unshown};
 use crate::outbox::OutboxSender;
 use crate::pty::PaneHandle;
 use crate::render::{Grid, styled_cells};
@@ -924,15 +924,21 @@ pub(crate) struct Message {
     pub(crate) cells: Vec<Cell>,
     /// The moment it goes away by itself, if it does.
     pub(crate) expiry: Option<Instant>,
+    /// Whether it is a warning, which is drawn over message boxes; any other
+    /// is drawn under them.
+    pub(crate) warning: bool,
 }
 
 impl Message {
-    /// `spans` laid out for a row of `cols` columns.
-    pub(crate) fn new(spans: Vec<Span>, cols: u16, expiry: Option<Instant>) -> Message {
+    /// `unshown` laid out for a row of `cols` columns. It is a warning if
+    /// its box would have taken input, which only a warning's does.
+    pub(crate) fn new(unshown: Unshown, cols: u16) -> Message {
+        let Unshown { notice, expiry } = unshown;
         Message {
-            cells: styled_cells(&spans, cols),
-            spans,
+            cells: styled_cells(&notice.line, cols),
+            spans: notice.line,
             expiry,
+            warning: notice.takes_input,
         }
     }
 

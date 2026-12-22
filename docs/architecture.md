@@ -662,8 +662,9 @@ that asks.
   else to a message box that takes input, else to the pane numbers, else to the
   bindings and the pane. A chord that a tree lets pass goes to such a message
   box next.
-- **Draw order.** Panes, pane numbers, the status bar, a tree, the message line,
-  message boxes, a prompt: each over the ones before it.
+- **Draw order.** Panes, pane numbers, the status bar, a tree, an ordinary
+  message line, message boxes, a warning's message line, a prompt: each over the
+  ones before it. So no message box hides a warning, wherever it is shown.
 - **Position.** A box goes where its `BoxPosition` says: `[options.message]`
   or the message's own for a message, `[options.prompt]` for a prompt. Every
   position but `center` is inside the rows the status bar leaves.
@@ -686,8 +687,10 @@ goes on the client's message line instead when its type is `line`, when its box
 does not fit, when a box that takes input leaves it no room, or when a resize
 leaves its box no room, for the rest of its time. The line is a field of its own
 beside `Notices`: a new line replaces the old one, a key or paste that no
-message box takes clears it and goes on, and a box and a line leave each other
-alone. So a warning on the line takes no input, whatever its flag says.
+message box takes clears it and goes on, and neither a box nor a line takes the
+other down. A warning on the line takes no input, whatever its flag says; the
+flag then only marks the line as a warning (`Message::warning`), by which it is
+drawn over the boxes, whether its type, its size or a resize put it there.
 
 **Floating boxes.** A floating box (`Float`) asks: for one of its keys, for a
 line of text, or for a choice from a tree. Each client has a queue of at most

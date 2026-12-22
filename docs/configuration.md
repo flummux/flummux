@@ -1480,8 +1480,8 @@ its time.
 **One box at a time.** A new message's box replaces the one on screen, except a
 warning's: while a warning's box is up, a message that is not a warning shows as
 a line. A warning's box replaces any other, an earlier warning's included. A box
-and a line leave each other alone; where they meet, the box is drawn over the
-line.
+does not take down a line, nor a line a box; where they meet, the box is drawn
+over the line, but under it if the line is a warning.
 
 **Warnings.** What the config warns about shows on the first client that
 attaches to a new server, and on the client that reloaded the config with a key
