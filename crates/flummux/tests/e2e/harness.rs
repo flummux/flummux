@@ -62,11 +62,17 @@ impl Harness {
         self.dir.path().join("xdg")
     }
 
+    /// The default config file.
+    pub(crate) fn default_config_path(&self) -> PathBuf {
+        self.config_home().join("flummux").join("config.toml")
+    }
+
     /// Writes `text` as the default config file.
     pub(crate) fn write_default_config(&self, text: &str) {
-        let dir = self.config_home().join("flummux");
-        std::fs::create_dir_all(&dir).expect("create the config directory");
-        std::fs::write(dir.join("config.toml"), text).expect("write the config");
+        let file = self.default_config_path();
+        let dir = file.parent().expect("a file in a directory");
+        std::fs::create_dir_all(dir).expect("create the config directory");
+        std::fs::write(file, text).expect("write the config");
     }
 
     pub(crate) fn socket_path(&self) -> PathBuf {

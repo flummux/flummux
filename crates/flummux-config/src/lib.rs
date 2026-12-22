@@ -21,4 +21,4 @@ pub use schema::{
     RippleDirection, SetClipboard, Status, StatusPosition,
 };
 pub use schema::{BellAction, DEFAULT_RIPPLE_DEPTH, DEFAULT_RIPPLE_WIDTH, VisualBell, WindowSize};
-pub use source::{ConfigSource, locate};
+pub use source::ConfigSource;

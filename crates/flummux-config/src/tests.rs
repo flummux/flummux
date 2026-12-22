@@ -1,22 +1,12 @@
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::load::read_regular_file;
 use crate::{
     Agents, BindingSpec, BorderLines, Config, ConfigError, ConfigFile, ConfigSource, FileError,
     InputMode, ModeKeys, Options, PulseEffect, RemainOnExit, RippleDirection, SetClipboard, Status,
-    StatusPosition, Table, load, locate, parse,
+    StatusPosition, Table, load, parse,
 };
 use crate::{BellAction, VisualBell, WindowSize};
-
-fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
-    move |name| {
-        pairs
-            .iter()
-            .find(|(k, _)| *k == name)
-            .map(|(_, v)| OsString::from(v))
-    }
-}
 
 #[test]
 fn empty_file_is_the_defaults() {
@@ -306,37 +296,6 @@ fn status_position_takes_top_or_bottom() {
 fn old_dangerous_tables_are_rejected() {
     assert!(parse("[dangerous]\nallow = []").is_err());
     assert!(parse("[agents.danger]\nx = true").is_err());
-}
-
-#[test]
-fn locate_prefers_explicit() {
-    let got = locate(Some(Path::new("/x.toml")), env(&[("HOME", "/h")]));
-    assert_eq!(got, Some(ConfigSource::Explicit("/x.toml".into())));
-}
-
-#[test]
-fn locate_uses_absolute_xdg() {
-    let got = locate(None, env(&[("XDG_CONFIG_HOME", "/c"), ("HOME", "/h")]));
-    assert_eq!(
-        got,
-        Some(ConfigSource::Search(vec!["/c/flummux/config.toml".into()]))
-    );
-}
-
-#[test]
-fn locate_ignores_relative_xdg_and_falls_back_to_home() {
-    let got = locate(None, env(&[("XDG_CONFIG_HOME", "rel"), ("HOME", "/h")]));
-    assert_eq!(
-        got,
-        Some(ConfigSource::Search(vec![
-            "/h/.config/flummux/config.toml".into()
-        ]))
-    );
-}
-
-#[test]
-fn locate_without_variables_is_none() {
-    assert_eq!(locate(None, env(&[])), None);
 }
 
 /// Creates each named file with its text in a new directory, and returns the

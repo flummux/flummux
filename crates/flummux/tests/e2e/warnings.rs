@@ -59,3 +59,17 @@ async fn the_client_that_starts_the_server_shows_the_warning() {
     term.write(DETACH).await;
     term.release_after("[detached").await;
 }
+
+#[tokio::test]
+async fn a_config_file_created_after_the_start_is_read_on_reload() {
+    let h = Harness::new("aw4");
+    h.new_detached_session("work", READY_THEN_CAT).await;
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
+    let out = h.script(&["source-file"]).await;
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("agents may run dangerous actions: pane.focus"),
+        "{stderr}"
+    );
+}
