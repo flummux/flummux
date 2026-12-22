@@ -155,8 +155,8 @@ pub(crate) enum MouseEncoding {
     /// The X10 form: one byte for each coordinate, so nothing past 222.
     #[default]
     X10,
-    /// The X10 form with each coordinate as UTF-8 (1005), so nothing past
-    /// 2014.
+    /// The X10 form with the button and each coordinate as UTF-8 (1005), so
+    /// nothing past 2014.
     Utf8,
     /// The SGR form (1006): decimal coordinates, and a release says which
     /// button.

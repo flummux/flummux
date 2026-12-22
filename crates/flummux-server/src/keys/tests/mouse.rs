@@ -46,6 +46,13 @@ fn sgr_mouse_decoded() {
         decode(b"\x1b[<65;3;3M"),
         [mouse(MouseKind::WheelDown, 2, 2)]
     );
+    assert_eq!(
+        decode(b"\x1b[<66;3;3M\x1b[<67;3;3M"),
+        [
+            mouse(MouseKind::WheelLeft, 2, 2),
+            mouse(MouseKind::WheelRight, 2, 2)
+        ]
+    );
     assert_eq!(decode(b"\x1b[<35;5;6M"), [mouse(MouseKind::Move, 4, 5)]);
     assert_eq!(
         decode(b"\x1b[<39;1;1M"),
@@ -99,11 +106,11 @@ fn unhandled_mouse_reports_are_swallowed() {
         &b"\x1b[<0;10M"[..],
         b"\x1b[<0;0;5M",
         b"\x1b[<35;4;4m",
-        b"\x1b[<66;4;4M",
-        b"\x1b[<67;4;4M",
-        b"\x1b[<128;4;4M",
-        b"\x1b[<129;4;4M",
-        b"\x1b[<160;4;4M",
+        b"\x1b[<66;4;4m",
+        b"\x1b[<67;4;4m",
+        b"\x1b[<192;4;4M",
+        b"\x1b[<195;4;4m",
+        b"\x1b[<224;4;4M",
     ] {
         assert_eq!(decode(bytes), [], "{bytes:?}");
     }
@@ -210,6 +217,29 @@ fn encode_mouse_sends_only_what_the_program_asked_for() {
         ),
         Some(b"\x1b[<80;1;1M".to_vec())
     );
+}
+
+/// The report of `kind` with Ctrl held, at a pane's first cell, in each
+/// encoding: X10, UTF-8 and SGR.
+fn ctrl_in_each_encoding(kind: MouseKind) -> [Vec<u8>; 3] {
+    let event = MouseEvent {
+        mods: Mods::CTRL,
+        ..event(kind, 0, 0)
+    };
+    [MouseEncoding::X10, MouseEncoding::Utf8, MouseEncoding::Sgr].map(|encoding| {
+        encode_mouse(&event, (0, 0), modes(MouseReport::Drag, encoding)).expect("reported")
+    })
+}
+
+#[test]
+fn encode_mouse_carries_the_sideways_wheel_in_every_encoding() {
+    for (kind, old, sgr) in [
+        (MouseKind::WheelLeft, b"\x1b[Mr!!", b"\x1b[<82;1;1M"),
+        (MouseKind::WheelRight, b"\x1b[Ms!!", b"\x1b[<83;1;1M"),
+    ] {
+        let expected = [old.to_vec(), old.to_vec(), sgr.to_vec()];
+        assert_eq!(ctrl_in_each_encoding(kind), expected);
+    }
 }
 
 #[test]
@@ -351,9 +381,79 @@ fn an_escape_split_from_its_report_is_one_event_at_escape_time_zero() {
     );
 }
 
+/// The code and the button of each of buttons 8 to 11.
+const EXTRA_BUTTONS: [(u16, Button); 4] = [
+    (128, Button::Back),
+    (129, Button::Forward),
+    (130, Button::Tenth),
+    (131, Button::Eleventh),
+];
+
 #[test]
-fn thumb_buttons_are_not_read_as_left_or_middle() {
-    assert_eq!(decode(b"\x1b[<128;4;4M"), []);
+fn thumb_buttons_are_buttons_of_their_own() {
+    for (code, button) in EXTRA_BUTTONS {
+        for (first, last, kind) in [
+            (code, 'M', MouseKind::Press(button)),
+            (code + 32, 'M', MouseKind::Drag(button)),
+            (code, 'm', MouseKind::Release(button)),
+        ] {
+            let report = format!("\x1b[<{first};4;4{last}");
+            assert_eq!(decode(report.as_bytes()), [mouse(kind, 3, 3)], "{report:?}");
+        }
+    }
+}
+
+#[test]
+fn modifiers_are_read_from_sideways_and_thumb_reports() {
+    for (report, kind) in [
+        (&b"\x1b[<82;1;1M"[..], MouseKind::WheelLeft),
+        (b"\x1b[<83;1;1M", MouseKind::WheelRight),
+        (b"\x1b[<144;1;1M", MouseKind::Press(Button::Back)),
+        (b"\x1b[<179;1;1M", MouseKind::Drag(Button::Eleventh)),
+        (b"\x1b[<145;1;1m", MouseKind::Release(Button::Forward)),
+    ] {
+        let expected = InputAction::Mouse(MouseEvent {
+            mods: Mods::CTRL,
+            ..event(kind, 0, 0)
+        });
+        assert_eq!(decode(report), [expected], "{report:?}");
+    }
+}
+
+#[test]
+fn a_thumb_report_split_inside_its_code_is_one_event() {
+    let keys = mouse_on();
+    let mut decoder = PrefixDecoder::default();
+    assert_eq!(decoder.feed(b"\x1b[<12", t0(), &keys), []);
+    assert_eq!(
+        decoder.feed(b"8;4;4M", t0(), &keys),
+        [mouse(MouseKind::Press(Button::Back), 3, 3)]
+    );
+}
+
+#[test]
+fn encode_mouse_carries_buttons_8_to_11_in_every_encoding() {
+    for (code, button) in EXTRA_BUTTONS {
+        for (kind, code) in [
+            (MouseKind::Press(button), code + 16),
+            (MouseKind::Drag(button), code + 16 + 32),
+        ] {
+            let byte = u8::try_from(code + 32).unwrap();
+            let utf8 = char::from(byte).to_string();
+            let expected = [
+                [&b"\x1b[M"[..], &[byte], b"!!"].concat(),
+                [&b"\x1b[M"[..], utf8.as_bytes(), b"!!"].concat(),
+                format!("\x1b[<{code};1;1M").into_bytes(),
+            ];
+            assert_eq!(ctrl_in_each_encoding(kind), expected, "{kind:?}");
+        }
+        let released = [
+            b"\x1b[M3!!".to_vec(),
+            b"\x1b[M3!!".to_vec(),
+            format!("\x1b[<{};1;1m", code + 16).into_bytes(),
+        ];
+        assert_eq!(ctrl_in_each_encoding(MouseKind::Release(button)), released);
+    }
 }
 
 #[test]
@@ -381,11 +481,15 @@ fn reports_that_carry_on_a_gesture_keep_the_prefix_and_presses_end_it() {
         (&b"\x1b[<35;2;2M"[..], true), // motion
         (b"\x1b[<32;2;2M", true),      // drag
         (b"\x1b[<0;2;2m", true),       // release
-        (b"\x1b[<128;2;2M", true),     // thumb button: dropped, no event
+        (b"\x1b[<160;2;2M", true),     // thumb button drag
+        (b"\x1b[<128;2;2m", true),     // thumb button release
         (b"\x1b[<35;2;2m", true),      // release of no button: dropped
         (b"\x1b[<0;2;2M", false),      // press
         (b"\x1b[<64;2;2M", false),     // wheel up
         (b"\x1b[<65;2;2M", false),     // wheel down
+        (b"\x1b[<66;2;2M", false),     // wheel left
+        (b"\x1b[<67;2;2M", false),     // wheel right
+        (b"\x1b[<128;2;2M", false),    // thumb button press
     ] {
         let actions = decode(&[b"\x02", report, b"c"].concat());
         let expected = if keeps { key("c") } else { forward(b"c") };
@@ -417,5 +521,33 @@ fn a_report_split_across_reads_keeps_the_prefix() {
             .flat_map(|read| decoder.feed(read, t0(), &keys))
             .collect();
         assert_eq!(actions, expected);
+    }
+}
+
+#[test]
+fn a_press_tmux_does_not_bind_is_swallowed_right_after_the_prefix() {
+    for report in [
+        &b"\x1b[<66;2;2M"[..],
+        b"\x1b[<67;2;2M",
+        b"\x1b[<128;2;2M",
+        b"\x1b[<131;2;2M",
+    ] {
+        let mut decoder = PrefixDecoder::default();
+        let keys = mouse_on();
+        decoder.feed(b"\x02", t0(), &keys);
+        assert!(decoder.take_use());
+        assert_eq!(decoder.feed(report, t0(), &keys), [], "{report:?}");
+        assert!(decoder.take_use(), "a key that does nothing is still a use");
+        assert_eq!(decoder.feed(report, t0(), &keys).len(), 1);
+    }
+}
+
+#[test]
+fn a_press_tmux_does_not_bind_ends_a_repeat_window_and_is_an_event() {
+    for report in [&b"\x1b[<66;2;2M"[..], b"\x1b[<128;2;2M"] {
+        let (mut decoder, keys) = after_repeatable(500);
+        let keys = keys.with_mouse(true);
+        assert_eq!(at(&mut decoder, &keys, 100, report).len(), 1);
+        assert_eq!(at(&mut decoder, &keys, 200, C_UP), [forward(C_UP)]);
     }
 }

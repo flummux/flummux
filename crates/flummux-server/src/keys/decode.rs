@@ -494,8 +494,9 @@ impl PrefixDecoder {
     }
 
     /// Whether the client used its input since the last call: it pressed the
-    /// prefix, finished a key (bound or not), or its input decoded to an
-    /// action that [`InputAction::is_use`] accepts. Bytes held undecided are no use
+    /// prefix, finished a key (bound or not), made a mouse press that was
+    /// swallowed as an unbound key is, or its input decoded to an action that
+    /// [`InputAction::is_use`] accepts. Bytes held undecided are no use
     /// until they decode to one, in a later read or when their deadline
     /// passes, so a focus report or pointer motion split across reads is
     /// never taken for one.
@@ -1057,15 +1058,22 @@ impl PrefixDecoder {
     /// A finished SGR mouse report. It leaves the prefix or repeat mode it
     /// cut into pending, so moving the mouse, dragging or letting go of a
     /// button cannot cancel a key binding. A button press or wheel turn is an
-    /// act of its own and ends it, as in tmux. A report that follows a held
-    /// Escape (`meta`) leaves that Escape as a key of its own, which then uses
-    /// up the prefix or repeat mode.
+    /// act of its own and ends it, as in tmux. One that tmux binds to nothing
+    /// is swallowed when it comes as the key typed after the prefix or as the
+    /// first one in a table, as an unbound key is, and is still a use of the
+    /// client; one that ends a repeat window is an event like any other.
+    /// A report that follows a held Escape (`meta`) leaves that Escape as a
+    /// key of its own, which then uses up the prefix or repeat mode.
     fn mouse_report(&mut self, params: &[u8], final_byte: u8, meta: bool, out: &mut Output<'_>) {
         let pending = self.end_report(meta, out);
         let Some(event) = decode_sgr(params, final_byte) else {
             self.resume(pending);
             return;
         };
+        if event.kind.is_unbound_press() && matches!(pending, Some(Pending::Key(_))) {
+            self.activity.used = true;
+            return;
+        }
         if !event.kind.is_press() {
             self.resume(pending);
         }

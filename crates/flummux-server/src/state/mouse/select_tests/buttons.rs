@@ -14,6 +14,8 @@ use flummux_protocol::Size;
 const RIGHT_PRESS: MouseKind = MouseKind::Press(Button::Right);
 const RIGHT_RELEASE: MouseKind = MouseKind::Release(Button::Right);
 const RIGHT_DRAG: MouseKind = MouseKind::Drag(Button::Right);
+const BACK_PRESS: MouseKind = MouseKind::Press(Button::Back);
+const BACK_RELEASE: MouseKind = MouseKind::Release(Button::Back);
 
 /// Client 1's mouse events of each kind at each column and row, in turn.
 fn steps(h: &mut Harness, events: &[(MouseKind, u16, u16)]) {
@@ -50,23 +52,25 @@ fn releasing_a_button_held_before_a_selecting_drag_does_not_copy_it() {
 
 #[test]
 fn a_button_pressed_and_released_during_a_selecting_drag_changes_nothing() {
-    let (mut h, _rx) = hello_beside_a_program();
-    steps(
-        &mut h,
-        &[
-            (PRESS, 0, 0),
-            (DRAG, 2, 0),
-            (RIGHT_PRESS, 50, 5),
-            (RIGHT_DRAG, 8, 0),
-            (RIGHT_RELEASE, 50, 5),
-        ],
-    );
-    assert_eq!(buffers(&h), 0);
-    let cursor = h.pane(0).copy.as_ref().unwrap().cursor();
-    assert_eq!(cursor.col, 2, "the right drag moved nothing");
-    assert_eq!(h.typed(1), nothing(), "the press was part of the drag");
-    assert_eq!(h.focus_of(0).0, P0);
-    release_at_column_5_copies_hello(&mut h);
+    for button in [Button::Right, Button::Back] {
+        let (mut h, _rx) = hello_beside_a_program();
+        steps(
+            &mut h,
+            &[
+                (PRESS, 0, 0),
+                (DRAG, 2, 0),
+                (MouseKind::Press(button), 50, 5),
+                (MouseKind::Drag(button), 8, 0),
+                (MouseKind::Release(button), 50, 5),
+            ],
+        );
+        assert_eq!(buffers(&h), 0);
+        let cursor = h.pane(0).copy.as_ref().unwrap().cursor();
+        assert_eq!(cursor.col, 2, "the other drag moved nothing");
+        assert_eq!(h.typed(1), nothing(), "the press was part of the drag");
+        assert_eq!(h.focus_of(0).0, P0);
+        release_at_column_5_copies_hello(&mut h);
+    }
 }
 
 /// How many columns `%0` has.
@@ -137,6 +141,24 @@ fn a_program_hears_every_button_pressed_on_it_and_each_release() {
 }
 
 #[test]
+fn a_sideways_turn_during_a_programs_drag_does_not_end_it() {
+    let events = [
+        (PRESS, 50),
+        (MouseKind::WheelLeft, 50),
+        (DRAG, 52),
+        (RELEASE, 52),
+    ];
+    let (_h, _rx, heard) = heard_by_a_program(SGR, &events);
+    let expected: [&[u8]; 4] = [
+        b"\x1b[<0;10;6M",
+        b"\x1b[<66;10;6M",
+        b"\x1b[<32;12;6M",
+        b"\x1b[<0;12;6m",
+    ];
+    assert_eq!(heard, expected.map(<[u8]>::to_vec));
+}
+
+#[test]
 fn a_press_off_a_programs_pane_ends_its_gesture() {
     let events = [
         (RIGHT_PRESS, 50),
@@ -183,18 +205,20 @@ fn a_press_after_the_grabbed_pane_left_the_screen_reaches_the_pane_under_it() {
 
 #[test]
 fn a_program_does_not_hear_the_release_of_a_press_it_did_not_hear() {
-    let events = [
-        (RIGHT_PRESS, 10),
-        (PRESS, 50),
-        (RIGHT_RELEASE, 50),
-        (RELEASE, 50),
-    ];
-    let (_h, _rx, heard) = heard_by_a_program(b"\x1b[?1000h", &events);
-    assert_eq!(
-        heard,
-        [b"\x1b[M *&".to_vec(), b"\x1b[M#*&".to_vec()],
-        "in its encoding the right release would read as the left one's"
-    );
+    for button in [Button::Right, Button::Back] {
+        let events = [
+            (MouseKind::Press(button), 10),
+            (PRESS, 50),
+            (MouseKind::Release(button), 50),
+            (RELEASE, 50),
+        ];
+        let (_h, _rx, heard) = heard_by_a_program(b"\x1b[?1000h", &events);
+        assert_eq!(
+            heard,
+            [b"\x1b[M *&".to_vec(), b"\x1b[M#*&".to_vec()],
+            "in its encoding the other release would read as the left one's"
+        );
+    }
 }
 
 #[test]
@@ -243,4 +267,81 @@ fn a_program_whose_pane_was_hidden_and_shown_again_hears_no_release() {
     back_to_last_window(&mut h);
     mouse(&mut h, RELEASE, 50, 5);
     assert_eq!(h.typed(1), nothing());
+}
+
+#[test]
+fn a_program_hears_a_thumb_button_beside_the_left_one_until_each_comes_up() {
+    let events = [
+        (PRESS, 50),
+        (BACK_PRESS, 50),
+        (RELEASE, 50),
+        (MouseKind::Drag(Button::Back), 52),
+        (BACK_RELEASE, 10),
+        (BACK_RELEASE, 50),
+    ];
+    let (_h, _rx, heard) = heard_by_a_program(SGR, &events);
+    let expected: [&[u8]; 5] = [
+        b"\x1b[<0;10;6M",
+        b"\x1b[<128;10;6M",
+        b"\x1b[<0;10;6m",
+        b"\x1b[<160;12;6M",
+        b"\x1b[<128;1;6m",
+    ];
+    assert_eq!(heard, expected.map(<[u8]>::to_vec));
+}
+
+#[test]
+fn a_program_that_asked_for_clicks_hears_no_thumb_button_drag() {
+    let events = [
+        (BACK_PRESS, 50),
+        (MouseKind::Drag(Button::Back), 52),
+        (BACK_RELEASE, 52),
+    ];
+    let (_h, _rx, heard) = heard_by_a_program(b"\x1b[?1000h\x1b[?1006h", &events);
+    let expected: [&[u8]; 2] = [b"\x1b[<128;10;6M", b"\x1b[<128;12;6m"];
+    assert_eq!(heard, expected.map(<[u8]>::to_vec));
+}
+
+#[test]
+fn a_thumb_button_neither_focuses_a_pane_nor_selects_in_it() {
+    let (mut h, _rx) = hello_beside_a_program();
+    steps(&mut h, &[(BACK_PRESS, 50, 5), (BACK_RELEASE, 50, 5)]);
+    assert_eq!(h.typed(1).len(), 2);
+    assert_eq!(h.focus_of(0).0, P0);
+    let drag = MouseKind::Drag(Button::Back);
+    steps(
+        &mut h,
+        &[(BACK_PRESS, 0, 0), (drag, 5, 0), (BACK_RELEASE, 5, 0)],
+    );
+    assert!(!copying(&h, 0));
+    assert_eq!(h.typed(0), nothing());
+}
+
+#[test]
+fn no_thumb_button_reaches_a_pane_in_copy_mode() {
+    let (mut h, _rx, _) = heard_by_a_program(SGR, &[]);
+    h.run(human(1), enter(P1)).unwrap();
+    steps(&mut h, &[(BACK_PRESS, 50, 5), (BACK_RELEASE, 50, 5)]);
+    assert_eq!(h.typed(1), nothing());
+    assert!(copying(&h, 1));
+}
+
+#[test]
+fn every_button_held_together_is_released_on_its_own() {
+    let buttons = [
+        Button::Left,
+        Button::Middle,
+        Button::Right,
+        Button::Back,
+        Button::Forward,
+        Button::Tenth,
+        Button::Eleventh,
+    ];
+    let presses = buttons.map(|button| (MouseKind::Press(button), 50));
+    let releases = buttons.map(|button| (MouseKind::Release(button), 50));
+    let (_h, _rx, heard) = heard_by_a_program(SGR, &[presses, releases].concat());
+    let codes = [0, 1, 2, 128, 129, 130, 131];
+    let expected = ['M', 'm'].map(|last| codes.map(|code| format!("\x1b[<{code};10;6{last}")));
+    let expected = expected.concat().into_iter().map(String::into_bytes);
+    assert_eq!(heard, expected.collect::<Vec<_>>());
 }

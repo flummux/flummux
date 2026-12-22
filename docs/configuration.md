@@ -312,7 +312,10 @@ back to the root table:
    `T` can bind, as after the prefix.
 6. A paste ends the table, and reaches the pane whole.
 7. A mouse button press or a wheel turn ends the table. Motion, a drag, a
-   release and a focus report leave it pending.
+   release and a focus report leave it pending. A sideways turn or a press of
+   buttons 8 to 11 that comes as the first key read in `T` is swallowed, as an
+   unbound key is. In a repeat window of `T` it ends the window and reaches the
+   program under the pointer, if that asked for the mouse.
 8. A binding in `T` that runs `switch-client -T U` moves the client to `U`
    for the next key, and ends a repeat window in progress. That is tmux's
    chaining: `a`, then `b`, then `c`.
@@ -1172,7 +1175,11 @@ error.
 
 A focus report, or a mouse report that carries on a gesture (motion, a drag, a
 release), arriving between the prefix and its key leaves the prefix pending. A
-button press or a wheel turn ends it, as in tmux.
+button press or a wheel turn ends it, as in tmux. A sideways turn of the wheel
+or a press of buttons 8 to 11 is also swallowed as it ends it: no key is bound
+to them there, in tmux either, so the program under the pointer is not told of
+it. In the repeat window after a repeatable key it ends the window and is told
+to that program, if it asked for the mouse.
 
 Choose a control key. A printable prefix that also occurs inside terminal
 escape sequences (`[`, `O`, `;` and the digits) breaks the arrow and function
@@ -1240,12 +1247,18 @@ show asks for it (mode 1003)) and the server acts on it:
   inside it, with coordinates relative to the pane, in SGR form if the program
   asked for it, in the UTF-8 form (mode 1005) if it asked for that, and in the
   older X10 form otherwise (X10 cannot report coordinates past 222, the UTF-8
-  form past 2014). That includes the click that focused the pane and the
-  mouse wheel. A program that asked for all motion is also told where the
+  form past 2014). That includes the click that focused the pane, the
+  mouse wheel, also turned sideways, and buttons 8 to 11 (8 and 9 are the back
+  and forward thumb buttons).
+  A program that asked for all motion is also told where the
   pointer moves over its pane with no button held. Such a program gets the
   presses, drags, releases and the wheel, and nothing is selected over it: to
   select there, enter copy mode first (`prefix [`) or use your terminal's own
   selection (often Shift-drag).
+- Nothing else acts on the sideways wheel or on buttons 8 to 11. Over any other
+  pane, a pane in copy mode, a border or the status bar, turning it or pressing
+  one of them types, scrolls and selects nothing, and neither ever changes the
+  active pane.
 - Pressing the left button in any other pane and dragging puts the pane in
   [copy mode](#copy-mode) and selects from the cell pressed to the cell under
   the pointer. The cell under the pointer follows `mode-keys` as the keys'

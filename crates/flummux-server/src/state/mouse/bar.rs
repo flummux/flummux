@@ -13,7 +13,8 @@ impl State {
     /// press on nothing does, unless the grab ignores it). A left press on
     /// another window's entry selects that window, and the wheel over any
     /// entry selects the previous (up) or next (down) window, as `focus`'s
-    /// session's `select-window` would for that person. A drag or a release
+    /// session's `select-window` would for that person. A sideways turn of
+    /// the wheel does nothing there, over an entry or not. A drag or a release
     /// there goes on to the window row nearest it, so it still ends what it
     /// is part of: see [`on_window`](super::on_window).
     pub(super) fn on_bar(
@@ -50,7 +51,11 @@ impl State {
                 true
             }
             MouseKind::Drag(_) | MouseKind::Release(_) => false,
-            MouseKind::Move | MouseKind::WheelUp | MouseKind::WheelDown => true,
+            MouseKind::Move
+            | MouseKind::WheelUp
+            | MouseKind::WheelDown
+            | MouseKind::WheelLeft
+            | MouseKind::WheelRight => true,
         }
     }
 
