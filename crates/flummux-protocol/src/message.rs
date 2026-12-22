@@ -15,7 +15,8 @@ pub struct NewSession {
     pub name: Option<String>,
     /// Command to run instead of the default shell.
     pub command: Option<Vec<String>>,
-    /// Working directory for the command.
+    /// Working directory for the command. The user's home directory stands in
+    /// for it when it is `None` or cannot be used.
     pub cwd: Option<PathBuf>,
     /// The client's terminal size. Ignored when `attach` is false: the
     /// session then starts at the server's `default-size`.

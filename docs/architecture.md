@@ -923,15 +923,23 @@ an agent gets holds search text it did not supply.
 - Each PTY reader and each client connection is a separate task that sends
   messages to the state task.
 - The state task never waits. Work that can block (reading a configuration
-  file, starting a pane's process: fork, `chdir`, `exec`) is queued as an
-  effect, run on tokio's blocking pool, and its result comes back to the
-  state task as a message.
+  file, checking a directory, starting a pane's process: fork, `chdir`,
+  `exec`) is queued as an effect, run on tokio's blocking pool, and its
+  result comes back to the state task as a message.
 - A new pane is in its window from the moment the command that creates it
   runs. Until its process prints it shows nothing, and what is typed into it
   waits in its input backlog. If its process cannot start, the pane closes as
   if its process had exited, and the clients attached to its session are
   told why: with a message or, when that ends the session, with an error
   just before they are detached.
+- A start carries the directory it is to happen in, and whether it was named
+  for that start (an agent's `cwd`, `respawn-pane -c`) or is one the session or
+  the pane remembers. Whether it can be used is found out on the blocking
+  pool, just before the process starts: a remembered one that cannot be used
+  gives way to the home directory and then `/`, and a named one fails the
+  start. `respawn-pane -k` with a named directory has it checked as an effect
+  first. The old program runs on and takes input until the result comes back,
+  and is hung up only if it is good, so a bad directory stops nothing.
 - Some replies come later than their request: a new pane's once its process
   has started (the line `new -P` shows on the client it attached is held the
   same way, and several clients can wait for one
@@ -1070,8 +1078,9 @@ an agent gets holds search text it did not supply.
 - Nothing caps the starts in flight. They are bounded by the blocking pool
   (512 threads by default; past that, further blocking work queues,
   configuration reloads included) and, for each agent, by `pane-limit`. A start
-  whose directory is on a hung mount holds one blocking thread for good,
-  though it does not keep the server from exiting.
+  whose directory is on a hung mount holds one blocking thread for good, as
+  does the check of such a directory for `respawn-pane -k`, though neither
+  keeps the server from exiting.
 - `if-pane-command`'s probe of a pane's foreground process stays on the
   state task, because it makes only system calls that do not wait on I/O.
 - The status bar's `#()` commands run off the state task. Each tick queues a

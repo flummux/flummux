@@ -95,7 +95,12 @@ the section above.
 | `split-window` | `pane.split` | `target`, `direction` (`vertical` or `horizontal`), `command`, `cwd`, `focus` | Allowed. `focus` also needs `pane.focus`, denied by default |
 
 `command` is a program and its arguments, run directly (not through a shell)
-as you. It defaults to your default command. `cwd` is an absolute path.
+as you. It defaults to your default command. `cwd` is an absolute path. It must
+be a directory you can enter: otherwise the call fails with an error that names
+it, and `respawn-pane` with `kill` leaves the running program alone. Without
+`cwd`, `new-session` starts in your home directory, and the others start in the
+session's directory (`respawn-pane`: in the pane's own, the one it was last
+given), or in your home directory if that is gone.
 
 ### Arrange
 

@@ -24,8 +24,8 @@ pub(crate) struct Params {
     /// server, and must not be empty. Defaults to the command the pane last
     /// started.
     command: Option<Vec<String>>,
-    /// The absolute path of the directory the program starts in. Defaults to
-    /// the directory the pane's last command started in.
+    /// The absolute path of the directory the program starts in. It must
+    /// exist. Defaults to the directory the pane was last given.
     cwd: Option<PathBuf>,
 }
 

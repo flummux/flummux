@@ -20,8 +20,8 @@ pub(crate) struct Params {
     /// the default command (`default-command`, or the default shell when that
     /// is empty).
     command: Option<Vec<String>>,
-    /// The absolute path of the directory the pane starts in. Defaults to the
-    /// session's working directory.
+    /// The absolute path of the directory the pane starts in. It must exist.
+    /// Defaults to the session's working directory.
     cwd: Option<PathBuf>,
     /// Whether the new window becomes the session's active window. Defaults
     /// to false, unlike the command line's `new-window`, which selects it.
