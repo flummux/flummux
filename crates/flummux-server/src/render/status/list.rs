@@ -142,7 +142,8 @@ mod tests {
     use flummux_protocol::Color;
 
     use super::*;
-    use crate::screen::line_cells;
+    use crate::format::Span;
+    use crate::render::styled_cells;
 
     const STYLE: BorderStyle = BorderStyle {
         fg: Color::Indexed(0),
@@ -151,10 +152,11 @@ mod tests {
     };
 
     fn entry(text: &str) -> Vec<Cell> {
-        line_cells(text, 100)
-            .into_iter()
-            .take(crate::screen::text_width(text))
-            .collect()
+        let span = Span {
+            style: BorderStyle::PLAIN,
+            text: text.to_owned(),
+        };
+        styled_cells(&[span], 100)
     }
 
     fn both(cells: &[Cell]) -> Separators<'_> {

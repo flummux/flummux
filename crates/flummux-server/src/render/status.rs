@@ -7,9 +7,8 @@ use std::ops::Range;
 use flummux_config::StatusPosition;
 use flummux_protocol::{Cell, Size};
 
-use super::{BorderStyle, Grid, styled_cells};
+use super::{BorderStyle, Grid, clusters, styled_cells, text_width};
 use crate::format::Span;
-use crate::screen::text_width;
 
 mod list;
 
@@ -137,18 +136,14 @@ fn spans_end(spans: &[Span], cells: usize) -> Vec<Span> {
         }
         let excess = wide - left;
         let mut skipped = 0;
-        let start = span
-            .text
-            .char_indices()
-            .find(|&(_, c)| {
-                let width = text_width(c.encode_utf8(&mut [0; 4]));
-                if skipped >= excess && width > 0 {
-                    return true;
-                }
-                skipped += width;
-                false
+        let start: usize = clusters(&span.text)
+            .take_while(|cluster| {
+                let skip = skipped < excess;
+                skipped += cluster.width;
+                skip
             })
-            .map_or(span.text.len(), |(at, _)| at);
+            .map(|cluster| cluster.text.len())
+            .sum();
         if start < span.text.len() {
             kept.push(Span {
                 style: span.style,
@@ -224,7 +219,7 @@ mod tests {
     use super::*;
     use crate::render::overlay_message_at;
     use crate::render::tests::{at, snapshot, text};
-    use crate::screen::line_cells;
+    use crate::render::text::padded_row;
 
     const STYLE: BorderStyle = BorderStyle {
         fg: Color::Indexed(0),
@@ -415,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_top_bar_moves_the_window_and_its_cursor_down() {
-        let frame = frame_with_status(window(), Size::new(4, 3), 0, &line_cells("BAR", 4));
+        let frame = frame_with_status(window(), Size::new(4, 3), 0, &padded_row("BAR", 4));
         assert_eq!(frame.size, Size::new(4, 3));
         assert_eq!(text(&frame, 0), "BAR ");
         assert_eq!(text(&frame, 1), "ab  ");
@@ -425,7 +420,7 @@ mod tests {
 
     #[test]
     fn a_bottom_bar_is_the_last_row() {
-        let frame = frame_with_status(window(), Size::new(4, 3), 2, &line_cells("BAR", 4));
+        let frame = frame_with_status(window(), Size::new(4, 3), 2, &padded_row("BAR", 4));
         assert_eq!(text(&frame, 0), "ab  ");
         assert_eq!(text(&frame, 1), "cd  ");
         assert_eq!(text(&frame, 2), "BAR ");
@@ -437,7 +432,7 @@ mod tests {
     fn a_message_can_take_the_first_row() {
         let mut frame = snapshot(Size::new(4, 2), &["ab", "cd"]);
         let size = frame.size;
-        overlay_message_at(&mut frame.cells, size, 0, &line_cells("hi", 4)[..2]);
+        overlay_message_at(&mut frame.cells, size, 0, &padded_row("hi", 4)[..2]);
         assert_eq!(text(&frame, 0), "hi  ");
         assert_eq!(at(&frame, 0, 3).attrs, Attrs::REVERSE);
         assert_eq!(text(&frame, 1), "cd  ");

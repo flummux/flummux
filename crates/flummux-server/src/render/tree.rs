@@ -4,8 +4,9 @@
 use flummux_config::BorderLines;
 use flummux_protocol::Cell;
 
-use super::message::{MESSAGE_STYLE, styled_cells};
+use super::message::MESSAGE_STYLE;
 use super::style::BorderStyle;
+use super::text::styled_cells;
 use crate::format::Span;
 
 /// The pieces of text that draw a tree's branches.

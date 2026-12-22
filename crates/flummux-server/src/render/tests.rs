@@ -1,8 +1,7 @@
 use super::*;
-use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, MAX_ZEROWIDTH, Size, TermModes};
+use flummux_protocol::{Attrs, Color, Cursor, CursorStyle, Size, TermModes};
 
 use crate::format::Span;
-use crate::screen::line_cells;
 
 /// Builds a grid of blanks with text written from the start of each row.
 fn grid(size: Size, rows: &[&str]) -> Grid {
@@ -251,54 +250,6 @@ fn styled_cells_keep_their_styles() {
     assert_eq!(styled_cells(&spans, 1).len(), 1);
 }
 
-/// A red style, apart from the message row's own.
-const RED: BorderStyle = BorderStyle {
-    fg: Color::Indexed(1),
-    ..MESSAGE_STYLE
-};
-
-/// A span of `text` in `style`.
-fn span(style: BorderStyle, text: &str) -> Span {
-    Span {
-        style,
-        text: text.into(),
-    }
-}
-
-#[test]
-fn marks_that_start_a_span_join_the_cell_before() {
-    let spans = [span(MESSAGE_STYLE, "e"), span(RED, "\u{301}b")];
-    let cells = styled_cells(&spans, 5);
-    assert_eq!(cells.len(), 2);
-    assert_eq!((cells[0].ch, cells[0].fg), ('e', Color::Default));
-    assert_eq!(cells[0].zerowidth.as_slice(), ['\u{301}']);
-    assert_eq!((cells[1].ch, cells[1].fg), ('b', Color::Indexed(1)));
-    let full = styled_cells(&spans, 1);
-    assert_eq!(full.len(), 1);
-    assert_eq!(full[0].zerowidth.as_slice(), ['\u{301}']);
-    let wide = styled_cells(&[span(MESSAGE_STYLE, "中"), span(RED, "\u{301}")], 4);
-    assert_eq!(wide[0].zerowidth.as_slice(), ['\u{301}']);
-    assert_eq!(wide[1].zerowidth.len(), 0);
-    let many = "\u{301}".repeat(MAX_ZEROWIDTH + 3);
-    let capped = styled_cells(&[span(MESSAGE_STYLE, "e"), span(RED, &many)], 4);
-    assert_eq!(capped[0].zerowidth.len(), MAX_ZEROWIDTH);
-}
-
-#[test]
-fn marks_after_a_clipped_base_join_no_cell() {
-    let mark = || span(RED, "\u{301}");
-    let clipped = styled_cells(&[span(MESSAGE_STYLE, "a"), span(RED, "b"), mark()], 1);
-    assert_eq!(clipped.len(), 1);
-    assert_eq!(clipped[0].zerowidth.len(), 0);
-    let within = styled_cells(&[span(MESSAGE_STYLE, "ab"), mark()], 1);
-    assert_eq!(within[0].zerowidth.len(), 0);
-    let straddling = styled_cells(&[span(MESSAGE_STYLE, "a"), span(RED, "中"), mark()], 2);
-    assert!(straddling.iter().all(|cell| cell.zerowidth.is_empty()));
-    let first = styled_cells(&[mark(), span(MESSAGE_STYLE, "a")], 2);
-    assert_eq!(first.len(), 1);
-    assert_eq!((first[0].ch, first[0].zerowidth.len()), ('a', 0));
-}
-
 #[test]
 fn message_fills_the_bottom_row_in_reverse_video() {
     let g = overlaid(Size::new(8, 2), "hi");
@@ -392,21 +343,4 @@ fn escape_sequences_in_a_message_are_not_interpreted() {
     assert_eq!(text(&g, 1), "a [31mb 2Jc ");
     assert_eq!(at(&g, 1, 0).attrs, Attrs::REVERSE);
     assert_eq!(at(&g, 1, 2).fg, Color::Default);
-}
-
-#[test]
-fn a_message_with_combining_marks_is_not_cut_short() {
-    let cells = line_cells(&"e\u{301}".repeat(5), 5);
-    assert_eq!(cells.len(), 5);
-    assert!(
-        cells
-            .iter()
-            .all(|c| c.ch == 'e' && c.zerowidth.as_slice() == ['\u{301}'])
-    );
-}
-
-#[test]
-fn a_wide_char_that_would_straddle_the_end_is_left_out() {
-    let cells = line_cells("ab中", 3);
-    assert_eq!(cells.iter().map(|c| c.ch).collect::<String>(), "ab ");
 }

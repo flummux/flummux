@@ -14,8 +14,7 @@ use crate::floating::{Content, Ending, Float, Opener, ReadSoFar, Take};
 use crate::format::{Context, Span};
 use crate::keys::{Decoded, InputAction, Key, Taker};
 use crate::model::{ClientEntry, ClientId, Focus, Life, Message, PaneId};
-use crate::render::MESSAGE_STYLE;
-use crate::screen::text_width;
+use crate::render::{MESSAGE_STYLE, text_width};
 use crate::state::State;
 
 /// The title of a box holding a message too wide for the message row.
