@@ -404,7 +404,7 @@ mod tests {
     use super::super::*;
     use super::*;
     use flummux_config::{BorderLines, RippleDirection};
-    use flummux_protocol::{Attrs, CellWidth, Color, TermModes};
+    use flummux_protocol::{Attrs, CellWidth, Color, CursorShape, TermModes};
 
     /// The default look's active border colour (palette green).
     const ACTIVE_BORDER: Color = Color::Indexed(2);
@@ -1048,6 +1048,11 @@ mod tests {
         assert_eq!(backgrounds(&g, 0..2, 0..4), [Color::Default; 8]);
     }
 
+    const STEADY_BAR: CursorStyle = CursorStyle {
+        shape: CursorShape::Bar,
+        blinking: false,
+    };
+
     #[test]
     fn cursor_is_offset_into_the_active_pane() {
         let mut s = snap(3, 5, &[]);
@@ -1055,7 +1060,7 @@ mod tests {
             row: 1,
             col: 2,
             visible: true,
-            style: CursorStyle::default(),
+            style: STEADY_BAR,
         };
         let g = draw(Size::new(7, 5), &one(Size::new(7, 5), r(4, 0, 3, 5), s));
         assert_eq!(
@@ -1064,7 +1069,7 @@ mod tests {
                 row: 1,
                 col: 6,
                 visible: true,
-                style: CursorStyle::default()
+                style: STEADY_BAR
             }
         );
     }
@@ -1259,7 +1264,7 @@ mod tests {
             row: 4,
             col: 8,
             visible: true,
-            style: CursorStyle::default(),
+            style: STEADY_BAR,
         };
         let g = draw(Size::new(4, 2), &View::single(pane));
         assert_eq!([text(&g, 0), text(&g, 1)], ["6789", "ghij"], "from (6, 3)");
@@ -1267,7 +1272,7 @@ mod tests {
             row: 1,
             col: 2,
             visible: true,
-            style: CursorStyle::default(),
+            style: STEADY_BAR,
         };
         assert_eq!(g.cursor, cursor);
     }

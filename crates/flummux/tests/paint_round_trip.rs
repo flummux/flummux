@@ -297,6 +297,26 @@ fn folded_frames_paint_as_the_frames_one_by_one() {
 }
 
 #[test]
+fn the_cursor_style_reaches_the_host() {
+    let acts = [
+        Act::Output(b"\x1b[6 q"),
+        Act::Output(b"\x1b[5 q"),
+        Act::Output(b"\x1b[?12l"),
+        Act::Output(b"\x1b[?25l\x1b[3 q"),
+        Act::Output(b"\x1b[?25h"),
+        Act::Output(b"\x1b[0 q"),
+        Act::Output(b"\x1b[?12h"),
+        Act::Output(b"\x1b[2 q"),
+        Act::Output(b"\x1b[5 q\x1bc"),
+        Act::Output(b"\x1b[ q"),
+    ];
+    round_trip("cursor style", (10, 4), &acts, 0..acts.len());
+    let mut pane = LonePane::new(Size::new(10, 4), HISTORY);
+    pane.feed(b"\x1b[6 q");
+    assert_eq!(pane.frame().cursor.style.decscusr(), 6);
+}
+
+#[test]
 fn captured_apps_paint_as_the_emulator_holds_them() {
     let apps: [(&str, &[u8]); 4] = [
         (

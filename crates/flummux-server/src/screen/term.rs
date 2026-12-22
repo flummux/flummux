@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, CursorStyle, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, Size, TermModes};
 use flummux_term as term;
 
 use super::{Fed, FrozenLines, MouseEncoding, MouseReport, OverLimit, PaneModes, Screen, Snapshot};
@@ -61,6 +61,13 @@ fn modes(m: term::Modes) -> PaneModes {
 }
 
 impl Screen for TermScreen {
+    fn renewed(&self, size: Size, history: usize) -> Box<dyn Screen> {
+        let config = term::Config { history };
+        Box::new(TermScreen {
+            term: self.term.renewed(term_size(size), config),
+        })
+    }
+
     fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed {
         let term::Fed { consumed, replies } = self.term.feed_within(bytes, budget);
         Fed { consumed, replies }
@@ -96,7 +103,7 @@ impl Screen for TermScreen {
             row: cursor.row,
             col: cursor.col,
             visible: cursor.visible,
-            style: CursorStyle::default(),
+            style: cursor.style,
         }
     }
 

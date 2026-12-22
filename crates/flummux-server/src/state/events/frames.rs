@@ -357,7 +357,9 @@ mod tests {
     use crate::floating::tests::float;
     use crate::model::{ClientId, PaneId, SessionId, StatusEntry};
     use crate::outbox::OutboxReceiver;
-    use crate::state::harness::{Command, Harness, WindowId, human, panned};
+    use crate::state::harness::{
+        Command, Harness, INPUT_BACKLOG, P0, P1, WindowId, human, panned, select_window,
+    };
 
     /// Renders what changed and returns how many cells of client 1's last
     /// frame have `colour` as their background.
@@ -377,6 +379,49 @@ mod tests {
         cells
             .filter_map(|(cell, col)| (cell.bg == colour).then_some(col))
             .collect()
+    }
+
+    /// Renders what changed and returns the DECSCUSR number of the cursor in
+    /// client `n`'s last frame.
+    fn cursor_style(h: &mut Harness, n: u64) -> u16 {
+        h.state.render_dirty();
+        let frame = h.state.clients[&ClientId(n)].last_frame.as_ref();
+        frame.unwrap().cursor.style.decscusr()
+    }
+
+    #[test]
+    fn frames_carry_the_active_panes_cursor_style() {
+        let (mut h, _rx) = Harness::viewing_pair();
+        h.state.pane_output(P0, b"\x1b[6 q");
+        h.state.pane_output(P1, b"\x1b[3 q");
+        assert_eq!(cursor_style(&mut h, 1), 6);
+        h.human_selects(1);
+        assert_eq!(cursor_style(&mut h, 1), 3);
+        h.state.pane_output(P0, b"\x1b[4 q");
+        assert_eq!(cursor_style(&mut h, 1), 3, "%0 is not active");
+        h.run(human(1), Command::KillPane { pane: P1 }).unwrap();
+        assert_eq!(cursor_style(&mut h, 1), 4);
+
+        h.new_window(0, true);
+        assert_eq!(cursor_style(&mut h, 1), 0);
+        h.run(human(1), select_window(WindowId(0))).unwrap();
+        assert_eq!(cursor_style(&mut h, 1), 4);
+
+        h.create(Some("b"));
+        h.attach(1, Some("b")).unwrap();
+        assert_eq!(cursor_style(&mut h, 1), 0);
+        h.attach(1, Some("a")).unwrap();
+        assert_eq!(cursor_style(&mut h, 1), 4);
+    }
+
+    #[test]
+    fn a_client_that_attaches_later_gets_the_cursor_style() {
+        let (mut h, _rx) = Harness::viewing(INPUT_BACKLOG);
+        h.state.pane_output(P0, b"\x1b[6 q");
+        h.state.render_dirty();
+        let _late = h.client(2, 80, 24);
+        h.attach(2, Some("a")).unwrap();
+        assert_eq!(cursor_style(&mut h, 2), 6);
     }
 
     #[test]

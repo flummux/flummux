@@ -186,8 +186,9 @@ impl CopyMode {
     /// The view as a pane of `size` shows it: each row cut or padded to the
     /// pane's width, the search's matches on show drawn in the look's match
     /// styles, the selection under `keys` over them in its `mode` style, and
-    /// the cursor, drawn only where the pane shows it. A cursor resting past
-    /// the copy's last column is drawn on that column.
+    /// the cursor, in the terminal's default style and drawn only where the
+    /// pane shows it. A cursor resting past the copy's last column is drawn on
+    /// that column.
     pub(crate) fn snapshot(
         &self,
         size: Size,
