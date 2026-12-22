@@ -263,6 +263,16 @@ impl Harness {
         (h, rx)
     }
 
+    /// Like [`Harness::viewing_split`], with the mouse on.
+    pub(super) fn viewing_split_with_mouse(
+        splits: &[(u32, Axis, bool)],
+    ) -> (Harness, OutboxReceiver) {
+        let (mut h, rx) = Harness::viewing_with_options(|o| o.mouse = true);
+        h.splits(splits);
+        h.settle();
+        (h, rx)
+    }
+
     /// Client 1 viewing session `$0` split into `%0 | %1`, with `%0` active
     /// and nothing waiting to be drawn.
     pub(super) fn viewing_pair() -> (Harness, OutboxReceiver) {
@@ -898,9 +908,7 @@ pub(super) fn viewed_by_largest(sizes: [Size; 2]) -> (Harness, [OutboxReceiver; 
 /// `%1` (columns 41 to 79) with a border on column 40, and every request so
 /// far drained.
 pub(super) fn side_by_side() -> (Harness, OutboxReceiver) {
-    let (mut h, rx) = Harness::viewing_with_options(|o| o.mouse = true);
-    h.splits(&[(0, Axis::LeftRight, false)]);
-    h.settle();
+    let (h, rx) = Harness::viewing_split_with_mouse(&[(0, Axis::LeftRight, false)]);
     h.requests(0);
     h.requests(1);
     (h, rx)
@@ -999,6 +1007,15 @@ pub(super) fn wait_ended(ended: WaitEnd, text: &str, cut: bool) -> ServerMessage
 /// Every message queued for a client so far.
 pub(super) fn drain(rx: &mut OutboxReceiver) -> Vec<ServerMessage> {
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+/// What `pick` makes of each message queued for a client so far; one it
+/// makes nothing of is dropped.
+pub(super) fn drain_picked<T>(
+    rx: &mut OutboxReceiver,
+    pick: impl FnMut(ServerMessage) -> Option<T>,
+) -> Vec<T> {
+    drain(rx).into_iter().filter_map(pick).collect()
 }
 
 /// A human at client `n`.

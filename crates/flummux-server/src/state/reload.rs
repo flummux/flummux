@@ -245,7 +245,7 @@ mod tests {
     use flummux_protocol::{ServerMessage, Size};
 
     use super::super::authorize::Confirmed;
-    use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, human};
+    use super::super::harness::{Harness, INPUT_BACKLOG, WindowId, agent, drain_picked, human};
     use super::*;
     use crate::command::{Axis, Command, CommandKind, PaneTarget};
     use crate::model::ClientId;
@@ -600,12 +600,10 @@ mod tests {
     }
 
     fn results(rx: &mut OutboxReceiver) -> Vec<Option<String>> {
-        std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|msg| match msg {
-                ServerMessage::CommandResult { error, .. } => Some(error),
-                _ => None,
-            })
-            .collect()
+        drain_picked(rx, |msg| match msg {
+            ServerMessage::CommandResult { error, .. } => Some(error),
+            _ => None,
+        })
     }
 
     #[test]

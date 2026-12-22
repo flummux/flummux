@@ -1053,9 +1053,7 @@ mod tests {
 
     #[test]
     fn a_border_between_stacked_panes_drags_vertically() {
-        let (mut h, _rx) = Harness::viewing_with_options(|o| o.mouse = true);
-        h.splits(&[(0, Axis::TopBottom, false)]);
-        h.settle();
+        let (mut h, _rx) = Harness::viewing_split_with_mouse(&[(0, Axis::TopBottom, false)]);
         let height = |h: &Harness| h.window_of(0).layout.rect_of(P0).unwrap().rows;
         assert_eq!(height(&h), 12);
         h.mouse(PRESS, 7, 12);
@@ -1065,9 +1063,8 @@ mod tests {
 
     #[test]
     fn an_inner_border_moves_instead_of_the_outer_one() {
-        let (mut h, _rx) = Harness::viewing_with_options(|o| o.mouse = true);
-        h.splits(&[(0, Axis::LeftRight, false), (0, Axis::LeftRight, false)]);
-        h.settle();
+        let (mut h, _rx) = Harness::viewing_split_with_mouse(&[(0, Axis::LeftRight, false)]);
+        h.split(0, Axis::LeftRight, false);
         let rects = h.window_of(0).layout.rects();
         let width = |h: &Harness, pane: PaneId| h.window_of(0).layout.rect_of(pane).unwrap().cols;
         assert_eq!(rects.len(), 3);

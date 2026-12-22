@@ -6,7 +6,7 @@ use crate::model::ClientId;
 use crate::outbox::OutboxReceiver;
 use crate::screen::MouseReport;
 use crate::state::harness::{
-    Harness, P0, P1, PaneId, WindowId, human, select_window, side_by_side,
+    Harness, P0, P1, PaneId, WindowId, drain_picked, human, select_window, side_by_side,
 };
 use crate::testing::config_from;
 
@@ -15,12 +15,10 @@ const CLIENT: ClientId = ClientId(1);
 /// The mouse level of each `HostModes` waiting in `rx`; every other message
 /// is dropped.
 fn host_levels(rx: &mut OutboxReceiver) -> Vec<MouseReport> {
-    std::iter::from_fn(|| rx.try_recv().ok())
-        .filter_map(|msg| match msg {
-            ServerMessage::HostModes { mouse, .. } => Some(mouse),
-            _ => None,
-        })
-        .collect()
+    drain_picked(rx, |msg| match msg {
+        ServerMessage::HostModes { mouse, .. } => Some(mouse),
+        _ => None,
+    })
 }
 
 /// [`side_by_side`] with `%1` asking for all motion, once the client has
@@ -164,11 +162,18 @@ fn each_client_is_asked_by_what_its_own_screen_shows() {
     assert_eq!(host_levels(&mut two), [MouseReport::Off]);
 }
 
+/// Sends a click on `%0` from client 1's terminal and asserts that `%0` is
+/// typed the report as it was sent, in one piece.
+fn assert_click_reaches_p0_as_sent(h: &mut Harness) {
+    let click = b"\x1b[<0;10;5M";
+    h.input(1, click);
+    assert_eq!(h.typed(0), [click.to_vec()]);
+}
+
 #[test]
 fn a_click_goes_from_the_host_to_the_program_that_asked_for_it() {
     let (mut h, _rx) = asked(1000, MouseReport::Click);
-    h.input(1, b"\x1b[<0;10;5M");
-    assert_eq!(h.typed(0), [b"\x1b[<0;10;5M".to_vec()]);
+    assert_click_reaches_p0_as_sent(&mut h);
 }
 
 #[test]
@@ -187,8 +192,7 @@ fn a_report_that_arrives_after_the_program_stopped_asking_is_not_typed() {
 fn a_host_that_was_never_asked_has_its_bytes_typed() {
     let (mut h, mut rx) = Harness::viewing_pair();
     assert_eq!(told(&mut h, &mut rx), []);
-    h.input(1, b"\x1b[<0;10;5M");
-    assert_eq!(h.typed(0), [b"\x1b[<0;10;5M".to_vec()]);
+    assert_click_reaches_p0_as_sent(&mut h);
 }
 
 #[test]

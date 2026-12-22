@@ -277,9 +277,9 @@ impl PrefixDecoder {
     ///
     /// Every byte is decoded into keys, whatever `keys` say, once mouse
     /// reports are expected ([`PrefixDecoder::expect_mouse`]), and while
-    /// anything but a live pane takes them: it is then given only whole keys and whole
-    /// characters, and never part of a paste, however the input is split
-    /// across reads.
+    /// anything but a live pane takes them: that is then given only whole
+    /// keys and whole characters, and never part of a paste, however the
+    /// input is split across reads.
     pub(crate) fn decode_next(&mut self, bytes: &[u8], now: Instant, keys: &KeyTable) -> Decoded {
         self.take_next_base();
         let decodes_all = keys.decodes_all() || self.expects_mouse || self.taker.decodes_all();
