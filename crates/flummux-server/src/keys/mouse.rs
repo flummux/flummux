@@ -103,6 +103,17 @@ impl MouseKind {
             Self::Press(_) | Self::WheelUp | Self::WheelDown | Self::WheelLeft | Self::WheelRight
         )
     }
+
+    /// Whether this is a press that tmux binds to nothing by default: a
+    /// sideways turn of the wheel, or a press of one of buttons 8 to 11.
+    pub(super) fn is_unbound_press(self) -> bool {
+        matches!(
+            self,
+            Self::WheelLeft
+                | Self::WheelRight
+                | Self::Press(Button::Back | Button::Forward | Button::Tenth | Button::Eleventh)
+        )
+    }
 }
 
 /// A mouse event at a cell of the client's screen.

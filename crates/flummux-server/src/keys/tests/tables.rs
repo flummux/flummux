@@ -27,6 +27,17 @@ fn after_switch_table_a_key_is_looked_up_there() {
 }
 
 #[test]
+fn a_press_tmux_does_not_bind_is_swallowed_in_a_table() {
+    let (mut d, keys, t) = in_t();
+    let keys = keys.with_mouse(true);
+    for report in [&b"\x1b[<66;2;2M"[..], b"\x1b[<128;2;2M"] {
+        d.switch_table(t);
+        assert_eq!(d.feed(report, t0(), &keys), [], "{report:?}");
+        assert_eq!(d.feed(b"h", t0(), &keys), [forward(b"h")]);
+    }
+}
+
+#[test]
 fn switch_table_leaves_a_paste_alone() {
     let (mut d, keys, t) = in_t();
     assert_eq!(

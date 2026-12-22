@@ -523,3 +523,31 @@ fn a_report_split_across_reads_keeps_the_prefix() {
         assert_eq!(actions, expected);
     }
 }
+
+#[test]
+fn a_press_tmux_does_not_bind_is_swallowed_right_after_the_prefix() {
+    for report in [
+        &b"\x1b[<66;2;2M"[..],
+        b"\x1b[<67;2;2M",
+        b"\x1b[<128;2;2M",
+        b"\x1b[<131;2;2M",
+    ] {
+        let mut decoder = PrefixDecoder::default();
+        let keys = mouse_on();
+        decoder.feed(b"\x02", t0(), &keys);
+        assert!(decoder.take_use());
+        assert_eq!(decoder.feed(report, t0(), &keys), [], "{report:?}");
+        assert!(decoder.take_use(), "a key that does nothing is still a use");
+        assert_eq!(decoder.feed(report, t0(), &keys).len(), 1);
+    }
+}
+
+#[test]
+fn a_press_tmux_does_not_bind_ends_a_repeat_window_and_is_an_event() {
+    for report in [&b"\x1b[<66;2;2M"[..], b"\x1b[<128;2;2M"] {
+        let (mut decoder, keys) = after_repeatable(500);
+        let keys = keys.with_mouse(true);
+        assert_eq!(at(&mut decoder, &keys, 100, report).len(), 1);
+        assert_eq!(at(&mut decoder, &keys, 200, C_UP), [forward(C_UP)]);
+    }
+}
