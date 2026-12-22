@@ -441,8 +441,8 @@ pub enum WaitEnd {
     Pattern,
     /// The pane was quiet for the quiet time.
     Quiet,
-    /// The foreground command exited, or the pane's program did and
-    /// `remain-on-exit` keeps the pane.
+    /// The foreground command exited, or the pane's program did while the
+    /// pane stayed.
     Exited,
     /// The timeout came first.
     Timeout,

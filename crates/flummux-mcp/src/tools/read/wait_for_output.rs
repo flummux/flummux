@@ -62,9 +62,9 @@ target_tool!(
         "Returns `{ended, text, cut}`: `ended` is one of `pattern`, `quiet`, `exit`, `timeout` \
             and `pane-closed`, and a timeout is an answer, not an error. A wait on a pane whose \
             program has already exited ends `exit` at once, whatever it waits for, even when \
-            `text` holds a match: such a pane is kept by `remain-on-exit`, and `list-panes` \
-            shows it as `dead`. To wait for a program that `respawn-pane` starts in it, respawn \
-            first. `text` is what the \
+            `text` holds a match: such a pane stays, dead, under `remain-on-exit` or after a \
+            respawn that could not start, and `list-panes` shows it as `dead`. To wait for a \
+            program that `respawn-pane` starts in it, respawn first. `text` is what the \
             program wrote after the call, or from `after` when it is given, with escape \
             sequences and control characters removed (but for the rest of one the pane was \
             already inside when the wait began, or with `after` when the server began keeping \
