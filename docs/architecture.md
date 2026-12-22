@@ -57,6 +57,12 @@ once its last session has ended and no client is connected, or when
 `kill-server` or a SIGTERM stops it, and a client that connected just as it
 decided to exit, whose `Hello` is dropped unanswered, connects again once,
 starting a new server if it may.
+A stopping server closes its listener first and frees its name (the socket and
+the lock) last, up to 2 s later. A server started in between finds the lock held
+and exits with success, so the client that started it starts another, at most one
+every 100 ms, until one answers or 5 s have passed since the first. A server
+seen to fail is reported at once, and an error that ends it once its log is open
+is logged there.
 
 The TUI client reads keys from its stdin and draws on its stdout, so attaching
 is refused when either is not a terminal, before a server is started or

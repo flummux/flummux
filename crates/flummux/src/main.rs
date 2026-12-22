@@ -248,14 +248,20 @@ fn run_server(paths: SocketPaths, config: Option<ConfigSource>) -> anyhow::Resul
     };
     let cwd = std::env::current_dir().unwrap_or_default();
     tracing::info!(pid = std::process::id(), cwd = %cwd.display(), "server starting");
-    // A pane start or config read stuck on a hung mount must not hold up the
-    // exit: `serve` has already waited, bounded, for every pane.
-    let outcome = run_then_abandon(Runtime::new()?, serve(options))?;
+    let outcome = serve_to_the_end(options).inspect_err(|err| tracing::error!("{err:#}"))?;
     // Another server already running is the expected result of a start-up
-    // race between two clients, not a failure.
+    // race between two clients, and while an old server shuts down, not a
+    // failure: the client that started this one relies on success to try again.
     match outcome {
         ServeOutcome::Finished | ServeOutcome::AlreadyRunning => Ok(ExitCode::SUCCESS),
     }
+}
+
+/// Runs the server until it stops, on a runtime of its own.
+fn serve_to_the_end(options: ServeOptions) -> anyhow::Result<ServeOutcome> {
+    // A pane start or config read stuck on a hung mount must not hold up the
+    // exit: `serve` has already waited, bounded, for every pane.
+    Ok(run_then_abandon(Runtime::new()?, serve(options))?)
 }
 
 /// The server's options with the config file read; a bad file is an error.

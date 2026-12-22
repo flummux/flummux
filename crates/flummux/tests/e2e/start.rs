@@ -1,0 +1,74 @@
+//! Starting a server that cannot start yet, or at all.
+
+use std::fs::{File, Permissions};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Output;
+
+use rustix::fs::{FlockOperation, flock};
+
+use crate::harness::{Harness, NEW_DETACHED};
+
+/// Runs [`NEW_DETACHED`] while the test holds the server's lock, as a server
+/// that is shutting down does, and frees the lock once a server that was
+/// started has found it held.
+async fn new_while_the_name_is_held(h: &Harness) -> Output {
+    let held = File::create(h.lock_path()).expect("create the lock file");
+    flock(&held, FlockOperation::NonBlockingLockExclusive).expect("take the lock");
+    let release = async {
+        h.server_logs("a server is already running").await;
+        drop(held);
+    };
+    let (out, ()) = tokio::join!(h.script(NEW_DETACHED), release);
+    out
+}
+
+#[tokio::test]
+async fn a_start_during_a_shutdown_waits_for_the_name() {
+    let h = Harness::new("st1");
+    let out = new_while_the_name_is_held(&h).await;
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    h.end_with_only_session("0").await;
+}
+
+#[tokio::test]
+async fn the_config_warning_is_printed_once_however_many_starts_it_takes() {
+    let h = Harness::new("st2");
+    h.write_default_config("[agents]\nallow = [\"pane.focus\"]\n");
+    let out = new_while_the_name_is_held(&h).await;
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(stderr.matches("flummux: warning: ").count(), 1, "{stderr}");
+    h.end_with_only_session("0").await;
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_start_is_reported_and_logs_why() {
+    let h = Harness::new("st3");
+    std::fs::create_dir(h.lock_path()).expect("put a directory where the lock goes");
+    let (status, stderr) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the server did not start (exit status: 1); see "),
+        "{stderr}"
+    );
+    let log = h.server_log();
+    assert!(log.contains("ERROR"), "{log}");
+    assert!(
+        log.contains("cannot take the server lock: Is a directory"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn an_unsafe_socket_directory_is_reported_before_a_start() {
+    let h = Harness::new("st4");
+    let dir = h.lock_path().parent().expect("a directory").to_owned();
+    std::fs::set_permissions(&dir, Permissions::from_mode(0o755)).expect("open the directory up");
+    let (status, stderr) = h.run_to_end(NEW_DETACHED).await;
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    let why = format!("flummux: {} is too permissive (mode 755)\n", dir.display());
+    assert_eq!(stderr, why);
+    let files = std::fs::read_dir(&dir).expect("list it").count();
+    assert_eq!(files, 0, "no server was started");
+}

@@ -45,9 +45,14 @@ pub enum SocketError {
         /// Its length in bytes.
         len: usize,
     },
-    /// A filesystem operation failed.
-    #[error("socket directory I/O error: {0}")]
-    Io(#[from] io::Error),
+    /// The directory could not be created or examined.
+    #[error("cannot use the socket directory {}", .path.display())]
+    Io {
+        /// The directory.
+        path: PathBuf,
+        /// What the operating system reported.
+        source: io::Error,
+    },
     /// The path exists but is not a directory.
     #[error("{0} is not a directory")]
     NotADirectory(PathBuf),
@@ -117,14 +122,18 @@ pub fn from_env(name: &str) -> Result<SocketPaths, SocketError> {
 /// # Errors
 /// Any [`SocketError`] describing why the directory cannot be trusted.
 pub fn ensure_private_dir(dir: &Path, uid: u32) -> Result<(), SocketError> {
+    let unusable = |source| SocketError::Io {
+        path: dir.to_path_buf(),
+        source,
+    };
     match DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => return Ok(()),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(unusable(e)),
     }
     // `symlink_metadata` so a symlink planted in a shared /tmp is rejected
     // rather than followed to a directory the attacker controls.
-    let meta = std::fs::symlink_metadata(dir)?;
+    let meta = std::fs::symlink_metadata(dir).map_err(unusable)?;
     if !meta.is_dir() {
         return Err(SocketError::NotADirectory(dir.to_path_buf()));
     }
