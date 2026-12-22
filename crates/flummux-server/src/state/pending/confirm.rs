@@ -5,7 +5,7 @@
 //! command whole: one too long for a box, or that no screen could show
 //! whole, is denied without being asked, and one that does not fit the
 //! asked client's screen is denied when it would be shown. Its lines wrap
-//! by width alone ([`Wrap::Width`](crate::screen::Wrap::Width)), so no
+//! by width alone ([`Wrap::Width`](crate::render::Wrap::Width)), so no
 //! character is dropped and a space at a break starts the next row.
 
 use std::fmt;

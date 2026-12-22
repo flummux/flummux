@@ -8,9 +8,9 @@ use flummux_protocol::{Attrs, Cell, CellWidth, Size};
 use super::Grid;
 use super::glyphs::{Neighbours, float_glyph};
 use super::style::{BorderStyle, Look};
+use super::text::{Wrap, padded_row, text_width, wrap};
 use crate::floating::Content;
 use crate::layout::Rect;
-use crate::screen::{Wrap, line_cells, text_width, wrap};
 
 /// Columns a box takes beyond its text: a frame and a blank on each side.
 const SIDES: u16 = 4;
@@ -68,7 +68,7 @@ pub(crate) fn lay_out(content: &Content, client: Size) -> Option<Panel> {
     if rows > client.rows {
         return None;
     }
-    let body: Vec<Vec<Cell>> = lines.iter().map(|l| line_cells(l, text_cols)).collect();
+    let body: Vec<Vec<Cell>> = lines.iter().map(|l| padded_row(l, text_cols)).collect();
     if content.wrap == Wrap::Width && !shows_whole(&content.body, &lines, &body) {
         return None;
     }
@@ -176,7 +176,7 @@ fn shows_whole(body: &str, lines: &[String], rows: &[Vec<Cell>]) -> bool {
 
 /// The cells of `text` cut to `cols` columns, without trailing blanks.
 fn label(text: &str, cols: u16) -> Vec<Cell> {
-    let mut cells = line_cells(text, cols);
+    let mut cells = padded_row(text, cols);
     while cells.last().is_some_and(|c| *c == Cell::blank()) {
         cells.pop();
     }
@@ -368,10 +368,10 @@ mod tests {
         assert_eq!(panel.body_size(), Size::new(8, 1));
         let size = Size::new(30, 5);
         let rows = vec![
-            line_cells("a", 26),
-            line_cells("b", 26),
-            line_cells("c", 26),
-            line_cells("d", 26),
+            padded_row("a", 26),
+            padded_row("b", 26),
+            padded_row("c", 26),
+            padded_row("d", 26),
         ];
         let panel = full_panel(&content, size).unwrap().with_body(rows);
         let g = drawn(size, &[], &panel, &Look::default());

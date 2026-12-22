@@ -10,9 +10,9 @@ mod term;
 
 use std::ops::Range;
 
-use flummux_protocol::{Cell, Cursor, MAX_COLS, MAX_ZEROWIDTH, Size, TermModes};
+use flummux_protocol::{Cell, Cursor, Size, TermModes};
+pub(crate) use flummux_term::char_width;
 
-use crate::model::is_hidden;
 pub(crate) use frozen::FrozenLines;
 #[cfg(test)]
 pub(crate) use frozen::frozen_lines;
@@ -65,8 +65,8 @@ pub(crate) trait Screen: Send {
     /// from the previous call spent the budget; the next call gets further.
     fn feed_within(&mut self, bytes: &[u8], budget: usize) -> Fed;
     /// Parses all of `bytes` at any cost, for input whose cost the caller
-    /// bounds ([`line_cells`]) and for tests. Returns the replies, as
-    /// [`Screen::feed_within`] does.
+    /// bounds and for tests. Returns the replies, as [`Screen::feed_within`]
+    /// does.
     fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         self.feed_within(bytes, usize::MAX).replies
     }
@@ -197,228 +197,6 @@ impl Default for PaneModes {
 /// Creates the default emulator.
 pub(crate) fn new_screen(size: Size, history: usize) -> Box<dyn Screen> {
     Box::new(TermScreen::new(size, history))
-}
-
-/// The cells of `text` laid out on one row of `cols` columns, as a terminal
-/// would draw it: wide characters take a `Wide` cell and its spacer,
-/// combining marks stay on their cell, and text past the row is cut. A wide
-/// character that would straddle the end of the row is left out. Control
-/// characters become spaces, so the text can never act as an escape sequence.
-/// A row wider than a terminal can be ([`MAX_COLS`]) is laid out a
-/// terminal's width at a time.
-pub(crate) fn line_cells(text: &str, cols: u16) -> Vec<Cell> {
-    let mut cells = Vec::with_capacity(usize::from(cols));
-    let mut rest = text;
-    let mut left = cols;
-    while left > MAX_COLS {
-        let (head, tail) = rest.split_at(fitting_prefix(rest, MAX_COLS));
-        let width = u16::try_from(text_width(head)).unwrap_or(0);
-        if width == 0 {
-            break;
-        }
-        cells.extend(
-            terminal_row(head, MAX_COLS)
-                .into_iter()
-                .take(usize::from(width)),
-        );
-        left -= width;
-        rest = tail;
-    }
-    cells.extend(terminal_row(rest, left.min(MAX_COLS)));
-    cells.resize(usize::from(cols), Cell::blank());
-    cells
-}
-
-/// [`line_cells`] for a row no wider than a terminal can be.
-fn terminal_row(text: &str, cols: u16) -> Vec<Cell> {
-    if cols == 0 {
-        return Vec::new();
-    }
-    let mut screen = TermScreen::new(Size::new(cols, 1), 0);
-    screen.feed(row_text(text, cols).as_bytes());
-    screen.snapshot().cells
-}
-
-/// The byte length of the longest start of `text` that fits in `cols`
-/// columns, with the combining marks of its last character.
-fn fitting_prefix(text: &str, cols: u16) -> usize {
-    let mut used = 0;
-    text.char_indices()
-        .find(|&(_, c)| {
-            used += cell_width(c);
-            used > usize::from(cols)
-        })
-        .map_or(text.len(), |(at, _)| at)
-}
-
-/// The columns `c` takes in a row of text: a hidden character shows as a
-/// space or U+FFFD (see [`shown_char`]), so it takes one.
-fn cell_width(c: char) -> usize {
-    if is_hidden(c) {
-        1
-    } else {
-        flummux_term::char_width(c)
-    }
-}
-
-/// The byte length of the characters that start `text` and take no column:
-/// the combining marks a terminal attaches to the cell before them.
-pub(crate) fn leading_marks(text: &str) -> usize {
-    text.char_indices()
-        .find(|&(_, c)| cell_width(c) != 0)
-        .map_or(text.len(), |(at, _)| at)
-}
-
-/// Attaches each character of `marks` to `cell`, while it holds fewer than
-/// [`MAX_ZEROWIDTH`].
-pub(crate) fn attach_marks(cell: &mut Cell, marks: &str) {
-    for mark in marks.chars() {
-        if cell.zerowidth.len() >= MAX_ZEROWIDTH {
-            break;
-        }
-        cell.zerowidth.push(mark);
-    }
-}
-
-/// The columns [`line_cells`] would use for `text` on an unbounded row. A
-/// control character counts 1, as it shows as a space.
-pub(crate) fn text_width(text: &str) -> usize {
-    text.chars().map(cell_width).sum()
-}
-
-/// A line of [`wrap`] being built.
-#[derive(Default)]
-struct Line {
-    /// The text so far.
-    text: String,
-    /// The columns it takes.
-    width: usize,
-    /// The byte offset of its last space, if any.
-    last_space: Option<usize>,
-}
-
-impl Line {
-    /// Adds `c`, which takes `width` columns.
-    fn push(&mut self, c: char, width: usize) {
-        if c == ' ' {
-            self.last_space = Some(self.text.len());
-        }
-        self.text.push(c);
-        self.width += width;
-    }
-
-    /// Ends the line, at its last space when it has one (the space is
-    /// dropped and the text after it stays as the start of the next line),
-    /// else where it is. Returns the finished line.
-    fn break_line(&mut self) -> String {
-        let Some(at) = self.last_space.filter(|&at| at > 0) else {
-            self.width = 0;
-            return std::mem::take(&mut self.text);
-        };
-        let mut rest = Line::default();
-        for c in self.text[at + 1..].chars() {
-            rest.push(c, cell_width(c));
-        }
-        self.text.truncate(at);
-        std::mem::replace(self, rest).text
-    }
-
-    /// Ends the line where it is, but for the spaces it ends with, which
-    /// stay as the start of the next line; a line of nothing but spaces
-    /// ends whole. Returns the finished line.
-    fn break_before_spaces(&mut self) -> String {
-        let kept = self.text.trim_end_matches(' ').len();
-        if kept == 0 {
-            return std::mem::take(self).text;
-        }
-        let spaces = self.text.split_off(kept);
-        let rest = Line {
-            width: spaces.len(),
-            text: spaces,
-            last_space: None,
-        };
-        std::mem::replace(self, rest).text
-    }
-}
-
-/// How [`wrap`] breaks a line too long for its columns.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Wrap {
-    /// At the line's last space that keeps it within the columns, and that
-    /// space is dropped; a word longer than a line is broken where it
-    /// reaches the edge. For prose, where a break reads as a space.
-    #[default]
-    Words,
-    /// Where it reaches the edge, words or not, and no character is
-    /// dropped. The spaces at a break start the next row, so they show as
-    /// an indent: a row ends in a space only when it is all spaces. For
-    /// text whose every character counts, where a reader must tell
-    /// `/ tmp` from `/tmp` across a break.
-    Width,
-}
-
-/// Breaks `text` into lines of at most `cols` columns, as `how` says. Each
-/// `\n` starts a line. A wide character is never split, and one wider than
-/// `cols` becomes U+FFFD. With no columns there are no lines. An empty
-/// paragraph is an empty line.
-pub(crate) fn wrap(text: &str, cols: u16, how: Wrap) -> Vec<String> {
-    let cols = usize::from(cols);
-    let mut lines = Vec::new();
-    if cols == 0 {
-        return lines;
-    }
-    for paragraph in text.split('\n') {
-        let mut line = Line::default();
-        for c in paragraph.chars() {
-            let (c, width) = match cell_width(c) {
-                w if w > cols => ('\u{FFFD}', 1),
-                w => (c, w),
-            };
-            if how == Wrap::Words && c == ' ' && line.width + width > cols {
-                lines.push(std::mem::take(&mut line).text);
-                continue;
-            }
-            while line.width + width > cols {
-                lines.push(match how {
-                    Wrap::Words => line.break_line(),
-                    Wrap::Width => line.break_before_spaces(),
-                });
-            }
-            line.push(c, width);
-        }
-        lines.push(line.text);
-    }
-    lines
-}
-
-/// What a row of text shows for `c`: a control character, which a terminal
-/// would act on, as a space; a bidi formatting or zero-width character,
-/// which can make one text look like another, as U+FFFD, as a floating box
-/// marks it; anything else as itself.
-fn shown_char(c: char) -> char {
-    if c.is_control() {
-        ' '
-    } else if is_hidden(c) {
-        '\u{FFFD}'
-    } else {
-        c
-    }
-}
-
-/// The start of `text` that a row of `cols` cells can show, with hidden
-/// characters replaced as [`shown_char`] does. It is never longer than the
-/// row's cells and their combining marks, however many zero-width
-/// characters `text` holds.
-fn row_text(text: &str, cols: u16) -> String {
-    let mut used = 0;
-    text.chars()
-        .take(usize::from(cols) * (1 + MAX_ZEROWIDTH))
-        .take_while(|&c| {
-            used += cell_width(c);
-            used <= usize::from(cols)
-        })
-        .map(shown_char)
-        .collect()
 }
 
 #[cfg(test)]

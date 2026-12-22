@@ -1,6 +1,6 @@
 //! The `=N:` and `pN:` modifiers: a value cut or padded to a width in cells.
 
-use crate::screen::text_width;
+use crate::render::text_width;
 
 /// How a modifier fits a value to a width, in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

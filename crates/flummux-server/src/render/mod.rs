@@ -15,6 +15,7 @@ mod ripple;
 mod scroll_marker;
 mod status;
 mod style;
+mod text;
 mod tree;
 
 use flummux_protocol::{Cell, CellRun, CellWidth, FrameUpdate};
@@ -24,7 +25,7 @@ use crate::screen::Snapshot;
 pub(crate) use compose::{PaneView, View, compose, compose_window, fit_window};
 pub(crate) use floating::{Panel, full_panel, lay_out, overlay_float};
 pub(crate) use highlight::{Cue, PULSE_TICKS, Pulse, PulseOptions, TICK_MS, ticks_for};
-pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at, styled_cells};
+pub(crate) use message::{MESSAGE_STYLE, overlay_message, overlay_message_at};
 pub(crate) use numbers::{Numbered, overlay_pane_numbers};
 pub(crate) use ripple::MAX_RIPPLE_DEPTH;
 pub(crate) use status::{Bar, StatusLine, bar_row, frame_with_status, status_row, window_area};
@@ -32,6 +33,7 @@ pub(crate) use style::BorderStyle;
 pub(crate) use style::Look;
 pub(crate) use style::parse_colour;
 pub(crate) use style::{StyleWord, apply_style, parse_style, parse_style_words};
+pub(crate) use text::{Wrap, styled_cells, text_width};
 pub(crate) use tree::{Glyphs, line_cells};
 
 /// A client-sized picture of what that client's terminal should show.

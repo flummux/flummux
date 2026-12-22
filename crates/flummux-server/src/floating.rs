@@ -12,8 +12,7 @@ use crate::copy::SearchDirection;
 use crate::keys::{BoxKind, InputAction, Key, Taker, encode_key};
 use crate::layout::Rect;
 use crate::model::{PaneId, SessionId, WindowId, is_hidden};
-use crate::render::{Panel, full_panel, lay_out};
-use crate::screen::Wrap;
+use crate::render::{Panel, Wrap, full_panel, lay_out};
 
 mod entry;
 pub(crate) mod tree;
